@@ -38,3 +38,9 @@ pub(super) const SHELL_WORD_BREAKS: &str = ";&|()<>'\"`";
 pub(super) const COMMAND_PREFIXES: &[&str] = &[
     "!", "builtin", "command", "env", "eval", "exec", "nice", "nohup", "sudo", "time", "xargs",
 ];
+
+/// Reserved words after which the next word is still a command's name.
+pub(super) const SHELL_KEYWORDS: &[&str] = &["if", "then", "elif", "else", "while", "until", "do"];
+
+/// Shells that run the word after `-c` as a script.
+pub(super) const SCRIPT_SHELLS: &[&str] = &["sh", "bash", "dash", "ksh", "zsh"];

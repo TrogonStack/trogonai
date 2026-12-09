@@ -169,6 +169,65 @@ fn a_command_named_only_by_an_expansion_leaves_the_list_incomplete() {
 }
 
 #[test]
+fn an_expansion_after_a_keyword_a_redirection_or_a_prefix_option_still_names_a_command() {
+    let files = two_repositories();
+    for command in [
+        "sudo -u root \"$GIT\" fetch",
+        "nice -n 5 $GIT fetch",
+        "GIT=git; cd /b; nice -n 5 \"$GIT\" fetch origin",
+        "env -u HOME \"$GIT\" fetch",
+        "> /tmp/log \"$GIT\" fetch",
+        "2>/dev/null \"$GIT\" fetch",
+        "{ \"$GIT\" fetch; }",
+        "( $GIT fetch )",
+        "if true; then \"$GIT\" fetch; fi",
+        "for r in a; do $GIT fetch; done",
+        "while false; do :; done; until true; do \"$GIT\" fetch; done",
+        "if \"$GIT\" fetch; then :; fi",
+    ] {
+        assert!(
+            fetch_in(&files, command).repository_git_programs_incomplete,
+            "{command}"
+        );
+    }
+    for command in [
+        "npm test > \"$LOG\"",
+        "sudo -u root npm test",
+        "if true; then npm test \"$A\"; fi",
+    ] {
+        assert!(
+            !fetch_in(&files, command).repository_git_programs_incomplete,
+            "an expansion that names no command leaves no doubt: {command}"
+        );
+    }
+}
+
+#[test]
+fn a_script_handed_to_eval_or_a_shell_is_read_as_a_command() {
+    let files = two_repositories();
+    for command in [
+        "eval '\"$G\" fetch'",
+        "eval \\\"\\$G\\\" fetch",
+        "sh -c '\"$G\" fetch'",
+        "bash -lc '$G fetch'",
+        "/bin/sh -c 'cd /b && \"$G\" fetch'",
+        "sh -c \"$SCRIPT\"",
+        "CMD='git fetch origin'; cd /b; sh -c \"$CMD\"",
+    ] {
+        assert!(
+            fetch_in(&files, command).repository_git_programs_incomplete,
+            "{command}"
+        );
+    }
+    for command in ["eval 'npm test'", "sh -c 'npm test \"$A\"'"] {
+        assert!(
+            !fetch_in(&files, command).repository_git_programs_incomplete,
+            "a script that names its commands leaves no doubt: {command}"
+        );
+    }
+}
+
+#[test]
 fn a_directory_change_git_may_not_run_after_leaves_the_list_incomplete() {
     let files = two_repositories();
     for command in [

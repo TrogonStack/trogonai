@@ -13,7 +13,7 @@ use crate::current_branch;
 mod constants;
 use constants::{
     COMMAND_PREFIXES, DIRECTORY_CHANGES, GIT_LOCATION_SETTINGS, GIT_OPTIONS_WITH_VALUE, MAX_NESTED_SCRIPTS,
-    SCOPE_BRACKETS, SCOPE_ENDS, SHELL_WORD_BREAKS,
+    SCOPE_BRACKETS, SCOPE_ENDS, SCRIPT_SHELLS, SHELL_KEYWORDS, SHELL_WORD_BREAKS,
 };
 
 /// What a review may treat as already settled about the call.
@@ -131,8 +131,16 @@ fn collect_git_targets(command: &str, cwd: &Path, depth: usize, targets: &mut Gi
     let mut names = CommandNames::new(command);
     let mut index = 0;
     while index < argv.len() {
-        if names.is_unknown(&argv[index]) {
+        if names.is_unknown(&argv, index) {
             targets.certain = false;
+        }
+        if let Some((script, next)) = handed_script(&argv, index) {
+            match depth {
+                0 => targets.certain = false,
+                _ => collect_git_targets(&script, &dir, depth - 1, targets),
+            }
+            index = next;
+            continue;
         }
         let value = argv[index].value.as_str();
         if GIT_LOCATION_SETTINGS.iter().any(|name| value.starts_with(name)) {
@@ -202,6 +210,40 @@ fn collect_git_targets(command: &str, cwd: &Path, depth: usize, targets: &mut Gi
     }
 }
 
+/// The script a word hands to a shell to run, and where the words after it
+/// start.
+///
+/// `eval` runs its words joined by spaces, and `sh -c` the word after the
+/// option. Either is a command line of its own, whose names this reads as
+/// it reads the outer one, whether or not its text says git.
+fn handed_script(argv: &[command_lex::ArgvToken<'_>], index: usize) -> Option<(String, usize)> {
+    let token = &argv[index];
+    if token.quoted {
+        return None;
+    }
+    let end = argv[index..]
+        .iter()
+        .position(|word| is_operator(word) || is_group_mark(word))
+        .map_or(argv.len(), |offset| index + offset);
+    if token.value == "eval" {
+        let words: Vec<&str> = argv[index + 1..end].iter().map(|word| word.value.as_str()).collect();
+        return Some((words.join(" "), end));
+    }
+    let name = token.value.rsplit('/').next().unwrap_or_default();
+    if !SCRIPT_SHELLS.contains(&name) {
+        return None;
+    }
+    let mut option = index + 1;
+    while option < end && argv[option].value.starts_with('-') && !argv[option].value.starts_with("--") {
+        if argv[option].value.contains('c') {
+            let script = argv.get(option + 1).filter(|_| option + 1 < end)?;
+            return Some((script.value.clone(), end));
+        }
+        option += 1;
+    }
+    None
+}
+
 /// Which words of a command sit where a command's name goes.
 ///
 /// A name the shell only knows once it expands it, `"$GIT"` or `` `which
@@ -211,6 +253,13 @@ struct CommandNames<'command> {
     command: &'command str,
     /// Whether the next word is a command's name.
     expecting: bool,
+    /// Whether the command so far is a prefix such as `sudo`, whose options
+    /// may take the next word as their value.
+    after_prefix: bool,
+    /// Literal words still to pass over as an option's value.
+    option_values: usize,
+    /// Whether the next word is the path a redirection names.
+    redirect_target: bool,
     /// Where the previous word ended, to see a new line between the two.
     previous_end: usize,
 }
@@ -220,31 +269,75 @@ impl<'command> CommandNames<'command> {
         Self {
             command,
             expecting: true,
+            after_prefix: false,
+            option_values: 0,
+            redirect_target: false,
             previous_end: 0,
         }
     }
 
-    /// Whether `token` is a command's name that only an expansion gives.
-    fn is_unknown(&mut self, token: &command_lex::ArgvToken<'_>) -> bool {
+    const fn start_command(&mut self) {
+        self.expecting = true;
+        self.after_prefix = false;
+        self.option_values = 0;
+        self.redirect_target = false;
+    }
+
+    /// Whether word `index` of `argv` is a command's name that only an
+    /// expansion gives.
+    fn is_unknown(&mut self, argv: &[command_lex::ArgvToken<'_>], index: usize) -> bool {
+        let token = &argv[index];
         let gap = self.command.get(self.previous_end..token.start).unwrap_or_default();
         self.previous_end = token.end;
-        if gap.contains('\n') || is_operator(token) {
-            self.expecting = true;
-            if is_operator(token) {
+        let separates = is_operator(token) || is_group_mark(token);
+        if gap.contains('\n') || separates {
+            self.start_command();
+            if separates {
                 return false;
             }
         }
         if !self.expecting {
             return false;
         }
-        if is_assignment(&token.value) {
+        if self.redirect_target {
+            self.redirect_target = false;
+            return false;
+        }
+        if !token.quoted && command_lex::redirection_kind(&token.value).is_some() {
+            self.redirect_target = true;
+            return false;
+        }
+        let names_a_descriptor = !token.quoted
+            && token.value.bytes().all(|byte| byte.is_ascii_digit())
+            && argv.get(index + 1).is_some_and(|next| {
+                next.start == token.end && !next.quoted && command_lex::redirection_kind(&next.value).is_some()
+            });
+        if names_a_descriptor || is_assignment(&token.value) {
             return false;
         }
         if !literal_shell_token(token.raw) {
             self.expecting = false;
             return true;
         }
-        self.expecting = COMMAND_PREFIXES.contains(&token.value.as_str()) || token.value.starts_with('-');
+        if self.option_values > 0 {
+            self.option_values -= 1;
+            return false;
+        }
+        let value = token.value.as_str();
+        if !token.quoted && SHELL_KEYWORDS.contains(&value) {
+            return false;
+        }
+        if COMMAND_PREFIXES.contains(&value) {
+            self.after_prefix = true;
+            return false;
+        }
+        if value.starts_with('-') {
+            // The option may take the next word as its value: that word is
+            // passed over, and the name may still come after it.
+            self.option_values = usize::from(self.after_prefix);
+            return false;
+        }
+        self.expecting = false;
         false
     }
 }
@@ -289,6 +382,12 @@ fn command_is_one_and_chain(command: &str, argv: &[command_lex::ArgvToken<'_>]) 
 
 fn is_operator(token: &command_lex::ArgvToken<'_>) -> bool {
     !token.quoted && matches!(token.value.as_str(), "|" | "||" | "&&" | ";" | "&")
+}
+
+/// Whether `token` opens or closes a subshell or a group, after which a
+/// command's name may come.
+fn is_group_mark(token: &command_lex::ArgvToken<'_>) -> bool {
+    !token.quoted && token.value.len() == 1 && SCOPE_BRACKETS.contains(token.value.as_str())
 }
 
 /// Whether any word of `text` could start git, splitting at whatever a shell
