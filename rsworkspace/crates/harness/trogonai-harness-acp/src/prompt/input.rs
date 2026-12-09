@@ -23,7 +23,6 @@ use trogonai_harness_host::fs::FileSystem;
 use trogonai_harness_images::store::{SnapshotDirectory, SnapshotFailureError};
 use trogonai_harness_images::{
     CaptureAbandonedError, CaptureBudget, MAX_IMAGE_BYTES, capture_rejection_notice, image_placeholder,
-    write_image_placeholder,
 };
 use trogonai_harness_text::base64;
 use trogonai_harness_types::chat::Message;
@@ -445,7 +444,7 @@ pub async fn parse_prompt_input_with_first_image_id(
                     .checked_add(pending_images.len())
                     .ok_or(PromptInputFailure::InvalidPromptImage)?;
                 begin_block(&mut text);
-                write_image_placeholder(&mut text, image_id).expect("a string accepts a placeholder");
+                text.push_str(&image_placeholder(image_id));
                 pending_images.push(PendingPromptImage {
                     id: image_id,
                     bytes: decoded,

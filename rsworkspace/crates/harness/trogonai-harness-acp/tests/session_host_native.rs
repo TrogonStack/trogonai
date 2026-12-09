@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 //! Shared session ownership across native worker teardown and callback process loss.
 
 #![cfg(unix)]

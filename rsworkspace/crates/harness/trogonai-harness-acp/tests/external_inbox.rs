@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 //! External completion intake through the public journal and claimed host seam.
 
 use std::collections::HashMap;

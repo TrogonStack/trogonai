@@ -280,10 +280,15 @@ pub fn prompt_response(
     usage: Option<ProviderUsage>,
 ) -> Option<serde_json::Value> {
     match version {
-        ProtocolVersion::V1 => Some(
-            serde_json::from_str(&v1::prompt_response(reason, usage))
-                .expect("a prompt response is built from quoted names and counts"),
-        ),
+        ProtocolVersion::V1 => {
+            #[expect(
+                clippy::expect_used,
+                reason = "a prompt response is built from quoted names and counts, which always parses"
+            )]
+            let response = serde_json::from_str(&v1::prompt_response(reason, usage))
+                .expect("a prompt response is built from quoted names and counts");
+            Some(response)
+        }
         ProtocolVersion::V2 => None,
     }
 }

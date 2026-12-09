@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 //! Host provider authority at the public runtime boundary.
 
 #![cfg(unix)]

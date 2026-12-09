@@ -128,7 +128,8 @@ impl ActiveToolSet {
                     &mut registry,
                     provider.clone(),
                     connection.subagent_worktrees && handles.host.platform.process().is_some(),
-                );
+                )
+                .map_err(|_| ParseError::InvalidHostTool)?;
             }
             if handles.cfg.allow_native_tools {
                 register_shell_tool(&mut registry, handles);

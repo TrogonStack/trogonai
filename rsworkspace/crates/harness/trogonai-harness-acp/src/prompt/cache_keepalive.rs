@@ -16,7 +16,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
@@ -122,7 +122,7 @@ impl CacheKeepAlive {
 
     /// What the re-sends finished so far cost, each once.
     pub(crate) fn take_usage(&self) -> Vec<ProviderUsage> {
-        std::mem::take(&mut *self.usage.lock().expect("keep-alive usage lock"))
+        std::mem::take(&mut *lock_usage(&self.usage))
     }
 }
 
@@ -229,7 +229,7 @@ fn keep_warm(
             return;
         };
         let read = spent.cache_read_tokens.is_some_and(|tokens| tokens > 0);
-        usage.lock().expect("keep-alive usage lock").push(spent);
+        lock_usage(usage).push(spent);
         // A miss wrote the entry again at full price. Its prefix no longer
         // matches, or it expired anyway, and later re-sends would keep paying.
         if !read {
@@ -249,6 +249,15 @@ async fn resend(provider: &dyn StreamProvider, request: ProviderRequest) -> Opti
         }
     }
     spent
+}
+
+/// Takes the costs of finished re-sends.
+#[expect(
+    clippy::expect_used,
+    reason = "a poisoned lock means another thread already panicked mid-update"
+)]
+fn lock_usage(usage: &Mutex<Vec<ProviderUsage>>) -> MutexGuard<'_, Vec<ProviderUsage>> {
+    usage.lock().expect("keep-alive usage lock")
 }
 
 #[cfg(test)]
