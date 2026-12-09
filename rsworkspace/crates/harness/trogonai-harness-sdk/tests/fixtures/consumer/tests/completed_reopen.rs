@@ -371,18 +371,19 @@ impl StreamProvider for ProfileProvider {
                     .iter()
                     .map(|message| (**message).clone())
                     .collect();
-                let final_index = suffix.len() - 2;
-                if final_index == 1 {
-                    assert!(matches!(&suffix[0], Message::User { content, images }
+                // The answer, then the files its turn touched when it touched
+                // any, then the next prompt.
+                if suffix.len() == 3 {
+                    assert!(matches!(&suffix[1], Message::User { content, images }
                         if content.starts_with("Session file evidence from previous tool execution. Re-read stale paths before relying on exact contents:\n- ")
                             && images.is_empty()));
                 }
                 assert!(
-                    matches!(&suffix[final_index], Message::Assistant { content: Some(content), tool_calls, .. }
+                    matches!(&suffix[0], Message::Assistant { content: Some(content), tool_calls, .. }
                     if content == FIRST_FINAL && tool_calls.is_empty())
                 );
                 assert!(
-                    matches!(&suffix[final_index + 1], Message::User { content, images }
+                    matches!(&suffix[suffix.len() - 1], Message::User { content, images }
                     if content == SECOND && images.is_empty())
                 );
                 if matches!(self.mode, ProfileProviderMode::Volatile) {

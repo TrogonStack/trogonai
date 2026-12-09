@@ -783,3 +783,7 @@ pub(crate) const WRITABLE_TRACE_SCOPE: &str = "session";
 
 /// Which question this module asks of every directory it walks.
 pub(crate) const MODE: DiscoveryMode = DiscoveryMode::WorkspaceWritableLast;
+
+/// When history trimming has to cut, it cuts this share of the budget more than
+/// it must, so the next turns fit without another cut.
+pub(crate) const HISTORY_TRIM_HEADROOM_DIVISOR: usize = 4;
