@@ -158,6 +158,37 @@ rerun noise. Read with that caveat:
   model, so a per-model edit tool needs a model trained on one format to show
   a gain first.
 
+#### Sealed rerun: the table above leaked upstream fixes
+
+The runs above had full network access, and agents used it to look up the
+upstream fix. The prompt names the issue, the workspace directory carried the
+fix's pull request number, and agents fetched the diff with a web fetch tool or
+`curl` against the GitHub API. A run that got the diff passed almost every
+time. Runs that fetched a diff, per arm of the table above: opencode 5, pi 8,
+`main` 1, finish review off 2, offload at 16 KiB 2, `apply_patch` 1. Earlier
+batches on this suite show the same pattern: opencode 10–25% of runs, pi
+6–25%, ours 0–6%.
+
+The bench now runs each task container with no network except a socket to the
+model proxy. The same suite, same model and settings, sealed, 2026-12-08:
+
+| Arm | Passed | Input tokens | Uncached input | Model calls | Median wall |
+|---|---:|---:|---:|---:|---:|
+| `main` | 28/32 | 56.0M | 1.77M | 1,204 | 314 s |
+| opencode | 30/32 | 50.9M | 2.22M | 1,035 | 307 s |
+| pi | 27/32 | 42.8M | 1.68M | 995 | 275 s |
+
+A scan of every sealed transcript found no fetched upstream diff.
+
+- No arm fixes `sqlglot-9330` without the upstream diff; its earlier passes
+  were copies.
+- The pass gaps stay within noise, so the conclusions above hold. The
+  comparisons between `main` variants were hurt least, since our harness
+  fetched least.
+- Every arm read more input sealed (`main` 36.7M to 56.0M), so token totals
+  from unsealed runs understate the cost of solving the bugs, most for the
+  arms that fetched most.
+
 ## Conclusions
 
 - Neither of the two most-measured qwen changes should be scoped to qwen.
