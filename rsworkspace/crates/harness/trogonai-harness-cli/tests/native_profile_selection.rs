@@ -1,6 +1,7 @@
 //! Profile selection changes trogonai storage without changing a spawned server's home.
 
 #![cfg(unix)]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{PermissionsExt, symlink};

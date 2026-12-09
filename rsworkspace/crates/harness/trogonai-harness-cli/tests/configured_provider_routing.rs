@@ -1,6 +1,7 @@
 //! Native configured-route regression with non-loopback network denied.
 
 #![cfg(target_os = "macos")]
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

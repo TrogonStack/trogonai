@@ -4,6 +4,7 @@
 //! endpoint with the conversation's session header and a model listing.
 
 #![cfg(unix)]
+#![allow(clippy::panic, clippy::unwrap_used)]
 
 use std::io::{Read, Write};
 use std::net::TcpListener;

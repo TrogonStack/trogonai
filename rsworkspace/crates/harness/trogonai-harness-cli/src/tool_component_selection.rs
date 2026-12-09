@@ -197,8 +197,10 @@ fn prepared_cache(profile: &Path) -> Option<PathBuf> {
     let store = trogonai_harness_host::PrivateStore::new(trogonai_harness_host_native::open_private_dir(profile).ok()?);
     futures_executor::block_on(async {
         let mut level = store;
-        for name in ["cache", "tool-components"] {
-            let name = trogonai_harness_host::LeafName::new(name).expect("a static leaf");
+        for name in [
+            const { trogonai_harness_host::LeafName::from_static("cache") },
+            const { trogonai_harness_host::LeafName::from_static("tool-components") },
+        ] {
             level = level.child(&name).await.ok()?;
         }
         Some(())

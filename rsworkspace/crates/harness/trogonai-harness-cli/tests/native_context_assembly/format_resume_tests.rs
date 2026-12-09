@@ -1,4 +1,5 @@
 //! Paired cold-resume experiment using the native ACP process and real shell tool.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use super::*;
 use std::fs;

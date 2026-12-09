@@ -201,7 +201,7 @@ fn finish_json_line(root: Map<String, Value>, stream: bool) -> String {
     } else {
         root
     };
-    let mut out = serde_json::to_string(&Value::Object(root)).expect("json values serialize infallibly");
+    let mut out = Value::Object(root).to_string();
     out.push('\n');
     out
 }
@@ -490,9 +490,7 @@ struct AbsentMigrationSettings;
 #[async_trait::async_trait]
 impl MigrationSettings for AbsentMigrationSettings {
     async fn for_workspace(&self, _workspace_root: &WorkspaceRoot) -> DurableSessionPreferences {
-        DurableSessionPreferences::new(
-            ModelId::new(ABSENT_SESSION_DEFAULT_MODEL).expect("the built-in default is valid"),
-        )
+        DurableSessionPreferences::new(const { ModelId::from_static(ABSENT_SESSION_DEFAULT_MODEL) })
     }
 }
 
@@ -674,8 +672,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             .cloned()
             .unwrap_or_else(|| trogonai_harness_types::Profile::in_home(&self.deps.home));
         let display_root = selected.sessions_dir();
-        let workspace_root = WorkspaceRoot::new(&self.workspace_root.to_string_lossy())
-            .expect("a run's workspace root is validated absolute before AskContext is built");
+        let workspace_root =
+            WorkspaceRoot::new(&self.workspace_root.to_string_lossy()).ok_or_else(|| InitializeSessionStoresError {
+                message: "trogonai-agent ask: the workspace root cannot name a session workspace".to_owned(),
+            })?;
 
         let store_host = trogonai_harness_config::settings_store::StoreHost::new(
             Arc::clone(&self.deps.clock),
@@ -686,7 +686,9 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             Some(handle) => {
                 let home = trogonai_harness_host::PrivateStore::new(Arc::clone(handle))
                     .with_profile(&selected)
-                    .expect("validated selected profile");
+                    .map_err(|error| InitializeSessionStoresError {
+                        message: format!("trogonai-agent ask: cannot open the selected profile: {error}"),
+                    })?;
                 let root = SessionsRoot::from_profile(handle.as_ref(), &selected, SessionOpenMode::Writable)
                     .await
                     .unwrap_or_else(|_| SessionsRoot::absent(display_root.clone()));

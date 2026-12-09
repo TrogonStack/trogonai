@@ -1,3 +1,5 @@
+#![allow(clippy::panic, clippy::unwrap_used)]
+
 use std::any::Any;
 use std::future::poll_fn;
 use std::os::unix::fs::DirBuilderExt;

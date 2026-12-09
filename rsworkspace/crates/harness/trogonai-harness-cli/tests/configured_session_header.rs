@@ -3,6 +3,7 @@
 //! binary.
 
 #![cfg(unix)]
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpListener;

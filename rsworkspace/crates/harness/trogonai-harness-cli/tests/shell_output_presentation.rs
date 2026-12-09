@@ -1,5 +1,6 @@
 //! Drives the real `trogonai-agent acp` binary through a shell call and checks what the
 //! client is shown for the finished call, live and replayed by `session/load`.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;

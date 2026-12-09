@@ -1,4 +1,5 @@
 //! Validation repair journeys for native checkpoint publication.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 use super::*;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;

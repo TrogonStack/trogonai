@@ -3,6 +3,7 @@
 //! Included by `#[path]` into more than one test binary, each of which only
 //! uses the part of the client its own scenarios need.
 #![allow(dead_code)]
+#![allow(clippy::expect_used, clippy::panic)]
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;

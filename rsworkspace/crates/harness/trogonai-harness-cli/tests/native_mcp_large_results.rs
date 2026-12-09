@@ -1,4 +1,5 @@
 //! Large MCP text must survive native saved turns without growing model output.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::path::Path;
 use std::process::{Command, Stdio};

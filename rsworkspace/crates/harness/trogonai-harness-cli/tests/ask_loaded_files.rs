@@ -1,6 +1,7 @@
 //! Drives the real `trogonai-agent` binary through `trogonai-agent ask --json` twice
 //! against the scripted provider, changing one skill file in between, and reads
 //! which loaded file the two result objects disagree about.
+#![allow(clippy::expect_used, clippy::panic)]
 
 use std::path::Path;
 use std::process::{Command, Output};

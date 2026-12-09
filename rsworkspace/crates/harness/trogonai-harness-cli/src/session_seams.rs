@@ -50,8 +50,7 @@ impl WorkspaceMigrationSettings {
 #[async_trait::async_trait]
 impl MigrationSettings for WorkspaceMigrationSettings {
     async fn for_workspace(&self, workspace_root: &WorkspaceRoot) -> DurableSessionPreferences {
-        let default_model =
-            trogonai_harness_types::id::ModelId::new(DEFAULT_MODEL).expect("the built-in default is valid");
+        let default_model = const { trogonai_harness_types::id::ModelId::from_static(DEFAULT_MODEL) };
 
         let selected = self
             .home

@@ -1,4 +1,5 @@
 //! Execution policy must be validated before any native command surface starts.
+#![allow(clippy::expect_used, clippy::panic)]
 
 use std::os::unix::ffi::OsStringExt;
 use std::process::Command;

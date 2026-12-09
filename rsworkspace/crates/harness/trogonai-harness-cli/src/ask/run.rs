@@ -333,16 +333,12 @@ impl StandardInput for NativeAskInput {
         }
         if self.pending.is_empty() {
             // Prompt parsing owns stdin before the first interactive read.
-            if self.reader.is_none() {
-                self.reader = Some(NativeAsyncStandardInput::new()?);
-            }
+            let reader = match &mut self.reader {
+                Some(reader) => reader,
+                None => self.reader.insert(NativeAsyncStandardInput::new()?),
+            };
             let mut chunk = [0; 4096];
-            let count = self
-                .reader
-                .as_mut()
-                .expect("the reader is initialized")
-                .read(&mut chunk)
-                .await?;
+            let count = reader.read(&mut chunk).await?;
             self.pending.extend(&chunk[..count]);
         }
         let line = self
@@ -351,8 +347,8 @@ impl StandardInput for NativeAskInput {
             .position(|byte| *byte == b'\n')
             .map_or(self.pending.len(), |index| index + 1);
         let count = buffer.len().min(line);
-        for byte in &mut buffer[..count] {
-            *byte = self.pending.pop_front().expect("the buffered count was measured");
+        for (slot, byte) in buffer.iter_mut().zip(self.pending.drain(..count)) {
+            *slot = byte;
         }
         Ok(count)
     }
@@ -1946,25 +1942,23 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             || history_len != 0
             || result.step_count != 0
             || self.store.is_none()
-            || self
-                .writable
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .is_none()
         {
             return;
         }
-
-        let has_recovery_checkpoint = self
+        let has_recovery_checkpoint = match self
             .writable
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
-            .expect("checked above")
-            .state()
-            .recovery_checkpoint
-            .is_some();
+        {
+            Some(writable) => writable.state().recovery_checkpoint.is_some(),
+            None => return,
+        };
         if has_recovery_checkpoint {
+            #[expect(
+                clippy::expect_used,
+                reason = "the session found open above stays in place: nothing between takes it, and the checkpoint clear puts it back"
+            )]
             let mut writable = self
                 .writable
                 .lock()
@@ -1998,6 +1992,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             .clear_web_fetch_artifacts();
         self.subagent_host = None;
 
+        #[expect(
+            clippy::expect_used,
+            reason = "the session found open above stays in place: nothing between takes it, and the checkpoint clear puts it back"
+        )]
         let loaded = self
             .writable
             .lock()
@@ -2627,61 +2625,67 @@ fn build_native_run_deps(
         .and_then(|profile| profile.root().parent())
         .map(Path::to_path_buf)
         .unwrap_or_default();
-    let home_dir = match selected.as_ref() {
+    // The opened directory travels with the profile it was opened for.
+    let profile_dir = match selected.as_ref() {
         Some(profile) => trogonai_harness_host_native::open_profile_parent(profile, tool_home.as_deref(), true)
-            .map_err(|error| io::Error::other(error.to_string()))?,
+            .map_err(|error| io::Error::other(error.to_string()))?
+            .map(|handle| (handle, profile)),
         None => None,
     };
+    let home_dir = profile_dir.as_ref().map(|(handle, _)| Arc::clone(handle));
     let image_snapshot_private_dir = home_dir.clone();
-    let usage_ledger = home_dir.as_ref().map(|handle| {
-        Arc::new(trogonai_harness_usage_ledger::local::SignInLedger::new(
-            trogonai_harness_host::PrivateStore::new(Arc::clone(handle))
-                .with_profile(selected.as_ref().expect("a profile opened its parent"))
-                .expect("validated profile"),
-            Arc::clone(&clock),
-            Arc::clone(&timer),
-            Arc::clone(&entropy),
-        )) as Arc<dyn trogonai_harness_usage::local::Ledger>
-    });
+    let usage_ledger = profile_dir
+        .as_ref()
+        .map(
+            |(handle, profile)| -> io::Result<Arc<dyn trogonai_harness_usage::local::Ledger>> {
+                let store = trogonai_harness_host::PrivateStore::new(Arc::clone(handle))
+                    .with_profile(profile)
+                    .map_err(|error| io::Error::other(error.to_string()))?;
+                Ok(Arc::new(trogonai_harness_usage_ledger::local::SignInLedger::new(
+                    store,
+                    Arc::clone(&clock),
+                    Arc::clone(&timer),
+                    Arc::clone(&entropy),
+                )))
+            },
+        )
+        .transpose()?;
     let http: Arc<dyn trogonai_harness_host::HttpTransport> = Arc::new(NativeHttpTransport::new());
     let secrets: Arc<dyn trogonai_harness_host::SecretStore> = Arc::new(trogonai_harness_host::NoSecretStore);
-    let mcp_seams = home_dir.as_ref().map(|handle| {
-        Rc::new(
-            AskMcpSeams::new(
-                Arc::clone(handle),
-                Arc::clone(&http),
-                Arc::clone(&secrets),
-                Arc::clone(&clock),
-                Arc::clone(&timer),
-                Arc::clone(&entropy),
-                crate::entry::Build::current().version,
-            )
-            .with_profile_directory(
-                trogonai_harness_host::LeafName::new(
-                    selected
-                        .as_ref()
-                        .expect("a profile opened its parent")
-                        .root()
-                        .file_name()
-                        .unwrap()
-                        .to_str()
-                        .unwrap(),
+    let mcp_seams = profile_dir
+        .as_ref()
+        .map(|(handle, profile)| -> io::Result<_> {
+            let profile_directory = profile
+                .root()
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| trogonai_harness_host::LeafName::new(name).ok())
+                .ok_or_else(|| io::Error::other("the selected profile directory has no usable name"))?;
+            Ok(Rc::new(
+                AskMcpSeams::new(
+                    Arc::clone(handle),
+                    Arc::clone(&http),
+                    Arc::clone(&secrets),
+                    Arc::clone(&clock),
+                    Arc::clone(&timer),
+                    Arc::clone(&entropy),
+                    crate::entry::Build::current().version,
                 )
-                .expect("validated profile leaf"),
-            ),
-        )
-    });
+                .with_profile_directory(profile_directory),
+            ))
+        })
+        .transpose()?;
     let store_host = trogonai_harness_config::settings_store::StoreHost::new(
         Arc::clone(&clock),
         Arc::clone(&timer),
         Arc::clone(&entropy),
     );
-    let settings_store = home_dir
+    let settings_store = profile_dir
         .as_ref()
-        .and_then(|handle| {
+        .and_then(|(handle, profile)| {
             futures_executor::block_on(trogonai_harness_config::settings_store::Store::from_profile(
                 handle.as_ref(),
-                selected.as_ref().expect("a profile opened its parent"),
+                profile,
                 trogonai_harness_config::OpenMode::Writable,
                 store_host,
             ))
@@ -3259,6 +3263,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
             &ctx.context_limits,
             None,
         ));
+        #[expect(clippy::expect_used, reason = "the catalog was stored just above")]
         let retained = ctx
             .retained_startup_skills
             .as_ref()
@@ -3736,6 +3741,10 @@ fn discard_pristine_session_default<T: HttpTransport + Clone + 'static>(
     ctx: &AskContext<'_, T>,
     session: NativeWritableSession,
 ) -> Pin<Box<dyn std::future::Future<Output = PristineDiscardDisposition>>> {
+    #[expect(
+        clippy::expect_used,
+        reason = "a pristine session to discard implies a session store was opened"
+    )]
     let store = ctx
         .store
         .clone()
@@ -3852,6 +3861,10 @@ async fn preflight_ask_images<T: HttpTransport + Clone + 'static>(
     options: &mut AskOptions,
     deps: &RunDeps<T>,
 ) -> io::Result<bool> {
+    #[expect(
+        clippy::expect_used,
+        reason = "workspace_root was already validated when AskContext was built"
+    )]
     let root =
         WorkspaceRoot::new(workspace_root).expect("workspace_root was already validated when AskContext was built");
     let reader = ImageReader::new(deps.files.clone());
@@ -3942,6 +3955,10 @@ pub fn fresh_ask_state(
     let now = trogonai_harness_types::UnixMillis::from_system_time(clock.now())
         .unwrap_or(trogonai_harness_types::UnixMillis::new(0));
     let id = trogonai_harness_session::generate_session_id(clock, entropy);
+    #[expect(
+        clippy::expect_used,
+        reason = "a run's workspace root is validated absolute before AskContext is built"
+    )]
     let workspace_root = trogonai_harness_session::layout::WorkspaceRoot::new(&workspace_root.to_string_lossy())
         .expect("a run's workspace root is validated absolute before AskContext is built");
 

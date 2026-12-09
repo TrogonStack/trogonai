@@ -2,6 +2,7 @@
 //! reads the first model request: a run with no MCP server configured is told
 //! nothing about MCP and offered none of its tools, while a run with one, or
 //! with skills the catalog had to leave out, keeps what it needs.
+#![allow(clippy::expect_used)]
 
 use std::path::Path;
 use std::process::{Command, Output};

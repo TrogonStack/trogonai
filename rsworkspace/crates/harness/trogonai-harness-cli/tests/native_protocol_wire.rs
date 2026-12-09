@@ -4,6 +4,7 @@
 //! browser consent, or account credentials. The ignored ACP test requires an
 //! explicitly approved Gateway key via environment. ACP v1 and MCP legacy
 //! revisions are deliberate.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};

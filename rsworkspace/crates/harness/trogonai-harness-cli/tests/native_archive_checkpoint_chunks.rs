@@ -1,5 +1,6 @@
 //! Public native checkpoint publication journeys.
 #![cfg(unix)]
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #[expect(
     dead_code,
     reason = "The shared fixture also covers replacement sync and Drop journeys."

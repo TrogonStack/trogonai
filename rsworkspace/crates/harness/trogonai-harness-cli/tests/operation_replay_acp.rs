@@ -1,5 +1,6 @@
 //! Drives the real `trogonai-agent acp` binary: a prompt a client named is
 //! answered from what the session kept when a fresh process is sent it again.
+#![allow(clippy::expect_used)]
 
 use serde_json::{Value, json};
 

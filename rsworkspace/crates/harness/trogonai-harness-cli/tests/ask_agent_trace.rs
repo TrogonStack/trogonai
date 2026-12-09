@@ -1,5 +1,6 @@
 //! A configured trace must record what the agent loop of `trogonai-agent ask` does, not only
 //! what the host around it does.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::process::Command;
 

@@ -1,4 +1,5 @@
 //! Catalog discovery and ACP controls must describe the same model choices.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;

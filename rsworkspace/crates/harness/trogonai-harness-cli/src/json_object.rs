@@ -15,6 +15,10 @@ pub(crate) fn object<const N: usize>(entries: [(&str, Value); N]) -> Value {
 }
 
 /// Converts one serializable value to JSON, panicking on a serializer failure exactly as an interpolated `json!` value does.
+#[expect(
+    clippy::expect_used,
+    reason = "keeps `json!`'s own behavior, which panics when an interpolated value fails to serialize"
+)]
 pub(crate) fn to_json<T: Serialize + ?Sized>(value: &T) -> Value {
     serde_json::to_value(value).expect("a value interpolated into JSON serializes")
 }

@@ -1,4 +1,5 @@
 //! Native body buffering must not turn a slow reader into a truncated catalog.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
