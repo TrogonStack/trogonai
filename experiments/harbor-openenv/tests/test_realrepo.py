@@ -40,6 +40,11 @@ def test_task_loads_and_is_wired_to_its_upstream_base(task_dir: Path) -> None:
     task = Task(task_dir)
     assert task.config.verifier.network_mode.value == "no-network"
     assert task.config.agent.network_mode.value == "no-network"
+    assert task.config.verifier.environment_mode.value == "separate"
+    [artifact] = task.config.artifacts
+    assert artifact.source == "/workspace"
+    # The grader skips exactly what the artifact leaves out.
+    assert set(artifact.exclude) == grade.UNCOPIED
 
     tests = json.loads((task_dir / "tests" / "config.json").read_text())
     assert tests["fail_to_pass"], (
@@ -56,6 +61,21 @@ def test_task_loads_and_is_wired_to_its_upstream_base(task_dir: Path) -> None:
     assert re.search(r"^diff --git a/\S+\.py ", fix, re.MULTILINE)
 
     for name, text in SHARED.items():
+        assert (task_dir / name).read_text() == text, (
+            f"{name} drifted; rerun generate.py"
+        )
+    values = {
+        "TID": task_dir.name,
+        "REPO": tests["repo"],
+        "PROJECT": tests["repo"].split("/")[1],
+        "ISSUE": str(tests["issue"]),
+        "PR": str(tests["pr"]),
+        "BASE": tests["base"],
+    }
+    for name in generate.FILLED:
+        text = (TEMPLATE / name).read_text()
+        for key, value in values.items():
+            text = text.replace(f"@{key}@", value)
         assert (task_dir / name).read_text() == text, (
             f"{name} drifted; rerun generate.py"
         )
@@ -96,3 +116,66 @@ def test_score_needs_every_fail_to_pass_and_pass_to_pass_test() -> None:
     assert unfixed["fail_to_pass"] == "0/1"
 
     assert not grade.score(config, {"t::fixed": "skipped", "t::kept": "passed"})["pass"]
+
+
+def tree(root: Path, files: dict[str, str]) -> Path:
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    return root
+
+
+@pytest.mark.parametrize("srcdir", ["", "src"])
+def test_adopt_changes_keeps_only_package_source(tmp_path: Path, srcdir: str) -> None:
+    pkg = str(Path(srcdir, "lib"))
+    base = tree(
+        tmp_path / "base",
+        {
+            f"{pkg}/__init__.py": "",
+            f"{pkg}/core.py": "bug",
+            f"{pkg}/old.py": "x",
+            f"{pkg}/tests/test_core.py": "t",
+            "tests/test_lib.py": "t",
+            "setup.py": "s",
+            "docs/index.md": "d",
+        },
+    )
+    agent = tree(
+        tmp_path / "agent",
+        {
+            f"{pkg}/__init__.py": "",
+            f"{pkg}/core.py": "fixed",
+            f"{pkg}/helper.py": "new",
+            f"{pkg}/tests/test_core.py": "weakened",
+            f"{pkg}/conftest.py": "forge",
+            f"{pkg}/hook.pth": "import os",
+            "tests/test_lib.py": "weakened",
+            "conftest.py": "forge",
+            "pytest/__init__.py": "shadow",
+            "sitecustomize.py": "forge",
+            "setup.py": "changed",
+            "docs/index.md": "d",
+        },
+    )
+    changes = grade.adopt_changes(agent, base, srcdir)
+
+    assert changes["adopted"] == sorted(
+        [f"{pkg}/core.py", f"{pkg}/helper.py", f"{pkg}/old.py"]
+    )
+    assert (base / pkg / "core.py").read_text() == "fixed"
+    assert (base / pkg / "helper.py").read_text() == "new"
+    assert not (base / pkg / "old.py").exists()
+
+    assert set(changes["ignored"]) == {
+        f"{pkg}/tests/test_core.py",
+        f"{pkg}/conftest.py",
+        f"{pkg}/hook.pth",
+        "tests/test_lib.py",
+        "conftest.py",
+        "pytest/__init__.py",
+        "sitecustomize.py",
+        "setup.py",
+    }
+    assert (base / pkg / "tests" / "test_core.py").read_text() == "t"
+    assert not (base / "conftest.py").exists()
+    assert not (base / "pytest").exists()
