@@ -36,6 +36,15 @@ pub enum MachineError {
     CheckpointIdentity,
     #[error("checkpoint state digest differs")]
     CheckpointIntegrity,
+    #[cfg(feature = "exception-retirement-observation")]
+    #[error("exception retirement observation execution failed")]
+    ExceptionRetirementExecution,
+    #[cfg(feature = "exception-retirement-observation")]
+    #[error("exception retirement observation fuel exhausted")]
+    ExceptionRetirementOutOfFuel,
+    #[cfg(feature = "exception-retirement-observation")]
+    #[error("exception retirement observation fuel control failed")]
+    ExceptionRetirementFuel,
     #[error("boot observation execution failed")]
     BootObservationExecution,
     #[error("boot observation fuel control failed")]

@@ -17,6 +17,13 @@ use zeroize::Zeroizing;
 use crate::control_bridge::ControlBridge;
 use trogon_sandbox_wasm_machine::{packed_disk, read_limited};
 
+mod cold_phase;
+use cold_phase::{ColdPhase, ColdPhaseJournal};
+#[cfg(feature = "exception-retirement-observation")]
+mod cold_exception;
+mod cold_wait;
+use cold_wait::{ColdWait, ColdWaitJournal, WaitDriver, WaitEvidence};
+
 type TestResult = Result<(), Box<dyn Error>>;
 
 struct UartTrace {
@@ -99,44 +106,77 @@ fn await_receipt(machine: &mut Machine, receipt: &str, tick: impl FnMut(&mut Mac
     wait_for_uart(machine, receipt, Duration::from_secs(90), tick)
 }
 
+struct MachineWait<'a, T> {
+    machine: &'a mut Machine,
+    tick: T,
+    start: Instant,
+    trace: Option<UartTrace>,
+}
+
+impl<T: FnMut(&mut Machine, &mut WaitEvidence) -> TestResult> WaitDriver for MachineWait<'_, T> {
+    fn elapsed(&self) -> Duration {
+        self.start.elapsed()
+    }
+
+    fn open_trace(&mut self) -> TestResult {
+        self.trace = UartTrace::open()?;
+        Ok(())
+    }
+
+    fn step(&mut self, budget: NonZeroU32) -> Result<trogon_sandbox_wasm_machine::MachineStep, Box<dyn Error>> {
+        Ok(self.machine.step(budget)?)
+    }
+
+    fn capture(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.trace.as_mut().map_or(Ok(()), |trace| trace.append(bytes))
+    }
+
+    fn location(&mut self) -> Result<trogon_sandbox_wasm_machine::ExecutionLocation, Box<dyn Error>> {
+        Ok(self.machine.execution_location()?)
+    }
+
+    fn tick(&mut self, evidence: &mut WaitEvidence) -> TestResult {
+        (self.tick)(self.machine, evidence)
+    }
+
+    fn trace_write_failed(&mut self, error: &std::io::Error) {
+        eprintln!("UART trace write failed: {error}");
+    }
+
+    fn retain_failure(&mut self) {
+        retain_failure_checkpoint(self.machine);
+    }
+}
+
 fn wait_for_uart(
     machine: &mut Machine,
     receipt: &str,
     limit: Duration,
     mut tick: impl FnMut(&mut Machine) -> TestResult,
 ) -> TestResult {
-    let start = Instant::now();
-    let mut trace = UartTrace::open()?;
-    let mut output = Vec::new();
-    let mut total = 0u64;
-    while start.elapsed() < limit {
-        let batch = machine.step(NonZeroU32::new(300_000).ok_or("step budget")?)?;
-        let captured = trace.as_mut().map_or(Ok(()), |trace| trace.append(&batch.console));
-        total += batch.console.len() as u64;
-        output.extend(batch.console.into_iter().filter(|b| *b != b'\r'));
-        if output.windows(receipt.len()).any(|w| w == receipt.as_bytes()) {
-            captured?;
-            return Ok(());
-        }
-        if matches!(batch.disposition, MachineDisposition::Halted { .. }) {
-            if let Err(error) = captured {
-                eprintln!("UART trace write failed: {error}");
-            }
-            let failure = format!("guest halted at {}", machine.execution_location()?);
-            retain_failure_checkpoint(machine);
-            return Err(failure.into());
-        }
-        captured?;
-        let discard = output.len().saturating_sub(receipt.len() - 1);
-        output.drain(..discard);
-        tick(machine)?;
-    }
-    let failure = format!(
-        "timed out waiting for {receipt:?} after {total} UART bytes at {}",
-        machine.execution_location()?
-    );
-    retain_failure_checkpoint(machine);
-    Err(failure.into())
+    wait_for_uart_observed(machine, receipt, limit, &mut WaitEvidence::disabled(), |machine, _| {
+        tick(machine)
+    })
+}
+
+fn wait_for_uart_observed(
+    machine: &mut Machine,
+    receipt: &str,
+    limit: Duration,
+    evidence: &mut WaitEvidence,
+    tick: impl FnMut(&mut Machine, &mut WaitEvidence) -> TestResult,
+) -> TestResult {
+    let mut driver = MachineWait {
+        machine,
+        tick,
+        start: Instant::now(),
+        trace: None,
+    };
+    cold_wait::wait_for_uart(&mut driver, receipt, limit, evidence)
+}
+
+fn await_receipt_observed(machine: &mut Machine, receipt: &str, evidence: &mut WaitEvidence) -> TestResult {
+    wait_for_uart_observed(machine, receipt, Duration::from_secs(90), evidence, |_, _| Ok(()))
 }
 
 fn fixture_runtime(module: &Path) -> Result<Runtime, Box<dyn Error>> {
@@ -266,35 +306,74 @@ fn first_party_wasmtime_restored_state_shell_file_probe() -> TestResult {
 #[test]
 #[ignore = "requires operator-provided Darwin boot assets and the compiled first-party core"]
 fn first_party_wasmtime_cold_shell_persists_a_file() -> TestResult {
-    let dir = PathBuf::from(std::env::var_os("SANDBOX_WASM_FIXTURES").ok_or("missing fixture directory")?);
-    let core = PathBuf::from(std::env::var_os("SANDBOX_ARM64_CORE").ok_or("missing SANDBOX_ARM64_CORE")?);
-    let runtime = fixture_runtime(&core)?;
-    let disk = packed_disk::load(&dir.join("disk.json"))?;
-    let mut guest = runtime.cold_boot(
-        disk.clone(),
-        ColdBoot {
-            memory_mib: NonZeroU32::new(512).ok_or("memory budget")?,
-            kernel: &read_limited(&dir.join("kernel"), 256 << 20)?,
-            initrd: Initrd::Gzip(&read_limited(&dir.join("initrd.cpio.gz"), 512 << 20)?),
-            arguments: "serial=3 rd=disk0s2 -s",
-        },
-    )?;
+    let mut phases = ColdPhaseJournal::from_environment()?;
+    let mut waits = ColdWaitJournal::from_environment()?;
+    let (dir, runtime, disk) = phases.run(ColdPhase::Setup, || {
+        let dir = PathBuf::from(std::env::var_os("SANDBOX_WASM_FIXTURES").ok_or("missing fixture directory")?);
+        let core = PathBuf::from(std::env::var_os("SANDBOX_ARM64_CORE").ok_or("missing SANDBOX_ARM64_CORE")?);
+        let runtime = fixture_runtime(&core)?;
+        let disk = packed_disk::load(&dir.join("disk.json"))?;
+        Ok((dir, runtime, disk))
+    })?;
+    let mut guest = phases.run(ColdPhase::ColdBoot, || {
+        Ok(runtime.cold_boot(
+            disk.clone(),
+            ColdBoot {
+                memory_mib: NonZeroU32::new(512).ok_or("memory budget")?,
+                kernel: &read_limited(&dir.join("kernel"), 256 << 20)?,
+                initrd: Initrd::Gzip(&read_limited(&dir.join("initrd.cpio.gz"), 512 << 20)?),
+                arguments: "serial=3 rd=disk0s2 -s",
+            },
+        )?)
+    })?;
     let mut retry = Instant::now();
-    wait_for_uart(&mut guest, "\nDarwin arm64\n", Duration::from_secs(600), |machine| {
-        if Instant::now() >= retry {
-            machine.write_console(b"\runame -s -m\r")?;
-            retry = Instant::now() + Duration::from_secs(4);
-        }
-        Ok(())
+    #[cfg(feature = "exception-retirement-observation")]
+    let mut exception_observation = cold_exception::FirstShellObservation::default();
+    phases.run(ColdPhase::FirstShell, || {
+        waits.run(ColdWait::FirstShell, |evidence| {
+            wait_for_uart_observed(
+                &mut guest,
+                "\nDarwin arm64\n",
+                Duration::from_secs(600),
+                evidence,
+                |machine, evidence| {
+                    let operation: TestResult = (|| {
+                        if Instant::now() >= retry {
+                            evidence.write(b"\runame -s -m\r", |input| machine.write_console(input))?;
+                            retry = Instant::now() + Duration::from_secs(4);
+                        }
+                        Ok(())
+                    })();
+                    #[cfg(feature = "exception-retirement-observation")]
+                    {
+                        exception_observation.after_operation(machine, operation)
+                    }
+                    #[cfg(not(feature = "exception-retirement-observation"))]
+                    {
+                        operation
+                    }
+                },
+            )
+        })
     })?;
     let checksum = "\n2747902096 16 /tmp/first-party-wasmtime-state\n";
-    guest.write_console(b"printf 'Goodbye, World!\\n' >/tmp/first-party-wasmtime-state && sync && cksum /tmp/first-party-wasmtime-state\r")?;
-    await_receipt(&mut guest, checksum, |_| Ok(()))?;
-    let saved = guest.checkpoint()?;
+    phases.run(ColdPhase::FileChecksum, || {
+        waits.run(ColdWait::FileChecksum, |evidence| {
+            evidence.write(b"printf 'Goodbye, World!\\n' >/tmp/first-party-wasmtime-state && sync && cksum /tmp/first-party-wasmtime-state\r", |input| guest.write_console(input))?;
+            await_receipt_observed(&mut guest, checksum, evidence)
+        })
+    })?;
+    let saved = phases.run(ColdPhase::Capture, || Ok(guest.checkpoint()?))?;
     drop(guest);
-    let mut restored = runtime.restore_checkpoint(disk, &saved)?;
-    restored.write_console(b"\rcksum /tmp/first-party-wasmtime-state\r")?;
-    await_receipt(&mut restored, checksum, |_| Ok(()))
+    let mut restored = phases.run(ColdPhase::Restore, || Ok(runtime.restore_checkpoint(disk, &saved)?))?;
+    phases.run(ColdPhase::RestoreChecksum, || {
+        waits.run(ColdWait::RestoreChecksum, |evidence| {
+            evidence.write(b"\rcksum /tmp/first-party-wasmtime-state\r", |input| {
+                restored.write_console(input)
+            })?;
+            await_receipt_observed(&mut restored, checksum, evidence)
+        })
+    })
 }
 
 #[test]

@@ -430,3 +430,74 @@ impl Machine {
 
 #[cfg(test)]
 mod boot_observation_tests;
+
+#[cfg(feature = "exception-retirement-observation")]
+impl Machine {
+    const EXCEPTION_RETIREMENT_FUEL_CAP: u64 = 1_000_000;
+
+    fn exception_retirement_call_error(error: MachineError) -> MachineError {
+        if let MachineError::Wasm(error) = error
+            && error
+                .downcast_ref::<wasmtime::Trap>()
+                .is_some_and(|trap| matches!(trap, wasmtime::Trap::OutOfFuel))
+        {
+            MachineError::ExceptionRetirementOutOfFuel
+        } else {
+            MachineError::ExceptionRetirementExecution
+        }
+    }
+
+    pub fn exception_retirement_observation(&mut self) -> Result<crate::ExceptionRetirementObservation, MachineError> {
+        use crate::ExceptionRetirementObservation as Observation;
+
+        if self.poisoned {
+            return Err(MachineError::ExceptionRetirementExecution);
+        }
+        let export = "vm_exception_retirement_word";
+        if !self.has_export(export) {
+            return Ok(Observation::missing_export());
+        }
+        if self
+            .instance
+            .get_typed_func::<(i32, i32), i64>(&mut self.store, export)
+            .is_err()
+        {
+            return Ok(Observation::wrong_signature());
+        }
+        let saved_fuel = self
+            .store
+            .get_fuel()
+            .map_err(|_| MachineError::ExceptionRetirementFuel)?;
+        if self
+            .store
+            .set_fuel(self.fuel.min(Self::EXCEPTION_RETIREMENT_FUEL_CAP))
+            .is_err()
+        {
+            let _ = self.store.set_fuel(saved_fuel);
+            return Err(MachineError::ExceptionRetirementFuel);
+        }
+        let observed = (|| {
+            let header = self
+                .call::<_, i64>(export, (1, 0))
+                .map_err(Self::exception_retirement_call_error)?;
+            if let Some(refusal) = Observation::header_refusal(header) {
+                return Ok(refusal);
+            }
+            let mut words = [0; 22];
+            words[0] = header;
+            for (index, word) in words.iter_mut().enumerate().skip(1) {
+                *word = self
+                    .call::<_, i64>(export, (1, index as i32))
+                    .map_err(Self::exception_retirement_call_error)?;
+            }
+            Ok(Observation::decode(words))
+        })();
+        self.store
+            .set_fuel(saved_fuel)
+            .map_err(|_| MachineError::ExceptionRetirementFuel)?;
+        observed
+    }
+}
+
+#[cfg(test)]
+mod exception_retirement_tests;
