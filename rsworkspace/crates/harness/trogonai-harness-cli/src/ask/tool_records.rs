@@ -152,25 +152,18 @@ fn append_tool_call_record(
     explicit_error_code: Option<&str>,
 ) {
     let is_shell = call.name.as_str() == "shell";
-    let action = if is_shell && error_category.is_some() {
-        shell_action_for_call(call)
-    } else {
-        None
-    };
-    let error_code = if is_shell && error_category.is_some() {
-        Some(
-            explicit_error_code
-                .map(str::to_owned)
-                .unwrap_or_else(|| shell_failure_code(error_category.expect("checked above"), result)),
-        )
-    } else {
-        None
-    };
+    let shell_failure = error_category.filter(|_| is_shell);
+    let action = shell_failure.and_then(|_| shell_action_for_call(call));
+    let error_code = shell_failure.map(|category| {
+        explicit_error_code
+            .map(str::to_owned)
+            .unwrap_or_else(|| shell_failure_code(category, result))
+    });
     records.borrow_mut().push(ToolCallRecord {
         name: call.name.as_str().to_owned(),
         status: status.as_str().to_owned(),
         action,
-        error_category: if is_shell { error_category } else { None },
+        error_category: shell_failure,
         error_code,
         command_result_json: result.and_then(|result| result.command_result_json.clone()),
         ask_question_text: question_text_for_ask_call(call),

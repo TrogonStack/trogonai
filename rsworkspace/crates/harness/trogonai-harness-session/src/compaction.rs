@@ -7,12 +7,17 @@
 //! because a summary that grows with the conversation is not a compaction.
 
 use crate::constants::BLANKS;
+use crate::constants::EVIDENCE_ARGUMENTS_MAX_CHARS;
+use crate::constants::EVIDENCE_PREVIEW_MAX_CHARS;
+use crate::constants::MAX_PUBLIC_HANDLE_BYTES;
+use crate::constants::READ_TOOL_RESULT;
 use crate::constants::SUMMARY_MAX_BULLET_CHARS;
 use crate::constants::SUMMARY_MAX_CHARS;
 use crate::constants::SUMMARY_MAX_LINES;
 use crate::constants::SUMMARY_MAX_USER_REQUESTS;
 use std::collections::BTreeSet;
 
+use trogonai_harness_types::chat::ToolCall;
 use trogonai_harness_types::execution::ExecutionMemory;
 use trogonai_harness_types::history::{CompactedSummaryHistoryTurn, HistoryTurn, LegacyCompactedContext};
 use trogonai_harness_types::memory::StoredOutput;
@@ -234,7 +239,7 @@ fn append_execution_summary_lines(lines: &mut Vec<String>, removed: &[HistoryTur
                     lines.push("- Tool execution evidence:".to_owned());
                     saw_header = true;
                 }
-                lines.push(format_tool_result_evidence_line(result));
+                lines.push(format_tool_result_evidence_line(result, step.call_for(&result.call)));
                 added += 1;
                 if added >= 4 {
                     return;
@@ -291,22 +296,35 @@ pub fn format_budget_trimmed_history_context(history: &[HistoryTurn], keep: &[bo
         "Context budget trimmed {omitted} older history turn(s). \
          Recent turns are preserved verbatim."
     )];
-    append_budget_compacted_summary_lines(&mut lines, history, keep);
-    lines.push("Preserved key evidence from trimmed turns:".to_owned());
-
+    let mut evidence_lines = Vec::new();
     let mut added = 0usize;
+    let mut handles = false;
     for (turn, kept) in history.iter().zip(keep) {
         if *kept {
             continue;
         }
-        added += append_budget_evidence_for_turn(&mut lines, turn, 6 - added.min(6));
+        let evidence = append_budget_evidence_for_turn(&mut evidence_lines, turn, 6 - added.min(6));
+        added += evidence.lines;
+        handles |= evidence.handles;
         if added >= 6 {
             break;
         }
     }
+    let mut header = "Preserved key evidence from trimmed turns".to_owned();
+    if handles {
+        header.push_str(&format!(
+            " (open a handle with {READ_TOOL_RESULT} to see that result in full)"
+        ));
+    }
+    header.push(':');
+    lines.push(header);
+    lines.append(&mut evidence_lines);
     if added == 0 {
         lines.push("- No tool evidence was present in trimmed turns.".to_owned());
     }
+    // After the evidence, so that a long carried summary is what the
+    // character cap drops rather than the handles that open the trimmed results.
+    append_budget_compacted_summary_lines(&mut lines, history, keep);
     compress_summary_lines(&lines)
 }
 
@@ -326,7 +344,7 @@ fn append_budget_compacted_summary_lines(lines: &mut Vec<String>, history: &[His
         lines.push("Preserved compacted summary from trimmed history:".to_owned());
         let mut added = 0usize;
         for line in entry.summary.split('\n') {
-            let summary = compact_line_text(line, SUMMARY_MAX_BULLET_CHARS);
+            let summary = compact_line_text(line, carried_line_limit(line));
             if summary.is_empty() {
                 continue;
             }
@@ -343,47 +361,86 @@ fn append_budget_compacted_summary_lines(lines: &mut Vec<String>, history: &[His
     }
 }
 
+/// How much of one carried summary line to keep.
+///
+/// A line naming a stored result keeps its whole handle even past the usual
+/// cap: half a handle opens nothing, and a long tool name can push the handle
+/// past the cap on its own.
+fn carried_line_limit(line: &str) -> usize {
+    let line = compact_line_text(line, SUMMARY_MAX_BULLET_CHARS + MAX_PUBLIC_HANDLE_BYTES);
+    let handle_end = line.find("handle=").map(|start| {
+        let value = start + "handle=".len();
+        line[value..].find(' ').map_or(line.len(), |end| value + end)
+    });
+    handle_end.map_or(SUMMARY_MAX_BULLET_CHARS, |end| end.max(SUMMARY_MAX_BULLET_CHARS))
+}
+
+/// What one trimmed turn added to the note.
+struct BudgetEvidence {
+    /// How many evidence lines it wrote.
+    lines: usize,
+    /// Whether any of them named a handle the model can open.
+    handles: bool,
+}
+
 /// The evidence one trimmed turn contributes, up to what is left of the budget.
-fn append_budget_evidence_for_turn(lines: &mut Vec<String>, turn: &HistoryTurn, remaining: usize) -> usize {
+fn append_budget_evidence_for_turn(lines: &mut Vec<String>, turn: &HistoryTurn, remaining: usize) -> BudgetEvidence {
+    let mut evidence = BudgetEvidence {
+        lines: 0,
+        handles: false,
+    };
     if remaining == 0 {
-        return 0;
+        return evidence;
     }
     let Some(execution) = turn.execution() else {
-        return 0;
+        return evidence;
     };
 
-    let mut added = 0usize;
     for step in &execution.tool_steps {
         for result in &step.tool_results {
-            lines.push(format_tool_result_evidence_line(result));
-            added += 1;
-            if added >= remaining {
-                return added;
+            lines.push(format_tool_result_evidence_line(result, step.call_for(&result.call)));
+            evidence.lines += 1;
+            evidence.handles |= result.memory.output().handle().is_some();
+            if evidence.lines >= remaining {
+                return evidence;
             }
         }
     }
     for file in &execution.files {
         let stale = if file.stale { ", stale" } else { "" };
         lines.push(format!("- file {}: {}{stale}", file.action.label(), file.path));
-        added += 1;
-        if added >= remaining {
-            return added;
+        evidence.lines += 1;
+        if evidence.lines >= remaining {
+            return evidence;
         }
     }
-    added
+    evidence
 }
 
-/// One line saying what a tool call answered and how much of it was kept.
-fn format_tool_result_evidence_line(result: &PersistedToolResult) -> String {
+/// One line saying which call a result answered, how it went and where the rest of it is.
+///
+/// The handle comes right after the name, so that cutting a long line short
+/// never cuts the handle in half. The arguments follow because they are what
+/// tells two calls to the same tool apart: a preview of the stored output often
+/// opens with the same wrapper for every call, so it alone cannot say which
+/// handle holds what.
+fn format_tool_result_evidence_line(result: &PersistedToolResult, call: Option<&ToolCall>) -> String {
     let name = &result.tool_name;
     let status = result.status.label();
     let bytes = result.memory.stored_output_bytes();
+    let mut arguments = String::new();
+    if let Some(call) = call.filter(|call| !call.arguments_json.trim().is_empty()) {
+        arguments = format!(
+            " {}",
+            compact_line_text(&call.arguments_json, EVIDENCE_ARGUMENTS_MAX_CHARS)
+        );
+    }
     match result.memory.output() {
         StoredOutput::OutOfLine { handle, preview } => {
-            let compact_preview = compact_line_text(preview, 96);
-            format!("- {name} {status} ({bytes} stored bytes, handle={handle}, preview={compact_preview})")
+            let compact_preview = compact_line_text(preview, EVIDENCE_PREVIEW_MAX_CHARS);
+            format!("- {name} {status} handle={handle} ({bytes} stored bytes){arguments} preview={compact_preview}")
         }
-        StoredOutput::Inline => format!("- {name} {status} ({bytes} stored bytes)"),
+        StoredOutput::Inline => format!("- {name} {status} ({bytes} stored bytes){arguments}"),
     }
 }
 

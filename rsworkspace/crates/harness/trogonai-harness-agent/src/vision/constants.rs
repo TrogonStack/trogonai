@@ -21,8 +21,6 @@ pub(crate) const SYSTEM_PROMPT: &str = concat!(
 /// The model an inspection asks, whatever model the conversation is using.
 pub const IMAGE_MODEL: &str = "google/gemini-2.5-flash";
 
-pub(crate) const WRITE_CANNOT_FAIL: &str = "writing to a string cannot fail";
-
 /// Most images one provider request may carry.
 pub const MAX_PROVIDER_IMAGES_PER_BATCH: usize = 8;
 

@@ -1,6 +1,7 @@
 //! A mistake in the settings file is reported to the person who made it.
 
 #![cfg(unix)]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};

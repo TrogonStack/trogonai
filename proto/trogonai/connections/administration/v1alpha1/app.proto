@@ -1,0 +1,134 @@
+edition = "2024";
+
+package trogonai.connections.administration.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/empty.proto";
+import "trogonai/connections/administration/v1alpha1/status.proto";
+import "trogonai/connections/control/v1alpha1/types.proto";
+import "trogonai/connections/provider_apps/v1alpha1/app.proto";
+import "trogonai/connections/provider_apps/v1alpha1/lifecycle.proto";
+import "trogonai/connections/resources/v1alpha1/names.proto";
+import "trogonai/connections/resources/v1alpha1/requests.proto";
+import "trogonai/connections/types/v1alpha1/reference.proto";
+import "trogonai/connections/types/v1alpha1/resource_parent.proto";
+import "trogonai/secrets/v1alpha1/secret_ref.proto";
+
+// Reserves a Pending app, which gives separately submitted registration
+// material its immutable custody subject. The OAuth registration worker
+// exclusively creates dynamically registered clients.
+message CreateProviderAppRequest {
+  option (buf.validate.message).cel = {
+    id: "create_provider_app_request.admin_origin"
+    message: "operators reserve only platform or customer registrations"
+    expression: "this.reservation.command.origin in [1, 2]"
+  };
+  option (buf.validate.message).cel = {
+    id: "create_provider_app_request.no_stream"
+    message: "app creation requires a new stream"
+    expression: "!has(this.mutation.expected_revision)"
+  };
+  trogonai.connections.resources.v1alpha1.CreateProviderAppRequest reservation = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.control.v1alpha1.ControlMutation mutation = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message CreateProviderAppResponse {
+  trogonai.connections.resources.v1alpha1.CreateProviderAppResponse committed = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// Validate the manual registration against the reserved issuer/connector
+// and the reviewed release. Resolve any discovery digest exclusively from an
+// approved fetcher's snapshot. Verify each referenced credential's custody
+// parent, exact ProviderApp subject, role, eligibility and protection policy.
+// Claim manual managed candidates from PrepareRegistrationMaterial for this
+// activation at this release and observed app revision before the app append.
+// External references must be eligible registrations for this app and role.
+message ActivateAppRegistration {
+  option (buf.validate.message).cel = {
+    id: "activate_app_registration.manual"
+    message: "dynamic registrations require the trusted registration workflow"
+    expression: "!has(this.registration.dynamic_client)"
+  };
+  trogonai.connections.types.v1alpha1.ConnectorReleaseRef connector_release = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.provider_apps.v1alpha1.ProviderAppKind registration = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// Check the acknowledged managed version or the active external registration
+// against the exact app, role, current eligibility and permitted credential
+// kind. An external source owns its own values and version identifiers.
+// Source-side rotation under the same reference is observed by custody.
+// A managed replacement must resolve to a prepared rotation for this app,
+// role and observed app revision. Claim it before the app append. Recover
+// ambiguous attachment only from the original app command outcome.
+message RotateAppRegistrationCredential {
+  option (buf.validate.message).cel = {
+    id: "rotate_app_registration_credential.external_role"
+    message: "a read-only external source may supply a client secret"
+    expression: "!has(this.external_reference) || this.role == trogonai.connections.provider_apps.v1alpha1.ProviderAppCredentialRole.PROVIDER_APP_CREDENTIAL_ROLE_CLIENT_SECRET"
+  };
+  trogonai.connections.provider_apps.v1alpha1.ProviderAppCredentialRole role = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  oneof replacement {
+    option (buf.validate.oneof).required = true;
+    trogonai.secrets.v1alpha1.SecretVersionRef written = 2;
+    // Allows rebinding to an authorized external source after custody validation.
+    trogonai.secrets.v1alpha1.SecretRef external_reference = 3;
+  }
+}
+
+message UpdateProviderAppRequest {
+  option (buf.validate.message).cel = {
+    id: "update_provider_app_request.revision"
+    message: "updating an app requires its observed revision"
+    expression: "has(this.mutation.expected_revision)"
+  };
+  option (buf.validate.message).cel = {
+    id: "update_provider_app_request.platform_metadata_client"
+    message: "a metadata document registration belongs to the platform parent"
+    expression: "!has(this.activate.registration.client_id_metadata_document) || has(this.resource.resource_parent.platform)"
+  };
+  trogonai.connections.resources.v1alpha1.ProviderAppResourceName resource = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.control.v1alpha1.ControlMutation mutation = 2 [features.field_presence = LEGACY_REQUIRED];
+  oneof change {
+    option (buf.validate.oneof).required = true;
+    ActivateAppRegistration activate = 3;
+    RotateAppRegistrationCredential rotate = 4;
+    google.protobuf.Empty disable = 5;
+    google.protobuf.Empty enable = 6;
+    // Maps to owner abandonment. The worker supplies provider-withdrawn or
+    // offboarding facts. Retirement commits refusal before cleanup begins.
+    google.protobuf.Empty retire = 7;
+  }
+}
+
+message UpdateProviderAppResponse {
+  trogonai.connections.resources.v1alpha1.ProviderAppResourceName resource = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 stream_revision = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint64.gt = 0
+  ];
+}
+
+message GetProviderAppResponse {
+  ProviderAppStatus status = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ListProviderAppsResponse {
+  option (buf.validate.message).cel = {
+    id: "list_provider_apps_response.parent"
+    message: "every app must belong to the authorized list parent"
+    expression: "this.apps.all(s, s.resource.resource_parent == this.parent)"
+  };
+  trogonai.connections.types.v1alpha1.ProviderAppParent parent = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated ProviderAppStatus apps = 2 [(buf.validate.field).repeated.max_items = 200];
+  string next_page_token = 3 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 4096
+    pattern: "^[A-Za-z0-9_-]+$"
+  }];
+}

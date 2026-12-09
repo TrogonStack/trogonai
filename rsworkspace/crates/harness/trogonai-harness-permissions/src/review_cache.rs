@@ -196,7 +196,7 @@ impl TurnReviewCache {
 fn shell_call(id: &str, arguments_json: &str) -> ToolCall {
     ToolCall::local(
         ToolCallId::new(id).expect("a test id"),
-        ToolName::new("shell").expect("shell"),
+        const { ToolName::from_static("shell") },
         arguments_json.to_owned(),
     )
 }

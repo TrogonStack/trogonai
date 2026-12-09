@@ -790,6 +790,7 @@ fn project(event: &SessionEvent, options: HookOptions, rerun: Option<&ToolCallId
             call_id,
             tool_name,
             arguments_json,
+            ..
         } => Fields::of("wait.start", options)
             .with("kind", val(&"approval"))
             .with("requestId", val(&request_id.get()))

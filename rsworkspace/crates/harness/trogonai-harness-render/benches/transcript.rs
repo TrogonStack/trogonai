@@ -3,7 +3,7 @@
 //! Retention used to rebuild its bookkeeping from every entry on each streamed
 //! chunk, so a chunk cost grew with the transcript. This guards that a chunk
 //! stays cheap however much output came before it.
-#![allow(missing_docs)]
+#![allow(missing_docs, clippy::expect_used)]
 
 use std::hint::black_box;
 use std::time::{Duration, Instant};

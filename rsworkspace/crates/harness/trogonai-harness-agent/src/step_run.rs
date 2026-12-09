@@ -482,9 +482,6 @@ pub struct GroupRunSeams<'a, 'turn, 'clock> {
     /// How much of a result a closed row keeps.
     pub output: OutputPreparation,
     /// The dynamic tools the turn has resolved so far.
-    ///
-    /// The record call stays for the day that stops being true, rather than leaving the two run
-    /// kinds structurally asymmetric.
     pub selected_dynamic_tools: &'a mut SelectedDynamicTools,
 }
 
@@ -555,6 +552,10 @@ pub async fn run_admitted_group(
         attempts,
     )
     .await?;
+    // In call order, so what the next step offers does not depend on which call finished first.
+    for result in attempts.iter().filter_map(ParallelToolAttempt::completed) {
+        seams.selected_dynamic_tools.record(&result.execution);
+    }
     let count = attempts.len();
     trogonai_harness_host::trace_event!(
         seams.recording.tracer,
@@ -1421,7 +1422,7 @@ pub async fn revalidate_under_live_authority<'mutation>(
         let refreshed = resolve_live_authority(provider, request).await?;
         let generation = refreshed.authority.generation;
         let asked_again = AuthorityRevalidation::of(&refreshed, validated);
-        authority = Some(Box::new(refreshed));
+        let refreshed = &**authority.insert(Box::new(refreshed));
 
         match asked_again {
             AuthorityRevalidation::Stands => break,
@@ -1460,7 +1461,6 @@ pub async fn revalidate_under_live_authority<'mutation>(
                 else {
                     break;
                 };
-                let refreshed = authority.as_deref().expect("a reading was just taken");
                 let Some(next) = ask.ask(refreshed, prepared, approval).await? else {
                     return Ok(Revalidated::Stopped);
                 };

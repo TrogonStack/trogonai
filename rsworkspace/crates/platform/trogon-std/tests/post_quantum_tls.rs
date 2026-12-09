@@ -1,4 +1,10 @@
 #![cfg(feature = "tls")]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "test assertions may fail loudly"
+)]
 
 use std::io;
 use std::net::{TcpListener, TcpStream};

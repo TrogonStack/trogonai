@@ -1,23 +1,36 @@
-use board_domain::task::TaskEvent;
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{kv, stream::RawMessageErrorKind};
 use board_domain::{
-    task::{ReadyCandidate, Task, TaskCommand, TaskError, TaskStatus, claim_candidates},
-    thread::{Labels, ThreadChange, ThreadEvent},
+    task::{ReadyCandidate, Task, TaskError, TaskStatusCase, claim_candidates},
+    thread::{Labels, ThreadEvent},
 };
+use buffa::Message;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
+use trogonai_proto::board::tasks::v1::{ReactionPlanned, ReactionTarget};
+use trogonai_proto::board::threads::{ConversationActionCase, TaskEventCase, ThreadChangeCase};
+use trogonai_proto::issues::v1;
 
 use super::{
-    Candidate, ClaimNext, TaskQueue, channel_key, clock_ms,
+    Candidate, ClaimNext, TaskQueue, channel_key,
     index::{Index, Version},
     load, save,
 };
 use crate::{board_id, thread_id};
+
+fn target_order(target: &ReactionTarget) -> (bool, bool, &str, &str, &str) {
+    (
+        target.kind == "dependency",
+        target.kind != "outputs",
+        &target.thread,
+        &target.kind,
+        &target.dependency,
+    )
+}
 
 #[derive(Serialize, Deserialize)]
 struct Stamped<T> {
@@ -31,9 +44,13 @@ struct TaskRow {
     locked: bool,
     revision: u64,
     task: Task,
-    labels: Labels,
+    labels: BTreeMap<String, String>,
     ready_since: Option<u64>,
     expiry: Option<(u64, u64)>,
+}
+
+fn labels_map(labels: &Labels) -> BTreeMap<String, String> {
+    labels.iter().map(|(key, value)| (key.clone(), value.clone())).collect()
 }
 
 fn row_key(board: &str, id: &str) -> String {
@@ -93,11 +110,14 @@ impl TaskQueue<'_> {
         Ok(self
             .row(board, id)
             .await?
-            .is_some_and(|r| r.task.status() == &TaskStatus::Completed))
+            .is_some_and(|r| r.task.status().is_completed()))
     }
     async fn project_root(&self, board: &str, event: &ThreadEvent, seq: u64) -> Result<()> {
         let id = &event.thread_id;
-        if event.message.id != *id {
+        let Some(message) = event.message() else {
+            return Ok(());
+        };
+        if message.id != *id {
             return Ok(());
         }
         let key = row_key(board, id);
@@ -107,26 +127,25 @@ impl TaskQueue<'_> {
             return Ok(());
         }
         let previous = previous.and_then(|r| r.value);
-        if previous.is_none() && event.task.is_none() {
+        if previous.is_none() && event.task().is_none() {
             return Ok(());
         }
         let old = previous.as_ref();
-        let task = if event.message.is_deleted() {
+        let task = if message.is_deleted() {
             None
         } else {
-            event.task.as_ref().or_else(|| old.map(|r| &r.task))
+            event.task().or_else(|| old.map(|r| &r.task))
         };
         let since = task
-            .filter(|t| t.status() == &TaskStatus::Ready)
+            .filter(|t| t.status().is_ready())
             .map(|_| old.and_then(|r| r.ready_since).unwrap_or(seq));
         let old_since = old.and_then(|r| r.ready_since);
         let old_expiry = old.and_then(|r| r.expiry);
-        let expiry = task.and_then(|t| match t.status() {
-            TaskStatus::Claimed { lease } => Some(
-                old_expiry
-                    .filter(|v| v.0 == lease.expires_at_ms)
-                    .unwrap_or((lease.expires_at_ms, seq)),
-            ),
+        let expiry = task.and_then(|t| match t.status().case() {
+            Some(TaskStatusCase::Claimed(claimed)) => {
+                let expires = claimed.lease.as_option().map_or(0, |lease| lease.expires_at_ms);
+                Some(old_expiry.filter(|v| v.0 == expires).unwrap_or((expires, seq)))
+            }
             _ => None,
         });
         let ready = self.ready_index(board, &event.channel);
@@ -147,13 +166,16 @@ impl TaskQueue<'_> {
                 timers.update(&expiry_path(key), Some(id), Version(seq, 1)).await?;
             }
         }
-        let empty = BTreeSet::new();
-        let before = old.map_or(&empty, |r| r.task.needs());
-        let after = task.map_or(&empty, Task::needs);
-        for need in before.difference(after) {
+        let before: BTreeSet<&str> = old
+            .map(|row| row.task.needs().iter().map(String::as_str).collect())
+            .unwrap_or_default();
+        let after: BTreeSet<&str> = task
+            .map(|task| task.needs().iter().map(String::as_str).collect())
+            .unwrap_or_default();
+        for need in before.difference(&after) {
             put(&self.needs, &edge_key(board, need, id), seq, false).await?;
         }
-        for need in after.difference(before) {
+        for need in after.difference(&before) {
             put(&self.needs, &edge_key(board, need, id), seq, true).await?;
         }
         if old_since.is_some() || since.is_some() {
@@ -165,26 +187,29 @@ impl TaskQueue<'_> {
             )
             .await?;
         }
-        let locked = match &event.change {
-            ThreadChange::Collaboration(board_domain::conversation::ConversationAction::Lock { .. }) => true,
-            ThreadChange::Collaboration(board_domain::conversation::ConversationAction::Unlock) => false,
+        let locked = match event
+            .change()
+            .and_then(|change| change.collaboration_action())
+            .and_then(|action| action.action.as_ref())
+        {
+            Some(ConversationActionCase::Lock(_)) => true,
+            Some(ConversationActionCase::Unlock(_)) => false,
             _ => old.is_some_and(|r| r.locked),
         };
         let row = task.map(|t| TaskRow {
             locked,
             task: t.clone(),
-            revision: event.message.revision,
-            labels: event.root_labels.clone(),
+            revision: message.revision,
+            labels: event.root_labels().map(labels_map).unwrap_or_default(),
             ready_since: since,
             expiry,
         });
         put(&self.needs, &key, seq, row).await
     }
 
-    async fn consume(&self, board: &str, high: u64, react: bool) -> Result<()> {
-        let group = if react { "reactor" } else { "projector" };
-        let checkpoint = format!("v2.{group}.{board}");
-        let subject = "board.v1.events.*.thread.*";
+    async fn consume(&self, board: &str, high: u64) -> Result<()> {
+        let checkpoint = format!("v2.projector.{board}");
+        let subject = "trogonai.board.v1.events.*.thread.*";
         loop {
             let (rev, old) = load::<u64>(&self.needs, &checkpoint).await?;
             let at = old.unwrap_or(0);
@@ -204,7 +229,7 @@ impl TaskQueue<'_> {
                     let (home, id) = raw
                         .subject
                         .as_str()
-                        .strip_prefix("board.v1.events.")
+                        .strip_prefix("trogonai.board.v1.events.")
                         .and_then(|s| s.split_once(".thread."))
                         .context("wrong task subject")?;
                     thread_id(id)?;
@@ -215,21 +240,23 @@ impl TaskQueue<'_> {
                         .as_str();
                     let owner = raw.headers.get("Trogon-Header-board").map_or(home, |v| v.as_str());
                     if kind == "issue.deletion_fence" {
-                        let deleted: crate::issues::deletion::DeletedThread = serde_json::from_slice(&raw.payload)?;
-                        if !react && deleted.board == board {
+                        let deleted = if raw.payload.first() == Some(&b'{') {
+                            serde_json::from_slice(&raw.payload)?
+                        } else {
+                            crate::issues::proto::deleted_thread_from_proto(&v1::IssueLocation::decode_from_slice(
+                                &raw.payload,
+                            )?)?
+                        };
+                        if deleted.board == board {
                             self.forget_deleted_issue(board, deleted.channel.as_str(), id, raw.sequence)
                                 .await?;
                         }
                     } else if owner == board && kind != "issue.transfer_fence" {
-                        let event = ThreadEvent::decode(EventData::new(kind, &raw.payload))?
+                        let event = <ThreadEvent as EventDecode>::decode(EventData::new(kind, &raw.payload))?
                             .into_decoded()
                             .context("invalid thread event")?;
                         ensure!(event.thread_id == id, "wrong task event id");
-                        if react {
-                            self.reconcile_event(board, &event).await?;
-                        } else {
-                            self.project_root(board, &event, raw.sequence).await?;
-                        }
+                        self.project_root(board, &event, raw.sequence).await?;
                     }
                     raw.sequence
                 }
@@ -247,104 +274,162 @@ impl TaskQueue<'_> {
         board_id(board)?;
         let mut stream = self.store.stream().clone();
         let high = stream.info().await?.state.last_sequence;
-        self.consume(board, high, false).await?;
+        self.consume(board, high).await?;
         Ok(high)
     }
 
-    async fn reconcile_one(&self, board: &str, id: &str, dependency: &str, now: u64) -> Result<()> {
-        let Some(row) = self.row(board, id).await? else {
-            return Ok(());
+    async fn observation(&self, board: &str, id: &str, need: &str) -> Result<Option<ReactionTarget>> {
+        let (_, row) = load::<Stamped<Option<TaskRow>>>(&self.needs, &row_key(board, need)).await?;
+        let Some(row) = row else {
+            return Ok(None);
         };
-        if !row.task.needs().contains(dependency) {
-            return Ok(());
+        let completed = row.value.is_some_and(|r| r.task.status().is_completed());
+        let thread = self.store.thread_state(board, id).await?;
+        let Some(dependent) = thread.task() else {
+            return Ok(None);
+        };
+        if dependent.status().is_completed()
+            || !dependent.needs().iter().any(|n| n == need)
+            || dependent
+                .observed_positions
+                .get(need)
+                .is_some_and(|pos| *pos >= row.seq)
+        {
+            return Ok(None);
         }
-        let completed = self.completed_row(board, dependency).await?;
-        if row.task.completed_needs().contains(dependency) != completed {
-            self.react(
-                board,
-                id,
-                TaskCommand::DependencyChanged {
-                    dependency: dependency.to_owned(),
-                    completed,
-                },
-                now,
-            )
-            .await?;
-        }
-        Ok(())
+        Ok(Some(ReactionTarget {
+            thread: id.into(),
+            kind: "dependency".into(),
+            dependency: need.into(),
+            observed_position: row.seq,
+            completed,
+            ..Default::default()
+        }))
     }
-    async fn reconcile_event(&self, board: &str, event: &ThreadEvent) -> Result<()> {
+
+    pub(super) async fn reaction_targets(
+        &self,
+        board: &str,
+        event: &ThreadEvent,
+        resume_after: Option<&ReactionTarget>,
+    ) -> Result<Vec<ReactionTarget>> {
         let id = &event.thread_id;
-        if event.message.id != *id {
-            return Ok(());
+        let mut targets = Vec::new();
+        if event.message().is_none_or(|m| m.id != *id) {
+            return Ok(targets);
         }
-        let now = clock_ms()?;
-        if matches!(
-            event.change,
-            ThreadChange::Deleted
-                | ThreadChange::Task(
-                    TaskEvent::Completed | TaskEvent::Failed { .. } | TaskEvent::Canceled | TaskEvent::Assigned { .. }
+        let change = event.change().and_then(|c| c.case());
+        let action = event.change().and_then(|c| c.task_event()).and_then(|e| e.case());
+        if matches!(action,Some(TaskEventCase::Completed(done)) if done.outputs.is_set()) {
+            targets.push(ReactionTarget {
+                thread: id.clone(),
+                kind: "outputs".into(),
+                ..Default::default()
+            });
+        }
+        if matches!(change, Some(ThreadChangeCase::Deleted(_)))
+            || matches!(
+                action,
+                Some(
+                    TaskEventCase::Completed(_)
+                        | TaskEventCase::Failed(_)
+                        | TaskEventCase::Canceled(_)
+                        | TaskEventCase::Assigned(_)
                 )
-        ) {
-            self.store.reconcile_task_work(board, id, &event.actor).await?;
+            )
+        {
+            targets.push(ReactionTarget {
+                thread: id.clone(),
+                kind: if matches!(action,Some(TaskEventCase::Completed(done)) if done.outputs.is_set()) {
+                    "output_work"
+                } else {
+                    "issue_work"
+                }
+                .into(),
+                ..Default::default()
+            });
         }
-        if matches!(
-            event.change,
-            ThreadChange::TaskCreated | ThreadChange::Task(TaskEvent::NeedsChanged { .. })
-        ) && let Some(row) = self.row(board, id).await?
+        if let Some(last) = resume_after {
+            targets.retain(|target| target_order(target) > target_order(last));
+        }
+        let mut edges = BTreeMap::new();
+        if (matches!(
+            change,
+            Some(ThreadChangeCase::TaskCreated(_) | ThreadChangeCase::TaskAttached(_))
+        ) || matches!(
+            action,
+            Some(TaskEventCase::NeedsChanged(_) | TaskEventCase::Reopened(_))
+        )) && let Some(row) = self.row(board, id).await?
         {
             for need in row.task.needs() {
-                self.reconcile_one(board, id, need, now).await?;
+                edges.insert((id.clone(), need.clone()), None);
             }
         }
-        if !matches!(
-            event.change,
-            ThreadChange::Deleted | ThreadChange::Task(TaskEvent::Completed | TaskEvent::Reopened)
-        ) {
-            return Ok(());
-        }
-        let prefix = format!("v2.edge.{board}.{id}.");
-        let bucket = self.needs.stream_name.as_str();
-        let stream = self.store.js.get_stream(bucket).await?;
-        let subject_prefix = format!("$KV.{}.{}", self.needs.name, prefix);
-        let mut keys = stream.info_with_subjects(format!("{subject_prefix}*")).await?;
-        while let Some(entry) = keys.next().await {
-            let (subject, _) = entry?;
-            let dependent = subject
-                .strip_prefix(&subject_prefix)
-                .context("invalid reverse dependency subject")?;
-            let (_, edge) = load::<Stamped<bool>>(&self.needs, &format!("{prefix}{dependent}")).await?;
-            if edge.is_some_and(|e| e.value) {
-                self.reconcile_one(board, dependent, id, now).await?;
+        if matches!(change, Some(ThreadChangeCase::Deleted(_)))
+            || matches!(action, Some(TaskEventCase::Completed(_) | TaskEventCase::Reopened(_)))
+        {
+            let prefix = format!("v2.edge.{board}.{id}.");
+            let stream = self.store.js.get_stream(self.needs.stream_name.as_str()).await?;
+            let subject_prefix = format!("$KV.{}.{}", self.needs.name, prefix);
+            let mut keys = stream.info_with_subjects(format!("{subject_prefix}*")).await?;
+            while let Some(entry) = keys.next().await {
+                let (subject, _) = entry?;
+                let dependent = subject
+                    .strip_prefix(&subject_prefix)
+                    .context("invalid reverse dependency subject")?;
+                edges.insert((dependent.to_owned(), id.clone()), Some(format!("{prefix}{dependent}")));
             }
         }
-        Ok(())
-    }
-    pub(super) async fn tick_rows(&self, board: &str) -> Result<()> {
-        let high = self.project_rows(board).await?;
-        self.consume(board, high, true).await?;
-        let now = clock_ms()?;
-        let until = expiry_path((now, u64::MAX));
-        loop {
-            let due = self.expiry_index(board).first(25, Some(&until)).await?;
-            if due.is_empty() {
-                break;
+        for ((thread, need), reverse_key) in edges {
+            if resume_after
+                .is_some_and(|last| last.kind == "dependency" && (&thread, &need) <= (&last.thread, &last.dependency))
+            {
+                continue;
             }
-            for id in due {
-                let Some(row) = self.row(board, &id).await? else {
-                    continue;
-                };
-                if let TaskStatus::Claimed { lease } = row.task.status()
-                    && lease.expires_at_ms <= now
-                {
-                    self.react(board, &id, TaskCommand::Expire { epoch: lease.epoch }, now)
-                        .await?;
+            if let Some(key) = reverse_key
+                && !load::<Stamped<bool>>(&self.needs, &key)
+                    .await?
+                    .1
+                    .is_some_and(|e| e.value)
+            {
+                continue;
+            }
+            if let Some(target) = self.observation(board, &thread, &need).await? {
+                targets.push(target);
+                if targets.len() > super::constants::REACTION_PAGE_TARGETS {
+                    break;
                 }
             }
-            self.project_rows(board).await?;
         }
-        self.project_rows(board).await?;
-        Ok(())
+        Ok(targets)
+    }
+
+    pub(super) async fn due_plan(&self, board: &str, now: u64) -> Result<Option<ReactionPlanned>> {
+        let until = expiry_path((now, u64::MAX));
+        for id in self.expiry_index(board).first(25, Some(&until)).await? {
+            let (_, entry) = load::<Stamped<Option<TaskRow>>>(&self.needs, &row_key(board, &id)).await?;
+            if let Some(entry) = entry
+                && let Some(row) = entry.value
+                && let Some(TaskStatusCase::Claimed(claimed)) = row.task.status().case()
+                && let Some(lease) = claimed.lease.as_option()
+                && lease.expires_at_ms <= now
+            {
+                return Ok(Some(ReactionPlanned {
+                    has_more_targets: None,
+                    source_subject: self.subject(board, &id).await?.as_str().into(),
+                    source_sequence: entry.seq,
+                    timer: Some(true),
+                    now_ms: Some(now),
+                    targets: vec![ReactionTarget {
+                        thread: id,
+                        kind: "expire".into(),
+                        epoch: lease.epoch,
+                        ..Default::default()
+                    }],
+                }));
+            }
+        }
+        Ok(None)
     }
 
     pub(super) async fn check_needs_rows(
@@ -363,8 +448,7 @@ impl TaskQueue<'_> {
             }
             if seen.insert(need.clone()) {
                 let row = self.row(board, &need).await?.ok_or(TaskError::InvalidDependencies)?;
-                if reject_canceled_prerequisites && needs.contains(&need) && row.task.status() == &TaskStatus::Canceled
-                {
+                if reject_canceled_prerequisites && needs.contains(&need) && row.task.status().is_canceled() {
                     return Err(TaskError::InvalidDependencies.into());
                 }
                 stack.extend(row.task.needs().iter().cloned());
@@ -395,7 +479,15 @@ impl TaskQueue<'_> {
                 && (can_write_locked || !row.locked)
                 && (actor_is_workload || !row.task.workload_only())
             {
-                rows.insert(id.as_str(), row);
+                let thread = self.store.thread_state(board, id).await?;
+                if thread.task().is_some()
+                    && thread.root().is_some_and(|root| root.revision == row.revision)
+                    && thread
+                        .receipt(&req.actor, &format!("board.claim-next.{}", req.idempotency_key))
+                        .is_none()
+                {
+                    rows.insert(id.as_str(), row);
+                }
             }
         }
         let candidates = ids.iter().filter_map(|id| {

@@ -143,6 +143,7 @@ mod rendering;
 mod retained_mutation;
 mod turn;
 mod usage;
+mod workspace_command;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -1668,6 +1669,9 @@ fn hosted_startup_state(runtime: &Runtime) -> StartupState {
         running_subagent_limit: Default::default(),
         subagent_worktrees: true,
         project_notes: false,
+        session_history: false,
+        notes_review: false,
+        prompt_cache_keepalive: false,
         max_tool_result_bytes: trogonai_harness_tooling::limits::OutputLimit::DEFAULT,
         context_limits: trogonai_harness_config::context_limits::Limits::default(),
         context_enabled: true,

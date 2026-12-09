@@ -1,0 +1,1 @@
+{"suggestion":{"id":"suggestion-1","issue_id":"issue-1","actor_id":"owner","proposal":{"action":{"add_label":"urgent"},"confidence":"HIGH","rationale":"triage"},"created_at_ms":10,"state":"pending","resolved_by":null,"resolved_at_ms":null,"issue_event_revision":null},"receipt":null}

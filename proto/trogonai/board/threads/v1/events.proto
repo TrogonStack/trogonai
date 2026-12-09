@@ -1,0 +1,233 @@
+edition = "2024";
+
+package trogonai.board.threads.v1;
+
+import "trogonai/board/artifacts/v1/values.proto";
+import "trogonai/board/threads/v1/values.proto";
+
+// ThreadEvent is the persisted envelope for the single Thread and Task stream.
+message ThreadEvent {
+  string thread_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string channel = 2 [features.field_presence = LEGACY_REQUIRED];
+  string actor = 3 [features.field_presence = LEGACY_REQUIRED];
+  bool actor_is_workload = 4;
+  ActorProfile actor_profile = 5;
+  ConnectorKey sync_from = 6;
+  ConnectorActor connector_actor = 7;
+  ThreadChange change = 8 [features.field_presence = LEGACY_REQUIRED];
+  Message message = 9 [features.field_presence = LEGACY_REQUIRED];
+  Labels root_labels = 10 [features.field_presence = LEGACY_REQUIRED];
+  Task task = 11;
+  Receipt receipt = 12;
+}
+
+message ConnectorDeliveryChange {
+  ConnectorDelivery delivery = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message CollaborationChange {
+  ConversationAction action = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message PostedChange {}
+
+message EditedChange {}
+
+message LinkedChange {}
+
+message DeletedChange {}
+
+message LabelsChangedChange {}
+
+message TaskCreatedChange {}
+
+message TaskAttachedChange {}
+
+message TaskChange {
+  TaskEvent event = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ClaimAttemptClosed {
+  string request = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 attempt = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message GraphEffectClosed {
+  string proposal = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferFenceAcquired {
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferFenceReleased {
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferFenceDeclined {
+  enum Reason {
+    option features.enum_type = CLOSED;
+
+    REASON_UNSPECIFIED = 0;
+    REASON_ENROLLED = 1;
+    REASON_CONVERSATION_LOCKED = 2;
+  }
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  Reason reason = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskQuarantined {
+  string prerequisite = 1 [features.field_presence = LEGACY_REQUIRED];
+  string batch = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint32 item_index = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ThreadChange {
+  oneof change {
+    ConnectorDeliveryChange connector_delivery = 1;
+    CollaborationChange collaboration = 2;
+    PostedChange posted = 3;
+    EditedChange edited = 4;
+    LinkedChange linked = 5;
+    DeletedChange deleted = 6;
+    LabelsChangedChange labels_changed = 7;
+    TaskCreatedChange task_created = 8;
+    TaskAttachedChange task_attached = 9;
+    TaskChange task = 10;
+    ClaimAttemptClosed claim_attempt_closed = 11;
+    GraphEffectClosed graph_effect_closed = 12;
+    TransferFenceAcquired transfer_fence_acquired = 13;
+    TransferFenceReleased transfer_fence_released = 14;
+    TransferFenceDeclined transfer_fence_declined = 15;
+    TaskQuarantined task_quarantined = 16;
+  }
+}
+
+message TaskReadyEvent {}
+
+message TaskClaimedEvent {
+  Lease lease = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskRenewedEvent {
+  uint64 expires_at_ms = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskReleasedEvent {}
+
+message TaskCompletedEvent {
+  TaskOutputIntent outputs = 1;
+}
+
+// The task's accepted lease completion authorizes these outputs for one issue.
+message TaskOutputIntent {
+  string issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 created_at_ms = 2 [features.field_presence = LEGACY_REQUIRED];
+  repeated trogonai.board.artifacts.v1.NewArtifact outputs = 3;
+  repeated string linked_issue_ids = 4;
+}
+
+message TaskFailedEvent {
+  string reason = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskBlockedEvent {
+  string reason = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskUnblockedEvent {}
+
+message TaskCanceledEvent {}
+
+message TaskReopenedEvent {}
+
+message TaskAssignedEvent {
+  string assignee = 1;
+}
+
+message TaskNeedsChangedEvent {
+  StringSet needs = 1 [features.field_presence = LEGACY_REQUIRED];
+  StringSet completed = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskDependencyChangedEvent {
+  string dependency = 1 [features.field_presence = LEGACY_REQUIRED];
+  bool completed = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 observed_position = 3 [features.field_presence = LEGACY_REQUIRED];
+  bool position_only = 4;
+}
+
+message TaskExpiredEvent {}
+
+message TaskEvent {
+  oneof event {
+    TaskReadyEvent ready = 1;
+    TaskClaimedEvent claimed = 2;
+    TaskRenewedEvent renewed = 3;
+    TaskReleasedEvent released = 4;
+    TaskCompletedEvent completed = 5;
+    TaskFailedEvent failed = 6;
+    TaskBlockedEvent blocked = 7;
+    TaskUnblockedEvent unblocked = 8;
+    TaskCanceledEvent canceled = 9;
+    TaskReopenedEvent reopened = 10;
+    TaskAssignedEvent assigned = 11;
+    TaskNeedsChangedEvent needs_changed = 12;
+    TaskExpiredEvent expired = 13;
+    TaskDependencyChangedEvent dependency_changed = 14;
+  }
+}
+
+// Accepted task batches retain the caller's order while their threads are materialized.
+message TaskBatchReservationAttempt {
+  string attempt_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 deadline_ms = 2 [features.field_presence = LEGACY_REQUIRED];
+  TaskBatchManifest manifest = 3 [features.field_presence = LEGACY_REQUIRED];
+  TaskBatchPlanInputs plan_inputs = 4;
+}
+
+message TaskBatchPlanInputs {
+  bytes request_digest = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated string completed = 2;
+  ActorProfile actor_profile = 3;
+}
+
+message TaskBatchItem {
+  string thread_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string request_key = 2 [features.field_presence = LEGACY_REQUIRED];
+  Content content = 3 [features.field_presence = LEGACY_REQUIRED];
+  Labels labels = 4 [features.field_presence = LEGACY_REQUIRED];
+  bool no_sync = 5 [features.field_presence = LEGACY_REQUIRED];
+  repeated string needs = 6;
+  repeated string completed = 7;
+  string assignee = 8;
+  ActorProfile actor_profile = 9;
+  bool actor_is_workload = 10 [features.field_presence = LEGACY_REQUIRED];
+  string actor = 11 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message BatchItemPlan {
+  repeated TaskBatchItem items = 1;
+}
+
+message BatchItemPlanChunkRecorded {
+  string attempt_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint32 index = 2 [features.field_presence = LEGACY_REQUIRED];
+  bytes plan_fragment = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message BatchThreadReady {
+  uint32 index = 1 [features.field_presence = LEGACY_REQUIRED];
+  string thread = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskBatchManifest {
+  string channel = 1 [features.field_presence = LEGACY_REQUIRED];
+  string request = 2 [features.field_presence = LEGACY_REQUIRED];
+  repeated string thread_ids = 3;
+  repeated TaskBatchItem items = 4;
+  string reservation_attempt_id = 5;
+  repeated uint32 quarantined_item_indexes = 6;
+  uint32 chunk_count = 7;
+  bytes plan_digest = 8;
+}

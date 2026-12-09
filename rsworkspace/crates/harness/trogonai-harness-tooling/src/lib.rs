@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! Tool registry and dispatch.
 
 #![forbid(unsafe_code)]
@@ -109,7 +111,7 @@ pub mod web_search_runtime;
 pub use admission_context::{AutomaticReview, OrdinaryAdmission};
 pub use advertisement::{AdvertisedScope, Advertisement, GUIDANCE_SEPARATOR};
 pub use auto_review::{
-    creation_may_bypass_auto_review, file_mutation_permission_targets, may_bypass_auto_review, may_use_auto_review,
+    auto_reviewable_change, creation_may_bypass_auto_review, file_mutation_permission_targets, may_bypass_auto_review,
     path_contains_component_sequence, sensitive_auto_write_target, targets_contain_configured_ask,
 };
 pub use builtin_modes::{DEFAULT_MODE_ID, builtin_mode_set, builtin_modes, default_mode_id};
@@ -191,8 +193,8 @@ pub use model_output::{
 };
 pub use modes::{DEFAULT_DENIAL_MESSAGE, Mode, Modes, PolicyDenial, ReadOnlyTools, ToolPolicy};
 pub use mutation::{
-    CommitClaim, FileExecutionAuthorization, MutationBinding, MutationPrepareError, PrepareFailure, PrepareResult,
-    PreparedContent, PreparedFileMutation, SemanticError, SemanticFailure,
+    AuthorizedChange, CommitClaim, FileExecutionAuthorization, MutationBinding, MutationPrepareError, PrepareFailure,
+    PrepareResult, PreparedContent, PreparedFileMutation, SemanticError, SemanticFailure,
 };
 pub use mutation_admission::{
     FileMutationAdmission, FileMutationPreflight, FileMutationRequest, PendingFileMutation, admit_file_mutation,

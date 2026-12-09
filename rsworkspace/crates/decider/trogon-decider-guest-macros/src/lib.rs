@@ -22,23 +22,41 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
     // `trogon_decider_wit::WIT_DIR` is this crate's own dependency on `trogon-decider-wit`,
     // resolved (and baked into a `&'static str`) when *this* proc-macro crate was compiled.
     // Reading it here, rather than emitting `env!("CARGO_MANIFEST_DIR")` into the generated
-    // tokens, keeps `wit_bindgen::generate!`'s `path:` absolute and independent of the
-    // directory depth of whichever crate calls `export_decider!`.
-    let wit_dir = trogon_decider_wit::WIT_DIR;
-    if !std::path::Path::new(wit_dir).is_dir() {
+    // tokens, keeps `wit_bindgen::generate!`'s `path:` independent of the directory depth of
+    // whichever crate calls `export_decider!`. Bazel supplies a package-relative path, so make
+    // it absolute from this compile action's working directory before handing it to wit-bindgen.
+    let configured_wit_dir = std::path::PathBuf::from(trogon_decider_wit::WIT_DIR);
+    let wit_dir = if configured_wit_dir.is_absolute() {
+        configured_wit_dir
+    } else {
+        match std::env::current_dir() {
+            Ok(cwd) => cwd.join(configured_wit_dir),
+            Err(error) => {
+                return syn::Error::new(
+                    proc_macro2::Span::call_site(),
+                    format!("export_decider!: cannot resolve WIT contract directory: {error}"),
+                )
+                .to_compile_error()
+                .into();
+            }
+        }
+    };
+    if !wit_dir.is_dir() {
         return syn::Error::new(
             proc_macro2::Span::call_site(),
             format!(
-                "export_decider!: WIT contract directory not found at '{wit_dir}' \
+                "export_decider!: WIT contract directory not found at '{}' \
                  (resolved from trogon_decider_wit::WIT_DIR); this points at the \
                  trogon-decider-wit crate that trogon-decider-guest-macros itself \
                  depends on, so a missing directory means that crate's checkout is \
                  incomplete or its `wit/` directory was moved",
+                wit_dir.display(),
             ),
         )
         .to_compile_error()
         .into();
     }
+    let wit_dir = wit_dir.to_string_lossy();
 
     let canonical = &commands[0];
     let canonical_ty = &canonical.ty;

@@ -1,0 +1,28 @@
+edition = "2024";
+
+package trogonai.connections.execution.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "trogonai/connections/execution/v1alpha1/receipt.proto";
+import "trogonai/connections/types/v1alpha1/identity.proto";
+
+// Immutable body-free consumption of a signed local tools/list invocation.
+// This shares the execution subject and NoStream comparison with provider
+// receipts. It records no provider use, effect, response or credential access.
+message CatalogReadClaim {
+  ExecutionAuthorityRef authority = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.InvocationId invocation_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 owner_fence = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint64.gt = 0
+  ];
+  string recovery_epoch = 4 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.pattern = "^[A-Za-z0-9_-]{1,128}$"
+  ];
+  google.protobuf.Timestamp claimed_at = 5 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).timestamp.gt = {seconds: 0}
+  ];
+}

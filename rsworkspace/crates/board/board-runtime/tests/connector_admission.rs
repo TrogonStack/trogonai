@@ -16,12 +16,39 @@ use board_runtime::{
     issues::deletion::DeletedIssue,
     test_support::Server,
 };
+use buffa::Message;
+use trogonai_proto::{board::v1 as board_v1, issues::v1};
 
 const BOARD: &str = "brd-01jd0000000000000000000000";
 const CHANNEL: &str = "support/slack";
 const KEY: &str = "support";
 const EXTERNAL_CHANNEL: &str = "support:C0123ABC";
 const EXTERNAL_THREAD: &str = "support:C0123ABC:1730000000.000001";
+
+fn proto_tombstone(tombstone: &DeletedIssue) -> v1::DeletedIssue {
+    let kind = match &tombstone.principal {
+        Principal::Person(id) => board_v1::__buffa::oneof::principal::Kind::Person(Box::new(board_v1::PrincipalId {
+            value: id.as_str().into(),
+        })),
+        Principal::Workload(id) => {
+            board_v1::__buffa::oneof::principal::Kind::Workload(Box::new(board_v1::PrincipalId {
+                value: id.as_str().into(),
+            }))
+        }
+    };
+    v1::DeletedIssue {
+        id: tombstone.id.clone(),
+        number: tombstone.number,
+        revision: tombstone.revision,
+        channel: board_v1::ChannelPath {
+            value: tombstone.channel.as_str().into(),
+        }
+        .into(),
+        actor: tombstone.actor.clone(),
+        principal: board_v1::Principal { kind: Some(kind) }.into(),
+        deleted_at_ms: tombstone.deleted_at_ms,
+    }
+}
 
 struct Fixture {
     broker: Server,
@@ -69,6 +96,14 @@ impl Fixture {
             principal: self.manager.access.principal.clone(),
             deleted_at_ms: 1,
         }
+    }
+
+    fn publish_tombstone(&self, thread: &str) -> Vec<u8> {
+        let tombstone = self.tombstone(thread);
+        v1::IssueDeleted {
+            deleted: proto_tombstone(&tombstone).into(),
+        }
+        .encode_to_vec()
     }
 
     fn import_request<'a>(&'a self, id: &'a str) -> SlackRootImport<'a> {
@@ -176,25 +211,55 @@ async fn retained_deletion_and_transfer_locations_are_denied_without_source_fall
         let js = fixture.broker.jetstream().await;
         if transferred {
             js.publish(
-                format!("board.v1.events.{BOARD}.issue_home.{thread}"),
-                serde_json::to_vec(BOARD)?.into(),
+                format!("trogonai.board.v1.events.{BOARD}.issue_home.{thread}"),
+                v1::IssueLocation {
+                    board: BOARD.into(),
+                    id: thread.clone(),
+                    number: 1,
+                }
+                .encode_to_vec()
+                .into(),
             )
             .await?
             .await?;
-            let transfer = serde_json::json!({
-                "receipt": {"source": {"board": BOARD, "id": thread, "number": 1}, "destination": {"board": "brd-01jd0000000000000000000001", "id": thread, "number": 1}, "revision": 2},
-                "home": BOARD, "home_number": 1, "channel": fixture.channel, "actor": "manager", "key": "retained-transfer", "expected": null,
-            });
+            let transfer = v1::Transfer {
+                receipt: v1::TransferReceipt {
+                    transfer_id: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
+                    source: v1::IssueLocation {
+                        board: BOARD.into(),
+                        id: thread.clone(),
+                        number: 1,
+                    }
+                    .into(),
+                    destination: v1::IssueLocation {
+                        board: "brd-01jd0000000000000000000001".into(),
+                        id: thread.clone(),
+                        number: 1,
+                    }
+                    .into(),
+                    revision: 2,
+                }
+                .into(),
+                home: BOARD.into(),
+                home_number: 1,
+                channel: board_v1::ChannelPath {
+                    value: fixture.channel.as_str().into(),
+                }
+                .into(),
+                actor: "manager".into(),
+                key: "retained-transfer".into(),
+                expected: None,
+            };
             js.publish(
-                format!("board.v1.events.{BOARD}.issue_owner.{thread}"),
-                serde_json::to_vec(&transfer)?.into(),
+                format!("trogonai.board.v1.events.{BOARD}.issue_owner.{thread}"),
+                transfer.encode_to_vec().into(),
             )
             .await?
             .await?;
         } else {
             js.publish(
-                format!("board.v1.events.{BOARD}.issue_deleted.{thread}"),
-                serde_json::to_vec(&fixture.tombstone(&thread))?.into(),
+                format!("trogonai.board.v1.events.{BOARD}.issue_deleted.{thread}"),
+                proto_tombstone(&fixture.tombstone(&thread)).encode_to_vec().into(),
             )
             .await?
             .await?;
@@ -228,9 +293,9 @@ async fn an_issue_ledger_reservation_is_not_physical_absence() -> anyhow::Result
         .jetstream()
         .await
         .publish_with_headers(
-            format!("board.v1.events.{BOARD}.issue.issues"),
+            format!("trogonai.board.v1.events.{BOARD}.issue.issues"),
             headers,
-            serde_json::to_vec(&fixture.tombstone(&thread))?.into(),
+            fixture.publish_tombstone(&thread).into(),
         )
         .await?
         .await?;
@@ -397,7 +462,7 @@ async fn a_corrupt_authoritative_location_propagates_unavailability() -> anyhow:
         .jetstream()
         .await
         .publish(
-            format!("board.v1.events.{BOARD}.issue_home.{thread}"),
+            format!("trogonai.board.v1.events.{BOARD}.issue_home.{thread}"),
             "{invalid".into(),
         )
         .await?
@@ -684,7 +749,7 @@ async fn an_existing_authorized_import_retains_its_recorded_channel() -> anyhow:
     Ok(())
 }
 
-use board_domain::thread::{ConnectorActorInput, ConnectorActorKind, ConnectorOriginInput};
+use board_domain::thread::{ConnectorActor, ConnectorActorKind, ConnectorOrigin};
 use board_runtime::{
     connector_change::{ConnectorChangeInput, ConnectorMutationInput, ConnectorTargetInput},
     connector_import::ConnectorPostInput,
@@ -730,18 +795,17 @@ impl Fixture {
     }
 
     fn generic_post<'a>(&'a self, thread: Option<&str>, id: Option<&'a str>) -> ConnectorPostInput<'a> {
-        let profile = ConnectorActorInput {
+        let profile = ConnectorActor {
             handle: "provider".into(),
-            kind: ConnectorActorKind::Person,
+            kind: ConnectorActorKind::Person.into(),
             profile: ActorProfile {
                 name: "Generic provider author".into(),
                 avatar: None,
                 workflow_repository: None,
                 workflow_repository_id: None,
-            },
-        }
-        .try_into()
-        .unwrap();
+            }
+            .into(),
+        };
         ConnectorPostInput {
             channel: &self.channel,
             key: KEY,
@@ -753,20 +817,16 @@ impl Fixture {
                 markdown: "Generic source intake".into(),
                 ..Default::default()
             },
-            labels: BTreeMap::new(),
+            labels: Default::default(),
             no_sync: true,
-            origin: thread.map(|thread| {
-                ConnectorOriginInput {
-                    channel: None,
-                    thread: thread.into(),
-                    message: "opaque-message/1".into(),
-                    subthread: None,
-                    context: None,
-                }
-                .try_into()
-                .unwrap()
+            origin: thread.map(|thread| ConnectorOrigin {
+                channel: None,
+                thread: thread.into(),
+                message: "opaque-message/1".into(),
+                subthread: None,
+                context: None,
             }),
-            mentioned: BTreeMap::new(),
+            mentioned: Default::default(),
             attachments: vec![],
             links: vec![],
             reply_to: None,
@@ -950,8 +1010,8 @@ async fn generic_intake_keeps_null_callback_origins_and_refuses_settled_continua
         )
         .await?;
     let state = fixture.store.thread_state(BOARD, &callback.thread_id).await?;
-    assert!(state.root().unwrap().sync_import.as_ref().unwrap().origin.is_none());
-    assert!(state.root().unwrap().sync_import.as_ref().unwrap().from.is_none());
+    assert!(state.root().unwrap().sync_import.as_option().unwrap().origin.is_unset());
+    assert!(state.root().unwrap().sync_import.as_option().unwrap().from.is_unset());
     fixture
         .store
         .pull_watchers()
@@ -1036,16 +1096,13 @@ async fn generic_intake_materializes_a_first_root_and_reply_on_one_current_lease
         )
         .await?;
     let mut reply = fixture.generic_post(Some(thread), Some("first-reply"));
-    reply.origin = Some(
-        ConnectorOriginInput {
-            channel: None,
-            thread: thread.into(),
-            message: "opaque-message/2".into(),
-            subthread: None,
-            context: None,
-        }
-        .try_into()?,
-    );
+    reply.origin = Some(ConnectorOrigin {
+        channel: None,
+        thread: thread.into(),
+        message: "opaque-message/2".into(),
+        subthread: None,
+        context: None,
+    });
     let reply = fixture
         .store
         .import_admitted_connector_reply(BOARD, &fixture.connector, &intake, &root.thread_id, reply)
@@ -1106,16 +1163,13 @@ async fn generic_intake_keeps_callback_identity_and_rejects_foreign_source_and_c
             .is_err()
     );
     forged = fixture.generic_post(Some(thread), Some("forged-channel"));
-    forged.origin = Some(
-        ConnectorOriginInput {
-            channel: Some("support:another-source".into()),
-            thread: thread.into(),
-            message: "message".into(),
-            subthread: None,
-            context: None,
-        }
-        .try_into()?,
-    );
+    forged.origin = Some(ConnectorOrigin {
+        channel: Some("support:another-source".into()),
+        thread: thread.into(),
+        message: "message".into(),
+        subthread: None,
+        context: None,
+    });
     assert!(
         fixture
             .store
@@ -1147,9 +1201,17 @@ async fn generic_intake_keeps_callback_identity_and_rejects_foreign_source_and_c
     let state = fixture.store.thread_state(BOARD, &root.thread_id).await?;
     let message = state.root().unwrap();
     assert_eq!(message.author, "connector+support:user:callback-author");
-    assert!(message.sync_import.as_ref().unwrap().origin.is_none());
+    assert!(message.sync_import.as_option().unwrap().origin.is_unset());
     assert_eq!(
-        message.sync_import.as_ref().unwrap().from.as_ref().unwrap().as_str(),
+        message
+            .sync_import
+            .as_option()
+            .unwrap()
+            .from
+            .as_option()
+            .unwrap()
+            .value
+            .as_str(),
         KEY
     );
     let mutation = ConnectorChangeInput {
@@ -1220,16 +1282,18 @@ async fn generic_intake_keeps_callback_identity_and_rejects_foreign_source_and_c
         .await?;
     let state = fixture.store.thread_state(BOARD, &native.thread_id).await?;
     assert_eq!(
-        state.messages[&reply.message_id].author,
+        state.message(&reply.message_id).unwrap().author,
         "connector+support:user:reply-author"
     );
     assert!(
-        state.messages[&reply.message_id]
+        state
+            .message(&reply.message_id)
+            .unwrap()
             .sync_import
-            .as_ref()
+            .as_option()
             .unwrap()
             .origin
-            .is_none()
+            .is_unset()
     );
     fixture
         .store

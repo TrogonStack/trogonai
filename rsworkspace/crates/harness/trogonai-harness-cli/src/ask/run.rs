@@ -125,7 +125,7 @@ pub struct Config<'cfg, T: HttpTransport + Clone + 'static> {
     pub run_modifiers: crate::surface::parse::LaunchModifiers,
     /// Secret store for the run's credentials.
     pub secret_store: &'cfg dyn SecretStore,
-    /// Supplies the system prompt and per-model prompt overlays.
+    /// Supplies the system prompt and per-turn guidance.
     pub prompt_policy: PromptPolicy,
     /// Directory names the list tool skips.
     pub ignored_list_entries: Vec<String>,
@@ -333,16 +333,12 @@ impl StandardInput for NativeAskInput {
         }
         if self.pending.is_empty() {
             // Prompt parsing owns stdin before the first interactive read.
-            if self.reader.is_none() {
-                self.reader = Some(NativeAsyncStandardInput::new()?);
-            }
+            let reader = match &mut self.reader {
+                Some(reader) => reader,
+                None => self.reader.insert(NativeAsyncStandardInput::new()?),
+            };
             let mut chunk = [0; 4096];
-            let count = self
-                .reader
-                .as_mut()
-                .expect("the reader is initialized")
-                .read(&mut chunk)
-                .await?;
+            let count = reader.read(&mut chunk).await?;
             self.pending.extend(&chunk[..count]);
         }
         let line = self
@@ -351,8 +347,8 @@ impl StandardInput for NativeAskInput {
             .position(|byte| *byte == b'\n')
             .map_or(self.pending.len(), |index| index + 1);
         let count = buffer.len().min(line);
-        for byte in &mut buffer[..count] {
-            *byte = self.pending.pop_front().expect("the buffered count was measured");
+        for (slot, byte) in buffer.iter_mut().zip(self.pending.drain(..count)) {
+            *slot = byte;
         }
         Ok(count)
     }
@@ -1062,6 +1058,14 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     pub(crate) subagent_worktrees: bool,
     /// Whether the agent keeps notes for its later sessions in the project.
     pub(crate) project_notes: bool,
+    /// Whether the agent searches the transcripts of the project's earlier sessions.
+    pub(crate) session_history: bool,
+    /// Whether the notes are checked against earlier sessions before a new session's first turn.
+    pub(crate) notes_review: bool,
+    /// The earlier sessions the notes are checked against, once they are read.
+    pub(crate) notes_review_earlier: Option<Arc<[trogonai_harness_session::project_transcripts::ProjectTranscript]>>,
+    /// The note about the earlier sessions the search tool was given, once it is registered.
+    pub(crate) session_history_note: Option<String>,
     pub(crate) max_tool_result_bytes: usize,
     pub(crate) context_limits: context_limits::Limits,
     pub(crate) fast_mode: bool,
@@ -1304,6 +1308,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
             subagent_worktrees: true,
             project_notes: false,
+            session_history: false,
+            notes_review: false,
+            notes_review_earlier: None,
+            session_history_note: None,
             max_tool_result_bytes: 64 * 1024,
             context_limits: context_limits::Limits::default(),
             fast_mode: false,
@@ -1606,9 +1614,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         }
         self.learn_image_support().await;
         let model = ModelId::new(self.model.clone()).map_err(io::Error::other)?;
-        let limits = trogonai_harness_images::ProviderImageLimits::for_family(
-            trogonai_harness_images::family_for_model(model.as_str()),
-        );
+        let limits = trogonai_harness_types::ModelProfile::for_model(&model).image_limits;
         let snapshots = self
             .image_snapshot_storage_dir()
             .await
@@ -1936,25 +1942,23 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             || history_len != 0
             || result.step_count != 0
             || self.store.is_none()
-            || self
-                .writable
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .is_none()
         {
             return;
         }
-
-        let has_recovery_checkpoint = self
+        let has_recovery_checkpoint = match self
             .writable
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
-            .expect("checked above")
-            .state()
-            .recovery_checkpoint
-            .is_some();
+        {
+            Some(writable) => writable.state().recovery_checkpoint.is_some(),
+            None => return,
+        };
         if has_recovery_checkpoint {
+            #[expect(
+                clippy::expect_used,
+                reason = "the session found open above stays in place: nothing between takes it, and the checkpoint clear puts it back"
+            )]
             let mut writable = self
                 .writable
                 .lock()
@@ -1988,6 +1992,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             .clear_web_fetch_artifacts();
         self.subagent_host = None;
 
+        #[expect(
+            clippy::expect_used,
+            reason = "the session found open above stays in place: nothing between takes it, and the checkpoint clear puts it back"
+        )]
         let loaded = self
             .writable
             .lock()
@@ -2617,61 +2625,67 @@ fn build_native_run_deps(
         .and_then(|profile| profile.root().parent())
         .map(Path::to_path_buf)
         .unwrap_or_default();
-    let home_dir = match selected.as_ref() {
+    // The opened directory travels with the profile it was opened for.
+    let profile_dir = match selected.as_ref() {
         Some(profile) => trogonai_harness_host_native::open_profile_parent(profile, tool_home.as_deref(), true)
-            .map_err(|error| io::Error::other(error.to_string()))?,
+            .map_err(|error| io::Error::other(error.to_string()))?
+            .map(|handle| (handle, profile)),
         None => None,
     };
+    let home_dir = profile_dir.as_ref().map(|(handle, _)| Arc::clone(handle));
     let image_snapshot_private_dir = home_dir.clone();
-    let usage_ledger = home_dir.as_ref().map(|handle| {
-        Arc::new(trogonai_harness_usage_ledger::local::SignInLedger::new(
-            trogonai_harness_host::PrivateStore::new(Arc::clone(handle))
-                .with_profile(selected.as_ref().expect("a profile opened its parent"))
-                .expect("validated profile"),
-            Arc::clone(&clock),
-            Arc::clone(&timer),
-            Arc::clone(&entropy),
-        )) as Arc<dyn trogonai_harness_usage::local::Ledger>
-    });
+    let usage_ledger = profile_dir
+        .as_ref()
+        .map(
+            |(handle, profile)| -> io::Result<Arc<dyn trogonai_harness_usage::local::Ledger>> {
+                let store = trogonai_harness_host::PrivateStore::new(Arc::clone(handle))
+                    .with_profile(profile)
+                    .map_err(|error| io::Error::other(error.to_string()))?;
+                Ok(Arc::new(trogonai_harness_usage_ledger::local::SignInLedger::new(
+                    store,
+                    Arc::clone(&clock),
+                    Arc::clone(&timer),
+                    Arc::clone(&entropy),
+                )))
+            },
+        )
+        .transpose()?;
     let http: Arc<dyn trogonai_harness_host::HttpTransport> = Arc::new(NativeHttpTransport::new());
     let secrets: Arc<dyn trogonai_harness_host::SecretStore> = Arc::new(trogonai_harness_host::NoSecretStore);
-    let mcp_seams = home_dir.as_ref().map(|handle| {
-        Rc::new(
-            AskMcpSeams::new(
-                Arc::clone(handle),
-                Arc::clone(&http),
-                Arc::clone(&secrets),
-                Arc::clone(&clock),
-                Arc::clone(&timer),
-                Arc::clone(&entropy),
-                crate::entry::Build::current().version,
-            )
-            .with_profile_directory(
-                trogonai_harness_host::LeafName::new(
-                    selected
-                        .as_ref()
-                        .expect("a profile opened its parent")
-                        .root()
-                        .file_name()
-                        .unwrap()
-                        .to_str()
-                        .unwrap(),
+    let mcp_seams = profile_dir
+        .as_ref()
+        .map(|(handle, profile)| -> io::Result<_> {
+            let profile_directory = profile
+                .root()
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| trogonai_harness_host::LeafName::new(name).ok())
+                .ok_or_else(|| io::Error::other("the selected profile directory has no usable name"))?;
+            Ok(Rc::new(
+                AskMcpSeams::new(
+                    Arc::clone(handle),
+                    Arc::clone(&http),
+                    Arc::clone(&secrets),
+                    Arc::clone(&clock),
+                    Arc::clone(&timer),
+                    Arc::clone(&entropy),
+                    crate::entry::Build::current().version,
                 )
-                .expect("validated profile leaf"),
-            ),
-        )
-    });
+                .with_profile_directory(profile_directory),
+            ))
+        })
+        .transpose()?;
     let store_host = trogonai_harness_config::settings_store::StoreHost::new(
         Arc::clone(&clock),
         Arc::clone(&timer),
         Arc::clone(&entropy),
     );
-    let settings_store = home_dir
+    let settings_store = profile_dir
         .as_ref()
-        .and_then(|handle| {
+        .and_then(|(handle, profile)| {
             futures_executor::block_on(trogonai_harness_config::settings_store::Store::from_profile(
                 handle.as_ref(),
-                selected.as_ref().expect("a profile opened its parent"),
+                profile,
                 trogonai_harness_config::OpenMode::Writable,
                 store_host,
             ))
@@ -2969,6 +2983,8 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         ctx.running_subagent_limit = startup.running_subagent_limit;
         ctx.subagent_worktrees = startup.subagent_worktrees;
         ctx.project_notes = startup.project_notes;
+        ctx.session_history = startup.session_history;
+        ctx.notes_review = startup.notes_review;
         ctx.max_tool_result_bytes = startup.max_tool_result_bytes.max_bytes;
         ctx.context_limits = startup.context_limits;
         ctx.context_limits.apply_command_line(&ctx.cfg.context_limit_overrides);
@@ -3247,6 +3263,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
             &ctx.context_limits,
             None,
         ));
+        #[expect(clippy::expect_used, reason = "the catalog was stored just above")]
         let retained = ctx
             .retained_startup_skills
             .as_ref()
@@ -3391,8 +3408,11 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
                 name.as_str()
             ))?;
         }
-        let shell_offered = trogonai_harness_types::ToolName::new("shell")
-            .is_ok_and(|shell| ctx.deps.tool_registry.get(&shell).is_some());
+        let shell_offered = ctx
+            .deps
+            .tool_registry
+            .get(&const { trogonai_harness_types::ToolName::from_static("shell") })
+            .is_some();
 
         let projection = advertise_within_mode(
             ctx.cfg.mode_registry,
@@ -3402,6 +3422,9 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
             &ctx.permission_rules,
             ctx.permission_mode,
         );
+        // A replaced system prompt is no definition the host served, so the
+        // turn reports no definition digest for it.
+        let replaced = system_prompt_override.is_some();
         let system_prompt = system_prompt_override.unwrap_or_else(|| ctx.cfg.prompt_policy.system_prompt().to_owned());
         let mut tool_guidance = projection.guidance;
         if let Some(notice) = offered.notice(shell_offered) {
@@ -3419,6 +3442,9 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
             trogonai_harness_gateway::tool_declarations_json(&projection.tools),
             startup_workspace.clone(),
         );
+        if replaced {
+            runtime.preamble.definition = None;
+        }
         let stored_contract = ctx
             .writable
             .lock()
@@ -3615,13 +3641,9 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
         system_prompt,
         custom_tool_guidance,
         skills_section: skills_prompt_section,
-        model_overlay: ctx
-            .cfg
-            .prompt_policy
-            .model_prompt_overlay(&ctx.model)
-            .map(str::to_owned),
         explicit_skills_section: explicit_skills_prompt_section,
         turn_guidance: ctx.cfg.prompt_policy.turn_guidance().to_owned(),
+        definition: Some(ctx.cfg.prompt_policy.digest()),
     };
     config.advertised_tools_json = gateway_tools_json;
     config.steps = StepBudget::of(ctx.agent_step_limit);
@@ -3640,6 +3662,18 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
             workspace_root.as_path(),
         )
     });
+    // A `--tools` list can take the search away again, and a note sending the
+    // agent to a tool it does not have would cost it a call every turn.
+    config.session_history_note = ctx.session_history_note.clone().filter(|_| {
+        ctx.deps
+            .tool_registry
+            .get(&const { trogonai_harness_types::ToolName::from_static("search_session_history") })
+            .is_some()
+    });
+    config.notes_review = ctx
+        .notes_review_earlier
+        .clone()
+        .filter(|_| config.project_notes.is_some());
     config.workspace_root = Some(workspace_root.clone());
     config.access_scope = Some(ctx.workspace_access.scope(workspace_root));
     config.authority = RootAuthority::root();
@@ -3707,6 +3741,10 @@ fn discard_pristine_session_default<T: HttpTransport + Clone + 'static>(
     ctx: &AskContext<'_, T>,
     session: NativeWritableSession,
 ) -> Pin<Box<dyn std::future::Future<Output = PristineDiscardDisposition>>> {
+    #[expect(
+        clippy::expect_used,
+        reason = "a pristine session to discard implies a session store was opened"
+    )]
     let store = ctx
         .store
         .clone()
@@ -3823,6 +3861,10 @@ async fn preflight_ask_images<T: HttpTransport + Clone + 'static>(
     options: &mut AskOptions,
     deps: &RunDeps<T>,
 ) -> io::Result<bool> {
+    #[expect(
+        clippy::expect_used,
+        reason = "workspace_root was already validated when AskContext was built"
+    )]
     let root =
         WorkspaceRoot::new(workspace_root).expect("workspace_root was already validated when AskContext was built");
     let reader = ImageReader::new(deps.files.clone());
@@ -3913,6 +3955,10 @@ pub fn fresh_ask_state(
     let now = trogonai_harness_types::UnixMillis::from_system_time(clock.now())
         .unwrap_or(trogonai_harness_types::UnixMillis::new(0));
     let id = trogonai_harness_session::generate_session_id(clock, entropy);
+    #[expect(
+        clippy::expect_used,
+        reason = "a run's workspace root is validated absolute before AskContext is built"
+    )]
     let workspace_root = trogonai_harness_session::layout::WorkspaceRoot::new(&workspace_root.to_string_lossy())
         .expect("a run's workspace root is validated absolute before AskContext is built");
 

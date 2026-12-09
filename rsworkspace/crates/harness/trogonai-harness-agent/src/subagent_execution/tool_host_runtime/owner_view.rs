@@ -38,6 +38,10 @@ impl<'call> Runtime<'call> {
         let running = match self.admit_running_command(command) {
             Ok(running) => running,
             Err(target) => {
+                #[expect(
+                    clippy::expect_used,
+                    reason = "a tool call id trogonai already validated is an admissible operation id"
+                )]
                 let operation_id = trogonai_harness_subagent::name::OperationId::new(options.invocation_id.as_str())
                     .expect("a tool call id trogonai already validated is an admissible operation id");
                 return trogonai_harness_subagent::tool_host::limit_refusal(

@@ -1,7 +1,7 @@
 use anyhow::Result;
 use board_client::{
     BoardClient,
-    board::v1::{self as api, change_issue_relationships_request::Action},
+    trogonai::board::v1::{self as api, change_issue_relationships_request::Action},
 };
 use clap::Subcommand;
 use serde_json::Value;

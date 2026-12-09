@@ -1,5 +1,7 @@
 //! Semantic notice hyperlinks survive physical row boundaries.
 
+#![allow(clippy::unwrap_used)]
+
 use trogonai_harness_auth::{PickerStage, PickerView, SignInSnapshot};
 use trogonai_harness_render::facade::RenderTheme;
 use trogonai_harness_render::picker_presentation::compose_auth_picker_row;

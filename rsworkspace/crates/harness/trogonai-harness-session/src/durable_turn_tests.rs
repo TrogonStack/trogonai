@@ -110,6 +110,7 @@ fn execution() -> ExecutionMemory {
 
 fn assistant_turn() -> HistoryTurn {
     HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+        definition: None,
         user: UserTurn {
             text: "fix it".to_owned(),
             images: Vec::new(),
@@ -145,6 +146,7 @@ fn a_provider_executed_web_search_result_survives_a_durable_round_trip() {
         search_result_json.to_owned(),
     );
     let turn = HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+        definition: None,
         user: UserTurn {
             text: "search for rust async runtimes".to_owned(),
             images: Vec::new(),
@@ -302,6 +304,7 @@ fn a_turn_that_stopped_before_it_did_anything_does_not_claim_to_have_done_someth
 
 fn cancelled_command_turn() -> HistoryTurn {
     HistoryTurn::Interrupted(Box::new(InterruptedHistoryTurn {
+        definition: None,
         user: UserTurn::new("run the server"),
         assistant: None,
         tool_call: Some(ToolCall::local(
@@ -747,6 +750,59 @@ fn review_feedback_survives_durable_execution_memory_round_trip() {
         assert_eq!(
             decoded.tool_steps[0].tool_results[0].status,
             PersistedToolStatus::Failure
+        );
+    }
+}
+
+fn ran_under(mut turn: HistoryTurn, definition: ContentHash) -> HistoryTurn {
+    match &mut turn {
+        HistoryTurn::Assistant(assistant) => assistant.definition = Some(definition),
+        HistoryTurn::Interrupted(interrupted) => interrupted.definition = Some(definition),
+        HistoryTurn::CompactedSummary(_) => panic!("a summary runs under no definition"),
+    }
+    turn
+}
+
+#[test]
+fn a_turn_still_names_the_definition_it_ran_under_once_written_and_read() {
+    let definition = ContentHash::of(b"the shipped definition");
+    for turn in [
+        ran_under(assistant_turn(), definition),
+        ran_under(cancelled_command_turn(), definition),
+        ran_under(
+            HistoryTurn::Interrupted(Box::new(InterruptedHistoryTurn::cancelled(UserTurn::new("stop")))),
+            definition,
+        ),
+    ] {
+        let record = durable_turn_json(&turn);
+        assert_eq!(record["definition"], definition.to_string());
+        assert_eq!(round_trip(&turn), turn);
+    }
+}
+
+#[test]
+fn a_turn_that_ran_under_no_definition_is_written_as_before() {
+    let record = durable_turn_json(&assistant_turn());
+    assert!(
+        !record.as_object().expect("an object").contains_key("definition"),
+        "a turn with no definition writes no definition key, so older readers still read it"
+    );
+}
+
+#[test]
+fn a_definition_slot_holding_anything_but_a_digest_is_refused() {
+    let turn = ran_under(assistant_turn(), ContentHash::of(b"the shipped definition"));
+    let digest = durable_turn_json(&turn)["definition"]
+        .as_str()
+        .expect("a digest")
+        .to_owned();
+    for written in [json!(digest.to_uppercase()), json!("abc"), json!(null), json!(7)] {
+        let mut record = durable_turn_json(&turn);
+        record["definition"] = written.clone();
+        assert_eq!(
+            parse_durable_turn(&record),
+            Err(SessionFormatError::Malformed),
+            "{written} names no definition a runtime wrote"
         );
     }
 }

@@ -60,6 +60,7 @@ mod sse;
 mod stall;
 pub mod stream;
 mod stream_decode;
+mod stream_failure;
 pub mod stream_trace;
 mod title_model;
 mod tool_call_ids;
@@ -67,14 +68,13 @@ mod tool_result;
 pub mod trace;
 pub mod turn_images;
 mod unknown_outcome;
-pub mod vercel_model_policy;
 mod wire;
 pub mod xai_grok;
 pub mod xai_grok_models;
 
-pub use agent_request::{AgentRequestError, IDENTIFIED_MODEL, agent_request_body, agent_tools_json};
+pub use agent_request::{AgentRequestError, agent_request_body, agent_tools_json};
 pub use anthropic_messages_protocol::{
-    AnthropicMessagesOptions, AnthropicMessagesProtocolError, AnthropicVersion, InvalidAnthropicVersion,
+    AnthropicMessagesOptions, AnthropicMessagesProtocolError, AnthropicVersion, CacheTtl, InvalidAnthropicVersion,
     InvalidAnthropicVersionError, ThinkingBinding, ThinkingMode,
 };
 pub use anthropic_messages_reducer::{AnthropicReducer, AnthropicReducerError};
@@ -174,7 +174,6 @@ pub use trace::{
 pub use trogonai_harness_types::HttpStatus;
 pub use turn_images::{AdmittedTurnImages, LoadedTurnImages, load_turn_images, resolve_turn_images};
 pub use unknown_outcome::UnknownOutcome;
-pub use vercel_model_policy::resolve_gateway_provider_options;
 pub use xai_grok::{
     AGENT_STREAM_PROVIDER_NAME as GROK_AGENT_STREAM_PROVIDER_NAME, GrokStreamProvider,
     stream_prepared as stream_grok_prepared,

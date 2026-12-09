@@ -22,6 +22,12 @@ use crate::{
     InspectStatus,
 };
 
+/// Whether the daemon failed an image import because a concurrent import of the same name got there first.
+fn lost_import_race(error: &bollard::errors::Error) -> bool {
+    matches!(error, bollard::errors::Error::DockerResponseServerError { status_code: 500, message }
+        if message.contains("AlreadyExists"))
+}
+
 /// Docker refuses a container that asks for more cores than the host has, and
 /// callers derive `cpu` from a budget rather than a core count.
 fn container_cpus(requested: f32, host_cpus: f32) -> f32 {
@@ -363,11 +369,22 @@ impl DockerEngine for BollardEngine {
             self.client
                 .create_image(Some(options), Some(body_full(Bytes::copy_from_slice(tar))), None);
 
-        let mut image_id = format!("{repo}:{tag}");
+        let reference = format!("{repo}:{tag}");
+        let mut image_id = reference.clone();
         while let Some(info) = import_stream.next().await {
-            let info = info.map_err(DockerError::api("create_image import stream"))?;
-            if let Some(id) = info.id {
-                image_id = id;
+            match info {
+                Ok(info) => {
+                    if let Some(id) = info.id {
+                        image_id = id;
+                    }
+                }
+                // Two imports of the same name race inside the daemon: one deletes the existing
+                // image, the other recreates it first, and the first then fails with AlreadyExists.
+                // The tag is content-addressed, so whichever import won holds the same image.
+                Err(error) if lost_import_race(&error) && self.client.inspect_image(&reference).await.is_ok() => {
+                    return Ok(reference);
+                }
+                Err(error) => return Err(DockerError::api("create_image import stream")(error)),
             }
         }
         Ok(image_id)

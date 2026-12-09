@@ -1,4 +1,11 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        acyclic_modules,
+        reason = "Credential custody, provider effects, and configuration share one authoritative domain model; the resulting module cycles keep security invariants together."
+    )
+)]
 
 //! Release core of the secrets service.
 //!
@@ -95,9 +102,20 @@
 //!   core without a credential stream or an audit writer. Off by default;
 //!   enable it only from `[dev-dependencies]`.
 
+pub mod account_identity;
 mod admission_limit;
 mod admission_limit_error;
 mod audit_section_wire;
+pub mod authorization_code_custody;
+pub mod broker;
+mod broker_config;
+pub mod broker_credential_history;
+pub mod broker_material;
+pub mod broker_nats;
+mod broker_section_wire;
+pub mod broker_static_material;
+pub mod broker_token_envelope;
+pub mod capsule;
 mod config_command;
 mod config_dump;
 mod config_setting;
@@ -107,6 +125,7 @@ mod credential_release;
 mod credential_release_error;
 mod credential_state_read;
 mod credential_state_read_error;
+pub mod custody_startup;
 mod delivery_info_error;
 mod denial_reason;
 mod denial_record;
@@ -126,11 +145,14 @@ mod jetstream_credential_states;
 mod listening_invalidation_publisher;
 mod login_retry;
 mod nats_section_wire;
+pub mod oauth_state;
 mod openbao_address;
 mod openbao_address_error;
 mod openbao_section_wire;
 mod owner_holding;
 mod owner_tenants;
+pub mod provider_app_client_authentication;
+pub mod provider_grants;
 #[cfg(any(test, feature = "test-support"))]
 mod recording_release_audit;
 mod refusal;
@@ -176,6 +198,8 @@ mod service_config_error;
 mod service_config_wire;
 mod setting_source;
 mod setting_value;
+pub mod stage_custody;
+pub mod static_credential_control;
 mod static_release_policies;
 mod static_tenant_owners;
 mod tenant_account;
@@ -189,6 +213,7 @@ mod xkey_sealer;
 
 pub use admission_limit::AdmissionLimit;
 pub use admission_limit_error::AdmissionLimitError;
+pub use broker_config::BrokerConfig;
 pub use config_command::ConfigCommand;
 pub use config_dump::ConfigDump;
 pub use config_setting::ConfigSetting;
@@ -257,7 +282,7 @@ pub use service_config_error::ServiceConfigError;
 pub use setting_source::SettingSource;
 pub use setting_value::SettingValue;
 pub use static_release_policies::StaticReleasePolicies;
-pub use static_tenant_owners::StaticTenantOwners;
+pub use static_tenant_owners::{StaticTenantOwners, TenantNodeNotConfigured};
 pub use tenant_account::{TenantAccount, TenantAccountError};
 pub use tenant_owners::TenantOwners;
 pub use tenant_owners_file_error::TenantOwnersFileError;

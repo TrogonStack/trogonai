@@ -381,7 +381,7 @@ impl<'call> Runtime<'call> {
             root_id: root_id.clone(),
             cursor: None,
             anchor_id: Some(candidate.clone()),
-            limit: PageLimit::new(1).expect("one node is an admissible page limit"),
+            limit: PageLimit::ONE,
         };
         match self.manager.snapshot(self.host, &query).await {
             Err(_) => false,

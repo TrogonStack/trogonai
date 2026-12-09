@@ -113,7 +113,7 @@ async fn on_disk_path_is_executable(files: &dyn FileSystem, path: &Path) -> bool
 /// Whether two paths name the same file.
 ///
 /// Used to pin Linux procfs behaviour in tests.
-#[cfg(test)]
+#[cfg(all(test, feature = "memory"))]
 async fn same_file(files: &dyn FileSystem, left: &Path, right: &Path) -> bool {
     let Ok(left_id) = files.entry_identity(left).await else {
         return false;

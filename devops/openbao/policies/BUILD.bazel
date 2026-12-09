@@ -4,6 +4,7 @@ filegroup(
     srcs = [
         "secrets-service-login.hcl",
         "secrets-service-release-read.hcl",
+        "token-set-runtime.hcl",
     ],
     visibility = ["//visibility:public"],
 )

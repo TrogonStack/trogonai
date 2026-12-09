@@ -1,4 +1,4 @@
-use board_client::{BoardClient, board::v1 as api};
+use board_client::{BoardClient, trogonai::board::v1 as api};
 use connectrpc::ErrorCode;
 use serde_json::json;
 

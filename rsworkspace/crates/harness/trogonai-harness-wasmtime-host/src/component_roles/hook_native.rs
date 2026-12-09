@@ -36,6 +36,7 @@ pub fn runtime(components: Vec<HookComponent>, tracer: Arc<Tracer>) -> anyhow::R
                 wit::HookEvent::SessionStart => runtime.register_session_start(adapter.clone())?,
                 wit::HookEvent::SessionEnd => runtime.register_session_end(adapter.clone())?,
                 wit::HookEvent::AttentionRequired => runtime.register_attention_required(adapter.clone())?,
+                wit::HookEvent::PrepareRequest => runtime.register_prepare_request(adapter.clone())?,
             }
         }
     }
@@ -207,5 +208,32 @@ impl native::SessionEndHandler for Adapter {
             })
             .await
             .map_err(error)
+    }
+}
+#[async_trait]
+impl native::PrepareRequestHandler for Adapter {
+    async fn run(
+        &self,
+        input: native::PrepareRequestInput,
+    ) -> Result<native::PrepareRequestAction, native::HandlerError> {
+        let action = self
+            .component
+            .lock()
+            .await
+            .prepare_request(wit::PrepareRequestInput {
+                invocation: invocation(input.invocation)?,
+                model: input.model,
+                system_prompt: input.system_prompt,
+                turn_guidance: input.turn_guidance,
+            })
+            .await
+            .map_err(error)?;
+        Ok(match action {
+            wit::PrepareRequestAction::Unchanged => native::PrepareRequestAction::Unchanged,
+            wit::PrepareRequestAction::Replace(instructions) => native::PrepareRequestAction::Replace {
+                system_prompt: instructions.system_prompt,
+                turn_guidance: instructions.turn_guidance,
+            },
+        })
     }
 }

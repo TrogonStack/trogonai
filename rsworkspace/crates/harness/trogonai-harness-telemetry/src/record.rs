@@ -91,6 +91,12 @@ pub struct TurnStartedRecord {
     /// Each turn is its own trace, because a session can run for hours; this is
     /// the link a trace viewer follows from one turn to the last.
     pub previous_turn: Option<SpanContext>,
+    /// The agent definition the turn ran under: `sha256:` and the hex of its
+    /// digest. Absent when the turn ran under no served definition.
+    pub agent_version: Option<String>,
+    /// The id of the model profile the turn ran under, such as
+    /// `family/anthropic` or `model/zai/glm-5.2`.
+    pub model_profile: Option<String>,
 }
 
 /// A turn ended.
@@ -113,6 +119,10 @@ pub struct TurnFinishedRecord {
     /// estimates, and an exporter that sums the provider-reported usage on the
     /// turn's [`ModelCallRecord`]s gets the number it can stand behind.
     pub outcome: TurnOutcome,
+    /// The agent definition the turn ran under, as its opening reported it.
+    pub agent_version: Option<String>,
+    /// The model profile the turn ran under, as its opening reported it.
+    pub model_profile: Option<String>,
 }
 
 /// How a turn ended.

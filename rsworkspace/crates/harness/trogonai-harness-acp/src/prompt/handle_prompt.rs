@@ -33,8 +33,8 @@ use trogonai_harness_gateway::trace::CallOrigin;
 use trogonai_harness_host::http::HttpTransport;
 use trogonai_harness_host::trace::TraceContext;
 use trogonai_harness_host::trace_log;
+use trogonai_harness_images::calculate_next_image_id;
 use trogonai_harness_images::store::SnapshotFailureError;
-use trogonai_harness_images::{ProviderImageLimits, calculate_next_image_id, family_for_model};
 use trogonai_harness_mcp::runtime::DynamicToolCaller;
 use trogonai_harness_session::durable_state::RecoveryCheckpoint;
 use trogonai_harness_session::loaded_writable::LoadedWritableError;
@@ -316,10 +316,12 @@ impl<Transport: HttpTransport + Clone + 'static> TurnProviders for SharedTurn<Tr
                 .clone(),
             None => provider,
         };
-        turn.handles()
-            .session
-            .journal
-            .guard_provider(turn.mcp_advertisement.recording(provider))
+        let session = &turn.handles().session;
+        session.journal.guard_provider(turn.mcp_advertisement.recording(
+            provider,
+            &session.last_turn_request,
+            Arc::clone(&turn.handles().host.clock),
+        ))
     }
 }
 
@@ -906,10 +908,11 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
                 handles.session.cancel_token.clone(),
                 Some(&handles.session.session_id),
             );
-            let provider = handles
-                .session
-                .journal
-                .guard_provider(mcp_advertisement.recording(provider));
+            let provider = handles.session.journal.guard_provider(mcp_advertisement.recording(
+                provider,
+                &handles.session.last_turn_request,
+                Arc::clone(&handles.host.clock),
+            ));
             trogonai_harness_contracts::provider::BoundHostProvider::capture(provider)
         } else {
             None
@@ -975,6 +978,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             (connection.context_enabled, connection.host_instructions.clone())
         };
 
+        crate::prompt::session_history::read_earlier_sessions(&handles).await;
         let active_tools =
             match crate::prompt::host_tools::ActiveToolSet::for_turn(&handles, Some(&handles.subagent_provider)) {
                 Ok(active_tools) => active_tools,
@@ -1053,7 +1057,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         {
             return Ok(internal_error(error));
         }
-        let mut config = build_agent_config(&handles, model.as_str(), sections, None);
+        let mut config = build_agent_config(&handles, sections, None);
         config.contract = handles.session.contract.clone();
         let access_scope = config
             .access_scope
@@ -1103,7 +1107,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
 
         // Admitted before the job is built from the prompt's text, since an
         // image that cannot be fit is replaced by a note in that text.
-        let image_limits = ProviderImageLimits::for_family(family_for_model(model.as_str()));
+        let image_limits = trogonai_harness_types::ModelProfile::for_model(&model).image_limits;
         let earlier_snapshots = if history
             .iter()
             .filter_map(trogonai_harness_types::HistoryTurn::user)
@@ -1388,6 +1392,9 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             offered_tools,
         };
 
+        // The turn reads the cache itself from here on.
+        super::cache_keepalive::settle(&handles.session, &handles.host).await;
+
         // The title is a model call of its own, made beside the turn, and a
         // count of the turn's calls has to include it.
         let title_provider = trogonai_harness_agent::journaled_provider::JournaledProvider::new(
@@ -1441,6 +1448,8 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         complete_acp_title_task(&handles.session).await;
 
         if let Err(error) = prompt_result {
+            // The failed turn's request carries a turn history does not.
+            handles.session.last_turn_request.clear();
             return Ok(internal_error(error.to_string()));
         }
         let ending = turn.borrow().ending();
@@ -1461,6 +1470,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         }
 
         parsed.borrow_mut().retain_image_snapshots();
+        super::cache_keepalive::maybe_start(&handles);
 
         Ok(ending)
     }

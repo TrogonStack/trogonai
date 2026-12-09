@@ -5,7 +5,7 @@ use trogonai_harness_session::durable::DurableBytes;
 use trogonai_harness_session::prompt_history::PromptHistoryError;
 use trogonai_harness_session::prompt_history_runtime::PromptHistoryRuntime;
 
-pub use crate::constants::STARTUP_HISTORY_LIMIT;
+use crate::constants::STARTUP_HISTORY_LIMIT;
 
 /// Why durable entries could not be installed into the text composer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

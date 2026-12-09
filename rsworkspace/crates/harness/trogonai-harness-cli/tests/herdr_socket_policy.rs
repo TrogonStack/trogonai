@@ -1,6 +1,7 @@
 //! Real macOS socket policy at the acceptance driver's subprocess boundary.
 
 #![cfg(target_os = "macos")]
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::io::{Read as _, Write as _};
 use std::os::unix::net::UnixStream;

@@ -1,6 +1,7 @@
 //! Unsupported shell and approval selections must refuse before command effects.
 
 #![cfg(unix)]
+#![allow(clippy::expect_used, clippy::panic)]
 
 use std::io::Read as _;
 use std::path::Path;

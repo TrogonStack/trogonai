@@ -11,6 +11,9 @@ pub(super) const RELEASE_REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
 /// secrets service instead.
 pub(super) const STATIC_TOKEN_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// What OpenBao answers a KV v2 write whose check-and-set version is stale.
+pub(super) const CAS_MISMATCH: &str = "check-and-set parameter did not match the current version";
+
 /// The header that carries a release's audit correlation id into OpenBao.
 ///
 /// OpenBao writes it to its audit log only once the header is registered under
@@ -60,3 +63,11 @@ pub(super) const TOKEN_CREATE_PATH: &str = "/v1/auth/token/create";
 
 /// The header OpenBao reads a request's token from.
 pub(super) const TOKEN_HEADER: &str = "X-Vault-Token";
+
+/// The managed subtree root shared with credential records.
+pub(crate) const TOKEN_SET_ROOT_SEGMENT: &str = "trogonai";
+/// The sibling collection ADR 0095 Decision 6 gives token sets.
+pub(crate) const TOKEN_SET_COLLECTION_SEGMENT: &str = "token-sets";
+/// The collection segment that separates staged attempts from live sets.
+pub(crate) const STAGED_SEGMENT: &str = "staged";
+pub(super) const MAX_TOKEN_SET_ID_LEN: usize = 256;

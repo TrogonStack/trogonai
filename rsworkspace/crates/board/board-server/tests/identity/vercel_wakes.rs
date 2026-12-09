@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, bail, ensure};
-use board_client::board::v1 as api;
+use board_client::trogonai::board::v1 as api;
 use board_domain::board::{Principal, vercel_projects_group};
 use board_runtime::Store;
 use board_server::{

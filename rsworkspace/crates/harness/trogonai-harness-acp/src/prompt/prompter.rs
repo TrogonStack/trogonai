@@ -92,12 +92,14 @@ impl<Transport> AcpPrompter<Transport> {
             write_validated_tool_arguments(&call.arguments_json).map_err(|InvalidToolArgumentsJsonError| {
                 PromptFailed::Broken("tool arguments are not valid json".into())
             })?;
+        let repository_git_programs = request.repository_git_programs_text();
         let prompt = PermissionPrompt {
             session_id: turn.session_id(),
             tool_call_id: &tool_call_id,
             title: request.label(),
             kind: map_tool_kind(&call.name),
             raw_input_json: &validated_arguments,
+            content_text: repository_git_programs.as_deref(),
             parent_tool_call_id: turn.delegating_call(),
         };
         let version = turn.handles().connection.borrow().protocol_version;
@@ -111,6 +113,9 @@ impl<Transport> AcpPrompter<Transport> {
                 call_id: call.id.clone(),
                 tool_name: call.name.clone(),
                 arguments_json: call.arguments_json.clone(),
+                command: request.command().map(str::to_owned),
+                repository_git_programs: request.repository_git_programs().to_vec(),
+                repository_git_programs_incomplete: request.repository_git_programs_incomplete(),
             },
         );
         turn.handles()

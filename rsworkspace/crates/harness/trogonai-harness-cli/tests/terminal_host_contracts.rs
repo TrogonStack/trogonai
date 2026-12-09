@@ -8,6 +8,7 @@
 //! socket.
 
 #![cfg(unix)]
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::io::{Read as _, Write as _};
 use std::num::{NonZeroU8, NonZeroU64};

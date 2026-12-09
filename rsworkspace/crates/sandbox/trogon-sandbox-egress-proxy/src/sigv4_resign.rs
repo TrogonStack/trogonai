@@ -22,6 +22,7 @@ use trogon_sandbox_protocol::{RealValue, RequestSite, Sentinel, SentinelRegistry
 
 use crate::aws_sigv4::{
     PayloadHash, SignedHeaders, SigningInput, SigningScope, Sigv4Kind, detect, header_value, parse_authorization, sign,
+    signing_access_key_id,
 };
 use crate::header_syntax::{fold_header_name, is_header_value};
 use crate::status_code::StatusCode;
@@ -125,10 +126,14 @@ pub enum Sigv4RefusalError {
     #[error("AWS SigV4 re-signing failed: {0}")]
     ResignFailed(String),
     #[error(
-        "AWS SigV4 request uses a masked credential and signs a literal body hash, so the proxy must buffer the body to re-sign it, but the body exceeds the {}-byte buffering limit; denied. Sign the payload as UNSIGNED-PAYLOAD to stream it without buffering, or use an unmasked credential to have the request forwarded untouched.",
+        "AWS SigV4 request uses a masked credential and signs a literal body hash, so the proxy must buffer the body to re-sign it, but the body exceeds the {}-byte buffering limit; denied. Sign the payload as UNSIGNED-PAYLOAD to stream it without buffering.",
         .0.bytes()
     )]
     BodyTooLarge(Sigv4BodyLimit),
+    #[error(
+        "AWS SigV4 request is signed with an access key the sandbox was not given, on a host where the proxy injects an AWS credential; denied so the sandbox cannot act as an account it brings. Sign with the masked credential instead."
+    )]
+    ForeignAccessKey,
 }
 
 impl Sigv4RefusalError {
@@ -146,6 +151,7 @@ impl Sigv4RefusalError {
             | Self::MissingSignedHeader(_)
             | Self::ResignFailed(_)
             | Self::BodyTooLarge(_) => EgressViolationReason::SecretSigv4Unsignable,
+            Self::ForeignAccessKey => EgressViolationReason::SecretSigv4ForeignKey,
         }
     }
 
@@ -203,22 +209,42 @@ impl AwsPairs {
         Self { entries, policies }
     }
 
+    /// The pair whose sentinel access key id is `access_key_id`.
+    fn linked(&self, access_key_id: &str) -> Option<&PairEntry> {
+        self.entries
+            .iter()
+            .find(|pair| pair.access_key_id_sentinel.as_str() == access_key_id)
+    }
+
     /// Decides what to do with a request as the client sent it. `None` means it
-    /// is not this module's to handle: no SigV4 signature, an access key id
-    /// that is not a linked sentinel (a real, unmasked credential included), or
-    /// a passthrough policy.
+    /// is not this module's to handle: no SigV4 signature, a presigned URL
+    /// signed by someone else, or a passthrough policy. A request signed in
+    /// its headers with any other access key is refused: on a host where the
+    /// proxy injects an AWS identity, the sandbox may not act as one it brings.
     pub(crate) fn plan(&self, headers: &[(String, String)], target: &str) -> Result<Option<ResignPlan>, PairRefusal> {
-        if self.entries.is_empty() {
+        let Some(first) = self.entries.first() else {
             return Ok(None);
+        };
+        let foreign = headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case(AUTHORIZATION))
+            .filter_map(|(_, value)| signing_access_key_id(value))
+            .any(|key| self.linked(&key).is_none());
+        if foreign {
+            // Every Authorization header counts, so a junk one first cannot
+            // hide a foreign signature after it. No pair matched, so the
+            // refusal names the host's first one.
+            return Err(PairRefusal {
+                refusal: Sigv4RefusalError::ForeignAccessKey,
+                binding: first.binding.clone(),
+            });
         }
         let Some(detected) = detect(headers, target) else {
             return Ok(None);
         };
-        let Some(pair) = self
-            .entries
-            .iter()
-            .find(|pair| pair.access_key_id_sentinel.as_str() == detected.access_key_id)
-        else {
+        let Some(pair) = self.linked(&detected.access_key_id) else {
+            // A header signature with a foreign key was refused above, so this
+            // is a presigned URL signed by someone else.
             return Ok(None);
         };
         let refuse = |refusal| PairRefusal {

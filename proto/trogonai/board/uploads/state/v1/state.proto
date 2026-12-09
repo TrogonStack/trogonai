@@ -1,0 +1,15 @@
+edition = "2024";
+
+package trogonai.board.uploads.state.v1;
+
+import "trogonai/board/uploads/v1/events.proto";
+
+// UploadStateSnapshot is the complete rebuildable direct upload state. An
+// absent ticket means the upload was never started.
+message UploadStateSnapshot {
+  trogonai.board.uploads.v1.UploadStarted ticket = 1;
+  // The object the first payload selected. Absent while the upload waits for
+  // bytes.
+  string object_key = 2;
+  bool finished = 3 [features.field_presence = LEGACY_REQUIRED];
+}

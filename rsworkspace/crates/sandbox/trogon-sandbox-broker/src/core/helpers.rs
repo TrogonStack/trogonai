@@ -93,33 +93,35 @@ pub(super) fn foreground_run_command_timeout(
 }
 
 /// How long the broker waits on the worker for a dispatch of `req` starting at `at`.
-pub(super) fn run_command_dispatch_timeout(
-    lease_deadline: SystemTime,
-    req: &RunCommandRequest,
-    at: SystemTime,
-) -> Duration {
+pub(super) fn run_command_dispatch_timeout(record: &LeaseRecord, req: &RunCommandRequest, at: SystemTime) -> Duration {
     if matches!(
         req.execution,
         trogon_sandbox_contract::CommandExecution::Detached { .. }
     ) {
-        detached_start_timeout(lease_deadline, at)
-    } else {
-        foreground_run_command_timeout(req.timeout_seconds, lease_deadline, at)
+        return detached_start_timeout(record.deadline, at);
     }
+    if record.provider == ProviderKind::DockerSandboxes {
+        // Docker owns the lease deadline. Its worker can spend the full command timeout
+        // receiving an exec result and then needs time to confirm deletion.
+        return Duration::from_secs(u64::from(req.timeout_seconds.max(1)))
+            + trogon_sandbox_protocol::DOCKER_SANDBOXES_DELETE_CONFIRMATION_TIMEOUT
+            + PROVIDER_RUN_COMMAND_GRACE;
+    }
+    foreground_run_command_timeout(req.timeout_seconds, record.deadline, at)
 }
 
 /// Whether a pending launch is past any timeout its dispatch could still be
 /// inside. The timeout is the one its dispatch started with, at the claim's
 /// stamp, because a lease deadline caps one computed later by more.
 pub(super) fn launch_lost(
-    lease_deadline: SystemTime,
+    record: &LeaseRecord,
     req: &RunCommandRequest,
     launch: &CommandLaunch,
     now: SystemTime,
 ) -> bool {
     launch.recorded_at.is_some_and(|at| {
         launch.older_than(
-            run_command_dispatch_timeout(lease_deadline, req, at) + LAUNCH_KEY_LOST_GRACE,
+            run_command_dispatch_timeout(record, req, at) + LAUNCH_KEY_LOST_GRACE,
             now,
         )
     })

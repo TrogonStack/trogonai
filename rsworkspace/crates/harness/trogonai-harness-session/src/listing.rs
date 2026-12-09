@@ -168,12 +168,10 @@ pub async fn list_resumable_search_page(
         options = options.excluding(active_id);
     }
     let writable = store.root().mode() == OpenMode::Writable;
-    let indexed = indexed_resumable_page(store, &options, host).await;
-    if let Some(found) = &indexed
-        && (found.agreement == IndexAgreement::Agrees || !writable)
-    {
-        return Ok(indexed.expect("just matched").page);
-    }
+    let indexed = match indexed_resumable_page(store, &options, host).await {
+        Some(found) if found.agreement == IndexAgreement::Agrees || !writable => return Ok(found.page),
+        other => other,
+    };
     if writable && let Some(page) = backfill_resumable_page(store, &options, host).await {
         return Ok(page);
     }
@@ -312,7 +310,7 @@ pub async fn invalidate_index(store: &SessionStore, host: &SessionHost<'_>) -> R
 
 /// The name of the file one run holds while it rebuilds the index.
 fn index_claim_name() -> LeafName {
-    LeafName::new(LATEST_SESSIONS_LOCK_FILE).expect("the lock file's own name is a name")
+    crate::own_names::fixed_leaf(LATEST_SESSIONS_LOCK_FILE)
 }
 
 /// The page the index already holds, with anything stale on it filled back in.
@@ -527,7 +525,7 @@ impl SourceStamp {
         let dir = sessions.handle().open_child_dir(name).await.ok()??;
         let mut files = [None; SOURCE_FILES.len()];
         for (slot, file) in files.iter_mut().zip(SOURCE_FILES) {
-            let leaf = LeafName::new(file).expect("a session file's own name is a name");
+            let leaf = crate::own_names::fixed_leaf(file);
             *slot = dir.stat_child(&leaf).await.ok()?;
         }
         Some(Self {

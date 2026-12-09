@@ -1,0 +1,78 @@
+edition = "2024";
+
+package trogonai.board.relationships.v1;
+
+// RelationshipEvent is the tenant-wide issue relationship graph event stream.
+message RelationshipEvent {
+  oneof event {
+    Relocated relocated = 1;
+    RelatedAdded related_added = 2;
+    RelatedRemoved related_removed = 3;
+    ChildPlaced child_placed = 4;
+    ChildRemoved child_removed = 5;
+    DependencyAdded dependency_added = 6;
+    DependencyRemoved dependency_removed = 7;
+    TransferRelationshipDecision transfer_decided = 8;
+  }
+}
+
+message Relocated {
+  string previous = 1 [features.field_presence = LEGACY_REQUIRED];
+  string current = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message RelatedAdded {
+  string issue = 1 [features.field_presence = LEGACY_REQUIRED];
+  string other = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message RelatedRemoved {
+  string issue = 1 [features.field_presence = LEGACY_REQUIRED];
+  string other = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ChildPlaced {
+  string child = 1 [features.field_presence = LEGACY_REQUIRED];
+  string parent = 2 [features.field_presence = LEGACY_REQUIRED];
+  string before = 3;
+  string previous_parent = 4;
+}
+
+message ChildRemoved {
+  string child = 1 [features.field_presence = LEGACY_REQUIRED];
+  string parent = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message DependencyAdded {
+  string blocked = 1 [features.field_presence = LEGACY_REQUIRED];
+  string blocker = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message DependencyRemoved {
+  string blocked = 1 [features.field_presence = LEGACY_REQUIRED];
+  string blocker = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferRelationshipDecision {
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string step = 2 [features.field_presence = LEGACY_REQUIRED];
+  bytes input_digest = 3 [features.field_presence = LEGACY_REQUIRED];
+  repeated RelationshipEvent applied = 4;
+  repeated TransferEdgeQuarantined quarantined = 5;
+}
+
+message TransferEdgeQuarantined {
+  enum Reason {
+    option features.enum_type = CLOSED;
+    REASON_UNSPECIFIED = 0;
+    REASON_CYCLE = 1;
+    REASON_HIERARCHY_DEPTH = 2;
+    REASON_CHILD_LIMIT = 3;
+  }
+
+  string edge_kind = 1 [features.field_presence = LEGACY_REQUIRED];
+  string from_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string to_id = 3 [features.field_presence = LEGACY_REQUIRED];
+  Reason reason = 4 [features.field_presence = LEGACY_REQUIRED];
+  repeated string conflicting_path = 5;
+}

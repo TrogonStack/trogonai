@@ -38,8 +38,21 @@ interface workspace {
     stderr: captured-output,
   }
 
+  /// What the repository's git config would make a command run: its hooks,
+  /// an ssh command, an `uploadpack`, and the rest. None of it is on the
+  /// command line. Each entry is untrusted text from the repository.
+  record repository-git-programs {
+    programs: list<string>,
+    /// Whether the command may run more than `programs` lists, because some
+    /// of the repository could not be read.
+    incomplete: bool,
+  }
+
   info: async func() -> result<option<workspace-info>, workspace-error>;
   execute: async func(command: string, timeout-ms: u32) -> result<command-result, workspace-error>;
+  /// What the repository's git config would make `command` run, were it run
+  /// by `execute` in the workspace. `unavailable` from a host that cannot say.
+  git-programs: async func(command: string) -> result<repository-git-programs, workspace-error>;
 }
 
 interface clipboard {

@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! What a call becomes once a person has answered about it.
 
 use std::path::Path;

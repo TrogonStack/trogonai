@@ -149,6 +149,9 @@ fn marked_socket(addr: SocketAddr, marking: UpstreamMarking) -> io::Result<TcpSo
     if marking == UpstreamMarking::Required {
         apply_mark(&socket)?;
     }
+    // Tunnels carry request/response traffic: with Nagle's algorithm a write's
+    // last partial segment waits for the peer's delayed ACK (~40 ms on Linux).
+    socket.set_nodelay(true)?;
     Ok(socket)
 }
 

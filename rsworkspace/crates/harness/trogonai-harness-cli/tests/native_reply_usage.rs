@@ -1,4 +1,5 @@
 //! Completed reply receipts survive interruption of the real native ACP process.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;

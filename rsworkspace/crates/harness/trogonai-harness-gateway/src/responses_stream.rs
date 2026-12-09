@@ -1,53 +1,10 @@
 //! Shared helpers for direct Responses SSE transport.
 
 use trogonai_harness_host::cancel::CancelToken;
-use trogonai_harness_types::HttpStatus;
 use trogonai_harness_types::ProviderCompletion;
 
 use crate::responses_reducer::{Reducer, ReducerError, ResponsesStreamSink, StreamLimits};
 use crate::sse::{SseError, SseReader, SseSource};
-
-/// How a non-success HTTP status is classified for a direct Responses turn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StreamFailureKind {
-    /// The provider rejected the request shape.
-    InvalidRequest,
-    /// Credentials were missing or rejected.
-    Unauthorized,
-    /// The caller is not allowed to use this route.
-    Forbidden,
-    /// The request body exceeded a provider limit.
-    RequestTooLarge,
-    /// The provider asked for a slower rate.
-    RateLimited,
-    /// The provider failed on its side.
-    ServerError,
-    /// An upstream the provider depends on failed.
-    BadGateway,
-    /// The provider is temporarily unavailable.
-    Unavailable,
-    /// The provider stopped waiting for an upstream answer.
-    GatewayTimeout,
-    /// Any other provider-specific refusal.
-    ProviderError,
-}
-
-/// Maps one HTTP status to the failure kind a stream reports.
-#[must_use]
-pub const fn failure_kind(status: HttpStatus) -> StreamFailureKind {
-    match status.code() {
-        400 => StreamFailureKind::InvalidRequest,
-        401 => StreamFailureKind::Unauthorized,
-        403 => StreamFailureKind::Forbidden,
-        413 => StreamFailureKind::RequestTooLarge,
-        429 => StreamFailureKind::RateLimited,
-        500 => StreamFailureKind::ServerError,
-        502 => StreamFailureKind::BadGateway,
-        503 => StreamFailureKind::Unavailable,
-        504 => StreamFailureKind::GatewayTimeout,
-        _ => StreamFailureKind::ProviderError,
-    }
-}
 
 /// Reads one Responses SSE body into a completion.
 ///
@@ -94,6 +51,3 @@ fn map_sse_error(error: SseError) -> ConsumeResponsesSseError {
         other => ConsumeResponsesSseError::Sse(other),
     }
 }
-
-#[cfg(test)]
-mod tests;

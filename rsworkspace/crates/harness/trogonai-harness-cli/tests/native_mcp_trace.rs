@@ -1,4 +1,5 @@
 //! Command tracing must reach actual MCP operations under the requested scope.
+#![allow(clippy::unwrap_used)]
 
 use std::process::Command;
 

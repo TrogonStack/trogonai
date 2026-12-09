@@ -31,10 +31,19 @@ use crate::vercel_reads::{
     identity::refresh_message_authors,
     scope::Scope,
     writes::{
-        INVALID, authenticate_write, canonical_client_id, parse_body, parse_content, validates_channel,
+        INVALID, authenticate_write, canonical_client_id, labels, parse_body, parse_content, validates_channel,
         validates_labels, write_error,
     },
 };
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct QuarantinedBatchItem {
+    id: String,
+    status: &'static str,
+    error: &'static str,
+    item_index: usize,
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -50,7 +59,7 @@ struct Create {
 struct TaskInput {
     key: Option<String>,
     text: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "labels")]
     labels: Labels,
     #[serde(default)]
     no_sync: bool,
@@ -269,7 +278,16 @@ async fn view(
     }
     let mut tasks = Vec::with_capacity(receipt.threads.len());
     let mut blocks = None;
-    for thread in receipt.threads {
+    for (index, thread) in receipt.threads.into_iter().enumerate() {
+        if receipt.quarantined_item_indexes.contains(&(index as u32)) {
+            tasks.push(super::super::wire::encode(QuarantinedBatchItem {
+                id: thread,
+                status: "quarantined",
+                error: "historical_root_conflict",
+                item_index: index,
+            })?);
+            continue;
+        }
         let history = store
             .read_thread_history(&reads.board, reader, &thread)
             .await

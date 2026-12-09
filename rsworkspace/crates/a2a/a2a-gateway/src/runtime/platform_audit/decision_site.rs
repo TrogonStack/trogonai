@@ -18,7 +18,7 @@ pub struct DecisionSite<'a> {
     pub audit: Option<&'a dyn DecisionAudit>,
     pub caller: &'a SubjectPrincipal,
     pub agent_id: &'a A2aAgentId,
-    /// The method in its `message/send` spelling.
+    /// The method in its `SendMessage` spelling.
     pub method: &'a str,
     pub read_only: ReadOnly,
     pub trace_id: &'a str,

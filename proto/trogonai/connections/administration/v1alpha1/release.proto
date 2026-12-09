@@ -1,0 +1,56 @@
+edition = "2024";
+
+package trogonai.connections.administration.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/connections/catalog/v1alpha1/lifecycle.proto";
+import "trogonai/connections/control/v1alpha1/types.proto";
+import "trogonai/connections/resources/v1alpha1/names.proto";
+import "trogonai/connections/resources/v1alpha1/requests.proto";
+
+message PublishConnectorReleaseRequest {
+  option (buf.validate.message).cel = {
+    id: "publish_connector_release_request.no_stream"
+    message: "release publication requires a new stream"
+    expression: "!has(this.mutation.expected_revision)"
+  };
+  trogonai.connections.resources.v1alpha1.CreateConnectorReleaseRequest publication = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.control.v1alpha1.ControlMutation mutation = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message PublishConnectorReleaseResponse {
+  trogonai.connections.resources.v1alpha1.CreateConnectorReleaseResponse committed = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// A new reviewed definition is always a new release. Deprecation affects new
+// selection. Blocking also denies use of grants pinned to the old release.
+message ChangeConnectorReleaseStandingRequest {
+  option (buf.validate.message).cel = {
+    id: "change_connector_release_standing.revision"
+    message: "changing release standing requires the observed release revision"
+    expression: "has(this.mutation.expected_revision)"
+  };
+  option (buf.validate.message).cel = {
+    id: "change_connector_release_standing.successor"
+    message: "a successor must be another release of this connector"
+    expression: "!has(this.deprecate.successor) || (this.deprecate.successor.resource_parent == this.resource.resource_parent && this.deprecate.successor.release_id != this.resource.release_id)"
+  };
+  trogonai.connections.resources.v1alpha1.ConnectorReleaseResourceName resource = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.control.v1alpha1.ControlMutation mutation = 2 [features.field_presence = LEGACY_REQUIRED];
+  oneof change {
+    option (buf.validate.oneof).required = true;
+    trogonai.connections.catalog.v1alpha1.DeprecationNotice deprecate = 3;
+    trogonai.connections.catalog.v1alpha1.ConnectorReleaseBlockReason block = 4 [(buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }];
+  }
+}
+
+message ChangeConnectorReleaseStandingResponse {
+  trogonai.connections.resources.v1alpha1.ConnectorReleaseResourceName resource = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 stream_revision = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint64.gt = 0
+  ];
+}

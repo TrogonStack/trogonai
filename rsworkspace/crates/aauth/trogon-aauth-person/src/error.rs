@@ -5,6 +5,7 @@
 //! Status Errors" (#mission-status-errors).
 
 use trogon_aauth_verify::TokenError;
+use trogon_aauth_verify::delegation::DelegationError;
 use trogon_identity_types::aauth::error::{InteractionEndpointError, MissionStatus, PollingError, TokenEndpointError};
 
 /// Failures verifying the inbound token-endpoint request before policy runs,
@@ -24,6 +25,11 @@ pub enum RequestVerificationError {
     /// as a distinct variant.
     #[error("invalid upstream token: {0}")]
     UpstreamToken(#[source] TokenError),
+    /// "Delegation Chain": the chain the minted token would carry -- the
+    /// intermediary nesting the upstream token's `act` -- must name valid
+    /// agents and stay within the supported depth.
+    #[error("upstream token act chain cannot be extended: {0}")]
+    UpstreamActChain(#[source] DelegationError),
     /// "PS Response": three-party mode requires the resource token's `aud`
     /// to identify this PS.
     #[error("resource_token aud does not identify this PS (expected {expected}, got {actual})")]
@@ -42,10 +48,10 @@ pub enum RequestVerificationError {
     /// name the sub-agent, not the parent.
     #[error("resource_token agent does not name the sub-agent")]
     ResourceTokenSubagentIdentifierMismatch,
-    /// "Single-Level Depth": a sub-agent token itself carrying `parent_agent`
-    /// cannot be re-delegated.
-    #[error("subagent_token must not itself be a sub-agent (single-level depth)")]
-    SubagentTokenIsItselfSubagent,
+    /// "Parent-Mediated Authorization": a `subagent_token` must carry
+    /// `parent_agent`; one without it is not a sub-agent token.
+    #[error("subagent_token carries no parent_agent")]
+    SubagentTokenWithoutParentAgent,
     /// "Single-Level Depth": a sub-agent's own token must not sign a token
     /// request directly.
     #[error("agent_token is a sub-agent token; sub-agents must not request authorization directly")]
@@ -171,7 +177,7 @@ impl PersonServerError {
             | PersonServerError::Verification(RequestVerificationError::ParentAgentDecode(_))
             | PersonServerError::Verification(RequestVerificationError::SubagentToken(_))
             | PersonServerError::Verification(RequestVerificationError::AgentTokenIsSubagent)
-            | PersonServerError::Verification(RequestVerificationError::SubagentTokenIsItselfSubagent)
+            | PersonServerError::Verification(RequestVerificationError::SubagentTokenWithoutParentAgent)
             | PersonServerError::Verification(RequestVerificationError::SubagentParentMismatch { .. })
             | PersonServerError::Verification(RequestVerificationError::MissingSignatureKey) => {
                 TokenEndpointError::InvalidAgentToken
@@ -187,7 +193,8 @@ impl PersonServerError {
             | PersonServerError::Verification(RequestVerificationError::ResourceTokenSubagentIdentifierMismatch) => {
                 TokenEndpointError::InvalidResourceToken
             }
-            PersonServerError::Verification(RequestVerificationError::UpstreamToken(_)) => {
+            PersonServerError::Verification(RequestVerificationError::UpstreamToken(_))
+            | PersonServerError::Verification(RequestVerificationError::UpstreamActChain(_)) => {
                 TokenEndpointError::InvalidRequest
             }
             // A missing or terminated mission is a caller-correctable request

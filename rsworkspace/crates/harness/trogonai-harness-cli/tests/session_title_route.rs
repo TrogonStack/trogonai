@@ -4,6 +4,7 @@
 //! hosted gateway.
 
 #![cfg(unix)]
+#![allow(clippy::unwrap_used)]
 
 use std::io::{Read, Write};
 use std::net::TcpListener;

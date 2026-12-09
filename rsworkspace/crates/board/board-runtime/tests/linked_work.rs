@@ -68,11 +68,16 @@ async fn setup(store: &Store, owner: &Caller) -> Result<Issue> {
             None,
         )
         .await?;
+    create_task(store, owner, TASK).await?;
+    Ok(issue)
+}
+
+async fn create_task(store: &Store, owner: &Caller, id: &str) -> Result<()> {
     store
         .write_message(
             BOARD,
             owner,
-            TASK,
+            id,
             None,
             ThreadAction::CreateTask {
                 channel: "eng".into(),
@@ -86,7 +91,7 @@ async fn setup(store: &Store, owner: &Caller) -> Result<Issue> {
             },
         )
         .await?;
-    Ok(issue)
+    Ok(())
 }
 fn task(cmd: TaskCommand, now_ms: u64) -> ThreadAction {
     ThreadAction::Task { command: cmd, now_ms }
@@ -128,9 +133,12 @@ async fn manual_close_supersedes_the_link_and_a_late_task_can_still_complete() -
         store.list_issue_work(BOARD, &owner, &issue.id).await?[0].state,
         WorkState::Superseded
     );
-    assert_eq!(
-        store.read_thread(BOARD, &owner, TASK).await?.task.unwrap().status(),
-        &board_domain::task::TaskStatus::Completed
+    assert!(
+        store
+            .read_thread(BOARD, &owner, TASK)
+            .await?
+            .task()
+            .is_some_and(|task| task.status().is_completed())
     );
     assert_eq!(
         store.get_issue(BOARD, &owner, &issue.id).await?.data.status,
@@ -413,3 +421,9 @@ async fn task_reactor_recovers_terminal_evidence_after_real_restart_and_never_ap
     assert!(store.get_issue(BOARD, &owner, "1").await?.is_open());
     Ok(())
 }
+
+#[path = "linked_work/outputs_tests.rs"]
+mod outputs_tests;
+
+#[path = "linked_work/race_tests.rs"]
+mod race_tests;

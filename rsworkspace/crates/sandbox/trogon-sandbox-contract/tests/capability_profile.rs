@@ -97,6 +97,7 @@ fn profile() -> Result<ProviderCapabilityProfile, Box<dyn std::error::Error>> {
         },
         resources: ResourceCapability {
             vcpu_millis: Some(ResourceRange::new(100, 64_000)?),
+            memory_mib: None,
             disk_mib: None,
             reports_usage_gauges: CapabilitySupport::Unsupported,
             enforces_cpu_time_limit: CapabilitySupport::Unsupported,
@@ -107,6 +108,7 @@ fn profile() -> Result<ProviderCapabilityProfile, Box<dyn std::error::Error>> {
             regions: vec!["region-a".to_owned()],
             supports_native_passthrough: CapabilitySupport::Unsupported,
             env_digest: Some(EnvDigest::new(ENV_DIGEST)?),
+            template: None,
         },
         ingress: IngressCapability {
             max_exposed_ports: Some(4),

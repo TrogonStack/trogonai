@@ -165,6 +165,51 @@ async fn a_cleaned_or_unknown_lease_is_not_recorded_lost() -> TestResult {
 }
 
 #[tokio::test]
+async fn recording_an_assignment_loss_requires_its_exact_identity() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let ledger = open(&dir.path().join("ledger.sqlite3"))?;
+    let current = ready(&ledger, "same-lease").await?;
+    let mut stale = current.clone();
+    stale.target.epoch = Some(LeaseEpoch::new(2)?);
+
+    assert!(!ledger.record_attempt_lost(&stale, LostBackend::Gone).await?);
+    stale.target = current.target.clone();
+    stale.target.attempt_id = DispatchAttemptId::new("another-attempt")?;
+    assert!(!ledger.record_attempt_lost(&stale, LostBackend::Gone).await?);
+    assert!(ledger.lost_leases().await?.is_empty());
+
+    assert!(ledger.record_attempt_lost(&current, LostBackend::Unknown).await?);
+    assert!(!ledger.lost_leases().await?[0].backend_cleaned);
+    assert!(ledger.record_attempt_lost(&current, LostBackend::Gone).await?);
+    assert!(ledger.lost_leases().await?[0].backend_cleaned);
+    assert_eq!(clean(&ledger, &current, CancelIntent::Release).await, (true, false));
+    assert!(!ledger.record_attempt_lost(&current, LostBackend::Gone).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn recovery_serializes_teardown_with_broker_release() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let ledger = open(&dir.path().join("ledger.sqlite3"))?;
+    let lost = ready(&ledger, "recovering").await?;
+    let resume = tokio::sync::Notify::new();
+    let mut recovery = Box::pin(ledger.teardown_lost_attempt(&lost, |_| async {
+        resume.notified().await;
+        Ok::<(), Boxed>(())
+    }));
+    assert!(futures::poll!(recovery.as_mut()).is_pending());
+    let mut release = Box::pin(clean(&ledger, &lost, CancelIntent::Release));
+    assert!(futures::poll!(release.as_mut()).is_pending());
+    assert!(!ledger.lost_leases().await?[0].backend_cleaned);
+
+    resume.notify_one();
+    recovery.await?;
+    assert_eq!(release.await, (true, false));
+    assert!(ledger.lost_leases().await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn recording_a_loss_waits_for_the_dispatch_in_flight() -> TestResult {
     let dir = tempfile::tempdir()?;
     let ledger = Arc::new(open(&dir.path().join("ledger.sqlite3"))?);

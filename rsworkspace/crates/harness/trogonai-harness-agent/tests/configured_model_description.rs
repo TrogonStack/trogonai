@@ -1,6 +1,8 @@
 //! A configured provider is asked to describe a model its definition does
 //! not, once, and the answer feeds everything that reads the model's limits.
 
+#![allow(clippy::expect_used)]
+
 use std::sync::Arc;
 use std::time::Duration;
 

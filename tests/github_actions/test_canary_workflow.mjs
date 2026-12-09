@@ -101,10 +101,22 @@ test('the reusable publisher checks out and builds only its input ref', () => {
   }
 });
 
-test('the reusable publisher keeps the InstaBox worker from main', () => {
-  for (const id of ['binary', 'build-and-push']) {
-    assert.ok(artifacts.jobs[id].strategy.matrix.service.includes('trogon-sandbox-instabox-worker'), id);
-  }
+test('both publisher matrices come from one read-only catalog job', () => {
+  const plan = artifacts.jobs.plan;
+  assert.deepEqual(plan.permissions, { contents: 'read' });
+  assert.equal(checkout(plan).with.ref, '${{ github.workflow_sha }}');
+  assert.equal(checkout(plan).with['persist-credentials'], false);
+  assert.deepEqual(plan.outputs, {
+    binary: '${{ steps.matrix.outputs.binary }}',
+    images: '${{ steps.matrix.outputs.images }}',
+  });
+  assert.equal(plan.steps.at(-1).run, 'mise run --skip-tools github:workflows:container-artifacts:image-matrices');
+  assert.equal(artifacts.jobs.binary.needs, 'plan');
+  assert.equal(artifacts.jobs.binary.strategy.matrix, '${{ fromJSON(needs.plan.outputs.binary) }}');
+  const publish = artifacts.jobs['build-and-push'];
+  assert.deepEqual(publish.needs, ['plan', 'binary']);
+  assert.equal(publish.if, "${{ !cancelled() && needs.plan.result == 'success' }}");
+  assert.equal(publish.strategy.matrix, '${{ fromJSON(needs.plan.outputs.images) }}');
 });
 
 test('the reusable publisher parameterizes caches and chart image versions', () => {
@@ -153,26 +165,24 @@ test('PR preview is same-repository, preview-labeled, and uses the PR head SHA',
   assert.equal(job.with.ref, '${{ github.event.pull_request.head.sha }}');
 });
 
-test('PR preview publishes only PR-scoped tags and chart versions', () => {
+test('PR preview publishes only immutable tags containing the PR number and head SHA', () => {
   const job = preview.jobs.preview;
   const number = '${{ github.event.pull_request.number }}';
   const sha = '${{ github.event.pull_request.head.sha }}';
-  assert.equal(job.with.image_tag, `pr-${number}-${sha}`);
-  assert.equal(
-    job.with.image_tags,
-    `type=raw,value=pr-${number}-${sha}\ntype=raw,value=pr-${number}\n`,
-  );
-  assert.equal(job.with.chart_version, `0.0.0-pr-${number}-${sha}`);
-  assert.equal(job.with.chart_image_tag, `pr-${number}-${sha}`);
+  const imageTag = `pr-${number}-${sha}`;
+  assert.equal(job.with.image_tag, imageTag);
+  assert.equal(job.with.image_tags, `type=raw,value=${imageTag}`);
+  assert.equal(job.with.chart_version, `0.0.0-${imageTag}`);
+  assert.equal(job.with.chart_image_tag, imageTag);
   assert.equal(job.with.cache_scope, `pr-${number}`);
   assert.doesNotMatch(JSON.stringify(job.with), /value=canary|0\.0\.0-sha-/);
 });
 
-test('PR preview scopes cancellation to the eligible job, with no run steps or statuses permission', () => {
+test('PR preview serializes publication for the same PR and head without cancelling an active run', () => {
   assert.equal(preview.concurrency, undefined);
   assert.deepEqual(preview.jobs.preview.concurrency, {
-    group: 'pr-preview-container-images-${{ github.event.pull_request.number }}',
-    'cancel-in-progress': true,
+    group: 'pr-preview-container-images-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}',
+    'cancel-in-progress': false,
   });
   assert.equal(preview.permissions.statuses, undefined);
   assert.deepEqual(preview.jobs.preview.permissions, {

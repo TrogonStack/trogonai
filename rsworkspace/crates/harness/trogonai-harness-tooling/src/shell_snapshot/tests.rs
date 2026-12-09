@@ -486,6 +486,34 @@ fn a_traced_capture_reports_each_step_in_counts_and_never_the_payload() {
 }
 
 #[test]
+fn stderr_still_queued_when_the_end_marker_arrives_is_traced() {
+    let script = ScriptedPipeline::answering(vec![
+        wrote(PipelineStream::Stdout, &snapshot_payload()),
+        wrote(PipelineStream::Stderr, STDERR_TEXT.as_bytes()),
+        ended(ExitStatus::Signal(9)),
+    ]);
+    let (outcome, lines) = traced_capture(script, MAX_CAPTURE_BYTES);
+    outcome.expect("the capture decodes");
+    assert_in_order(
+        &lines,
+        &[
+            "shell snapshot capture read ended reason=complete",
+            "shell snapshot capture stopping process group",
+            &format!(
+                "shell snapshot capture first stderr bytes={} elapsed_ms=",
+                STDERR_TEXT.len()
+            ),
+            &format!(
+                "shell snapshot capture settled stderr_bytes={} elapsed_ms=",
+                STDERR_TEXT.len()
+            ),
+            "shell snapshot capture shell signaled signal=9",
+        ],
+    );
+    assert_reveals_no_payload(&lines);
+}
+
+#[test]
 fn a_shell_that_closes_stdout_before_the_end_marker_is_traced_without_a_stop() {
     let payload = snapshot_payload();
     let partial = &payload[..payload.len() / 2];

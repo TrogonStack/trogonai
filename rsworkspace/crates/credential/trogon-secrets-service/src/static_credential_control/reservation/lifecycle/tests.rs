@@ -1,0 +1,108 @@
+use trogon_decider_runtime::{CommandError, CommandExecution, InMemoryStore};
+
+use super::{
+    AcceptReservation, ControlRequestPhase, ControlRequestRecord, ImportLegacyReservation, LifecycleError,
+    ReservationSnapshot, ReservationState, ReservationTransition, SecretRef, UpdateReservation,
+};
+
+fn snapshot(phase: ControlRequestPhase, state: ReservationState) -> ReservationSnapshot {
+    ReservationSnapshot {
+        candidate: SecretRef {
+            id: "candidate-reference".to_owned(),
+        },
+        receipt: ControlRequestRecord {
+            phase: phase.into(),
+            ..Default::default()
+        },
+        state,
+    }
+}
+
+fn claim(stream_id: &str, owner: &[u8], now_seconds: i64) -> UpdateReservation {
+    UpdateReservation {
+        stream_id: stream_id.to_owned(),
+        transition: ReservationTransition::Claim {
+            owner: owner.to_vec(),
+            now_seconds,
+            expires_at: now_seconds + 30,
+        },
+    }
+}
+
+#[tokio::test]
+async fn expired_claim_cannot_settle_after_takeover() {
+    let store = InMemoryStore::default();
+    let stream_id = "static-reservation";
+    let acceptance = AcceptReservation {
+        stream_id: stream_id.to_owned(),
+        snapshot: snapshot(ControlRequestPhase::Accepted, ReservationState::Accepted),
+    };
+    CommandExecution::new(&store, &acceptance)
+        .execute()
+        .await
+        .expect("accept");
+    CommandExecution::new(&store, &claim(stream_id, b"first-owner", 100))
+        .execute()
+        .await
+        .expect("claim");
+    assert!(matches!(
+        CommandExecution::new(&store, &claim(stream_id, b"second-owner", 129))
+            .execute()
+            .await,
+        Err(CommandError::Decide(LifecycleError::Busy))
+    ));
+    CommandExecution::new(&store, &claim(stream_id, b"second-owner", 130))
+        .execute()
+        .await
+        .expect("take over at expiry");
+
+    let receipt = ControlRequestRecord {
+        phase: ControlRequestPhase::Committed.into(),
+        ..acceptance.snapshot.receipt
+    };
+    let stale_settlement = UpdateReservation {
+        stream_id: stream_id.to_owned(),
+        transition: ReservationTransition::Settle {
+            owner: b"first-owner".to_vec(),
+            receipt: receipt.clone(),
+        },
+    };
+    assert!(matches!(
+        CommandExecution::new(&store, &stale_settlement).execute().await,
+        Err(CommandError::Decide(LifecycleError::OwnerMismatch))
+    ));
+    let settlement = UpdateReservation {
+        stream_id: stream_id.to_owned(),
+        transition: ReservationTransition::Settle {
+            owner: b"second-owner".to_vec(),
+            receipt,
+        },
+    };
+    let execution = CommandExecution::new(&store, &settlement)
+        .execute()
+        .await
+        .expect("settle");
+    assert_eq!(
+        execution.state.present().expect("present").state,
+        ReservationState::Settled
+    );
+}
+
+#[tokio::test]
+async fn imported_terminal_reservation_replays_without_reclaiming() {
+    let store = InMemoryStore::default();
+    let stream_id = "legacy-static-reservation";
+    let import = ImportLegacyReservation {
+        stream_id: stream_id.to_owned(),
+        snapshot: snapshot(ControlRequestPhase::Committed, ReservationState::Settled),
+    };
+    let recorded = CommandExecution::new(&store, &import).execute().await.expect("import");
+    assert_eq!(recorded.state.present(), Some(&import.snapshot));
+    assert!(matches!(
+        CommandExecution::new(&store, &claim(stream_id, b"later-owner", 100))
+            .execute()
+            .await,
+        Err(CommandError::Decide(LifecycleError::Settled))
+    ));
+    assert!(CommandExecution::new(&store, &import).execute().await.is_err());
+}

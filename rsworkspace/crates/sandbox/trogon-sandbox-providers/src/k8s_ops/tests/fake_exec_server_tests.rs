@@ -51,10 +51,6 @@ impl FakeExecServer {
     }
 }
 
-#[expect(
-    clippy::result_large_err,
-    reason = "the websocket handshake callback is defined to return an http response as its error"
-)]
 async fn serve(listener: TcpListener, script: Vec<ExecStep>, requests: Arc<Mutex<Vec<String>>>, frames: SharedFrames) {
     let Ok((stream, _)) = listener.accept().await else {
         return;

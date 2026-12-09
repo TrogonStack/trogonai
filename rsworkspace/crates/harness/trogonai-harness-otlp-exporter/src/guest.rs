@@ -431,6 +431,8 @@ fn record_in(record: wit::TelemetryRecord) -> model::Record {
             started_at: started.started_at,
             trace_state: started.trace_state,
             previous_turn: started.previous_turn.map(context_in),
+            agent_version: started.agent_version,
+            model_profile: started.model_profile,
         }),
         wit::TelemetryRecord::TurnFinished(finished) => model::Record::TurnFinished(model::TurnFinished {
             span: position_in(finished.span),
@@ -438,6 +440,8 @@ fn record_in(record: wit::TelemetryRecord) -> model::Record {
             started_at: finished.started_at,
             duration: finished.duration_nanos,
             outcome: outcome_in(finished.outcome),
+            agent_version: finished.agent_version,
+            model_profile: finished.model_profile,
         }),
         wit::TelemetryRecord::ModelCall(call) => model::Record::ModelCall(model::ModelCall {
             span: position_in(call.span),

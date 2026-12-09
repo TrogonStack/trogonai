@@ -7,6 +7,7 @@ type Provider = {
   name: string;
   summary: string;
   environment: Environment;
+  guide?: string;
   status?: "Test worker";
   icon: IconName;
   mark?: { src: string; website: string; owner?: string };
@@ -32,6 +33,17 @@ const providers: Provider[] = [
     },
   },
   {
+    kind: "celesto",
+    name: "Celesto",
+    environment: "Provider APIs",
+    summary: "Create a Cloud computer from an operator-configured template.",
+    icon: "cloud",
+    mark: {
+      src: "https://ik.imagekit.io/gradsflow/celestoai/logo/celesto-logo_KDV0f6bxO.svg",
+      website: "https://celesto.ai/sandboxes",
+    },
+  },
+  {
     kind: "daytona",
     name: "Daytona",
     environment: "Provider APIs",
@@ -41,6 +53,13 @@ const providers: Provider[] = [
       src: "https://framerusercontent.com/images/k2z1jCEWqymEd7reVoRseEVMFHU.svg",
       website: "https://www.daytona.io/",
     },
+  },
+  {
+    kind: "docker_sandboxes",
+    name: "Docker Sandboxes",
+    environment: "Provider APIs",
+    summary: "Boot a Docker Cloud microVM from an OCI image.",
+    icon: "cpu",
   },
   {
     kind: "e2b",
@@ -111,6 +130,14 @@ const providers: Provider[] = [
       src: "https://vercel.com/geist/brands/assets/vercel-symbol-black.svg",
       website: "https://vercel.com/",
     },
+  },
+  {
+    kind: "darwin_vm",
+    name: "Native Darwin",
+    environment: "Infrastructure",
+    guide: "/reference/sandbox/native-darwin-macos",
+    summary: "Run an ARM64 guest in its own VM on an Apple Silicon Mac.",
+    icon: "cpu",
   },
   {
     kind: "k8s_micro_vm",

@@ -2,7 +2,7 @@ use std::error::Error;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use trogon_sandbox_contract::{CredentialError, CredentialId, CredentialScope, ShortLivedToken, TokenId};
+use trogon_sandbox_contract::{CredentialError, CredentialId, CredentialScope, TokenId};
 use trogon_sandbox_credential_broker::{BackendError, InMemoryTokenStore, TokenStore, TokenStoreError};
 
 fn scope() -> CredentialScope {
@@ -13,14 +13,8 @@ fn scope() -> CredentialScope {
 
 async fn issue(store: &InMemoryTokenStore, ttl: u32) -> Result<TokenId, Box<dyn Error>> {
     let response = store
-        .issue(
-            &CredentialId::new("c"),
-            &scope(),
-            ShortLivedToken::new("v"),
-            NonZeroU32::new(ttl).ok_or("ttl")?,
-        )
+        .issue(&CredentialId::new("c"), &scope(), NonZeroU32::new(ttl).ok_or("ttl")?)
         .await?;
-    assert_eq!(response.token.expose_secret(), "v");
     Ok(response.token_id)
 }
 

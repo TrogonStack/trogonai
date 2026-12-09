@@ -8,4 +8,6 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub(crate) struct TenantOwnersFileWire {
     pub(crate) tenants: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub(crate) tenant_nodes: BTreeMap<String, String>,
 }

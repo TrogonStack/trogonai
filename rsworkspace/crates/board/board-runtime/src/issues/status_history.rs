@@ -37,13 +37,16 @@ impl Store {
                 return Ok(None);
             };
             for entry in page.events {
-                let value = match entry.decode::<LedgerEvent>()?.into_decoded() {
-                    Some(LedgerEvent::Issue(record)) => record.issue,
-                    Some(LedgerEvent::Transfer(transfer)) => match *transfer {
-                        transfers::TransferEvent::Arrived { issue, .. } => *issue,
+                let Some(event) = entry.decode::<LedgerEvent>()?.into_decoded() else {
+                    continue;
+                };
+                let value = if let Some(record) = super::proto::decode_issue(&event)? {
+                    record.issue
+                } else {
+                    match super::proto::decode_transfer(&event)? {
+                        Some(transfers::TransferEvent::Arrived { issue, .. }) => *issue,
                         _ => continue,
-                    },
-                    _ => continue,
+                    }
                 };
                 if value.id == current.id {
                     if value.revision.checked_add(1) == Some(current.revision) {

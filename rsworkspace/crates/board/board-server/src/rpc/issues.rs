@@ -284,7 +284,8 @@ impl Gateway {
     ) -> ServiceResult<api::Issue> {
         let p = input.to_owned_message();
         let coordinate = self.canonical_issue(&ctx, &p.board_id, &p.issue_id).await?;
-        let issue = Box::pin(self.store.get_scoped_issue(
+        let destination = self.for_board(&coordinate.board).await?;
+        let issue = Box::pin(destination.store.get_scoped_issue(
             &coordinate.board,
             &super::issue_relationships::RequestCallers(self, &ctx),
             &coordinate.id,
@@ -380,7 +381,23 @@ impl Gateway {
         ))
         .await
         .map_err(service_error)?;
+        let quarantined_edges = self
+            .store
+            .readable_transfer_quarantines(&super::issue_relationships::RequestCallers(self, &ctx), &receipt)
+            .await
+            .map_err(service_error)?
+            .into_iter()
+            .map(|edge| api::QuarantinedIssueTransferEdge {
+                edge_kind: edge.edge_kind,
+                from_id: edge.from_id,
+                to_id: edge.to_id,
+                reason: buffa::Enumeration::proto_name(&edge.reason).into(),
+                conflicting_path: edge.conflicting_path,
+                ..Default::default()
+            })
+            .collect();
         Response::ok(api::IssueTransfer {
+            quarantined_edges,
             source: Some(location(receipt.source)).into(),
             destination: Some(location(receipt.destination)).into(),
             revision: receipt.revision,

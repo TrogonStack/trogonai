@@ -538,21 +538,19 @@ impl WorkerRuntime {
         prompt.agent_settings = self.agent_turn_settings.clone();
 
         let turn_id = prompt.turn_id;
+        let steering_eligible = Self::same_turn_steering_eligible(&prompt);
+        let prompt_bytes = prompt.prompt.len();
+        let fast_mode = prompt.agent_settings.fast_mode;
+        let effort = prompt.agent_settings.effort.clone();
         self.queued.push(prompt);
         if interrupt_after_admission {
-            if Self::same_turn_steering_eligible(self.queued.last().expect("just pushed")) {
+            if steering_eligible {
                 self.steering_cancel_turn_id = self.active_turn_id;
             }
             self.signals.request_cancel();
         }
         let queue_depth = self.queued.len();
-        let queued = self
-            .queued
-            .last()
-            .expect("the prompt that was just pushed is still there");
-        let prompt_bytes = queued.prompt.len();
-        let fast_mode = queued.agent_settings.fast_mode;
-        let effort = queued.agent_settings.effort.label();
+        let effort = effort.label();
         trace_log!(
             tracer,
             WORKER_TRACE_SCOPE,
@@ -670,11 +668,9 @@ impl WorkerRuntime {
 
         let mut catalogs: Vec<ImageCatalog> = Vec::with_capacity(drafts.len());
         for draft in drafts {
-            let queued = self
-                .queued
-                .iter()
-                .find(|queued| queued.turn_id == draft.turn_id)
-                .expect("every draft was just checked against the queue");
+            let Some(queued) = self.queued.iter().find(|queued| queued.turn_id == draft.turn_id) else {
+                return Ok(false);
+            };
             catalogs.push(
                 queued
                     .authorized_image_catalog

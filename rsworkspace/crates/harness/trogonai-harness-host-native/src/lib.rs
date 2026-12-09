@@ -22,6 +22,7 @@ pub mod control_io;
 pub mod current_process;
 #[cfg(target_os = "macos")]
 pub mod darwin_process_spawn;
+pub mod definition_files;
 #[cfg(unix)]
 pub mod directory;
 pub mod durable_journal;

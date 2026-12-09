@@ -28,8 +28,8 @@ pub mod bindings;
 /// Typed inputs and actions shared by the adapter and generated exports.
 pub use bindings::trogonstack::trogonai_hook::types;
 use types::{
-    AttentionRequiredInput, HookEvent, PostTurnEndInput, PreToolUseAction, PreToolUseInput, SessionEndInput,
-    SessionStartInput, StopAction, StopInput, TurnStartInput,
+    AttentionRequiredInput, HookEvent, PostTurnEndInput, PreToolUseAction, PreToolUseInput, PrepareRequestAction,
+    PrepareRequestInput, SessionEndInput, SessionStartInput, StopAction, StopInput, TurnStartInput,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -356,6 +356,32 @@ impl HookComponent {
                     self.guest
                         .trogonstack_trogonai_hook_hook()
                         .call_session_end(accessor, input)
+                        .await
+                })
+                .await??
+                .map_err(|error| anyhow::Error::new(ReturnedError(error)))
+        })
+        .await;
+        self.settle(runtime, result)
+    }
+
+    /// Runs a request preparer; the hook runtime keeps the turn's instructions on an error and
+    /// skips a replacement over its size limit.
+    pub async fn prepare_request(&mut self, input: PrepareRequestInput) -> anyhow::Result<PrepareRequestAction> {
+        anyhow::ensure!(
+            self.handles(HookEvent::PrepareRequest),
+            "hook did not advertise PrepareRequest"
+        );
+        let mut runtime = self.take_runtime()?;
+        runtime.store.data_mut().base.start();
+        let base = &runtime.store.data().base;
+        let result = bounded(base.policy.timeout, base.cancel.clone(), async {
+            runtime
+                .store
+                .run_concurrent(async |accessor| {
+                    self.guest
+                        .trogonstack_trogonai_hook_hook()
+                        .call_prepare_request(accessor, input)
                         .await
                 })
                 .await??

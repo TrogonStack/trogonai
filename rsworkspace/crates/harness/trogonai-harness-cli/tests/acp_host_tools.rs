@@ -1,5 +1,6 @@
 //! A client that declares host tools under `_meta` gets them from the real
 //! `trogonai-agent acp`.
+#![allow(clippy::expect_used, clippy::panic)]
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};

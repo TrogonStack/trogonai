@@ -100,8 +100,10 @@ fn tombstones_contain_terminal_facts_without_authority() {
             reservation: None,
         })
         .expect("terminal state without delivery can be compacted");
-    assert_eq!(tombstone.terminal_state, TerminalState::Completed);
-    assert_eq!(tombstone.status, Some(CommandStatus::ExitCode(0)));
+    assert_eq!(
+        tombstone.terminal_state,
+        TerminalState::Completed(CommandStatus::ExitCode(0))
+    );
     assert_eq!(tombstone.delivered_output_end, 17);
     assert_eq!(
         State::Completed(CommandStatus::ExitCode(0)).to_tombstone(DeliveryState {

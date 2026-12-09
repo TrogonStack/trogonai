@@ -405,6 +405,15 @@ pub struct ResolvedConnectionUseView<'a> {
     pub proxy_binding: ::buffa::MessageFieldView<
         super::super::super::super::types::v1alpha1::__buffa::view::ProxyBindingView<'a>,
     >,
+    /// Server-derived immutable execution contract. Historical mode-4 plans that
+    /// lack it cannot execute or activate; admission must create a new plan.
+    ///
+    /// Field 9: `mcp_binding`
+    pub mcp_binding: ::buffa::MessageFieldView<
+        super::super::super::super::types::v1alpha1::__buffa::view::McpExecutionBindingView<
+            'a,
+        >,
+    >,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -598,6 +607,27 @@ impl<'a> ::buffa::MessageView<'a> for ResolvedConnectionUseView<'a> {
                     }
                 }
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.mcp_binding.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.mcp_binding = ::buffa::MessageFieldView::set(
+                            <super::super::super::super::types::v1alpha1::__buffa::view::McpExecutionBindingView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -671,6 +701,17 @@ impl<'a> ::buffa::MessageView<'a> for ResolvedConnectionUseView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            mcp_binding: match self.mcp_binding.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::super::super::types::v1alpha1::McpExecutionBinding,
+                        ::buffa::Inline<
+                            super::super::super::super::types::v1alpha1::McpExecutionBinding,
+                        >,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             ..::core::default::Default::default()
         })
     }
@@ -722,6 +763,14 @@ impl<'a> ::buffa::ViewEncode<'a> for ResolvedConnectionUseView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.mcp_binding.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.mcp_binding.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -766,6 +815,14 @@ impl<'a> ::buffa::ViewEncode<'a> for ResolvedConnectionUseView<'a> {
                 buf,
             );
             self.proxy_binding.write_to(__cache, buf);
+        }
+        if self.mcp_binding.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                9u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.mcp_binding.write_to(__cache, buf);
         }
     }
 }
@@ -822,6 +879,11 @@ impl<'__a> ::serde::Serialize for ResolvedConnectionUseView<'__a> {
         {
             if let ::core::option::Option::Some(__v) = self.proxy_binding.as_option() {
                 __map.serialize_entry("proxyBinding", __v)?;
+            }
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.mcp_binding.as_option() {
+                __map.serialize_entry("mcpBinding", __v)?;
             }
         }
         __map.end()
@@ -1003,6 +1065,20 @@ impl ResolvedConnectionUseOwnedView {
         super::super::super::super::types::v1alpha1::__buffa::view::ProxyBindingView<'_>,
     > {
         &self.0.reborrow().proxy_binding
+    }
+    /// Server-derived immutable execution contract. Historical mode-4 plans that
+    /// lack it cannot execute or activate; admission must create a new plan.
+    ///
+    /// Field 9: `mcp_binding`
+    #[must_use]
+    pub fn mcp_binding(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::super::super::types::v1alpha1::__buffa::view::McpExecutionBindingView<
+            '_,
+        >,
+    > {
+        &self.0.reborrow().mcp_binding
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<ResolvedConnectionUseView<'static>>>

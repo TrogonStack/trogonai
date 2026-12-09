@@ -29,9 +29,9 @@ use crate::openai_responses_error::OpenaiResponsesProtocolError;
 use crate::refusal::read_refusal;
 use crate::responses_protocol::{ReplayLimits, write_input, write_tool_choice};
 use crate::responses_request::merge_instructions;
-use crate::responses_stream::failure_kind;
 use crate::responses_turn::{ResponsesTurn, framing_limits};
 use crate::stream_decode::{ProtocolReducer, bounded, decode_with};
+use crate::stream_failure::failure_kind;
 use crate::wire::{ReasoningRequest, to_value};
 
 /// The conversation's input items, opened by the instructions as a `developer` message.

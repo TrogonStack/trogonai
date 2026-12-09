@@ -12,8 +12,8 @@ use trogonai_harness_input::MouseWheel;
 use trogonai_harness_output::release::State as TranscriptReleaseState;
 use trogonai_harness_output::worker::State as WorkerStatusState;
 use trogonai_harness_output::{
-    ActivityProjection, CancellationPresentation, Depth as TranscriptDepth, EntryId, ItemRow, LifecycleSnapshot,
-    LifecycleTransition, ScrollDirection, StartAdmission, ToolActivityState, ToolLifecyclePhase,
+    ActivityProjection, CancellationPresentation, Depth as TranscriptDepth, EntryId, FallbackRecord, ItemRow,
+    LifecycleSnapshot, LifecycleTransition, ScrollDirection, StartAdmission, ToolActivityState, ToolLifecyclePhase,
     ToolPresentationRecord, TranscriptState,
 };
 use trogonai_harness_session::child_store::SessionChildCapability;
@@ -29,7 +29,7 @@ use trogonai_harness_types::{
 };
 
 use crate::activity_overlay::ActivityPlacement;
-use crate::build_checkpoint::{BuildCheckpoint, BuildCheckpointError};
+use crate::build_checkpoint::{BuildCheckpoint, BuildCheckpointError, Uninterrupted};
 use crate::command_output_runtime::{self, CommandOutputRuntimeError};
 use crate::footer_viewport::FooterViewport;
 use crate::frame_layout::CommittedLayoutSnapshot;
@@ -1147,14 +1147,31 @@ impl ProjectionCacheSet {
         })
     }
 
-    fn insert(&mut self, replacement: CachedFullTranscriptProjection) -> usize {
+    fn insert(&mut self, replacement: CachedFullTranscriptProjection) -> &CachedFullTranscriptProjection {
         let index = self.entries.iter().position(Option::is_none).unwrap_or_else(|| {
             let index = self.next_replacement;
             self.next_replacement = (self.next_replacement + 1) % self.entries.len();
             index
         });
-        self.entries[index] = Some(replacement);
-        index
+        self.entries[index].insert(replacement)
+    }
+
+    /// The entry in a slot that `find` or `incremental_candidate` named.
+    #[expect(
+        clippy::expect_used,
+        reason = "find and incremental_candidate only name filled slots, and a filled slot is replaced but never emptied"
+    )]
+    fn slot(&self, index: usize) -> &CachedFullTranscriptProjection {
+        self.entries[index].as_ref().expect("a named cache slot is filled")
+    }
+
+    /// The entry in a slot that `find` or `incremental_candidate` named.
+    #[expect(
+        clippy::expect_used,
+        reason = "find and incremental_candidate only name filled slots, and a filled slot is replaced but never emptied"
+    )]
+    fn slot_mut(&mut self, index: usize) -> &mut CachedFullTranscriptProjection {
+        self.entries[index].as_mut().expect("a named cache slot is filled")
     }
 }
 
@@ -1235,11 +1252,7 @@ impl CompactTranscriptSourceCache {
             self.next_replacement = (self.next_replacement + 1) % Self::CAPACITY;
             index
         });
-        self.entries[index] = Some(replacement);
-        &mut self.entries[index]
-            .as_mut()
-            .expect("compact source cache entry was inserted")
-            .source
+        &mut self.entries[index].insert(replacement).source
     }
 
     fn clear(&mut self) {
@@ -1422,9 +1435,15 @@ pub struct TranscriptRuntime {
     pub publication_projection_invalid: bool,
 }
 
+/// The terminal a transcript assumes until the first real size arrives.
+const DEFAULT_LAYOUT: Layout = match Layout::from_size(24, 80, 4) {
+    Ok(layout) => layout,
+    Err(_) => panic!("a 24-row terminal holds a 4-row footer"),
+};
+
 impl Default for TranscriptRuntime {
     fn default() -> Self {
-        let layout = Layout::from_size(24, 80, 4).expect("the default transcript layout is large enough");
+        let layout = DEFAULT_LAYOUT;
         let mut store = TranscriptStore::default();
         store.command.next_entry_id = 1;
         store.command.command_output_render.styles = default_transcript_styles();
@@ -1570,11 +1589,11 @@ fn upsert_lifecycle_detail_start(
     tool_name: &ToolName,
     activity_kind: ToolActivityKind,
     arguments_json: Option<&str>,
-) {
+) -> usize {
     let captured_command = arguments_json
         .map(|arguments| is_captured_command_call(tool_name.as_str(), arguments))
         .or_else(|| (tool_name.as_str() == "run_command").then_some(true));
-    match detail_index(store, entry_id) {
+    let index = match detail_index(store, entry_id) {
         Ok(index) => {
             let detail = &mut store.command.tool_details[index];
             detail.tool_name = tool_name.as_str().to_owned();
@@ -1586,6 +1605,7 @@ fn upsert_lifecycle_detail_start(
                 detail.arguments_json = Some(arguments.to_owned());
             }
             detail.lifecycle_id = Some(lifecycle_id.clone());
+            index
         }
         Err(index) => {
             store.command.tool_details.insert(
@@ -1611,9 +1631,25 @@ fn upsert_lifecycle_detail_start(
                     command_output_entry_id: None,
                 },
             );
+            index
         }
-    }
+    };
     store.mark_transcript_content_dirty();
+    index
+}
+
+/// Returns the detail for an entry, starting one when the entry has none yet.
+fn ensure_lifecycle_detail(
+    store: &mut TranscriptStore,
+    entry_id: u32,
+    lifecycle_id: &ToolLifecycleId,
+    tool_name: &ToolName,
+    activity_kind: ToolActivityKind,
+) -> usize {
+    match detail_index(store, entry_id) {
+        Ok(index) => index,
+        Err(_) => upsert_lifecycle_detail_start(store, entry_id, lifecycle_id, tool_name, activity_kind, None),
+    }
 }
 
 fn commit_tool_presentation_group(
@@ -1685,17 +1721,7 @@ fn commit_lifecycle_terminal_detail(
     let tool_name = record
         .tool_name
         .clone()
-        .unwrap_or_else(|| ToolName::new("tool").expect("fallback tool name is valid"));
-    if detail_index(store, record.entry.get()).is_err() {
-        upsert_lifecycle_detail_start(
-            store,
-            record.entry.get(),
-            &record.id,
-            &tool_name,
-            record.activity_kind,
-            None,
-        );
-    }
+        .unwrap_or(const { ToolName::from_static("tool") });
     let command_output_entry_id = if record.activity_kind == ToolActivityKind::Command {
         command_output_entry_id_for_lifecycle(store, &record.id).or_else(|| {
             terminal
@@ -1707,7 +1733,7 @@ fn commit_lifecycle_terminal_detail(
     } else {
         None
     };
-    let index = detail_index(store, record.entry.get()).expect("terminal detail was inserted before update");
+    let index = ensure_lifecycle_detail(store, record.entry.get(), &record.id, &tool_name, record.activity_kind);
     let detail = &mut store.command.tool_details[index];
     detail.activity_kind = Some(record.activity_kind);
     detail.outcome = Some(terminal.outcome.kind);
@@ -1826,8 +1852,10 @@ fn apply_provisional_lifecycle(
         );
         return Ok(LifecycleReduction::default());
     }
-    let fallback_name = ToolName::new("tool").expect("fallback tool name is valid");
-    let detail_name = provisional.tool_name.clone().unwrap_or_else(|| fallback_name.clone());
+    let detail_name = provisional
+        .tool_name
+        .clone()
+        .unwrap_or(const { ToolName::from_static("tool") });
     let entry_id = create_tool_activity(
         store,
         state,
@@ -1860,53 +1888,55 @@ fn apply_authoritative_lifecycle(
         .reconciles
         .as_ref()
         .map(|call| ToolLifecycleId::new(started.id.turn, call.clone()));
-    let alias_is_distinct = alias_id.as_ref().is_some_and(|alias| alias != &started.id);
-    if alias_is_distinct {
-        let alias = alias_id.as_ref().expect("a distinct alias exists");
-        if let Some(alias_record) = state.record(alias).cloned() {
-            if state.record(&started.id).is_some() {
-                return Err(TranscriptRuntimeError::LifecycleReconciliationCollision);
-            }
-            if alias_record.phase == ToolLifecyclePhase::Terminal {
-                return Ok(LifecycleReduction::default());
-            }
-            upsert_lifecycle_detail_start(
-                store,
-                alias_record.entry.get(),
-                &started.id,
-                &started.tool_name,
-                started.activity_kind,
-                started.arguments_json.as_deref(),
-            );
-            replace_lifecycle_status(
-                store,
-                alias_record.entry.get(),
-                &lifecycle_start_line(Some(started.tool_name.as_str())),
-                started.place_after_current_transcript,
-            )?;
-            let rekeyed = state.rekey(
-                alias,
-                started.id.clone(),
-                started.tool_name.clone(),
-                started.activity_kind,
-            );
-            debug_assert!(rekeyed);
-            if let Some(record) = state.record_mut(&started.id) {
-                record.captured_command = detail_index(store, alias_record.entry.get())
-                    .ok()
-                    .is_some_and(|index| store.command.tool_details[index].captured_command);
-            }
-            commit_tool_presentation_group(store, alias_record.entry.get(), &started.id, started.presentation_group);
-            return Ok(LifecycleReduction {
-                applied_activity_kind: Some(started.activity_kind),
-                terminal_id: None,
-            });
+    if let Some(alias) = alias_id.as_ref().filter(|alias| *alias != &started.id)
+        && let Some(alias_record) = state.record(alias).cloned()
+    {
+        if state.record(&started.id).is_some() {
+            return Err(TranscriptRuntimeError::LifecycleReconciliationCollision);
         }
+        if alias_record.phase == ToolLifecyclePhase::Terminal {
+            return Ok(LifecycleReduction::default());
+        }
+        upsert_lifecycle_detail_start(
+            store,
+            alias_record.entry.get(),
+            &started.id,
+            &started.tool_name,
+            started.activity_kind,
+            started.arguments_json.as_deref(),
+        );
+        replace_lifecycle_status(
+            store,
+            alias_record.entry.get(),
+            &lifecycle_start_line(Some(started.tool_name.as_str())),
+            started.place_after_current_transcript,
+        )?;
+        let rekeyed = state.rekey(
+            alias,
+            started.id.clone(),
+            started.tool_name.clone(),
+            started.activity_kind,
+        );
+        debug_assert!(rekeyed);
+        if let Some(record) = state.record_mut(&started.id) {
+            record.captured_command = detail_index(store, alias_record.entry.get())
+                .ok()
+                .is_some_and(|index| store.command.tool_details[index].captured_command);
+        }
+        commit_tool_presentation_group(store, alias_record.entry.get(), &started.id, started.presentation_group);
+        return Ok(LifecycleReduction {
+            applied_activity_kind: Some(started.activity_kind),
+            terminal_id: None,
+        });
     }
     if let Some(record) = state.record(&started.id).cloned() {
         if record.phase == ToolLifecyclePhase::Terminal {
             return Ok(LifecycleReduction::default());
         }
+        // Promoted before the store changes, so an unknown identity leaves nothing half done.
+        let first_authoritative = state
+            .promote(&started.id, started.tool_name.clone(), started.activity_kind)
+            .ok_or(TranscriptRuntimeError::UnknownToolLifecycleIdentity)?;
         upsert_lifecycle_detail_start(
             store,
             record.entry.get(),
@@ -1921,9 +1951,6 @@ fn apply_authoritative_lifecycle(
             &lifecycle_start_line(Some(started.tool_name.as_str())),
             started.place_after_current_transcript,
         )?;
-        let first_authoritative = state
-            .promote(&started.id, started.tool_name.clone(), started.activity_kind)
-            .expect("the lifecycle record was read before promotion");
         if let Some(current) = state.record_mut(&started.id) {
             current.captured_command = detail_index(store, record.entry.get())
                 .ok()
@@ -2014,6 +2041,26 @@ fn apply_terminal_lifecycle(
     })
 }
 
+/// Reads the name and kind of every call a turn never heard back about, before anything changes.
+fn fallback_tool_identities(
+    state: &ToolActivityState,
+    fallbacks: &[FallbackRecord],
+) -> Result<Vec<(ToolName, ToolActivityKind)>, TranscriptRuntimeError> {
+    fallbacks
+        .iter()
+        .map(|fallback| {
+            let record = state
+                .record(&fallback.id)
+                .ok_or(TranscriptRuntimeError::UnknownToolLifecycleIdentity)?;
+            let tool_name = record
+                .tool_name
+                .clone()
+                .unwrap_or(const { ToolName::from_static("tool") });
+            Ok((tool_name, record.activity_kind))
+        })
+        .collect()
+}
+
 fn apply_turn_finished_lifecycle(
     store: &mut TranscriptStore,
     state: &mut ToolActivityState,
@@ -2027,6 +2074,7 @@ fn apply_turn_finished_lifecycle(
         return Ok(LifecycleReduction::default());
     }
     let fallbacks = state.fallback_records(finished.turn);
+    let fallback_tools = fallback_tool_identities(state, &fallbacks)?;
     let styles = store.command.command_output_render.styles;
     let updates = fallbacks
         .iter()
@@ -2044,26 +2092,8 @@ fn apply_turn_finished_lifecycle(
     } else {
         store.replace_pinned_tool_statuses_atomic(&updates, missing_detail_count)?;
     }
-    for fallback in &fallbacks {
-        let record = state
-            .record(&fallback.id)
-            .cloned()
-            .expect("fallback records come from lifecycle state");
-        let tool_name = record
-            .tool_name
-            .clone()
-            .unwrap_or_else(|| ToolName::new("tool").expect("fallback tool name is valid"));
-        if detail_index(store, fallback.entry.get()).is_err() {
-            upsert_lifecycle_detail_start(
-                store,
-                fallback.entry.get(),
-                &fallback.id,
-                &tool_name,
-                record.activity_kind,
-                None,
-            );
-        }
-        let index = detail_index(store, fallback.entry.get()).expect("fallback detail was inserted before update");
+    for (fallback, (tool_name, activity_kind)) in fallbacks.iter().zip(&fallback_tools) {
+        let index = ensure_lifecycle_detail(store, fallback.entry.get(), &fallback.id, tool_name, *activity_kind);
         let detail = &mut store.command.tool_details[index];
         detail.outcome = match finished.outcome {
             TurnPresentationOutcome::Completed => Some(ToolOutcomeKind::Completed),
@@ -2111,7 +2141,7 @@ fn historical_tool_detail_start(
     lifecycle_id: Option<&ToolLifecycleId>,
     call: &ToolCall,
     activity_kind: Option<ToolActivityKind>,
-) {
+) -> usize {
     let captured_command = is_captured_command_call(call.name.as_str(), &call.arguments_json);
     let search = tool_detail_search(store, entry_id);
     if search.found {
@@ -2125,7 +2155,7 @@ fn historical_tool_detail_start(
         if let Some(lifecycle_id) = lifecycle_id {
             detail.lifecycle_id = Some(lifecycle_id.clone());
         }
-        return;
+        return search.index;
     }
     store.command.tool_details.insert(
         search.index,
@@ -2150,6 +2180,7 @@ fn historical_tool_detail_start(
             command_output_entry_id: None,
         },
     );
+    search.index
 }
 
 fn latest_command_output_entry_id(store: &TranscriptStore) -> Option<u32> {
@@ -2202,7 +2233,7 @@ fn prepare_command_process_presentation_entry(
 #[allow(clippy::too_many_arguments)]
 fn historical_tool_detail_terminal(
     store: &mut TranscriptStore,
-    entry_id: u32,
+    detail_position: usize,
     lifecycle_id: Option<&ToolLifecycleId>,
     activity_kind: ToolActivityKind,
     outcome: ToolOutcomeKind,
@@ -2224,8 +2255,7 @@ fn historical_tool_detail_terminal(
     {
         command_output_entry_id = Some(prepare_command_process_presentation_entry(store, lifecycle_id));
     }
-    let index = detail_index(store, entry_id).expect("historical detail start precedes terminal");
-    let detail = &mut store.command.tool_details[index];
+    let detail = &mut store.command.tool_details[detail_position];
     detail.activity_kind = Some(activity_kind);
     detail.outcome = Some(outcome);
     detail.fallback_disposition = None;
@@ -2263,7 +2293,7 @@ fn attach_historical_tool_detail_resolved(
     } else {
         None
     };
-    historical_tool_detail_start(store, entry_id, lifecycle_id, call, Some(activity_kind));
+    let detail_position = historical_tool_detail_start(store, entry_id, lifecycle_id, call, Some(activity_kind));
     let outcome = if context_deferred {
         ToolOutcomeKind::Deferred
     } else if deferred {
@@ -2290,7 +2320,7 @@ fn attach_historical_tool_detail_resolved(
     let command_process_presentation = (!deferred).then(|| result.memory.command_process()).flatten();
     historical_tool_detail_terminal(
         store,
-        entry_id,
+        detail_position,
         lifecycle_id,
         activity_kind,
         outcome,
@@ -2593,6 +2623,7 @@ impl TranscriptRuntime {
         if active.is_empty() {
             return Ok(false);
         }
+        let active_tools = fallback_tool_identities(&self.lifecycle_state, &active)?;
         let styles = self.store.command.command_output_render.styles;
         let line = lifecycle_terminal_line(styles, ToolOutcomeKind::Cancelled, b"Cancelled");
         let missing_detail_count = active
@@ -2609,31 +2640,12 @@ impl TranscriptRuntime {
         self.store
             .replace_pinned_tool_statuses_atomic(&updates, missing_detail_count)?;
         self.lifecycle_state.mark_turn_cancellation_presented(turn);
-        for entry in &active {
-            let record = self
-                .lifecycle_state
-                .record(&entry.id)
-                .cloned()
-                .expect("fallback records come from lifecycle state");
-            let tool_name = record
-                .tool_name
-                .clone()
-                .unwrap_or_else(|| ToolName::new("tool").expect("fallback tool name is valid"));
-            if detail_index(&self.store, entry.entry.get()).is_err() {
-                upsert_lifecycle_detail_start(
-                    &mut self.store,
-                    entry.entry.get(),
-                    &entry.id,
-                    &tool_name,
-                    record.activity_kind,
-                    None,
-                );
-            }
+        for (entry, (tool_name, activity_kind)) in active.iter().zip(&active_tools) {
+            let index =
+                ensure_lifecycle_detail(&mut self.store, entry.entry.get(), &entry.id, tool_name, *activity_kind);
             if let Some(record_mut) = self.lifecycle_state.record_mut(&entry.id) {
                 record_mut.cancellation_presentation = CancellationPresentation::ToolStatus;
             }
-            let index =
-                detail_index(&self.store, entry.entry.get()).expect("fallback detail was inserted before update");
             let detail = &mut self.store.command.tool_details[index];
             detail.outcome = Some(ToolOutcomeKind::Cancelled);
             detail.fallback_disposition = None;
@@ -2770,8 +2782,7 @@ impl TranscriptRuntime {
 
     /// Attaches a historical tool call whose terminal result was never recorded.
     pub fn attach_historical_tool_call_without_result(&mut self, entry_id: u32, call: &ToolCall) {
-        historical_tool_detail_start(&mut self.store, entry_id, None, call, None);
-        let index = detail_index(&self.store, entry_id).expect("historical detail was inserted");
+        let index = historical_tool_detail_start(&mut self.store, entry_id, None, call, None);
         self.store.command.tool_details[index].outcome = Some(ToolOutcomeKind::Failed);
         self.mark_transcript_content_dirty_from(entry_id);
     }
@@ -2796,13 +2807,14 @@ impl TranscriptRuntime {
         command_artifact_handle: Option<&str>,
         replayed_output: bool,
     ) {
-        historical_tool_detail_start(&mut self.store, entry_id, None, call, Some(ToolActivityKind::Command));
+        let detail_position =
+            historical_tool_detail_start(&mut self.store, entry_id, None, call, Some(ToolActivityKind::Command));
         let command_output_entry_id = replayed_output
             .then(|| latest_command_output_entry_id(&self.store))
             .flatten();
         historical_tool_detail_terminal(
             &mut self.store,
-            entry_id,
+            detail_position,
             None,
             ToolActivityKind::Command,
             ToolOutcomeKind::Cancelled,
@@ -3431,7 +3443,7 @@ impl TranscriptRuntime {
         let mut source = crate::source_preparation::prepare_indexed_full_transcript_window_source_interruptible::<
             fn() -> bool,
         >(flow.clone(), columns, None)
-        .expect("no checkpoint can report pending input");
+        .uninterrupted();
         source.line_provenance = self.committed_retention_identity.lines.clone();
         source.publication_entries = self.committed_retention_identity.publication_entries.clone();
         Some(source)
@@ -3668,7 +3680,7 @@ impl TranscriptRuntime {
     #[must_use]
     pub fn cached_transcript_source(&mut self) -> TranscriptPreparationSource {
         self.cached_transcript_source_interruptible::<fn() -> bool>(None)
-            .expect("no checkpoint can report pending input")
+            .uninterrupted()
     }
 
     /// Prepares and caches an ordinary transcript source with bounded interruption checks.
@@ -3739,12 +3751,13 @@ impl TranscriptRuntime {
                 prepare_full_transcript_viewport_source_interruptible(self, bytes, checkpoint.as_deref_mut())?;
             replacement.ensure_line_index_interruptible(checkpoint)?;
             self.store.pending_resume_source = Some(replacement);
-        } else if source.hard_line_starts.is_empty() {
-            self.store
-                .pending_resume_source
-                .as_mut()
-                .expect("pending resume source was checked")
-                .ensure_line_index_interruptible(checkpoint)?;
+        } else if let Some(source) = self
+            .store
+            .pending_resume_source
+            .as_mut()
+            .filter(|source| source.hard_line_starts.is_empty())
+        {
+            source.ensure_line_index_interruptible(checkpoint)?;
         } else {
             crate::build_checkpoint::poll(checkpoint)?;
         }
@@ -4307,18 +4320,13 @@ impl TranscriptRuntime {
 
         let hit = self.active_projection_cache().find(content_revision, cols, resolver);
         if let Some(index) = hit {
-            return Ok(&self.active_projection_cache().entries[index]
-                .as_ref()
-                .expect("the matching cache entry exists")
-                .projection);
+            return Ok(&self.active_projection_cache().slot(index).projection);
         }
 
         let candidate = self.active_projection_cache().incremental_candidate(cols, resolver);
         if let Some(candidate) = candidate {
             let rebuild_start = {
-                let cached = self.active_projection_cache().entries[candidate]
-                    .as_ref()
-                    .expect("the incremental cache entry exists");
+                let cached = self.active_projection_cache().slot(candidate);
                 let dirty_index = match cached.dirty {
                     ProjectionCacheDirty::Entry { index, .. } => index,
                     ProjectionCacheDirty::Clean | ProjectionCacheDirty::All => {
@@ -4364,24 +4372,16 @@ impl TranscriptRuntime {
                 let replacement_entry_id = self.entries()[start_index].id();
                 let entry_count = self.entries().len();
                 let boundary = entry_prefix_boundary_id(self.entries(), entry_count);
-                let cached = self.active_projection_cache_mut().entries[candidate]
-                    .as_mut()
-                    .expect("the incremental cache entry exists");
+                let cached = self.active_projection_cache_mut().slot_mut(candidate);
                 if cached.projection.replace_from_entry(replacement_entry_id, &mut suffix) {
                     cached.content_revision = content_revision;
                     cached.entry_count = entry_count;
                     cached.prefix_last_entry_id = boundary;
                     cached.dirty = ProjectionCacheDirty::Clean;
-                    return Ok(&self.active_projection_cache().entries[candidate]
-                        .as_ref()
-                        .expect("the updated cache entry exists")
-                        .projection);
+                    return Ok(&self.active_projection_cache().slot(candidate).projection);
                 }
             }
-            self.active_projection_cache_mut().entries[candidate]
-                .as_mut()
-                .expect("the incremental cache entry exists")
-                .dirty = ProjectionCacheDirty::All;
+            self.active_projection_cache_mut().slot_mut(candidate).dirty = ProjectionCacheDirty::All;
         }
 
         let replacement = self.build_full_transcript_projection_uncached(full_diff_resolver, checkpoint)?;
@@ -4395,11 +4395,7 @@ impl TranscriptRuntime {
             resolver,
             dirty: ProjectionCacheDirty::Clean,
         };
-        let index = self.active_projection_cache_mut().insert(cached);
-        Ok(&self.active_projection_cache().entries[index]
-            .as_ref()
-            .expect("the inserted cache entry exists")
-            .projection)
+        Ok(&self.active_projection_cache_mut().insert(cached).projection)
     }
 
     fn active_projection_cache(&self) -> &ProjectionCacheSet {
@@ -4526,6 +4522,10 @@ impl TranscriptRuntime {
         F: FnMut() -> bool,
     {
         self.cached_full_transcript_relationships_interruptible(checkpoint.as_deref_mut())?;
+        #[expect(
+            clippy::expect_used,
+            reason = "the call above either fills the relationship cache or returns an error"
+        )]
         let relationships = &self
             .full_transcript_projection_cache
             .relationships
@@ -4574,53 +4574,30 @@ impl TranscriptRuntime {
         F: FnMut() -> bool,
     {
         let revision = self.full_transcript_content_revision;
-        let cached_state = self
-            .full_transcript_projection_cache
-            .relationships
-            .cached
-            .as_ref()
-            .map(|cached| {
-                (
-                    cached.dirty,
-                    cached.content_revision,
-                    cached.entry_count,
-                    cached.prefix_last_entry_id,
-                )
-            });
-        if let Some((ProjectionCacheDirty::Clean, cached_revision, _, _)) = cached_state
-            && cached_revision == revision
-        {
-            return Ok(());
-        }
-        if let Some((ProjectionCacheDirty::Entry { index, .. }, _, entry_count, boundary)) = cached_state
-            && cached_entry_prefix_matches(self.entries(), entry_count, boundary)
-            && let Some(start_index) = tool_group_projection::incremental_rebuild_start(
-                self.entries(),
-                &self.store.command.tool_details,
-                index,
-            )
-        {
-            let mut suffix = tool_group_projection::build_expanded_relationships_interruptible(
-                &self.entries()[start_index..],
-                &self.store.command.tool_details,
-                checkpoint.as_deref_mut(),
-            )
-            .map_err(full_transcript_screen::ProjectionError::from)?;
-            let new_entry_count = self.entries().len();
-            let new_boundary = entry_prefix_boundary_id(self.entries(), new_entry_count);
-            let cached = self
-                .full_transcript_projection_cache
-                .relationships
-                .cached
-                .as_mut()
-                .expect("the incremental relationship cache exists");
-            if start_index <= cached.projection.entry_actions.len() {
-                cached.projection.replace_suffix(start_index, &mut suffix);
-                cached.content_revision = revision;
-                cached.entry_count = new_entry_count;
-                cached.prefix_last_entry_id = new_boundary;
-                cached.dirty = ProjectionCacheDirty::Clean;
+        let entries = &self.store.command.entries;
+        let details = &self.store.command.tool_details;
+        if let Some(cached) = self.full_transcript_projection_cache.relationships.cached.as_mut() {
+            if matches!(cached.dirty, ProjectionCacheDirty::Clean) && cached.content_revision == revision {
                 return Ok(());
+            }
+            if let ProjectionCacheDirty::Entry { index, .. } = cached.dirty
+                && cached_entry_prefix_matches(entries, cached.entry_count, cached.prefix_last_entry_id)
+                && let Some(start_index) = tool_group_projection::incremental_rebuild_start(entries, details, index)
+            {
+                let mut suffix = tool_group_projection::build_expanded_relationships_interruptible(
+                    &entries[start_index..],
+                    details,
+                    checkpoint.as_deref_mut(),
+                )
+                .map_err(full_transcript_screen::ProjectionError::from)?;
+                if start_index <= cached.projection.entry_actions.len() {
+                    cached.projection.replace_suffix(start_index, &mut suffix);
+                    cached.content_revision = revision;
+                    cached.entry_count = entries.len();
+                    cached.prefix_last_entry_id = entry_prefix_boundary_id(entries, entries.len());
+                    cached.dirty = ProjectionCacheDirty::Clean;
+                    return Ok(());
+                }
             }
         }
 

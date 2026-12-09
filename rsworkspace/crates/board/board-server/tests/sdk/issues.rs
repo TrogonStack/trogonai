@@ -423,12 +423,28 @@ async fn collaboration_workflow(
 
 #[tokio::test]
 async fn transfer_redirect_respects_both_boards_over_rest_connect_and_grpc() -> anyhow::Result<()> {
+    Box::pin(exercise_transfer_redirect(None)).await
+}
+
+#[tokio::test]
+async fn transfer_redirect_uses_independent_board_stores_over_rest_connect_and_grpc() -> anyhow::Result<()> {
+    let destination = common::Server::start().await;
+    Box::pin(exercise_transfer_redirect(Some(&destination))).await
+}
+
+async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> anyhow::Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
         owner: Ulid::new().to_string(),
         observer: Ulid::new().to_string(),
     });
     let store = Store::open(broker.jetstream().await).await?;
+    let a = format!("brd-{}", Ulid::new().to_string().to_lowercase());
+    let b = format!("brd-{}", Ulid::new().to_string().to_lowercase());
+    let store = match destination {
+        Some(peer) => store.with_board_routes([(b.clone(), peer.jetstream().await)])?,
+        None => store,
+    };
     let gateway = Gateway {
         store: store.clone(),
         auth: auth.clone(),
@@ -438,12 +454,12 @@ async fn transfer_redirect_respects_both_boards_over_rest_connect_and_grpc() -> 
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
     let sdk = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
     let grpc = board_client::connect(&endpoint, Protocol::Grpc, Some(&auth.observer), None)?;
-    let a = format!("brd-{}", Ulid::new().to_string().to_lowercase());
-    let b = format!("brd-{}", Ulid::new().to_string().to_lowercase());
     let owner = auth.caller(&store, &a, &auth.owner, None).await?;
     let observer = auth.caller(&store, &a, &auth.observer, None).await?;
     for board in [&a, &b] {
         store
+            .for_board(board)
+            .await?
             .mutate_board(board, &owner, BoardAction::Create { name: "Project".into() })
             .await?;
     }
@@ -578,6 +594,8 @@ async fn transfer_redirect_respects_both_boards_over_rest_connect_and_grpc() -> 
         )
         .await?;
     store
+        .for_board(&b)
+        .await?
         .mutate_board(
             &b,
             &owner,
@@ -638,6 +656,8 @@ async fn transfer_redirect_respects_both_boards_over_rest_connect_and_grpc() -> 
         b"report"
     );
     store
+        .for_board(&b)
+        .await?
         .mutate_board(
             &b,
             &owner,

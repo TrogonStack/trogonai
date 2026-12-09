@@ -9,6 +9,7 @@ use trogonai_harness_gateway::ChatUrl;
 use trogonai_harness_host::CancelToken;
 use trogonai_harness_permissions::RootUserContext;
 use trogonai_harness_permissions::classification::{ReviewOrigin, RootRequestSource};
+use trogonai_harness_types::ContentHash;
 use trogonai_harness_types::chat::Message;
 use trogonai_harness_workspace::{AccessScope, WorkspaceRoot};
 
@@ -37,13 +38,16 @@ pub struct SystemPreamble {
     pub custom_tool_guidance: String,
     /// The skills the agent may reach for, described once.
     pub skills_section: String,
-    /// What this particular model needs said that the others do not.
-    pub model_overlay: Option<String>,
     /// Full named-skill instructions bound to the originating user turn.
     pub explicit_skills_section: String,
     /// Guidance attached once to each user turn as a context note, which a
     /// provider receives beside the request instead of in the system prompt.
     pub turn_guidance: String,
+    /// The [`trogonai_harness_config::PromptPolicy::digest`] of the definition
+    /// the system prompt and turn guidance came from, which telemetry reports
+    /// as the agent's version. Absent when the system prompt was replaced
+    /// outright, since the turn then runs under no definition the host served.
+    pub definition: Option<ContentHash>,
 }
 
 impl SystemPreamble {
@@ -61,9 +65,6 @@ impl SystemPreamble {
             if !section.is_empty() {
                 messages.push(Message::system(section.clone()));
             }
-        }
-        if let Some(overlay) = &self.model_overlay {
-            messages.push(Message::system(overlay.clone()));
         }
         messages
     }
@@ -258,6 +259,12 @@ pub struct RuntimeConfig {
     /// turn is shown them and asked to update them before a turn that changed
     /// files ends.
     pub project_notes: Option<crate::project_notes::ProjectNotes>,
+    /// The note opening each turn about the project's earlier sessions, with
+    /// what the user asked in each, when the agent can search them.
+    pub session_history_note: Option<String>,
+    /// The project's earlier sessions, when the notes are checked against them
+    /// before a new session's first turn. Only read with `project_notes`.
+    pub notes_review: Option<std::sync::Arc<[trogonai_harness_session::project_transcripts::ProjectTranscript]>>,
     /// The project, when the run has one.
     pub workspace_root: Option<WorkspaceRoot>,
     /// The directories this run may reach, when the run is scoped.
@@ -293,6 +300,8 @@ impl RuntimeConfig {
             review_enabled: false,
             finish_review: false,
             project_notes: None,
+            session_history_note: None,
+            notes_review: None,
             workspace_root: None,
             access_scope: None,
             authority: RootAuthority::root(),

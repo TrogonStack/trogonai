@@ -214,7 +214,7 @@ impl MemoryJournalStore {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, MemoryState> {
-        self.state.lock().expect("journal store poisoned")
+        crate::lock(&self.state)
     }
 
     /// Runs one authority decision on `id`, keeping what it changed. An
@@ -245,11 +245,7 @@ impl MemoryJournalStore {
         if failure == Some(Failure::BeforeWrite) {
             return Err(JournalStoreError::Unavailable.into());
         }
-        state
-            .journals
-            .get_mut(id)
-            .expect("the decision's journal exists")
-            .commit(authority, epoch);
+        journal.commit(authority, epoch);
         if failure == Some(Failure::AfterWrite) {
             return Err(JournalStoreError::Unavailable.into());
         }

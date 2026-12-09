@@ -141,7 +141,7 @@ pub fn combine_projected(skill_output: &str, mcp_output: &str, max_bytes: usize)
                 mcp_context_limit: mcp_object.get("context_limit"),
             },
         )?;
-        let tool = ToolName::new(TOOL).expect("static tool name");
+        let tool = const { ToolName::from_static(TOOL) };
         let projected = prepare_with_truncation(&tool, &raw, OutputLimit { max_bytes });
         let check = check_projection(
             projected.as_str(),

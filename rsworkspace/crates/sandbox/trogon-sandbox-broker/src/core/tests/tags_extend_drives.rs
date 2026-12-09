@@ -161,6 +161,28 @@ async fn extend_lease_timeout_succeeds_and_persists_new_deadline() -> TestResult
 }
 
 #[tokio::test]
+async fn extend_lease_timeout_refuses_docker_sandboxes_native_ttl() -> TestResult {
+    let tenant = TenantId::new("test-tenant")?;
+    let lease_id = LeaseId::new("lease-under-test");
+    let core = make_core(mock_provider_response()?)?;
+    let mut record = running_source_record(&tenant, &lease_id)?;
+    record.provider = ProviderKind::DockerSandboxes;
+    core.active_leases.put(&record).await?;
+
+    let response = core
+        .handle_extend_lease_timeout(make_extend_lease_timeout_request(&lease_id, 60))
+        .await;
+
+    assert!(matches!(
+        response,
+        ExtendLeaseTimeoutResponse::Denied(LeaseError::InvalidSpec { .. })
+    ));
+    let stored = core.active_leases.get(&lease_id).await?.ok_or("lease record")?;
+    assert_eq!(stored.deadline, record.deadline);
+    Ok(())
+}
+
+#[tokio::test]
 async fn create_drive_returns_already_exists_with_record_on_second_create() -> TestResult {
     let tenant = TenantId::new("test-tenant")?;
     let drive_store = default_drive_store();

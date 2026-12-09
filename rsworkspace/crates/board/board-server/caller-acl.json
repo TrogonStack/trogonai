@@ -1,4 +1,4 @@
 {
-  "publish": ["board.v1.*"],
+  "publish": ["trogonai.board.v1.*"],
   "subscribe": ["_INBOX.{caller}.>"]
 }

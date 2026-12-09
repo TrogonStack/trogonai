@@ -1,0 +1,67 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        acyclic_modules,
+        reason = "Relay execution and journaling form one invocation lifecycle; shared admission, journal, and egress types keep the signed-request and durable-settlement invariants together."
+    )
+)]
+
+//! Protected Connector relay and MCP execution.
+//!
+//! The only credential acquisition route is the native Credential Broker's
+//! protected Core NATS endpoint. A binding that requires the broker cannot
+//! fall back to the legacy trusted-use resolve path: a missing route, reply
+//! key, admission proof, or broker response fails closed.
+
+pub mod acquisition;
+pub mod execution;
+pub mod journal;
+pub mod linear;
+
+pub use acquisition::{
+    AcquireCredentialRequest, AcquisitionClientError, AcquisitionOutcome, BrokerAcquisitionClient,
+    BrokerAcquisitionConfig, BrokerMethod, BrokerRoute, BrokerRouteError, BrokerServiceXkey, BrokerServiceXkeyError,
+    CredentialMaterial, ExecutorXkey, ExecutorXkeyError, ExpectedAcquisitionError, RequestDigest,
+    SealedCredentialError, VerifiedCredential,
+};
+pub use execution::http_listener::{
+    DEFAULT_HANDSHAKE_TIMEOUT, DEFAULT_MAX_CONNECTIONS, HttpsListenerConfig, HttpsListenerConfigError, IngressService,
+    IngressServiceFactory, OwnerFence, OwnerFenceError, RelayTlsConfig, RelayTlsFiles, SupervisedHttpsListener,
+    TlsConfigError,
+};
+pub use execution::http_startup::{
+    ConnectionAuditConfig, ConnectorAuthorityConfig, ConnectorAuthorityConfigError, ConnectorHistoryConfig,
+    ConnectorRuntimeConfig, LiveAuthority, LiveAuthorityError, LiveAuthorityInputs, ProductionConnectorAdmission,
+    ProductionRelayRuntime, ProtectedBroker, ProtectedJournal, RegisteredResponsePolicy, RelayIngressFactory,
+    RelayIngressFactoryError, RelayJournalConfig, RelayJournalConfigError, RelayProductionInputs, RelayRuntime,
+    RelayStartupConfig, RelayStartupError, RestoreFenceConfig, RestoreFenceConfigError, ValidatedRelayStartup,
+};
+pub use execution::{
+    AcceptanceAcknowledgement, AcquisitionPort, AcquisitionRefusal, AdmissionError, AdmittedHttpBinding,
+    AdmittedHttpRequest, AdmittedInvocation, AdmittedMcpGrant, AttestedConfirmationKey, AttestedKeyError, AuditReceipt,
+    AuthoritativeAttribution, BrokerOnlyAcquisition, BrokerOnlyAcquisitionError, ConcurrencyBudget,
+    ConnectionAuditAdapterError, ConnectionAuditSink, ConnectionAuditWriterAdapter, ConnectionGrantSource,
+    ConnectionPermitSource, ConnectorAdmissionSetupError, ConnectorBindingSource, ConnectorIngressAdmission,
+    EgressPolicy, HttpAdmission, HttpAdmissionFailure, HttpAdmissionRequest, HttpAdmissionSetupError, HttpEffect,
+    HttpEffectError, HttpEffectPort, HttpEffectResponse, HttpInvocationDenial, HttpInvocationRevalidator,
+    HttpProofError, HttpRelayExecutionError, HttpRelayExecutor, HttpRequestFacts, HttpResponseRejection,
+    JournaledHttpError, JournaledHttpExecutor, JournaledHttpOutcome, JournaledMcpError, JournaledMcpExecutor,
+    JournaledMcpOutcome, LiveConnection, LiveConnectionSource, McpAuditAcceptancePort, McpAuthorityError,
+    McpEffectPort, McpEgressBindingId, McpEgressEffect, McpEgressPort, McpEgressRequest, McpExecutionAuthority,
+    McpExecutionAuthorityParts, McpExecutionError, McpInvocationDenial, McpInvocationRevalidator,
+    McpJournalNotSentReason, McpReplayStatus, McpRequestError, McpResponseError, McpRevalidatedAuthority,
+    McpSendAuthorization, McpSignedRequestIdentity, McpToolExecutor, McpToolRequest, McpToolResponse,
+    McpUnknownOutcomeReason, RelayJournalCorrelation, ReplayStatus, RevalidatedAuthority, RevalidationRequest,
+    SendAuthorization, TransportError, TransportLimits, VerifiedHttpInvocation,
+};
+pub use journal::{
+    ClaimInvocation, DeciderJournal, FenceOwner, JetStreamRelayJournal, JournalError, RecordAcceptance,
+    RecordSendIntent, RecordTerminal, RelayCommandError, RelayEvolveError, RelayInvocationEvent, RelayInvocationKey,
+    RelayInvocationKeyError, RelayInvocationState, RelayJournal, RelayJournalError, RelayPhase, RelaySubjects,
+    TerminalOutcome, jetstream_journal, protected_relay_stream_config, provision_jetstream_journal,
+};
+pub use linear::{
+    LINEAR_IDENTITY_QUERY, LinearIdentity, LinearProviderTransport, LinearReadClient, LinearReadError,
+    ProviderHttpResponse,
+};

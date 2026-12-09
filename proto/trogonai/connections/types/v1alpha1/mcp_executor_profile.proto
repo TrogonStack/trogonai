@@ -1,0 +1,13 @@
+edition = "2024";
+
+package trogonai.connections.types.v1alpha1;
+
+// Closed tools-only execution contracts, independent of OAuth authorization.
+// Exact semantics and fixed ceilings: docs/reference/connector-mcp-execution.md.
+// A changed revision or ceiling requires a new value. Unknown values, absent
+// actual participant support and legacy empty declarations disable execution.
+enum McpExecutorProfile {
+  MCP_EXECUTOR_PROFILE_UNSPECIFIED = 0;
+  MCP_EXECUTOR_PROFILE_TOOLS_STREAMABLE_HTTP20251125_V1 = 1;
+  MCP_EXECUTOR_PROFILE_TOOLS_HTTP20260728_V1 = 2;
+}

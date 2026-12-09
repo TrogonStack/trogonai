@@ -3,11 +3,13 @@ edition = "2024";
 package trogonai.connections.catalog.v1alpha1;
 
 import "buf/validate/validate.proto";
+import "trogonai/connections/catalog/v1alpha1/grant_profile.proto";
 import "trogonai/connections/catalog/v1alpha1/oauth.proto";
 import "trogonai/connections/catalog/v1alpha1/proxy_profile.proto";
 import "trogonai/connections/types/v1alpha1/account.proto";
 import "trogonai/connections/types/v1alpha1/discovery.proto";
 import "trogonai/connections/types/v1alpha1/identity.proto";
+import "trogonai/connections/types/v1alpha1/mcp_executor_profile.proto";
 import "trogonai/policy/egress_permissions/v1alpha1/permission_policy.proto";
 
 // The immutable, reviewed description of how the platform talks to one
@@ -22,7 +24,27 @@ message ConnectorDefinition {
   option (buf.validate.message).cel = {
     id: "connector_definition.oauth_profile"
     message: "an OAuth profile is present exactly when an OAuth method is declared"
-    expression: "has(this.oauth) == this.authentication_methods.exists(m, m == 1 || m == 4 || m == 7)"
+    expression: "has(this.oauth) == this.authentication_methods.exists(m, m in [1, 4, 7, 9])"
+  };
+  option (buf.validate.message).cel = {
+    id: "connector_definition.machine_grant"
+    message: "a broker client-credentials profile requires a declared endpoint, a machine probe and a confidential client method"
+    expression: "!has(this.client_credentials) || (this.authentication_methods.exists(m, m == 4) && has(this.oauth.declared) && this.identity_probe.subject_kind != 1 && this.oauth.client_authentication_methods.exists(m, m in [2, 3, 4]))"
+  };
+  option (buf.validate.message).cel = {
+    id: "connector_definition.user_exchange"
+    message: "a user exchange method pins its profile, a declared endpoint and a user probe"
+    expression: "(has(this.user_exchange) == this.authentication_methods.exists(m, m == 9)) && (!has(this.user_exchange) || (has(this.oauth.declared) && this.identity_probe.subject_kind == 1 && this.identity_probe.fields.exists(f, f.attribute == 2) && (!this.user_exchange.allow_unregistered_requester || this.oauth.client_authentication_methods.exists(m, m == 1))))"
+  };
+  option (buf.validate.message).cel = {
+    id: "connector_definition.own_grant_role"
+    message: "own-grant exchange requires a declared authorization code endpoint and its stored OAuth role"
+    expression: "!has(this.user_exchange.own_grant_role) || (this.authentication_methods.exists(m, m == 1) && has(this.oauth.declared.authorization_url) && this.credential_roles.exists(r, r.role == this.user_exchange.own_grant_role && r.authentication_method == 1 && r.kind == 1))"
+  };
+  option (buf.validate.message).cel = {
+    id: "connector_definition.no_browser_grant"
+    message: "the noninteractive PKCE setting applies only to broker profiles without a browser grant"
+    expression: "!has(this.oauth) || this.oauth.pkce != 3 || ((has(this.client_credentials) || has(this.user_exchange)) && !this.authentication_methods.exists(m, m in [1, 7]))"
   };
   option (buf.validate.message).cel = {
     id: "connector_definition.mcp_profile"
@@ -148,6 +170,11 @@ message ConnectorDefinition {
   // absent for an MCP-only release. Publish validates every injection and
   // restriction against the declared roles and exact egress hosts.
   ProxyProfile proxy = 11;
+  // A historical release can declare method 4 without an acquisition target.
+  // Broker provisioning requires this reviewed target and an active pinned
+  // confidential app, including when resolving an older Connection.
+  GrantAccessTarget client_credentials = 12;
+  UserExchangeProfile user_exchange = 13;
 }
 
 // The ways a Connection may authenticate to this provider. The ADR names the
@@ -171,6 +198,7 @@ enum AuthenticationMethod {
   AUTHENTICATION_METHOD_MCP_OAUTH = 7;
   // The provider needs no credential.
   AUTHENTICATION_METHOD_NONE = 8;
+  AUTHENTICATION_METHOD_USER_EXCHANGE = 9;
 }
 
 // One credential role a Connection binds (ADR#0092 Decision 5). It names the
@@ -180,7 +208,7 @@ message CredentialRoleDefinition {
   option (buf.validate.message).cel = {
     id: "credential_role_definition.method_kind"
     message: "OAuth roles hold token sets, API-key roles hold API keys and Basic roles hold Basic bundles"
-    expression: "(!(this.authentication_method in [1, 4, 7]) || this.kind == 1) && (this.authentication_method != 2 || this.kind == 2) && (this.authentication_method != 3 || this.kind == 3)"
+    expression: "(!(this.authentication_method in [1, 4, 7, 9]) || this.kind == 1) && (this.authentication_method != 2 || this.kind == 2) && (this.authentication_method != 3 || this.kind == 3)"
   };
   trogonai.connections.types.v1alpha1.CredentialRoleName role = 1 [features.field_presence = LEGACY_REQUIRED];
   CredentialRoleKind kind = 2 [
@@ -337,4 +365,20 @@ message McpProfile {
   // the exact list on the Connection (ADR#0092 Decision 7, ADR#0094 Decision
   // 10).
   bool per_connection_server_url = 2 [features.field_presence = LEGACY_REQUIRED];
+  // Empty remains valid historical OAuth metadata but disables execution.
+  // Declaration is not actual support: every trusted participant must enforce
+  // the complete selected contract before admission. Upgrade by a new release.
+  repeated trogonai.connections.types.v1alpha1.McpExecutorProfile executor_profiles = 3 [(buf.validate.field).repeated = {
+    max_items: 2
+    unique: true
+    items: {
+      enum: {
+        defined_only: true
+        in: [
+          1,
+          2
+        ]
+      }
+    }
+  }];
 }

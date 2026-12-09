@@ -42,7 +42,7 @@ use trogonai_harness_tooling::Registry;
 use trogonai_harness_types::completion::{Disposition, ProviderCompletion};
 use trogonai_harness_types::execution::UserTurn;
 use trogonai_harness_types::{Attempt, FinishReason, StepId, ToolName, TurnId, TurnPresentationOutcome};
-use trogonai_harness_types::{Message, ProviderReplay, ProviderSelection};
+use trogonai_harness_types::{Message, ModelProfile, ProviderReplay, ProviderSelection};
 
 use crate::answer_accepted::{AcceptedAnswerSeams, SettledCalls, accept_answer, settle_provider_calls};
 use crate::assistant_stream::{
@@ -61,8 +61,7 @@ use crate::http_error_ending::{HttpFailureSeams, RefusedRequest, end_on_http_ref
 use crate::interruption::{InterruptedTurn, InterruptionRecord};
 use crate::lifecycle::{LifecycleContext, TurnCancelledError};
 use crate::loop_state::{
-    AbandonedToolStart, CommonStopState, LastWord, SUMMARIZE_WHAT_YOU_DID, StepRequestInput, TurnLoopStart,
-    TurnLoopStartError, TurnLoopState,
+    AbandonedToolStart, CommonStopState, LastWord, StepRequestInput, TurnLoopStart, TurnLoopStartError, TurnLoopState,
 };
 use crate::parallel_execution::InnerToolUsageSink;
 use crate::permission_recovery::exhausted_turn;
@@ -256,7 +255,8 @@ pub async fn open_turn<'a>(
     context_enabled: bool,
 ) -> Result<TurnOpened<'a>, TurnExecutionError> {
     TurnLoopState::validate_recovery(job)?;
-    let mut finalization = TurnFinalizationGuard::new(seams.closing, seams.tracer, job.turn_id, seams.lifecycle);
+    let mut finalization = TurnFinalizationGuard::new(seams.closing, seams.tracer, job.turn_id, seams.lifecycle)
+        .under_definition(config.preamble.definition);
     let mut finish_trace = PromptFinishTrace::new(seams.tracer, seams.context)
         .reporting_to(seams.closing)
         .with_telemetry(seams.telemetry);
@@ -600,6 +600,43 @@ fn trace_unusable_answer(
     }
 }
 
+/// Checks the project notes against the earlier sessions before a new
+/// session's first turn reads them, when the `notes_review` setting asks for it.
+///
+/// It goes out through the provider the turn's own requests use. A review
+/// that fails leaves the notes as they were and the turn goes on.
+async fn review_notes(seams: &TurnRunSeams<'_, '_>, turn: &TurnRun<'_>) {
+    let Some((notes, earlier)) = crate::notes_review::due(turn.config, turn.job) else {
+        return;
+    };
+    let provider = seams.credential.provider(seams.providers);
+    let step = crate::gateway_step::GatewayStep {
+        clock: seams.clock,
+        model: turn.job.route.model.as_str(),
+        origin: seams.accounting.origin,
+        cancel: &turn.config.cancel,
+        interrupt: None,
+        telemetry: None,
+        purpose: crate::observation::ModelPurpose::Auxiliary,
+        observation: seams.accounting.observation,
+        network: seams.accounting.network,
+        attempt: std::num::NonZeroU32::MIN,
+    };
+    crate::notes_review::review_before_first_turn(
+        crate::notes_review::ReviewCall {
+            provider: provider.as_ref(),
+            step,
+            tracer: seams.tracer,
+            context: seams.context,
+        },
+        notes,
+        earlier,
+        turn.config,
+        turn.job,
+    )
+    .await;
+}
+
 /// Runs one queued prompt from opening it to recording how it ended.
 ///
 /// The turn is opened, its steps are run, and whichever way the loop leaves the turn it is
@@ -622,10 +659,25 @@ pub async fn run_prompt(mut seams: TurnRunSeams<'_, '_>, turn: TurnRun<'_>) -> R
     // Before opening: opening can already close an interrupted turn, and that
     // close fires `PostTurnEnd`, which must have a start to pair with.
     crate::lifecycle::dispatch_turn_start_checkpoint(&seams.lifecycle, turn.job.turn_id).await;
+    let prepared = crate::lifecycle::dispatch_prepare_request_checkpoint(
+        &seams.lifecycle,
+        turn.job.turn_id,
+        turn.job.route.model.as_str(),
+        turn.config,
+    )
+    .await;
+    let turn = match &prepared {
+        Some(config) => TurnRun { config, ..turn },
+        None => turn,
+    };
     let telemetry = seams.accounting.telemetry;
     if let Some(telemetry) = telemetry {
-        telemetry.started();
+        // The route-aware profile: a slug that names no vendor still resolves
+        // to the family its provider route fronts.
+        let profile = ModelProfile::for_route(&turn.job.provider, &turn.job.route.model);
+        telemetry.started(turn.config.preamble.definition, &profile);
     }
+    review_notes(&seams, &turn).await;
     let opened = open_turn(
         TurnExecutionSeams {
             opening: TurnOpeningRuntime {
@@ -1175,6 +1227,7 @@ async fn run_step_loop(
                     overlay: &opened.overlay,
                     stable_prefix: &opening.stable_prefix,
                     durable_history: &opening.history_messages,
+                    listing_in_history: opening.listing_in_history.as_ref(),
                     current_user_message: &opening.current_user_message,
                     images: turn.images,
                     vision_tool_registered: turn.vision_tool_registered,
@@ -1562,6 +1615,10 @@ async fn run_step_loop(
                         )
                         .await?;
                 }
+                let notes_seen_after = match &state.project_notes {
+                    Some(notes) => notes.begin_step(&answer.tool_calls).await,
+                    None => false,
+                };
                 let mut batch = StepBatch::new();
                 let mut settled_images: Vec<usize> = Vec::new();
                 // The reviewer is shared by every turn on the connection, so the
@@ -1733,7 +1790,7 @@ async fn run_step_loop(
                 )?;
                 state.finish_review.stepped(batch.had_writes());
                 if let Some(notes) = &mut state.project_notes {
-                    notes.stepped(batch.had_writes());
+                    notes.stepped(batch.had_writes(), notes_seen_after).await;
                 }
                 if let Some(ended) = stop_for_repeated_validation(
                     &mut state.terminal_validation_retry,
@@ -1827,11 +1884,12 @@ async fn run_step_loop(
                 )
             };
             match SilentStepEnding::of(
-                &mut state.silent_steps,
+                &mut state.silent_asks,
                 &said,
                 disposition,
                 opened.opening.last_word,
                 config.steps.limit.allows_step(step + 1),
+                suffix.ran_tools(),
             ) {
                 SilentStepEnding::LastWordFellThrough(last_word) => {
                     finish_failed_turn_with_notice(
@@ -1867,14 +1925,13 @@ async fn run_step_loop(
                     break 'step StepFlow::Again;
                 }
                 SilentStepEnding::AsksForAnAccount => {
-                    let silent_steps = state.silent_steps.run();
                     trace_log!(
                         seams.tracer,
                         AGENT_TRACE_SCOPE,
-                        "injecting continuation after {} silent tool steps",
-                        silent_steps
+                        "asking for an account of an empty answer after tool work"
                     );
-                    suffix.send_answer_back(answer.content.clone(), provider_replay, SUMMARIZE_WHAT_YOU_DID);
+                    // As above, the empty reply is not kept.
+                    suffix.append_user_continuation(crate::constants::SUMMARIZE_WHAT_YOU_DID);
                     break 'step StepFlow::Again;
                 }
                 SilentStepEnding::Settles => {}

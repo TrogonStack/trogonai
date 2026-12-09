@@ -214,6 +214,10 @@ pub struct TurnStarted {
     pub trace_state: Option<String>,
     /// The session's previous turn.
     pub previous_turn: Option<SpanContext>,
+    /// The agent definition the turn ran under.
+    pub agent_version: Option<String>,
+    /// The model profile the turn ran under.
+    pub model_profile: Option<String>,
 }
 
 /// A turn ended.
@@ -229,6 +233,10 @@ pub struct TurnFinished {
     pub duration: u64,
     /// How it ended.
     pub outcome: TurnOutcome,
+    /// The agent definition the turn ran under.
+    pub agent_version: Option<String>,
+    /// The model profile the turn ran under.
+    pub model_profile: Option<String>,
 }
 
 /// One model request finished.

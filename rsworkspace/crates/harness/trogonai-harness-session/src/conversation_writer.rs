@@ -894,10 +894,11 @@ impl ConversationWriter {
                 },
                 None,
             )?;
-            if view.len() != 1 {
+            let mut turns = view.into_iter();
+            let (Some(only), None) = (turns.next(), turns.next()) else {
                 return Err(ConversationWriterError::InvalidConversationEvent("compaction-history"));
-            }
-            view.into_iter().next().expect("one turn")
+            };
+            only
         } else {
             turn.clone()
         };

@@ -12,7 +12,7 @@ use trogonai_harness_types::result::{
     CommandOutputReplay, CommandProcessOutcome, CommittedFileContent, CommittedFilePresentation,
     TerminalActionPresentation,
 };
-use trogonai_harness_types::{ToolOutputFragment, TurnSummary, UnixMillis};
+use trogonai_harness_types::{ContentHash, ToolOutputFragment, TurnSummary, UnixMillis};
 
 use crate::conversation_frame::{
     CONVERSATION_SCHEMA_VERSION, ConversationFrameError, MAX_CONVERSATION_ARGUMENTS_BYTES, MAX_CONVERSATION_PATH_BYTES,
@@ -243,6 +243,8 @@ pub struct ConversationInterruption {
     pub turn_summary: Option<TurnSummary>,
     /// What stopped the turn.
     pub cancellation_origin: CancellationOrigin,
+    /// The digest of the agent definition the turn ran under, if it ran under one.
+    pub definition: Option<ContentHash>,
 }
 
 /// A turn that finished normally.
@@ -252,6 +254,8 @@ pub struct ConversationTurnCompleted {
     pub files: Vec<FileEvidence>,
     /// How long the turn took.
     pub turn_summary: Option<TurnSummary>,
+    /// The digest of the agent definition the turn ran under, if it ran under one.
+    pub definition: Option<ContentHash>,
 }
 
 /// A checkpoint written into the conversation log.
@@ -435,11 +439,10 @@ pub fn encode_conversation_frame(envelope: &ConversationEnvelope) -> Result<Stri
     }
     validate_event_shape(&envelope.event, envelope.schema_version)?;
     let payload = envelope_json(envelope);
-    parse_compatibility_usage_totals(
-        payload.as_object().expect("typed envelope"),
-        envelope.schema_version,
-        payload.get("event").expect("typed event"),
-    )?;
+    let event = payload
+        .get("event")
+        .ok_or(ConversationEventError::InvalidEvent("envelope-json"))?;
+    parse_compatibility_usage_totals(&payload, envelope.schema_version, event)?;
     let mut json =
         serde_json::to_string(&payload).map_err(|_| ConversationEventError::InvalidEvent("envelope-json"))?;
     json.push('\n');
@@ -572,6 +575,7 @@ fn append_assistant_turn(
     events.push(ConversationEvent::TurnCompleted(ConversationTurnCompleted {
         files: entry.execution.files.clone(),
         turn_summary: entry.execution.turn_summary,
+        definition: entry.definition,
     }));
     Ok(())
 }
@@ -615,6 +619,7 @@ fn append_interrupted_turn(
             .and_then(|presentation| presentation.command_artifact_handle.clone()),
         files: entry.execution.files.clone(),
         turn_summary: entry.execution.turn_summary,
+        definition: entry.definition,
     }));
     Ok(())
 }
@@ -1057,19 +1062,19 @@ fn validate_committed_file_content(content: &CommittedFileContent) -> Result<(),
     }
 }
 
-fn envelope_json(envelope: &ConversationEnvelope) -> Value {
+fn envelope_json(envelope: &ConversationEnvelope) -> Map<String, Value> {
     let mut object = Map::new();
     if let Some(totals) = envelope.compatibility_usage_totals {
         object.insert(
             "compatibility_usage_totals".into(),
-            serde_json::to_value(totals).expect("usage totals serialize as plain numbers"),
+            crate::plain_json::plain_value(&totals),
         );
     }
     object.insert("schema_version".to_owned(), Value::from(envelope.schema_version));
     object.insert("seq".to_owned(), Value::from(envelope.seq));
     object.insert("timestamp_ms".to_owned(), Value::from(envelope.timestamp_ms));
     object.insert("event".to_owned(), event_json(&envelope.event));
-    Value::Object(object)
+    object
 }
 
 fn event_json(event: &ConversationEvent) -> Value {
@@ -1081,18 +1086,13 @@ fn event_json(event: &ConversationEvent) -> Value {
         ConversationEvent::Assistant(assistant) => ("assistant", assistant_json(assistant)),
         ConversationEvent::ToolCall(call) => ("tool_call", tool_call_json(call)),
         ConversationEvent::ToolResult(result) => ("tool_result", tool_result_json(result)),
-        ConversationEvent::ExternalObservation(observation) => (
-            "external_observation",
-            serde_json::to_value(observation).expect("typed external datum"),
-        ),
-        ConversationEvent::ExternalObservations(observations) => (
-            "external_observations",
-            serde_json::to_value(observations).expect("typed external data"),
-        ),
-        ConversationEvent::ContextState(context) => (
-            "context_state",
-            serde_json::to_value(context).expect("typed context state"),
-        ),
+        ConversationEvent::ExternalObservation(observation) => {
+            ("external_observation", crate::plain_json::plain_value(&observation))
+        }
+        ConversationEvent::ExternalObservations(observations) => {
+            ("external_observations", crate::plain_json::plain_value(&observations))
+        }
+        ConversationEvent::ContextState(context) => ("context_state", crate::plain_json::plain_value(&context)),
         ConversationEvent::Steering(text) => ("steering", steering_json(text)),
         ConversationEvent::TurnCompleted(completed) => ("turn_completed", turn_completed_json(completed)),
         ConversationEvent::Interrupted(interrupted) => ("interrupted", interrupted_json(interrupted)),
@@ -1159,7 +1159,7 @@ fn assistant_json(assistant: &ConversationAssistant) -> Value {
 }
 
 fn provider_replay_json(replay: &ProviderReplay) -> Value {
-    serde_json::to_value(replay).expect("a provider replay is a record")
+    crate::plain_json::plain_value(&replay)
 }
 
 fn tool_call_json(call: &ConversationToolCall) -> Value {
@@ -1169,7 +1169,7 @@ fn tool_call_json(call: &ConversationToolCall) -> Value {
     object.insert("arguments_json".to_owned(), Value::from(call.arguments_json.as_str()));
     object.insert(
         "argument_integrity".to_owned(),
-        serde_json::to_value(call.argument_integrity).expect("an integrity label"),
+        crate::plain_json::plain_value(&call.argument_integrity),
     );
     object.insert(
         "provisional_id".to_owned(),
@@ -1192,10 +1192,7 @@ pub(crate) fn tool_result_json(result: &ConversationToolResult) -> Value {
     let mut object = Map::new();
     object.insert("call_id".to_owned(), Value::from(result.call_id.as_str()));
     object.insert("tool_name".to_owned(), Value::from(result.tool_name.as_str()));
-    object.insert(
-        "status".to_owned(),
-        serde_json::to_value(result.status).expect("a status label"),
-    );
+    object.insert("status".to_owned(), crate::plain_json::plain_value(&result.status));
     object.insert("artifact_ref".to_owned(), Value::from(result.artifact_ref.as_str()));
     object.insert(
         "tool_image_handle".to_owned(),
@@ -1206,7 +1203,7 @@ pub(crate) fn tool_result_json(result: &ConversationToolResult) -> Value {
     );
     object.insert(
         "output_fragments".to_owned(),
-        serde_json::to_value(&result.output_fragments).expect("typed tool output fragments serialize"),
+        crate::plain_json::plain_value(&result.output_fragments),
     );
     object.insert(
         "output_bytes".to_owned(),
@@ -1255,14 +1252,14 @@ pub(crate) fn tool_result_json(result: &ConversationToolResult) -> Value {
     );
     object.insert(
         "command_process_presentation".to_owned(),
-        result.command_process_presentation.map_or(Value::Null, |outcome| {
-            serde_json::to_value(outcome).expect("a process outcome")
-        }),
+        result
+            .command_process_presentation
+            .map_or(Value::Null, |outcome| crate::plain_json::plain_value(&outcome)),
     );
     object.insert(
         "terminal_action_presentation".to_owned(),
         result.terminal_action_presentation.map_or(Value::Null, |presentation| {
-            serde_json::to_value(presentation).expect("a terminal presentation")
+            crate::plain_json::plain_value(&presentation)
         }),
     );
     Value::Object(object)
@@ -1289,15 +1286,19 @@ fn turn_completed_json(completed: &ConversationTurnCompleted) -> Value {
         "turn_summary".to_owned(),
         completed.turn_summary.map(turn_summary_json).unwrap_or(Value::Null),
     );
+    crate::durable_turn::insert_definition(&mut object, completed.definition);
     Value::Object(object)
+}
+
+/// The definition a turn's closing record names, if it names one.
+fn parse_definition(payload: &Value) -> Result<Option<ContentHash>, ConversationEventError> {
+    let object = payload.as_object().ok_or(ConversationEventError::InvalidFrame)?;
+    crate::durable_turn::parse_definition(object).map_err(|_| ConversationEventError::InvalidFrame)
 }
 
 fn interrupted_json(interrupted: &ConversationInterruption) -> Value {
     let mut object = Map::new();
-    object.insert(
-        "reason".to_owned(),
-        serde_json::to_value(interrupted.reason).expect("a terminal reason"),
-    );
+    object.insert("reason".to_owned(), crate::plain_json::plain_value(&interrupted.reason));
     object.insert(
         "partial_text".to_owned(),
         interrupted
@@ -1339,6 +1340,7 @@ fn interrupted_json(interrupted: &ConversationInterruption) -> Value {
     if interrupted.cancellation_origin == CancellationOrigin::Compaction {
         object.insert("cancellation_origin".to_owned(), Value::from("compaction"));
     }
+    crate::durable_turn::insert_definition(&mut object, interrupted.definition);
     Value::Object(object)
 }
 
@@ -1413,10 +1415,10 @@ fn parse_envelope(value: &Value) -> Result<ConversationEnvelope, ConversationEve
 
 fn parse_event(value: &Value, schema_version: u8) -> Result<ConversationEvent, ConversationEventError> {
     let object = value.as_object().ok_or(ConversationEventError::InvalidFrame)?;
-    if object.len() != 1 {
+    let mut entries = object.iter();
+    let (Some((name, payload)), None) = (entries.next(), entries.next()) else {
         return Err(ConversationEventError::InvalidFrame);
-    }
-    let (name, payload) = object.iter().next().expect("one key");
+    };
     let event = match name.as_str() {
         "component_publication"
             if schema_version >= 2 && payload.as_object().is_some_and(serde_json::Map::is_empty) =>
@@ -1636,6 +1638,7 @@ fn parse_turn_completed(payload: &Value) -> Result<ConversationTurnCompleted, Co
     Ok(ConversationTurnCompleted {
         files: parse_files(payload)?,
         turn_summary: None,
+        definition: parse_definition(payload)?,
     })
 }
 
@@ -1661,6 +1664,7 @@ fn parse_interrupted(payload: &Value) -> Result<ConversationInterruption, Conver
         files: parse_files(payload)?,
         turn_summary: None,
         cancellation_origin,
+        definition: parse_definition(payload)?,
     })
 }
 

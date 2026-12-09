@@ -10,7 +10,8 @@ pub enum ConfigCommand {
             The configuration is resolved and validated the way startup does it, and refused with \
             the same error. A secret is shown only by its env://NAME or file:///path reference, a \
             secret given inline is shown as <redacted>, and so are the credentials a NATS server \
-            address carries. Nothing a setting names is read, and nothing is connected to."
+            address carries and a NATS user set without a password, which NATS sends as its token. \
+            Nothing a setting names is read, and nothing is connected to."
     )]
     Dump {
         /// Shows the values after every source is merged. Required.

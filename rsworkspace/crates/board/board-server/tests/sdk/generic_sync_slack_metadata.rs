@@ -146,7 +146,7 @@ async fn registered_slack_rich_replies_keep_the_existing_legacy_root_and_its_met
         .store
         .thread_state(&connector.fixture.board, root)
         .await?;
-    assert!(state.root().context("retained root")?.slack_origin.is_some());
+    assert!(state.root().context("retained root")?.slack_origin.is_set());
     Ok(())
 }
 
@@ -232,6 +232,6 @@ async fn registered_slack_null_origin_posts_distinguish_fresh_callbacks_from_leg
         .store
         .thread_state(&connector.fixture.board, root)
         .await?;
-    assert!(state.root().context("old root")?.slack_origin.is_some());
+    assert!(state.root().context("old root")?.slack_origin.is_set());
     Ok(())
 }

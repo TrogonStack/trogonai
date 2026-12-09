@@ -235,6 +235,10 @@ enum AnswerPayload<'a> {
     Refused(&'a str),
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "serializing strings, numbers and JSON values into a string cannot fail"
+)]
 fn inputs_json(inputs: ScriptInputs) -> String {
     let started_at_ms = inputs
         .started_at()
@@ -247,6 +251,10 @@ fn inputs_json(inputs: ScriptInputs) -> String {
     serde_json::to_string(&payload).expect("a struct of plain fields serializes")
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "serializing strings, numbers and JSON values into a string cannot fail"
+)]
 fn answers_json(answers: &[ToolAnswer]) -> String {
     let items: Vec<AnswerPayload<'_>> = answers
         .iter()

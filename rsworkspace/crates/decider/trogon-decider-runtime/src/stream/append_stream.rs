@@ -65,7 +65,11 @@ pub enum AppendFailure {
     Fatal,
 }
 
-/// Appends event envelopes to a stream.
+/// Appends a command's events atomically, in order, to one logical stream.
+///
+/// The stream ID and write precondition belong to the same aggregate. Distinct
+/// streams may live in independent stores, where one write can commit while
+/// another fails. Workflows spanning aggregates coordinate separate commands.
 ///
 /// Implementations should preserve the caller's precondition semantics while
 /// translating them to the backend's native concurrency primitive.

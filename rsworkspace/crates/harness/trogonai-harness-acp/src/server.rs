@@ -1298,6 +1298,13 @@ pub struct Connection {
     pub subagent_worktrees: bool,
     /// Whether the agent keeps notes for its later sessions in the project.
     pub project_notes: bool,
+    /// Whether the agent searches the transcripts of the project's earlier sessions.
+    pub session_history: bool,
+    /// Whether the notes are checked against earlier sessions before a new session's first turn.
+    pub notes_review: bool,
+    /// Whether an idle session keeps an Anthropic provider's five-minute
+    /// prompt cache warm.
+    pub prompt_cache_keepalive: bool,
     /// How much of a tool's result the model is shown.
     pub max_tool_result_bytes: OutputLimit,
     /// How much context the model is given.
@@ -1396,6 +1403,9 @@ impl Connection {
             running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
             subagent_worktrees: true,
             project_notes: false,
+            session_history: false,
+            notes_review: false,
+            prompt_cache_keepalive: false,
             max_tool_result_bytes: OutputLimit::DEFAULT,
             context_limits: Limits::default(),
             fast_mode: false,
@@ -1743,6 +1753,9 @@ impl<Transport> ServerState<Transport> {
             return Ok(());
         }
         self.disable_subagent_host();
+        if let Some(active) = self.active_session.clone() {
+            crate::prompt::cache_keepalive::settle(&active, &self.host).await;
+        }
         let flushed = self.flush_active_session_state().await;
         self.destroy_active_session().await;
         flushed
@@ -2269,6 +2282,9 @@ pub(crate) async fn handle_initialize<Transport: HttpTransport + Clone + 'static
         connection.running_subagent_limit = startup.running_subagent_limit;
         connection.subagent_worktrees = startup.subagent_worktrees;
         connection.project_notes = startup.project_notes;
+        connection.session_history = startup.session_history;
+        connection.notes_review = startup.notes_review;
+        connection.prompt_cache_keepalive = startup.prompt_cache_keepalive;
         connection.max_tool_result_bytes = startup.max_tool_result_bytes;
         connection.context_limits = startup.context_limits;
         connection

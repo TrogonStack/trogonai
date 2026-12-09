@@ -1,0 +1,5 @@
+apiVersion: v2
+name: trogonai-gateway
+description: HTTP webhook ingestion gateway backed by external NATS JetStream
+type: application
+version: 0.1.0

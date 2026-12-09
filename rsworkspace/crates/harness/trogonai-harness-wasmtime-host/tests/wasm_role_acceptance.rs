@@ -1131,6 +1131,42 @@ async fn component_hooks_register_into_the_canonical_native_hook_runtime() -> an
     Ok(())
 }
 
+fn prepare(turn_guidance: &str) -> native::PrepareRequestInput {
+    native::PrepareRequestInput {
+        invocation: hook_invocation(),
+        model: "gpt".to_owned(),
+        system_prompt: "shipped".to_owned(),
+        turn_guidance: turn_guidance.to_owned(),
+    }
+}
+
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires built trogonai-reference role components"
+)]
+#[tokio::test]
+async fn component_request_preparers_chain_and_a_broken_one_keeps_the_instructions() -> anyhow::Result<()> {
+    let runtime = hooks(vec![first_hook().await?, second_hook().await?])?;
+    assert!(runtime.has_prepare_request());
+
+    assert_eq!(
+        runtime.run_prepare_request(prepare("guide")).await,
+        native::PrepareRequestAction::Replace {
+            system_prompt: Some("shipped +first +second".to_owned()),
+            turn_guidance: Some("guide +first for gpt +second for gpt".to_owned()),
+        }
+    );
+    for broken in ["fail", "trap", "oversize"] {
+        let runtime = hooks(vec![first_hook().await?])?;
+        assert_eq!(
+            runtime.run_prepare_request(prepare(broken)).await,
+            native::PrepareRequestAction::Unchanged,
+            "a {broken} preparer leaves the turn's instructions alone"
+        );
+    }
+    Ok(())
+}
+
 #[cfg_attr(
     trogonai_skip_component_tests,
     ignore = "requires built trogonai-reference role components"
@@ -1172,7 +1208,7 @@ async fn generic_role_registration_refuses_an_artifact_exporting_another_role() 
             role_artifact("provider"),
             ComponentRole::Hook,
             ContractPackage::Hook,
-            ContractVersion::V0_2_0
+            ContractVersion::V0_3_0
         )
         .is_err(),
         "generic role registration must verify world identity before admitting an artifact"

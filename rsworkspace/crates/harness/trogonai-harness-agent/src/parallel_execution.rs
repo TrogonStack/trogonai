@@ -311,10 +311,13 @@ pub fn leading_parallel_group(registry: &Registry, calls: &[ToolCall]) -> Leadin
 }
 
 /// The result as the turn may apply it, refusing anything applied in order.
+///
+/// A selected dynamic tool passes: the step's advertised tools are fixed
+/// before the group runs, so no sibling can see it, and the group records it
+/// once every call is back.
 fn without_side_effects(execution: ToolExecutionResult) -> ToolExecutionResult {
     let carries_side_effect = execution.diff_entry.is_some()
         || execution.finish_turn
-        || execution.selected_dynamic_tool.is_some()
         || execution.prepared_result_memory.is_some()
         || execution.committed_file_handoff.is_some()
         || execution.deferred_tool_completion.is_some()

@@ -17,9 +17,9 @@ use crate::chat_completions_protocol::ChatCompletionsProtocolError;
 use crate::chat_completions_reducer::{Limits, Reducer, ReducerError};
 use crate::chat_stream_types::{ChatEventStream, ChatStreamError, ConfiguredStreamTiming};
 use crate::openai_responses_error::OpenaiResponsesProtocolError;
-use crate::responses_stream::StreamFailureKind;
 use crate::retry::AGENT_STREAM_STALL_TIMEOUT;
 use crate::sse::{SseError, SseReader};
+use crate::stream_failure::StreamFailureKind;
 
 /// Masks `credential` in a provider's in-stream error detail.
 ///

@@ -90,6 +90,9 @@ pub const TROGONAI_MODEL_PURPOSE_PERMISSION_REVIEW: &str = "permission_review";
 /// `trogonai.model.purpose`: Any other request.
 pub const TROGONAI_MODEL_PURPOSE_AUXILIARY: &str = "auxiliary";
 
+/// The model profile a turn ran under, resolved from the turn's provider and model.
+pub const TROGONAI_MODEL_PROFILE_ID: &str = "trogonai.model_profile.id";
+
 /// What a tool's HTTP request was for.
 pub const TROGONAI_NETWORK_KIND: &str = "trogonai.network.kind";
 /// `trogonai.network.kind`: A search sent on the model's behalf.
@@ -125,6 +128,9 @@ pub const ERROR_TYPE: &str = "error.type";
 
 /// The agent's name.
 pub const GEN_AI_AGENT_NAME: &str = "gen_ai.agent.name";
+
+/// The version of the agent. The harness writes the digest of the agent definition a turn ran under.
+pub const GEN_AI_AGENT_VERSION: &str = "gen_ai.agent.version";
 
 /// The session. Written on spans only; on a metric it would be a series per session.
 pub const GEN_AI_CONVERSATION_ID: &str = "gen_ai.conversation.id";

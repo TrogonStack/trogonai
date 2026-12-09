@@ -1,0 +1,352 @@
+{
+  "meta": {
+    "scenario": "batch",
+    "builds": 8,
+    "jobs": 8,
+    "mem_mb": 3000,
+    "host_cpu": 16,
+    "quick_cpu": 2,
+    "quick_delay": 3.0,
+    "nproc": 16,
+    "load_before": [
+      34.93701171875,
+      37.6865234375,
+      32.8974609375
+    ]
+  },
+  "results": [
+    {
+      "arm": "free-for-all",
+      "makespan_s": 183.3,
+      "mean_completion_s": 180.4,
+      "first_done_s": 178.0,
+      "build_end_s": [
+        178.0,
+        178.3,
+        179.1,
+        179.9,
+        180.0,
+        181.6,
+        182.6,
+        183.3
+      ],
+      "queue_wait_s": [],
+      "peak_tree_rss_mb": 15023,
+      "peak_rustc": 64,
+      "min_mem_available_mb": 43909,
+      "rep": 0
+    },
+    {
+      "arm": "slots fifo",
+      "makespan_s": 239.6,
+      "mean_completion_s": 166.8,
+      "first_done_s": 80.0,
+      "build_end_s": [
+        80.0,
+        82.4,
+        147.3,
+        149.5,
+        198.5,
+        199.0,
+        238.5,
+        239.6
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        80.0,
+        82.4,
+        147.3,
+        149.4,
+        198.4,
+        199.0
+      ],
+      "peak_tree_rss_mb": 4327,
+      "peak_rustc": 16,
+      "min_mem_available_mb": 45539,
+      "rep": 0
+    },
+    {
+      "arm": "jobserver",
+      "makespan_s": 235.3,
+      "mean_completion_s": 214.1,
+      "first_done_s": 137.1,
+      "build_end_s": [
+        137.1,
+        214.1,
+        214.7,
+        221.4,
+        222.3,
+        233.7,
+        234.4,
+        235.3
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "peak_tree_rss_mb": 5220,
+      "peak_rustc": 16,
+      "min_mem_available_mb": 45876,
+      "rep": 0
+    },
+    {
+      "arm": "jobserver + 2 large",
+      "makespan_s": 280.6,
+      "mean_completion_s": 184.0,
+      "first_done_s": 77.2,
+      "build_end_s": [
+        77.2,
+        90.4,
+        148.5,
+        162.8,
+        215.6,
+        225.4,
+        271.9,
+        280.6
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        77.1,
+        90.4,
+        148.4,
+        162.7,
+        215.5,
+        225.4
+      ],
+      "peak_tree_rss_mb": 3875,
+      "peak_rustc": 17,
+      "min_mem_available_mb": 42494,
+      "rep": 0
+    },
+    {
+      "arm": "jobserver + 2 large",
+      "makespan_s": 194.9,
+      "mean_completion_s": 136.4,
+      "first_done_s": 74.3,
+      "build_end_s": [
+        74.3,
+        77.3,
+        112.8,
+        123.2,
+        157.0,
+        160.5,
+        191.5,
+        194.9
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        74.3,
+        77.3,
+        112.8,
+        123.2,
+        157.0,
+        160.5
+      ],
+      "peak_tree_rss_mb": 3764,
+      "peak_rustc": 17,
+      "min_mem_available_mb": 45545,
+      "rep": 1
+    },
+    {
+      "arm": "jobserver",
+      "makespan_s": 174.3,
+      "mean_completion_s": 156.7,
+      "first_done_s": 62.9,
+      "build_end_s": [
+        62.9,
+        162.8,
+        163.0,
+        169.8,
+        172.5,
+        174.1,
+        174.1,
+        174.3
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "peak_tree_rss_mb": 4955,
+      "peak_rustc": 16,
+      "min_mem_available_mb": 45161,
+      "rep": 1
+    },
+    {
+      "arm": "slots fifo",
+      "makespan_s": 214.5,
+      "mean_completion_s": 121.4,
+      "first_done_s": 44.0,
+      "build_end_s": [
+        44.0,
+        44.4,
+        79.6,
+        79.6,
+        146.8,
+        147.8,
+        214.2,
+        214.5
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        44.0,
+        44.4,
+        79.6,
+        79.6,
+        146.8,
+        147.8
+      ],
+      "peak_tree_rss_mb": 4444,
+      "peak_rustc": 16,
+      "min_mem_available_mb": 43058,
+      "rep": 1
+    },
+    {
+      "arm": "free-for-all",
+      "makespan_s": 164.8,
+      "mean_completion_s": 163.8,
+      "first_done_s": 160.4,
+      "build_end_s": [
+        160.4,
+        163.9,
+        163.9,
+        163.9,
+        164.4,
+        164.5,
+        164.7,
+        164.8
+      ],
+      "queue_wait_s": [],
+      "peak_tree_rss_mb": 14411,
+      "peak_rustc": 64,
+      "min_mem_available_mb": 40096,
+      "rep": 1
+    },
+    {
+      "arm": "free-for-all",
+      "makespan_s": 156.6,
+      "mean_completion_s": 153.1,
+      "first_done_s": 141.7,
+      "build_end_s": [
+        141.7,
+        151.3,
+        151.7,
+        155.4,
+        155.5,
+        155.9,
+        156.6,
+        156.6
+      ],
+      "queue_wait_s": [],
+      "peak_tree_rss_mb": 14005,
+      "peak_rustc": 64,
+      "min_mem_available_mb": 41932,
+      "rep": 2
+    },
+    {
+      "arm": "slots fifo",
+      "makespan_s": 375.1,
+      "mean_completion_s": 234.6,
+      "first_done_s": 83.2,
+      "build_end_s": [
+        83.2,
+        83.2,
+        195.3,
+        195.7,
+        284.4,
+        284.8,
+        374.9,
+        375.1
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        83.1,
+        83.1,
+        195.2,
+        195.7,
+        284.4,
+        284.8
+      ],
+      "peak_tree_rss_mb": 4107,
+      "peak_rustc": 17,
+      "min_mem_available_mb": 42166,
+      "rep": 2
+    },
+    {
+      "arm": "jobserver",
+      "makespan_s": 246.2,
+      "mean_completion_s": 222.9,
+      "first_done_s": 115.7,
+      "build_end_s": [
+        115.7,
+        213.9,
+        230.1,
+        240.1,
+        245.4,
+        245.9,
+        246.0,
+        246.2
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "peak_tree_rss_mb": 5198,
+      "peak_rustc": 17,
+      "min_mem_available_mb": 41757,
+      "rep": 2
+    },
+    {
+      "arm": "jobserver + 2 large",
+      "makespan_s": 189.0,
+      "mean_completion_s": 122.1,
+      "first_done_s": 46.9,
+      "build_end_s": [
+        46.9,
+        47.9,
+        104.1,
+        104.4,
+        147.8,
+        148.3,
+        188.6,
+        189.0
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        46.9,
+        47.8,
+        104.1,
+        104.4,
+        147.7,
+        148.2
+      ],
+      "peak_tree_rss_mb": 3726,
+      "peak_rustc": 17,
+      "min_mem_available_mb": 44347,
+      "rep": 2
+    }
+  ]
+}

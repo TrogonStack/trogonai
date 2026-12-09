@@ -39,16 +39,16 @@ fn a_preamble_says_its_pieces_in_the_order_a_provider_can_cache() {
         system_prompt: "base".to_owned(),
         custom_tool_guidance: "guidance".to_owned(),
         skills_section: "skills".to_owned(),
-        model_overlay: Some("overlay".to_owned()),
         explicit_skills_section: "named".to_owned(),
         turn_guidance: "beside the request".to_owned(),
+        definition: None,
     };
 
     let prefix = preamble.stable_prefix();
 
     assert_eq!(
         prefix.iter().map(said).collect::<Vec<_>>(),
-        ["base", "guidance", "skills", "overlay"]
+        ["base", "guidance", "skills"]
     );
 }
 

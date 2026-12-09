@@ -16,6 +16,7 @@ use std::sync::Mutex;
 
 use trogon_identity_types::aauth::federation::ClaimsSubmission;
 
+use crate::constants::EXPIRED_REQUEST_RETENTION_SECS;
 use crate::trust::TrustedIssuer;
 use crate::verify::VerifiedRequest;
 
@@ -42,6 +43,14 @@ pub struct PendingRequest {
     pub trust: TrustedIssuer,
 }
 
+fn is_stale(parked: &PendingRequest, now: i64) -> bool {
+    parked
+        .verified
+        .expires_at()
+        .saturating_add(EXPIRED_REQUEST_RETENTION_SECS)
+        <= now
+}
+
 /// In-memory store of requests parked on `requirement=claims`. Keyed by
 /// [`PendingRequestId`]; `AccessServer` owns one instance per deployment.
 #[derive(Default)]
@@ -57,14 +66,25 @@ impl PendingRequestStore {
         }
     }
 
-    pub fn insert(&self, id: PendingRequestId, entry: PendingRequest) {
+    /// Parks `entry` under `id`, first dropping every request expired for
+    /// longer than [`EXPIRED_REQUEST_RETENTION_SECS`]: resuming one would be
+    /// refused anyway, and a PS that never resumes would otherwise grow the
+    /// store without bound.
+    pub fn insert(&self, id: PendingRequestId, entry: PendingRequest, now: i64) {
         #[allow(clippy::unwrap_used)]
         // A poisoned mutex means a prior holder panicked mid-critical-section
         // elsewhere in this process; there is no safe recovery for pending
         // AS state at that point, so propagate the panic rather than
         // silently dropping the pending request.
         let mut guard = self.entries.lock().unwrap();
+        guard.retain(|_, parked| !is_stale(parked, now));
         guard.insert(id, entry);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        #[allow(clippy::unwrap_used)]
+        self.entries.lock().unwrap().len()
     }
 
     /// Remove and return the pending request. Consumes it so a
@@ -79,12 +99,19 @@ impl PendingRequestStore {
     /// Remove and return the pending request only when `ps_iss` is the PS
     /// that parked it. A mismatch behaves exactly like an unknown id and
     /// leaves the entry in place, so a caller probing ids can neither take
-    /// over nor burn another PS's claims-resume flow.
+    /// over nor burn another PS's claims-resume flow. A request expired for
+    /// longer than [`EXPIRED_REQUEST_RETENTION_SECS`] is treated as gone,
+    /// exactly as if a later [`Self::insert`] had already dropped it.
     #[must_use]
-    pub fn take_for(&self, id: &PendingRequestId, ps_iss: &str) -> Option<PendingRequest> {
+    pub fn take_for(&self, id: &PendingRequestId, ps_iss: &str, now: i64) -> Option<PendingRequest> {
         #[allow(clippy::unwrap_used)]
         let mut guard = self.entries.lock().unwrap();
-        if guard.get(id)?.trust.issuer().as_str() != ps_iss {
+        let parked = guard.get(id)?;
+        if is_stale(parked, now) {
+            guard.remove(id);
+            return None;
+        }
+        if parked.trust.issuer().as_str() != ps_iss {
             return None;
         }
         guard.remove(id)

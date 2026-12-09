@@ -258,6 +258,9 @@ function checkRequestTimeout(ms: number | undefined): void {
 /** The client deadline when `requestTimeoutMs` is unset, matching the Rust client. */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 
+// Keep this aligned with the Docker deletion-confirmation budget in the Rust protocol.
+const COMMAND_RETIREMENT_WAIT_MS = 30_000;
+
 /**
  * Seconds added to the default deadline when a request leaves
  * `timeout_seconds` unset: the gateway's own waits for these tools. The
@@ -300,11 +303,16 @@ const SERVER_DEFAULT_WAIT_SECONDS: Readonly<Record<string, number>> = {
 function requestDeadlineMs(defaultMs: number, tool: string, payload: unknown): number {
   const fields = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
   const op = typeof fields.op === 'object' && fields.op !== null ? (fields.op as Record<string, unknown>) : {};
-  const seconds =
-    typeof fields.timeout_seconds === 'number' ? fields.timeout_seconds : (SERVER_DEFAULT_WAIT_SECONDS[tool] ?? 0);
+  // Match the gateway's Rust client deadline for ordinary lease deletion.
+  const serverWait =
+    tool === 'sandbox_delete_lease' && fields.creation_key === undefined
+      ? 110
+      : (SERVER_DEFAULT_WAIT_SECONDS[tool] ?? 0);
+  const seconds = typeof fields.timeout_seconds === 'number' ? fields.timeout_seconds : serverWait;
   const waitMs =
     (typeof fields.wait_ms === 'number' ? fields.wait_ms : 0) + (typeof op.wait_ms === 'number' ? op.wait_ms : 0);
-  return defaultMs + seconds * 1000 + waitMs;
+  const retirementWaitMs = tool === 'sandbox_run_command' && fields.detached !== true ? COMMAND_RETIREMENT_WAIT_MS : 0;
+  return defaultMs + seconds * 1000 + waitMs + retirementWaitMs;
 }
 
 /** The gateway takes `entity_id` or `name`, never both. */

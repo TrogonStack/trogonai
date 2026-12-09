@@ -1,0 +1,11 @@
+edition = "2024";
+
+package trogonai.board.schedules.state.v1;
+
+import "trogonai/board/schedules/v1/values.proto";
+
+// ScheduleStateSnapshot is the complete rebuildable Board schedule state. An
+// absent view is the initial state before a Created event.
+message ScheduleStateSnapshot {
+  trogonai.board.schedules.v1.ScheduleView view = 1;
+}

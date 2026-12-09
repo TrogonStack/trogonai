@@ -1,5 +1,6 @@
 //! Drives the real `trogonai-agent` binary through `trogonai-agent ask` against the scripted provider and
 //! reads the process exit code a script would branch on.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};

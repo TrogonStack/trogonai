@@ -1,5 +1,7 @@
 //! Transcript runtime tests.
 
+#![allow(clippy::expect_used, clippy::panic)]
+
 use trogonai_harness_render::footer_viewport::FooterViewport;
 use trogonai_harness_render::frame_layout::CommittedLayoutSnapshot;
 use trogonai_harness_render::frame_types::FrameRect;

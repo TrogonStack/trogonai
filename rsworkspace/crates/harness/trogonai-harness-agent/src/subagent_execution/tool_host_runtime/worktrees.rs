@@ -21,7 +21,6 @@ use trogonai_harness_workspace::worktree::{
 };
 
 use super::runtime::Runtime;
-use trogonai_harness_subagent::limits::MAX_PAGE_LIMIT;
 use trogonai_harness_subagent::manager::tree::{TreeCursor, TreeQuery};
 use trogonai_harness_subagent::paging::PageLimit;
 
@@ -317,9 +316,7 @@ impl<'call> Runtime<'call> {
         if !self.worktrees.configured() {
             return;
         }
-        let Ok(limit) = PageLimit::new(MAX_PAGE_LIMIT) else {
-            return;
-        };
+        let limit = PageLimit::MAX;
         let mut cursor: Option<TreeCursor> = None;
         let mut restarts = 0usize;
         loop {

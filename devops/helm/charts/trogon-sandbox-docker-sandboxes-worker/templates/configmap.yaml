@@ -1,0 +1,30 @@
+{{- if .Values.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "trogon-sandbox-docker-sandboxes-worker.fullname" . }}
+  labels:
+    {{- include "trogon-sandbox-docker-sandboxes-worker.labels" . | nindent 4 }}
+data:
+  {{- if not .Values.natsUrlSecret.name }}
+  {{- $natsUrl := .Values.global.natsUrl | default (printf "nats://%s-nats:4222" .Release.Name) }}
+  {{- if regexMatch "^[^:]+://[^/?#]*@" $natsUrl }}
+  {{- fail "Docker Sandboxes NATS URL credentials require natsUrlSecret" }}
+  {{- end }}
+  TROGON_SANDBOX_NATS_URL: {{ $natsUrl | quote }}
+  {{- end }}
+  SANDBOX_METRICS_ADDR: "0.0.0.0:{{ .Values.metricsPort }}"
+  SANDBOX_DISPATCH_VERIFY: "require"
+  {{- with .Values.endpointOrigin }}
+  TROGON_SANDBOX_DOCKER_SANDBOXES_ENDPOINT_ORIGIN: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.endpointDomain }}
+  TROGON_SANDBOX_DOCKER_SANDBOXES_ENDPOINT_DOMAIN: {{ . | quote }}
+  {{- end }}
+  TROGON_SANDBOX_DOCKER_SANDBOXES_STATE_DIR: {{ clean .Values.stateDir | quote }}
+  TROGON_SANDBOX_DOCKER_SANDBOXES_MAX_LEASES: {{ .Values.maxLeases | quote }}
+  TROGON_SANDBOX_DOCKER_SANDBOXES_BOOT_TIMEOUT_SECONDS: {{ .Values.bootTimeoutSeconds | quote }}
+  {{- with .Values.workerId }}
+  TROGON_SANDBOX_WORKER_ID: {{ . | quote }}
+  {{- end }}
+{{- end }}

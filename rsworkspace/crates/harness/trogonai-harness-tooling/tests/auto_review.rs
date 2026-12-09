@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! Which changes may be judged by a reviewer, and which by nobody at all.
 
 use std::path::Path;
@@ -17,9 +19,9 @@ use trogonai_harness_permissions::target::TargetRole;
 use trogonai_harness_permissions::{FileTargetPolicy, authorize_prepared, evaluate_prepared};
 use trogonai_harness_tooling::mutation::{FileExecutionAuthorization, MutationBinding};
 use trogonai_harness_tooling::{
-    Registry, approved_change, creation_may_bypass_auto_review, file_mutation_permission_targets,
-    may_bypass_auto_review, may_use_auto_review, path_contains_component_sequence, prepare_file_mutation_call,
-    prepared_mutation, sensitive_auto_write_target,
+    AuthorizedChange, Registry, approved_change, auto_reviewable_change, creation_may_bypass_auto_review,
+    file_mutation_permission_targets, may_bypass_auto_review, path_contains_component_sequence,
+    prepare_file_mutation_call, prepared_mutation, sensitive_auto_write_target,
 };
 use trogonai_harness_types::{ToolCall, ToolCallId, ToolName};
 use trogonai_harness_workspace::{AccessScope, PathResolver, WorkspaceRoot};
@@ -155,7 +157,10 @@ fn an_ordinary_write_inside_the_workspace_needs_neither_a_reviewer_nor_a_person(
     let (holder, input) = authorization_for(&files, "note.txt", &PermissionRuleSet::default());
     let authorization = holder.authorize(input);
 
-    assert!(may_use_auto_review(&authorization));
+    assert!(matches!(
+        auto_reviewable_change(&authorization),
+        Some(AuthorizedChange::Prepared(_))
+    ));
     assert!(may_bypass_auto_review(&scope(), &authorization));
 }
 
@@ -166,7 +171,7 @@ fn a_change_nobody_has_been_asked_about_yet_is_not_reviewed_automatically() {
     let prepared = holder.authorize(input);
     let authorization = FileExecutionAuthorization::new(prepared.input().clone(), prepared.policy_targets().clone());
 
-    assert!(!may_use_auto_review(&authorization));
+    assert!(auto_reviewable_change(&authorization).is_none());
     assert!(!may_bypass_auto_review(&scope(), &authorization));
 }
 
@@ -178,7 +183,7 @@ fn a_change_shown_for_some_other_reason_is_not_reviewed_automatically() {
         .authorize(input)
         .with_approval_intent(FileApprovalIntent::EqualityDisclosure);
 
-    assert!(!may_use_auto_review(&authorization));
+    assert!(auto_reviewable_change(&authorization).is_none());
     assert!(!may_bypass_auto_review(&scope(), &authorization));
 }
 
@@ -193,7 +198,7 @@ fn a_path_the_user_wrote_a_rule_about_is_never_reviewed_automatically() {
     let (holder, input) = authorization_for(&files, "note.txt", &rules);
     let authorization = holder.authorize(input);
 
-    assert!(!may_use_auto_review(&authorization));
+    assert!(auto_reviewable_change(&authorization).is_none());
     assert!(!may_bypass_auto_review(&scope(), &authorization));
 }
 
@@ -203,7 +208,10 @@ fn a_change_that_tells_the_model_what_a_file_holds_still_gets_a_reviewer() {
     let (holder, input) = authorization_for(&files, "note.txt", &PermissionRuleSet::default());
     let authorization = holder.authorize(input).requiring_read_disclosure();
 
-    assert!(may_use_auto_review(&authorization));
+    assert!(matches!(
+        auto_reviewable_change(&authorization),
+        Some(AuthorizedChange::Prepared(_))
+    ));
     assert!(!may_bypass_auto_review(&scope(), &authorization));
 }
 
@@ -213,7 +221,10 @@ fn a_write_outside_every_reachable_directory_gets_a_reviewer_and_no_more() {
     let (holder, input) = authorization_for(&files, "/outside/note.txt", &PermissionRuleSet::default());
     let authorization = holder.authorize(input);
 
-    assert!(may_use_auto_review(&authorization));
+    assert!(matches!(
+        auto_reviewable_change(&authorization),
+        Some(AuthorizedChange::Prepared(_))
+    ));
     assert!(!may_bypass_auto_review(&scope(), &authorization));
 }
 
@@ -223,7 +234,10 @@ fn a_write_to_what_the_next_checkout_runs_is_never_unwatched() {
     let (holder, input) = authorization_for(&files, ".git/hooks/pre-commit", &PermissionRuleSet::default());
     let authorization = holder.authorize(input);
 
-    assert!(may_use_auto_review(&authorization));
+    assert!(matches!(
+        auto_reviewable_change(&authorization),
+        Some(AuthorizedChange::Prepared(_))
+    ));
     assert!(!may_bypass_auto_review(&scope(), &authorization));
 }
 
@@ -244,7 +258,13 @@ fn a_write_to_a_nested_git_directory_is_never_unwatched() {
         let (holder, input) = authorization_for(&files, path, &PermissionRuleSet::default());
         let authorization = holder.authorize(input);
 
-        assert!(may_use_auto_review(&authorization), "{path}");
+        assert!(
+            matches!(
+                auto_reviewable_change(&authorization),
+                Some(AuthorizedChange::Prepared(_))
+            ),
+            "{path}"
+        );
         assert!(!may_bypass_auto_review(&scope(), &authorization), "{path}");
     }
 }

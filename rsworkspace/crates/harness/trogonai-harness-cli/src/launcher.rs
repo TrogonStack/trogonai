@@ -196,6 +196,10 @@ pub async fn write_launcher_config_files(
         write_private_launcher_file(private_files, command_path, command.as_bytes()).await?;
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "validate_launcher_config already checked the nonce length"
+    )]
     let control_nonce = <[u8; 32]>::try_from(config.control_nonce.as_bytes())
         .expect("validate_launcher_config already checked the nonce length");
 

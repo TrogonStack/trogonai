@@ -1,6 +1,7 @@
 //! Real CLI capture and retained child-output review across process boundaries.
 
 #![cfg(unix)]
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::fs;
 use std::io::Read;

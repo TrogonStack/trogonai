@@ -93,7 +93,7 @@ mod vercel_watchers_tests;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use board_client::board::v1 as api;
+use board_client::trogonai::board::v1 as api;
 use board_domain::board::{AccessContext, Permission, Principal};
 use board_runtime::{Store, access::Caller};
 use board_server::{Gateway, auth::Authority};
@@ -433,7 +433,7 @@ async fn check_stream_transports(
     };
     let inbox = nats.new_inbox();
     let mut replies = nats.subscribe(inbox.clone()).await.unwrap();
-    nats.publish_with_reply_and_headers("board.v1.Tail", inbox, headers, request.encode_to_vec().into())
+    nats.publish_with_reply_and_headers("trogonai.board.v1.Tail", inbox, headers, request.encode_to_vec().into())
         .await
         .unwrap();
     let message = tokio::time::timeout(Duration::from_secs(10), replies.next())

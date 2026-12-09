@@ -52,6 +52,9 @@ pub enum CommitError {
     /// It cannot be told whether the commit landed.
     #[error("it cannot be told whether the session's last commit landed")]
     Indeterminate,
+    /// A compaction named a cut its history does not have.
+    #[error("the compaction keeps turns the session does not have")]
+    InvalidCompactionCut,
     /// The log could not be written down again in a shorter form.
     #[error("the session's log could not be shortened")]
     CompactionFailed,
@@ -97,6 +100,7 @@ impl CommitError {
         match self {
             Self::Degraded => "SessionPersistenceDegraded",
             Self::Indeterminate => "SessionCommitIndeterminate",
+            Self::InvalidCompactionCut => "InvalidCompactionCut",
             Self::CompactionFailed => "SessionLogCompactionFailed",
             Self::EmptyCompactionSummary => "EmptyCompactionSummary",
             Self::CompactionIndeterminate => "SessionLogCompactionIndeterminate",

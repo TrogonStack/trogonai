@@ -548,7 +548,7 @@ const fn store_failure_name(error: &StoreError) -> &'static str {
 }
 
 fn tool_name() -> ToolName {
-    ToolName::new("web_fetch").expect("static name")
+    const { ToolName::from_static("web_fetch") }
 }
 
 #[cfg(test)]

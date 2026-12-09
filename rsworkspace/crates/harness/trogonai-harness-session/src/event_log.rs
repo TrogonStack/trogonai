@@ -720,7 +720,7 @@ pub fn decode_frame(line: &str) -> Result<Envelope, EventLogError> {
     )
     .map_err(|_| EventLogError::InvalidFrame)?;
     let schema = counted(field(root, "schema_version")?)?;
-    let newest = crate::format_requirement::FormatRequirement::ProviderChange.event_schema();
+    let newest = crate::format_requirement::FormatRequirement::NEWEST.event_schema();
     if !(SCHEMA_VERSION..=newest).contains(&schema) {
         return Err(EventLogError::UnsupportedSchema);
     }
@@ -989,7 +989,7 @@ pub fn apply_event_to_state(
 ) -> Result<(), EventLogError> {
     let envelope = Envelope {
         log_generation: EventIdentifier::from_bytes([0; EventIdentifier::BYTES]),
-        seq: NonZeroU64::new(1).expect("one"),
+        seq: NonZeroU64::MIN,
         event_id: EventIdentifier::from_bytes([0; EventIdentifier::BYTES]),
         timestamp: UnixMillis::new(timestamp_ms),
         event,

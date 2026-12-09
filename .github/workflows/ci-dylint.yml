@@ -88,14 +88,22 @@ jobs:
           install-args: rust python buf cargo:cargo-dylint cargo:dylint-link
           dylint-toolchain-dir: rsworkspace/dylints/trogonai_dylint
 
+      - name: Choose the cache writer
+        id: cache-writer
+        if: ${{ needs.scope.outputs.packages != '' }}
+        env:
+          CI_REF: ${{ github.ref }}
+          CI_EVENT_NAME: ${{ github.event_name }}
+          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: mise run --skip-tools github:workflows:ci-dylint:cache-writer
+
       - name: Cache dependencies
         if: ${{ needs.scope.outputs.packages != '' }}
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           prefix-key: v1-dylint
           workspaces: rsworkspace -> target
-          # Hosted runs only: see the Cargo-only tests in ci-cargo.yml.
-          save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
+          save-if: ${{ steps.cache-writer.outputs.save }}
 
       # The tests read only the lint library, its toolchain and the setup, and
       # every change to those selects the whole workspace.

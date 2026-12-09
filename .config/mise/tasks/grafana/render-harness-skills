@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+#MISE description="Render the harness skill dashboard as a Grafana sidecar ConfigMap"
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+from textwrap import indent
+
+
+DASHBOARD = "devops/grafana/dashboards/harness-skills.json"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Render the harness skill dashboard")
+    parser.add_argument("--revision", help="Read from this Git revision instead of the working tree")
+    parser.add_argument("--tempo-uid", default="tempo", help="Default Tempo datasource UID")
+    parser.add_argument("--namespace", default="monitoring", help="Namespace watched by the sidecar")
+    parser.add_argument("--folder", default="AI Tools", help="Grafana folder")
+    args = parser.parse_args()
+
+    root = Path(os.environ["MISE_PROJECT_ROOT"])
+    revision = None
+    try:
+        if args.revision:
+            revision = subprocess.check_output(
+                ["git", "rev-parse", "--verify", "--end-of-options", f"{args.revision}^{{commit}}"],
+                cwd=root,
+                text=True,
+            ).strip()
+            source = subprocess.check_output(
+                ["git", "show", f"{revision}:{DASHBOARD}"], cwd=root, text=True
+            )
+        else:
+            source = (root / DASHBOARD).read_text(encoding="utf-8")
+        dashboard = json.loads(source)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"{error}\n")
+
+    tempo = [
+        variable
+        for variable in dashboard["templating"]["list"]
+        if variable["name"] == "tempo" and variable["type"] == "datasource"
+    ]
+    if len(tempo) != 1:
+        parser.error("dashboard must declare one Tempo datasource variable named tempo")
+    tempo[0]["current"] = {"text": args.tempo_uid, "value": args.tempo_uid}
+
+    print("apiVersion: v1")
+    print("kind: ConfigMap")
+    print("metadata:")
+    print("  name: grafana-dashboard-harness-skills")
+    print(f"  namespace: {json.dumps(args.namespace)}")
+    print("  labels:")
+    print('    grafana_dashboard: "1"')
+    print("  annotations:")
+    print(f"    grafana_folder: {json.dumps(args.folder)}")
+    print(f"    dashboard-source-revision: {json.dumps(revision or 'working-tree')}")
+    print("data:")
+    print("  harness-skills.json: |")
+    print(indent(json.dumps(dashboard, indent=2, ensure_ascii=False), "    "))
+
+
+if __name__ == "__main__":
+    main()

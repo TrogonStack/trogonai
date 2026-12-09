@@ -1,6 +1,6 @@
-//! Auto mode must send git fetches that run a remote helper to review.
+//! Git fetches that run a remote helper are never planned as direct commands.
 
-use trogonai_harness_permissions::command_effect::{Admission, TargetOs, known_reversible_auto_command, plan};
+use trogonai_harness_permissions::command_effect::{Admission, TargetOs, plan};
 
 const HELPER_FETCHES: &[&str] = &[
     "git fetch probe::x",
@@ -10,28 +10,14 @@ const HELPER_FETCHES: &[&str] = &[
 ];
 
 #[test]
-fn helper_fetches_are_not_auto_allowed() {
+fn helper_fetches_are_not_direct() {
     for command in HELPER_FETCHES {
-        assert!(
-            !known_reversible_auto_command(command, false),
-            "{command:?} must require review"
-        );
         assert!(
             matches!(
                 plan(command, "/workspace", false, TargetOs::Linux),
                 Admission::ApprovalRequired(_)
             ),
             "{command:?} must not be direct"
-        );
-    }
-}
-
-#[test]
-fn builtin_transport_fetches_stay_auto_allowed() {
-    for command in ["git fetch origin", "git fetch https://example.com/repository"] {
-        assert!(
-            known_reversible_auto_command(command, false),
-            "{command:?} should be reversible"
         );
     }
 }

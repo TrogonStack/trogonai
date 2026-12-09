@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import copy
+from enum import Enum
 import importlib.util
 import json
 import os
@@ -26,6 +27,11 @@ def run(command, payload=None):
 def fail(message):
     print(message, file=sys.stderr)
     raise SystemExit(1)
+
+
+class FailurePhase(Enum):
+    VALIDATION = "validation"
+    PARSE = "parse"
 
 
 def patched_payload(payload, patches):
@@ -139,6 +145,7 @@ def load_fixtures(suite_path):
                         "invalid": not case["valid"],
                         "violations": case.get("violations", []),
                         "expectedViolations": case.get("expectedViolations", []),
+                        "failure_phase": case.get("failure_phase", "validation"),
                     }
                 )
             continue
@@ -152,6 +159,20 @@ def load_fixtures(suite_path):
             )
             fixture["invalid"] = bool(fixture.get("violations") or fixture.get("expectedViolations"))
             fixtures.append(fixture)
+    for fixture in fixtures:
+        try:
+            fixture["failure_phase"] = FailurePhase(fixture.get("failure_phase", "validation"))
+        except (ValueError, TypeError):
+            fail(f"Fixture {fixture['name']!r} has an unknown failure_phase.")
+        violations = fixture.get("violations", [])
+        if not isinstance(violations, list) or any(
+            not isinstance(violation, str) or not violation for violation in violations
+        ):
+            fail(f"Fixture {fixture['name']!r} requires nonempty diagnostic strings.")
+        if fixture["failure_phase"] is FailurePhase.PARSE and (
+            not fixture["invalid"] or not violations or fixture.get("expectedViolations")
+        ):
+            fail(f"Fixture {fixture['name']!r} requires explicit parse diagnostics.")
     names = [fixture["name"] for fixture in fixtures]
     if len(set(names)) != len(names):
         fail(f"Fixture names in {suite_path.name} must be unique.")
@@ -250,7 +271,7 @@ def main():
             label = f"{fixture['suite']}/{fixture['name']}"
             unknown = unknown_fields(fixture["payload"], fixture["type"], messages)
             if unknown:
-                return None, f"{label}: unknown fixture fields: {', '.join(unknown)}"
+                return None, [f"{label}: unknown fixture fields: {', '.join(unknown)}"]
             command = [
                 buf,
                 "convert",
@@ -262,17 +283,27 @@ def main():
             ]
             payload = json.dumps(fixture["payload"])
             parsed = run(command, payload)
+            if fixture["failure_phase"] is FailurePhase.PARSE:
+                if not parsed.returncode:
+                    return None, [f"{label}: expected parse rejection, payload parsed"]
+                return None, [
+                    f"{label}: expected {violation!r}: {parsed.stderr}"
+                    for violation in fixture["violations"]
+                    if violation not in parsed.stderr
+                ]
             if parsed.returncode:
-                return None, f"{label}: fixture cannot parse: {parsed.stderr}"
-            return (fixture, command, payload), None
+                return None, [f"{label}: fixture cannot parse: {parsed.stderr}"]
+            return (fixture, command, payload), []
 
         with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
             parsed = list(pool.map(parse_fixture, fixtures))
         pending = []
-        for item, failure in parsed:
-            if failure:
-                failures.append(failure)
-            else:
+        for fixture, (item, problems) in zip(fixtures, parsed):
+            if fixture["failure_phase"] is FailurePhase.PARSE:
+                invalid += 1
+            if problems:
+                failures.extend(problems)
+            elif item is not None:
                 pending.append(item)
 
         reporter = validation_report_module()

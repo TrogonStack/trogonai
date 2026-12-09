@@ -1,6 +1,7 @@
 //! Running one turn for an ACP client.
 
 pub mod agent_config;
+pub mod cache_keepalive;
 pub mod client_system_prompt;
 pub mod committed_files;
 pub mod context;
@@ -39,6 +40,7 @@ pub mod reasoning;
 pub mod recovery_checkpoint;
 pub mod runtime_deps;
 mod session_event;
+pub mod session_history;
 pub mod skill_call;
 pub mod subagent_child;
 pub mod subagent_host;

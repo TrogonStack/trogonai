@@ -1,5 +1,7 @@
 //! Filing a result too large to keep never turns it into an unreadable handle.
 
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
 use futures_executor::block_on;
 use serde_json::{Value, json};
 use trogonai_harness_agent::runtime_execution_memory::retain_durable_tool_text;

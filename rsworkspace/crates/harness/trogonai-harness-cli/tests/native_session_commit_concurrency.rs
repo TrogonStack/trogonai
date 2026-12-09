@@ -1,6 +1,7 @@
 //! Concurrent commits must preserve history and the shared session index.
 
 #![cfg(unix)]
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 #[path = "support/observed_private_dir.rs"]
 mod observed_private_dir;

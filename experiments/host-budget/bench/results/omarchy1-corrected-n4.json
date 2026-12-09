@@ -1,0 +1,88 @@
+{
+  "meta": {
+    "builds": 4,
+    "jobs": 8,
+    "nproc": 16,
+    "load_before": [
+      50.5283203125,
+      27.0732421875,
+      12.3349609375
+    ]
+  },
+  "results": [
+    {
+      "arm": "free-for-all",
+      "makespan_s": 37.3,
+      "mean_completion_s": 37.0,
+      "first_done_s": 36.0,
+      "build_end_s": [
+        36.0,
+        37.3,
+        37.3,
+        37.3
+      ],
+      "queue_wait_s": [],
+      "peak_tree_rss_mb": 8003,
+      "min_mem_available_mb": 52930,
+      "rep": 0
+    },
+    {
+      "arm": "host-budget cpu=16",
+      "makespan_s": 37.4,
+      "mean_completion_s": 28.0,
+      "first_done_s": 18.7,
+      "build_end_s": [
+        18.7,
+        18.8,
+        37.3,
+        37.4
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        18.7,
+        18.8
+      ],
+      "peak_tree_rss_mb": 4405,
+      "min_mem_available_mb": 54806,
+      "rep": 0
+    },
+    {
+      "arm": "host-budget cpu=16",
+      "makespan_s": 37.0,
+      "mean_completion_s": 27.6,
+      "first_done_s": 18.3,
+      "build_end_s": [
+        18.3,
+        18.4,
+        36.8,
+        37.0
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        18.3,
+        18.4
+      ],
+      "peak_tree_rss_mb": 4349,
+      "min_mem_available_mb": 54832,
+      "rep": 1
+    },
+    {
+      "arm": "free-for-all",
+      "makespan_s": 37.7,
+      "mean_completion_s": 37.6,
+      "first_done_s": 37.3,
+      "build_end_s": [
+        37.3,
+        37.5,
+        37.7,
+        37.7
+      ],
+      "queue_wait_s": [],
+      "peak_tree_rss_mb": 8045,
+      "min_mem_available_mb": 52842,
+      "rep": 1
+    }
+  ]
+}

@@ -27,66 +27,21 @@ impl ConnectionClient {
     }
 }
 
-#[async_trait::async_trait]
-impl ClientHandler for ConnectionClient {
-    async fn request_permission(&self, args: RequestPermissionRequest) -> Result<RequestPermissionResponse> {
-        self.cx.send_request(args).block_task().await
+passthrough! {
+    ClientHandler for ConnectionClient;
+    requests {
+        request_permission(RequestPermissionRequest) -> RequestPermissionResponse;
+        read_text_file(ReadTextFileRequest) -> ReadTextFileResponse;
+        write_text_file(WriteTextFileRequest) -> WriteTextFileResponse;
+        create_terminal(CreateTerminalRequest) -> CreateTerminalResponse;
+        terminal_output(TerminalOutputRequest) -> TerminalOutputResponse;
+        release_terminal(ReleaseTerminalRequest) -> ReleaseTerminalResponse;
+        wait_for_terminal_exit(WaitForTerminalExitRequest) -> WaitForTerminalExitResponse;
+        kill_terminal(KillTerminalRequest) -> KillTerminalResponse;
+        elicitation_create(CreateElicitationRequest) -> CreateElicitationResponse;
     }
-
-    async fn session_notification(&self, args: SessionNotification) -> Result<()> {
-        self.cx.send_notification(args)
-    }
-
-    async fn read_text_file(&self, args: ReadTextFileRequest) -> Result<ReadTextFileResponse> {
-        self.cx.send_request(args).block_task().await
-    }
-
-    async fn write_text_file(&self, args: WriteTextFileRequest) -> Result<WriteTextFileResponse> {
-        self.cx.send_request(args).block_task().await
-    }
-
-    async fn create_terminal(&self, args: CreateTerminalRequest) -> Result<CreateTerminalResponse> {
-        self.cx.send_request(args).block_task().await
-    }
-
-    async fn terminal_output(&self, args: TerminalOutputRequest) -> Result<TerminalOutputResponse> {
-        self.cx.send_request(args).block_task().await
-    }
-
-    async fn release_terminal(&self, args: ReleaseTerminalRequest) -> Result<ReleaseTerminalResponse> {
-        self.cx.send_request(args).block_task().await
-    }
-
-    async fn wait_for_terminal_exit(&self, args: WaitForTerminalExitRequest) -> Result<WaitForTerminalExitResponse> {
-        self.cx.send_request(args).block_task().await
-    }
-
-    async fn kill_terminal(&self, args: KillTerminalRequest) -> Result<KillTerminalResponse> {
-        self.cx.send_request(args).block_task().await
-    }
-
-    async fn ext_method(&self, args: ExtRequest) -> Result<ExtResponse> {
-        let wire_method = ext_protocol_method(&args.method);
-        let value = self
-            .cx
-            .send_request(UntypedMessage::new(&wire_method, args.params)?)
-            .block_task()
-            .await?;
-        let raw_value = serde_json::value::to_raw_value(&value).map_err(Error::into_internal_error)?;
-        Ok(ExtResponse::new(raw_value.into()))
-    }
-
-    async fn ext_notification(&self, args: ExtNotification) -> Result<()> {
-        let wire_method = ext_protocol_method(&args.method);
-        self.cx
-            .send_notification(UntypedMessage::new(&wire_method, args.params)?)
-    }
-
-    async fn elicitation_create(&self, args: CreateElicitationRequest) -> Result<CreateElicitationResponse> {
-        self.cx.send_request(args).block_task().await
-    }
-
-    async fn elicitation_complete(&self, args: CompleteElicitationNotification) -> Result<()> {
-        self.cx.send_notification(args)
+    notifications {
+        session_notification(SessionNotification);
+        elicitation_complete(CompleteElicitationNotification);
     }
 }

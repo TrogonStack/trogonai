@@ -1,6 +1,11 @@
 # Supplied Credential Material
 
-Status: proposed contract requirements. No new protobuf or runtime API is
+For a Connector API key or HTTP Basic credential, the native broker now has
+a scoped, write-only protobuf contract with a typed sealed payload, replacement
+precondition and recoverable metadata receipt.
+[Connector static submission](./credential-broker.md#static-submission-and-replacement)
+
+Status of the generic provider proposal below: proposed contract requirements. No new protobuf or runtime API is
 implemented by this page. The existing prototype's credential write command
 accepts the secret as a plain string. The shape below is a candidate
 replacement to evaluate when finalizing the secrets-service boundary, not a

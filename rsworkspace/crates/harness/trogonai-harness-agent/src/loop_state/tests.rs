@@ -797,63 +797,29 @@ fn a_turn_that_ran_out_says_so_even_when_nothing_was_learned() {
 }
 
 #[test]
-fn a_turn_that_has_only_just_started_is_not_asked_to_summarize() {
-    let mut silent = SilentSteps::new();
-    silent.stepped(false);
-
-    assert_eq!(silent.run(), 1);
-    assert!(!silent.asks_for_a_summary(true, false));
+fn a_turn_that_ran_no_tools_has_nothing_to_account_for() {
+    assert!(!SilentAsks::new().asks_for_a_summary(true, false, false));
 }
 
 #[test]
-fn a_turn_that_has_run_tools_twice_without_a_word_is_asked_to_say_what_it_did() {
-    let mut silent = SilentSteps::new();
-    silent.stepped(false);
-    silent.stepped(false);
+fn a_turn_that_ran_tools_and_ended_without_a_word_is_asked_once() {
+    let mut asks = SilentAsks::new();
 
-    assert_eq!(silent.run(), 2);
-    assert!(silent.asks_for_a_summary(true, false));
-}
-
-#[test]
-fn a_turn_is_only_ever_asked_once() {
-    let mut silent = SilentSteps::new();
-    silent.stepped(false);
-    silent.stepped(false);
-
-    assert!(silent.asks_for_a_summary(true, false));
-    silent.stepped(false);
-    assert!(!silent.asks_for_a_summary(true, false));
-}
-
-#[test]
-fn a_step_the_model_spoke_in_starts_the_count_over() {
-    let mut silent = SilentSteps::new();
-    silent.stepped(false);
-    silent.stepped(false);
-    silent.stepped(true);
-
-    assert_eq!(silent.run(), 0);
-    assert!(!silent.asks_for_a_summary(true, false));
+    assert!(asks.asks_for_a_summary(true, false, true));
+    assert!(!asks.asks_for_a_summary(true, false, true));
 }
 
 #[test]
 fn a_step_that_ended_with_an_answer_is_not_a_step_to_ask_about() {
-    let mut silent = SilentSteps::new();
-    silent.stepped(false);
-    silent.stepped(false);
-
-    assert!(!silent.asks_for_a_summary(true, true));
+    assert!(!SilentAsks::new().asks_for_a_summary(true, true, true));
 }
 
 #[test]
 fn a_step_that_never_completed_is_not_a_step_to_ask_about_either() {
-    let mut silent = SilentSteps::new();
-    silent.stepped(false);
-    silent.stepped(false);
+    let mut asks = SilentAsks::new();
 
-    assert!(!silent.asks_for_a_summary(false, false));
-    assert!(silent.asks_for_a_summary(true, false));
+    assert!(!asks.asks_for_a_summary(false, false, true));
+    assert!(asks.asks_for_a_summary(true, false, true));
 }
 
 #[test]

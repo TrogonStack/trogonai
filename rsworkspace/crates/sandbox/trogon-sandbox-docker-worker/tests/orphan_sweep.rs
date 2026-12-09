@@ -39,6 +39,8 @@ async fn sweep_removes_only_this_owners_containers() -> TestResult {
         .with_owner(format!("orphan-sweep-other-{run}"));
     let unlabelled = LocalDockerProvider::new(Arc::clone(&engine) as Arc<dyn DockerEngine>, "unused".to_string());
 
+    // The raw engine does not pull on create, unlike the provider; a cold daemon has no alpine yet.
+    engine.ensure_image(ALPINE_IMAGE).await?;
     let started_mine = engine.create_and_start(spec(&mine, "workload")).await?.container_id;
     let started_other = engine.create_and_start(spec(&other, "workload")).await?.container_id;
     let started_plain = engine

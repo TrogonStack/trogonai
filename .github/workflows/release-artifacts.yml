@@ -169,7 +169,7 @@ jobs:
       - name: Install mise tools
         uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
         with:
-          install_args: rust python cargo:cargo-component github:bytecodealliance/wasm-tools github:WebAssembly/wasi-sdk
+          install_args: rust python cargo:cargo-component github:bytecodealliance/wasm-tools github:bytecodealliance/wac github:WebAssembly/wasi-sdk
           cache: false
 
       - name: Check the tag names the agent version

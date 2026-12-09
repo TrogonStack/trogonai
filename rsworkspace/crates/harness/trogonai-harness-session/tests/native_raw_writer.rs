@@ -1,4 +1,5 @@
 //! A raw writer retains native exclusion from exact admission until final drop.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
 use std::future::Future;

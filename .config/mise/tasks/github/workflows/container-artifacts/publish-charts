@@ -74,16 +74,20 @@ helm dependency update "${charts}/trogon-sandbox" >/dev/null
 helm package "${charts}/trogon-sandbox" --destination "$out" >/dev/null
 
 echo "== push to oci://${registry}"
-printf '%s' "$GITHUB_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+registry_config="${work}/registry.json"
+printf '%s' "$GITHUB_TOKEN" | helm registry login ghcr.io --registry-config "$registry_config" --username "$GITHUB_ACTOR" --password-stdin
 for package in "$out"/*.tgz; do
     name="$(helm show chart "$package" | yq eval '.name' -)"
     ref="${registry}/${name}:${VERSION}"
-    if oras manifest fetch --descriptor "$ref" >/dev/null 2>&1; then
+    if lookup="$(oras manifest fetch --registry-config "$registry_config" --descriptor "$ref" 2>&1)"; then
         echo "${ref} is already published; leaving it alone"
         continue
+    elif [[ "$lookup" != *"$ref: not found" ]]; then
+        echo "::error title=Chart lookup failed::${ref}: ${lookup}"
+        exit 1
     fi
-    helm push "$package" "oci://${registry}"
-    revision="$(oras manifest fetch "$ref" | jq -r '.annotations["org.opencontainers.image.revision"]')"
+    helm push "$package" "oci://${registry}" --registry-config "$registry_config"
+    revision="$(oras manifest fetch --registry-config "$registry_config" "$ref" | jq -r '.annotations["org.opencontainers.image.revision"]')"
     if [ "$revision" != "$COMMIT" ]; then
         echo "${ref} carries revision ${revision}, expected ${COMMIT}" >&2
         exit 1

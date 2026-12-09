@@ -34,7 +34,7 @@ use crate::runtime::tier1::enrich_audit_caller;
 pub struct Tier1DenialCtx<'a> {
     pub a2a_prefix: &'a A2aPrefix,
     pub agent_id: &'a A2aAgentId,
-    pub method_slashes: &'a str,
+    pub method_name: &'a str,
     pub payload: &'a Bytes,
     pub trace_id: &'a str,
     pub audit_enabled: bool,
@@ -62,7 +62,7 @@ where
 {
     warn!(
         agent_id = ctx.agent_id.as_str(),
-        method = ctx.method_slashes,
+        method = ctx.method_name,
         "tier-1 SpiceDB denied ingress"
     );
     reply_error(client, reply, HeaderMap::new(), body).await;
@@ -74,7 +74,7 @@ where
         ctx.agent_id.clone(),
         AuditEnvelope::new(
             ctx.agent_id,
-            ctx.method_slashes,
+            ctx.method_name,
             json_rpc_audit_req_id(ctx.payload.as_ref()),
             ctx.started_wall_ms,
             latency_ms,

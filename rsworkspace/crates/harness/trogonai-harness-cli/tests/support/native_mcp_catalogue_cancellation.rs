@@ -1,3 +1,5 @@
+#![allow(clippy::panic, clippy::unwrap_used)]
+
 use std::future::Future;
 use std::io::{Cursor, Read};
 use std::os::unix::fs::PermissionsExt;

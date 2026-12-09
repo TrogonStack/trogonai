@@ -166,13 +166,11 @@ fn is_valid_json(source: &[u8]) -> bool {
     }
 
     loop {
-        if frames.is_empty() {
-            skip_json_whitespace(trimmed, &mut index);
-            return index == trimmed.len();
-        }
-
         skip_json_whitespace(trimmed, &mut index);
-        let action = match frames.last_mut().expect("nonempty JSON frame stack") {
+        let Some(frame) = frames.last_mut() else {
+            return index == trimmed.len();
+        };
+        let action = match frame {
             JsonFrame::Array(state) => match state {
                 ArrayState::ValueOrEnd => {
                     if trimmed.get(index) == Some(&b']') {

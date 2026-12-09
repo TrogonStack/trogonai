@@ -1,5 +1,38 @@
 use board_domain::thread::Labels;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, de::Error as _};
+use std::collections::BTreeMap;
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum LabelsRepr {
+    Map(BTreeMap<String, String>),
+    Entries { entries: Vec<LabelRepr> },
+}
+
+#[derive(Deserialize)]
+struct LabelRepr {
+    key: String,
+    value: String,
+}
+
+impl From<LabelsRepr> for Labels {
+    fn from(value: LabelsRepr) -> Self {
+        match value {
+            LabelsRepr::Map(labels) => labels.into_iter().collect(),
+            LabelsRepr::Entries { entries } => entries.into_iter().map(|entry| (entry.key, entry.value)).collect(),
+        }
+    }
+}
+
+pub(super) fn labels<'de, D: Deserializer<'de>>(de: D) -> Result<Labels, D::Error> {
+    LabelsRepr::deserialize(de).map(Labels::from).map_err(D::Error::custom)
+}
+
+pub(super) fn optional_labels<'de, D: Deserializer<'de>>(de: D) -> Result<Option<Labels>, D::Error> {
+    Option::<LabelsRepr>::deserialize(de)
+        .map(|labels| labels.map(Labels::from))
+        .map_err(D::Error::custom)
+}
 
 pub(super) fn validates_channel(channel: &str) -> bool {
     channel.len() <= 2048 && channel.split('/').all(|segment| ascii_name(segment, b"_-"))

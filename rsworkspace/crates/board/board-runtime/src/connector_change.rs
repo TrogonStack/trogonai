@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use trogon_decider_nats::StreamSubjectResolver;
 
 use anyhow::{Context, Result, ensure};
 use board_domain::{
@@ -13,6 +12,7 @@ use crate::{
     access::{AccessError, Caller},
     connector_admission::ConnectorIntake,
     connector_import::rewrite_mentions,
+    thread_revision::is_revision_conflict,
 };
 
 pub enum ConnectorTargetInput<'a> {
@@ -133,38 +133,37 @@ impl Store {
         let message = if let Some(id) = &confirmed {
             Some(
                 state
-                    .messages
-                    .get(id)
+                    .message(id)
                     .ok_or(crate::connector_delivery::ConnectorDeliveryError::Unavailable)?,
             )
         } else {
             match &input.target {
-                ConnectorTargetInput::Message(id) => state.messages.get(*id),
+                ConnectorTargetInput::Message(id) => state.message(id),
                 ConnectorTargetInput::Origin {
                     thread: external,
                     message: wanted,
-                } => state.messages.values().find(|message| {
-                    message.sync_import.as_ref().is_some_and(|metadata| {
-                        metadata.key.as_str() == input.key
-                            && metadata.origin.as_ref().is_some_and(|origin| {
+                } => state.messages().find(|message| {
+                    message.sync_import.as_option().is_some_and(|metadata| {
+                        metadata.key.as_option().is_some_and(|key| key.value == input.key)
+                            && metadata.origin.as_option().is_some_and(|origin| {
                                 (origin.thread() == *external || origin.subthread() == Some(*external))
                                     && origin.message() == *wanted
                             })
-                    }) || message.slack_origin.as_ref().is_some_and(|metadata| {
+                    }) || message.slack_origin.as_option().is_some_and(|metadata| {
                         metadata.key == input.key
                             && metadata.origin.thread == *external
                             && metadata.origin.message == *wanted
                     })
                 }),
                 ConnectorTargetInput::RootOrigin(external) => state.root().filter(|message| {
-                    message.sync_import.as_ref().is_some_and(|metadata| {
-                        metadata.key.as_str() == input.key
-                            && metadata.origin.as_ref().is_some_and(|origin| {
+                    message.sync_import.as_option().is_some_and(|metadata| {
+                        metadata.key.as_option().is_some_and(|key| key.value == input.key)
+                            && metadata.origin.as_option().is_some_and(|origin| {
                                 origin.thread() == *external || origin.subthread() == Some(*external)
                             })
                     }) || message
                         .slack_origin
-                        .as_ref()
+                        .as_option()
                         .is_some_and(|metadata| metadata.key == input.key && metadata.origin.thread == *external)
                 }),
             }
@@ -175,18 +174,23 @@ impl Store {
         let own_import = caller.authored_message(&message.author)
             && (message
                 .sync_import
-                .as_ref()
-                .is_some_and(|metadata| metadata.key.as_str() == input.key)
+                .as_option()
+                .is_some_and(|metadata| metadata.key.as_option().is_some_and(|key| key.value == input.key))
                 || message
                     .slack_origin
-                    .as_ref()
+                    .as_option()
                     .is_some_and(|metadata| metadata.key == input.key));
         let own_copy = match &caller.access.principal {
-            board_domain::board::Principal::Workload(owner) => state
-                .connector_delivery
-                .copies(owner, &message.id)
-                .keys()
-                .any(|target| target.key() == input.key),
+            board_domain::board::Principal::Workload(owner) => {
+                let owner = trogonai_proto::board::v1::PrincipalId {
+                    value: owner.as_str().to_owned(),
+                };
+                state
+                    .connector_delivery()
+                    .copies(&owner, &message.id)
+                    .keys()
+                    .any(|target| target.key() == input.key)
+            }
             _ => false,
         };
         let native_callback = matches!(input.target, ConnectorTargetInput::Message(_))
@@ -244,14 +248,10 @@ impl Store {
             ConnectorMutationInput::Edit { revision, .. } | ConnectorMutationInput::Delete { revision } => *revision,
             _ => None,
         };
-        for _ in 0..8 {
-            let head = if let Some(intake) = intake {
-                let head = self.stream().get_info().await?.state.last_sequence;
+        for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
+            if let Some(intake) = intake {
                 self.refresh_connector_intake(board, caller, intake).await?;
-                Some(head)
-            } else {
-                None
-            };
+            }
             let Some(located) = self.connector_change_target(board, caller, &input).await? else {
                 return Ok(None);
             };
@@ -260,10 +260,9 @@ impl Store {
             }
             let message = located
                 .state
-                .messages
-                .get(&located.message)
+                .message(&located.message)
                 .context(ThreadError::NoMessage)?;
-            ensure!(!located.state.conversation.locked, ThreadError::Locked);
+            ensure!(!located.state.conversation().locked, ThreadError::Locked);
             if matches!(input.target, ConnectorTargetInput::Message(_))
                 && matches!(
                     input.change,
@@ -274,14 +273,13 @@ impl Store {
             }
             let history = if requested_revision.is_some()
                 || (message.id == located.thread
-                    && located.state.task.is_some()
+                    && located.state.task().is_some()
                     && matches!(input.change, ConnectorMutationInput::Edit { .. }))
             {
                 let history = self.read_thread_history(board, &profiled, &located.thread).await?;
                 if !history
                     .state
-                    .messages
-                    .get(&located.message)
+                    .message(&located.message)
                     .is_some_and(|current| current.revision == message.revision)
                 {
                     continue;
@@ -321,7 +319,7 @@ impl Store {
                             && candidates.len() <= 50,
                         crate::InvalidRequest("invalid connector edit")
                     );
-                    let original = message.content.as_ref().context(ThreadError::NoMessage)?;
+                    let original = message.content.as_option().context(ThreadError::NoMessage)?;
                     ensure!(
                         original.blocks.is_empty() || !content.blocks.is_empty(),
                         crate::InvalidRequest("connector edit would remove native blocks")
@@ -337,7 +335,7 @@ impl Store {
                         }
                         return Ok(Some(located.message));
                     }
-                    if message.id == located.thread && located.state.task.is_some() {
+                    if message.id == located.thread && located.state.task().is_some() {
                         let history = history.as_ref().context(ThreadError::NoTask)?;
                         if !profiled.authored_message(&history.task_origin.as_ref().context(ThreadError::NoTask)?.actor)
                         {
@@ -395,15 +393,18 @@ impl Store {
                 action: ThreadAction::ImportConnectorChange {
                     channel: located.channel.clone(),
                     action: Box::new(action),
-                    from: input.from.map(|_| key.clone()),
+                    from: input.from.map(|_| trogonai_proto::board::threads::v1::ConnectorKey {
+                        value: key.as_str().to_owned(),
+                    }),
                     author: input.display.clone(),
                     mentioned,
                 },
             };
             self.authorize_connector(board, caller, &located.channel, key.as_str())
                 .await?;
-            let events = match located.state.decide(&command) {
-                Ok(events) => events,
+            let seen = self.observe_thread(board, &command.thread_id).await?;
+            match seen.state.decide(&command) {
+                Ok(_) => {}
                 Err(ThreadError::NoChange) => {
                     if let Some(intake) = intake {
                         self.verify_connector_intake_command(board, caller, intake, &command)
@@ -412,46 +413,19 @@ impl Store {
                     return Ok(Some(located.message));
                 }
                 Err(error) => return Err(error.into()),
-            };
-            let result = if let Some(intake) = intake {
+            }
+            if let Some(intake) = intake {
                 self.verify_connector_intake_command(board, caller, intake, &command)
                     .await?;
-                let aggregate = self.aggregate(board, crate::Family::Thread)?;
-                let subject = aggregate
-                    .0
-                    .subject_resolver()
-                    .resolve_subject_state(self.stream(), &command.thread_id)
-                    .await?;
-                let batch = events
-                    .iter()
-                    .map(|event| {
-                        crate::batch::Append::new(subject.subject.as_str().to_owned(), event.change.kind(), event)
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                if !self
-                    .append_batch_at(
-                        head.context("connector change head is missing")?,
-                        &command.actor,
-                        &batch,
-                    )
-                    .await?
-                {
-                    continue;
-                }
-                Ok(())
-            } else {
-                self.append_thread(board, &command, None).await.map(|_| ())
-            };
-            match result {
+            }
+            match Box::pin(self.commit_thread(board, &command, &seen)).await {
                 Ok(_) => {
                     if reconcile {
                         Box::pin(self.reconcile_task_work(board, &located.thread, &command.actor)).await?;
                     }
                     return Ok(Some(located.message));
                 }
-                Err(error) if matches!(error.downcast_ref::<ThreadError>(), Some(ThreadError::RevisionConflict)) => {
-                    continue;
-                }
+                Err(error) if is_revision_conflict(&error) => {}
                 Err(error) if matches!(error.downcast_ref::<ThreadError>(), Some(ThreadError::NoChange)) => {
                     return Ok(Some(located.message));
                 }

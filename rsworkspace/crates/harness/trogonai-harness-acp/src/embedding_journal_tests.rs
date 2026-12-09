@@ -1371,10 +1371,95 @@ fn compact_prompt_replaces_model_context_without_erasing_the_canonical_history()
 }
 
 #[test]
+fn compact_prompt_repeats_the_last_turn_request_so_the_provider_can_read_it_from_cache() {
+    let store = IntentStore::new(false);
+    let effect = Effect::new(store.clone());
+    let model = Model::new((0..4).map(|_| Some(Vec::new())));
+    let runtime = production_runtime(model.clone(), effect);
+    block_on(runtime.attach_journal(store, journal_id())).unwrap();
+    for (id, text) in [("old", "OLD_CONTEXT_SENTINEL"), ("recent", "RECENT_CONTEXT_SENTINEL")] {
+        let (_, task) = block_on(runtime.prompt(id, text, &[]));
+        block_on(task.unwrap());
+    }
+    let turn = model.requests.lock().unwrap().last().unwrap().clone();
+
+    let (_, task) = block_on(runtime.prompt("compact", "/compact", &[]));
+    block_on(task.unwrap());
+
+    assert_eq!(runtime.result("compact").disposition, Disposition::Accepted);
+    let requests = model.requests.lock().unwrap();
+    let summary = requests.last().unwrap();
+    assert_eq!(summary.model, turn.model);
+    assert_eq!(summary.tools, turn.tools);
+    assert_eq!(summary.tool_choice, turn.tool_choice);
+    assert_eq!(summary.options.provider, turn.options.provider);
+    assert_eq!(summary.messages[..turn.messages.len()], turn.messages[..]);
+    let tail = &summary.messages[turn.messages.len()..];
+    assert_eq!(tail.len(), 2, "the turn's final reply, then the instruction: {tail:?}");
+    assert_eq!(tail[0].content(), Some("done"));
+    assert!(
+        tail[1]
+            .content()
+            .unwrap()
+            .contains("Context compaction request from the harness")
+    );
+}
+
+#[test]
+fn a_prompt_stops_the_cache_keepalive_and_a_gateway_session_never_starts_one() {
+    let store = IntentStore::new(false);
+    let effect = Effect::new(store.clone());
+    let model = Model::new([Some(Vec::new())]);
+    let runtime = production_runtime(model.clone(), effect);
+    block_on(runtime.attach_journal(store, journal_id())).unwrap();
+    block_on(runtime.state.lock())
+        .connection
+        .borrow_mut()
+        .prompt_cache_keepalive = true;
+    let idle = ProviderRequest {
+        model: ModelId::new("m").unwrap(),
+        messages: vec![TranscriptMessage::user("earlier")],
+        tools: Vec::new(),
+        selected_dynamic: Vec::new(),
+        tool_choice: trogonai_harness_contracts::provider::ToolChoice::Auto,
+        options: Default::default(),
+        images: trogonai_harness_contracts::provider::VerifiedImages::none(),
+    };
+    let clock = std::sync::Arc::clone(&block_on(runtime.state.lock()).host.clock);
+    runtime.active.cache_keepalive.start(
+        model.clone(),
+        idle,
+        clock.elapsed(),
+        crate::prompt::cache_keepalive::Schedule::FIVE_MINUTE_CACHE,
+        clock,
+    );
+    assert!(runtime.active.cache_keepalive.is_running());
+
+    let (_, task) = block_on(runtime.prompt("next", "next", &[]));
+    block_on(task.unwrap());
+
+    assert_eq!(runtime.result("next").disposition, Disposition::Accepted);
+    // The fixture's session is on the gateway, whose cache lifetime is its own.
+    assert!(!runtime.active.cache_keepalive.is_running());
+    assert_eq!(
+        model.requests.lock().unwrap().len(),
+        1,
+        "only the turn reached the model"
+    );
+}
+
+#[test]
 fn a_compaction_provider_tool_call_is_refused_without_dispatching_an_effect() {
     let store = IntentStore::new(false);
     let effect = Effect::new(store.clone());
-    let model = Model::new([Some(Vec::new()), Some(Vec::new()), Some(vec![effect_call()])]);
+    // The call on the cached prefix is refused and compaction falls back to
+    // the quoted summary, whose call is refused as well.
+    let model = Model::new([
+        Some(Vec::new()),
+        Some(Vec::new()),
+        Some(vec![effect_call()]),
+        Some(vec![effect_call()]),
+    ]);
     let runtime = production_runtime(model.clone(), effect.clone());
     block_on(runtime.attach_journal(store, journal_id())).unwrap();
     for id in ["first", "second"] {
@@ -1390,7 +1475,13 @@ fn a_compaction_provider_tool_call_is_refused_without_dispatching_an_effect() {
     assert_eq!(runtime.active.runtime.borrow().history(), history);
     assert_eq!(runtime.active.runtime.borrow().context_history_start(), 0);
     assert_eq!(block_on(runtime.journal_state()).unwrap().history(), history);
-    assert_eq!(model.requests.lock().unwrap().len(), 3);
+    let requests = model.requests.lock().unwrap();
+    assert_eq!(requests.len(), 4);
+    assert!(
+        !requests[2].tools.is_empty(),
+        "the cached prefix keeps the session's tools"
+    );
+    assert!(requests[3].tools.is_empty(), "the quoted fallback offers none");
 }
 
 #[test]

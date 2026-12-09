@@ -249,7 +249,7 @@ async fn configured_project_task_owners_claims_batch_and_assignees_round_trip_na
     assert_eq!(batch["tasks"][0]["task"]["owner"], PROJECT);
     assert_eq!(batch["tasks"][0]["task"]["for"], assignee);
     let state = fixture.store.thread_state(&fixture.board, assigned_id).await?;
-    assert_eq!(state.task.unwrap().assignee(), Some("machine+reviewer"));
+    assert_eq!(state.task().unwrap().assignee(), Some("machine+reviewer"));
     Ok(())
 }
 

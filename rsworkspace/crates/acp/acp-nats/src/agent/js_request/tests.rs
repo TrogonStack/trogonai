@@ -20,6 +20,26 @@ fn prompt_request() -> agent_client_protocol::v1::schema::PromptRequest {
     agent_client_protocol::v1::schema::PromptRequest::new("s1", vec![])
 }
 
+/// A prompt on session `s1` of prefix `acp`, correlated as `req-1`.
+async fn js_request<Req: serde::Serialize, Res: DeserializeOwned>(
+    js: &MockJs,
+    request: &Req,
+    timeout: Duration,
+) -> agent_client_protocol::Result<Res> {
+    let (prefix, session_id, req_id) = (test_prefix(), test_sid("s1"), ReqId::from_test("req-1"));
+    publish_and_await(
+        js,
+        &SessionAgentMethod::Prompt,
+        request,
+        &prefix,
+        &session_id,
+        &req_id,
+        timeout,
+    )
+    .await
+    .map_err(|e| e.into_error("request timed out waiting for runner"))
+}
+
 fn make_nats_msg(payload: &[u8], headers: Option<async_nats::HeaderMap>) -> async_nats::Message {
     async_nats::Message {
         subject: "test".into(),
@@ -72,17 +92,8 @@ async fn js_request_success() {
     let msg = MockJsMessage::new(make_wire_success_msg("req-1", &response));
     tx.unbounded_send(Ok(msg)).unwrap();
 
-    let result: agent_client_protocol::Result<PromptResponse> = js_request(
-        &js,
-        "acp.v1.session.s1.agent.prompt",
-        "prompt",
-        &prompt_request(),
-        &test_prefix(),
-        &test_sid("s1"),
-        &ReqId::from_test("req-1"),
-        Duration::from_secs(5),
-    )
-    .await;
+    let result: agent_client_protocol::Result<PromptResponse> =
+        js_request(&js, &prompt_request(), Duration::from_secs(5)).await;
 
     assert!(result.is_ok());
     assert_eq!(
@@ -98,17 +109,8 @@ async fn js_request_publish_failure() {
     js.consumer_factory.add_consumer(consumer);
     js.publisher.fail_next_js_publish();
 
-    let result: agent_client_protocol::Result<PromptResponse> = js_request(
-        &js,
-        "acp.v1.session.s1.agent.prompt",
-        "prompt",
-        &prompt_request(),
-        &test_prefix(),
-        &test_sid("s1"),
-        &ReqId::from_test("req-1"),
-        Duration::from_secs(5),
-    )
-    .await;
+    let result: agent_client_protocol::Result<PromptResponse> =
+        js_request(&js, &prompt_request(), Duration::from_secs(5)).await;
 
     assert!(result.is_err());
     assert!(result.unwrap_err().message.contains("js publish"));
@@ -118,17 +120,8 @@ async fn js_request_publish_failure() {
 async fn js_request_consumer_creation_failure() {
     let js = MockJs::new();
 
-    let result: agent_client_protocol::Result<PromptResponse> = js_request(
-        &js,
-        "acp.v1.session.s1.agent.prompt",
-        "prompt",
-        &prompt_request(),
-        &test_prefix(),
-        &test_sid("s1"),
-        &ReqId::from_test("req-1"),
-        Duration::from_secs(5),
-    )
-    .await;
+    let result: agent_client_protocol::Result<PromptResponse> =
+        js_request(&js, &prompt_request(), Duration::from_secs(5)).await;
 
     assert!(result.is_err());
     assert!(result.unwrap_err().message.contains("create response consumer"));
@@ -140,17 +133,8 @@ async fn js_request_messages_failure() {
     let failing_consumer = MockJetStreamConsumer::failing();
     js.consumer_factory.add_consumer(failing_consumer);
 
-    let result: agent_client_protocol::Result<PromptResponse> = js_request(
-        &js,
-        "acp.v1.session.s1.agent.prompt",
-        "prompt",
-        &prompt_request(),
-        &test_prefix(),
-        &test_sid("s1"),
-        &ReqId::from_test("req-1"),
-        Duration::from_secs(5),
-    )
-    .await;
+    let result: agent_client_protocol::Result<PromptResponse> =
+        js_request(&js, &prompt_request(), Duration::from_secs(5)).await;
 
     assert!(result.is_err());
     assert!(result.unwrap_err().message.contains("response messages"));
@@ -166,17 +150,8 @@ async fn js_request_bad_response_payload() {
     let observed = msg.clone();
     tx.unbounded_send(Ok(msg)).unwrap();
 
-    let result: agent_client_protocol::Result<PromptResponse> = js_request(
-        &js,
-        "acp.v1.session.s1.agent.prompt",
-        "prompt",
-        &prompt_request(),
-        &test_prefix(),
-        &test_sid("s1"),
-        &ReqId::from_test("req-1"),
-        Duration::from_secs(5),
-    )
-    .await;
+    let result: agent_client_protocol::Result<PromptResponse> =
+        js_request(&js, &prompt_request(), Duration::from_secs(5)).await;
 
     let error = result.unwrap_err();
     assert_eq!(error.code, agent_client_protocol::ErrorCode::INTERNAL_ERROR);
@@ -221,15 +196,10 @@ async fn js_request_terminates_invalid_results_and_response_metadata() -> Result
 
         let result: agent_client_protocol::Result<PromptResponse> = js_request(
             &js,
-            "acp.v1.session.s1.agent.prompt",
-            "session/prompt",
             &agent_client_protocol::v1::schema::PromptRequest::new(
                 "s1",
                 vec![agent_client_protocol::v1::schema::ContentBlock::from("Continue.")],
             ),
-            &test_prefix(),
-            &test_sid("s1"),
-            &ReqId::from_test("req-1"),
             Duration::from_secs(5),
         )
         .await;
@@ -252,17 +222,8 @@ async fn js_request_timeout() {
     let (consumer, _tx) = MockJetStreamConsumer::new();
     js.consumer_factory.add_consumer(consumer);
 
-    let result: agent_client_protocol::Result<PromptResponse> = js_request(
-        &js,
-        "acp.v1.session.s1.agent.prompt",
-        "prompt",
-        &prompt_request(),
-        &test_prefix(),
-        &test_sid("s1"),
-        &ReqId::from_test("req-1"),
-        Duration::from_millis(10),
-    )
-    .await;
+    let result: agent_client_protocol::Result<PromptResponse> =
+        js_request(&js, &prompt_request(), Duration::from_millis(10)).await;
 
     assert!(result.is_err());
     assert!(result.unwrap_err().message.contains("timed out"));
@@ -278,17 +239,8 @@ async fn js_request_agent_error_response() {
     let msg = MockJsMessage::new(make_wire_error_msg("req-1", &agent_err));
     tx.unbounded_send(Ok(msg)).unwrap();
 
-    let result: agent_client_protocol::Result<PromptResponse> = js_request(
-        &js,
-        "acp.v1.session.s1.agent.prompt",
-        "prompt",
-        &prompt_request(),
-        &test_prefix(),
-        &test_sid("s1"),
-        &ReqId::from_test("req-1"),
-        Duration::from_secs(5),
-    )
-    .await;
+    let result: agent_client_protocol::Result<PromptResponse> =
+        js_request(&js, &prompt_request(), Duration::from_secs(5)).await;
 
     assert!(result.is_err());
     let err = result.unwrap_err();
@@ -305,17 +257,8 @@ async fn js_request_stream_closed() {
 
     drop(tx);
 
-    let result: agent_client_protocol::Result<PromptResponse> = js_request(
-        &js,
-        "acp.v1.session.s1.agent.prompt",
-        "prompt",
-        &prompt_request(),
-        &test_prefix(),
-        &test_sid("s1"),
-        &ReqId::from_test("req-1"),
-        Duration::from_secs(5),
-    )
-    .await;
+    let result: agent_client_protocol::Result<PromptResponse> =
+        js_request(&js, &prompt_request(), Duration::from_secs(5)).await;
 
     let message = result.unwrap_err().message;
     assert!(message.contains("timed out"), "{message}");
@@ -331,17 +274,8 @@ async fn js_request_consumer_stream_error() {
     tx.unbounded_send(Err(trogon_nats::mocks::MockError("stream error".to_string())))
         .unwrap();
 
-    let result: agent_client_protocol::Result<PromptResponse> = js_request(
-        &js,
-        "acp.v1.session.s1.agent.prompt",
-        "prompt",
-        &prompt_request(),
-        &test_prefix(),
-        &test_sid("s1"),
-        &ReqId::from_test("req-1"),
-        Duration::from_secs(5),
-    )
-    .await;
+    let result: agent_client_protocol::Result<PromptResponse> =
+        js_request(&js, &prompt_request(), Duration::from_secs(5)).await;
 
     let message = result.unwrap_err().message;
     assert!(message.contains("timed out"), "{message}");
@@ -373,17 +307,8 @@ async fn js_request_recreates_a_failed_consumer_and_returns_the_answer_once() {
         recreated_tx.unbounded_send(Ok(MockJsMessage::new(message))).unwrap();
     }
 
-    let result: agent_client_protocol::Result<PromptResponse> = js_request(
-        &js,
-        "acp.v1.session.s1.agent.prompt",
-        "prompt",
-        &prompt_request(),
-        &test_prefix(),
-        &test_sid("s1"),
-        &ReqId::from_test("req-1"),
-        Duration::from_secs(5),
-    )
-    .await;
+    let result: agent_client_protocol::Result<PromptResponse> =
+        js_request(&js, &prompt_request(), Duration::from_secs(5)).await;
 
     assert_eq!(
         result.expect("the answer survives the consumer failure").stop_reason,
@@ -416,17 +341,8 @@ async fn js_request_skips_a_response_addressed_to_another_request() {
     tx.unbounded_send(Ok(MockJsMessage::new(make_wire_success_msg("req-1", &mine))))
         .unwrap();
 
-    let result: agent_client_protocol::Result<PromptResponse> = js_request(
-        &js,
-        "acp.v1.session.s1.agent.prompt",
-        "prompt",
-        &prompt_request(),
-        &test_prefix(),
-        &test_sid("s1"),
-        &ReqId::from_test("req-1"),
-        Duration::from_secs(5),
-    )
-    .await;
+    let result: agent_client_protocol::Result<PromptResponse> =
+        js_request(&js, &prompt_request(), Duration::from_secs(5)).await;
 
     assert_eq!(
         result.expect("expected the reply addressed to req-1").stop_reason,
@@ -446,17 +362,8 @@ async fn js_request_skips_a_response_without_an_id() {
         .unwrap();
     drop(tx);
 
-    let result: agent_client_protocol::Result<PromptResponse> = js_request(
-        &js,
-        "acp.v1.session.s1.agent.prompt",
-        "prompt",
-        &prompt_request(),
-        &test_prefix(),
-        &test_sid("s1"),
-        &ReqId::from_test("req-1"),
-        Duration::from_secs(5),
-    )
-    .await;
+    let result: agent_client_protocol::Result<PromptResponse> =
+        js_request(&js, &prompt_request(), Duration::from_secs(5)).await;
 
     let message = result.unwrap_err().message;
     assert!(message.contains("timed out"), "{message}");

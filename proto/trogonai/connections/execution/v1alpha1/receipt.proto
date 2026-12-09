@@ -1,0 +1,252 @@
+edition = "2024";
+
+package trogonai.connections.execution.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "trogonai/connections/audit/v1alpha1/audit_fact.proto";
+import "trogonai/connections/types/v1alpha1/dispatch_evidence.proto";
+import "trogonai/connections/types/v1alpha1/identity.proto";
+import "trogonai/connections/types/v1alpha1/mcp_binding_ref.proto";
+import "trogonai/connections/types/v1alpha1/proxy.proto";
+import "trogonai/connections/types/v1alpha1/use_result.proto";
+
+// Server-selected immutable authority. Tenant comes from authenticated storage
+// context; no payload field chooses a tenant, bucket or store epoch.
+// Field 3 belongs to the separately reviewed worker authority arm and is
+// intentionally absent from this MCP restoration.
+message ExecutionAuthorityRef {
+  oneof authorization {
+    option (buf.validate.oneof).required = true;
+
+    trogonai.connections.types.v1alpha1.ProxyBindingRef proxy = 1;
+    trogonai.connections.types.v1alpha1.McpBindingRef mcp = 2;
+  }
+}
+
+enum ExecutionReceiptPhase {
+  EXECUTION_RECEIPT_PHASE_UNSPECIFIED = 0;
+  EXECUTION_RECEIPT_PHASE_CLAIMED = 1;
+  EXECUTION_RECEIPT_PHASE_AUDITED = 2;
+  EXECUTION_RECEIPT_PHASE_SEND_INTENT = 3;
+  EXECUTION_RECEIPT_PHASE_COMPLETED = 4;
+  EXECUTION_RECEIPT_PHASE_NOT_SENT = 5;
+  EXECUTION_RECEIPT_PHASE_OUTCOME_UNKNOWN = 6;
+}
+
+// Protected receipt from the authoritative audit stream, independently verified
+// before use. Neither an id nor an unsigned sequence supplied by a worker is an
+// acknowledgement. Audit retries reuse the exact safe event identity/payload.
+message ExecutionAuditReceipt {
+  string event_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }
+  ];
+  uint64 stream_sequence = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint64.gt = 0
+  ];
+}
+
+// The terminal receipt is also its durable completion outbox. No provider body,
+// path/query, content digest, proof or credential is retained. Payload is
+// reconstructed only from these safe facts and the verified authority record.
+message ExecutionCompletion {
+  string event_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }
+  ];
+  trogonai.connections.types.v1alpha1.ConnectionUseResult result = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  trogonai.connections.types.v1alpha1.ProviderDispatchEvidence dispatch_evidence = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  google.protobuf.Timestamp completed_at = 4 [features.field_presence = LEGACY_REQUIRED];
+  // Exact observed safe metadata for the durable outbox. Historical receipts
+  // may omit it; a new publisher cannot reconstruct it from current policy.
+  oneof audit_outcome {
+    trogonai.connections.audit.v1alpha1.ConnectionUseCompleted audit_completed = 5;
+    trogonai.connections.audit.v1alpha1.ConnectionUseDenied audit_denied = 6;
+  }
+  option (buf.validate.message).cel = {
+    id: "execution_completion.unknown"
+    message: "an unknown provider outcome is never proof that nothing was sent"
+    expression: "this.result != 13 || this.dispatch_evidence != 1"
+  };
+  option (buf.validate.message).cel = {
+    id: "execution_completion.audit_result"
+    message: "durable audit outcome must match the exact terminal result"
+    expression: "(!has(this.audit_completed) || this.audit_completed.result == this.result) && (!has(this.audit_denied) || (this.audit_denied.result == this.result && this.dispatch_evidence == 1))"
+  };
+}
+
+message ExecutionReceipt {
+  option (buf.validate.message).cel = {
+    id: "execution_receipt.audit_template"
+    message: "audit attribution must be an accepted template for the original invocation and claim time"
+    expression: "!has(this.acceptance_fact) || (has(this.acceptance_fact.accepted) && this.acceptance_fact.invocation_id == this.invocation_id && this.acceptance_fact.occurred_at == this.claimed_at)"
+  };
+  option (buf.validate.message).cel = {
+    id: "execution_receipt.audit_authority"
+    message: "audit attribution must match the exact grant and binding"
+    expression: "!has(this.acceptance_fact) || (has(this.authority.mcp) && has(this.acceptance_fact.granted) && this.acceptance_fact.granted.grant_ref == this.authority.mcp.grant_ref && has(this.acceptance_fact.mcp_binding_id) && this.acceptance_fact.mcp_binding_id == this.authority.mcp.binding_id) || (has(this.authority.proxy) && has(this.acceptance_fact.granted) && this.acceptance_fact.granted.grant_ref == this.authority.proxy.grant_ref && this.acceptance_fact.proxy_binding_id == this.authority.proxy.binding_id)"
+  };
+  option (buf.validate.message).cel = {
+    id: "execution_receipt.audit_outcome_context"
+    message: "an audit outbox outcome requires its immutable attribution template"
+    expression: "!has(this.completion) || ((!has(this.completion.audit_completed) && !has(this.completion.audit_denied)) || has(this.acceptance_fact))"
+  };
+  option (buf.validate.message).cel = {
+    id: "execution_receipt.audit_outcome_phase"
+    message: "completed audit metadata follows acceptance and denial metadata only precedes it"
+    expression: "!has(this.completion) || ((!has(this.completion.audit_completed) || has(this.acceptance)) && (!has(this.completion.audit_denied) || (this.phase == 5 && !has(this.acceptance))))"
+  };
+  option (buf.validate.message).cel = {
+    id: "execution_receipt.audit"
+    message: "audited/send/completed/unknown phases retain durable acceptance"
+    expression: "(this.phase != 1 || !has(this.acceptance)) && (!(this.phase in [2, 3, 4, 6]) || has(this.acceptance))"
+  };
+  option (buf.validate.message).cel = {
+    id: "execution_receipt.completion"
+    message: "only terminal phases contain completion outbox facts"
+    expression: "has(this.completion) == (this.phase in [4, 5, 6])"
+  };
+  option (buf.validate.message).cel = {
+    id: "execution_receipt.not_sent"
+    message: "not-sent and unknown phases retain exact dispatch evidence"
+    expression: "(!has(this.completion) || this.phase != 5 || (this.completion.dispatch_evidence == 1 && this.completion.result != 1)) && (!has(this.completion) || this.phase != 6 || (this.completion.result == 13 && this.completion.dispatch_evidence in [2, 3])) && (!has(this.completion) || this.phase != 4 || (this.completion.result != 13 && this.completion.dispatch_evidence in [1, 3]))"
+  };
+  option (buf.validate.message).cel = {
+    id: "execution_receipt.time_order"
+    message: "completion cannot precede the original claim"
+    expression: "!has(this.completion) || this.completion.completed_at >= this.claimed_at"
+  };
+  option (buf.validate.message).cel = {
+    id: "execution_receipt.publication"
+    message: "published completion acknowledges the exact terminal event"
+    expression: "!has(this.completion_publication) || (has(this.completion) && this.completion_publication.event_id == this.completion.event_id)"
+  };
+  ExecutionAuthorityRef authority = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.InvocationId invocation_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 owner_fence = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint64.gt = 0
+  ];
+  string recovery_epoch = 4 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.pattern = "^[A-Za-z0-9_-]{1,128}$"
+  ];
+  ExecutionReceiptPhase phase = 5 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  google.protobuf.Timestamp claimed_at = 6 [features.field_presence = LEGACY_REQUIRED];
+  ExecutionAuditReceipt acceptance = 7;
+  ExecutionCompletion completion = 8;
+  ExecutionAuditReceipt completion_publication = 9;
+  string completion_reservation_id = 10 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.pattern = "^[A-Za-z0-9_-]{1,128}$"
+  ];
+  // Immutable body-free attribution and request-byte template, persisted before
+  // audit publication. Its fact arm is accepted, including before that append
+  // has a confirmed acknowledgement. New execution requires this template;
+  // omission remains historical-only and never permits inferred attribution.
+  trogonai.connections.audit.v1alpha1.ConnectionAuditFact acceptance_fact = 11;
+}
+
+// Issuance/renewal commits this root before an authority becomes usable. A
+// missing root, uncertain acknowledgement or mismatched independent epoch
+// refuses use. Conditional updates only extend expiry; they never reopen a root.
+message ExecutionAuthorityRoot {
+  option (buf.validate.message).cel = {
+    id: "execution_authority_root.initializing_fence"
+    message: "an initializing root has no acknowledged owner fence yet"
+    expression: "this.standing != 3 || !has(this.owner_fence)"
+  };
+  ExecutionAuthorityRef authority = 1 [features.field_presence = LEGACY_REQUIRED];
+  string recovery_epoch = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.pattern = "^[A-Za-z0-9_-]{1,128}$"
+  ];
+  google.protobuf.Timestamp maximum_acknowledged_expiry = 3 [features.field_presence = LEGACY_REQUIRED];
+  ExecutionAuthorityStanding standing = 4 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  // The original strict-create KV revision, activated by a second acknowledged
+  // CAS. Renewals preserve it. Older active/closed roots may omit it for
+  // historical reading but have no spend authority and cannot be backfilled.
+  uint64 owner_fence = 5 [(buf.validate.field).uint64.gt = 0];
+}
+
+enum ExecutionAuthorityStanding {
+  EXECUTION_AUTHORITY_STANDING_UNSPECIFIED = 0;
+  EXECUTION_AUTHORITY_STANDING_ACTIVE = 1;
+  EXECUTION_AUTHORITY_STANDING_CLOSED = 2;
+  EXECUTION_AUTHORITY_STANDING_INITIALIZING = 3;
+}
+
+message CompletionReservation {
+  option (buf.validate.message).cel = {
+    id: "completion_reservation.proposed_receipt"
+    message: "a saved preparation is the exact claimed receipt for this reservation and time"
+    expression: "!has(this.proposed_receipt) || (this.proposed_receipt.phase == 1 && this.proposed_receipt.completion_reservation_id == this.reservation_id && this.proposed_receipt.claimed_at == this.reserved_at && has(this.proposed_receipt.acceptance_fact))"
+  };
+  string reservation_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.pattern = "^[A-Za-z0-9_-]{1,128}$"
+  ];
+  uint32 reserved_metadata_bytes = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint32 = {
+      gte: 1
+      lte: 8192
+    }
+  ];
+  google.protobuf.Timestamp reserved_at = 3 [features.field_presence = LEGACY_REQUIRED];
+  // Safe preparation retained before the claim write. It contains no request
+  // body/digest, proof or credential and never authorizes recovery dispatch.
+  // Missing on historical reservations; such rows cannot be adopted for use.
+  ExecutionReceipt proposed_receipt = 4;
+}
+
+// One authoritative tenant-wide budget, shared by every worker/replica and
+// sealed under its store series. Reserve before receipt creation. Reclaim only
+// after verified completion or authoritative orphan fencing, never a local
+// empty queue, expired lease or a cache read claiming absence.
+message CompletionBudget {
+  option (buf.validate.message).cel = {
+    id: "completion_budget.unique"
+    message: "completion reservation identities are unique"
+    expression: "this.reservations.map(r, r.reservation_id).unique()"
+  };
+  // Each reservation is at most 8 KiB; 1024 reservations cannot exceed 8 MiB.
+  // Runtime also checks the actual encoded record size and stricter budgets.
+  repeated CompletionReservation reservations = 1 [(buf.validate.field).repeated.max_items = 1024];
+  string recovery_epoch = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.pattern = "^[A-Za-z0-9_-]{1,128}$"
+  ];
+}

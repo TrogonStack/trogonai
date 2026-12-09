@@ -315,12 +315,13 @@ impl ResolvedAdmission<'_> {
         let Some(review_turn) = self.review.turn_for(review_turn) else {
             return self.review.unavailable(call);
         };
-        let subject = ReviewSubject::of(self.judgement, call, arguments, false).await;
+        let subject = ReviewSubject::of(self.judgement, call, arguments).await;
         let request = match &subject {
-            Ok(subject) => subject
-                .request_with_proven_bindings(call, None, review_turn, targets, self.judgement.context.host.files())
-                .await
-                .ok(),
+            Ok(subject) => Some(
+                subject
+                    .request_with_proven_bindings(call, review_turn, targets, self.judgement.context.host.files())
+                    .await,
+            ),
             Err(_) => None,
         };
         ladder

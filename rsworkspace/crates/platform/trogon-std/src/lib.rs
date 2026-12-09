@@ -61,6 +61,8 @@ pub use args::CliArgs;
 #[cfg(any(test, feature = "test-support"))]
 pub use args::FixedArgs;
 pub use args::ParseArgs;
+#[cfg(feature = "clap")]
+pub use args::SecretValueParser;
 pub use dirs::{CacheDir, ConfigDir, DataDir, DataLocalDir, HomeDir, StateDir, SystemDirs};
 pub use duration::{NonZeroDuration, ZeroDurationError};
 pub use env::{ReadEnv, SystemEnv};

@@ -50,6 +50,19 @@ pub struct ResolveForTrustedUseRequestView<'a> {
     pub requester_xkey: ::buffa::MessageFieldView<
         super::super::__buffa::view::RequesterXkeyView<'a>,
     >,
+    /// New participants require the explicit authenticated profile. Omission is
+    /// historical-only for that path; no implicit raw-token fallback is allowed.
+    ///
+    /// Field 11: `delivery_profile`
+    pub delivery_profile: ::core::option::Option<
+        ::buffa::EnumValue<super::super::TrustedAccessDeliveryProfile>,
+    >,
+    /// Field 12: `execution_ref`
+    pub execution_ref: ::buffa::MessageFieldView<
+        super::super::__buffa::view::TrustedUseExecutionRefView<'a>,
+    >,
+    /// Field 13: `resolve_request_id`
+    pub resolve_request_id: ::core::option::Option<&'a str>,
     pub authorization: ::core::option::Option<
         super::super::__buffa::view::oneof::resolve_for_trusted_use_request::Authorization<
             'a,
@@ -179,6 +192,43 @@ impl<'a> ::buffa::MessageView<'a> for ResolveForTrustedUseRequestView<'a> {
                         );
                     }
                 }
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.delivery_profile = Some(
+                    ::buffa::EnumValue::from(::buffa::types::decode_int32(&mut cur)?),
+                );
+            }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.execution_ref.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.execution_ref = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::TrustedUseExecutionRefView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.resolve_request_id = Some(::buffa::types::borrow_str(&mut cur)?);
             }
             8u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -321,6 +371,17 @@ impl<'a> ::buffa::MessageView<'a> for ResolveForTrustedUseRequestView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            delivery_profile: self.delivery_profile,
+            execution_ref: match self.execution_ref.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::TrustedUseExecutionRef,
+                        ::buffa::Inline<super::super::TrustedUseExecutionRef>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            resolve_request_id: self.resolve_request_id.map(|s| s.to_string()),
             authorization: match self.authorization.as_ref() {
                 ::core::option::Option::Some(v) => {
                     ::core::option::Option::Some(
@@ -421,6 +482,20 @@ impl<'a> ::buffa::ViewEncode<'a> for ResolveForTrustedUseRequestView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(ref v) = self.delivery_profile {
+            size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
+        }
+        if self.execution_ref.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.execution_ref.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if let Some(ref v) = self.resolve_request_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -483,6 +558,20 @@ impl<'a> ::buffa::ViewEncode<'a> for ResolveForTrustedUseRequestView<'a> {
             );
             self.requester_xkey.write_to(__cache, buf);
         }
+        if let Some(ref v) = self.delivery_profile {
+            ::buffa::types::put_int32_field(11u32, v.to_i32(), buf);
+        }
+        if self.execution_ref.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                12u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.execution_ref.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.resolve_request_id {
+            ::buffa::types::put_string_field(13u32, v, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -522,6 +611,17 @@ impl<'__a> ::serde::Serialize for ResolveForTrustedUseRequestView<'__a> {
             if let ::core::option::Option::Some(__v) = self.requester_xkey.as_option() {
                 __map.serialize_entry("requesterXkey", __v)?;
             }
+        }
+        if let ::core::option::Option::Some(ref __v) = self.delivery_profile {
+            __map.serialize_entry("deliveryProfile", __v)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.execution_ref.as_option() {
+                __map.serialize_entry("executionRef", __v)?;
+            }
+        }
+        if let ::core::option::Option::Some(__v) = self.resolve_request_id {
+            __map.serialize_entry("resolveRequestId", __v)?;
         }
         if let ::core::option::Option::Some(ref __ov) = self.authorization {
             match __ov {
@@ -671,6 +771,32 @@ impl ResolveForTrustedUseRequestOwnedView {
         &self,
     ) -> &::buffa::MessageFieldView<super::super::__buffa::view::RequesterXkeyView<'_>> {
         &self.0.reborrow().requester_xkey
+    }
+    /// New participants require the explicit authenticated profile. Omission is
+    /// historical-only for that path; no implicit raw-token fallback is allowed.
+    ///
+    /// Field 11: `delivery_profile`
+    #[must_use]
+    pub fn delivery_profile(
+        &self,
+    ) -> ::core::option::Option<
+        ::buffa::EnumValue<super::super::TrustedAccessDeliveryProfile>,
+    > {
+        self.0.reborrow().delivery_profile
+    }
+    /// Field 12: `execution_ref`
+    #[must_use]
+    pub fn execution_ref(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::__buffa::view::TrustedUseExecutionRefView<'_>,
+    > {
+        &self.0.reborrow().execution_ref
+    }
+    /// Field 13: `resolve_request_id`
+    #[must_use]
+    pub fn resolve_request_id(&self) -> ::core::option::Option<&'_ str> {
+        self.0.reborrow().resolve_request_id
     }
     /// Oneof `authorization`.
     #[must_use]
@@ -1090,9 +1216,12 @@ impl ::serde::Serialize for AttemptRefOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
-/// Protocol-specific authorization for one role of a live MCP_SESSION grant.
-/// Custody checks the role against the connection's pinned authentication and
-/// resource before resolving; app registration material is never an access role.
+/// Custody loads a live mode-4/audience-3 grant, requires exact binding identity,
+/// and derives role/resource from its stored MCP binding. The retained caller
+/// role is an equality assertion, never authority to select another valid role.
+/// Missing bindings refuse, including historical requests. Tenant, attempt,
+/// generation, live policy, acknowledged audit and registered caller/xkey checks
+/// precede resolution. App material is never an access role.
 #[derive(Clone, Debug, Default)]
 pub struct McpGrantRefView<'a> {
     /// Field 1: `grant_ref`
@@ -1104,6 +1233,12 @@ pub struct McpGrantRefView<'a> {
     /// Field 2: `credential_role`
     pub credential_role: ::buffa::MessageFieldView<
         super::super::super::super::super::connections::types::v1alpha1::__buffa::view::CredentialRoleNameView<
+            'a,
+        >,
+    >,
+    /// Field 3: `binding_id`
+    pub binding_id: ::buffa::MessageFieldView<
+        super::super::super::super::super::connections::types::v1alpha1::__buffa::view::McpBindingIdView<
             'a,
         >,
     >,
@@ -1198,6 +1333,27 @@ impl<'a> ::buffa::MessageView<'a> for McpGrantRefView<'a> {
                     }
                 }
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.binding_id.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.binding_id = ::buffa::MessageFieldView::set(
+                            <super::super::super::super::super::connections::types::v1alpha1::__buffa::view::McpBindingIdView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -1240,6 +1396,17 @@ impl<'a> ::buffa::MessageView<'a> for McpGrantRefView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            binding_id: match self.binding_id.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::super::super::super::connections::types::v1alpha1::McpBindingId,
+                        ::buffa::Inline<
+                            super::super::super::super::super::connections::types::v1alpha1::McpBindingId,
+                        >,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             ..::core::default::Default::default()
         })
     }
@@ -1261,6 +1428,14 @@ impl<'a> ::buffa::ViewEncode<'a> for McpGrantRefView<'a> {
         if self.credential_role.is_set() {
             let __slot = __cache.reserve();
             let inner_size = self.credential_role.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.binding_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.binding_id.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
@@ -1292,6 +1467,14 @@ impl<'a> ::buffa::ViewEncode<'a> for McpGrantRefView<'a> {
             );
             self.credential_role.write_to(__cache, buf);
         }
+        if self.binding_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.binding_id.write_to(__cache, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -1320,6 +1503,11 @@ impl<'__a> ::serde::Serialize for McpGrantRefView<'__a> {
         {
             if let ::core::option::Option::Some(__v) = self.credential_role.as_option() {
                 __map.serialize_entry("credentialRole", __v)?;
+            }
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.binding_id.as_option() {
+                __map.serialize_entry("bindingId", __v)?;
             }
         }
         __map.end()
@@ -1434,6 +1622,17 @@ impl McpGrantRefOwnedView {
         >,
     > {
         &self.0.reborrow().credential_role
+    }
+    /// Field 3: `binding_id`
+    #[must_use]
+    pub fn binding_id(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::super::super::super::connections::types::v1alpha1::__buffa::view::McpBindingIdView<
+            '_,
+        >,
+    > {
+        &self.0.reborrow().binding_id
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<McpGrantRefView<'static>>>

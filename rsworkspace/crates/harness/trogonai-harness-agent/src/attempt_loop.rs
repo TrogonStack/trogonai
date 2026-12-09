@@ -105,6 +105,14 @@ pub struct TurnCredential<'a> {
 }
 
 impl TurnCredential<'_> {
+    /// What serves this turn's requests: the host's bound provider when it
+    /// has one, otherwise whatever `providers` serves.
+    pub(crate) fn provider(&self, providers: &dyn TurnProviders) -> Arc<dyn StreamProvider> {
+        self.bound_host_provider
+            .as_ref()
+            .map_or_else(|| providers.serving(), BoundHostProvider::provider)
+    }
+
     pub(crate) fn host_provider_is_consistent(&self) -> bool {
         if self.active.is_host_managed() {
             matches!(self.source, None | Some(CredentialSource::HostManaged)) && self.account_id.is_none()
@@ -404,6 +412,8 @@ pub struct AttemptLoopTurn<'a> {
     pub stable_prefix: &'a [Message],
     /// The session's own history, already fitted to the budget.
     pub durable_history: &'a [Message],
+    /// The session listing this turn relies on finding in that history, which a shed must keep.
+    pub listing_in_history: Option<&'a Message>,
     /// The prompt this turn is answering.
     pub current_user_message: &'a Message,
     /// The bytes behind the conversation's image attachments, already verified.
@@ -545,7 +555,7 @@ pub async fn run_attempt_loop(
     route.authority = Some(seams.credential.authority(turn.job.provider, route.model.clone()));
     let mut credentials = CredentialRefreshPolicy::default();
     let mut reopen_stream = false;
-    let mut overflow = ContextOverflowRetry::default();
+    let mut overflow = ContextOverflowRetry::keeping(turn.listing_in_history.cloned());
     let mut size_retry = RequestSizeRetry::default();
     // Which request of this step's one model call goes out next, so a retry
     // reads as the same call asked again rather than as a new one.
@@ -623,6 +633,7 @@ pub async fn run_attempt_loop(
             checkpoint_assistant_source: &checkpoint_source,
             vision_tool_registered: turn.vision_tool_registered,
             offered_tools: turn.offered_tools.clone(),
+            registry: seams.row_context.registry,
         })?;
         let fitted = request.fit_images(
             &route.model,
@@ -708,12 +719,7 @@ pub async fn run_attempt_loop(
         let request_started = seams.clock.now();
         let asked_at = UnixMillis::from_system_time(request_started).unwrap_or(UnixMillis::new(0));
         let mode = request.mode();
-        let provider = seams
-            .credential
-            .bound_host_provider
-            .as_ref()
-            .map(BoundHostProvider::provider)
-            .unwrap_or_else(|| seams.providers.serving());
+        let provider = seams.credential.provider(seams.providers);
         let interrupt = seams
             .steering
             .as_deref_mut()

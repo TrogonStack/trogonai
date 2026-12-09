@@ -27,14 +27,16 @@ use super::{
 use crate::vercel_reads::{
     identity::bound_actor_ref,
     scope::Scope,
-    writes::{FORBIDDEN, INVALID, authenticate_write, parse_body, validates_channel, validates_labels, write_error},
+    writes::{
+        FORBIDDEN, INVALID, authenticate_write, labels, parse_body, validates_channel, validates_labels, write_error,
+    },
 };
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
     channel: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "labels")]
     label: Labels,
     #[serde(default)]
     from: Vec<String>,
@@ -182,14 +184,13 @@ impl Queue {
             let Some(history) = visible_history(store, board, caller, &thread, head).await? else {
                 continue;
             };
-            let (Some(root), Some(task), Some(origin)) = (
-                history.state.root(),
-                history.state.task.as_ref(),
-                history.task_origin.as_ref(),
-            ) else {
+            let (Some(root), Some(task), Some(origin)) =
+                (history.state.root(), history.state.task(), history.task_origin.as_ref())
+            else {
                 continue;
             };
-            if root.is_deleted()
+            if history.state.task_quarantine.is_set()
+                || root.is_deleted()
                 || state(&history) != Some("ready")
                 || task.workload_only() && !matches!(caller.access.principal, Principal::Workload(_))
             {
@@ -261,6 +262,7 @@ impl Queue {
                                 cause.downcast_ref::<ThreadError>(),
                                 Some(
                                     ThreadError::RevisionConflict
+                                        | ThreadError::HistoricalRootConflict { .. }
                                         | ThreadError::Locked
                                         | ThreadError::Deleted
                                         | ThreadError::NoThread

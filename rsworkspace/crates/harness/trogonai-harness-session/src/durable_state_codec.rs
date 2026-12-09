@@ -4,7 +4,6 @@
 //! session file is compared against a digest of exactly the bytes that were
 //! written.
 
-use crate::constants::DURABLE_STATE_CODEC_WRITE_CANNOT_FAIL as WRITE_CANNOT_FAIL;
 use std::fmt::Write as _;
 use std::num::NonZeroU64;
 
@@ -51,13 +50,12 @@ pub fn encode_state(out: &mut String, state: &DurableSessionState) -> Result<Enc
     push_json_string(out, state.origin_workspace_root.as_str());
     out.push_str(",\"workspace_root\":");
     push_json_string(out, state.workspace_root.as_str());
-    write!(
+    let _ = write!(
         out,
         ",\"created_at_ms\":{},\"updated_at_ms\":{}",
         state.created_at.as_millis(),
         state.updated_at.as_millis()
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     out.push_str(",\"conversation_language\":");
     push_json_string(out, state.conversation_language.as_str());
     out.push_str(",\"preferences\":");
@@ -69,14 +67,13 @@ pub fn encode_state(out: &mut String, state: &DurableSessionState) -> Result<Enc
         }
         push_value(out, &durable_turn_json(turn));
     }
-    write!(
+    let _ = write!(
         out,
         "],\"total_input_tokens\":{},\"total_output_tokens\":{},\"context_history_start\":{}",
         state.total_input_tokens,
         state.total_output_tokens,
         state.history.context_start()
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     out.push_str(",\"permission_state\":");
     push_value(out, &permission_state_json(&state.permission_state));
     if let Some(work_id) = &state.last_subagent_work_id {

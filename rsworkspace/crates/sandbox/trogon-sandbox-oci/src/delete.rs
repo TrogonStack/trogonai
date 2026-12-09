@@ -2,7 +2,7 @@ use oci_client::secrets::RegistryAuth;
 use tracing::instrument;
 use trogon_sandbox_contract::OciArtifactRef;
 
-use crate::constants::ERROR_BODY_SNIPPET_CHARS;
+use crate::constants::{ERROR_BODY_SNIPPET_CHARS, MANIFEST_DELETE_TIMEOUT};
 use crate::loopback::resolve_localhost_names;
 use crate::references::digest_reference;
 use crate::registry_route::RegistryRoute;
@@ -28,7 +28,10 @@ impl OciClient {
         } else {
             self.http.clone()
         };
-        let request = apply_registry_auth(http.delete(&url), &self.registry_auth(registry)?);
+        let request = apply_registry_auth(
+            http.delete(&url).timeout(MANIFEST_DELETE_TIMEOUT),
+            &self.registry_auth(registry)?,
+        );
 
         let response = request.send().await.map_err(request_error)?;
 

@@ -387,3 +387,7 @@ fn a_project_whose_path_has_separators_still_names_one_file() {
     assert!(!name.contains('/'));
     assert!(!name.contains(".."));
 }
+
+fn leaf(name: &str) -> trogonai_harness_host::private_state::LeafName {
+    trogonai_harness_host::private_state::LeafName::new(name).expect("a test name is a leaf name")
+}

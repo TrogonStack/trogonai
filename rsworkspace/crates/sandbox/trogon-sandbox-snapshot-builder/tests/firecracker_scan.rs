@@ -107,36 +107,55 @@ async fn wait_for<T, F: FnMut() -> Option<T>>(limit: Duration, mut probe: F) -> 
     .map_err(Into::into)
 }
 
+/// Starts an asynchronous preparation whose extractor records its pid, and returns the running task and the pid.
+///
+/// Another test forking while this one has just written the script holds the script's write handle until its
+/// own exec, and exec of the script then fails with "text file busy". That is a failure of the fixture, not of
+/// the code under test, so the preparation is started again on a fresh directory.
+async fn start_recording_extractor(scratch: &Path) -> Boxed<(tokio::task::JoinHandle<Result<(), SecurityError>>, u32)> {
+    for attempt in 0..10 {
+        let output = scratch.join(format!("scan-{attempt}"));
+        std::fs::create_dir(&output)?;
+        let program = scratch.join(format!("extractor-{attempt}"));
+        write_script(
+            &program,
+            "#!/bin/sh\nprintf '%s' \"$$\" > \"${3}.pid\"\nexec /bin/sleep 30\n",
+        )?;
+        let pid_path: PathBuf = output.join("rootfs.pid");
+        let artifact = layers(vec![1]);
+        let mut task = tokio::spawn(async move {
+            let options = ScanPreparation {
+                limits: ScanLimits::default(),
+                extractor_program: Some(program),
+            };
+            prepare_scan_input_async(&output, ArtifactType::FirecrackerSnapshotV1, &artifact, &options)
+                .await
+                .map(|_| ())
+        });
+        let recorded = wait_for(Duration::from_secs(30), || {
+            std::fs::read_to_string(&pid_path)
+                .ok()
+                .and_then(|value| value.parse::<u32>().ok())
+        });
+        tokio::select! {
+            pid = recorded => return Ok((task, pid?)),
+            finished = &mut task => match finished? {
+                Err(SecurityError::Extraction(ExtractError::Spawn(error)))
+                    if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {}
+                other => return Err(format!("the extractor stopped before recording its pid: {other:?}").into()),
+            },
+        }
+    }
+    Err("the extractor script stayed busy across every attempt".into())
+}
+
 #[tokio::test]
 async fn cancelling_async_preparation_kills_the_test_owned_extractor_process() -> TestResult {
     let scratch = tempfile::tempdir()?;
-    let output = scratch.path().join("scan");
-    std::fs::create_dir(&output)?;
-    let program = scratch.path().join("extractor");
-    write_script(
-        &program,
-        "#!/bin/sh\nprintf '%s' \"$$\" > \"${3}.pid\"\nexec /bin/sleep 30\n",
-    )?;
-    let pid_path: PathBuf = output.join("rootfs.pid");
-    let artifact = layers(vec![1]);
-    let task = tokio::spawn(async move {
-        let options = ScanPreparation {
-            limits: ScanLimits::default(),
-            extractor_program: Some(program),
-        };
-        prepare_scan_input_async(&output, ArtifactType::FirecrackerSnapshotV1, &artifact, &options)
-            .await
-            .map(|_| ())
-    });
-    let pid = wait_for(Duration::from_secs(5), || {
-        std::fs::read_to_string(&pid_path)
-            .ok()
-            .and_then(|value| value.parse::<u32>().ok())
-    })
-    .await?;
+    let (task, pid) = start_recording_extractor(scratch.path()).await?;
     task.abort();
     assert!(task.await.err().is_some_and(|error| error.is_cancelled()));
-    wait_for(Duration::from_secs(5), || {
+    wait_for(Duration::from_secs(30), || {
         (!Path::new(&format!("/proc/{pid}")).exists()).then_some(())
     })
     .await?;

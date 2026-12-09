@@ -61,7 +61,7 @@ pub fn validate_network_policy(policy: &NetworkPolicy) -> Result<(), NetworkPoli
         }
     }
     if let Some(shadowed) = policy.first_shadowed_rule() {
-        return Err(NetworkPolicyValidationError::ShadowedRule(shadowed));
+        return Err(NetworkPolicyValidationError::ShadowedRule(Box::new(shadowed)));
     }
 
     for rule in rules {

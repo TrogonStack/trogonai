@@ -14,6 +14,7 @@ use trogon_sandbox_contract::{
 pub fn resources(max_vcpus: u32) -> ResourceCapability {
     ResourceCapability {
         vcpu_millis: ResourceRange::new(MILLIS_PER_VCPU, max_vcpus.max(1).saturating_mul(MILLIS_PER_VCPU)).ok(),
+        memory_mib: None,
         disk_mib: None,
         reports_usage_gauges: CapabilitySupport::Unsupported,
         enforces_cpu_time_limit: CapabilitySupport::Unsupported,

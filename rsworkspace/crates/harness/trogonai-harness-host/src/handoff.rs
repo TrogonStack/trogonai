@@ -38,7 +38,7 @@ impl RecoveryLimit {
 
 impl Default for RecoveryLimit {
     fn default() -> Self {
-        Self(NonZeroUsize::new(8).expect("positive default recovery budget"))
+        Self(NonZeroUsize::MIN.saturating_add(7))
     }
 }
 

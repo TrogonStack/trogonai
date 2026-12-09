@@ -87,6 +87,21 @@ pub enum ThinkingBinding {
     Unmanaged,
 }
 
+/// How long a cache entry the request writes stays alive without a read.
+///
+/// A read refreshes the entry on either lifetime. The hour costs twice the
+/// input price per written token where five minutes costs a quarter more, so
+/// it pays off only when requests sharing a prefix are often more than five
+/// minutes apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CacheTtl {
+    /// The API default.
+    #[default]
+    FiveMinutes,
+    /// The extended lifetime.
+    OneHour,
+}
+
 /// How a model is asked to think.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ThinkingMode {
@@ -104,6 +119,8 @@ pub struct AnthropicMessagesOptions {
     pub version: AnthropicVersion,
     /// What to ask about thinking the API can no longer verify.
     pub thinking_binding: ThinkingBinding,
+    /// How long the cache entries a request writes live.
+    pub cache_ttl: CacheTtl,
 }
 
 /// Options applied while one Messages body is built.
@@ -117,6 +134,8 @@ pub struct Options {
     pub thinking: ThinkingMode,
     /// What to ask about thinking the API can no longer verify.
     pub thinking_binding: ThinkingBinding,
+    /// How long the cache entries the request writes live.
+    pub cache_ttl: CacheTtl,
     /// The model's output cap, when its metadata names one.
     pub model_max_tokens: Option<u32>,
     /// Whether saved thinking is sent back. False on the one retry after the
@@ -176,7 +195,7 @@ pub fn build_request(input: &RequestData, options: &Options) -> Encode<EncodedRe
         validate_name(&function.name)?;
     }
     let projection = ToolCallProjection::new(messages).map_err(|_| ChatCompletionsProtocolError::InvalidToolCallId)?;
-    let caching = input.options.provider.prompt_caching;
+    let caching = input.options.provider.prompt_caching.then_some(options.cache_ttl);
 
     let mut request = Map::new();
     request.insert("model".to_owned(), Value::from(input.model.as_str()));
@@ -204,8 +223,10 @@ pub fn build_request(input: &RequestData, options: &Options) -> Encode<EncodedRe
                 })
             })
             .collect();
-        if caching && let Some(last) = tools.last_mut() {
-            mark_cached(last);
+        if let Some(ttl) = caching
+            && let Some(last) = tools.last_mut()
+        {
+            mark_cached(last, ttl);
         }
         request.insert("tools".to_owned(), Value::Array(tools));
         if let Some(choice) = write_tool_choice(input) {
@@ -225,8 +246,10 @@ pub fn build_request(input: &RequestData, options: &Options) -> Encode<EncodedRe
             })
         })
         .collect();
-    if caching && let Some(last) = system.last_mut() {
-        mark_cached(last);
+    if let Some(ttl) = caching
+        && let Some(last) = system.last_mut()
+    {
+        mark_cached(last, ttl);
     }
     if !system.is_empty() {
         request.insert("system".to_owned(), Value::Array(system));
@@ -254,10 +277,11 @@ pub fn build_request(input: &RequestData, options: &Options) -> Encode<EncodedRe
             );
         }
     }
-    if caching {
+    if let Some(ttl) = caching {
         // The API places this breakpoint on the last cacheable block, which
-        // is the conversation tail.
-        request.insert("cache_control".to_owned(), ephemeral());
+        // is the conversation tail. Every breakpoint carries the same
+        // lifetime: the API refuses a longer one after a shorter one.
+        request.insert("cache_control".to_owned(), ephemeral(ttl));
     }
     let body =
         serde_json::to_string(&Value::Object(request)).map_err(|_| ChatCompletionsProtocolError::InvalidToolSchema)?;
@@ -280,8 +304,8 @@ pub(crate) fn betas(thinking: ThinkingMode, binding: ThinkingBinding) -> Vec<&'s
     }
 }
 
-fn mark_cached(block: &mut Value) {
-    block["cache_control"] = ephemeral();
+fn mark_cached(block: &mut Value, ttl: CacheTtl) {
+    block["cache_control"] = ephemeral(ttl);
 }
 
 /// One function the model may call.
@@ -319,8 +343,23 @@ struct Tagged {
     kind: &'static str,
 }
 
-fn ephemeral() -> Value {
-    to_value(&Tagged { kind: "ephemeral" })
+fn ephemeral(ttl: CacheTtl) -> Value {
+    to_value(&CacheControl {
+        kind: "ephemeral",
+        ttl: match ttl {
+            CacheTtl::FiveMinutes => None,
+            CacheTtl::OneHour => Some("1h"),
+        },
+    })
+}
+
+/// A cache breakpoint. The five-minute default is sent without a lifetime.
+#[derive(Serialize)]
+struct CacheControl {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ttl: Option<&'static str>,
 }
 
 #[derive(Serialize)]

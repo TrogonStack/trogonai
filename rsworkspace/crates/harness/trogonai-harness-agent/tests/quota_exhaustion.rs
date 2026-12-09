@@ -1,4 +1,7 @@
 //! Gateway refusals retain actionable recovery semantics at the agent boundary.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use futures_executor::block_on;
 use std::rc::Rc;
 use std::sync::Arc;

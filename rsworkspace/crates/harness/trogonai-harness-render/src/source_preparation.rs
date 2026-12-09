@@ -6,7 +6,7 @@ use crate::retired_settings::PresentationMode;
 use trogonai_harness_output::{Candidates, ToolTurnFloor};
 use trogonai_harness_types::{ToolPresentationGroupId, TurnId};
 
-use crate::build_checkpoint::{self, BuildCheckpoint, BuildCheckpointError};
+use crate::build_checkpoint::{self, BuildCheckpoint, BuildCheckpointError, Uninterrupted};
 use crate::command_output_runtime::{
     CommandOutputBlock, CommandOutputRenderPolicy, FoldedCommandBlock,
     render_compact_command_output_with_process_presentation,
@@ -189,7 +189,7 @@ impl TranscriptPreparationSource {
     /// Lazily builds line references and visual-row indexes.
     pub fn ensure_line_index(&mut self) {
         self.ensure_line_index_interruptible::<fn() -> bool>(None)
-            .expect("no checkpoint can report pending input");
+            .uninterrupted();
     }
 
     /// Lazily builds line indexes with bounded interruption checks.
@@ -210,7 +210,8 @@ impl TranscriptPreparationSource {
         let mut rows = Vec::with_capacity(hard_lines.len());
         let mut visible = Vec::with_capacity(hard_lines.len());
         let mut offsets = Vec::with_capacity(hard_lines.len() + 1);
-        offsets.push(0_u32);
+        let mut offset = 0_u32;
+        offsets.push(offset);
         for index in 0..hard_lines.len() {
             let line_ref = hard_line_ref_at(&hard_lines, self.bytes.len(), index);
             let line = line_ref.resolve(&self.bytes);
@@ -218,13 +219,8 @@ impl TranscriptPreparationSource {
             let visual_rows = transcript_blocks::visual_rows_for_line(line, self.columns);
             rows.push(visual_rows);
             visible.push(visible_from_transcript(line_ref));
-            offsets.push(
-                offsets
-                    .last()
-                    .copied()
-                    .expect("initial visual-row offset")
-                    .saturating_add(u32::from(visual_rows)),
-            );
+            offset = offset.saturating_add(u32::from(visual_rows));
+            offsets.push(offset);
         }
         self.hard_line_starts = hard_lines.starts;
         self.hard_lines_end_with_newline = hard_lines.ends_with_newline;
@@ -578,8 +574,7 @@ where
 }
 
 fn build_command_output_overrides(state: &impl TranscriptPreparationState) -> CommandOutputOverrides {
-    build_command_output_overrides_interruptible::<fn() -> bool>(state, None)
-        .expect("no checkpoint can report pending input")
+    build_command_output_overrides_interruptible::<fn() -> bool>(state, None).uninterrupted()
 }
 
 fn apply_command_output_overrides(actions: &mut [ProjectionAction], overrides: &CommandOutputOverrides) {
@@ -636,7 +631,7 @@ fn build_compact_transcript_projection(
     focused_entry_id: Option<u32>,
 ) -> Projection {
     build_compact_transcript_projection_interruptible::<fn() -> bool>(state, overrides, focused_entry_id, None)
-        .expect("no checkpoint can report pending input")
+        .uninterrupted()
 }
 
 fn entry_render_actions(actions: &[ProjectionAction]) -> Vec<EntryRenderAction<'_>> {
@@ -683,8 +678,7 @@ pub fn prepare_transcript_source(
     state: &impl TranscriptPreparationState,
     tracked_entry_id: Option<u32>,
 ) -> TranscriptPreparationSource {
-    prepare_transcript_source_interruptible::<fn() -> bool>(state, tracked_entry_id, None, None, None)
-        .expect("no checkpoint can report pending input")
+    prepare_transcript_source_interruptible::<fn() -> bool>(state, tracked_entry_id, None, None, None).uninterrupted()
 }
 
 /// Prepares a transcript while excluding the focused entry's stable group row.
@@ -700,7 +694,7 @@ pub fn prepare_transcript_source_with_focused_entry(
         None,
         None,
     )
-    .expect("no checkpoint can report pending input")
+    .uninterrupted()
 }
 
 /// Prepares a transcript while omitting one entry.
@@ -710,7 +704,7 @@ pub fn prepare_transcript_source_omitting_entry(
     omitted_entry_id: u32,
 ) -> TranscriptPreparationSource {
     prepare_transcript_source_interruptible::<fn() -> bool>(state, None, None, Some(omitted_entry_id), None)
-        .expect("no checkpoint can report pending input")
+        .uninterrupted()
 }
 
 /// Prepares a transcript with bounded interruption checks.
@@ -987,8 +981,7 @@ pub fn prepare_full_transcript_viewport_source(
     state: &impl TranscriptPreparationState,
     bytes: Vec<u8>,
 ) -> TranscriptPreparationSource {
-    prepare_full_transcript_viewport_source_interruptible::<fn() -> bool>(state, bytes, None)
-        .expect("no checkpoint can report pending input")
+    prepare_full_transcript_viewport_source_interruptible::<fn() -> bool>(state, bytes, None).uninterrupted()
 }
 
 /// Prepares a full-transcript window with bounded interruption checks.

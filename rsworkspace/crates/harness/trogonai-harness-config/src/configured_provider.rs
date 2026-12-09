@@ -11,7 +11,9 @@ use trogonai_harness_auth::configured_credentials::{ConfiguredCredentialSlot, Co
 use trogonai_harness_gateway::chat_completions_protocol::{
     SystemMessages as WireSystemMessages, ToolChoiceMode as Wire,
 };
-use trogonai_harness_gateway::{AnthropicVersion, SessionHeader, ThinkingBinding, ThinkingMode, UnknownOutcome};
+use trogonai_harness_gateway::{
+    AnthropicVersion, CacheTtl, SessionHeader, ThinkingBinding, ThinkingMode, UnknownOutcome,
+};
 use trogonai_harness_types::provider::ConfiguredProviderRegistry;
 use trogonai_harness_types::{EffortName, ModelId};
 
@@ -89,6 +91,9 @@ pub enum ParseError {
     /// A thinking-binding mode is not drop or off.
     #[error("invalid thinking binding")]
     InvalidThinkingBinding,
+    /// A cache lifetime is not `5m` or `1h`.
+    #[error("invalid cache ttl")]
+    InvalidCacheTtl,
     /// The auth type is one the provider's protocol does not use.
     #[error("auth type not supported by protocol")]
     AuthNotSupportedByProtocol,
@@ -144,6 +149,8 @@ pub enum Protocol {
         anthropic_version: AnthropicVersion,
         /// What to ask about thinking the API can no longer verify.
         thinking_binding: ThinkingBinding,
+        /// How long the cache entries a request writes live.
+        cache_ttl: CacheTtl,
     },
     /// The OpenAI Responses API.
     OpenaiResponses {
@@ -302,6 +309,7 @@ fn builtins() -> &'static [Definition] {
                 protocol: Protocol::AnthropicMessages {
                     anthropic_version: AnthropicVersion::default(),
                     thinking_binding: ThinkingBinding::DropMismatched,
+                    cache_ttl: CacheTtl::FiveMinutes,
                 },
                 base_url: "https://api.anthropic.com/v1".to_owned(),
                 auth: Auth::ApiKeyHeader(ANTHROPIC_API_KEY_ENV.to_owned()),
@@ -441,10 +449,12 @@ impl Definition {
                 Protocol::AnthropicMessages {
                     anthropic_version,
                     thinking_binding,
+                    cache_ttl,
                 } => trogonai_harness_gateway::ConfiguredProtocol::AnthropicMessages(
                     trogonai_harness_gateway::AnthropicMessagesOptions {
                         version: anthropic_version.clone(),
                         thinking_binding: *thinking_binding,
+                        cache_ttl: *cache_ttl,
                     },
                 ),
                 Protocol::OpenaiResponses { list_models } => {
@@ -723,6 +733,7 @@ fn parse_definition(id: &str, value: &Value) -> Result<Definition, ParseError> {
             "fallback_models",
             "anthropic_version",
             "thinking_binding",
+            "cache_ttl",
             "reviewer_model",
             "model_metadata",
             "min_request_interval_ms",
@@ -749,7 +760,7 @@ fn parse_definition(id: &str, value: &Value) -> Result<Definition, ParseError> {
             "list_models",
             "plan_usage",
         ],
-        ProtocolKind::ChatCompletions => &["anthropic_version", "thinking_binding"],
+        ProtocolKind::ChatCompletions => &["anthropic_version", "thinking_binding", "cache_ttl"],
         ProtocolKind::Responses => &[
             "tool_choice_mode",
             "system_messages",
@@ -757,6 +768,7 @@ fn parse_definition(id: &str, value: &Value) -> Result<Definition, ParseError> {
             "plan_usage",
             "anthropic_version",
             "thinking_binding",
+            "cache_ttl",
         ],
     };
     if foreign.iter().any(|name| object.contains_key(*name)) {
@@ -786,6 +798,11 @@ fn parse_definition(id: &str, value: &Value) -> Result<Definition, ParseError> {
                 None | Some(Some("drop")) => ThinkingBinding::DropMismatched,
                 Some(Some("off")) => ThinkingBinding::Unmanaged,
                 Some(_) => return Err(ParseError::InvalidThinkingBinding),
+            },
+            cache_ttl: match object.get("cache_ttl").map(Value::as_str) {
+                None | Some(Some("5m")) => CacheTtl::FiveMinutes,
+                Some(Some("1h")) => CacheTtl::OneHour,
+                Some(_) => return Err(ParseError::InvalidCacheTtl),
             },
         },
         ProtocolKind::ChatCompletions => Protocol::OpenaiChatCompletions {

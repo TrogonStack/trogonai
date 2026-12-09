@@ -1,5 +1,7 @@
 //! A result's birth time survives reconstruction and history replay.
 
+#![allow(clippy::unwrap_used)]
+
 use std::time::Duration;
 
 use trogonai_harness_agent::execution_memory::build_execution_memory;

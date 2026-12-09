@@ -55,8 +55,28 @@ fn every_observation_reads_back_as_the_shared_schema() {
                 call_id: "q-call".to_owned(),
                 tool_name: "write_file".to_owned(),
                 arguments_json: "{}".to_owned(),
+                command: None,
+                repository_git_programs: Vec::new(),
+                repository_git_programs_incomplete: false,
             }),
             serde_json::json!({"type":"permission_requested","request_id":9,"call_id":"q-call","tool_name":"write_file","arguments_json":"{}"}),
+        ),
+        (
+            wit::Observation::PermissionRequested(wit::PermissionRequested {
+                request_id: 10,
+                call_id: "fetch-call".to_owned(),
+                tool_name: "shell".to_owned(),
+                arguments_json: "{}".to_owned(),
+                command: Some("git fetch origin".to_owned()),
+                repository_git_programs: vec!["core.sshCommand: ssh -i key".to_owned()],
+                repository_git_programs_incomplete: true,
+            }),
+            serde_json::json!({
+                "type":"permission_requested","request_id":10,"call_id":"fetch-call","tool_name":"shell",
+                "arguments_json":"{}","command":"git fetch origin",
+                "repository_git_programs":["core.sshCommand: ssh -i key"],
+                "repository_git_programs_incomplete":true
+            }),
         ),
         (
             wit::Observation::TurnFinished(wit::TurnOutcome::Paused),

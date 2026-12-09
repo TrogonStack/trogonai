@@ -218,7 +218,7 @@ fn bounded_encoded_prefix(encoded: &str, max_bytes: usize) -> &str {
 /// cap, still has to be clamped. Going through the shared path also masks the
 /// message, because a name the model made up can be a credential it pasted.
 pub(crate) fn bounded_skill_error(text: &str, limit: OutputLimit) -> String {
-    let tool = ToolName::new("skill").expect("`skill` names a tool");
+    let tool = const { ToolName::from_static("skill") };
     ModelOutput::prepare(&tool, text, limit).as_str().to_owned()
 }
 

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::quota::{QuotaStore, SnapshotCaps};
 use trogon_sandbox_contract::{SnapshotDeleted, SnapshotPublished};
 
-use trogon_sandbox_contract::{ArtifactType, Digest, LeaseId, OciArtifactRef, TenantId};
+use trogon_sandbox_contract::{ArtifactType, Digest, LeaseId, LiveSnapshotEntry, OciArtifactRef, TenantId};
 
 use super::*;
 use crate::quota::InMemoryQuotaStore;
@@ -31,6 +31,15 @@ async fn sample_event(quota: &dyn QuotaStore, bytes: u64) -> Result<SnapshotPubl
     Ok(event)
 }
 async fn register(quota: &dyn QuotaStore, event: &mut SnapshotPublished) -> Result<(), Box<dyn std::error::Error>> {
+    let repository = trogon_sandbox_protocol::snapshot_repository_for_tenant(&event.tenant);
+    register_in(quota, event, repository).await
+}
+
+async fn register_in(
+    quota: &dyn QuotaStore,
+    event: &mut SnapshotPublished,
+    repository: String,
+) -> Result<(), Box<dyn std::error::Error>> {
     let store = quota.snapshot_store().ok_or("snapshot store")?;
     let reservation = store
         .reserve(
@@ -45,7 +54,7 @@ async fn register(quota: &dyn QuotaStore, event: &mut SnapshotPublished) -> Resu
             &reservation,
             OciArtifactRef {
                 registry: "registry.example.com".into(),
-                repository: trogon_sandbox_protocol::snapshot_repository_for_tenant(&event.tenant),
+                repository,
                 digest: event.digest.clone(),
                 artifact_type: event.artifact_type,
             },
@@ -266,5 +275,378 @@ async fn a_deletion_that_got_no_answer_keeps_its_claim() -> Result<(), Box<dyn s
             .await
             .is_err()
     );
+    Ok(())
+}
+
+/// Records the subjects it was asked to publish.
+#[derive(Default)]
+struct PublishedSubjects(std::sync::Mutex<Vec<String>>);
+
+#[async_trait::async_trait]
+impl crate::bus::BrokerBus for PublishedSubjects {
+    async fn request(&self, _subject: &str, _payload: bytes::Bytes) -> anyhow::Result<bytes::Bytes> {
+        Err(anyhow::anyhow!("no requests expected"))
+    }
+
+    async fn publish(&self, subject: &str, _payload: bytes::Bytes) -> anyhow::Result<()> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(subject.to_owned());
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_deletion_left_pending_is_finished_once_it_is_stale() -> Result<(), Box<dyn std::error::Error>> {
+    let live = InMemoryLiveSnapshotStore::new();
+    let quota = InMemoryQuotaStore::new();
+    let event = sample_event(&quota, 500).await?;
+    handle_snapshot_published(live.as_ref(), &quota, event.clone(), SnapshotCaps::default()).await;
+    let store = quota.snapshot_store().ok_or("snapshot store")?;
+    let deleter = FlakyDeleter(AtomicBool::new(true), || {
+        trogon_sandbox_oci::OciError::Unanswered("timed out".to_owned())
+    });
+    let bus = PublishedSubjects::default();
+    let stale_after = std::time::Duration::from_secs(600);
+    let first = remove_accounted_snapshot(&store, live.as_ref(), &deleter, &event.tenant, &event.digest).await;
+    assert!(first.is_err(), "{first:?}");
+
+    // A fresh claim may still have its delete in flight, so it is left alone.
+    let now = std::time::SystemTime::now();
+    assert_eq!(
+        resume_stale_deletions(&store, live.as_ref(), &deleter, &bus, now, stale_after).await,
+        0
+    );
+    assert!(
+        store
+            .reserve(&event.tenant, &LeaseId::new("next"), "early")
+            .await
+            .is_err()
+    );
+
+    let later = now + stale_after;
+    assert_eq!(
+        resume_stale_deletions(&store, live.as_ref(), &deleter, &bus, later, stale_after).await,
+        1
+    );
+    assert!(live.get(&event.digest).await?.is_none());
+    let record = quota.quota_record(&event.tenant).await?.ok_or("not found")?;
+    assert_eq!((record.snapshot.count_used, record.snapshot.bytes_used), (0, 0));
+    assert!(
+        store
+            .reserve(&event.tenant, &LeaseId::new("next"), "after")
+            .await
+            .is_ok()
+    );
+    assert_eq!(
+        *bus.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+        vec![trogon_sandbox_protocol::subjects::SNAPSHOT_DELETED.to_owned()]
+    );
+    assert_eq!(
+        resume_stale_deletions(&store, live.as_ref(), &deleter, &bus, later, stale_after).await,
+        0
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_one_broker_takes_over_a_stale_deletion() -> Result<(), Box<dyn std::error::Error>> {
+    let live = InMemoryLiveSnapshotStore::new();
+    let quota = InMemoryQuotaStore::new();
+    let event = sample_event(&quota, 500).await?;
+    handle_snapshot_published(live.as_ref(), &quota, event.clone(), SnapshotCaps::default()).await;
+    let store = quota.snapshot_store().ok_or("snapshot store")?;
+    let claim = store
+        .claim_delete(&event.tenant, &event.digest)
+        .await
+        .accepted()?
+        .ok_or("no claim")?;
+    let later = claim.claimed_at + std::time::Duration::from_secs(600);
+
+    let taken = store
+        .take_over_deletion(&claim, later)
+        .await
+        .accepted()?
+        .ok_or("not taken")?;
+    assert_eq!(taken.claimed_at, later);
+    // A second broker that read the same stale claim loses: its copy no longer matches.
+    assert!(store.take_over_deletion(&claim, later).await.accepted()?.is_none());
+    // The takeover restarts the stale window, so the claim is not stale again yet.
+    assert!(
+        store
+            .stale_deletions(later, std::time::Duration::from_secs(600))
+            .await
+            .accepted()?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stale_deletion_the_registry_could_not_take_yet_stays_pending() -> Result<(), Box<dyn std::error::Error>> {
+    let live = InMemoryLiveSnapshotStore::new();
+    let quota = InMemoryQuotaStore::new();
+    let event = sample_event(&quota, 500).await?;
+    handle_snapshot_published(live.as_ref(), &quota, event.clone(), SnapshotCaps::default()).await;
+    let store = quota.snapshot_store().ok_or("snapshot store")?;
+    let claim = store
+        .claim_delete(&event.tenant, &event.digest)
+        .await
+        .accepted()?
+        .ok_or("no claim")?;
+    let deleter = FlakyDeleter(AtomicBool::new(true), || {
+        trogon_sandbox_oci::OciError::Unavailable("HTTP 503".to_owned())
+    });
+    let bus = PublishedSubjects::default();
+    let stale_after = std::time::Duration::from_secs(600);
+
+    let later = claim.claimed_at + stale_after;
+    assert_eq!(
+        resume_stale_deletions(&store, live.as_ref(), &deleter, &bus, later, stale_after).await,
+        0
+    );
+    // No caller is waiting to retry it, so the claim is kept for the next sweep instead of dropped.
+    assert!(
+        store
+            .reserve(&event.tenant, &LeaseId::new("next"), "early")
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        resume_stale_deletions(
+            &store,
+            live.as_ref(),
+            &deleter,
+            &bus,
+            later + 2 * stale_after,
+            stale_after
+        )
+        .await,
+        1
+    );
+    assert!(live.get(&event.digest).await?.is_none());
+    Ok(())
+}
+
+/// A live set whose removals always fail.
+struct UnremovableLive(Arc<InMemoryLiveSnapshotStore>);
+
+#[async_trait::async_trait]
+impl LiveSnapshotStore for UnremovableLive {
+    async fn put(&self, digest: &Digest, entry: &LiveSnapshotEntry) -> Result<(), SnapshotLiveError> {
+        self.0.put(digest, entry).await
+    }
+
+    async fn get(&self, digest: &Digest) -> Result<Option<LiveSnapshotEntry>, SnapshotLiveError> {
+        self.0.get(digest).await
+    }
+
+    async fn remove(&self, digest: &Digest) -> Result<(), SnapshotLiveError> {
+        self.0.remove(digest).await
+    }
+}
+
+#[tokio::test]
+async fn a_resumed_deletion_is_announced_even_when_its_live_entry_lingers() -> Result<(), Box<dyn std::error::Error>> {
+    let live = InMemoryLiveSnapshotStore::new();
+    let quota = InMemoryQuotaStore::new();
+    let event = sample_event(&quota, 500).await?;
+    handle_snapshot_published(live.as_ref(), &quota, event.clone(), SnapshotCaps::default()).await;
+    let store = quota.snapshot_store().ok_or("snapshot store")?;
+    let claim = store
+        .claim_delete(&event.tenant, &event.digest)
+        .await
+        .accepted()?
+        .ok_or("no claim")?;
+    let bus = PublishedSubjects::default();
+    let stale_after = std::time::Duration::from_secs(600);
+    let unremovable = UnremovableLive(live.clone());
+    let deleter = FlakyDeleter(AtomicBool::new(false), || {
+        trogon_sandbox_oci::OciError::Unavailable("unused".to_owned())
+    });
+
+    let later = claim.claimed_at + stale_after;
+    assert_eq!(
+        resume_stale_deletions(&store, &unremovable, &deleter, &bus, later, stale_after).await,
+        1
+    );
+    // The completed claim leaves the sweep, so the announcement is what gets the live entry removed.
+    assert_eq!(
+        *bus.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+        vec![trogon_sandbox_protocol::subjects::SNAPSHOT_DELETED.to_owned()]
+    );
+    let deleted = SnapshotDeleted {
+        digest: event.digest.clone(),
+        tenant: event.tenant.clone(),
+        bytes: 500,
+        generation: Some(claim.generation.clone()),
+    };
+    handle_snapshot_deleted(live.as_ref(), &quota, deleted).await;
+    assert!(live.get(&event.digest).await?.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deletion_claim_stored_without_a_claim_time_reads_as_long_stale() -> Result<(), Box<dyn std::error::Error>> {
+    let quota = InMemoryQuotaStore::new();
+    let event = sample_event(&quota, 500).await?;
+    handle_snapshot_published(
+        InMemoryLiveSnapshotStore::new().as_ref(),
+        &quota,
+        event.clone(),
+        SnapshotCaps::default(),
+    )
+    .await;
+    let store = quota.snapshot_store().ok_or("snapshot store")?;
+    let claim = store
+        .claim_delete(&event.tenant, &event.digest)
+        .await
+        .accepted()?
+        .ok_or("no claim")?;
+    let mut stored = serde_json::to_value(&claim)?;
+    stored.as_object_mut().ok_or("not an object")?.remove("claimed_at");
+    let read: crate::snapshot_accounting::SnapshotDeletionClaim = serde_json::from_value(stored)?;
+    assert_eq!(read.claimed_at, std::time::SystemTime::UNIX_EPOCH);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_completed_deletion_receipt_stores_no_claim_time() -> Result<(), Box<dyn std::error::Error>> {
+    let quota = InMemoryQuotaStore::new();
+    let event = sample_event(&quota, 500).await?;
+    handle_snapshot_published(
+        InMemoryLiveSnapshotStore::new().as_ref(),
+        &quota,
+        event.clone(),
+        SnapshotCaps::default(),
+    )
+    .await;
+    let store = quota.snapshot_store().ok_or("snapshot store")?;
+    let claim = store
+        .claim_delete(&event.tenant, &event.digest)
+        .await
+        .accepted()?
+        .ok_or("no claim")?;
+    assert!(serde_json::to_value(&claim)?.get("claimed_at").is_some());
+    let completed = store.complete_delete(&claim).await.accepted()?;
+    assert!(serde_json::to_value(&completed)?.get("claimed_at").is_none());
+    Ok(())
+}
+
+/// Takes two minutes to fail each delete for now.
+struct SlowUnavailableDeleter;
+
+#[async_trait::async_trait]
+impl crate::snapshot_catalog::ArtifactDeleter for SlowUnavailableDeleter {
+    async fn delete(&self, _artifact: &OciArtifactRef) -> Result<(), crate::snapshot_catalog::ArtifactDeleteError> {
+        tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+        Err(trogon_sandbox_oci::OciError::Unavailable("HTTP 503".to_owned()).into())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_takeover_late_in_a_slow_sweep_is_stamped_when_it_happens() -> Result<(), Box<dyn std::error::Error>> {
+    let live = InMemoryLiveSnapshotStore::new();
+    let quota = InMemoryQuotaStore::new();
+    let store = quota.snapshot_store().ok_or("snapshot store")?;
+    let mut claimed_at = Vec::new();
+    for tenant in ["tenant-a", "tenant-b"] {
+        let mut event = sample_event(&quota, 500).await?;
+        if tenant != "tenant-a" {
+            event.tenant = TenantId::new(tenant)?;
+            register(&quota, &mut event).await?;
+        }
+        handle_snapshot_published(live.as_ref(), &quota, event.clone(), SnapshotCaps::default()).await;
+        let claim = store
+            .claim_delete(&event.tenant, &event.digest)
+            .await
+            .accepted()?
+            .ok_or("no claim")?;
+        claimed_at.push(claim.claimed_at);
+    }
+    let stale_after = std::time::Duration::from_secs(600);
+    let later = claimed_at.into_iter().max().ok_or("no claims")? + stale_after;
+    let bus = PublishedSubjects::default();
+
+    resume_stale_deletions(&store, live.as_ref(), &SlowUnavailableDeleter, &bus, later, stale_after).await;
+
+    // The second takeover came two minutes into the sweep, so it is not stale again when the first one is.
+    let stale = store
+        .stale_deletions(later + stale_after, stale_after)
+        .await
+        .accepted()?;
+    assert_eq!(stale.len(), 1, "{stale:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_holder_whose_deletion_was_taken_over_cannot_release_it() -> Result<(), Box<dyn std::error::Error>> {
+    let quota = InMemoryQuotaStore::new();
+    let event = sample_event(&quota, 500).await?;
+    handle_snapshot_published(
+        InMemoryLiveSnapshotStore::new().as_ref(),
+        &quota,
+        event.clone(),
+        SnapshotCaps::default(),
+    )
+    .await;
+    let store = quota.snapshot_store().ok_or("snapshot store")?;
+    let claim = store
+        .claim_delete(&event.tenant, &event.digest)
+        .await
+        .accepted()?
+        .ok_or("no claim")?;
+    let later = claim.claimed_at + std::time::Duration::from_secs(600);
+    let taken = store
+        .take_over_deletion(&claim, later)
+        .await
+        .accepted()?
+        .ok_or("not taken")?;
+
+    // The old holder's delete failed late; the broker that took over still holds the claim.
+    store.release_delete(&claim).await.accepted()?;
+    assert!(
+        store
+            .reserve(&event.tenant, &LeaseId::new("next"), "early")
+            .await
+            .is_err()
+    );
+    store.release_delete(&taken).await.accepted()?;
+    assert!(
+        store
+            .reserve(&event.tenant, &LeaseId::new("next"), "after")
+            .await
+            .is_ok()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stale_deletion_in_the_legacy_shared_repository_is_left_alone() -> Result<(), Box<dyn std::error::Error>> {
+    let live = InMemoryLiveSnapshotStore::new();
+    let quota = InMemoryQuotaStore::new();
+    let mut event = sample_event(&quota, 500).await?;
+    event.tenant = TenantId::new("tenant-b")?;
+    register_in(&quota, &mut event, "snapshots".to_owned()).await?;
+    handle_snapshot_published(live.as_ref(), &quota, event.clone(), SnapshotCaps::default()).await;
+    let store = quota.snapshot_store().ok_or("snapshot store")?;
+    let deleter = FlakyDeleter(AtomicBool::new(false), || {
+        trogon_sandbox_oci::OciError::Unavailable("unused".to_owned())
+    });
+    let removed = remove_accounted_snapshot(&store, live.as_ref(), &deleter, &event.tenant, &event.digest).await;
+    assert!(
+        matches!(removed, Err(SnapshotRemovalError::LegacyRepository)),
+        "{removed:?}"
+    );
+    let stale_after = std::time::Duration::from_secs(600);
+    let later = std::time::SystemTime::now() + stale_after;
+
+    let bus = PublishedSubjects::default();
+    assert_eq!(
+        resume_stale_deletions(&store, live.as_ref(), &deleter, &bus, later, stale_after).await,
+        0
+    );
+    assert!(live.get(&event.digest).await?.is_some());
     Ok(())
 }

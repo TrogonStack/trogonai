@@ -202,14 +202,14 @@ pub struct Config<'call> {
     pub tools: ToolWorld<'call>,
     /// What the model is told it is.
     pub system_prompt: String,
-    /// What this particular model is told on top of that, when anything is.
-    pub model_prompt_overlay: Option<String>,
     /// The skills the model is told about.
     pub skills_prompt_section: String,
     /// The skills the model was told to use by name.
     pub explicit_skills_prompt_section: String,
     /// What each of the model's turns carries beside the request.
     pub turn_guidance: String,
+    /// The digest of the definition the prompt and guidance came from.
+    pub definition: Option<trogonai_harness_types::ContentHash>,
     /// The tools the gateway is told about, already rendered.
     pub gateway_tools_json: String,
     /// What the model is told about tools the runtime did not write.

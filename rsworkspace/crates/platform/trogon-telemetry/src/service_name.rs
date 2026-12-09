@@ -36,7 +36,7 @@ impl ServiceName {
             Self::AcpHost => "acp-host",
             Self::McpNatsStdio => "mcp-nats-stdio",
             Self::McpNatsServer => "mcp-nats-server",
-            Self::TrogonGateway => "trogon-gateway",
+            Self::TrogonGateway => "trogonai-gateway",
             Self::TrogonProviderGateway => "trogon-provider-gateway",
             Self::TrogonSourceDiscord => "trogon-source-discord",
             Self::TrogonSourceGithub => "trogon-source-github",

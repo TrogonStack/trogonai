@@ -75,6 +75,10 @@ impl SessionTraceJournal {
     }
 
     /// Borrows the live diagnostics value.
+    #[expect(
+        clippy::expect_used,
+        reason = "a poisoned lock means another thread already panicked mid-update"
+    )]
     pub fn lock(&self) -> std::sync::MutexGuard<'_, SessionDiagnostics> {
         self.diagnostics.lock().expect("compaction journal lock")
     }

@@ -9,6 +9,7 @@ fn every_provider_kind_preserves_its_json_spelling() -> Result<(), Box<dyn std::
         (ProviderKind::K8sMicroVm, "k8s_micro_vm"),
         (ProviderKind::Subprocess, "subprocess"),
         (ProviderKind::LocalDocker, "local_docker"),
+        (ProviderKind::DockerSandboxes, "docker_sandboxes"),
         (ProviderKind::Daytona, "daytona"),
         (ProviderKind::Modal, "modal"),
         (ProviderKind::Hyperlight, "hyperlight"),
@@ -25,6 +26,7 @@ fn every_provider_kind_preserves_its_json_spelling() -> Result<(), Box<dyn std::
         (ProviderKind::Space, "space"),
         (ProviderKind::Agent37, "agent37"),
         (ProviderKind::Instabox, "instabox"),
+        (ProviderKind::Celesto, "celesto"),
         (ProviderKind::Wasmcloud, "wasmcloud"),
         (ProviderKind::Mock, "mock"),
     ];
@@ -113,6 +115,7 @@ fn provider_and_tier_mappings_are_bidirectional() {
                 ProviderKind::Vercel,
                 ProviderKind::Space,
                 ProviderKind::DarwinVm,
+                ProviderKind::DockerSandboxes,
                 ProviderKind::Instabox,
             ][..],
         ),
@@ -137,6 +140,17 @@ fn provider_and_tier_mappings_are_bidirectional() {
         ProviderKind::Mock
             .isolation_tiers()
             .contains(&IsolationTier::WasmMicroVm)
+    );
+}
+
+#[test]
+fn celesto_is_microvm_capable_but_not_an_implicit_tier_provider() {
+    let celesto = ProviderKind::Celesto;
+    assert_eq!(celesto.isolation_tiers(), &[IsolationTier::MicroVm]);
+    assert!(celesto.supports_tier(IsolationTier::MicroVm));
+    assert!(
+        !IsolationTier::MicroVm.providers_supporting().contains(&celesto),
+        "generic MicroVm requests must not fall back to operator-metered Celesto capacity"
     );
 }
 

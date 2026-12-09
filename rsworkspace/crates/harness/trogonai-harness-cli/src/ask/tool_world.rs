@@ -255,10 +255,8 @@ macro_rules! assemble_ask_tool_world {
             .unwrap_or_else(|_| unreachable!("AskContext::mode_id always names a registered mode"));
 
         let admission_call = ::trogonai_harness_types::ToolCall::local(
-            ::trogonai_harness_types::ToolCallId::new($crate::ask::tool_world::ADMISSION_CALL_ID)
-                .unwrap_or_else(|_| unreachable!("ADMISSION_CALL_ID is a fixed, non-empty literal")),
-            ::trogonai_harness_types::ToolName::new("bash")
-                .unwrap_or_else(|_| unreachable!("\"bash\" is a fixed, non-empty literal")),
+            const { ::trogonai_harness_types::ToolCallId::from_static($crate::ask::tool_world::ADMISSION_CALL_ID) },
+            const { ::trogonai_harness_types::ToolName::from_static("bash") },
             "{}".to_owned(),
         );
         let machine_parts = match $ctx.tool_machine(&admission_call, &$queued.grants) {

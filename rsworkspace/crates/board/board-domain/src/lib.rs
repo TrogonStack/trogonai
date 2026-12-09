@@ -2,22 +2,39 @@
 //! Aggregates for the agent coordination board.
 
 pub mod artifact;
+pub mod attachment_upload;
 pub mod board;
 pub mod conversation;
 pub mod emoji;
 pub mod filter;
+pub mod handle;
 pub mod issue;
+pub mod issue_book;
 pub mod issue_catalog;
 pub mod issue_form;
 pub mod issue_relationships;
 pub mod issue_status;
+pub mod pull_watcher;
+pub mod reactor;
+pub mod request_binding;
+pub mod reservation;
 pub mod schedule;
+pub mod schema_registry;
+pub mod slack_inbound;
+pub mod subscription;
 pub mod task;
+pub mod task_claim;
+pub mod task_completion;
+pub mod task_graph;
+pub mod task_reactor;
 pub mod tenant_definitions;
 pub mod thread;
+pub mod view_catalog;
 pub mod watcher;
+pub mod watcher_dead_letter;
 
 mod assignments;
+pub use assignments::Assignments;
 mod board_error;
 mod channel_path;
 mod channel_pattern;
@@ -37,5 +54,7 @@ mod option_definition;
 mod permission;
 mod principal;
 mod principal_id;
+mod principal_proto;
 mod thread_error;
+pub mod transfer_process;
 mod watcher_error;

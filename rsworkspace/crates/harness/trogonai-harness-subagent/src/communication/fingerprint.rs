@@ -31,6 +31,10 @@ impl PreparedFingerprint {
             hash_string(&mut hasher, preview);
         }
         hash_optional_string(&mut hasher, request.command());
+        if let Some(programs) = request.repository_git_programs_text() {
+            hasher.update(b"repository-git-programs\0");
+            hash_string(&mut hasher, &programs);
+        }
         hash_bool(&mut hasher, request.amendment_allowed());
         match request.file() {
             Some(file) => hash_file(&mut hasher, file),

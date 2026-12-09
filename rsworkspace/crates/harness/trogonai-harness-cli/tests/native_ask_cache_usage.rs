@@ -1,4 +1,5 @@
 //! Native ask JSON preserves the cache counters a gateway actually reports.
+#![allow(clippy::panic, clippy::unwrap_used)]
 
 use std::io::{Read, Write};
 use std::net::TcpListener;

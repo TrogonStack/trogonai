@@ -51,6 +51,8 @@ mod authority_reads;
 /// Executable optional component roles with explicit host grants.
 pub mod component_roles;
 mod context_service;
+mod definitions;
+pub use definitions::{BuiltinDefinitions, DefinitionSource, DirectoryDefinitions, NoDefinitions};
 pub mod durable_journal;
 pub mod guest_journal;
 pub mod headless;
@@ -81,6 +83,7 @@ pub mod provider_conversion;
 mod relationship_records;
 pub mod residency;
 mod session_writers;
+mod workspace_git_programs;
 pub use language_service::LanguageOpenFn;
 pub use session_writers::WriterBackend;
 mod language_service;
@@ -189,6 +192,7 @@ pub struct HostState {
     available_capabilities: BTreeSet<Capability>,
     clipboard: Option<String>,
     telemetry: Option<Arc<dyn trogonai_harness_telemetry::TelemetrySink>>,
+    definitions: Arc<dyn DefinitionSource>,
     limits: StoreLimits,
     interruption: Interruption,
 }
@@ -354,6 +358,22 @@ pub trait HostPolicy: Send + Sync + 'static {
         Err(core::trogonstack::trogonai::workspace::WorkspaceError::Denied)
     }
 
+    /// What the repository's git config would make a workspace command run.
+    ///
+    /// The default cannot say.
+    fn git_programs(
+        &self,
+        _command: String,
+    ) -> BoxFuture<
+        '_,
+        Result<
+            core::trogonstack::trogonai::workspace::RepositoryGitPrograms,
+            core::trogonstack::trogonai::workspace::WorkspaceError,
+        >,
+    > {
+        Box::pin(async { Err(core::trogonstack::trogonai::workspace::WorkspaceError::Unavailable) })
+    }
+
     /// Authorizes access to prompt history.
     fn history_access(&self) -> Result<(), core::trogonstack::trogonai::prompt_history::HistoryError> {
         Err(core::trogonstack::trogonai::prompt_history::HistoryError::Unavailable)
@@ -468,6 +488,32 @@ pub trait NativeWorkspaceExecutor: Send + Sync + 'static {
             let timeout_ms = u32::try_from(request.timeout.as_millis())
                 .map_err(|_| core::trogonstack::trogonai::workspace::WorkspaceError::InvalidInput)?;
             self.execute(request.command, timeout_ms)
+        })
+    }
+
+    /// What the repository's git config would make `command` run, were it
+    /// run here: read from the directory [`Self::workspace_info`] names as
+    /// where commands run.
+    fn git_programs(
+        &self,
+        command: String,
+    ) -> BoxFuture<
+        '_,
+        Result<
+            core::trogonstack::trogonai::workspace::RepositoryGitPrograms,
+            core::trogonstack::trogonai::workspace::WorkspaceError,
+        >,
+    > {
+        Box::pin(async move {
+            let info = self
+                .workspace_info()?
+                .ok_or(core::trogonstack::trogonai::workspace::WorkspaceError::Unavailable)?;
+            Ok(workspace_git_programs::repository_git_programs(
+                &command,
+                std::path::Path::new(&info.cwd),
+                &trogonai_harness_host_native::NativeFileSystem,
+            )
+            .await)
         })
     }
 }
@@ -868,6 +914,22 @@ impl HostPolicy for NativeHostPolicy {
             .as_ref()
             .ok_or(core::trogonstack::trogonai::workspace::WorkspaceError::Denied)?
             .execute(command, timeout_ms)
+    }
+
+    fn git_programs(
+        &self,
+        command: String,
+    ) -> BoxFuture<
+        '_,
+        Result<
+            core::trogonstack::trogonai::workspace::RepositoryGitPrograms,
+            core::trogonstack::trogonai::workspace::WorkspaceError,
+        >,
+    > {
+        match self.capabilities.workspace_executor.as_ref() {
+            Some(executor) => executor.git_programs(command),
+            None => Box::pin(async { Err(core::trogonstack::trogonai::workspace::WorkspaceError::Denied) }),
+        }
     }
 
     fn history_access(&self) -> Result<(), core::trogonstack::trogonai::prompt_history::HistoryError> {
@@ -1441,6 +1503,7 @@ impl HostState {
             available_capabilities: BTreeSet::new(),
             clipboard: None,
             telemetry: None,
+            definitions: Arc::new(NoDefinitions),
             limits: ResourceBudget::default().store_limits(),
             interruption: Interruption::default(),
         }
@@ -1454,6 +1517,14 @@ impl HostState {
     #[must_use]
     pub fn with_telemetry_sink(mut self, sink: Arc<dyn trogonai_harness_telemetry::TelemetrySink>) -> Self {
         self.telemetry = Some(sink);
+        self
+    }
+
+    /// Serves the guest's agent definition from `source`. Without one the
+    /// guest runs with no system prompt and no turn guidance.
+    #[must_use]
+    pub fn with_definitions(mut self, source: Arc<dyn DefinitionSource>) -> Self {
+        self.definitions = source;
         self
     }
 

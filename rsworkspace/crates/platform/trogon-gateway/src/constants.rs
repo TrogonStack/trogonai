@@ -26,7 +26,7 @@ pub const SENTRY_MAX_ACK_TIMEOUT_SECS: u64 = 1;
 
 pub const SLACK_RESTART_BACKOFF: RestartBackoff = RestartBackoff::new(Duration::from_secs(1), Duration::from_secs(30));
 
-pub const METER_NAME: &str = "trogon-gateway";
+pub const METER_NAME: &str = "trogonai-gateway";
 
 pub const CREDENTIAL_MANAGEMENT_ADMIN_TOKEN: &str = "TROGON_GATEWAY_CREDENTIAL_MANAGEMENT_ADMIN_TOKEN";
 pub const OPENBAO_ADDR: &str = "OPENBAO_ADDR";

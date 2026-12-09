@@ -38,6 +38,31 @@ message State {
 // material or personal data (ADR#0092 Decisions 8 and 9).
 message Connection {
   option (buf.validate.message).cel = {
+    id: "connection_state.provisioned_binding"
+    message: "qualification belongs to the Connection reservation and its immutable owner"
+    expression: "!has(this.authorization.provisioning) || (this.authorization.provisioning.connection.connection_id == this.id && this.authorization.provisioning.connection.resource_parent == this.resource_parent && this.authorization.provisioning.connection.connector_release_ref.resource_parent == this.connector_release_ref.resource_parent && this.authorization.provisioning.owner == this.owner)"
+  };
+  option (buf.validate.message).cel = {
+    id: "connection_state.exchange_owner"
+    message: "a delegated exchange belongs to its person owner"
+    expression: "!has(this.configuration.configuration.authentication.user_exchange) || has(this.owner.person)"
+  };
+  option (buf.validate.message).cel = {
+    id: "connection_state.exchange_bindings"
+    message: "the exchange actor app is in the platform or custody project and any linked source is a different Connection"
+    expression: "(!has(this.configuration.configuration.authentication.user_exchange.actor_app_ref.resource_parent.project) || this.configuration.configuration.authentication.user_exchange.actor_app_ref.resource_parent.project == this.resource_parent) && (!has(this.configuration.configuration.authentication.user_exchange.linked_grant) || this.configuration.configuration.authentication.user_exchange.linked_grant.connection_id != this.id || this.configuration.configuration.authentication.user_exchange.linked_grant.resource_parent != this.resource_parent)"
+  };
+  option (buf.validate.message).cel = {
+    id: "connection_state.qualified_subject"
+    message: "qualified access has the configured provider subject and own-grant activation has separate source and access roles"
+    expression: "(!(has(this.authorization.provisioning) || has(this.configuration.configuration.authentication.user_exchange)) || (has(this.authorization.provider_account) && this.authorization.provider_account.subject_kind == this.configuration.configuration.actor_subject_kind)) && (!has(this.configuration.configuration.authentication.user_exchange.own_grant) || this.authorization.bindings.size() >= 2)"
+  };
+  option (buf.validate.message).cel = {
+    id: "connection_state.provisioned_method"
+    message: "headless exchange requires custody qualification and a machine qualification pins a non-user account and provider app"
+    expression: "(!has(this.configuration.configuration.authentication.user_exchange) || has(this.configuration.configuration.authentication.user_exchange.own_grant) || has(this.authorization.provisioning)) && (!has(this.authorization.provisioning) || ((!has(this.configuration.configuration.authentication.client_credentials) || (has(this.configuration.configuration.provider_app_ref) && this.configuration.configuration.actor_subject_kind != 1 && !has(this.authorization.provisioning.owner.person))) && (!has(this.configuration.configuration.authentication.user_exchange) || has(this.authorization.provisioning.owner.person))))"
+  };
+  option (buf.validate.message).cel = {
     id: "connection_state.stage_promotion_target"
     message: "attempt authorization protection matches the connection and custody parent"
     expression: "!has(this.authorization) || !has(this.authorization.stage_promotion_protection) || (this.authorization.stage_promotion_protection.binding.connection_id == this.id && this.authorization.stage_promotion_protection.binding.attempt_ref.resource_parent == this.resource_parent)"
@@ -45,7 +70,7 @@ message Connection {
   option (buf.validate.message).cel = {
     id: "connection_state.attempt_for_oauth"
     message: "OAuth, MCP and app installation configuration require an attempt authorization"
-    expression: "!has(this.configuration) || ((has(this.configuration.configuration.authentication.oauth_authorization_grant) || has(this.configuration.configuration.authentication.mcp_oauth) || has(this.configuration.configuration.authentication.app_installation)) == has(this.authorization.attempt_id))"
+    expression: "!has(this.configuration) || ((has(this.configuration.configuration.authentication.oauth_authorization_grant) || has(this.configuration.configuration.authentication.mcp_oauth) || has(this.configuration.configuration.authentication.app_installation) || has(this.configuration.configuration.authentication.user_exchange.own_grant)) == has(this.authorization.attempt_id))"
   };
   reserved 2;
   reserved project_id;
@@ -123,7 +148,10 @@ message Connection {
   trogonai.connections.types.v1alpha1.ProviderAppRef provider_app_ref = 6;
   trogonai.connections.connections.v1alpha1.CommittedConfiguration configuration = 7;
   // The current record. Its granted_authority is replaced in place by a
-  // custody-reported reduction or restoration (R7).
+  // custody-reported reduction or restoration (R7). UpgradeConnector keeps
+  // the old qualification as historical evidence. Broker use requires its
+  // exact release and configuration digest to match the current pins, so a
+  // changed headless profile requires requalification before further use.
   trogonai.connections.connections.v1alpha1.AuthorizationRecord authorization = 8;
   trogonai.connections.connections.v1alpha1.McpProtectedResource mcp_protected_resource = 9;
   // The exact hosts the owner last acknowledged for an MCP connection. An

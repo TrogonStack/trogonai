@@ -1,4 +1,5 @@
 use std::time::{Duration, SystemTime};
+use trogonai_proto::secrets::exchange::v1alpha1::TrustedAccessDeliveryProfile;
 
 use buffa::MessageField;
 use buffa_types::TimestampError;
@@ -33,6 +34,20 @@ fn refuses_an_empty_sealed_value() {
     assert!(matches!(
         refused,
         ReleaseError::InvalidResponse(InvalidReleaseResponseError::EmptySealedValue)
+    ));
+}
+
+#[test]
+fn refuses_a_profiled_reply_on_the_raw_release_path() {
+    let service = XKey::new();
+    let requester = XKey::new();
+    let mut access = sealed_access(&service, &requester, VALUE.as_bytes(), in_a_minute());
+    access.delivery_profile = Some(TrustedAccessDeliveryProfile::XkeyBoundMcpAccessV1.into());
+
+    let refused = ReleasedValue::open(access, &requester, &pinned(&service), now()).unwrap_err();
+    assert!(matches!(
+        refused,
+        ReleaseError::InvalidResponse(InvalidReleaseResponseError::UnsupportedDeliveryProfile)
     ));
 }
 

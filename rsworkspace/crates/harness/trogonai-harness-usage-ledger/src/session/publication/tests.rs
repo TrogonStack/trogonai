@@ -10,10 +10,11 @@ use trogonai_harness_types::{GatewayTimestamp, GenerationCost, GenerationId, Gen
 
 use trogonai_harness_host::trace::CapturingTraceSink;
 
+use crate::report::Completeness;
 use crate::report::IncidentKind;
 use crate::session::ledger::DeliveryOutcome;
 use crate::session::ledger::Ledger;
-use crate::session::usage::{Availability, GatewayOrigin};
+use crate::session::usage::GatewayOrigin;
 
 use super::*;
 
@@ -156,7 +157,7 @@ fn a_fact_the_profile_refused_leaves_the_totals_alone() {
     let result = block_on(publisher.publish_fact(&record("A", "rust/provider-model")));
 
     assert_eq!(result, PublicationResult::Failed);
-    assert_eq!(ledger.borrow_mut().billing(), Availability::Complete);
+    assert_eq!(ledger.borrow_mut().billing(), Completeness::Complete);
 }
 
 #[test]
@@ -182,7 +183,7 @@ fn keeping_the_same_fact_twice_is_what_a_retry_looks_like() {
     held.stage_publication_backlog(&fact).expect("the same fact");
 
     assert_eq!(held.publication_backlog().len(), 1);
-    assert_eq!(held.billing(), Availability::Pending);
+    assert_eq!(held.billing(), Completeness::Pending);
 }
 
 #[test]
@@ -196,7 +197,7 @@ fn two_accounts_of_one_generation_leave_the_session_unable_to_vouch_for_itself()
     let refused = held.stage_publication_backlog(&record("A", "provider/other"));
 
     assert_eq!(refused, Err(crate::session::ledger::LedgerError::ConflictingIdentity));
-    assert_eq!(held.billing(), Availability::Incomplete);
+    assert_eq!(held.billing(), Completeness::Incomplete);
     assert_eq!(held.snapshot().incidents.len(), 1);
 }
 
@@ -269,7 +270,7 @@ fn a_fact_the_profile_took_settles_the_session_and_stops_being_held() {
     let mut held = ledger.borrow_mut();
     assert!(held.publication_backlog().is_empty());
     assert!(held.pending().is_empty());
-    assert_eq!(held.billing(), Availability::Complete);
+    assert_eq!(held.billing(), Completeness::Complete);
     let snapshot = held.snapshot();
     assert_eq!(snapshot.tokens.input(), 11, "the cache read counts as input");
     assert_eq!(snapshot.tokens.output(), 3, "the reasoning counts as output");
@@ -333,7 +334,7 @@ fn a_fact_the_profile_refused_stays_held_and_the_generation_stays_outstanding() 
     let held = ledger.borrow_mut();
     assert_eq!(held.publication_backlog().len(), 1);
     assert_eq!(held.pending().len(), 1);
-    assert_eq!(held.billing(), Availability::Pending);
+    assert_eq!(held.billing(), Completeness::Pending);
     assert!(
         !outcome.checkpoint_owed,
         "a flush that changed nothing has nothing to write down"
@@ -355,7 +356,7 @@ fn a_fact_the_totals_refuse_after_the_profile_took_it_is_given_up_on() {
     let mut held = ledger.borrow_mut();
     assert!(held.publication_backlog().is_empty());
     assert_eq!(held.pending().len(), 1, "the cost was never counted");
-    assert_eq!(held.billing(), Availability::Incomplete);
+    assert_eq!(held.billing(), Completeness::Incomplete);
     assert_eq!(
         held.snapshot().incidents,
         [Incident {

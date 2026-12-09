@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! The contracts that keep the crate graph acyclic.
 //!
 //! Rust crates cannot be cyclic, so every shared type and every inverted
@@ -53,10 +55,11 @@ pub use gateway::{ProviderReplayError, reasoning_wire_value, select_replay_parts
 pub use hook::{
     AttentionKind, AttentionRequiredHandler, AttentionRequiredInput, CONTINUATION_PREFIX, DuplicateHandlerName,
     DuplicateHandlerNameError, HandlerError, HandlerName, Hook, HookKind, InvalidHandlerName, InvalidHandlerNameError,
-    Invocation, MAX_HANDLER_NAME_BYTES, MAX_HOOK_ARGUMENTS_JSON_BYTES, MAX_HOOK_CONTEXT_BYTES, MAX_HOOK_REASON_BYTES,
-    MutationDispatchError, PostTurnEndHandler, PostTurnEndInput, PreToolUseAction, PreToolUseHandler, PreToolUseInput,
-    Scope, ScopeKind, SessionEndHandler, SessionEndInput, SessionStartHandler, SessionStartInput, StopAction,
-    StopHandler, StopInput, TurnStartHandler, TurnStartInput, continuation_message, join_visible_segments,
+    Invocation, MAX_HANDLER_NAME_BYTES, MAX_HOOK_ARGUMENTS_JSON_BYTES, MAX_HOOK_CONTEXT_BYTES,
+    MAX_HOOK_INSTRUCTIONS_BYTES, MAX_HOOK_REASON_BYTES, MutationDispatchError, PostTurnEndHandler, PostTurnEndInput,
+    PreToolUseAction, PreToolUseHandler, PreToolUseInput, PrepareRequestAction, PrepareRequestHandler,
+    PrepareRequestInput, Scope, ScopeKind, SessionEndHandler, SessionEndInput, SessionStartHandler, SessionStartInput,
+    StopAction, StopHandler, StopInput, TurnStartHandler, TurnStartInput, continuation_message, join_visible_segments,
 };
 pub use host_tool_policy::{
     HostToolConcurrency, HostToolEffect, HostToolExecutionPolicy, HostToolReplayPolicy,

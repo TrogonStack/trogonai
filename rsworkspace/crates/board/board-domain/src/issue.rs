@@ -126,8 +126,10 @@ pub enum IssueChange {
     },
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum IssueError {
+    #[error("issue admission attempt cancelled")]
+    AdmissionCancelled,
     #[error("invalid {0}")]
     Invalid(&'static str),
     #[error("issue not found")]
@@ -136,6 +138,8 @@ pub enum IssueError {
     RevisionConflict,
     #[error("idempotency key belongs to a different issue request")]
     KeyConflict,
+    #[error("issue is locked for transfer {transfer_id}")]
+    TransferLocked { transfer_id: String },
     #[error("duplicate references form a cycle")]
     DuplicateCycle,
 }

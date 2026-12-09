@@ -1,5 +1,7 @@
 //! A saved small edit costs the size of its review, not two complete files.
 
+#![allow(clippy::unwrap_used)]
+
 use trogonai_harness_agent::runtime_execution_memory::capture_committed_file_presentation;
 use trogonai_harness_contracts::mutation::MutationOperation;
 use trogonai_harness_text::{

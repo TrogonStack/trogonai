@@ -22,6 +22,8 @@ kubeconform = "0.8.0"
 "cargo:cargo-component" = "0.21.1"
 "cargo:cargo-deny" = "0.19.8"
 "github:bytecodealliance/wasm-tools" = "1.261.0"
+# Composes harness components, such as the core with its shipped definition.
+"github:bytecodealliance/wac" = { version = "0.12.0", bin = "wac" }
 # The wasm32-wasip2 C toolchain for the script sandbox guest. Only the
 # target-prefixed clang goes on PATH so host builds keep the system clang; the
 # Bazel mise hub takes the executable name from `filter_bins` too.
@@ -30,7 +32,7 @@ node = "26.3.0"
 pnpm = "11.5.1"
 python = "3.14.5"
 uv = "0.11.18"
-rust = { version = "1.100.1", profile = "minimal", components = "rustfmt,clippy,llvm-tools-preview", targets = "wasm32-unknown-unknown,wasm32-wasip2" }
+rust = { version = "1.100.1", profile = "minimal", components = "rustfmt,clippy,llvm-tools", targets = "wasm32-unknown-unknown,wasm32-wasip2" }
 
 [tasks]
 build = { description = "Build all", depends = ["build:rust", "build:go", "build:docs", "build:web"] }

@@ -1,0 +1,98 @@
+use std::collections::BTreeSet;
+
+use trogon_decider::{DecisionError, Evolve, evaluate_decision};
+use trogonai_proto::board::threads::v1::TaskOutputIntent;
+
+use super::CompleteTaskWithOutputs;
+use crate::task::TaskCommand;
+use crate::thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadError, ThreadState};
+
+fn command(action: ThreadAction) -> ThreadCommand {
+    ThreadCommand {
+        actor_profile: None,
+        actor_is_workload: false,
+        can_write_locked: false,
+        thread_id: "thr-1".into(),
+        actor: "ada".into(),
+        idempotency_key: None,
+        action,
+    }
+}
+
+fn claimed() -> ThreadState {
+    let mut state = ThreadState::default();
+    for action in [
+        ThreadAction::CreateTask {
+            assignee: None,
+            channel: "dev".into(),
+            content: Content {
+                markdown: "build".into(),
+                ..Default::default()
+            },
+            labels: Labels::new(),
+            needs: BTreeSet::new(),
+        },
+        ThreadAction::Task {
+            command: TaskCommand::Claim { lease_ms: 100 },
+            now_ms: 10,
+        },
+    ] {
+        for event in state.decide(&command(action)).unwrap() {
+            state = state.evolve(&event).unwrap();
+        }
+    }
+    state
+}
+
+fn intent() -> TaskOutputIntent {
+    TaskOutputIntent {
+        issue_id: "thr-issue".into(),
+        created_at_ms: 20,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn completion_carries_the_output_intent() {
+    let completion = CompleteTaskWithOutputs {
+        command: command(ThreadAction::Task {
+            command: TaskCommand::Complete { epoch: 1 },
+            now_ms: 20,
+        }),
+        outputs: intent(),
+    };
+    let (_, events) = evaluate_decision(claimed(), &completion).unwrap();
+    let mut events = events.into_vec();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].completed_mut().unwrap().outputs.as_option(), Some(&intent()));
+}
+
+#[test]
+fn only_a_task_completion_carries_outputs() {
+    let release = CompleteTaskWithOutputs {
+        command: command(ThreadAction::Task {
+            command: TaskCommand::Release { epoch: 1 },
+            now_ms: 20,
+        }),
+        outputs: intent(),
+    };
+    assert!(matches!(
+        evaluate_decision(claimed(), &release),
+        Err(DecisionError::Decide(ThreadError::Invalid(_)))
+    ));
+}
+
+#[test]
+fn a_stale_epoch_is_rejected_by_the_thread() {
+    let stale = CompleteTaskWithOutputs {
+        command: command(ThreadAction::Task {
+            command: TaskCommand::Complete { epoch: 2 },
+            now_ms: 20,
+        }),
+        outputs: intent(),
+    };
+    assert!(matches!(
+        evaluate_decision(claimed(), &stale),
+        Err(DecisionError::Decide(ThreadError::Task(_)))
+    ));
+}

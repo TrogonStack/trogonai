@@ -36,6 +36,7 @@ const area = computed(() => {
 
 .product-header h1 {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin: 0;
@@ -47,6 +48,7 @@ const area = computed(() => {
 }
 
 .product-header__status {
+  white-space: nowrap;
   padding: 4px 12px;
   border-radius: 999px;
   background: var(--vp-c-bg-soft);

@@ -252,6 +252,59 @@ fn a_rejected_version_is_only_an_answer_while_negotiating() {
     assert!(answer.version_error);
 }
 
+fn discovering(harness: &Harness, body: &str) -> Result<PostResponse, PostError> {
+    let mut options = harness.options(body);
+    options.allowances.version_error = true;
+    options.allowances.discovery_mismatch = true;
+    harness.run(options)
+}
+
+#[test]
+fn a_discovery_refusal_that_is_not_a_modern_error_marks_a_legacy_server() {
+    // The 2026-07-28 Streamable HTTP binding: on 400, fall back to
+    // `initialize` unless the body is a recognized modern JSON-RPC error.
+    let probe = request_body("server/discover", "");
+    let legacy_refusals = [
+        // The Python SDK (FastMCP included) names no request it could match.
+        answered(
+            400,
+            r#"{"jsonrpc":"2.0","id":"server-error","error":{"code":-32600,"message":"Bad Request: Missing session ID"}}"#,
+        ),
+        answered(
+            400,
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32600,"message":"Invalid Request"}}"#,
+        ),
+        answered(
+            400,
+            r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"Session expired"}}"#,
+        ),
+        ScriptedReply::new(400)
+            .header("content-type", "text/html")
+            .body(b"<h1>Bad Request</h1>"),
+        ScriptedReply::new(400)
+            .header("content-type", "text/plain")
+            .body(b"Invalid or missing session ID"),
+        ScriptedReply::new(400),
+    ];
+    for reply in legacy_refusals {
+        let harness = Harness::answering(reply);
+        let answer = discovering(&harness, &probe).expect("a legacy refusal is an answer");
+        assert!(answer.discovery_mismatch_status, "{answer:?}");
+        assert!(!answer.version_error);
+    }
+}
+
+#[test]
+fn a_modern_discovery_refusal_stays_modern() {
+    let probe = request_body("server/discover", "");
+    let unsupported = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2025-11-25"],"requested":"2026-07-28"}}}"#;
+    let harness = Harness::answering(answered(400, unsupported));
+    let answer = discovering(&harness, &probe).expect("a modern refusal is an answer");
+    assert!(answer.version_error);
+    assert!(!answer.discovery_mismatch_status);
+    assert_eq!(answer.body, unsupported);
+}
+
 #[test]
 fn nothing_at_the_address_is_only_an_answer_while_discovering() {
     let body = request_body("tools/list", "");

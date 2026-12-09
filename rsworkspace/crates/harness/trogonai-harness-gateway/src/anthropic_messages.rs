@@ -16,8 +16,8 @@ use crate::chat_stream_types::{
     caller_deadline, capped_limits, head_deadline,
 };
 use crate::refusal::read_refusal;
-use crate::responses_stream::{StreamFailureKind, failure_kind};
 use crate::stream_decode::{ProtocolReducer, bounded, decode_with};
+use crate::stream_failure::{StreamFailureKind, failure_kind};
 
 mod constants;
 use constants::{NO_CREDIT_NEEDLE, REFUSED_THINKING_NEEDLES};
@@ -41,6 +41,7 @@ pub(crate) fn encode(
             supports_vision: metadata.and_then(|metadata| metadata.supports_vision).unwrap_or(false),
             thinking: metadata.map(|metadata| metadata.thinking).unwrap_or_default(),
             thinking_binding: options.thinking_binding,
+            cache_ttl: options.cache_ttl,
             model_max_tokens: metadata.and_then(|metadata| metadata.max_output_tokens),
             replay_thinking,
         },

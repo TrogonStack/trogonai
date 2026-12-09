@@ -1,6 +1,7 @@
 //! Drives the real `trogonai-agent acp` binary: a correction steered into a running turn
 //! is replayed to the model in every later request in the envelope it first
 //! arrived in.
+#![allow(clippy::expect_used)]
 
 use std::time::{Duration, Instant};
 

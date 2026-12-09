@@ -332,9 +332,9 @@ impl LoadedWritableSession {
                     .saturating_add(reply.usage.output_tokens.unwrap_or(0));
                 self.state.updated_at = UnixMillis::new(timestamp_ms);
                 self.position.through_seq =
-                    NonZeroU64::new(self.conversation_writer.last_seq().max(1)).expect("usage frame has sequence");
+                    NonZeroU64::new(self.conversation_writer.last_seq()).unwrap_or(NonZeroU64::MIN);
                 self.position.through_event_log_bytes =
-                    NonZeroU64::new(self.conversation_writer.committed_bytes().max(1)).expect("usage frame has bytes");
+                    NonZeroU64::new(self.conversation_writer.committed_bytes()).unwrap_or(NonZeroU64::MIN);
                 self.freshly_started = false;
                 Ok(self.position)
             }
@@ -357,10 +357,9 @@ impl LoadedWritableSession {
                 self.state.task_contract = next;
                 self.state.updated_at = UnixMillis::new(timestamp_ms);
                 self.position.through_seq =
-                    NonZeroU64::new(self.conversation_writer.last_seq().max(1)).expect("contract frame has sequence");
+                    NonZeroU64::new(self.conversation_writer.last_seq()).unwrap_or(NonZeroU64::MIN);
                 self.position.through_event_log_bytes =
-                    NonZeroU64::new(self.conversation_writer.committed_bytes().max(1))
-                        .expect("contract frame has bytes");
+                    NonZeroU64::new(self.conversation_writer.committed_bytes()).unwrap_or(NonZeroU64::MIN);
                 self.freshly_started = false;
                 Ok(self.position)
             }
@@ -426,8 +425,8 @@ impl LoadedWritableSession {
                 .append_context_compaction(timestamp_ms, summary, None, retained_from)
                 .await?;
         }
-        if self.conversation_writer.failure().is_some() {
-            return Err(self.conversation_writer.failure().unwrap().as_error().into());
+        if let Some(failure) = self.conversation_writer.failure() {
+            return Err(failure.as_error().into());
         }
         self.finish_conversation_commit(timestamp_ms, tracer).await
     }
@@ -535,8 +534,8 @@ impl LoadedWritableSession {
             .append_history_turn_with_usage_totals(timestamp_ms, &payload.turn, compatibility_totals)
             .await?;
         self.write_first_conversation_title(&payload.turn, tracer).await;
-        if self.conversation_writer.failure().is_some() {
-            return Err(self.conversation_writer.failure().unwrap().as_error().into());
+        if let Some(failure) = self.conversation_writer.failure() {
+            return Err(failure.as_error().into());
         }
         if let Some(work_id) = payload.work_id {
             self.state.last_subagent_work_id = Some(work_id);
@@ -558,8 +557,8 @@ impl LoadedWritableSession {
             );
             return Err(ConversationWriterFailure::SessionPersistenceUncertain.as_error().into());
         }
-        if self.conversation_writer.failure().is_some() {
-            return Err(self.conversation_writer.failure().unwrap().as_error().into());
+        if let Some(failure) = self.conversation_writer.failure() {
+            return Err(failure.as_error().into());
         }
         Ok(position)
     }
@@ -637,11 +636,10 @@ impl LoadedWritableSession {
         self.state.updated_at = UnixMillis::new(timestamp_ms);
         self.position = CommitPosition {
             log_generation: self.position.log_generation,
-            through_seq: NonZeroU64::new(self.conversation_writer.last_seq().max(1))
-                .expect("conversation seq is never zero after a commit"),
+            through_seq: NonZeroU64::new(self.conversation_writer.last_seq()).unwrap_or(NonZeroU64::MIN),
             through_event_id: self.position.through_event_id,
-            through_event_log_bytes: NonZeroU64::new(self.conversation_writer.committed_bytes().max(1))
-                .expect("committed bytes are never zero after a commit"),
+            through_event_log_bytes: NonZeroU64::new(self.conversation_writer.committed_bytes())
+                .unwrap_or(NonZeroU64::MIN),
         };
         self.freshly_started = false;
         Ok(self.position)
@@ -763,7 +761,7 @@ impl LoadedWritableSession {
         if physical.is_none()
             && crate::conversation_storage::read_conversation_metadata(self.log.store())
                 .await?
-                .is_some_and(|metadata| metadata.read_projection.is_some())
+                .is_some_and(|metadata| metadata.needs_logical_reader())
         {
             return Err(LoadedWritableError::Metadata(SessionMetadataError::UnsupportedSchema));
         }
@@ -842,6 +840,7 @@ pub async fn open_conversation_writable_session(
                 files: Vec::new(),
                 turn_summary: None,
                 cancellation_origin: trogonai_harness_types::CancellationOrigin::Turn,
+                definition: None,
             });
             let seq = conversation_writer.append(timestamp_ms, interrupted.clone()).await?;
             replay_scan
@@ -860,16 +859,12 @@ pub async fn open_conversation_writable_session(
     let mut state = load_conversation_state_at_boundary(&store, writable.session_id(), None, Some(replay_window))
         .await?
         .ok_or(ConversationStorageError::InvalidMetadata)?;
-    if state
+    if let Some(checkpoint) = state
         .recovery_checkpoint
         .as_ref()
-        .is_some_and(|checkpoint| checkpoint.cause == ModelRecoveryCause::CompactionPrepared)
+        .filter(|checkpoint| checkpoint.cause == ModelRecoveryCause::CompactionPrepared)
     {
-        let mut turn = state
-            .recovery_checkpoint
-            .as_ref()
-            .expect("compaction_prepared checkpoint is present")
-            .interrupted_turn();
+        let mut turn = checkpoint.interrupted_turn();
         let mut capability = SessionChildCapability::init(
             store.handle().clone(),
             ".".to_owned(),
@@ -908,10 +903,9 @@ pub async fn open_conversation_writable_session(
     }
     let position = CommitPosition {
         log_generation: EventIdentifier::generate(entropy),
-        through_seq: NonZeroU64::new(conversation_writer.last_seq().max(1)).expect("conversation seq is never zero"),
+        through_seq: NonZeroU64::new(conversation_writer.last_seq()).unwrap_or(NonZeroU64::MIN),
         through_event_id: EventIdentifier::generate(entropy),
-        through_event_log_bytes: NonZeroU64::new(conversation_writer.committed_bytes().max(1))
-            .expect("committed bytes are never zero"),
+        through_event_log_bytes: NonZeroU64::new(conversation_writer.committed_bytes()).unwrap_or(NonZeroU64::MIN),
     };
     Ok(LoadedWritableSession::opened(
         writable,
@@ -1054,10 +1048,9 @@ async fn create_conversation_session_inner(
     write_conversation_control_state(&store, &initial_state, conversation_writer.last_seq()).await?;
     let position = CommitPosition {
         log_generation: EventIdentifier::generate(entropy),
-        through_seq: NonZeroU64::new(conversation_writer.last_seq().max(1)).expect("conversation seq is never zero"),
+        through_seq: NonZeroU64::new(conversation_writer.last_seq()).unwrap_or(NonZeroU64::MIN),
         through_event_id: EventIdentifier::generate(entropy),
-        through_event_log_bytes: NonZeroU64::new(conversation_writer.committed_bytes().max(1))
-            .expect("committed bytes are never zero"),
+        through_event_log_bytes: NonZeroU64::new(conversation_writer.committed_bytes()).unwrap_or(NonZeroU64::MIN),
     };
     Ok(LoadedWritableSession::opened(
         writable,

@@ -20,7 +20,7 @@ trogon-semconv = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 time = { workspace = true }
-tokio = { workspace = true, features = ["time", "io-util", "fs", "net"] }
+tokio = { workspace = true, features = ["time", "io-util", "fs", "net", "sync"] }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
 tracing-opentelemetry = { workspace = true }
@@ -33,6 +33,7 @@ rcgen = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
+opentelemetry_sdk = { workspace = true }
 rcgen = { workspace = true }
 # Links ring next to aws-lc-rs so tests/tls_handshake.rs always meets the two-provider panic that connect prevents.
 rustls = { workspace = true, features = ["ring"] }

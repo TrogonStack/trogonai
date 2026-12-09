@@ -544,7 +544,7 @@ async fn native_schedules_deliver_files_after_broker_restart() -> anyhow::Result
             let state = store
                 .read_thread(&board, &observer, destination.unwrap_or(&message))
                 .await?;
-            let content = state.messages[&message].content.as_ref().unwrap();
+            let content = state.message(&message).unwrap().content.as_option().unwrap();
             assert_eq!(content.attachments[0].id, file);
             assert!(content.markdown.is_empty());
             assert!(occurrences.insert(message));

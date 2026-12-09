@@ -21,4 +21,7 @@ pub struct PlacementCapability {
     /// advertising the same digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env_digest: Option<EnvDigest>,
+    /// The single configured template this worker accepts, in the provider's own naming.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
 }

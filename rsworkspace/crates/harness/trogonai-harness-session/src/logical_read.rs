@@ -936,22 +936,33 @@ pub(crate) async fn image_bindings(
             .memory
             .image_handle()
             .ok_or(ConversationStorageError::InvalidMetadata)?;
-        if capability.is_none() {
-            capability = Some(
-                SessionChildCapability::init(store.handle().clone(), ".".to_owned(), Mode::ReadOnly)
-                    .await
-                    .map_err(|_| ConversationStorageError::InvalidMetadata)?,
-            );
-        }
         let expected = inline_image_binding(&result.memory, handle)?;
-        let (binding, images) =
-            read_image_artifact(capability.as_mut().expect("initialized"), handle, expected.as_ref()).await?;
+        let (binding, images) = read_image_artifact(
+            read_capability(store, &mut capability).await?,
+            handle,
+            expected.as_ref(),
+        )
+        .await?;
         if !result.memory.images().is_empty() && result.memory.images() != images.as_slice() {
             return Err(ConversationStorageError::InvalidMetadata);
         }
         bindings.insert(handle.to_owned(), binding);
     }
     Ok(bindings)
+}
+
+/// The read-only capability a check reads stored artifacts through, opened the first time one needs it.
+async fn read_capability<'a>(
+    store: &PrivateStore,
+    capability: &'a mut Option<SessionChildCapability>,
+) -> Result<&'a mut SessionChildCapability, ConversationStorageError> {
+    let opened = match capability.take() {
+        Some(opened) => opened,
+        None => SessionChildCapability::init(store.handle().clone(), ".".to_owned(), Mode::ReadOnly)
+            .await
+            .map_err(|_| ConversationStorageError::InvalidMetadata)?,
+    };
+    Ok(capability.insert(opened))
 }
 
 pub(crate) async fn verify_checkpoint(
@@ -972,14 +983,7 @@ pub(crate) async fn verify_checkpoint(
             }
         }
         if result.memory.image_handle().is_some() || result.memory.output().handle().is_some() {
-            if capability.is_none() {
-                capability = Some(
-                    SessionChildCapability::init(store.handle().clone(), ".".to_owned(), Mode::ReadOnly)
-                        .await
-                        .map_err(|_| ConversationStorageError::InvalidMetadata)?,
-                );
-            }
-            let cap = capability.as_mut().expect("initialized");
+            let cap = read_capability(store, &mut capability).await?;
             if let Some(handle) = result.memory.image_handle() {
                 let expected = inline_image_binding(&result.memory, handle)?;
                 let (_, images) = read_image_artifact(cap, handle, expected.as_ref()).await?;
@@ -1013,16 +1017,13 @@ pub(crate) async fn verify_stored(
         };
         for result in execution.tool_steps.iter().flat_map(|step| &step.tool_results) {
             if let Some(handle) = result.memory.image_handle() {
-                if capability.is_none() {
-                    capability = Some(
-                        SessionChildCapability::init(store.handle().clone(), ".".to_owned(), Mode::ReadOnly)
-                            .await
-                            .map_err(|_| ConversationStorageError::InvalidMetadata)?,
-                    );
-                }
                 let expected = inline_image_binding(&result.memory, handle)?;
-                let (binding, images) =
-                    read_image_artifact(capability.as_mut().expect("initialized"), handle, expected.as_ref()).await?;
+                let (binding, images) = read_image_artifact(
+                    read_capability(store, &mut capability).await?,
+                    handle,
+                    expected.as_ref(),
+                )
+                .await?;
                 if !result.memory.images().is_empty() && result.memory.images() != images.as_slice() {
                     return Err(ConversationStorageError::InvalidMetadata);
                 }
@@ -1034,14 +1035,7 @@ pub(crate) async fn verify_stored(
             let projection = projection(result, &bindings).map_err(|_| ConversationStorageError::InvalidMetadata)?;
             let descriptor = crate::conversation_event::conversation_tool_result(result)
                 .map_err(|_| ConversationStorageError::InvalidMetadata)?;
-            if capability.is_none() {
-                capability = Some(
-                    SessionChildCapability::init(store.handle().clone(), ".".to_owned(), Mode::ReadOnly)
-                        .await
-                        .map_err(|_| ConversationStorageError::InvalidMetadata)?,
-                );
-            }
-            let body = read_body(capability.as_mut().expect("initialized"), &descriptor, &projection).await?;
+            let body = read_body(read_capability(store, &mut capability).await?, &descriptor, &projection).await?;
             if body != result.output {
                 return Err(ConversationStorageError::InvalidMetadata);
             }

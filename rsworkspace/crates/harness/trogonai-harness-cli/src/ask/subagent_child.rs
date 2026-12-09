@@ -216,8 +216,8 @@ where
         };
 
         let synthetic_call = ToolCall::local(
-            ToolCallId::new(CHILD_TOOL_WORLD_CALL_ID).expect("a valid call id"),
-            ToolName::new("bash").expect("a valid tool name"),
+            const { ToolCallId::from_static(CHILD_TOOL_WORLD_CALL_ID) },
+            const { ToolName::from_static("bash") },
             "{}".to_owned(),
         );
         let mut child_grants = SessionGrants::new();
@@ -303,15 +303,10 @@ where
             host,
             tools,
             system_prompt: self.ctx.cfg.prompt_policy.system_prompt().to_owned(),
-            model_prompt_overlay: self
-                .ctx
-                .cfg
-                .prompt_policy
-                .model_prompt_overlay(admission.model.as_str())
-                .map(str::to_owned),
             skills_prompt_section: self.ctx.subagent_skills_prompt.clone(),
             explicit_skills_prompt_section: self.ctx.subagent_explicit_skills_prompt.clone(),
             turn_guidance: self.ctx.cfg.prompt_policy.turn_guidance().to_owned(),
+            definition: Some(self.ctx.cfg.prompt_policy.digest()),
             gateway_tools_json: trogonai_harness_gateway::tool_declarations_json(&child_projection.tools),
             custom_tool_guidance: child_projection.guidance,
             context_providers: &[],

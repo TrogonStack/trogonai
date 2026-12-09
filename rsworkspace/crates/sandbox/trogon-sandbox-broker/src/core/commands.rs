@@ -183,8 +183,7 @@ impl BrokerCore {
         } else {
             None
         };
-        let wait_limit =
-            tokio::time::Instant::now() + run_command_dispatch_timeout(record.deadline, req, SystemTime::now());
+        let wait_limit = tokio::time::Instant::now() + run_command_dispatch_timeout(record, req, SystemTime::now());
         let claimed = loop {
             let claim = match self.command_launches.claim(&req.lease_id, key, &fingerprint).await {
                 Ok(claim) => claim,
@@ -235,7 +234,7 @@ impl BrokerCore {
                 // Nothing finishes a launch whose broker crashed mid-dispatch.
                 // Past any timeout the first dispatch could still be inside,
                 // its outcome is unknown, and that is what every retry replays.
-                LaunchState::Pending if launch_lost(record.deadline, req, &existing, now) => {
+                LaunchState::Pending if launch_lost(record, req, &existing, now) => {
                     let lost = CommandLaunch::new(
                         fingerprint.clone(),
                         LaunchState::Done {
@@ -537,7 +536,7 @@ impl BrokerCore {
         }
         self.touch_activity(record, false).await;
         let subject = trogon_sandbox_protocol::subjects::provider_run_command(record.provider, lease_id);
-        let timeout = run_command_dispatch_timeout(record.deadline, req, started);
+        let timeout = run_command_dispatch_timeout(record, req, started);
         let sent = match (authority, self.dispatch_signer.as_ref()) {
             (Some(authority), Some(signer)) => {
                 let auth = match signer.sign_verb(&subject, &body, &authority.scope()) {

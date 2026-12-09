@@ -775,6 +775,8 @@ async fn serve_transparent(
             _ = shutdown.changed() => break,
             accepted = listener.accept() => {
                 let (stream, peer_addr) = accepted?;
+                // No Nagle delay on the client leg; see `dial::marked_socket`.
+                let _ = stream.set_nodelay(true);
                 connections.spawn(style.scope(handle_accepted_connection(
                     stream,
                     peer_addr,

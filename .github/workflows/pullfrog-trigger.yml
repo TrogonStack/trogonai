@@ -3,14 +3,16 @@ name: Pullfrog trigger
 # Asks pullfrog.yml for a review each time a pull request from a branch of this
 # repository is opened or pushed to. The review itself has to run as a
 # workflow_dispatch on main, because that is the only shape its tailnet and
-# Secret Manager grants admit, so this job only dispatches it.
+# Secret Manager grants admit, so this job only dispatches it. After the first
+# review it asks for a re-review of only what changed since the commit Pullfrog
+# last reviewed.
 #
 # The job holds no secrets and no OIDC token, only a GITHUB_TOKEN that can
-# start a workflow, and it runs the dispatch task as it is on main. Whatever a
-# pull request changes here, the review still runs pullfrog.yml from main, and
-# anyone who can push a branch to this repository can already dispatch it by
-# hand. Forks are skipped: their runs get a read-only token, and their authors
-# have no write access here.
+# start a workflow and read pull requests, and it runs the dispatch task as it
+# is on main. Whatever a pull request changes here, the review still runs
+# pullfrog.yml from main, and anyone who can push a branch to this repository
+# can already dispatch it by hand. Forks are skipped: their runs get a read-only
+# token, and their authors have no write access here.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -27,6 +29,8 @@ jobs:
     permissions:
       actions: write
       contents: read
+      # Reads Pullfrog's earlier reviews to find the commit it last reviewed.
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

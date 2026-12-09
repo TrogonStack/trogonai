@@ -285,6 +285,7 @@ fn question(
                 call_id,
                 tool_name,
                 arguments_json,
+                ..
             } => {
                 assert_eq!(call_id.as_str(), "permission-read");
                 assert_eq!(tool_name.as_str(), "read_file");

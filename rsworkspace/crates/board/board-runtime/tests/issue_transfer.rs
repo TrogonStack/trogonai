@@ -180,6 +180,57 @@ async fn reply(store: &Store, who: &Caller, board: &str, thread: &str, id: &str,
 }
 
 #[tokio::test]
+async fn moving_to_the_parent_board_preserves_both_sides_of_the_relationship() -> Result<()> {
+    let (broker_a, broker_b) = tokio::join!(common::Server::start(), common::Server::start());
+    let source = Store::open(broker_a.jetstream().await)
+        .await?
+        .with_board_routes([(B.to_owned(), broker_b.jetstream().await)])?;
+    let who = owner();
+    let callers = Credentials(who.clone(), None);
+    for board in [A, B] {
+        source
+            .for_board(board)
+            .await?
+            .mutate_board(board, &who, BoardAction::Create { name: board.into() })
+            .await?;
+    }
+    let child = source.create_issue(A, &who, data("Child"), None).await?;
+    let parent = source
+        .for_board(B)
+        .await?
+        .create_issue(B, &who, data("Parent"), None)
+        .await?;
+    let linked = source
+        .change_scoped_relationship(
+            A,
+            &callers,
+            &child.id,
+            RelationshipAction::SetParent {
+                parent: format!("{B}/{}", parent.id),
+                before: None,
+            },
+        )
+        .await?;
+    assert_eq!(linked.parent, Some(format!("{B}/{}", parent.id)));
+
+    source
+        .transfer_issue(A, &callers, &child.id, B, None, "reunite")
+        .await?;
+    drop(source);
+    drop(broker_a);
+    let destination = Store::open(broker_b.jetstream().await).await?;
+    assert_eq!(
+        destination.issue_relationships(B, &who, &child.id).await?.parent,
+        Some(parent.id.clone())
+    );
+    assert_eq!(
+        destination.issue_relationships(B, &who, &parent.id).await?.children,
+        [child.id]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_transfer_preserves_identity_and_artifact_history_and_hides_the_old_coordinate() -> Result<()> {
     let broker = common::Server::start().await;
     let js = broker.jetstream().await;
@@ -407,13 +458,13 @@ async fn enrolled_lease_and_racing_transfer_leave_exactly_one_destination_number
         idempotency_key: "claim".into(),
     };
     assert_eq!(queue.claim_next(A, &claim).await?.unwrap().0, blocked.id);
-    let leased = store.read_thread(A, &who, &blocked.id).await?.task;
+    let leased = store.read_thread(A, &who, &blocked.id).await?.task().cloned();
     let err = store
         .transfer_issue(A, &all, &blocked.id, B, None, "blocked")
         .await
         .unwrap_err();
     assert!(err.is::<TransferError>());
-    assert_eq!(store.read_thread(A, &who, &blocked.id).await?.task, leased);
+    assert_eq!(store.read_thread(A, &who, &blocked.id).await?.task(), leased.as_ref());
     assert!(store.list_issues(B, &who).await?.is_empty());
     let good = store.create_issue(A, &who, data("Transferable"), None).await?;
     let (first, second) = tokio::join!(
@@ -647,3 +698,50 @@ async fn triage_history_keeps_duplicate_targets_scoped_and_revalidates_pending_l
     assert_eq!(approved.state, State::Approved);
     Ok(())
 }
+
+#[path = "issue_transfer/saga.rs"]
+mod saga_tests;
+
+#[path = "issue_transfer/snapshots.rs"]
+mod snapshot_tests;
+
+#[path = "issue_transfer/admission.rs"]
+mod admission_tests;
+
+#[tokio::test]
+async fn old_departure_without_a_plan_retires_source_content() -> Result<()> {
+    let broker = common::Server::start().await;
+    let js = broker.jetstream().await;
+    let store = Store::open(js.clone()).await?;
+    let who = owner();
+    boards(&store, &who).await?;
+    let issue = store.create_issue(A, &who, data("old departure"), None).await?;
+    let receipt = store
+        .transfer_issue(A, &Credentials(who, None), &issue.id, B, None, "old-departure")
+        .await?;
+    let stream = js.get_stream("BOARD_EVENTS").await?;
+    let process = format!("trogonai.board.v1.events.{A}.issue_transfer.{}", receipt.transfer_id);
+    let content = format!("trogonai.board.v1.events.{A}.transfer_content.{}", issue.id);
+    // Retain the old binary's durable ledger and remove everything it could not have written before the crash.
+    stream.purge().filter(process).await?;
+    stream.purge().filter(content.clone()).await?;
+    drop(store);
+    let recovered = Store::open(js).await?;
+    recovered.reconcile_issue_transfers().await?;
+    let retired = stream.get_last_raw_message_by_subject(&content).await;
+    assert!(retired.is_ok(), "the old departure left source content active");
+    let retired = retired?;
+    recovered.reconcile_issue_transfers().await?;
+    assert_eq!(
+        stream.get_last_raw_message_by_subject(&content).await?.sequence,
+        retired.sequence
+    );
+    Ok(())
+}
+
+#[path = "issue_transfer/legacy_deletion.rs"]
+mod legacy_deletion_tests;
+
+#[cfg(feature = "test-support")]
+#[path = "issue_transfer/pending_task_deletion_tests.rs"]
+mod pending_task_deletion_tests;

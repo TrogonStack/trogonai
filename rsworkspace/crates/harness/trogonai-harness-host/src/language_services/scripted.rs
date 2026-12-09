@@ -36,11 +36,7 @@ impl ScriptedLanguageServices {
     /// The same services, answering the next request with `report`.
     #[must_use]
     pub fn answering(self, report: DiagnosticsReport) -> Self {
-        self.state
-            .lock()
-            .expect("scripted language services poisoned")
-            .reports
-            .push(report);
+        crate::lock(&self.state).reports.push(report);
         self
     }
 
@@ -49,66 +45,43 @@ impl ScriptedLanguageServices {
     /// [`Unavailable::NoServer`].
     #[must_use]
     pub fn navigating(self, navigation: Navigation) -> Self {
-        self.state
-            .lock()
-            .expect("scripted language services poisoned")
-            .navigations
-            .push(navigation);
+        crate::lock(&self.state).navigations.push(navigation);
         self
     }
 
     /// Every navigation query, in order.
     #[must_use]
     pub fn queries(&self) -> Vec<Query> {
-        self.state
-            .lock()
-            .expect("scripted language services poisoned")
-            .queries
-            .clone()
+        crate::lock(&self.state).queries.clone()
     }
 
     /// Every change the services were told about, in order.
     #[must_use]
     pub fn changes(&self) -> Vec<FileChange> {
-        self.state
-            .lock()
-            .expect("scripted language services poisoned")
-            .changes
-            .clone()
+        crate::lock(&self.state).changes.clone()
     }
 
     /// Every request's paths and view, in order.
     #[must_use]
     pub fn requests(&self) -> Vec<(Vec<std::path::PathBuf>, DiagnosticsView)> {
-        self.state
-            .lock()
-            .expect("scripted language services poisoned")
-            .requests
-            .clone()
+        crate::lock(&self.state).requests.clone()
     }
 
     /// Whether the services were shut down.
     #[must_use]
     pub fn shut_down(&self) -> bool {
-        self.state
-            .lock()
-            .expect("scripted language services poisoned")
-            .shut_down
+        crate::lock(&self.state).shut_down
     }
 }
 
 #[async_trait(?Send)]
 impl LanguageServices for ScriptedLanguageServices {
     async fn changed(&self, change: FileChange) {
-        self.state
-            .lock()
-            .expect("scripted language services poisoned")
-            .changes
-            .push(change);
+        crate::lock(&self.state).changes.push(change);
     }
 
     async fn diagnostics(&self, request: DiagnosticsRequest<'_>) -> DiagnosticsReport {
-        let mut state = self.state.lock().expect("scripted language services poisoned");
+        let mut state = crate::lock(&self.state);
         state.requests.push((request.paths.to_vec(), request.view));
         if state.reports.is_empty() {
             DiagnosticsReport::default()
@@ -118,7 +91,7 @@ impl LanguageServices for ScriptedLanguageServices {
     }
 
     async fn navigate(&self, request: NavigationRequest<'_>) -> Navigation {
-        let mut state = self.state.lock().expect("scripted language services poisoned");
+        let mut state = crate::lock(&self.state);
         state.queries.push(request.query.clone());
         if state.navigations.is_empty() {
             Navigation::Unavailable(Unavailable::NoServer)
@@ -128,9 +101,6 @@ impl LanguageServices for ScriptedLanguageServices {
     }
 
     async fn shutdown(&self) {
-        self.state
-            .lock()
-            .expect("scripted language services poisoned")
-            .shut_down = true;
+        crate::lock(&self.state).shut_down = true;
     }
 }

@@ -111,12 +111,20 @@ module.exports = async function createInspectorTasks(browser) {
 
     await page.getByRole("button", {name: "Disconnect", exact: true}).click();
     await page.getByLabel("Access token").fill(process.env.BOARD_OBSERVER_TOKEN);
+    let composerVisibleDuringReconnect;
+    await page.route(url => url.pathname === new URL(boardUrl + "/threads").pathname, async route => {
+      composerVisibleDuringReconnect = await form.isVisible();
+      await route.continue();
+    }, {times: 1});
     await page.getByRole("button", {name: "Connect", exact: true}).click();
     await form.getByLabel("Channel", {exact: true}).fill("private");
     await form.getByLabel("Task description", {exact: true}).fill("A refused task keeps the draft.");
     const rejected = page.waitForResponse(response => response.url().endsWith("/tasks:change"));
     await form.getByRole("button", {name: "Create task", exact: true}).click();
-    assert.equal((await rejected).status(), 403);
+    const response = await rejected;
+    assert.equal(response.request().postDataJSON().create.post.channel, "private");
+    assert.equal(response.status(), 403);
+    assert.equal(composerVisibleDuringReconnect, false, "the composer waits for the initial channel selection");
     await page.locator("#workspace:not([aria-busy])").waitFor();
     assert.equal(await form.getByLabel("Task description", {exact: true}).inputValue(), "A refused task keeps the draft.");
     assert.equal(await form.getByLabel("Channel", {exact: true}).inputValue(), "private");

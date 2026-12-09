@@ -1,0 +1,1 @@
+pub const DEFAULT_INGRESS_PROCESS_CONCURRENCY: usize = 64;

@@ -1,99 +1,20 @@
-use super::boundary_exit::BoundaryExit;
 use super::eof_signal_reader::EofSignalReader;
+use super::{BoundaryExit, BoundaryRequest, log_notification_error, respond_in_task};
 use crate::agent_handler::AgentHandler;
 use agent_client_protocol::v1::schema::{CancelRequestNotification, ClientNotification, ClientRequest};
-use agent_client_protocol::v1::{ConnectionTo, Dispatch, Responder};
-use agent_client_protocol::{
-    Agent, ByteStreams, Client, ConnectTo, Error, ErrorCode, JsonRpcMessage, JsonRpcRequest, Result, UntypedMessage,
-};
+use agent_client_protocol::v1::{ConnectionTo, Dispatch};
+use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, Error, Result};
 use std::future::Future;
 use std::sync::Arc;
 
-#[derive(Debug, Clone)]
-enum BoundaryRequest {
-    Routed(Box<ClientRequest>),
-    Unsupported(UntypedMessage),
-}
-
-impl JsonRpcMessage for BoundaryRequest {
-    fn matches_method(_method: &str) -> bool {
-        true
-    }
-
-    fn method(&self) -> &str {
-        match self {
-            Self::Routed(request) => request.method(),
-            Self::Unsupported(request) => request.method(),
-        }
-    }
-
-    fn to_untyped_message(&self) -> Result<UntypedMessage> {
-        match self {
-            Self::Routed(request) => request.to_untyped_message(),
-            Self::Unsupported(request) => request.to_untyped_message(),
-        }
-    }
-
-    fn parse_message(method: &str, params: &serde_json::Value) -> Result<Self> {
-        match ClientRequest::parse_message(method, params) {
-            Ok(request) => Ok(Self::Routed(Box::new(request))),
-            Err(error) if error.code == ErrorCode::METHOD_NOT_FOUND => {
-                UntypedMessage::parse_message(method, params).map(Self::Unsupported)
-            }
-            Err(error) => Err(error),
-        }
-    }
-}
-
-impl JsonRpcRequest for BoundaryRequest {
-    type Response = serde_json::Value;
-}
-
-/// Spawns `work` onto the connection's task actor and responds with the
-/// serialized result when it settles, honoring `$/cancel_request`.
-///
-/// Handler callbacks run inline on the SDK dispatch loop, so awaiting bridge
-/// work there would block every subsequent message on the connection,
-/// including the cancellation notification itself. If the peer cancels first,
-/// `work` is dropped and the response is the SDK's standard
-/// `Error::request_cancelled`.
-///
-/// The responder is typed `serde_json::Value` because the [`ClientRequest`]
-/// enum's response type is `serde_json::Value`; typed responses serialize to
-/// the same JSON the SDK's per-type `into_json` produces.
-fn respond_in_task<T: serde::Serialize + Send + 'static>(
-    cx: &ConnectionTo<Client>,
-    responder: Responder<serde_json::Value>,
-    work: impl Future<Output = Result<T>> + Send + 'static,
-) -> Result<()> {
-    cx.spawn(async move {
-        let cancellation = responder.cancellation();
-        let work = async move {
-            let response = work.await?;
-            serde_json::to_value(response).map_err(Error::into_internal_error)
-        };
-        responder.respond_with_result(cancellation.run_until_cancelled(work).await)
-    })
-}
-
-fn log_notification_error(method: &'static str, result: Result<()>) {
-    if let Err(error) = result {
-        tracing::warn!(error = %error, method, "notification handler failed");
-    }
-}
-
 async fn handle_client_dispatch<A: AgentHandler + Send + Sync + 'static>(
     agent: Arc<A>,
-    dispatch: Dispatch<BoundaryRequest, ClientNotification>,
+    dispatch: Dispatch<BoundaryRequest<ClientRequest>, ClientNotification>,
     cx: ConnectionTo<Client>,
 ) -> Result<()> {
     match dispatch {
         Dispatch::Request(request, responder) => {
-            let request = match request {
-                BoundaryRequest::Routed(request) => Some(*request),
-                BoundaryRequest::Unsupported(_) => None,
-            };
-            match request {
+            match request.routed() {
                 Some(ClientRequest::AuthStatusRequest(req)) => {
                     respond_in_task(&cx, responder, async move { agent.auth_status(req).await })
                 }
@@ -210,29 +131,10 @@ where
     R: futures::AsyncRead + Send + Unpin + 'static,
 {
     let (incoming, eof_rx) = EofSignalReader::new(incoming);
-
-    Agent
-        .v1()
-        .on_receive_notification(
-            async move |_notif: CancelRequestNotification, _cx| Ok(()),
-            agent_client_protocol::on_receive_notification!(),
-        )
-        .on_receive_dispatch(
-            {
-                let agent = agent.clone();
-                async move |dispatch: Dispatch<BoundaryRequest, ClientNotification>, cx| {
-                    handle_client_dispatch(agent.clone(), dispatch, cx).await
-                }
-            },
-            agent_client_protocol::on_receive_dispatch!(),
-        )
-        .connect_with(ByteStreams::new(outgoing, incoming), async move |cx| {
-            tokio::select! {
-                result = main_fn(cx) => result.map(BoundaryExit::Main),
-                _ = eof_rx => Ok(BoundaryExit::TransportClosed),
-            }
-        })
-        .await
+    let closed = |_: &ConnectionTo<Client>| async move {
+        let _ = eof_rx.await;
+    };
+    serve_agent(agent, ByteStreams::new(outgoing, incoming), closed, main_fn).await
 }
 
 /// Connects an [`AgentHandler`] implementation to any SDK transport.
@@ -258,6 +160,26 @@ where
     A: AgentHandler + Send + Sync + 'static,
     C: ConnectTo<Agent>,
 {
+    let closed = |cx: &ConnectionTo<Client>| {
+        let cx = cx.clone();
+        async move { cx.incoming_closed().await }
+    };
+    serve_agent(agent, transport, closed, main_fn).await
+}
+
+/// Routes every client message to `agent` until `main_fn` returns or `closed`
+/// reports the transport gone.
+async fn serve_agent<A, C, T, F>(
+    agent: Arc<A>,
+    transport: C,
+    closed: impl FnOnce(&ConnectionTo<Client>) -> F,
+    main_fn: impl AsyncFnOnce(ConnectionTo<Client>) -> Result<T>,
+) -> Result<BoundaryExit<T>>
+where
+    A: AgentHandler + Send + Sync + 'static,
+    C: ConnectTo<Agent>,
+    F: Future<Output = ()>,
+{
     Agent
         .v1()
         .on_receive_notification(
@@ -265,19 +187,16 @@ where
             agent_client_protocol::on_receive_notification!(),
         )
         .on_receive_dispatch(
-            {
-                let agent = agent.clone();
-                async move |dispatch: Dispatch<BoundaryRequest, ClientNotification>, cx| {
-                    handle_client_dispatch(agent.clone(), dispatch, cx).await
-                }
+            async move |dispatch: Dispatch<BoundaryRequest<ClientRequest>, ClientNotification>, cx| {
+                handle_client_dispatch(agent.clone(), dispatch, cx).await
             },
             agent_client_protocol::on_receive_dispatch!(),
         )
         .connect_with(transport, async move |cx| {
-            let closed = cx.clone();
+            let closed = closed(&cx);
             tokio::select! {
                 result = main_fn(cx) => result.map(BoundaryExit::Main),
-                () = closed.incoming_closed() => Ok(BoundaryExit::TransportClosed),
+                () = closed => Ok(BoundaryExit::TransportClosed),
             }
         })
         .await

@@ -1,3 +1,10 @@
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "test support may fail loudly"
+)]
+
 use std::path::PathBuf;
 use std::sync::OnceLock;
 

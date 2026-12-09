@@ -44,7 +44,7 @@ use crate::turn_context::turn_context_fragment_for_host;
 
 use crate::constants::{
     NONINTERACTIVE_GUIDANCE, OMISSION_SOURCE_PREFIX_BYTES, PROJECT_CONTEXT_TRACE_SCOPE, PROJECT_INSTRUCTION_GUIDANCE,
-    RETAINED_OMISSION_COUNT, RULE_FILE_NAME, RULE_VALIDATION_WINDOW_BYTES, TRIM_CHARS, WRITE_INTO_STRING_CANNOT_FAIL,
+    RETAINED_OMISSION_COUNT, RULE_FILE_NAME, RULE_VALIDATION_WINDOW_BYTES, TRIM_CHARS,
 };
 
 /// Where a rule file was found relative to what the turn is about.
@@ -287,22 +287,20 @@ impl SelectionScratch {
         }
 
         let mut notice = String::new();
-        write!(
+        let _ = write!(
             notice,
             "[context] project instructions action=omitted reason={} source=\"",
             reason.label()
-        )
-        .expect(WRITE_INTO_STRING_CANNOT_FAIL);
+        );
         let source_truncated = write_bounded_omission_source(&mut notice, source);
         notice.push('"');
         if source_truncated {
-            write!(
+            let _ = write!(
                 notice,
                 " source_bytes={} source_sha256={}",
                 source.len(),
                 omission_source_digest(source)
-            )
-            .expect(WRITE_INTO_STRING_CANNOT_FAIL);
+            );
         }
         notice.push_str("; repair=");
         write_omission_repair(&mut notice, reason);
@@ -803,6 +801,7 @@ async fn select_project_context(
 }
 
 /// Writes one scoped rule and whatever its truncation marker says.
+#[expect(clippy::expect_used, reason = "a selected candidate has been read")]
 fn render_scoped_candidate(
     out: &mut String,
     scratch: &mut SelectionScratch,
@@ -1074,7 +1073,8 @@ async fn load_rule_with_budget(
     let text = match std::str::from_utf8(&prefix) {
         Ok(text) => text,
         Err(error) if error.error_len().is_none() => {
-            std::str::from_utf8(&prefix[..error.valid_up_to()]).expect("validated prefix")
+            // A character cut off at the end of the prefix is left out.
+            prefix.utf8_chunks().next().map_or("", |chunk| chunk.valid())
         }
         Err(_) => return RuleLoad::Omitted(OmissionReason::Unreadable),
     };
@@ -1183,7 +1183,7 @@ fn append_section(out: &mut String, tag: &str, body: &str) {
     if !out.is_empty() {
         out.push_str("\n\n");
     }
-    write!(out, "<{tag}>\n{body}\n</{tag}>").expect(WRITE_INTO_STRING_CANNOT_FAIL);
+    let _ = write!(out, "<{tag}>\n{body}\n</{tag}>");
 }
 
 /// Writes a section, naming the file its body came out of.
@@ -1194,13 +1194,12 @@ fn append_section_from(out: &mut String, tag: &str, from_path: &str, body: &str)
     if !out.is_empty() {
         out.push_str("\n\n");
     }
-    write!(
+    let _ = write!(
         out,
         "<{tag} from=\"{}\">\n{}\n</{tag}>",
         ModelScalar::encode(from_path),
         ModelBody::encode(body)
-    )
-    .expect(WRITE_INTO_STRING_CANNOT_FAIL);
+    );
 }
 
 /// Writes a section, naming both the file and the directory it governs.
@@ -1211,14 +1210,13 @@ fn append_scoped_section_from(out: &mut String, from_path: &str, scope: &str, bo
     if !out.is_empty() {
         out.push_str("\n\n");
     }
-    write!(
+    let _ = write!(
         out,
         "<scoped-rules from=\"{}\" scope=\"{}\">\n{}\n</scoped-rules>",
         ModelScalar::encode(from_path),
         ModelScalar::encode(scope),
         ModelBody::encode(body)
-    )
-    .expect(WRITE_INTO_STRING_CANNOT_FAIL);
+    );
 }
 
 /// Tells the model one thing was left out, and why.
@@ -1230,16 +1228,14 @@ fn append_omission(out: &mut String, omission: &ContextOmissionInput) {
     let source_truncated = write_bounded_omission_source(out, &omission.source);
     out.push('"');
     if source_truncated {
-        write!(
+        let _ = write!(
             out,
             " source_bytes=\"{}\" source_sha256=\"{}\"",
             omission.source.len(),
             omission_source_digest(&omission.source)
-        )
-        .expect(WRITE_INTO_STRING_CANNOT_FAIL);
+        );
     }
-    write!(out, " reason=\"{}\" />", ModelScalar::encode(omission.reason.label()))
-        .expect(WRITE_INTO_STRING_CANNOT_FAIL);
+    let _ = write!(out, " reason=\"{}\" />", ModelScalar::encode(omission.reason.label()));
 }
 
 /// Tells the model how much more was left out than it was shown.
@@ -1247,14 +1243,13 @@ fn append_omission_summary(out: &mut String, summary: &ContextOmissionSummary) {
     if !out.is_empty() {
         out.push_str("\n\n");
     }
-    write!(
+    let _ = write!(
         out,
         "<project-rules-omitted-summary omitted_count=\"{}\" reasons=\"",
         summary.omitted_count
-    )
-    .expect(WRITE_INTO_STRING_CANNOT_FAIL);
+    );
     write_omission_reason_counts(out, &summary.reason_counts, false);
-    write!(out, "\" records_sha256=\"{}\" />", short_digest(&summary.digest)).expect(WRITE_INTO_STRING_CANNOT_FAIL);
+    let _ = write!(out, "\" records_sha256=\"{}\" />", short_digest(&summary.digest));
 }
 
 /// Tells the person how much more was left out, when any of it is theirs to fix.
@@ -1280,17 +1275,15 @@ fn append_omission_summary_notice(scratch: &mut SelectionScratch, tracer: &Trace
     }
 
     let mut notice = String::new();
-    write!(
+    let _ = write!(
         notice,
         "[context] project instructions action=omitted summary: {actionable_count} additional records; reasons=\""
-    )
-    .expect(WRITE_INTO_STRING_CANNOT_FAIL);
+    );
     write_omission_reason_counts(&mut notice, &summary.reason_counts, true);
-    write!(
+    let _ = write!(
         notice,
         "\" records_sha256={digest}; repair=review the listed omission reasons"
-    )
-    .expect(WRITE_INTO_STRING_CANNOT_FAIL);
+    );
     scratch.notices.push(notice);
 }
 
@@ -1305,7 +1298,7 @@ fn write_omission_reason_counts(out: &mut String, counts: &[usize; OmissionReaso
         if wrote_any {
             out.push_str(", ");
         }
-        write!(out, "{}:{count}", reason.label()).expect(WRITE_INTO_STRING_CANNOT_FAIL);
+        let _ = write!(out, "{}:{count}", reason.label());
         wrote_any = true;
     }
 }
@@ -1343,15 +1336,14 @@ fn log_bounded_omission(tracer: &Tracer, reason: OmissionReason, source: &str) {
 /// to instead.
 fn write_bounded_omission_source(out: &mut String, source: &str) -> bool {
     if source.len() <= OMISSION_SOURCE_PREFIX_BYTES {
-        write!(out, "{}", ModelScalar::encode(source)).expect(WRITE_INTO_STRING_CANNOT_FAIL);
+        let _ = write!(out, "{}", ModelScalar::encode(source));
         return false;
     }
-    write!(
+    let _ = write!(
         out,
         "{}...",
         ModelScalar::encode(prefix_by_bytes(source, OMISSION_SOURCE_PREFIX_BYTES))
-    )
-    .expect(WRITE_INTO_STRING_CANNOT_FAIL);
+    );
     true
 }
 
@@ -1372,8 +1364,9 @@ fn write_omission_repair(out: &mut String, reason: OmissionReason) {
         OmissionReason::HomeOutsideWorkspace => out.push_str("open a workspace below HOME"),
         OmissionReason::UnsafeTarget => out.push_str("use an absolute local target"),
         OmissionReason::Unreadable => out.push_str("make the rule file readable UTF-8"),
-        OmissionReason::Oversized => write!(out, "keep the rule file smaller than {EMERGENCY_CEILING_BYTES} bytes")
-            .expect(WRITE_INTO_STRING_CANNOT_FAIL),
+        OmissionReason::Oversized => {
+            let _ = write!(out, "keep the rule file smaller than {EMERGENCY_CEILING_BYTES} bytes");
+        }
         OmissionReason::NonRegular => out.push_str("replace the source with a regular file"),
         OmissionReason::Symlink => out.push_str("replace the symlink with a regular file"),
         OmissionReason::SelectionCap => out.push_str("reduce applicable AGENTS.md files"),
@@ -1395,24 +1388,22 @@ fn append_project_instruction_limit_marker(
     if !out.is_empty() {
         out.push_str("\n\n");
     }
-    write!(
+    let _ = write!(
         out,
         "<context_limit name=\"project_instruction_file_bytes\" action=\"truncated\" source_file=\"{}\" observed_bytes=\"{observed_bytes}\" effective_bytes=\"{}\" source=\"{}\" override=\"--context-limit project_instruction_file_bytes=BYTES|off\" />",
         ModelScalar::encode(source),
         limit.effective_bytes(),
         limit.source.label()
-    )
-    .expect(WRITE_INTO_STRING_CANNOT_FAIL);
+    );
 
     let mut notice = String::from("[context] project instruction file \"");
-    write!(
+    let _ = write!(
         notice,
         "{}\" truncated: observed={observed_bytes} bytes effective={} bytes source={}; override with --context-limit project_instruction_file_bytes=BYTES|off",
         ModelScalar::encode(source),
         limit.effective_bytes(),
         limit.source.label()
-    )
-    .expect(WRITE_INTO_STRING_CANNOT_FAIL);
+    );
     scratch.notices.push(notice);
     true
 }
@@ -1477,7 +1468,7 @@ fn cap_project_instructions_total(
         if omitted_count > 0 {
             omitted_names.push_str(", ");
         }
-        write!(omitted_names, "{}", ModelScalar::encode(&rule.source)).expect(WRITE_INTO_STRING_CANNOT_FAIL);
+        let _ = write!(omitted_names, "{}", ModelScalar::encode(&rule.source));
         omitted_count += 1;
         // The marker and the notice below already tell the model and the
         // person; this keeps the record for telemetry.

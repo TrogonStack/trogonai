@@ -115,9 +115,14 @@ impl Owner<'_> {
             JoinClaim::Cached(result) => Ok(result),
             JoinClaim::Claimed => {
                 self.slot_main(child_id, access, host).await;
-                Ok(self
+                #[expect(
+                    clippy::expect_used,
+                    reason = "slot_main marks a claimed slot finished, it never removes it"
+                )]
+                let result = self
                     .settle_join(child_id)
-                    .expect("slot_main marks a claimed slot finished, it never removes it"))
+                    .expect("slot_main marks a claimed slot finished, it never removes it");
+                Ok(result)
             }
         }
     }

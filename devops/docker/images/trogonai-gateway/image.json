@@ -1,0 +1,6 @@
+{
+  "kind": "rust",
+  "binaries": [
+    "trogon-gateway:trogon-gateway"
+  ]
+}

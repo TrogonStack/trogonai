@@ -961,7 +961,7 @@ fn every_member_of_a_run_reaches_its_tool() {
 }
 
 #[test]
-fn a_member_of_a_real_run_that_resolves_a_dynamic_tool_never_reaches_the_accumulator() {
+fn every_member_of_a_real_run_that_resolves_a_dynamic_tool_reaches_the_accumulator_in_call_order() {
     let prepared = vec![
         PreparedToolCall::Ready(a_read("a-call")),
         PreparedToolCall::Ready(a_read("b-call")),
@@ -983,19 +983,13 @@ fn a_member_of_a_real_run_that_resolves_a_dynamic_tool_never_reaches_the_accumul
     );
 
     assert!(matches!(outcome, GroupRun::Ran));
-    assert!(
-        selected_dynamic_tools.is_empty(),
-        "a read-only member's resolved dynamic tool is a side effect, and is stripped \
-             before the write side ever sees it"
-    );
-    assert_eq!(
-        told(&suffix),
-        vec![
-            "Parallel read-only tool returned an unsupported side-effect payload.".to_owned(),
-            "Parallel read-only tool returned an unsupported side-effect payload.".to_owned(),
-        ],
-        "both members report an unsupported-side-effect failure"
-    );
+    let selected: Vec<&str> = selected_dynamic_tools
+        .as_slice()
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    assert_eq!(selected, ["a-call", "b-call"]);
+    assert_eq!(told(&suffix), vec!["read it".to_owned(), "read it".to_owned()]);
 }
 
 #[test]

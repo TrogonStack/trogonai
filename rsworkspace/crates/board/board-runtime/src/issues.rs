@@ -1,128 +1,550 @@
 use crate::lookup_index::{Lookups, component, posted, sequence};
+pub(crate) mod admission;
+pub use admission::{RootError, history::HistoricalRootConflictError};
 pub mod artifacts;
 pub mod catalog;
 pub mod cloning;
+#[cfg(all(test, feature = "test-support"))]
+mod commit_tests;
 pub mod deletion;
 mod duplicates;
 pub mod forms;
+mod projection;
+pub(crate) mod proto;
 mod shared;
 mod status_history;
 pub mod suggestions;
 pub mod transfers;
 pub mod work;
 mod work_artifacts;
+mod work_link_reactor;
 use crate::{
     Family, Store,
     access::{AccessError, Caller},
     issue_relationships::{BoardCallers, IssueRef, OneBoard},
+    on_empty::OnEmpty,
 };
 use anyhow::{Context, Result, ensure};
+pub use board_domain::issue_book::{
+    IssueLocation, Transfer, TransferArrival, TransferCommand, TransferCompletion, TransferDecision, TransferId,
+    TransferIdentity, TransferLock, TransferReceipt, TransferRejection, TransferRequestKey, TransferRetry,
+    TransferSaga, TransferSagaError, TransferSagaEvent, TransferSagaParts,
+};
 use board_domain::issue_catalog::{Catalog, CatalogKind, Definition};
 use board_domain::{
-    board::{AccessContext, Board, ChannelPath, Permission},
-    issue::{Issue, IssueChange, IssueError, IssueStatus, NewIssue},
+    board::{AccessContext, Board, ChannelPath, Permission, Principal},
+    issue::{FieldValue, Issue, IssueChange, IssueError, IssueStatus, NewIssue},
+    issue_catalog::CatalogEntry,
+    issue_form::Upload,
     thread::{Content, ThreadAction, ThreadCommand, ThreadError, ThreadEvent},
 };
-#[derive(Debug, Clone)]
-pub(crate) enum LedgerEvent {
-    Deleted(deletion::DeletedIssue),
-    Transfer(Box<transfers::TransferEvent>),
-    Suggestion(Box<suggestions::SuggestionEvent>),
-    Issue(Box<IssueEvent>),
-    Catalog(catalog::CatalogEvent),
+pub(crate) use trogonai_proto::issues::LedgerEvent;
+
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct DeletedThread {
+    pub(crate) board: String,
+    pub(crate) channel: ChannelPath,
 }
-impl trogon_decider_runtime::EventIdentity for LedgerEvent {}
-impl EventType for LedgerEvent {
-    type Error = std::convert::Infallible;
-    fn event_type(&self) -> Result<&'static str, Self::Error> {
-        match self {
-            Self::Deleted(_) => Ok("issue.deleted"),
-            Self::Issue(issue) => issue.event_type(),
-            Self::Transfer(e) => Ok(e.kind()),
-            Self::Suggestion(_) => Ok("issue.suggestion_changed"),
-            Self::Catalog(_) => Ok("issue.metadata_changed"),
+
+#[derive(Clone, Debug)]
+pub struct DeletedIssue {
+    pub id: String,
+    pub number: u64,
+    pub revision: u64,
+    pub channel: ChannelPath,
+    pub actor: String,
+    pub principal: Principal,
+    pub deleted_at_ms: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CatalogEvent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<String>,
+    pub id: String,
+    pub revision: u64,
+    pub entry: Option<CatalogEntry>,
+    pub at_ms: u64,
+}
+
+impl CatalogEvent {
+    fn migrate_issue(&self, issue: &mut Issue, old: Option<&CatalogEntry>) -> Result<(), IssueError> {
+        if let Some(old) = old
+            && board_domain::issue_catalog::migrate(&mut issue.data, old, self.entry.as_ref())?
+        {
+            issue.revision = issue
+                .revision
+                .checked_add(1)
+                .ok_or(IssueError::Invalid("issue revision overflow"))?;
+            issue.updated_at_ms = issue.updated_at_ms.max(self.at_ms);
         }
+        Ok(())
     }
-}
-impl EventEncode for LedgerEvent {
-    type Error = serde_json::Error;
-    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
-        match self {
-            Self::Deleted(e) => serde_json::to_vec(e),
-            Self::Issue(e) => e.encode(),
-            Self::Transfer(e) => serde_json::to_vec(e),
-            Self::Suggestion(e) => serde_json::to_vec(e),
-            Self::Catalog(e) => serde_json::to_vec(e),
-        }
-    }
-}
-impl EventDecode for LedgerEvent {
-    type Error = board_domain::thread::EventDecodeError;
-    fn decode(stored: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        if stored.event_type == "issue.deleted" {
-            return Ok(EventDecodeOutcome::Decoded(Self::Deleted(serde_json::from_slice(
-                stored.payload,
-            )?)));
-        }
-        if matches!(
-            stored.event_type,
-            "issue.transferred_in" | "issue.transferred_out" | "issue.suggestion_transferred"
-        ) {
-            let event: transfers::TransferEvent = serde_json::from_slice(stored.payload)?;
-            if event.kind() != stored.event_type {
-                return Err(Self::Error::TypeMismatch);
+
+    fn apply_def(&self, catalog: &mut Catalog) {
+        catalog.revisions.insert(self.id.clone(), self.revision);
+        match &self.entry {
+            Some(entry) => {
+                catalog.managed.insert(entry.definition.kind());
+                catalog.entries.insert(self.id.clone(), entry.clone());
             }
-            return Ok(EventDecodeOutcome::Decoded(Self::Transfer(Box::new(event))));
+            None => {
+                catalog.entries.remove(&self.id);
+            }
         }
-        if stored.event_type == "issue.suggestion_changed" {
-            return Ok(EventDecodeOutcome::Decoded(Self::Suggestion(serde_json::from_slice(
-                stored.payload,
-            )?)));
-        }
-        if stored.event_type == "issue.metadata_changed" {
-            return Ok(EventDecodeOutcome::Decoded(Self::Catalog(serde_json::from_slice(
-                stored.payload,
-            )?)));
-        }
-        Ok(match IssueEvent::decode(stored)? {
-            EventDecodeOutcome::Decoded(e) => EventDecodeOutcome::Decoded(Self::Issue(Box::new(e))),
-            EventDecodeOutcome::Skipped => EventDecodeOutcome::Skipped,
-        })
     }
+
+    fn ensure_locked_issues_unchanged(&self, book: &Book) -> Result<(), IssueError> {
+        let old = book.catalog.entries.get(&self.id);
+        let mut catalog = book.catalog.clone();
+        self.apply_def(&mut catalog);
+        for issue in book.issues.values() {
+            let Some(lock) = book.transfers.saga.lock_for_issue(&issue.id) else {
+                continue;
+            };
+            let mut migrated = issue.clone();
+            self.migrate_issue(&mut migrated, old)?;
+            if migrated.data != issue.data
+                || (self.actor.is_some() && book.suggestions.catalog_invalidates(&issue.id, issue, &catalog))
+            {
+                return Err(IssueError::TransferLocked {
+                    transfer_id: lock.id.to_string(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn apply(&self, book: &mut Book) -> Result<(), IssueError> {
+        self.ensure_locked_issues_unchanged(book)?;
+        let old = book.catalog.entries.get(&self.id);
+        for issue in book.issues.values_mut() {
+            if book.transfers.saga.lock_for_issue(&issue.id).is_some() {
+                continue;
+            }
+            self.migrate_issue(issue, old)?;
+        }
+        self.apply_def(&mut book.catalog);
+        if let Some(actor) = &self.actor {
+            book.suggestions
+                .on_catalog(&book.catalog, &book.issues, actor, self.at_ms, &book.transfers.saga);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub(crate) struct Transfers {
+    pub(crate) aliases: BTreeMap<u64, String>,
+    pub(crate) moved: BTreeMap<String, Transfer>,
+    pub(crate) receipts: BTreeMap<String, BTreeMap<String, Transfer>>,
+    pub(crate) saga: TransferSaga,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "the lock carries the complete issue needed for durable retries"
+)]
+pub(crate) enum TransferEvent {
+    Suggestion(Box<TransferredSuggestion>),
+    Locked(TransferLock),
+    Departed(Transfer),
+    Arrived { transfer: Transfer, issue: Box<Issue> },
+    Rejected(TransferRejection),
+    Unlocked(TransferRejection),
+}
+
+impl Book {
+    fn record_arrival(&mut self, issue: Issue) {
+        self.numbers.insert(issue.number, issue.id.clone());
+        self.transfers.moved.remove(&issue.id);
+        self.issues.insert(issue.id.clone(), issue);
+    }
+
+    fn record_departure(&mut self, transfer: &Transfer) {
+        let source = &transfer.receipt.source;
+        self.suggestions.remove(&source.id);
+        self.issues.remove(&source.id);
+        self.numbers.remove(&source.number);
+        self.transfers.aliases.insert(source.number, source.id.clone());
+        self.transfers.moved.insert(source.id.clone(), transfer.clone());
+        self.transfers
+            .receipts
+            .entry(transfer.actor.clone())
+            .or_default()
+            .insert(transfer.key.clone(), transfer.clone());
+    }
+}
+
+impl TransferEvent {
+    fn apply(&self, book: &mut Book) -> Result<(), IssueError> {
+        match self {
+            Self::Suggestion(item) => {
+                item.apply(&mut book.suggestions);
+                Ok(())
+            }
+            Self::Locked(lock) => {
+                book.transfers.saga.apply(&TransferSagaEvent::Locked(lock.clone()))?;
+                Ok(())
+            }
+            Self::Rejected(rejection) => {
+                book.transfers
+                    .saga
+                    .apply(&TransferSagaEvent::Rejected(rejection.clone()))?;
+                Ok(())
+            }
+            Self::Unlocked(rejection) => {
+                book.transfers
+                    .saga
+                    .apply(&TransferSagaEvent::Unlocked(rejection.clone()))?;
+                Ok(())
+            }
+            Self::Departed(transfer) => {
+                if !book
+                    .transfers
+                    .saga
+                    .apply(&TransferSagaEvent::Departed(transfer.clone()))?
+                {
+                    return Ok(());
+                }
+                book.record_departure(transfer);
+                Ok(())
+            }
+            Self::Arrived { transfer, issue } => {
+                let arrival = TransferArrival::new(transfer.clone(), (**issue).clone())?;
+                let known = book.transfers.saga.decision(&arrival.id()).is_some();
+                if !known && book.issues.contains_key(&issue.id) {
+                    return Err(IssueError::Invalid("destination issue identifier collision"));
+                }
+                if !book.transfers.saga.apply(&TransferSagaEvent::Arrived(arrival))? {
+                    return Ok(());
+                }
+                book.record_arrival((**issue).clone());
+                Ok(())
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkKind {
+    Execution,
+    Review,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkState {
+    Active,
+    Completed,
+    Accepted,
+    Closed,
+    Failed,
+    Canceled,
+    Superseded,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedWork {
+    pub issue_id: String,
+    pub task_id: String,
+    pub kind: WorkKind,
+    pub closes_issue: bool,
+    pub assignee: Principal,
+    pub assignee_actor: String,
+    pub state: WorkState,
+    pub requested_by: String,
+    pub issue_revision: u64,
+    pub completed_epoch: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct LinkRequest<'a> {
+    pub issue_id: &'a str,
+    pub task_id: &'a str,
+    pub kind: WorkKind,
+    pub closes_issue: bool,
+    pub if_revision: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    SetType(String),
+    AddLabel(String),
+    AddField { name: String, value: FieldValue },
+    AddAssignee(String),
+    CloseIssue(CloseReason),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CloseReason {
+    Completed,
+    NotPlanned,
+    Duplicate(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Pending,
+    Approved,
+    Applied,
+    Dismissed,
+    Replaced,
+    Invalidated,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Confidence {
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Proposal {
+    pub action: Action,
+    pub confidence: Option<Confidence>,
+    pub rationale: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Suggestion {
+    pub id: String,
+    pub issue_id: String,
+    pub actor_id: String,
+    pub proposal: Proposal,
+    pub created_at_ms: u64,
+    pub state: State,
+    pub resolved_by: Option<String>,
+    pub resolved_at_ms: Option<u64>,
+    pub issue_event_revision: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct SuggestionEvent {
+    pub(crate) suggestion: Suggestion,
+    pub(crate) receipt: Option<Receipt>,
+}
+
+pub(crate) type ActorReceipts = BTreeMap<String, BTreeMap<String, (Receipt, Suggestion)>>;
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub(crate) struct Suggestions {
+    pub(crate) by_issue: BTreeMap<String, BTreeMap<String, Suggestion>>,
+    pub(crate) receipts: BTreeMap<String, ActorReceipts>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub(crate) struct TransferredSuggestion {
+    pub(crate) item: Suggestion,
+    pub(crate) retry: Option<(String, Receipt)>,
+}
+
+impl TransferredSuggestion {
+    fn apply(&self, suggestions: &mut Suggestions) {
+        let item = &self.item;
+        if let Some((actor, receipt)) = &self.retry {
+            suggestions
+                .receipts
+                .entry(item.issue_id.clone())
+                .or_default()
+                .entry(actor.clone())
+                .or_default()
+                .insert(receipt.key.clone(), (receipt.clone(), item.clone()));
+        } else {
+            suggestions
+                .by_issue
+                .entry(item.issue_id.clone())
+                .or_default()
+                .insert(item.id.clone(), item.clone());
+        }
+    }
+}
+
+impl Suggestions {
+    fn remove(&mut self, issue: &str) {
+        self.by_issue.remove(issue);
+        self.receipts.remove(issue);
+    }
+
+    fn transfer(
+        &self,
+        from: &str,
+        to: &str,
+        issue: &Issue,
+        catalog: &board_domain::issue_catalog::Catalog,
+        actor: &str,
+    ) -> Result<Vec<TransferredSuggestion>> {
+        let current = self
+            .by_issue
+            .get(&issue.id)
+            .into_iter()
+            .flat_map(|m| m.values())
+            .map(|item| (item, None));
+        let retries = self
+            .receipts
+            .get(&issue.id)
+            .into_iter()
+            .flat_map(|m| m.iter())
+            .flat_map(|(actor, receipts)| {
+                receipts
+                    .values()
+                    .map(move |(receipt, item)| (item, Some((actor.clone(), receipt.clone()))))
+            });
+        current
+            .chain(retries)
+            .map(|(item, retry)| {
+                let mut item = item.clone();
+                if let Action::CloseIssue(CloseReason::Duplicate(id)) = &mut item.proposal.action {
+                    *id = crate::issue_relationships::IssueRef::parse(from, id)?.relative(to);
+                }
+                if retry.is_none()
+                    && item.state == State::Pending
+                    && item.proposal.action.validate(issue, catalog).is_err()
+                {
+                    item.resolve(State::Invalidated, actor, issue.updated_at_ms, Some(issue.revision));
+                }
+                Ok(TransferredSuggestion { item, retry })
+            })
+            .collect()
+    }
+
+    fn apply(&mut self, event: &SuggestionEvent) {
+        let item = &event.suggestion;
+        let records = self.by_issue.entry(item.issue_id.clone()).or_default();
+        let actor = item.resolved_by.as_ref().unwrap_or(&item.actor_id);
+        if let Some(receipt) = &event.receipt {
+            self.receipts
+                .entry(item.issue_id.clone())
+                .or_default()
+                .entry(actor.clone())
+                .or_default()
+                .insert(receipt.key.clone(), (receipt.clone(), item.clone()));
+        }
+        for other in records.values_mut().filter(|other| {
+            other.id != item.id
+                && other.state == State::Pending
+                && other.proposal.action.competes(&item.proposal.action)
+        }) {
+            match item.state {
+                State::Pending if other.actor_id == item.actor_id => {
+                    other.resolve(State::Replaced, actor, item.created_at_ms, None)
+                }
+                State::Approved => other.resolve(
+                    State::Dismissed,
+                    actor,
+                    item.resolved_at_ms.unwrap_or(item.created_at_ms),
+                    None,
+                ),
+                _ => {}
+            }
+        }
+        records.insert(item.id.clone(), item.clone());
+    }
+
+    fn on_issue(&mut self, before: Option<&Issue>, event: &IssueEvent) {
+        if let Some(approval) = &event.approval {
+            self.apply(approval);
+        }
+        if let Some(records) = self.by_issue.get_mut(&event.issue.id) {
+            for item in records.values_mut().filter(|s| s.state == State::Pending) {
+                let action = &item.proposal.action;
+                if action.satisfied(&event.issue) && before.is_some_and(|i| !action.satisfied(i)) {
+                    item.resolve(
+                        State::Applied,
+                        &event.actor,
+                        event.issue.updated_at_ms,
+                        Some(event.issue.revision),
+                    );
+                } else if matches!(action, Action::CloseIssue(_)) && !event.issue.is_open() {
+                    item.resolve(
+                        State::Invalidated,
+                        &event.actor,
+                        event.issue.updated_at_ms,
+                        Some(event.issue.revision),
+                    );
+                }
+            }
+        }
+    }
+
+    fn on_catalog(
+        &mut self,
+        catalog: &board_domain::issue_catalog::Catalog,
+        issues: &BTreeMap<String, Issue>,
+        actor: &str,
+        at_ms: u64,
+        transfers: &TransferSaga,
+    ) {
+        for (issue_id, records) in &mut self.by_issue {
+            if transfers.lock_for_issue(issue_id).is_some() {
+                continue;
+            }
+            if let Some(issue) = issues.get(issue_id) {
+                for item in records.values_mut().filter(|s| s.state == State::Pending) {
+                    if item.proposal.action.validate(issue, catalog).is_err() {
+                        item.resolve(State::Invalidated, actor, at_ms, None);
+                    }
+                }
+            }
+        }
+    }
+
+    fn catalog_invalidates(
+        &self,
+        issue_id: &str,
+        issue: &Issue,
+        catalog: &board_domain::issue_catalog::Catalog,
+    ) -> bool {
+        self.by_issue
+            .get(issue_id)
+            .into_iter()
+            .flat_map(|records| records.values())
+            .any(|item| item.state == State::Pending && item.proposal.action.validate(issue, catalog).is_err())
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub enum Command {
+    Propose(Proposal),
+    Approve(String),
+    Dismiss(String),
 }
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    convert::Infallible,
+    num::NonZeroU64,
     time::{SystemTime, UNIX_EPOCH},
 };
-use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition,
+use trogon_decider::{Decider, Decision, EventDecode, WritePrecondition};
+use trogon_decider_runtime::{
+    AppendFailure, CommandError, ConflictRetryLimit, Headers, ReadFrom, ReadStreamRequest, StreamAppend,
+    StreamPosition, StreamRead,
 };
-use trogon_decider_runtime::{ConflictRetryLimit, Headers, ReadFrom, ReadStreamRequest, StreamRead};
 
 mod constants;
 use constants::STREAM;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Receipt {
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub(crate) struct Receipt {
     key: String,
     fingerprint: [u8; 32],
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub(crate) struct IssueEvent {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) status_change: Option<board_domain::issue_status::StatusChange>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     work: Option<Box<work::LinkedWork>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     approval: Option<Box<suggestions::SuggestionEvent>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) duplicate_change: Option<DuplicateChange>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     uploads: Vec<board_domain::issue_form::Upload>,
     pub issue: Issue,
     pub actor: String,
@@ -130,14 +552,13 @@ pub(crate) struct IssueEvent {
     receipt: Option<Receipt>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub(crate) struct DuplicateChange {
     pub previous: Option<String>,
     pub current: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone)]
 enum Kind {
     Created,
     Updated,
@@ -157,142 +578,40 @@ impl IssueEvent {
         }
     }
 }
-impl EventType for IssueEvent {
-    type Error = Infallible;
-    fn event_type(&self) -> Result<&'static str, Self::Error> {
-        Ok(self.kind())
-    }
-}
-impl EventEncode for IssueEvent {
-    type Error = serde_json::Error;
-    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
-        serde_json::to_vec(self)
-    }
-}
-impl EventDecode for IssueEvent {
-    type Error = board_domain::thread::EventDecodeError;
-    fn decode(stored: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        if !matches!(
-            stored.event_type,
-            "issue.created" | "issue.updated" | "issue.closed" | "issue.reopened" | "issue.status_changed"
-        ) {
-            return Ok(EventDecodeOutcome::Skipped);
-        }
-        let record: Self = serde_json::from_slice(stored.payload)?;
-        if record.kind() != stored.event_type {
-            return Err(Self::Error::TypeMismatch);
-        }
-        Ok(EventDecodeOutcome::Decoded(record))
-    }
-}
-impl trogon_decider_runtime::EventIdentity for IssueEvent {}
-
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default)]
 struct Book {
-    #[serde(default)]
+    root_attempts: BTreeMap<String, trogonai_proto::issues::state_v1::IssueRootAttemptEntry>,
     deleted: BTreeMap<String, deletion::DeletedIssue>,
-    #[serde(default)]
     work: BTreeMap<String, BTreeMap<String, work::LinkedWork>>,
-    #[serde(default)]
     transfers: transfers::Transfers,
-    #[serde(default)]
     suggestions: suggestions::Suggestions,
-    #[serde(default)]
     catalog: board_domain::issue_catalog::Catalog,
     issues: BTreeMap<String, Issue>,
     numbers: BTreeMap<u64, String>,
     receipts: BTreeMap<String, BTreeMap<String, Applied>>,
+    state: trogonai_proto::issues::state_v1::IssueBookState,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
 struct Applied {
     fingerprint: [u8; 32],
     id: String,
     revision: u64,
 }
-impl trogon_decider::StateSnapshot for Book {
-    type Payload = Self;
-}
-
-impl AsRef<Self> for Book {
-    fn as_ref(&self) -> &Self {
-        self
-    }
-}
-
-impl trogon_decider_runtime::SnapshotType for Book {
-    type Error = trogon_decider_runtime::InvalidSnapshotTypeNameError;
-
-    fn snapshot_type() -> Result<trogon_decider_runtime::SnapshotTypeName, Self::Error> {
-        trogon_decider_runtime::SnapshotTypeName::new("board.issue_book.v1")
-    }
-}
-
-impl Evolve<LedgerEvent> for Book {
-    type Error = IssueError;
-    fn evolve(mut self, record: &LedgerEvent) -> Result<Self, Self::Error> {
-        let event = match record {
-            LedgerEvent::Deleted(tombstone) => {
-                self.issues.remove(&tombstone.id);
-                self.suggestions.remove(&tombstone.id);
-                for links in self.work.values_mut() {
-                    links.remove(&tombstone.id);
-                }
-                self.deleted.insert(tombstone.id.clone(), tombstone.clone());
-                return Ok(self);
-            }
-            LedgerEvent::Suggestion(event) => {
-                self.suggestions.apply(event);
-                return Ok(self);
-            }
-            LedgerEvent::Transfer(event) => {
-                event.apply(&mut self);
-                return Ok(self);
-            }
-            LedgerEvent::Issue(event) => event,
-            LedgerEvent::Catalog(event) => {
-                event.apply(&mut self)?;
-                return Ok(self);
-            }
-        };
-        let issue = &event.issue;
-        if self.deleted.contains_key(&issue.id) {
-            return Ok(self);
-        }
-        if let Some(work) = &event.work {
-            self.work
-                .entry(work.task_id.clone())
-                .or_default()
-                .insert(issue.id.clone(), *work.clone());
-        }
-        if !issue.is_open() {
-            for link in self.work.values_mut().filter_map(|links| links.get_mut(&issue.id)) {
-                if link.state == work::WorkState::Active {
-                    link.state = work::WorkState::Superseded;
-                    link.issue_revision = issue.revision;
-                }
-            }
-        }
-        self.suggestions.on_issue(self.issues.get(&issue.id), event);
-        self.numbers.insert(issue.number, issue.id.clone());
-        self.issues.insert(issue.id.clone(), issue.clone());
-        if let Some(r) = &event.receipt {
-            self.receipts.entry(event.actor.clone()).or_default().insert(
-                r.key.clone(),
-                Applied {
-                    id: issue.id.clone(),
-                    revision: issue.revision,
-                    fingerprint: r.fingerprint,
-                },
-            );
-        }
-        Ok(self)
-    }
-}
 impl Book {
     fn get(&self, id: &str) -> Result<&Issue, IssueError> {
         let id = if let Ok(n) = id.strip_prefix('#').unwrap_or(id).parse::<u64>() {
+            if let Some(lock) = self.transfers.saga.lock_for_number(n) {
+                return Err(IssueError::TransferLocked {
+                    transfer_id: lock.id.to_string(),
+                });
+            }
             self.numbers.get(&n).ok_or(IssueError::Missing)?
         } else {
+            if let Some(lock) = self.transfers.saga.lock_for_issue(id) {
+                return Err(IssueError::TransferLocked {
+                    transfer_id: lock.id.to_string(),
+                });
+            }
             id
         };
         self.issues.get(id).ok_or(IssueError::Missing)
@@ -402,6 +721,7 @@ impl Request {
     }
 }
 struct Mutation {
+    root_attempt: Option<trogonai_proto::issues::v1::IssueRootAttempt>,
     validated_canonical: Option<String>,
     request: Request,
     caller: Caller,
@@ -420,7 +740,66 @@ impl Decider for Mutation {
         STREAM
     }
     fn decide(book: &Book, cmd: &Self) -> Result<Decision<Self>, MutationError> {
-        Ok(Decision::event(LedgerEvent::Issue(Self::issue_event(book, cmd)?)))
+        let event = Self::issue_event(book, cmd)?;
+        let mut record = event.ledger_event().map_err(IssueError::from)?;
+        if let Some(attempt) = &cmd.root_attempt {
+            let entry = book
+                .root_attempts
+                .get(&attempt.attempt_id)
+                .ok_or(IssueError::AdmissionCancelled)?;
+            if entry.phase != admission::Phase::Started || entry.attempt.as_option() != Some(attempt) {
+                return Err(IssueError::AdmissionCancelled.into());
+            }
+            if let Some(trogonai_proto::issues::IssueBookEventCase::Created(created)) = record.event.as_mut() {
+                created.root_attempt_id = Some(attempt.attempt_id.clone());
+            } else {
+                return Err(IssueError::Invalid("unexpected root admission event").into());
+            }
+        }
+        Ok(Decision::event(record))
+    }
+}
+
+/// An issue-ledger event prepared from facts gathered at a pinned ledger position.
+struct Prepared {
+    event: LedgerEvent,
+}
+
+impl Decider for Prepared {
+    type StreamId = str;
+    type State = Book;
+    type Event = LedgerEvent;
+    type DecideError = std::convert::Infallible;
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+    fn stream_id(&self) -> &str {
+        STREAM
+    }
+    fn decide(_: &Book, cmd: &Self) -> Result<Decision<Self>, std::convert::Infallible> {
+        Ok(Decision::event(cmd.event.clone()))
+    }
+}
+
+type LedgerAppendError = <crate::aggregate::Aggregate as StreamAppend<str>>::Error;
+type LedgerOutcome<T, D, EV, RS, RD, ET, EE, DE> =
+    Result<T, CommandError<D, EV, RS, RD, LedgerAppendError, ET, EE, DE>>;
+
+/// Reads a guarded ledger write's outcome: `false` when the ledger moved, so the caller gathers again.
+fn ledger_written<T, D, EV, RS, RD, ET, EE, DE>(
+    adapter: &crate::aggregate::Aggregate,
+    outcome: LedgerOutcome<T, D, EV, RS, RD, ET, EE, DE>,
+) -> Result<bool>
+where
+    CommandError<D, EV, RS, RD, LedgerAppendError, ET, EE, DE>: std::error::Error + Send + Sync + 'static,
+{
+    match outcome {
+        Ok(_) => Ok(true),
+        Err(CommandError::Append(error))
+            if StreamAppend::<str>::classify_append_failure(adapter, &error) == AppendFailure::WriteConflict =>
+        {
+            Ok(false)
+        }
+        Err(CommandError::PreconditionConflict(_)) => Ok(false),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -563,7 +942,11 @@ impl Mutation {
         };
         // Leave room for JetStream's headers below its default 1 MiB payload ceiling.
         if !event.uploads.is_empty()
-            && event.encode().map_err(|_| IssueError::Invalid("upload event"))?.len() > 960 * 1024
+            && event
+                .encode_ledger()
+                .map_err(|_| IssueError::Invalid("upload event"))?
+                .len()
+                > 960 * 1024
         {
             return Err(IssueError::Invalid("encoded issue and attachments exceed 960 KiB").into());
         }
@@ -575,6 +958,10 @@ impl Mutation {
 // be issue conversations. This prevents a concurrent post stealing the ID
 // after the issue is committed and before its root has been materialized.
 fn new_issue_id() -> String {
+    #[cfg(all(test, feature = "test-support"))]
+    if let Ok(root) = admission::TEST_ROOT.try_with(Clone::clone) {
+        return root;
+    }
     let mut id = format!("thr-{}", ulid::Ulid::new().to_string().to_ascii_lowercase());
     id.replace_range(14..17, "brd");
     id
@@ -596,8 +983,86 @@ impl Store {
         Ok(book.issues.contains_key(id) || book.deleted.contains_key(id))
     }
     async fn issue_book(&self, board: &str) -> Result<Book> {
-        self.state::<Book, LedgerEvent>(board, Family::Issues, STREAM).await
+        Box::pin(self.state::<Book, LedgerEvent>(board, Family::Issues, STREAM)).await
     }
+
+    async fn issue_book_at(&self, board: &str) -> Result<(Book, u64)> {
+        Box::pin(self.state_at::<Book, LedgerEvent>(board, Family::Issues, STREAM)).await
+    }
+
+    /// Last sequence of any board's issue ledger, the guard for writes that extend tenant-wide duplicate links.
+    async fn issue_ledgers_last(&self) -> Result<u64> {
+        match self
+            .stream
+            .get_last_raw_message_by_subject(crate::family_guard::ISSUE_LEDGERS)
+            .await
+        {
+            Ok(message) => Ok(message.sequence),
+            Err(error) if error.kind() == async_nats::jetstream::stream::RawMessageErrorKind::NoMessageFound => Ok(0),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Runs a command on the issue ledger, guarded by the ledger position its inputs were gathered at.
+    ///
+    /// Returns `false` when the ledger subject moved since `at`, so the caller gathers again.
+    /// Writes to other subjects of the events stream never move this guard.
+    /// An `at` of 0 means the inputs were gathered from an empty ledger, so the write runs under
+    /// [`OnEmpty`] and conflicts with any event on the subject.
+    async fn commit_at<C>(&self, board: &str, command: &C, actor: &str, at: u64) -> Result<bool>
+    where
+        C: Decider<StreamId = str, State = Book, Event = LedgerEvent> + Sync,
+        C::DecideError: std::error::Error + Send + Sync + 'static,
+    {
+        let adapter = self.aggregate(board, Family::Issues)?;
+        let snapshots = self.snapshot(board);
+        let headers = Headers::from_entries([("actor", actor)])?;
+        match NonZeroU64::new(at) {
+            Some(at) => ledger_written(
+                &adapter,
+                snapshots
+                    .command(&adapter, command)
+                    .with_headers(headers)
+                    .with_expected_revision(StreamPosition::new(at))
+                    .execute()
+                    .await,
+            ),
+            None => ledger_written(
+                &adapter,
+                snapshots
+                    .command(&adapter, &OnEmpty(command))
+                    .with_headers(headers)
+                    .execute()
+                    .await,
+            ),
+        }
+    }
+
+    /// Like [`Self::commit_at`], but guarded by the last sequence of every board's issue ledger.
+    async fn commit_in_family<C>(&self, board: &str, command: &C, actor: &str, expected: u64) -> Result<bool>
+    where
+        C: Decider<StreamId = str, State = Book, Event = LedgerEvent> + Sync,
+        C::DecideError: std::error::Error + Send + Sync + 'static,
+    {
+        let adapter = crate::family_guard::FamilyGuarded {
+            ledger: self.aggregate(board, Family::Issues)?,
+            js: self.js.clone(),
+            board: board.to_owned(),
+            expected,
+        };
+        let snapshots = self.snapshot(board);
+        match snapshots
+            .command(&adapter, command)
+            .with_headers(Headers::from_entries([("actor", actor)])?)
+            .execute()
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(CommandError::Append(crate::relationship_graph::FeedError::Conflict)) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     pub(crate) async fn visible_issue_endpoints(
         &self,
         board: &str,
@@ -682,6 +1147,11 @@ impl Store {
             .iter()
             .position(|a| a.number == number)
             .ok_or(IssueError::Missing)?;
+        if let Some(uploads) =
+            crate::issues::transfers::content::local_issue_uploads(self.stream(), board, &issue.id).await?
+        {
+            return uploads.into_iter().nth(index).ok_or_else(|| IssueError::Missing.into());
+        }
         let origin = issue.attachment_origin.as_deref().ok_or(IssueError::Missing)?;
         let adapter = self.aggregate(origin, Family::Issues)?;
         let mut from = ReadFrom::Beginning;
@@ -699,7 +1169,13 @@ impl Store {
                 return Err(IssueError::Missing.into());
             };
             for record in page.events {
-                if let Some(event) = record.decode::<IssueEvent>()?.into_decoded()
+                if let Some(event) = record
+                    .decode::<LedgerEvent>()?
+                    .into_decoded()
+                    .as_ref()
+                    .map(proto::decode_issue)
+                    .transpose()?
+                    .flatten()
                     && event.issue.id == issue.id
                     && matches!(event.kind, Kind::Created)
                 {
@@ -838,7 +1314,8 @@ impl Store {
                 })
             })
             .transpose()?;
-        let cmd = Mutation {
+        let mut cmd = Mutation {
+            root_attempt: None,
             validated_canonical: None,
             request,
             caller: caller.clone(),
@@ -847,6 +1324,27 @@ impl Store {
             now: SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis().try_into()?,
             receipt,
         };
+        if !matches!(cmd.request, Request::Update { .. }) {
+            let book = self.issue_book(board).await?;
+            match Mutation::issue_event(&book, &cmd) {
+                Ok(_) => {
+                    let attempt = trogonai_proto::issues::v1::IssueRootAttempt {
+                        attempt_id: ulid::Ulid::new().to_string(),
+                        root: cmd.create_id.clone(),
+                        deadline_ms: cmd.now.saturating_add(admission::constants::ADMISSION_TIMEOUT_MS),
+                    };
+                    self.start_issue_root(board, &attempt).await?;
+                    #[cfg(all(test, feature = "test-support"))]
+                    if admission::TEST_STOP_AFTER_ROOT.try_with(|_| ()).is_ok() {
+                        anyhow::bail!("stopped after root reservation");
+                    }
+                    cmd.root_attempt = Some(attempt);
+                }
+                Err(MutationError::Applied { .. }) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        let attempt = cmd.root_attempt.clone();
         let adapter = self.aggregate(board, Family::Issues)?;
         let guarded = matches!(&cmd.request, Request::Update {changes, ..} if changes.iter().any(|change| matches!(change, IssueChange::Status(_))));
         let result: anyhow::Result<Issue> = if guarded {
@@ -854,18 +1352,31 @@ impl Store {
         } else if matches!(cmd.request, Request::Clone { .. }) || cmd.request.writes_tenant_values() {
             Box::pin(self.guarded_shared_issue(board, callers, cmd)).await
         } else {
-            self.snapshot(board)
+            let snapshots = self.snapshot(board);
+            let execution = snapshots
                 .command(&adapter, &cmd)
                 .with_headers(Headers::from_entries([("actor", caller.actor())])?)
-                .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-                .execute()
+                .with_conflict_retry(ConflictRetryLimit::try_new(10)?);
+            Box::pin(execution.execute())
                 .await
                 .map_err(anyhow::Error::from)
-                .map(|written| match written.events.first() {
-                    LedgerEvent::Issue(e) => e.issue.clone(),
-                    _ => unreachable!("issue command emitted catalog event"),
+                .and_then(|written| {
+                    let event = written.events.first();
+                    Ok(proto::decode_issue(event)?
+                        .context("issue command emitted non-issue event")?
+                        .issue)
                 })
         };
+        if let Some(attempt) = &attempt {
+            #[cfg(all(test, feature = "test-support"))]
+            if result.is_ok() && admission::TEST_STOP_AFTER_CREATE.try_with(|_| ()).is_ok() {
+                anyhow::bail!("stopped after issue creation");
+            }
+            if result.is_err() {
+                self.cancel_issue_root(board, attempt).await?;
+            }
+            self.recover_issue_root(board, attempt).await?;
+        }
         let issue = match result {
             Ok(issue) => issue,
             Err(error) => {
@@ -888,7 +1399,13 @@ impl Store {
                         .await?;
                     let end = page.events.last().context("missing issue receipt")?.stream_position;
                     for record in page.events {
-                        if let Some(event) = record.decode::<IssueEvent>()?.into_decoded()
+                        if let Some(event) = record
+                            .decode::<LedgerEvent>()?
+                            .into_decoded()
+                            .as_ref()
+                            .map(proto::decode_issue)
+                            .transpose()?
+                            .flatten()
                             && event.issue.id == *id
                             && event.issue.revision == *revision
                         {
@@ -908,30 +1425,41 @@ impl Store {
         self.present_duplicate(board, callers, issue).await
     }
     async fn ensure_issue_conversation(&self, board: &str, issue: &Issue) -> Result<()> {
+        let book = self.issue_book(board).await?;
+        if let Some(entry) = book
+            .root_attempts
+            .values()
+            .find(|entry| entry.attempt.root == issue.id && entry.phase == admission::Phase::Created)
+        {
+            return self.recover_issue_root(board, &entry.attempt).await;
+        }
+        self.materialize_issue_conversation(board, issue, false).await
+    }
+
+    async fn materialize_issue_conversation(
+        &self,
+        board: &str,
+        issue: &Issue,
+        admission_holds_root: bool,
+    ) -> Result<()> {
+        if let Some(conflict) = self.historical_issue_conflict(board, &issue.id).await? {
+            return Err(conflict.into());
+        }
         let home_number = transfers::binding(&self.stream, board, &issue.id)
             .await?
             .map_or(issue.number, |t| t.home_number);
-        let cmd = ThreadCommand {
-            actor_profile: None,
-            actor_is_workload: false,
-            can_write_locked: false,
-            thread_id: issue.id.clone(),
-            actor: issue.author.clone(),
-            idempotency_key: Some(format!("board.issue.{}", issue.id)),
-            action: ThreadAction::Post {
-                channel: issue.data.channel.as_str().into(),
-                content: Content {
-                    markdown: format!("Conversation for issue #{home_number}"),
-                    ..Default::default()
-                },
-                labels: Default::default(),
-            },
-        };
+        let cmd = issue_root_command(issue, home_number);
         let current = self.thread_state(board, &issue.id).await?;
         match current.decide(&cmd) {
             Err(ThreadError::AlreadyApplied { .. }) => {}
             Ok(_) => {
-                if let Err(error) = self.thread(board, &cmd).await
+                let written = if admission_holds_root {
+                    self.schemas.check_action(&cmd.action).await?;
+                    self.execute_thread_command(board, &cmd, None, None).await
+                } else {
+                    self.thread(board, &cmd).await
+                };
+                if let Err(error) = written
                     && !matches!(
                         self.thread_state(board, &issue.id).await?.decide(&cmd),
                         Err(ThreadError::AlreadyApplied { .. })
@@ -950,12 +1478,66 @@ impl Store {
     }
 }
 
-pub(super) async fn last<T: serde::de::DeserializeOwned>(
+pub(crate) fn issue_root_command(issue: &Issue, home_number: u64) -> ThreadCommand {
+    ThreadCommand {
+        actor_profile: None,
+        actor_is_workload: false,
+        can_write_locked: false,
+        thread_id: issue.id.clone(),
+        actor: issue.author.clone(),
+        idempotency_key: Some(format!("board.issue.{}", issue.id)),
+        action: ThreadAction::Post {
+            channel: issue.data.channel.as_str().into(),
+            content: Content {
+                markdown: format!("Conversation for issue #{home_number}"),
+                ..Default::default()
+            },
+            labels: Default::default(),
+        },
+    }
+}
+
+pub(super) trait StoredIssueRecord: buffa::Message + Default {
+    fn read_record(bytes: &[u8]) -> Result<Self>;
+}
+
+impl StoredIssueRecord for trogonai_proto::issues::v1::Transfer {
+    fn read_record(bytes: &[u8]) -> Result<Self> {
+        if bytes.first() == Some(&b'{') {
+            return Ok(trogonai_proto::issues::decode_legacy_owner(bytes)?);
+        }
+        Ok(<Self as buffa::Message>::decode_from_slice(bytes)?)
+    }
+}
+
+impl StoredIssueRecord for trogonai_proto::issues::v1::DeletedIssue {
+    fn read_record(bytes: &[u8]) -> Result<Self> {
+        if bytes.first() == Some(&b'{') {
+            return Ok(trogonai_proto::issues::decode_legacy_tombstone(bytes)?);
+        }
+        Ok(<Self as buffa::Message>::decode_from_slice(bytes)?)
+    }
+}
+
+impl StoredIssueRecord for trogonai_proto::issues::v1::IssueLocation {
+    fn read_record(bytes: &[u8]) -> Result<Self> {
+        if bytes.first() == Some(&b'"') {
+            let board = serde_json::from_slice(bytes)?;
+            return Ok(Self {
+                board,
+                ..Default::default()
+            });
+        }
+        Ok(<Self as buffa::Message>::decode_from_slice(bytes)?)
+    }
+}
+
+pub(super) async fn last_proto<T: StoredIssueRecord>(
     stream: &async_nats::jetstream::stream::Stream,
     subject: String,
 ) -> Result<Option<T>> {
     match stream.get_last_raw_message_by_subject(&subject).await {
-        Ok(msg) => Ok(Some(serde_json::from_slice(&msg.payload)?)),
+        Ok(msg) => Ok(Some(T::read_record(&msg.payload)?)),
         Err(e) if e.kind() == async_nats::jetstream::stream::RawMessageErrorKind::NoMessageFound => Ok(None),
         Err(e) => Err(e.into()),
     }
@@ -1051,29 +1633,82 @@ impl Store {
 
 impl Store {
     pub(crate) async fn issue_storage_home(&self, board: &str, id: &str) -> Result<String> {
+        if let Some(state) = crate::issues::transfers::content::content_state(self.stream(), board, id).await? {
+            match state.phase {
+                crate::issues::transfers::content::ContentPhase::Active => return Ok(board.to_owned()),
+                crate::issues::transfers::content::ContentPhase::Staging
+                | crate::issues::transfers::content::ContentPhase::Prepared
+                | crate::issues::transfers::content::ContentPhase::Activating
+                | crate::issues::transfers::content::ContentPhase::Inactive => {
+                    return Err(IssueError::Missing.into());
+                }
+                crate::issues::transfers::content::ContentPhase::Discarded => {}
+            }
+        }
         if let Some(t) = transfers::binding(self.stream(), board, id).await? {
             ensure!(t.receipt.destination.board == board, IssueError::Missing);
-            Ok(t.home)
-        } else {
-            Ok(board.to_owned())
+            return Ok(t.home);
         }
+        Ok(board.to_owned())
     }
     pub(crate) async fn logical_issue_board(&self, board: &str, id: &str) -> Result<Option<String>> {
         let route = transfers::binding(&self.stream, board, id).await?;
         let home = route.as_ref().map_or(board, |t| t.home.as_str());
-        if deletion::deleted(&self.stream, home, id).await? {
+        let destination = route.as_ref().map(|t| t.receipt.destination.board.as_str());
+        if Box::pin(self.deletions.deleted(home, id)).await? {
+            return Ok(None);
+        }
+        if home != board && Box::pin(self.deletions.deleted(board, id)).await? {
+            return Ok(None);
+        }
+        if let Some(destination) = destination
+            && destination != home
+            && destination != board
+            && Box::pin(self.deletions.deleted(destination, id)).await?
+        {
             return Ok(None);
         }
         Ok(Some(
             route.map_or_else(|| board.to_owned(), |t| t.receipt.destination.board),
         ))
     }
+
+    /// Routing for physical thread/artifact copies. Inactive or in-flight
+    /// local content is hidden even when the issue-book binding still points
+    /// at this board.
+    pub(crate) async fn logical_content_board(&self, board: &str, id: &str) -> Result<Option<String>> {
+        let content = crate::issues::transfers::content::content_state(self.stream(), board, id).await?;
+        if let Some(state) = &content
+            && matches!(
+                state.phase,
+                crate::issues::transfers::content::ContentPhase::Staging
+                    | crate::issues::transfers::content::ContentPhase::Prepared
+                    | crate::issues::transfers::content::ContentPhase::Activating
+                    | crate::issues::transfers::content::ContentPhase::Inactive
+            )
+        {
+            return Ok(None);
+        }
+        self.logical_issue_board(board, id).await
+    }
 }
 
 impl Lookups {
     pub(crate) async fn message_homes(&self, board: &str) -> Result<std::collections::BTreeSet<String>> {
         let mut homes = std::collections::BTreeSet::from([board.to_owned()]);
-        homes.extend(self.store.incoming_transfers(board).await?.into_iter().map(|t| t.home));
+        for transfer in self.store.incoming_transfers(board).await? {
+            let local = crate::issues::transfers::content::content_state(
+                self.store.stream(),
+                board,
+                &transfer.receipt.destination.id,
+            )
+            .await?;
+            if local.is_none()
+                || local.is_some_and(|state| state.phase == crate::issues::transfers::content::ContentPhase::Discarded)
+            {
+                homes.insert(transfer.home);
+            }
+        }
         for home in &homes {
             self.catch_up(home).await?;
         }
@@ -1092,7 +1727,13 @@ impl Lookups {
             };
             let seq = sequence(&value)?;
             let event = self.thread_event(home, seq).await?;
-            if self.store.logical_issue_board(home, &event.thread_id).await?.as_deref() == Some(board) {
+            if self
+                .store
+                .logical_content_board(home, &event.thread_id)
+                .await?
+                .as_deref()
+                == Some(board)
+            {
                 ensure!(
                     event.message.id == id && posted(&event),
                     "message index points to the wrong event"

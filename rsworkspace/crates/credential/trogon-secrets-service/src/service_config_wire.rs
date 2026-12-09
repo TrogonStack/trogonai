@@ -4,6 +4,7 @@ use serde::Deserialize;
 use trogon_std::ReadFile;
 
 use super::audit_section_wire::AuditSectionWire;
+use super::broker_section_wire::BrokerSectionWire;
 use super::nats_section_wire::NatsSectionWire;
 use super::openbao_section_wire::OpenBaoSectionWire;
 use super::release_section_wire::ReleaseSectionWire;
@@ -16,6 +17,7 @@ use super::{ServiceConfigError, TomlSyntax};
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct ServiceConfigWire {
     pub(crate) nats: NatsSectionWire,
+    pub(crate) broker: BrokerSectionWire,
     pub(crate) openbao: OpenBaoSectionWire,
     pub(crate) release: ReleaseSectionWire,
     pub(crate) audit: AuditSectionWire,

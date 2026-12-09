@@ -149,7 +149,13 @@ test('CodeQL result reports every outcome so branch rules can require it', async
 test('automation changes exercise the selection tests, canary regression, and task syntax', () => {
   const workflow = load('.github/workflows/ci-automation.yml');
   const files = ['tests/github_actions/test_canary_publish.py', '.github/workflows/ci-selection.yml', '.github/filters/codeql.yml', '.config/mise/tasks/rust/coverage'];
-  for (const event of ['push', 'pull_request']) assert.equal(matches(workflow.on[event].paths, files), true);
+  const catalogFiles = [
+    'devops/docker/images/trogon-sandbox-celesto-worker/image.json',
+    'devops/docker/images/trogon-sandbox-celesto-worker/Dockerfile',
+  ];
+  for (const event of ['push', 'pull_request']) {
+    for (const file of [...files, ...catalogFiles]) assert.equal(matches(workflow.on[event].paths, [file]), true, file);
+  }
   assert.equal(workflow.jobs.verify.steps.at(-1).run, 'mise run --skip-tools github:workflows:ci-automation:verify');
   const task = fs.readFileSync(path.join(root, '.config/mise/tasks/github/workflows/ci-automation/verify'), 'utf8');
   assert.match(task, /node --test tests\/github_actions\/test_ci_selection.mjs/);
@@ -177,6 +183,7 @@ test('selection starts with approved actions and the repo-owned CLI', () => {
 // Python tasks keep the language they were written in; their parsing logic has
 // no reasonable bash equivalent.
 const pythonTasks = new Set([
+  '.config/mise/tasks/github/workflows/container-artifacts/image-matrices',
   '.config/mise/tasks/github/workflows/ci-bazel/cache-report',
   '.config/mise/tasks/github/workflows/ci-bazel/coverage-report',
   '.config/mise/tasks/github/workflows/ci-bazel/coverage-context',

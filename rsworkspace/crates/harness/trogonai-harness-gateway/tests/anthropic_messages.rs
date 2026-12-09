@@ -14,7 +14,7 @@ use trogonai_harness_contracts::provider::{
 };
 use trogonai_harness_contracts::tool::{ToolRisk, ToolSpec};
 use trogonai_harness_gateway::{
-    AnthropicMessagesOptions, AnthropicVersion, ConfiguredAuth, ConfiguredModelMetadata, ConfiguredProtocol,
+    AnthropicMessagesOptions, AnthropicVersion, CacheTtl, ConfiguredAuth, ConfiguredModelMetadata, ConfiguredProtocol,
     ConfiguredProviderSpec, ConfiguredStreamProvider, ConfiguredStreamTiming, ThinkingBinding, ThinkingMode, bundle,
     project_configured_replay,
 };
@@ -364,6 +364,7 @@ fn a_proxy_provider_sends_a_bearer_token_its_own_version_and_no_beta() {
     spec.protocol = ConfiguredProtocol::AnthropicMessages(AnthropicMessagesOptions {
         version: AnthropicVersion::new("2023-06-01").expect("version"),
         thinking_binding: ThinkingBinding::Unmanaged,
+        ..AnthropicMessagesOptions::default()
     });
     let script = Script::default().answering(200, text_turn_wire("done"));
     run(&spec, &script, request(opening())).outcome.expect("settles");
@@ -662,17 +663,26 @@ fn the_api_overload_status_is_an_upstream_failure_with_the_key_masked() {
 }
 
 #[test]
-fn prompt_caching_marks_the_static_prefix_and_asks_for_the_tail() {
-    let mut cached = request(opening());
-    cached.options.provider.prompt_caching = true;
-    let script = Script::default().answering(200, text_turn_wire("done"));
-    run(&spec(), &script, cached).outcome.expect("settles");
+fn prompt_caching_marks_the_static_prefix_and_asks_for_the_tail_with_the_provider_lifetime() {
+    for (ttl, expected) in [
+        (CacheTtl::FiveMinutes, json!({"type": "ephemeral"})),
+        (CacheTtl::OneHour, json!({"type": "ephemeral", "ttl": "1h"})),
+    ] {
+        let mut spec = spec();
+        spec.protocol = ConfiguredProtocol::AnthropicMessages(AnthropicMessagesOptions {
+            cache_ttl: ttl,
+            ..AnthropicMessagesOptions::default()
+        });
+        let mut cached = request(opening());
+        cached.options.provider.prompt_caching = true;
+        let script = Script::default().answering(200, text_turn_wire("done"));
+        run(&spec, &script, cached).outcome.expect("settles");
 
-    let body = &script.bodies()[0];
-    let ephemeral = json!({"type": "ephemeral"});
-    assert_eq!(body["cache_control"], ephemeral);
-    assert_eq!(body["system"][0]["cache_control"], ephemeral);
-    assert_eq!(body["tools"][0]["cache_control"], ephemeral);
+        let body = &script.bodies()[0];
+        assert_eq!(body["cache_control"], expected, "{ttl:?}");
+        assert_eq!(body["system"][0]["cache_control"], expected, "{ttl:?}");
+        assert_eq!(body["tools"][0]["cache_control"], expected, "{ttl:?}");
+    }
 }
 
 #[test]

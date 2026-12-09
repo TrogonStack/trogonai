@@ -87,10 +87,11 @@ pub(crate) async fn put_payload(
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
     let store = &reads.gateway.store;
-    let limit = store
-        .attachment_upload_limit(&reads.board, &id, key, content_type)
+    let admission = store
+        .admit_attachment_upload(&reads.board, &id, key, content_type)
         .await
         .map_err(direct_error)?;
+    let limit = admission.limit();
     if parts.headers.get(header::CONTENT_LENGTH).is_some_and(|value| {
         value
             .to_str()
@@ -111,7 +112,7 @@ pub(crate) async fn put_payload(
     }
     file.flush().await.map_err(|_| WORK_FILE)?;
     store
-        .upload_attachment_payload(&reads.board, &id, key, content_type, &mut file)
+        .upload_attachment_payload(&admission, &mut file)
         .await
         .map_err(direct_error)?;
     Ok(StatusCode::OK)
@@ -134,7 +135,9 @@ pub(crate) async fn finish(
     Ok((
         StatusCode::CREATED,
         Json(crate::vercel_reads::wire::encode(
-            crate::vercel_reads::wire::AttachmentResponse { attachment },
+            crate::vercel_reads::wire::AttachmentResponse {
+                attachment: super::super::attachment_view(&attachment),
+            },
         )?),
     ))
 }

@@ -83,7 +83,7 @@ fn shadowing(agent: &SigningAgent) -> Arc<dyn EdgeGuard> {
 }
 
 fn tasks_get() -> &'static [u8] {
-    br#"{"jsonrpc":"2.0","id":1,"method":"tasks/get","params":{"id":"task-1"}}"#
+    br#"{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":"task-1"}}"#
 }
 
 fn to_planner(headers: HeaderMap, authorization: &str) -> InboundRequest {
@@ -95,7 +95,7 @@ fn to_planner(headers: HeaderMap, authorization: &str) -> InboundRequest {
     post(headers, Bytes::from_static(tasks_get()))
 }
 
-/// A `tasks/get` for agent `planner`, signed by `agent` under `signing` and
+/// A `GetTask` for agent `planner`, signed by `agent` under `signing` and
 /// carrying `authorization`.
 fn signed_rpc(agent: &SigningAgent, signing: &Signing, authorization: &str) -> InboundRequest {
     let headers = agent.signature_headers(Method::POST.as_str(), REQUEST_PATH, tasks_get(), signing);

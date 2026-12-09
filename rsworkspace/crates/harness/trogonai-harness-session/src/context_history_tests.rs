@@ -6,6 +6,7 @@ use super::*;
 #[test]
 fn context_cut_keeps_only_the_suffix_after_tool_steps() {
     let history = vec![HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+        definition: None,
         user: trogonai_harness_types::UserTurn::new("request"),
         assistant: "FINAL".to_owned(),
         execution: ExecutionMemory {

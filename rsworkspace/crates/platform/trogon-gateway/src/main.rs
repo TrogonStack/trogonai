@@ -17,6 +17,10 @@ mod streams;
 mod supervision;
 mod webhooks;
 
+#[cfg(feature = "jemalloc")]
+#[global_allocator]
+static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 use std::error::Error;
 use std::io::Write;
 use std::net::SocketAddr;
@@ -101,7 +105,7 @@ async fn serve_with_env(
 ) -> anyhow::Result<()> {
     trogon_telemetry::init_logger(trogon_telemetry::ServiceName::TrogonGateway, [], &SystemEnv, &SystemFs);
 
-    info!("trogon-gateway starting");
+    info!("trogonai-gateway starting");
 
     if !resolved.has_any_source() {
         info!("starting with no source integrations configured");

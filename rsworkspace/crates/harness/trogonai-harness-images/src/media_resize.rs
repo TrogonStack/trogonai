@@ -19,7 +19,7 @@ use image::{DynamicImage, ImageFormat, Limits};
 use sha2::{Digest, Sha256};
 
 use crate::image_data::supported_media_type;
-use crate::provider_limits::ProviderImageLimits;
+use trogonai_harness_types::ProviderImageLimits;
 
 mod constants;
 use constants::{

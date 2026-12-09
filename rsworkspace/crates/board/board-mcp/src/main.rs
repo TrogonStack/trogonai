@@ -4,7 +4,7 @@ mod constants;
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result};
-use board_client::{BoardClient, board::v1 as api};
+use board_client::{BoardClient, trogonai::board::v1 as api};
 use constants::METHODS;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,

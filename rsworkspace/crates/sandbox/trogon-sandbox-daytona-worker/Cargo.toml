@@ -44,7 +44,7 @@ trogon-sandbox-observability = { workspace = true }
 trogon-sandbox-protocol = { workspace = true }
 trogon-sandbox-ssh-gateway = { workspace = true }
 trogon-sandbox-volumes = { workspace = true }
-trogon-std = { workspace = true }
+trogon-std = { workspace = true, features = ["clap"] }
 url = { workspace = true }
 uuid = { workspace = true }
 

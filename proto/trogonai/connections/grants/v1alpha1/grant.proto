@@ -8,6 +8,7 @@ import "trogonai/agents/agents/v1alpha1/agent_revision.proto";
 import "trogonai/connections/grants/v1alpha1/lifecycle.proto";
 import "trogonai/connections/types/v1alpha1/authority.proto";
 import "trogonai/connections/types/v1alpha1/digest.proto";
+import "trogonai/connections/types/v1alpha1/mcp_execution_binding.proto";
 import "trogonai/connections/types/v1alpha1/operation.proto";
 import "trogonai/connections/types/v1alpha1/proxy.proto";
 import "trogonai/connections/types/v1alpha1/reference.proto";
@@ -30,6 +31,12 @@ import "trogonai/session/sessions/v1alpha1/session_id.proto";
 // credential; a leaked grant id is useless without a proof signed by the
 // confirmation key, which only the attempt's supervisor holds.
 message ConnectionGrantTerms {
+  option (buf.validate.message).cel = {
+    id: "connection_grant_terms.mcp_binding"
+    message: "only MCP_SESSION grants carry an MCP binding"
+    expression: "has(this.mcp_binding) == (this.mode == 4)"
+  };
+
   reserved 7;
   reserved operations;
 
@@ -109,4 +116,7 @@ message ConnectionGrantTerms {
   trogonai.connections.types.v1alpha1.ProxyBinding proxy_binding = 14;
 
   trogonai.connections.types.v1alpha1.ProjectResourceParent resource_parent = 15 [features.field_presence = LEGACY_REQUIRED];
+  // Exact admission binding, immutable through renewal. Old MCP grants without
+  // it are historical only and cannot execute, activate or renew into authority.
+  trogonai.connections.types.v1alpha1.McpExecutionBinding mcp_binding = 16;
 }

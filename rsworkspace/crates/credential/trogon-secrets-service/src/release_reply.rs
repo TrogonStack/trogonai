@@ -21,6 +21,7 @@ impl ReleaseReply {
             Ok(release) => SealedAccess {
                 xkey_sealed_value: release.sealed_value().as_bytes().to_vec(),
                 bundle_generation: release.bundle_generation(),
+                delivery_profile: None,
                 valid_until: MessageField::some(Timestamp::from(release.valid_until())),
             }
             .into(),

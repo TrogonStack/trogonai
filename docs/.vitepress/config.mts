@@ -108,6 +108,7 @@ export default async () => {
               { text: "Hand an Issue to a Worker", link: "/get-started/board/first-worker-handoff" },
               { text: "Architecture", link: "/architecture/board" },
               { text: "Run Board for a Tenant", link: "/how-to/board/run-for-a-tenant" },
+              { text: "Deploy Board on Kubernetes", link: "/how-to/board/deploy-on-kubernetes" },
               { text: "Package and Verify Board", link: "/how-to/board/package-and-verify" },
               { text: "Protocol Compatibility", link: "/how-to/board/protocol-compatibility" },
             ],
@@ -139,9 +140,11 @@ export default async () => {
                   { text: "Change a Wire Type Safely", link: "/how-to/sandbox/guard-the-wire-contract" },
                   { text: "Measure Sandbox Latency", link: "/how-to/sandbox/measure-latency" },
                   { text: "Firecracker Worker", link: "/how-to/sandbox/firecracker-worker" },
+                  { text: "Celesto Worker", link: "/how-to/sandbox/celesto-worker" },
                   { text: "Daytona Worker", link: "/how-to/sandbox/daytona-worker" },
                   { text: "E2B Worker", link: "/how-to/sandbox/e2b-worker" },
                   { text: "InstaBox Worker", link: "/how-to/sandbox/instabox-worker" },
+                  { text: "Docker Sandboxes Worker", link: "/how-to/sandbox/docker-sandboxes-worker" },
                   { text: "Modal Worker", link: "/how-to/sandbox/modal-worker" },
                   { text: "SPACE Worker", link: "/how-to/sandbox/space-worker" },
                   { text: "V8 and Wasm Worker", link: "/how-to/sandbox/v8-wasm-worker" },
@@ -206,14 +209,18 @@ export default async () => {
             text: "Harness",
             collapsed: true,
             items: [
+              { text: "Product Overview", link: "/product/harness" },
+              { text: "Run Your First Turn", link: "/get-started/harness/first-turn" },
               {
                 text: "How-to",
                 items: [
                   { text: "Validate a Release", link: "/how-to/harness/validate-release" },
                   { text: "Capture HTTP", link: "/how-to/harness/capture-http" },
-                  { text: "Verify an Embedded Session", link: "/how-to/harness/embed-session" },
+                  { text: "Use the Rust SDK", link: "/how-to/harness/use-the-rust-sdk" },
+                  { text: "Verify an Embedded Wasm Session", link: "/how-to/harness/embed-session" },
                   { text: "Run Headless Commands in Docker", link: "/how-to/harness/docker-execution" },
                   { text: "Trust an Extra CA", link: "/how-to/harness/trust-an-extra-ca" },
+                  { text: "Deploy the Harness Skill Dashboard", link: "/how-to/harness/deploy-skill-dashboard" },
                   { text: "Measure Worker Lifetimes", link: "/how-to/harness/measure-worker-lifetimes" },
                   { text: "Run Fuzzing Locally", link: "/how-to/harness/run-fuzzing-locally" },
                   { text: "Turn a Fuzz Crash into a Seed", link: "/how-to/harness/turn-a-fuzz-crash-into-a-seed" },
@@ -238,6 +245,7 @@ export default async () => {
                   { text: "Component Evidence", link: "/reference/harness/component-evidence" },
                   { text: "Component Delivery", link: "/reference/harness/component-delivery" },
                   { text: "Telemetry Export", link: "/reference/harness/telemetry" },
+                  { text: "Harness Skill Metrics", link: "/reference/harness/skill-metrics" },
                   { text: "Fuzzing", link: "/reference/harness/fuzzing" },
                 ],
               },
@@ -245,6 +253,8 @@ export default async () => {
                 text: "Explanation",
                 items: [
                   { text: "Harness Architecture", link: "/architecture/harness" },
+                  { text: "Security Boundaries", link: "/architecture/harness/security-boundaries" },
+                  { text: "Why Measure Harness Skills", link: "/architecture/harness/skill-metrics-rationale" },
                   { text: "How Fuzzing Works", link: "/architecture/harness/fuzzing" },
                   { text: "Seed-Driven Fuzzing", link: "/architecture/harness/fuzzing-seed-driven-alternative" },
                 ],
@@ -287,6 +297,7 @@ export default async () => {
               {
                 text: "How-to",
                 items: [
+                  { text: "Deploy Gateway on Kubernetes", link: "/how-to/gateway/deploy-on-kubernetes" },
                   {
                     text: "Receive Meeting Transcript Notifications",
                     link: "/how-to/receive-meeting-transcript-notifications",
@@ -356,6 +367,17 @@ export default async () => {
                   },
                 ],
               },
+            ],
+          },
+          {
+            text: "Credential Broker",
+            collapsed: true,
+            items: [
+              { text: "Product Overview", link: "/product/credential-broker" },
+              { text: "Read a Credential Acquisition", link: "/get-started/credential-broker/read-an-acquisition" },
+              { text: "Broker Contract", link: "/reference/credential-broker" },
+              { text: "Linear Connector Profile", link: "/reference/connector-linear-profile" },
+              { text: "Integrate Connector HTTP", link: "/how-to/integrate-connector-http" },
             ],
           },
           {

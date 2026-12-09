@@ -15,7 +15,7 @@ use trogonai_harness_contracts::provider::VisionMode;
 use super::pending::VisionRoute;
 use super::result::NATIVE_ROUTE_UNAVAILABLE_MESSAGE;
 
-use crate::vision::constants::{VISION_TOOL_NAME, WRITE_CANNOT_FAIL};
+use crate::vision::constants::VISION_TOOL_NAME;
 
 /// Why a catalog cannot be projected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -60,7 +60,7 @@ pub fn project_image_references(catalog: &[ImageAttachment]) -> Result<String, P
             return Err(ProjectionError::InvalidImageId);
         }
         out.push('\n');
-        write_image_placeholder(&mut out, attachment.id).expect(WRITE_CANNOT_FAIL);
+        let _ = write_image_placeholder(&mut out, attachment.id);
     }
     if !catalog.is_empty() {
         out.push('\n');
@@ -286,7 +286,7 @@ pub fn project_text_only_messages(
     if content.is_empty() {
         *content = references;
     } else {
-        write!(content, "\n\n{references}").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(content, "\n\n{references}");
     }
     Ok(projected)
 }

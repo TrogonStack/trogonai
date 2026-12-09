@@ -84,7 +84,6 @@ async fn stock_sdk_lifecycle_and_callback_writes_keep_native_intake_authority() 
     let token = connector.token.clone();
     let output = tokio::task::spawn_blocking(move || {
         std::process::Command::new("node")
-            .arg("--experimental-transform-types")
             .arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/sdk/generic_sync_intake.mjs"

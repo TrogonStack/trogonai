@@ -1,0 +1,29 @@
+edition = "2024";
+
+package trogonai.connections.types.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/connections/types/v1alpha1/identity.proto";
+import "trogonai/connections/types/v1alpha1/owner.proto";
+import "trogonai/connections/types/v1alpha1/reference.proto";
+
+// The control worker persists this association before dispatch. On first
+// activation the ConnectionRef digest covers its prepared configuration.
+// The tenant comes from the verified route. The id is allocated once for a
+// control receipt and can never address another target or generation.
+message ProvisioningRef {
+  option (buf.validate.message).cel = {
+    id: "provisioning_ref.project_owner"
+    message: "a project-owned qualification uses that exact custody project"
+    expression: "!has(this.owner.project) || this.owner.project.project_id == this.connection.resource_parent.project_id"
+  };
+  CredentialOperationId operation_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  ConnectionRef connection = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 authorization_generation = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint64.gt = 0
+  ];
+  // Copied from the verified Connection reservation. Requalification resolves
+  // it again and checks the authenticated person or administration authority.
+  ConnectionOwner owner = 4 [features.field_presence = LEGACY_REQUIRED];
+}

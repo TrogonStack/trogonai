@@ -708,6 +708,9 @@ pub const SERVER_ADDRESS: &str = "server.address";
 /// Standard OTel server.port. Emitted by http.server.request
 pub const SERVER_PORT: &str = "server.port";
 
+/// Namespace that groups related service names
+pub const SERVICE_NAMESPACE: &str = "service.namespace";
+
 /// Object-store key used for the claim-check payload (debug log field)
 pub const TROGON_CLAIM_CHECK_KEY: &str = "trogon.claim_check.key";
 

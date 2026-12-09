@@ -19,8 +19,8 @@ use super::{
     load_block_reader, lookup_error, message_view,
     scope::{Scope, channel_of},
     writes::{
-        FORBIDDEN, INVALID, authenticate_write, canonical_client_id, parse_body, present, resolve, valid_label_key,
-        validates_labels,
+        FORBIDDEN, INVALID, authenticate_write, canonical_client_id, optional_labels, parse_body, present, resolve,
+        valid_label_key, validates_labels,
     },
 };
 
@@ -37,7 +37,7 @@ struct ReactBody {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LabelBody {
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "optional_labels")]
     set: Option<Labels>,
     #[serde(default, deserialize_with = "present")]
     unset: Option<Vec<String>>,
@@ -76,7 +76,7 @@ pub(super) async fn posted(
             .map_err(|_| POST_MISSING)?;
     }
     let root = history.state.thread_id.as_deref().ok_or(ReadError::UNAVAILABLE)?;
-    let message = history.state.messages.get(&message_id).ok_or(POST_MISSING)?;
+    let message = history.state.message(&message_id).ok_or(POST_MISSING)?;
     let mut blocks = None;
     load_block_reader(&reads, &mut blocks, [message]).await?;
     let mut view = message_view(&reads, &history, root, message, blocks.as_ref());

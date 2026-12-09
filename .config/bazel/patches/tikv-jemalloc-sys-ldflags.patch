@@ -1,0 +1,19 @@
+--- a/build.rs
++++ b/build.rs
+@@ -197,7 +197,15 @@
+     .current_dir(&build_dir)
+     .env("CC", compiler.path())
+     .env("CFLAGS", cflags.clone())
+-    .env("LDFLAGS", cflags.clone())
++    // Keep linker flags from the environment: rules_rust passes the toolchain's
++    // linker there, without which configure cannot link its test programs.
++    .env(
++        "LDFLAGS",
++        match env::var("LDFLAGS") {
++            Ok(ldflags) => format!("{cflags} {ldflags}"),
++            Err(_) => cflags.clone(),
++        },
++    )
+     .env("CPPFLAGS", cflags)
+     .arg(format!("--with-version={je_version}"))
+     .arg("--disable-cxx")

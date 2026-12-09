@@ -110,7 +110,7 @@ use trogonai_harness_input::{
 use trogonai_harness_interaction::app_commands::{
     Handlers as AppCommandHandlers, ParsedSoundCommand, SettingsCatalogState, SettingsCommandHost,
     TraceReportDisposition, WorkspaceCommandFailure, WorkspaceCommandHost, WorkspaceCommandResult,
-    WorkspaceMutationHost, copy_last_reply, format_trace_notice, handle_workspace_command, settings_catalog_snapshot,
+    WorkspaceMutationHost, copy_last_reply, format_trace_notice, handle_workspace_command,
     try_begin_workspace_mutation,
 };
 use trogonai_harness_interaction::app_session_runtime::{
@@ -8357,7 +8357,7 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
                 .settings_catalog
                 .lock()
                 .map_err(|_| "settings catalog lock poisoned".to_owned())?;
-            settings_menu_projection(&menu, settings_catalog_snapshot(&state), "")
+            settings_menu_projection(&menu, state.clone(), "")
         };
         let statusline_menu = {
             let menu = self
@@ -8368,7 +8368,7 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
                 .settings_catalog
                 .lock()
                 .map_err(|_| "settings catalog lock poisoned".to_owned())?;
-            statusline_menu_projection(&menu, settings_catalog_snapshot(&state))
+            statusline_menu_projection(&menu, state.clone())
         };
         let workspace_access_guard = self
             .workspace_access
@@ -9600,7 +9600,7 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
         let Ok(state) = self.settings_catalog.lock() else {
             return false;
         };
-        let snapshot = settings_catalog_snapshot(&state);
+        let snapshot = state.clone();
         drop(state);
         let Ok(mut menu) = self.settings_menu.lock() else {
             return false;
@@ -12098,7 +12098,7 @@ fn run_native_interactive(
                     session_title_generation,
                     run_modifiers: LaunchModifiers::default(),
                     secret_store: runner_secrets.as_ref(),
-                    prompt_policy: builtin_prompt::policy(),
+                    prompt_policy: trogonai_harness_cli::definitions_selection::policy(),
                     ignored_list_entries: IGNORED_LIST_ENTRIES.map(str::to_owned).to_vec(),
                     max_list_entries: limits.max_list_entries,
                     max_read_file_bytes: limits.max_read_file_bytes,

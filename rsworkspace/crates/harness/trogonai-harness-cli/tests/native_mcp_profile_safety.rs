@@ -1,6 +1,7 @@
 //! Native profile commands must never mutate a linked configuration.
 
 #![cfg(unix)]
+#![allow(clippy::unwrap_used)]
 
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};

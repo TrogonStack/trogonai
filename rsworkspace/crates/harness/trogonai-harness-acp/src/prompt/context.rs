@@ -25,7 +25,7 @@ use crate::prompt::tool_kind::provider_terminal_status;
 use crate::prompt::tool_title::describe_tool_title;
 use crate::prompt::tool_update::tool_update_content_text;
 use crate::prompt_seam::{PromptHandles, PromptRequest};
-use crate::tool_call_presentation::{describe_tool_call, is_internal_tool_name};
+use crate::tool_call_presentation::{describe_tool_call, is_internal_tool_name, still_running_text};
 use crate::wire::{self, StopReason, ToolCallMeta, ToolCallStatus, Update, generate_message_id};
 
 /// Which logical message stream a chunk belongs to.
@@ -152,6 +152,10 @@ pub struct AcpContext<Transport> {
     /// Calls already announced as pending, so a call keeps the one identifier
     /// it was given from permission review through to its result.
     published_tool_calls: RefCell<HashMap<ToolCallId, ToolCallCard>>,
+    /// Shell calls that returned while their command was still running, by the
+    /// session that keeps the command. Their cards stay in progress until a
+    /// later call in this turn sees the command end, or the turn ends.
+    running_shell_cards: RefCell<HashMap<String, Vec<ToolCallId>>>,
     /// The message id reused until the logical kind changes or a tool call
     /// ends the message. Shared with every [`Self::detached_in_message`]
     /// copy, since a chunk sent through one continues the message another
@@ -194,6 +198,7 @@ impl<Transport> AcpContext<Transport> {
             handles,
             captured,
             published_tool_calls: RefCell::new(HashMap::new()),
+            running_shell_cards: RefCell::new(HashMap::new()),
             message_id,
             stop_reason: StopReason::EndTurn,
             statusline_identity: RefCell::new(StatuslineIdentityRuntime::new(files, true)),
@@ -542,13 +547,58 @@ impl<Transport> AcpContext<Transport> {
         }
     }
 
-    /// Sends a final failed update for every announced card that never got
-    /// one.
+    /// Shows a shell call whose command is still running under `session` as
+    /// in progress, with `text`, and keeps its card open until the command's
+    /// end is seen.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SendError`] when the frame does not reach the client.
+    pub(super) fn hold_running_shell_card(
+        &self,
+        tool_call_id: &ToolCallId,
+        session: String,
+        text: &str,
+    ) -> Result<(), SendError> {
+        self.send_tool_call_progress_text(tool_call_id, Some(text))?;
+        self.running_shell_cards
+            .borrow_mut()
+            .entry(session)
+            .or_default()
+            .push(tool_call_id.clone());
+        Ok(())
+    }
+
+    /// Finishes the cards of earlier shell calls whose command, kept by
+    /// `session`, has now ended, with what the call that saw it end shows.
+    pub(super) fn release_running_shell_cards(&self, session: &str, failed: bool, text: &str) {
+        let Some(held) = self.running_shell_cards.borrow_mut().remove(session) else {
+            return;
+        };
+        for id in held {
+            let _ = if failed {
+                self.send_tool_call_error(&id, text)
+            } else {
+                self.send_tool_call_completed_with_command_result(&id, Some(text), None)
+            };
+        }
+    }
+
+    /// Sends a final update for every announced card that never got one.
     ///
     /// A cancel can stop a step before some of its calls run, and a failed or paused turn can
     /// end with a provider search still announced, so the turn's end is the last point where
-    /// the client can learn that. A card that cannot be told is left open.
+    /// the client can learn that. A card that cannot be told is left open. A shell call whose
+    /// command is still running ran as asked, so its card completes saying where the command
+    /// keeps running; every other card fails with `text`.
     pub fn finish_open_tool_calls(&self, text: &str) {
+        let running: Vec<(String, Vec<ToolCallId>)> = self.running_shell_cards.borrow_mut().drain().collect();
+        for (session, held) in running {
+            let still_running = still_running_text(&session);
+            for id in held {
+                let _ = self.send_tool_call_completed_with_command_result(&id, Some(&still_running), None);
+            }
+        }
         let open: Vec<ToolCallId> = self
             .published_tool_calls
             .borrow()

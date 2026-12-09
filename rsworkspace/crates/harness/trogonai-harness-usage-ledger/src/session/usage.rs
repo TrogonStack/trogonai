@@ -5,11 +5,13 @@
 //! worth having, because a file that has been edited, truncated, or written by
 //! something that got the arithmetic wrong stops being a ledger the moment its
 //! own two accounts of itself disagree.
-//!
-//! The reconciliation thread, the host-owned sinks and the live `Usage` ledger
-//! are not here yet; this is the value the ledger hands to storage and gets back.
 
-use std::fmt::Write as _;
+pub use crate::session::constants::MAX_SNAPSHOT_BYTES;
+use crate::session::constants::{
+    MAX_IDENTIFIER_BYTES, MAX_MODELS, MAX_ORIGIN_BYTES, MAX_PENDING_GENERATIONS, MAX_PUBLICATION_BACKLOG,
+    MAX_TEAM_BYTES, MAX_USAGE_INCIDENTS, RICH_FIELDS, ROLLBACK_FIELDS,
+};
+use std::fmt::{Display, Write as _};
 use std::num::NonZeroU64;
 use std::time::Duration;
 
@@ -17,56 +19,11 @@ use serde_json::{Map, Value};
 use trogonai_harness_types::time::UnixMillis;
 use trogonai_harness_types::{GenerationCost, GenerationId, GenerationRecord, ModelId};
 
+use crate::WRITE_CANNOT_FAIL;
 use crate::generation::record_codec::{self, push_json_string};
-use crate::report::{Incident, IncidentKind, UsageTokens, is_reportable, is_reportable_model};
-
-mod constants;
-pub use constants::MAX_SNAPSHOT_BYTES;
-use constants::{
-    INCIDENT_INCOMPLETE, INCIDENT_PENDING, MAX_ORIGIN_BYTES, MAX_TEAM_BYTES, RICH_FIELDS, ROLLBACK_FIELDS,
-    WRITE_CANNOT_FAIL,
+use crate::report::{
+    Completeness, Incident, IncidentKind, UsageTokens, is_bounded_label, is_reportable, is_reportable_model,
 };
-pub(crate) use constants::{
-    MAX_IDENTIFIER_BYTES, MAX_MODELS, MAX_PENDING_GENERATIONS, MAX_PUBLICATION_BACKLOG, MAX_USAGE_INCIDENTS,
-};
-
-/// How much of a saved billing window the runtime can vouch for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Availability {
-    /// Every billable invocation has an authoritative record behind it.
-    Complete,
-    /// Generations the runtime knows the identity of are still waiting to be reconciled.
-    Pending,
-    /// Billing may have happened with no record the runtime can ever recover.
-    Incomplete,
-    /// The session predates usage accounting and has nothing to say.
-    Legacy,
-}
-
-impl Availability {
-    /// The name this goes by on disk.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Complete => "complete",
-            Self::Pending => "pending",
-            Self::Incomplete => "incomplete",
-            Self::Legacy => "legacy",
-        }
-    }
-
-    /// Reads a name back off disk.
-    #[must_use]
-    pub fn parse(text: &str) -> Option<Self> {
-        match text {
-            "complete" => Some(Self::Complete),
-            "pending" => Some(Self::Pending),
-            "incomplete" => Some(Self::Incomplete),
-            "legacy" => Some(Self::Legacy),
-            _ => None,
-        }
-    }
-}
 
 /// A Gateway invocation's place in a session's order.
 ///
@@ -103,7 +60,7 @@ impl GatewayOrigin {
     #[must_use]
     pub fn new(raw: impl Into<String>) -> Option<Self> {
         let raw = raw.into();
-        (!raw.is_empty() && raw.len() <= MAX_ORIGIN_BYTES && is_printable_ascii(&raw)).then_some(Self(raw))
+        is_bounded_label(&raw, MAX_ORIGIN_BYTES).then_some(Self(raw))
     }
 
     /// Borrows the text.
@@ -122,7 +79,7 @@ impl TeamName {
     #[must_use]
     pub fn new(raw: impl Into<String>) -> Option<Self> {
         let raw = raw.into();
-        (!raw.is_empty() && raw.len() <= MAX_TEAM_BYTES && is_printable_ascii(&raw)).then_some(Self(raw))
+        is_bounded_label(&raw, MAX_TEAM_BYTES).then_some(Self(raw))
     }
 
     /// Borrows the text.
@@ -130,12 +87,6 @@ impl TeamName {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-}
-
-/// Printable ASCII with no spaces, which is what may go on a terminal unescaped
-/// and cannot be read as two words.
-fn is_printable_ascii(raw: &str) -> bool {
-    raw.bytes().all(|byte| (0x21..=0x7e).contains(&byte))
 }
 
 /// Everything one model accounts for in a session.
@@ -174,7 +125,7 @@ pub struct PendingGeneration {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
     /// How much of this runtime can vouch for.
-    pub billing: Availability,
+    pub billing: Completeness,
     /// Whether every invocation's duration was measured.
     pub api_duration_complete: bool,
     /// Whether the wall clock covers the whole session.
@@ -211,6 +162,54 @@ pub struct Snapshot {
     pub incidents: Vec<Incident>,
 }
 
+impl Snapshot {
+    /// A fresh session's ledger: nothing spent, and everything complete because nothing yet could
+    /// be missing.
+    #[must_use]
+    pub const fn fresh() -> Self {
+        Self::blank(Completeness::Complete, true)
+    }
+
+    /// A ledger for a session that predates usage accounting.
+    #[must_use]
+    pub const fn legacy() -> Self {
+        Self::blank(Completeness::Legacy, false)
+    }
+
+    /// A ledger that has spent nothing it can vouch for.
+    #[must_use]
+    pub const fn incomplete() -> Self {
+        Self::blank(Completeness::Incomplete, false)
+    }
+
+    const fn blank(billing: Completeness, counted: bool) -> Self {
+        Self {
+            billing,
+            api_duration_complete: counted,
+            wall_duration_complete: counted,
+            code_complete: counted,
+            next_sequence: Sequence::FIRST,
+            settled_through_sequence: 0,
+            api_duration: Duration::ZERO,
+            wall_duration: Duration::ZERO,
+            cost: GenerationCost::FREE,
+            tokens: if counted {
+                UsageTokens::COUNTED_ZERO
+            } else {
+                UsageTokens::ZERO
+            },
+            request_count: if counted { Some(0) } else { None },
+            billable_web_search_calls: 0,
+            lines_added: 0,
+            lines_removed: 0,
+            models: Vec::new(),
+            pending: Vec::new(),
+            publication_backlog: Vec::new(),
+            incidents: Vec::new(),
+        }
+    }
+}
+
 /// Why a snapshot is not one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum SnapshotError {
@@ -222,6 +221,16 @@ pub enum SnapshotError {
     CapacityExceeded,
 }
 
+/// Which of the two frozen shapes a snapshot is written in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    /// The shape older binaries can read. Nothing may be added to it: a binary that predates a
+    /// field rejects a snapshot carrying it rather than ignoring it.
+    Rollback,
+    /// The current shape, which carries everything the runtime records.
+    Rich,
+}
+
 /// Writes down a moment a ledger lost part of its account.
 ///
 /// The list is bounded, and a list that fills up collapses to one incident at the latest moment
@@ -229,9 +238,11 @@ pub enum SnapshotError {
 /// that sees one incident at the newest moment covers every window the sixteen it replaced fell
 /// in.
 ///
-/// [`IncidentKind`] is those two and nothing else, so that refusal has nothing left to test.
+/// # Errors
+///
+/// [`SnapshotError::Malformed`] for a moment before the epoch.
 pub fn append_incident(incidents: &mut Vec<Incident>, incident: Incident) -> Result<(), SnapshotError> {
-    if incident.occurred_at.as_millis() < 0 {
+    if !incident.is_valid() {
         return Err(SnapshotError::Malformed);
     }
     if incidents.contains(&incident) {
@@ -280,8 +291,12 @@ pub fn validate(snapshot: &Snapshot) -> Result<(), SnapshotError> {
     Ok(())
 }
 
+/// Checks the contract, answering whether the per-model cache counts fit their inputs.
+///
+/// Only `allow_legacy_cache` lets a row whose cache counts do not fit through, as `false`.
 fn validate_contract(snapshot: &Snapshot, allow_legacy_cache: bool) -> Result<bool, SnapshotError> {
-    if snapshot.settled_through_sequence >= snapshot.next_sequence.get() {
+    let next = snapshot.next_sequence.get();
+    if snapshot.settled_through_sequence >= next {
         return Err(SnapshotError::Malformed);
     }
     if snapshot.models.len() > MAX_MODELS
@@ -291,18 +306,24 @@ fn validate_contract(snapshot: &Snapshot, allow_legacy_cache: bool) -> Result<bo
     {
         return Err(SnapshotError::CapacityExceeded);
     }
-    if snapshot.billing == Availability::Complete && !snapshot.pending.is_empty() {
-        return Err(SnapshotError::Malformed);
-    }
-    if snapshot.billing == Availability::Pending && snapshot.pending.is_empty() {
+    if matches!(
+        (snapshot.billing, snapshot.pending.is_empty()),
+        (Completeness::Complete, false) | (Completeness::Pending, true)
+    ) {
         return Err(SnapshotError::Malformed);
     }
 
     let mut identifier_bytes: usize = 0;
+    let mut widen = |added: usize| -> Result<(), SnapshotError> {
+        identifier_bytes = identifier_bytes
+            .checked_add(added)
+            .ok_or(SnapshotError::CapacityExceeded)?;
+        Ok(())
+    };
     let mut totals = Sums::new(snapshot);
     let mut cache_totals_valid = true;
     for (index, model) in snapshot.models.iter().enumerate() {
-        if !is_reportable_model(&model.model) || model.first_sequence.get() >= snapshot.next_sequence.get() {
+        if !is_reportable_model(&model.model) || model.first_sequence.get() >= next {
             return Err(SnapshotError::Malformed);
         }
         if model.tokens.cache_read() > model.tokens.input() || model.tokens.cache_write() > model.tokens.input() {
@@ -318,31 +339,31 @@ fn validate_contract(snapshot: &Snapshot, allow_legacy_cache: bool) -> Result<bo
         {
             return Err(SnapshotError::Malformed);
         }
-        identifier_bytes = widen(identifier_bytes, model.model.as_str().len())?;
+        widen(model.model.as_str().len())?;
         totals.add_model(model)?;
-        if snapshot.models[..index].iter().any(|prior| prior.model == model.model) {
-            return Err(SnapshotError::Malformed);
-        }
-        if index > 0 && snapshot.models[index - 1].first_sequence >= model.first_sequence {
+        let earlier = &snapshot.models[..index];
+        if earlier.iter().any(|prior| prior.model == model.model)
+            || earlier
+                .last()
+                .is_some_and(|prior| prior.first_sequence >= model.first_sequence)
+        {
             return Err(SnapshotError::Malformed);
         }
     }
     totals.agrees_with(snapshot)?;
 
     for (index, generation) in snapshot.pending.iter().enumerate() {
-        if generation.sequence.get() >= snapshot.next_sequence.get() {
-            return Err(SnapshotError::Malformed);
-        }
-        if generation
-            .observed_at
-            .is_some_and(|observed_at| observed_at.as_millis() < 0)
+        if generation.sequence.get() >= next
+            || generation
+                .observed_at
+                .is_some_and(|observed_at| observed_at.as_millis() < 0)
         {
             return Err(SnapshotError::Malformed);
         }
-        identifier_bytes = widen(identifier_bytes, generation.id.as_str().len())?;
-        identifier_bytes = widen(identifier_bytes, generation.origin.as_str().len())?;
+        widen(generation.id.as_str().len())?;
+        widen(generation.origin.as_str().len())?;
         if let Some(team) = &generation.team {
-            identifier_bytes = widen(identifier_bytes, team.as_str().len())?;
+            widen(team.as_str().len())?;
         }
         if snapshot.pending[..index]
             .iter()
@@ -356,8 +377,8 @@ fn validate_contract(snapshot: &Snapshot, allow_legacy_cache: bool) -> Result<bo
         if !is_reportable(record) {
             return Err(SnapshotError::Malformed);
         }
-        identifier_bytes = widen(identifier_bytes, record.id.as_str().len())?;
-        identifier_bytes = widen(identifier_bytes, record.model.as_str().len())?;
+        widen(record.id.as_str().len())?;
+        widen(record.model.as_str().len())?;
         if snapshot.publication_backlog[..index]
             .iter()
             .any(|prior| prior.id == record.id)
@@ -366,12 +387,9 @@ fn validate_contract(snapshot: &Snapshot, allow_legacy_cache: bool) -> Result<bo
         }
     }
 
-    for incident in &snapshot.incidents {
-        if !incident.is_valid() {
-            return Err(SnapshotError::Malformed);
-        }
+    if !snapshot.incidents.iter().all(Incident::is_valid) {
+        return Err(SnapshotError::Malformed);
     }
-
     if identifier_bytes > MAX_IDENTIFIER_BYTES {
         return Err(SnapshotError::CapacityExceeded);
     }
@@ -411,6 +429,13 @@ impl Sums {
     }
 
     fn add_model(&mut self, model: &ModelAggregate) -> Result<(), SnapshotError> {
+        let sum = |running: u64, added: u64| running.checked_add(added).ok_or(SnapshotError::Malformed);
+        // Anything unknown makes the total unknown: a total that silently treats "not reported"
+        // as zero reads as a fact.
+        let add_optional = |first: Option<u64>, second: Option<u64>| match (first, second) {
+            (Some(first), Some(second)) => sum(first, second).map(Some),
+            _ => Ok(None),
+        };
         self.cost += model.cost.amount();
         if !self.cost.is_finite() {
             return Err(SnapshotError::Malformed);
@@ -426,46 +451,25 @@ impl Sums {
     }
 
     fn agrees_with(&self, snapshot: &Snapshot) -> Result<(), SnapshotError> {
-        if self.input != snapshot.tokens.input()
-            || self.output != snapshot.tokens.output()
-            || self.cache_read != snapshot.tokens.cache_read()
-            || self.cache_write != snapshot.tokens.cache_write()
-            || self.reasoning != snapshot.tokens.reasoning()
-            || self.request_count != snapshot.request_count
-            || self.billable_web_search_calls != snapshot.billable_web_search_calls
-        {
-            return Err(SnapshotError::Malformed);
-        }
         let claimed = snapshot.cost.amount();
         let tolerance = (claimed * 1e-12).max(1e-12);
-        if (self.cost - claimed).abs() > tolerance {
+        let counts_agree = UsageTokens::from_parsed(
+            self.input,
+            self.output,
+            self.cache_read,
+            self.cache_write,
+            self.reasoning,
+        ) == snapshot.tokens
+            && self.request_count == snapshot.request_count
+            && self.billable_web_search_calls == snapshot.billable_web_search_calls;
+        if !counts_agree || (self.cost - claimed).abs() > tolerance {
             return Err(SnapshotError::Malformed);
         }
         Ok(())
     }
 }
 
-fn sum(running: u64, added: u64) -> Result<u64, SnapshotError> {
-    running.checked_add(added).ok_or(SnapshotError::Malformed)
-}
-
-/// Adds two counts that either side may never have reported.
-///
-/// Anything unknown makes the total unknown, which is the point: a total that
-/// silently treats "not reported" as zero reads as a fact.
-fn add_optional(first: Option<u64>, second: Option<u64>) -> Result<Option<u64>, SnapshotError> {
-    match (first, second) {
-        (Some(first), Some(second)) => first.checked_add(second).ok_or(SnapshotError::Malformed).map(Some),
-        _ => Ok(None),
-    }
-}
-
-fn widen(running: usize, added: usize) -> Result<usize, SnapshotError> {
-    running.checked_add(added).ok_or(SnapshotError::CapacityExceeded)
-}
-
-/// Whether two snapshots hold the same ledger as far as the rollback shape can
-/// see it.
+/// Whether two snapshots hold the same ledger as far as the rollback shape can see it.
 #[must_use]
 pub fn rollback_projection_eql(first: &Snapshot, second: &Snapshot) -> bool {
     billing_projection_eql(first, second)
@@ -478,28 +482,6 @@ pub fn rollback_projection_eql(first: &Snapshot, second: &Snapshot) -> bool {
         && first.lines_removed == second.lines_removed
 }
 
-/// Whether two snapshots hold the same ledger in every respect the runtime records.
-#[must_use]
-pub fn snapshot_eql(first: &Snapshot, second: &Snapshot) -> bool {
-    if !rollback_projection_eql(first, second)
-        || first.tokens.reasoning() != second.tokens.reasoning()
-        || first.request_count != second.request_count
-        || first.publication_backlog.len() != second.publication_backlog.len()
-        || first.incidents.len() != second.incidents.len()
-    {
-        return false;
-    }
-    first.models.iter().zip(&second.models).all(|(left, right)| {
-        left.tokens.reasoning() == right.tokens.reasoning() && left.request_count == right.request_count
-    }) && first
-        .pending
-        .iter()
-        .zip(&second.pending)
-        .all(|(left, right)| left.observed_at == right.observed_at)
-        && first.publication_backlog == second.publication_backlog
-        && first.incidents == second.incidents
-}
-
 /// Whether two snapshots bill the same.
 ///
 /// This is the projection a rollback compares, and it deliberately ignores the
@@ -507,104 +489,50 @@ pub fn snapshot_eql(first: &Snapshot, second: &Snapshot) -> bool {
 /// shape has to compare equal to itself.
 #[must_use]
 pub fn billing_projection_eql(first: &Snapshot, second: &Snapshot) -> bool {
-    if first.billing != second.billing
-        || first.next_sequence != second.next_sequence
-        || first.settled_through_sequence != second.settled_through_sequence
-        || first.cost != second.cost
-        || first.tokens.input() != second.tokens.input()
-        || first.tokens.output() != second.tokens.output()
-        || first.tokens.cache_read() != second.tokens.cache_read()
-        || first.tokens.cache_write() != second.tokens.cache_write()
-        || first.billable_web_search_calls != second.billable_web_search_calls
-        || first.models.len() != second.models.len()
-        || first.pending.len() != second.pending.len()
-    {
-        return false;
-    }
-    first.models.iter().zip(&second.models).all(|(left, right)| {
-        left.model == right.model
-            && left.first_sequence == right.first_sequence
-            && left.cost == right.cost
-            && left.tokens.input() == right.tokens.input()
-            && left.tokens.output() == right.tokens.output()
-            && left.tokens.cache_read() == right.tokens.cache_read()
-            && left.tokens.cache_write() == right.tokens.cache_write()
-            && left.billable_web_search_calls == right.billable_web_search_calls
-    }) && first.pending.iter().zip(&second.pending).all(|(left, right)| {
-        left.id == right.id && left.sequence == right.sequence && left.origin == right.origin && left.team == right.team
-    })
+    first.billing == second.billing
+        && first.next_sequence == second.next_sequence
+        && first.settled_through_sequence == second.settled_through_sequence
+        && first.cost == second.cost
+        && first.tokens.same_apart_from_reasoning(second.tokens)
+        && first.billable_web_search_calls == second.billable_web_search_calls
+        && first.models.len() == second.models.len()
+        && first.models.iter().zip(&second.models).all(|(left, right)| {
+            left.model == right.model
+                && left.first_sequence == right.first_sequence
+                && left.cost == right.cost
+                && left.tokens.same_apart_from_reasoning(right.tokens)
+                && left.billable_web_search_calls == right.billable_web_search_calls
+        })
+        && first.pending.len() == second.pending.len()
+        && first.pending.iter().zip(&second.pending).all(|(left, right)| {
+            left.id == right.id
+                && left.sequence == right.sequence
+                && left.origin == right.origin
+                && left.team == right.team
+        })
 }
 
-/// Writes the shape older binaries can read.
+/// Writes a snapshot in either frozen shape.
 ///
-/// Nothing may be added to it. A binary that predates a field rejects a snapshot
-/// carrying it rather than ignoring it, so anything richer goes beside the
-/// session instead of inside it, and this shape stays frozen.
+/// Anything richer than the rollback shape goes beside the session instead of inside it, so that
+/// shape stays frozen.
 ///
 /// # Errors
 ///
 /// Whatever [`validate`] answers, because a ledger that contradicts itself is
 /// not written down.
-pub fn write_snapshot(out: &mut String, snapshot: &Snapshot) -> Result<(), SnapshotError> {
+pub fn write_snapshot(out: &mut String, snapshot: &Snapshot, shape: Shape) -> Result<(), SnapshotError> {
     validate(snapshot)?;
-    out.push_str("{\"billing\":");
+    let rich = shape == Shape::Rich;
+    out.push_str(if rich {
+        "{\"schema_version\":2,\"billing\":"
+    } else {
+        "{\"billing\":"
+    });
     push_json_string(out, snapshot.billing.label());
     write!(
         out,
-        ",\"api_duration_complete\":{},\"wall_duration_complete\":{},\"code_complete\":{},\"next_sequence\":{},\"settled_through_sequence\":{},\"api_duration_ms\":{},\"wall_duration_ms\":{},\"total_cost\":{},\"input_tokens\":{},\"output_tokens\":{},\"cache_read_tokens\":{},\"cache_write_tokens\":{},\"billable_web_search_calls\":{},\"lines_added\":{},\"lines_removed\":{},\"models\":[",
-        snapshot.api_duration_complete,
-        snapshot.wall_duration_complete,
-        snapshot.code_complete,
-        snapshot.next_sequence.get(),
-        snapshot.settled_through_sequence,
-        millis(snapshot.api_duration),
-        millis(snapshot.wall_duration),
-        snapshot.cost.amount(),
-        snapshot.tokens.input(),
-        snapshot.tokens.output(),
-        snapshot.tokens.cache_read(),
-        snapshot.tokens.cache_write(),
-        snapshot.billable_web_search_calls,
-        snapshot.lines_added,
-        snapshot.lines_removed,
-    )
-    .expect(WRITE_CANNOT_FAIL);
-    for (index, model) in snapshot.models.iter().enumerate() {
-        if index > 0 {
-            out.push(',');
-        }
-        write_model_head(out, model);
-        write!(
-            out,
-            ",\"billable_web_search_calls\":{}}}",
-            model.billable_web_search_calls
-        )
-        .expect(WRITE_CANNOT_FAIL);
-    }
-    out.push_str("],\"pending\":[");
-    for (index, pending) in snapshot.pending.iter().enumerate() {
-        if index > 0 {
-            out.push(',');
-        }
-        write_pending_head(out, pending);
-        out.push('}');
-    }
-    out.push_str("]}");
-    Ok(())
-}
-
-/// Writes the current shape, which carries everything the runtime records.
-///
-/// # Errors
-///
-/// Whatever [`validate`] answers.
-pub fn write_rich_snapshot(out: &mut String, snapshot: &Snapshot) -> Result<(), SnapshotError> {
-    validate(snapshot)?;
-    out.push_str("{\"schema_version\":2,\"billing\":");
-    push_json_string(out, snapshot.billing.label());
-    write!(
-        out,
-        ",\"api_duration_complete\":{},\"wall_duration_complete\":{},\"code_complete\":{},\"next_sequence\":{},\"settled_through_sequence\":{},\"api_duration_ms\":{},\"wall_duration_ms\":{},\"total_cost\":{},\"input_tokens\":{},\"output_tokens\":{},\"cache_read_tokens\":{},\"cache_write_tokens\":{},\"reasoning_tokens\":",
+        ",\"api_duration_complete\":{},\"wall_duration_complete\":{},\"code_complete\":{},\"next_sequence\":{},\"settled_through_sequence\":{},\"api_duration_ms\":{},\"wall_duration_ms\":{},\"total_cost\":{},\"input_tokens\":{},\"output_tokens\":{},\"cache_read_tokens\":{},\"cache_write_tokens\":{}",
         snapshot.api_duration_complete,
         snapshot.wall_duration_complete,
         snapshot.code_complete,
@@ -619,9 +547,9 @@ pub fn write_rich_snapshot(out: &mut String, snapshot: &Snapshot) -> Result<(), 
         snapshot.tokens.cache_write(),
     )
     .expect(WRITE_CANNOT_FAIL);
-    write_optional(out, snapshot.tokens.reasoning());
-    out.push_str(",\"request_count\":");
-    write_optional(out, snapshot.request_count);
+    if rich {
+        write_counts(out, snapshot.tokens.reasoning(), snapshot.request_count);
+    }
     write!(
         out,
         ",\"billable_web_search_calls\":{},\"lines_added\":{},\"lines_removed\":{},\"models\":[",
@@ -629,14 +557,22 @@ pub fn write_rich_snapshot(out: &mut String, snapshot: &Snapshot) -> Result<(), 
     )
     .expect(WRITE_CANNOT_FAIL);
     for (index, model) in snapshot.models.iter().enumerate() {
-        if index > 0 {
-            out.push(',');
+        out.push_str(if index > 0 { ",{\"model\":" } else { "{\"model\":" });
+        push_json_string(out, model.model.as_str());
+        write!(
+            out,
+            ",\"first_sequence\":{},\"total_cost\":{},\"input_tokens\":{},\"output_tokens\":{},\"cache_read_tokens\":{},\"cache_write_tokens\":{}",
+            model.first_sequence.get(),
+            model.cost.amount(),
+            model.tokens.input(),
+            model.tokens.output(),
+            model.tokens.cache_read(),
+            model.tokens.cache_write(),
+        )
+        .expect(WRITE_CANNOT_FAIL);
+        if rich {
+            write_counts(out, model.tokens.reasoning(), model.request_count);
         }
-        write_model_head(out, model);
-        out.push_str(",\"reasoning_tokens\":");
-        write_optional(out, model.tokens.reasoning());
-        out.push_str(",\"request_count\":");
-        write_optional(out, model.request_count);
         write!(
             out,
             ",\"billable_web_search_calls\":{}}}",
@@ -646,79 +582,55 @@ pub fn write_rich_snapshot(out: &mut String, snapshot: &Snapshot) -> Result<(), 
     }
     out.push_str("],\"pending\":[");
     for (index, pending) in snapshot.pending.iter().enumerate() {
-        if index > 0 {
-            out.push(',');
+        out.push_str(if index > 0 { ",{\"id\":" } else { "{\"id\":" });
+        push_json_string(out, pending.id.as_str());
+        write!(out, ",\"sequence\":{},\"origin\":", pending.sequence.get()).expect(WRITE_CANNOT_FAIL);
+        push_json_string(out, pending.origin.as_str());
+        out.push_str(",\"team\":");
+        match &pending.team {
+            Some(team) => push_json_string(out, team.as_str()),
+            None => out.push_str("null"),
         }
-        write_pending_head(out, pending);
-        out.push_str(",\"observed_at_ms\":");
-        write_optional_millis(out, pending.observed_at);
+        if rich {
+            out.push_str(",\"observed_at_ms\":");
+            write_optional(out, pending.observed_at.map(UnixMillis::as_millis));
+        }
         out.push('}');
     }
-    out.push_str("],\"publication_backlog\":[");
-    for (index, record) in snapshot.publication_backlog.iter().enumerate() {
-        if index > 0 {
-            out.push(',');
+    if rich {
+        out.push_str("],\"publication_backlog\":[");
+        for (index, record) in snapshot.publication_backlog.iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            record_codec::write(out, record);
         }
-        record_codec::write(out, record);
-    }
-    out.push_str("],\"incidents\":[");
-    for (index, incident) in snapshot.incidents.iter().enumerate() {
-        if index > 0 {
-            out.push(',');
+        out.push_str("],\"incidents\":[");
+        for (index, incident) in snapshot.incidents.iter().enumerate() {
+            write!(
+                out,
+                "{}{{\"occurred_at_ms\":{},\"completeness\":\"{}\"}}",
+                if index > 0 { "," } else { "" },
+                incident.occurred_at.as_millis(),
+                incident.kind.label(),
+            )
+            .expect(WRITE_CANNOT_FAIL);
         }
-        write!(
-            out,
-            "{{\"occurred_at_ms\":{},\"completeness\":",
-            incident.occurred_at.as_millis()
-        )
-        .expect(WRITE_CANNOT_FAIL);
-        push_json_string(out, incident_kind_label(incident.kind));
-        out.push('}');
     }
     out.push_str("]}");
     Ok(())
 }
 
-/// The fields both model shapes open with.
-fn write_model_head(out: &mut String, model: &ModelAggregate) {
-    out.push_str("{\"model\":");
-    push_json_string(out, model.model.as_str());
-    write!(
-        out,
-        ",\"first_sequence\":{},\"total_cost\":{},\"input_tokens\":{},\"output_tokens\":{},\"cache_read_tokens\":{},\"cache_write_tokens\":{}",
-        model.first_sequence.get(),
-        model.cost.amount(),
-        model.tokens.input(),
-        model.tokens.output(),
-        model.tokens.cache_read(),
-        model.tokens.cache_write(),
-    )
-    .expect(WRITE_CANNOT_FAIL);
+fn write_counts(out: &mut String, reasoning: Option<u64>, requests: Option<u64>) {
+    out.push_str(",\"reasoning_tokens\":");
+    write_optional(out, reasoning);
+    out.push_str(",\"request_count\":");
+    write_optional(out, requests);
 }
 
-/// The fields both pending shapes open with.
-fn write_pending_head(out: &mut String, pending: &PendingGeneration) {
-    out.push_str("{\"id\":");
-    push_json_string(out, pending.id.as_str());
-    write!(out, ",\"sequence\":{},\"origin\":", pending.sequence.get()).expect(WRITE_CANNOT_FAIL);
-    push_json_string(out, pending.origin.as_str());
-    out.push_str(",\"team\":");
-    match &pending.team {
-        Some(team) => push_json_string(out, team.as_str()),
-        None => out.push_str("null"),
-    }
-}
-
-fn write_optional(out: &mut String, value: Option<u64>) {
+fn write_optional(out: &mut String, value: Option<impl Display>) {
     match value {
         Some(number) => write!(out, "{number}").expect(WRITE_CANNOT_FAIL),
-        None => out.push_str("null"),
-    }
-}
-
-fn write_optional_millis(out: &mut String, value: Option<UnixMillis>) {
-    match value {
-        Some(moment) => write!(out, "{}", moment.as_millis()).expect(WRITE_CANNOT_FAIL),
         None => out.push_str("null"),
     }
 }
@@ -726,13 +638,6 @@ fn write_optional_millis(out: &mut String, value: Option<UnixMillis>) {
 /// A duration as the millisecond count it was built from.
 fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
-}
-
-const fn incident_kind_label(kind: IncidentKind) -> &'static str {
-    match kind {
-        IncidentKind::Pending => INCIDENT_PENDING,
-        IncidentKind::Incomplete => INCIDENT_INCOMPLETE,
-    }
 }
 
 /// Reads either shape.
@@ -761,72 +666,35 @@ pub fn parse_snapshot_value(value: &Value) -> Result<Snapshot, SnapshotError> {
 /// # Errors
 ///
 /// Same as [`parse_snapshot_value`], except invalid cache totals on the
-/// eighteen-field rollback shape load as [`Availability::Legacy`] instead.
+/// eighteen-field rollback shape load as [`Completeness::Legacy`] instead.
 pub fn parse_legacy_snapshot(value: &Value) -> Result<Snapshot, SnapshotError> {
-    let allow_legacy_cache = is_unversioned_snapshot(value);
+    let unversioned = matches!(value, Value::Object(fields) if fields.len() == ROLLBACK_FIELDS);
     let snapshot = parse_snapshot_fields(value)?;
-    if validate_contract(&snapshot, allow_legacy_cache)? {
+    if validate_contract(&snapshot, unversioned)? {
         Ok(snapshot)
     } else {
-        Ok(unavailable_legacy_snapshot())
-    }
-}
-
-fn is_unversioned_snapshot(value: &Value) -> bool {
-    matches!(value, Value::Object(fields) if fields.len() == ROLLBACK_FIELDS)
-}
-
-fn unavailable_legacy_snapshot() -> Snapshot {
-    Snapshot {
-        billing: Availability::Legacy,
-        api_duration_complete: false,
-        wall_duration_complete: false,
-        code_complete: false,
-        next_sequence: Sequence::FIRST,
-        settled_through_sequence: 0,
-        api_duration: Duration::ZERO,
-        wall_duration: Duration::ZERO,
-        cost: GenerationCost::new(0.0).expect("zero is a cost"),
-        tokens: UsageTokens::ZERO,
-        request_count: None,
-        billable_web_search_calls: 0,
-        lines_added: 0,
-        lines_removed: 0,
-        models: Vec::new(),
-        pending: Vec::new(),
-        publication_backlog: Vec::new(),
-        incidents: Vec::new(),
+        Ok(Snapshot::legacy())
     }
 }
 
 fn parse_snapshot_fields(value: &Value) -> Result<Snapshot, SnapshotError> {
-    let Value::Object(fields) = value else {
-        return Err(SnapshotError::Malformed);
+    let fields = match value {
+        Value::Object(fields) if fields.len() == ROLLBACK_FIELDS => fields,
+        Value::Object(fields) if fields.len() == RICH_FIELDS && count(fields, "schema_version")? == 2 => fields,
+        _ => return Err(SnapshotError::Malformed),
     };
     let legacy = fields.len() == ROLLBACK_FIELDS;
-    if !legacy && (fields.len() != RICH_FIELDS || count(fields, "schema_version")? != 2) {
-        return Err(SnapshotError::Malformed);
-    }
-
-    let billing = Availability::parse(text(fields, "billing")?).ok_or(SnapshotError::Malformed)?;
-    let next_sequence = Sequence::new(count(fields, "next_sequence")?).ok_or(SnapshotError::Malformed)?;
-    let tokens = UsageTokens::from_parsed(
-        count(fields, "input_tokens")?,
-        count(fields, "output_tokens")?,
-        count(fields, "cache_read_tokens")?,
-        count(fields, "cache_write_tokens")?,
-        optional_count(fields, "reasoning_tokens", legacy)?,
-    );
-
-    let models_value = fields.get("models").ok_or(SnapshotError::Malformed)?;
-    let pending_value = fields.get("pending").ok_or(SnapshotError::Malformed)?;
-    let (Value::Array(model_rows), Value::Array(pending_rows)) = (models_value, pending_value) else {
+    let (Some(Value::Array(model_rows)), Some(Value::Array(pending_rows))) =
+        (fields.get("models"), fields.get("pending"))
+    else {
         return Err(SnapshotError::Malformed);
     };
+    let billing = Completeness::parse(text(fields, "billing")?).ok_or(SnapshotError::Malformed)?;
+    let next_sequence = sequence(fields, "next_sequence")?;
+    let tokens = tokens(fields, legacy)?;
     if model_rows.len() > MAX_MODELS || pending_rows.len() > MAX_PENDING_GENERATIONS {
         return Err(SnapshotError::CapacityExceeded);
     }
-
     Ok(Snapshot {
         billing,
         api_duration_complete: boolean(fields, "api_duration_complete")?,
@@ -836,7 +704,7 @@ fn parse_snapshot_fields(value: &Value) -> Result<Snapshot, SnapshotError> {
         settled_through_sequence: count(fields, "settled_through_sequence")?,
         api_duration: Duration::from_millis(count(fields, "api_duration_ms")?),
         wall_duration: Duration::from_millis(count(fields, "wall_duration_ms")?),
-        cost: GenerationCost::new(number(fields, "total_cost")?).ok_or(SnapshotError::Malformed)?,
+        cost: cost(fields)?,
         tokens,
         request_count: optional_count(fields, "request_count", legacy)?,
         billable_web_search_calls: count(fields, "billable_web_search_calls")?,
@@ -850,8 +718,17 @@ fn parse_snapshot_fields(value: &Value) -> Result<Snapshot, SnapshotError> {
             .iter()
             .map(|row| parse_pending(row, legacy))
             .collect::<Result<_, _>>()?,
-        publication_backlog: parse_backlog(fields, legacy)?,
-        incidents: parse_incidents(fields, legacy)?,
+        publication_backlog: rich_rows(fields, "publication_backlog", MAX_PUBLICATION_BACKLOG, legacy, |row| {
+            record_codec::parse(row).map_err(|_| SnapshotError::Malformed)
+        })?,
+        incidents: rich_rows(fields, "incidents", MAX_USAGE_INCIDENTS, legacy, |row| {
+            let entry = object(row, 2)?;
+            let kind = IncidentKind::parse(text(entry, "completeness")?).ok_or(SnapshotError::Malformed)?;
+            Ok(Incident {
+                occurred_at: millis_field(entry, "occurred_at_ms")?,
+                kind,
+            })
+        })?,
     })
 }
 
@@ -859,15 +736,9 @@ fn parse_model(row: &Value, legacy: bool) -> Result<ModelAggregate, SnapshotErro
     let fields = object(row, if legacy { 8 } else { 10 })?;
     Ok(ModelAggregate {
         model: ModelId::new(text(fields, "model")?).map_err(|_| SnapshotError::Malformed)?,
-        first_sequence: Sequence::new(count(fields, "first_sequence")?).ok_or(SnapshotError::Malformed)?,
-        cost: GenerationCost::new(number(fields, "total_cost")?).ok_or(SnapshotError::Malformed)?,
-        tokens: UsageTokens::from_parsed(
-            count(fields, "input_tokens")?,
-            count(fields, "output_tokens")?,
-            count(fields, "cache_read_tokens")?,
-            count(fields, "cache_write_tokens")?,
-            optional_count(fields, "reasoning_tokens", legacy)?,
-        ),
+        first_sequence: sequence(fields, "first_sequence")?,
+        cost: cost(fields)?,
+        tokens: tokens(fields, legacy)?,
         request_count: optional_count(fields, "request_count", legacy)?,
         billable_web_search_calls: count(fields, "billable_web_search_calls")?,
     })
@@ -882,59 +753,42 @@ fn parse_pending(row: &Value, legacy: bool) -> Result<PendingGeneration, Snapsho
     };
     Ok(PendingGeneration {
         id: GenerationId::parse(text(fields, "id")?).map_err(|_| SnapshotError::Malformed)?,
-        sequence: Sequence::new(count(fields, "sequence")?).ok_or(SnapshotError::Malformed)?,
+        sequence: sequence(fields, "sequence")?,
         origin: GatewayOrigin::new(text(fields, "origin")?).ok_or(SnapshotError::Malformed)?,
         team,
-        observed_at: match optional_count(fields, "observed_at_ms", legacy)? {
-            Some(millis) => Some(UnixMillis::new(
-                i64::try_from(millis).map_err(|_| SnapshotError::Malformed)?,
-            )),
-            None => None,
+        observed_at: match fields.get("observed_at_ms") {
+            _ if legacy => None,
+            Some(Value::Null) => None,
+            _ => Some(millis_field(fields, "observed_at_ms")?),
         },
     })
 }
 
-fn parse_backlog(fields: &Map<String, Value>, legacy: bool) -> Result<Vec<GenerationRecord>, SnapshotError> {
+/// A list only the rich shape carries, read one row at a time.
+fn rich_rows<T>(
+    fields: &Map<String, Value>,
+    key: &str,
+    max: usize,
+    legacy: bool,
+    parse: impl Fn(&Value) -> Result<T, SnapshotError>,
+) -> Result<Vec<T>, SnapshotError> {
     if legacy {
         return Ok(Vec::new());
     }
-    let Some(Value::Array(rows)) = fields.get("publication_backlog") else {
-        return Err(SnapshotError::Malformed);
-    };
-    if rows.len() > MAX_PUBLICATION_BACKLOG {
-        return Err(SnapshotError::Malformed);
+    match fields.get(key) {
+        Some(Value::Array(rows)) if rows.len() <= max => rows.iter().map(parse).collect(),
+        _ => Err(SnapshotError::Malformed),
     }
-    rows.iter()
-        .map(|row| record_codec::parse(row).map_err(|_| SnapshotError::Malformed))
-        .collect()
 }
 
-fn parse_incidents(fields: &Map<String, Value>, legacy: bool) -> Result<Vec<Incident>, SnapshotError> {
-    if legacy {
-        return Ok(Vec::new());
-    }
-    let Some(Value::Array(rows)) = fields.get("incidents") else {
-        return Err(SnapshotError::Malformed);
-    };
-    if rows.len() > MAX_USAGE_INCIDENTS {
-        return Err(SnapshotError::Malformed);
-    }
-    rows.iter()
-        .map(|row| {
-            let entry = object(row, 2)?;
-            let kind = match text(entry, "completeness")? {
-                INCIDENT_PENDING => IncidentKind::Pending,
-                INCIDENT_INCOMPLETE => IncidentKind::Incomplete,
-                _ => return Err(SnapshotError::Malformed),
-            };
-            Ok(Incident {
-                occurred_at: UnixMillis::new(
-                    i64::try_from(count(entry, "occurred_at_ms")?).map_err(|_| SnapshotError::Malformed)?,
-                ),
-                kind,
-            })
-        })
-        .collect()
+fn tokens(fields: &Map<String, Value>, legacy: bool) -> Result<UsageTokens, SnapshotError> {
+    Ok(UsageTokens::from_parsed(
+        count(fields, "input_tokens")?,
+        count(fields, "output_tokens")?,
+        count(fields, "cache_read_tokens")?,
+        count(fields, "cache_write_tokens")?,
+        optional_count(fields, "reasoning_tokens", legacy)?,
+    ))
 }
 
 fn object(row: &Value, expected: usize) -> Result<&Map<String, Value>, SnapshotError> {
@@ -956,11 +810,21 @@ fn count(fields: &Map<String, Value>, key: &str) -> Result<u64, SnapshotError> {
     fields.get(key).and_then(Value::as_u64).ok_or(SnapshotError::Malformed)
 }
 
-fn number(fields: &Map<String, Value>, key: &str) -> Result<f64, SnapshotError> {
+fn sequence(fields: &Map<String, Value>, key: &str) -> Result<Sequence, SnapshotError> {
+    Sequence::new(count(fields, key)?).ok_or(SnapshotError::Malformed)
+}
+
+fn millis_field(fields: &Map<String, Value>, key: &str) -> Result<UnixMillis, SnapshotError> {
+    i64::try_from(count(fields, key)?)
+        .map(UnixMillis::new)
+        .map_err(|_| SnapshotError::Malformed)
+}
+
+fn cost(fields: &Map<String, Value>) -> Result<GenerationCost, SnapshotError> {
     fields
-        .get(key)
+        .get("total_cost")
         .and_then(Value::as_f64)
-        .filter(|number| number.is_finite() && *number >= 0.0)
+        .and_then(GenerationCost::new)
         .ok_or(SnapshotError::Malformed)
 }
 

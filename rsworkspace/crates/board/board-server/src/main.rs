@@ -14,6 +14,8 @@ fn required(env: &impl ReadEnv, name: &str) -> Result<String> {
 }
 
 mod constants;
+mod store_routes;
+mod transfer_worker;
 use constants::{VERCEL_WAKE_API_TOKEN, VERCEL_WAKE_PROJECTS};
 
 #[derive(Deserialize)]
@@ -88,6 +90,21 @@ async fn main() -> Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
     let metrics = board_server::telemetry::init_metrics_with_env(&env)?;
+    let options = async_nats::ConnectOptions::with_credentials_file(required(&env, "BOARD_NATS_CREDS")?).await?;
+    let nc = options.connect(required(&env, "BOARD_NATS_URL")?).await?;
+    let store = Store::open(async_nats::jetstream::new(nc.clone())).await?;
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let local_worker = tokio::spawn(transfer_worker::run(store.clone(), stopped));
+    let result = serve(store, nc, env).await;
+    let _ = stop.send(());
+    local_worker.await?;
+    if let Some(metrics) = metrics {
+        metrics.shutdown()?;
+    }
+    result
+}
+
+async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<()> {
     let audience = required(&env, "BOARD_OIDC_AUDIENCE")?;
     let authority = TenantAuthority::discover(
         &required(&env, "BOARD_OIDC_ISSUER")?,
@@ -102,10 +119,10 @@ async fn main() -> Result<()> {
         Err(env::VarError::NotPresent) => authority,
         Err(error) => return Err(error.into()),
     };
-    let options = async_nats::ConnectOptions::with_credentials_file(required(&env, "BOARD_NATS_CREDS")?).await?;
-    let nc = options.connect(required(&env, "BOARD_NATS_URL")?).await?;
-    let store = Store::open(async_nats::jetstream::new(nc.clone())).await?;
     store.provision_starter_definitions().await?;
+    let store = store_routes::configure(store, &env).await.inspect_err(|error| {
+        tracing::error!(%error, "Board peer configuration failed during gateway startup");
+    })?;
     let queue = TaskQueue::open(&store).await?;
     let reactors = board_server::reactors::Reactors::open_with_env(&store, &env).await?;
     let gateway = Arc::new(Gateway {
@@ -190,6 +207,16 @@ async fn main() -> Result<()> {
             }
         }
     };
+    let transfer_worker = async {
+        let mut clock = tokio::time::interval(Duration::from_secs(10));
+        clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            clock.tick().await;
+            if let Err(error) = store.reconcile_issue_transfers().await {
+                tracing::warn!(%error, "issue transfer reconciliation will retry");
+            }
+        }
+    };
     let wake_worker = async {
         let Some(wakes) = wakes else {
             return std::future::pending().await;
@@ -217,13 +244,11 @@ async fn main() -> Result<()> {
         }
     };
     tokio::select! {
-        result=axum::serve(listener,router).with_graceful_shutdown(async { let _=tokio::signal::ctrl_c().await; })=>result?,
+        result=axum::serve(listener,router).with_graceful_shutdown(trogon_std::signal::shutdown_signal())=>result?,
         ()=worker=>{},
+        ()=transfer_worker=>{},
         ()=wake_worker=>{},
         ()=slack_worker=>{},
-    }
-    if let Some(metrics) = metrics {
-        metrics.shutdown()?;
     }
     Ok(())
 }

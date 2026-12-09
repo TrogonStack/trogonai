@@ -1,18 +1,30 @@
 #![cfg(feature = "test-support")]
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use anyhow::Context;
+use board_domain::{
+    issue::{IssueStatus, NewIssue},
+    thread::ThreadError,
+};
+use board_runtime::{
+    issue_relationships::BoardCallers,
+    issues::transfers::{TransferError, test_hook::BOUND_REPLY},
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+use tokio::sync::Barrier;
 
 use board_domain::{
     board::{
         AccessContext, BoardAction, ChannelPath, ChannelPattern, ConnectorSyncGrant, Grant, Grantee, Permission,
         Principal,
     },
-    conversation::ConversationAction,
-    task::{TaskCommand, TaskStatus},
+    task::{TaskCommand, TaskStatusCase},
     thread::{
-        ActorProfile, ConnectorActor, ConnectorActorInput, ConnectorActorKind, ConnectorOriginInput, Content,
-        ThreadAction,
+        ActorProfile, ConnectorActor, ConnectorActorKind, ConnectorOrigin, Content, ConversationAction,
+        ConversationActionCase, MessageFieldExt, ThreadAction,
     },
 };
 use board_runtime::{
@@ -44,18 +56,17 @@ fn caller(principal: Principal) -> Caller {
 }
 
 fn profile(name: &str) -> ConnectorActor {
-    ConnectorActorInput {
+    ConnectorActor {
         handle: name.to_owned(),
-        kind: ConnectorActorKind::Person,
+        kind: ConnectorActorKind::Person.into(),
         profile: ActorProfile {
             name: name.into(),
             avatar: None,
             workflow_repository: None,
             workflow_repository_id: None,
-        },
+        }
+        .into(),
     }
-    .try_into()
-    .unwrap()
 }
 
 struct Fixture {
@@ -134,19 +145,17 @@ impl Fixture {
                 markdown: "hello @[generic:user:mentioned]".into(),
                 ..Default::default()
             },
-            labels: BTreeMap::from([("source".into(), "generic-provider".into())]),
+            labels: [("source".to_owned(), "generic-provider".to_owned())]
+                .into_iter()
+                .collect(),
             no_sync: true,
-            origin: Some(
-                ConnectorOriginInput {
-                    channel: Some("generic:room".into()),
-                    thread: "generic:room:discussion".into(),
-                    message: "message/one".into(),
-                    subthread: Some("generic:room:discussion:subthread".into()),
-                    context: Some("external context".into()),
-                }
-                .try_into()
-                .unwrap(),
-            ),
+            origin: Some(ConnectorOrigin {
+                channel: Some("generic:room".into()),
+                thread: "generic:room:discussion".into(),
+                message: "message/one".into(),
+                subthread: Some("generic:room:discussion:subthread".into()),
+                context: Some("external context".into()),
+            }),
             mentioned: BTreeMap::from([
                 ("generic:user:mentioned".into(), profile("Mentioned user")),
                 ("generic:user:unmentioned".into(), profile("Unmentioned user")),
@@ -189,12 +198,10 @@ async fn generic_import_keeps_origin_labels_attachments_and_only_mentioned_actor
         "hello @[connector+generic:user:mentioned]"
     );
     assert_eq!(root.content.as_ref().unwrap().attachments[0].id, attachment.id);
-    let stored = serde_json::to_value(root)?;
-    assert_eq!(
-        stored["sync_import"]["origin"]["subthread"],
-        "generic:room:discussion:subthread"
-    );
-    assert_eq!(stored["sync_import"]["origin"]["context"], "external context");
+    let stored = root.sync_import.as_option().unwrap();
+    let origin = stored.origin.as_option().unwrap();
+    assert_eq!(origin.subthread.as_deref(), Some("generic:room:discussion:subthread"));
+    assert_eq!(origin.context.as_deref(), Some("external context"));
     let lookups = Lookups::open(&reopened).await?;
     lookups.catch_up(BOARD).await?;
     let observations = lookups
@@ -240,9 +247,9 @@ async fn generic_callback_without_origin_keeps_null_provenance_and_registration_
         .store
         .read_thread(BOARD, &fixture.connector, &imported.thread_id)
         .await?;
-    let stored = serde_json::to_value(state.root().unwrap())?;
-    assert!(stored["sync_import"]["origin"].is_null());
-    assert!(stored["sync_import"]["from"].is_null());
+    let stored = state.root().unwrap().sync_import.as_option().unwrap();
+    assert!(stored.origin.is_unset());
+    assert!(stored.from.is_unset());
     fixture
         .store
         .pull_watchers()
@@ -269,16 +276,13 @@ async fn generic_replies_preserve_mentions_and_reply_anchors_and_bind_client_ids
         .await?;
     let mut input = fixture.post();
     input.id = Some("generic-reply");
-    input.origin = Some(
-        ConnectorOriginInput {
-            channel: None,
-            thread: "generic:room:discussion".into(),
-            message: "message/two".into(),
-            subthread: None,
-            context: None,
-        }
-        .try_into()?,
-    );
+    input.origin = Some(ConnectorOrigin {
+        channel: None,
+        thread: "generic:room:discussion".into(),
+        message: "message/two".into(),
+        subthread: None,
+        context: None,
+    });
     input.content.markdown = "plain @[generic:user:mentioned] escaped \\@[generic:user:mentioned] prefixx@[generic:user:mentioned] unknown @[generic:user:missing]".into();
     input.after = Some(&root.message_id);
     let reply = fixture
@@ -300,11 +304,17 @@ async fn generic_replies_preserve_mentions_and_reply_anchors_and_bind_client_ids
         .read_thread(BOARD, &fixture.connector, &root.thread_id)
         .await?;
     assert_eq!(
-        state.messages[&reply.message_id].content.as_ref().unwrap().markdown,
+        state
+            .message(&reply.message_id)
+            .unwrap()
+            .content
+            .as_ref()
+            .unwrap()
+            .markdown,
         "plain @[connector+generic:user:mentioned] escaped \\@[generic:user:mentioned] prefixx@[generic:user:mentioned] unknown @[connector+generic:user:missing]"
     );
     assert_eq!(
-        state.messages[&nested.message_id].reply_to.as_deref(),
+        state.message(&nested.message_id).unwrap().reply_to.as_deref(),
         Some(reply.message_id.as_str())
     );
     assert_eq!(
@@ -448,7 +458,7 @@ async fn generic_origin_edit_keeps_the_real_connector_actor_and_the_import_autho
         panic!("expected edit event");
     };
     assert_eq!(event.actor, "connector+generic:system");
-    assert_eq!(serde_json::to_value(event)?["sync_from"], KEY);
+    assert_eq!(event.sync_from.as_option().map(|key| key.value.as_str()), Some(KEY));
     Ok(())
 }
 
@@ -524,7 +534,16 @@ async fn generic_origin_reactions_preserve_the_platform_reactor_without_requirin
         .store
         .read_thread(BOARD, &fixture.connector, &root.thread_id)
         .await?;
-    assert!(state.conversation.reactions[&root.message_id]["thumbs_up"].contains("connector+generic:system"));
+    assert!(
+        state
+            .conversation()
+            .reactions
+            .iter()
+            .find(|saved| saved.message_id == root.message_id)
+            .and_then(|saved| saved.reactions.iter().find(|reaction| reaction.content == "thumbs_up"))
+            .and_then(|reaction| reaction.actors.as_option())
+            .is_some_and(|actors| actors.values.iter().any(|actor| actor == "connector+generic:system"))
+    );
     Ok(())
 }
 
@@ -553,8 +572,12 @@ async fn generic_origin_labels_compare_and_swap_under_connector_channel_authorit
             .await?
             .root()
             .unwrap()
-            .labels["state"],
-        "review"
+            .labels
+            .as_option()
+            .unwrap()
+            .get("state")
+            .map(String::as_str),
+        Some("review")
     );
     assert!(
         fixture
@@ -580,13 +603,12 @@ async fn generic_origin_link_refresh_preserves_content_revision() -> anyhow::Res
         .store
         .import_connector_root(BOARD, &fixture.connector, fixture.post())
         .await?;
-    let link = board_domain::thread::ConnectorLinkInput {
+    let link = board_domain::thread::ConnectorLink {
         url: "https://example.invalid/thread".into(),
         message: None,
-        snapshot: None,
+        snapshot: Default::default(),
         unavailable: None,
-    }
-    .try_into()?;
+    };
     fixture
         .store
         .change_connector_message(
@@ -599,8 +621,10 @@ async fn generic_origin_link_refresh_preserves_content_revision() -> anyhow::Res
         .store
         .read_thread(BOARD, &fixture.connector, &root.thread_id)
         .await?;
-    let stored = serde_json::to_value(state.root().unwrap())?;
-    assert_eq!(stored["links"][0]["url"], "https://example.invalid/thread");
+    assert_eq!(
+        state.root().unwrap().connector_links()[0].url,
+        "https://example.invalid/thread"
+    );
     assert_eq!(state.root().unwrap().revision, 1);
     Ok(())
 }
@@ -641,10 +665,11 @@ async fn generic_changes_hold_another_owners_claim_and_respect_revision_and_lock
             .store
             .thread_state(BOARD, &root.thread_id)
             .await?
-            .task
+            .task()
             .unwrap()
-            .status(),
-        TaskStatus::Claimed { .. }
+            .status()
+            .case(),
+        Some(TaskStatusCase::Claimed(_))
     ));
     fixture
         .store
@@ -663,8 +688,8 @@ async fn generic_changes_hold_another_owners_claim_and_respect_revision_and_lock
         .await?;
     let state = fixture.store.thread_state(BOARD, &root.thread_id).await?;
     assert!(matches!(
-        state.task.as_ref().unwrap().status(),
-        TaskStatus::Blocked { .. }
+        state.task().unwrap().status().case(),
+        Some(TaskStatusCase::Blocked(_))
     ));
     assert!(
         fixture
@@ -710,7 +735,11 @@ async fn generic_changes_hold_another_owners_claim_and_respect_revision_and_lock
             &manager,
             &root.thread_id,
             None,
-            ThreadAction::Collaborate(ConversationAction::Lock { reason: None }),
+            ThreadAction::Collaborate(ConversationAction {
+                action: Some(ConversationActionCase::Lock(Box::new(
+                    trogonai_proto::board::threads::v1::ConversationLock { reason: None },
+                ))),
+            }),
         )
         .await?;
     assert!(
@@ -1045,16 +1074,13 @@ async fn generic_replies_use_confirmed_native_thread_identity() -> anyhow::Resul
     let root = fixture.native_copy().await?;
     let mut reply = fixture.post();
     reply.id = Some("reply-to-copy");
-    reply.origin = Some(
-        ConnectorOriginInput {
-            channel: Some("generic:room".into()),
-            thread: "generic:copied-thread".into(),
-            message: "reply/one".into(),
-            subthread: None,
-            context: None,
-        }
-        .try_into()?,
-    );
+    reply.origin = Some(ConnectorOrigin {
+        channel: Some("generic:room".into()),
+        thread: "generic:copied-thread".into(),
+        message: "reply/one".into(),
+        subthread: None,
+        context: None,
+    });
     let reply = fixture
         .store
         .import_connector_reply(BOARD, &fixture.connector, &root, reply)
@@ -1076,16 +1102,13 @@ async fn generic_new_imports_reject_detached_subthreads_without_breaking_retaine
     for subthread in ["generic:detached", "generic:room:discussion-other"] {
         let fixture = Fixture::start().await?;
         let mut input = fixture.post();
-        input.origin = Some(
-            ConnectorOriginInput {
-                channel: Some("generic:room".into()),
-                thread: "generic:room:discussion".into(),
-                message: "message/one".into(),
-                subthread: Some(subthread.into()),
-                context: None,
-            }
-            .try_into()?,
-        );
+        input.origin = Some(ConnectorOrigin {
+            channel: Some("generic:room".into()),
+            thread: "generic:room:discussion".into(),
+            message: "message/one".into(),
+            subthread: Some(subthread.into()),
+            context: None,
+        });
         assert!(
             fixture
                 .store
@@ -1098,16 +1121,13 @@ async fn generic_new_imports_reject_detached_subthreads_without_breaking_retaine
     for subthread in ["generic:room:discussion:nested", "generic:room:discussion:other"] {
         let fixture = Fixture::start().await?;
         let mut input = fixture.post();
-        input.origin = Some(
-            ConnectorOriginInput {
-                channel: Some("generic:room".into()),
-                thread: "generic:room:discussion".into(),
-                message: "message/one".into(),
-                subthread: Some(subthread.into()),
-                context: None,
-            }
-            .try_into()?,
-        );
+        input.origin = Some(ConnectorOrigin {
+            channel: Some("generic:room".into()),
+            thread: "generic:room:discussion".into(),
+            message: "message/one".into(),
+            subthread: Some(subthread.into()),
+            context: None,
+        });
         let root = fixture
             .store
             .import_connector_root(BOARD, &fixture.connector, input)
@@ -1136,16 +1156,13 @@ async fn generic_new_imports_reject_detached_subthreads_without_breaking_retaine
 async fn generic_new_import_subthread_is_a_strict_descendant_of_its_thread() -> anyhow::Result<()> {
     let fixture = Fixture::start().await?;
     let mut input = fixture.post();
-    input.origin = Some(
-        ConnectorOriginInput {
-            channel: Some("generic:room".into()),
-            thread: "generic:room:discussion".into(),
-            message: "message/one".into(),
-            subthread: Some("generic:room:discussion".into()),
-            context: None,
-        }
-        .try_into()?,
-    );
+    input.origin = Some(ConnectorOrigin {
+        channel: Some("generic:room".into()),
+        thread: "generic:room:discussion".into(),
+        message: "message/one".into(),
+        subthread: Some("generic:room:discussion".into()),
+        context: None,
+    });
     assert!(
         fixture
             .store
@@ -1194,13 +1211,12 @@ async fn generic_sync_can_react_label_and_link_native_messages_without_taking_ed
             },
         )
         .await?;
-    let link = board_domain::thread::ConnectorLinkInput {
+    let link = board_domain::thread::ConnectorLink {
         url: "https://example.invalid/provider".into(),
         message: None,
-        snapshot: None,
+        snapshot: Default::default(),
         unavailable: None,
-    }
-    .try_into()?;
+    };
     let mut outcomes = Vec::new();
     for (name, mutation) in [
         (
@@ -1303,16 +1319,13 @@ async fn generic_distinct_subthreads_may_reuse_external_message_ids_without_recl
         .await?;
     let mut reply = fixture.post();
     reply.id = Some("different-subthread-same-external-message");
-    reply.origin = Some(
-        ConnectorOriginInput {
-            channel: Some("generic:room".into()),
-            thread: "generic:room:discussion".into(),
-            message: "message/one".into(),
-            subthread: Some("generic:room:discussion:other".into()),
-            context: None,
-        }
-        .try_into()?,
-    );
+    reply.origin = Some(ConnectorOrigin {
+        channel: Some("generic:room".into()),
+        thread: "generic:room:discussion".into(),
+        message: "message/one".into(),
+        subthread: Some("generic:room:discussion:other".into()),
+        context: None,
+    });
     let reply = fixture
         .store
         .import_connector_reply(BOARD, &fixture.connector, &root.thread_id, reply)
@@ -1370,7 +1383,13 @@ async fn generic_distinct_subthreads_may_reuse_external_message_ids_without_recl
             .starts_with("hello")
     );
     assert_eq!(
-        state.messages[&reply.message_id].content.as_ref().unwrap().markdown,
+        state
+            .message(&reply.message_id)
+            .unwrap()
+            .content
+            .as_ref()
+            .unwrap()
+            .markdown,
         "Latest grouped subthread message"
     );
     let mut duplicate = fixture.post();
@@ -1383,4 +1402,109 @@ async fn generic_distinct_subthreads_may_reuse_external_message_ids_without_recl
             .is_err()
     );
     Ok(())
+}
+
+#[tokio::test]
+async fn transfer_and_connector_import_compete_for_one_message_id() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let manager = caller(Principal::Person("manager".to_owned().try_into()?));
+    let store = &fixture.store;
+    let root = store
+        .import_connector_root(BOARD, &fixture.connector, fixture.post())
+        .await?;
+    let source_board = "brd-01jd0000000000000000000009";
+    store
+        .mutate_board(source_board, &manager, BoardAction::Create { name: "Source".into() })
+        .await?;
+    let issue = store
+        .create_issue(
+            source_board,
+            &manager,
+            NewIssue {
+                title: "Transfer".into(),
+                channel: fixture.channel.clone(),
+                body: String::new(),
+                status: IssueStatus::Todo,
+                labels: Default::default(),
+                assignees: Default::default(),
+                fields: Default::default(),
+                issue_type: None,
+                milestone: None,
+                tenant: Default::default(),
+            },
+            None,
+        )
+        .await?;
+    let mut input = fixture.post();
+    input.id = Some("reply-race");
+    input.origin.as_mut().unwrap().message = "reply-race".into();
+    input.origin.as_mut().unwrap().subthread = None;
+    let (ids, mut pinned) = tokio::sync::mpsc::channel(1);
+    let barrier = Arc::new(Barrier::new(2));
+    let transfer = async {
+        let id = pinned.recv().await.context("connector binding missing")?;
+        store
+            .write_message(
+                source_board,
+                &manager,
+                &issue.id,
+                None,
+                ThreadAction::Reply {
+                    no_sync: None,
+                    reply_to: None,
+                    id,
+                    after: None,
+                    content: Content {
+                        markdown: "moving reply".into(),
+                        ..Default::default()
+                    },
+                    labels: Default::default(),
+                },
+            )
+            .await?;
+        barrier.wait().await;
+        store
+            .transfer_issue(
+                source_board,
+                &BothBoards(manager.clone()),
+                &issue.id,
+                BOARD,
+                None,
+                "transfer-race",
+            )
+            .await
+    };
+    let connector = BOUND_REPLY.scope(
+        (ids, barrier.clone()),
+        store.import_connector_reply(BOARD, &fixture.connector, &root.thread_id, input),
+    );
+    let (moved, imported) = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        tokio::join!(transfer, connector)
+    })
+    .await?;
+    match (moved, imported) {
+        (Ok(_), Err(error)) => assert!(
+            error
+                .chain()
+                .any(|cause| cause.downcast_ref::<ThreadError>() == Some(&ThreadError::MessageExists)),
+            "{error:#}"
+        ),
+        (Err(error), Ok(_)) => assert!(
+            matches!(
+                error.downcast_ref::<TransferError>(),
+                Some(TransferError::MessageConflict)
+            ),
+            "{error:#}"
+        ),
+        _ => anyhow::bail!("connector and transfer must have exactly one winner"),
+    }
+    Ok(())
+}
+
+struct BothBoards(Caller);
+
+impl BoardCallers for BothBoards {
+    async fn caller(&self, _: &str) -> anyhow::Result<Option<Caller>> {
+        Ok(Some(self.0.clone()))
+    }
 }

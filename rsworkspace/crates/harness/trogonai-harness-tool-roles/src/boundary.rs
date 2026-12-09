@@ -198,10 +198,10 @@ impl ContractVersion {
         patch: 0,
     };
 
-    /// The second contract generation, which only `trogonai-hook` has reached.
-    pub const V0_2_0: Self = Self {
+    /// The contract generation `trogonai-hook` reached when it gained `prepare-request`.
+    pub const V0_3_0: Self = Self {
         major: 0,
-        minor: 2,
+        minor: 3,
         patch: 0,
     };
 }
@@ -243,6 +243,8 @@ pub enum HookEvent {
     SessionStart,
     /// An observer before the live session ends.
     SessionEnd,
+    /// A handler that may replace a turn's instructions before its first request.
+    PrepareRequest,
 }
 
 /// A component failure observed by the host while dispatching a hook.
@@ -282,7 +284,8 @@ pub const fn hook_failure_action(event: HookEvent, _failure: HookFailure) -> Hoo
         | HookEvent::AttentionRequired
         | HookEvent::TurnStart
         | HookEvent::SessionStart
-        | HookEvent::SessionEnd => HookFailureAction::SkipHandler,
+        | HookEvent::SessionEnd
+        | HookEvent::PrepareRequest => HookFailureAction::SkipHandler,
     }
 }
 

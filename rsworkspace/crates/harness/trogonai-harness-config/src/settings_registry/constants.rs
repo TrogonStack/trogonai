@@ -39,6 +39,24 @@ pub const SETTINGS: &[SettingDescriptor] = &[
         kind: SettingValueKind::Boolean,
     },
     SettingDescriptor {
+        key: "session_history",
+        legacy: None,
+        project: true,
+        kind: SettingValueKind::Boolean,
+    },
+    SettingDescriptor {
+        key: "notes_review",
+        legacy: None,
+        project: true,
+        kind: SettingValueKind::Boolean,
+    },
+    SettingDescriptor {
+        key: "prompt_cache_keepalive",
+        legacy: None,
+        project: true,
+        kind: SettingValueKind::Boolean,
+    },
+    SettingDescriptor {
         key: "max_tool_result_bytes",
         legacy: None,
         project: true,

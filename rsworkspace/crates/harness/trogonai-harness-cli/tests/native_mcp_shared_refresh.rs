@@ -1,6 +1,7 @@
 //! Independent native processes must share rotating-grant refresh ownership.
 
 #![cfg(any(target_os = "macos", target_os = "linux"))]
+#![allow(clippy::unwrap_used)]
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
