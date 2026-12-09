@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! Host capabilities the harness core depends on, expressed as traits.
 
 #![forbid(unsafe_code)]
@@ -84,6 +85,9 @@ pub mod terminal_window;
 pub mod tmux_reset;
 pub mod trace;
 pub mod url_launcher;
+
+mod shared_lock;
+pub(crate) use shared_lock::lock;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

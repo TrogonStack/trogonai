@@ -4,6 +4,12 @@
 //! The case functions are named for the behaviour they assert, which is their
 //! documentation.
 #![allow(missing_docs)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "contract cases are test code: a failed expectation is the test failing"
+)]
 
 pub mod claims;
 pub mod journal_store;
