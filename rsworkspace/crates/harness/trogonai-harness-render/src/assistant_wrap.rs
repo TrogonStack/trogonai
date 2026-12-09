@@ -6,8 +6,9 @@
 use crate::transcript_measure::ansi_sequence_end;
 use trogonai_harness_text::width;
 
-use crate::build_checkpoint::{self, BuildCheckpoint, BuildCheckpointError};
+use crate::build_checkpoint::{self, BuildCheckpoint, BuildCheckpointError, Uninterrupted};
 use crate::sgr_state::SgrState;
+use crate::widen::usize_from_u32;
 
 mod constants;
 pub use constants::LITERAL_COMMAND_ZERO_WIDTH_ROW_BYTE_LIMIT;
@@ -60,6 +61,16 @@ struct ByteDisplayUnit {
     cell_width: usize,
 }
 
+impl ByteDisplayUnit {
+    #[expect(
+        clippy::expect_used,
+        reason = "a display unit is one glyph, which is at most two cells wide"
+    )]
+    fn cell_width_u32(self) -> u32 {
+        u32::try_from(self.cell_width).expect("a display unit is at most two cells wide")
+    }
+}
+
 struct ByteUnitCursor<'a> {
     bytes: &'a [u8],
     valid_start: usize,
@@ -94,18 +105,17 @@ impl<'a> ByteUnitCursor<'a> {
             }
             let end = self.bytes.len().min(index.saturating_add(self.window));
             let chunk: &'a [u8] = &self.bytes[index..end];
-            let (valid_len, complete) = match std::str::from_utf8(chunk) {
-                Ok(text) => (text.len(), end == self.bytes.len()),
-                Err(error) => (
-                    error.valid_up_to(),
-                    error.error_len().is_some() || end == self.bytes.len(),
-                ),
-            };
+            let (valid_text, invalid) = chunk
+                .utf8_chunks()
+                .next()
+                .map_or(("", &[][..]), |chunk| (chunk.valid(), chunk.invalid()));
+            // Bytes that only stop short of a full character may finish once the window grows.
+            let complete =
+                end == self.bytes.len() || std::str::from_utf8(invalid).is_err_and(|error| error.error_len().is_some());
             self.valid_start = index;
-            self.valid_text =
-                std::str::from_utf8(&chunk[..valid_len]).expect("the prefix before a UTF-8 error is valid UTF-8");
+            self.valid_text = valid_text;
             self.valid_run_complete = complete;
-            if valid_len == 0 && complete {
+            if valid_text.is_empty() && complete {
                 return ByteDisplayUnit {
                     byte_len: 1,
                     cell_width: 1,
@@ -495,7 +505,7 @@ where
             let next_column = next_tab_stop_column(current_column, columns);
             output.extend(std::iter::repeat_n(
                 b' ',
-                usize::try_from(next_column.saturating_sub(current_column)).expect("a tab width fits usize"),
+                usize_from_u32(next_column.saturating_sub(current_column)),
             ));
             current_column = current_column.max(next_column);
             index += 1;
@@ -546,7 +556,7 @@ where
         let visible_width = if replace_wide_unit {
             1_u32
         } else {
-            u32::try_from(unit_width).expect("a display unit width fits u32")
+            unit.cell_width_u32()
         };
 
         if byte == b' ' && should_wrap_at(current_column, visible_width, columns) {
@@ -780,7 +790,7 @@ fn literal_lookahead_end(text: &[u8], columns: u16, row_limit: usize) -> usize {
             continue;
         }
         zero_width_run_bytes = 0;
-        let unit_width = u32::try_from(unit.cell_width).expect("a display unit width fits u32");
+        let unit_width = unit.cell_width_u32();
         if should_wrap_at(current_column, unit_width, columns) {
             rows += 1;
             current_column = u32::from(gutter) + 1;
@@ -840,10 +850,9 @@ fn append_assistant_continuation(
     let mut current_column = u32::from(base_gutter) + 1;
     if let Some(prefix) = continuation {
         let indent = continuation_width(prefix);
-        let total_indent = usize::from(base_gutter) + indent;
-        if total_indent < usize::from(options.columns)
-            && usize::try_from(next_width).expect("a display-unit width fits usize")
-                <= usize::from(options.columns) - total_indent
+        if let Ok(total_indent) = u16::try_from(usize::from(base_gutter) + indent)
+            && total_indent < options.columns
+            && usize_from_u32(next_width) <= usize::from(options.columns - total_indent)
         {
             match prefix {
                 AssistantContinuation::ListIndent(_) => {
@@ -856,7 +865,7 @@ fn append_assistant_continuation(
                     }
                 }
             }
-            current_column = u32::try_from(total_indent + 1).expect("an admitted continuation indent fits u32");
+            current_column = u32::from(total_indent) + 1;
         }
     }
     if sgr.is_active() {
@@ -882,9 +891,12 @@ fn reflow_at_word_break(
     let first_width = first_visible_width(&output[word_break.end..]).unwrap_or(next_width);
     let local_indent = continuation.map_or(0, continuation_width);
     let indent = usize::from(options.base_gutter) + local_indent;
+    // A suffix too wide for u16 is wider than any terminal row, so it cannot fit either.
+    let Ok(suffix_width) = u16::try_from(suffix_width) else {
+        return None;
+    };
     if indent >= usize::from(options.columns)
-        || suffix_width + usize::try_from(next_width).expect("a display-unit width fits usize")
-            > usize::from(options.columns) - indent
+        || usize::from(suffix_width) + usize_from_u32(next_width) > usize::from(options.columns) - indent
     {
         return None;
     }
@@ -912,7 +924,7 @@ fn reflow_at_word_break(
             };
         }
     }
-    Some(current_column + u32::try_from(suffix_width).expect("an admitted row width fits u32"))
+    Some(current_column + u32::from(suffix_width))
 }
 
 fn osc8_update(sequence: &[u8]) -> Option<Osc8Update<'_>> {
@@ -952,7 +964,7 @@ fn first_visible_width(text: &[u8]) -> Option<u32> {
         }
         let unit = units.unit_at(index);
         if unit.cell_width > 0 {
-            return Some(u32::try_from(unit.cell_width).expect("a display unit width fits u32"));
+            return Some(unit.cell_width_u32());
         }
         index += unit.byte_len;
     }
@@ -963,9 +975,7 @@ fn infeasible_marker_end(text: &[u8], start: usize, base_gutter: u16, columns: u
     let marker = footnote_prefix(text, start)
         .or_else(|| definition_prefix_end(text, start).map(|end| MarkerPrefix { end, indent: 2 }))?;
     let next_width = first_visible_width(&text[marker.end..]).unwrap_or(1);
-    (usize::from(base_gutter) + marker.indent + usize::try_from(next_width).expect("a display-unit width fits usize")
-        > usize::from(columns))
-    .then_some(marker.end)
+    (usize::from(base_gutter) + marker.indent + usize_from_u32(next_width) > usize::from(columns)).then_some(marker.end)
 }
 
 fn is_continuation_marker_separator(
@@ -974,8 +984,7 @@ fn is_continuation_marker_separator(
     base_gutter: u16,
 ) -> bool {
     continuation.is_some_and(|prefix| {
-        usize::try_from(column_before_space).expect("a logical column fits usize")
-            == usize::from(base_gutter) + continuation_width(prefix)
+        usize_from_u32(column_before_space) == usize::from(base_gutter) + continuation_width(prefix)
     })
 }
 
@@ -1464,7 +1473,7 @@ pub fn retention_source_map(text: &[u8], columns: u16) -> RetentionSourceMap {
         None,
         Some(&mut map),
     )
-    .expect("no checkpoint can report pending input");
+    .uninterrupted();
     let mut leading = 0;
     while leading < wrapped.len() && wrapped[leading] == b'\n' {
         leading += 1;

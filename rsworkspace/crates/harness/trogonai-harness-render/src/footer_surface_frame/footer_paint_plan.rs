@@ -1156,6 +1156,7 @@ fn compose_file_approval_footer_frame(
     input: &FooterPlannerInput<'_>,
     plan: PaintPlan,
     theme: &RenderTheme,
+    approval: ApprovalProjection<'_, '_>,
     request: &trogonai_harness_permissions::FileApprovalRequest,
 ) -> ComposedFooterFrame {
     let mut frame = ComposedFooterFrame::default();
@@ -1163,7 +1164,6 @@ fn compose_file_approval_footer_frame(
     let _ = push_queued_prompt_banner_rows(&mut frame, plan, input, theme);
     let profile_top = plan.footer.top_divider;
     let allocated_rows = plan.footer.hint.saturating_sub(profile_top).saturating_add(1);
-    let approval = input.approval.expect("file approval requires projection");
     let projection = crate::footer_approval_ui::project_file_approval_with_answers(
         request,
         approval.decision().button(),
@@ -1264,7 +1264,9 @@ pub fn compose_footer_frame_with_theme(
     if let Some(approval) = input.approval
         && let Some(request) = approval.request().file()
     {
-        return Ok(compose_file_approval_footer_frame(input, plan, theme, request));
+        return Ok(compose_file_approval_footer_frame(
+            input, plan, theme, approval, request,
+        ));
     }
     if ctx.transcript_depth.active() {
         return Ok(compose_transcript_viewer_footer_frame(input, plan, theme));

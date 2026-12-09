@@ -33,6 +33,10 @@ struct BodyMeasurement {
     rows: u16,
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "the help catalog lists only commands that carry a catalog entry"
+)]
 fn catalog_entry(spec: &SlashSpec) -> SlashCatalogEntry {
     spec.catalog.expect("help menu items are listed slash commands")
 }
@@ -232,14 +236,17 @@ fn help_category_at(index: usize) -> Option<SlashPresentationCategory> {
     }
 }
 
+// The tab strip finds a category by its declaration order, so that order must be the order of `ALL`.
+const _: () = {
+    let mut index = 0;
+    while index < SlashPresentationCategory::ALL.len() {
+        assert!(SlashPresentationCategory::ALL[index] as usize == index);
+        index += 1;
+    }
+};
+
 fn help_category_index(category: Option<SlashPresentationCategory>) -> usize {
-    category.map_or(0, |value| {
-        SlashPresentationCategory::ALL
-            .iter()
-            .position(|candidate| *candidate == value)
-            .expect("every category is in ALL")
-            + 1
-    })
+    category.map_or(0, |value| value as usize + 1)
 }
 
 fn append_header_title(theme: &RenderTheme, row: &mut String, count: usize) {

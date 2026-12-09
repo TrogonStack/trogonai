@@ -8,7 +8,7 @@ use trogonai_harness_text::theme::{self, Theme};
 use trogonai_harness_text::width::display_unit_at;
 use trogonai_harness_types::ImageAttachment;
 
-use crate::build_checkpoint::{self, BuildCheckpoint, BuildCheckpointError};
+use crate::build_checkpoint::{self, BuildCheckpoint, BuildCheckpointError, Uninterrupted};
 use crate::visual_layout::SkillTokenSpan;
 
 /// An eight-bit-per-channel terminal color.
@@ -176,7 +176,7 @@ impl UserMessageCard {
             None,
             None,
         )
-        .expect("a build without a checkpoint cannot be interrupted")
+        .uninterrupted()
     }
 
     fn build_user_prompt_card_with_skill_tokens_and_links_interruptible<F>(
@@ -259,18 +259,14 @@ impl<'text> Utf8RunCache<'text> {
 }
 
 fn valid_run_starting_at(text: &[u8], start: usize) -> Option<Utf8Run<'_>> {
-    let suffix = text.get(start..)?;
-    let valid_len = match std::str::from_utf8(suffix) {
-        Ok(_) => suffix.len(),
-        Err(error) => error.valid_up_to(),
-    };
-    if valid_len == 0 {
+    let valid = text.get(start..)?.utf8_chunks().next()?.valid();
+    if valid.is_empty() {
         return None;
     }
     Some(Utf8Run {
         start,
-        end: start + valid_len,
-        text: std::str::from_utf8(&suffix[..valid_len]).expect("the UTF-8 validator identified this prefix as valid"),
+        end: start + valid.len(),
+        text: valid,
     })
 }
 
@@ -394,12 +390,10 @@ fn expand_image_placeholders(text: &[u8], images: &[ImageAttachment], linked_ima
             if let Some(image) = find_by_id(images, id) {
                 if linked_images {
                     let mut badge = String::new();
-                    write_image_badge(&mut badge, image.id, &image.path)
-                        .expect("writing an image badge into a String cannot fail");
+                    let _ = write_image_badge(&mut badge, image.id, &image.path);
                     output.extend_from_slice(badge.as_bytes());
                 } else {
-                    write!(&mut ByteWriter(&mut output), "[Image {}]", image.id)
-                        .expect("writing an image badge into a Vec cannot fail");
+                    let _ = write!(&mut ByteWriter(&mut output), "[Image {}]", image.id);
                 }
             } else {
                 output.extend_from_slice(&text[scan..scan + length]);
