@@ -183,6 +183,7 @@ pub fn configure_queued_prompt(
     advertised_tools_json: impl Into<String>,
     custom_tool_guidance: impl Into<String>,
 ) -> RuntimeConfig {
+    let prompt_policy = prompt_policy.for_route(&queued.provider, &queued.route.model);
     config.preamble = SystemPreamble {
         system_prompt: prompt_policy.system_prompt().to_owned(),
         custom_tool_guidance: custom_tool_guidance.into(),

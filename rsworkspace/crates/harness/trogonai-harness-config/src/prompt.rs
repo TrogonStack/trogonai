@@ -3,7 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use trogonai_harness_types::{ContentHash, ContentHasher};
+use trogonai_harness_types::{ContentHash, ContentHasher, ModelFamily, ModelId, ModelProfile, ProviderId};
 
 mod constants;
 pub use constants::{
@@ -12,10 +12,24 @@ pub use constants::{
 
 /// The system prompt a session runs under, plus the guidance attached to each
 /// user turn.
+///
+/// A policy may carry variants for one model or one model family. A turn runs
+/// under [`PromptPolicy::for_route`], which picks the variant for the turn's
+/// model, so a session that switches models switches prompts with it.
 #[derive(Clone)]
 pub struct PromptPolicy {
     system_prompt: Arc<str>,
     turn_guidance: Arc<str>,
+    variants: Arc<[(PromptScope, PromptPolicy)]>,
+}
+
+/// Which models a prompt variant is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PromptScope {
+    /// One model, by its exact id.
+    Model(ModelId),
+    /// Every model of one family that has no variant of its own.
+    Family(ModelFamily),
 }
 
 impl PromptPolicy {
@@ -25,6 +39,7 @@ impl PromptPolicy {
         Self {
             system_prompt: system_prompt.into(),
             turn_guidance: Arc::from(""),
+            variants: Arc::from([]),
         }
     }
 
@@ -37,6 +52,51 @@ impl PromptPolicy {
     pub fn with_turn_guidance(self, turn_guidance: impl Into<Arc<str>>) -> Self {
         Self {
             turn_guidance: turn_guidance.into(),
+            ..self
+        }
+    }
+
+    /// The same policy, with `variant` used for the models `scope` names.
+    ///
+    /// A later variant for the same scope replaces an earlier one. The
+    /// variant's own variants are dropped: it is used as given.
+    #[must_use]
+    pub fn with_variant(self, scope: PromptScope, variant: Self) -> Self {
+        let variant = variant.without_variants();
+        let mut variants: Vec<_> = self
+            .variants
+            .iter()
+            .filter(|(existing, _)| *existing != scope)
+            .cloned()
+            .collect();
+        variants.push((scope, variant));
+        let variants = variants.into();
+        Self { variants, ..self }
+    }
+
+    /// The policy a turn on `model`, reached through `provider`, runs under:
+    /// the model's own variant, else its family's, else this policy.
+    ///
+    /// The family is the one [`ModelProfile::for_route`] resolves.
+    #[must_use]
+    pub fn for_route(&self, provider: &ProviderId, model: &ModelId) -> Self {
+        let variant = |matches: &dyn Fn(&PromptScope) -> bool| {
+            self.variants
+                .iter()
+                .find(|(scope, _)| matches(scope))
+                .map(|(_, variant)| variant.clone())
+        };
+        variant(&|scope| matches!(scope, PromptScope::Model(id) if id == model))
+            .or_else(|| {
+                let family = ModelProfile::for_route(provider, model).family;
+                variant(&|scope| *scope == PromptScope::Family(family))
+            })
+            .unwrap_or_else(|| self.clone().without_variants())
+    }
+
+    fn without_variants(self) -> Self {
+        Self {
+            variants: Arc::from([]),
             ..self
         }
     }
@@ -57,7 +117,9 @@ impl PromptPolicy {
     /// agent definition a turn ran under.
     ///
     /// Each text is length-prefixed, so moving words from one into the other
-    /// changes the digest.
+    /// changes the digest. Variants are not part of it: digest the policy
+    /// [`PromptPolicy::for_route`] gives a turn to name what that turn ran
+    /// under.
     #[must_use]
     pub fn digest(&self) -> ContentHash {
         let mut hasher = ContentHasher::new();
@@ -75,6 +137,7 @@ impl fmt::Debug for PromptPolicy {
             .debug_struct("PromptPolicy")
             .field("system_prompt", &self.system_prompt)
             .field("turn_guidance", &self.turn_guidance)
+            .field("variants", &self.variants)
             .finish()
     }
 }

@@ -1720,6 +1720,18 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         &self.deps.tool_registry
     }
 
+    /// The prompt policy this run's turns go out under: the variant the
+    /// definition holds for the run's model, else the shared one.
+    ///
+    /// A model that is no valid id gets the shared policy; the turn itself
+    /// reports that id as an error when it builds its route.
+    pub(crate) fn turn_prompt_policy(&self) -> trogonai_harness_config::PromptPolicy {
+        match trogonai_harness_types::ModelId::new(self.model.as_str()) {
+            Ok(model) => self.cfg.prompt_policy.for_route(&self.provider, &model),
+            Err(_) => self.cfg.prompt_policy.clone(),
+        }
+    }
+
     /// The project context a model would see this turn, empty when context gathering is off.
     pub(crate) fn model_visible_project_context(&self) -> &str {
         if !self.context_enabled {
@@ -3422,10 +3434,6 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
             &ctx.permission_rules,
             ctx.permission_mode,
         );
-        // A replaced system prompt is no definition the host served, so the
-        // turn reports no definition digest for it.
-        let replaced = system_prompt_override.is_some();
-        let system_prompt = system_prompt_override.unwrap_or_else(|| ctx.cfg.prompt_policy.system_prompt().to_owned());
         let mut tool_guidance = projection.guidance;
         if let Some(notice) = offered.notice(shell_offered) {
             if !tool_guidance.is_empty() {
@@ -3435,16 +3443,13 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         }
         let mut runtime = build_runtime_config(
             &ctx,
-            system_prompt,
+            system_prompt_override,
             skills_section.text,
             explicit_skills.text,
             tool_guidance,
             trogonai_harness_gateway::tool_declarations_json(&projection.tools),
             startup_workspace.clone(),
         );
-        if replaced {
-            runtime.preamble.definition = None;
-        }
         let stored_contract = ctx
             .writable
             .lock()
@@ -3623,7 +3628,7 @@ pub(crate) fn advertise_within_mode(
 
 fn build_runtime_config<T: HttpTransport + Clone + 'static>(
     ctx: &AskContext<'_, T>,
-    system_prompt: String,
+    system_prompt_override: Option<String>,
     skills_prompt_section: String,
     explicit_skills_prompt_section: String,
     custom_tool_guidance: String,
@@ -3637,13 +3642,18 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
         ),
         ctx.cancel.clone(),
     );
+    let prompt_policy = ctx.turn_prompt_policy();
+    // A replaced system prompt is no definition the host served, so the turn
+    // reports no definition digest for it.
+    let definition = system_prompt_override.is_none().then(|| prompt_policy.digest());
+    let system_prompt = system_prompt_override.unwrap_or_else(|| prompt_policy.system_prompt().to_owned());
     config.preamble = SystemPreamble {
         system_prompt,
         custom_tool_guidance,
         skills_section: skills_prompt_section,
         explicit_skills_section: explicit_skills_prompt_section,
-        turn_guidance: ctx.cfg.prompt_policy.turn_guidance().to_owned(),
-        definition: Some(ctx.cfg.prompt_policy.digest()),
+        turn_guidance: prompt_policy.turn_guidance().to_owned(),
+        definition,
     };
     config.advertised_tools_json = gateway_tools_json;
     config.steps = StepBudget::of(ctx.agent_step_limit);

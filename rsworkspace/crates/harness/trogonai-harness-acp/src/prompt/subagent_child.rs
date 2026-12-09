@@ -415,14 +415,18 @@ where
             &handles.host.tracer,
             cancel,
         );
+        let prompt_policy = handles
+            .cfg
+            .prompt_policy
+            .for_route(&handles.session.settings().provider, &admission.model);
         let config = Config {
             host,
             tools,
-            system_prompt: handles.cfg.prompt_policy.system_prompt().to_owned(),
+            system_prompt: prompt_policy.system_prompt().to_owned(),
             skills_prompt_section,
             explicit_skills_prompt_section: explicit_skills.text,
-            turn_guidance: handles.cfg.prompt_policy.turn_guidance().to_owned(),
-            definition: Some(handles.cfg.prompt_policy.digest()),
+            turn_guidance: prompt_policy.turn_guidance().to_owned(),
+            definition: Some(prompt_policy.digest()),
             gateway_tools_json: gateway_tools.gateway_tools_json,
             custom_tool_guidance: gateway_tools.custom_tool_guidance,
             context_providers: &[],
