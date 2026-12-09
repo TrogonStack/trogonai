@@ -42,11 +42,39 @@ Set these variables using the service environment or credential manager.
 | `BOARD_WATCHER_NATS_PREFIXES` | Approved watcher delivery prefixes, default `board.watchers.targets` |
 | `BOARD_WATCHER_PRIVATE_HTTP_ORIGINS` | Exact internal HTTP origins approved for watcher delivery |
 | `BOARD_AUDIT_PROJECT` | Enables watcher egress decision records in the platform audit stream |
+| `BOARD_GATEWAY_INGRESS_BINDINGS` | JSON array of gateway streams this tenant consumes; unset disables gateway ingress |
 
 From the repository root, build and run with the managed Rust toolchain and
 `buf`. To use a prebuilt Board protobuf descriptor instead, set
 `BOARD_PROTO_DESCRIPTOR` to its path. Terminate TLS at the ingress for
 remote clients.
+
+Each `BOARD_GATEWAY_INGRESS_BINDINGS` entry names one gateway integration and
+the connector workload that acts for it. The workload must be a current tenant
+member with the Board permissions the source commands require. The gateway
+provisions its own stream; Board binds a durable consumer to it.
+
+```json
+[
+  {
+    "source": "slack",
+    "integrationId": "support",
+    "streamName": "SLACK_support",
+    "subjectPrefix": "slack-support",
+    "consumerName": "board-slack-support",
+    "connectorWorkloadId": "board-slack-support",
+    "ackWaitSeconds": 30,
+    "maxDeliver": 5,
+    "nakDelaySeconds": 2
+  }
+]
+```
+
+`subjectPrefix` is the prefix configured on that gateway integration, not a
+wildcard. `consumerName` identifies Board's durable on the gateway stream.
+A Board manager must bind each provider location to a board before translated
+commands can write. The gateway stream and Board's own `BOARD_EVENTS` stream
+remain separate.
 
 ```sh
 mise exec -- cargo run --manifest-path rsworkspace/Cargo.toml --locked --bin board-server
