@@ -12,8 +12,8 @@ and "jobserver" is `--lane all=pool`. The crate no longer has the hybrid
 (`--jobserver --max-large 2`) or backfill (`--max-bypass`), which the ADR rejected.
 
 ```sh
-bash bench/linux-check.sh omarchy1-r9                  # Linux: crate tests on both backends, then the benchmarks
-ARMS="slots split" SCENARIOS=mixed REPEAT=3 bash bench/linux-check.sh omarchy1-r9
+bash bench/linux-check.sh linux16-r9                  # Linux: crate tests on both backends, then the benchmarks
+ARMS="slots split" SCENARIOS=mixed REPEAT=3 bash bench/linux-check.sh linux16-r9
 SCENARIOS= bash bench/linux-check.sh check             # tests only
 python3 -B bench/test_concurrent_builds.py
 ```
@@ -22,7 +22,7 @@ python3 -B bench/test_concurrent_builds.py
 
 `bench/concurrent_builds.py` starts cold `cargo build`s of `bench/fixture` (reqwest + rustls/ring, tokio, clap, syn), each with its own target dir, no compiler cache, asking for 8 CPUs. **quick**: 4 builds start, and 3 s later one agent rebuilds a single edited crate in a warm checkout (asking for 2 CPUs). **batch**: 8 builds at once. **mixed**: 6 builds start while 3 agents each loop touch-and-rebuild one crate in their own warm checkout, pausing 2 s between edits, until the cold builds finish. Arms: no daemon; 16 reserved slots; the same with `--max-bypass 4`; a 16-token jobserver. Peak RSS and running `rustc` are sampled every 0.2 s over the benchmark's process tree and the daemon's lease scopes. Two repetitions, the second in reverse arm order; cells show both.
 
-omarchy1, 16 threads, 62 GB. The box was busy with other users' jobs (load average 15 and 28 before the two runs), so identical arms differ by up to ~20% between repetitions: compare effects larger than that.
+A shared Linux box, 16 threads, 62 GB. The box was busy with other users' jobs (load average 15 and 28 before the two runs), so identical arms differ by up to ~20% between repetitions: compare effects larger than that.
 
 | Scenario | Arm | Quick rebuild (s) | Mean build finish (s) | First build (s) | All builds (s) | Peak RSS (GiB) | Peak rustc |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -45,7 +45,7 @@ The natural next step is a hybrid: jobserver tokens for CPU, plus a cap on concu
 
 ### Round 4: the hybrid
 
-`omarchy1-r4-*.json`: no daemon, 16 slots, 16-token jobserver, and jobserver + `--max-large 2`, three repetitions (order reversed on the second). The box was busier than in round 3 (load average 12–38 before the runs), so the unmanaged batch took twice as long as before and one arm's mean finish ranges 121–235 s across repetitions. Cells show the three repetitions.
+`linux16-r4-*.json`: no daemon, 16 slots, 16-token jobserver, and jobserver + `--max-large 2`, three repetitions (order reversed on the second). The box was busier than in round 3 (load average 12–38 before the runs), so the unmanaged batch took twice as long as before and one arm's mean finish ranges 121–235 s across repetitions. Cells show the three repetitions.
 
 | Scenario | Arm | Quick rebuild (s) | Mean build finish (s) | First build (s) | Peak RSS (GiB) |
 | --- | --- | --- | --- | --- | --- |
@@ -66,7 +66,7 @@ The natural next step is a hybrid: jobserver tokens for CPU, plus a cap on concu
 
 ### Round 5: a quieter start
 
-`omarchy1-r5-quiet-*.json`, same arms. The run started after the box had no other jobs and a load under 3 for several minutes, but other jobs arrived about 7 minutes in and filled every run slot from 09:53 (load up to 161 later). Only the quick scenario's first two repetitions (load average 4 before each) ran near quiet; the rest is as noisy as round 4.
+`linux16-r5-quiet-*.json`, same arms. The run started after the box had no other jobs and a load under 3 for several minutes, but other jobs arrived about 7 minutes in and filled every run slot from 09:53 (load up to 161 later). Only the quick scenario's first two repetitions (load average 4 before each) ran near quiet; the rest is as noisy as round 4.
 
 | Scenario | Arm | Quick rebuild (s) | Mean build finish (s) | First build (s) | Peak RSS (GiB) |
 | --- | --- | --- | --- | --- | --- |
@@ -84,7 +84,7 @@ The natural next step is a hybrid: jobserver tokens for CPU, plus a cap on concu
 
 ### Round 6: batch 8 on a quiet box
 
-`omarchy1-r6-batch-n8.json`. The run started after two checks with no other jobs and a load under 3, and no other job took a run slot until it ended (11:37–11:58). Load figures during the run are the benchmark's own builds. Each arm got slower over the three repetitions (no daemon 88 → 108 s) for a reason the run does not show; the arm order alternates, so compare within a repetition as well.
+`linux16-r6-batch-n8.json`. The run started after two checks with no other jobs and a load under 3, and no other job took a run slot until it ended (11:37–11:58). Load figures during the run are the benchmark's own builds. Each arm got slower over the three repetitions (no daemon 88 → 108 s) for a reason the run does not show; the arm order alternates, so compare within a repetition as well.
 
 | Arm | Mean build finish (s) | First build (s) | All builds (s) | Peak RSS (GiB) |
 | --- | --- | --- | --- | --- |
@@ -100,7 +100,7 @@ The natural next step is a hybrid: jobserver tokens for CPU, plus a cap on concu
 
 ### Round 7: slots plus a small pool
 
-`omarchy1-r7-*.json`: no daemon, 16 slots, slots + `--small-pool 4` (the split), and the hybrid, three repetitions. The run started on a quiet box (load 0.9, no other jobs), but another job took a run slot six minutes in and all three were busy from 13:49, with load 20–85. Only the quick repetition 0 and batch repetition 0 ran under moderate load; read later repetitions as ordering only.
+`linux16-r7-*.json`: no daemon, 16 slots, slots + `--small-pool 4` (the split), and the hybrid, three repetitions. The run started on a quiet box (load 0.9, no other jobs), but another job took a run slot six minutes in and all three were busy from 13:49, with load 20–85. Only the quick repetition 0 and batch repetition 0 ran under moderate load; read later repetitions as ordering only.
 
 | Scenario | Arm | Quick job (s) | Mean build finish (s) | First build (s) | All builds (s) | Peak RSS (GiB) |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -120,7 +120,7 @@ The natural next step is a hybrid: jobserver tokens for CPU, plus a cap on concu
 
 ### Round 8: agents editing while builds run
 
-`omarchy1-r8-*.json`: no daemon, 16 slots, slots + small pool 4 and 8, and the hybrid, three repetitions. The run started on a quiet box (load 1.7, no other jobs). The mixed scenario ran alone (15:23–15:43); another job took a second run slot at 15:44, so the batch-8 cells are noisy, the third repetition most of all, and are left out here.
+`linux16-r8-*.json`: no daemon, 16 slots, slots + small pool 4 and 8, and the hybrid, three repetitions. The run started on a quiet box (load 1.7, no other jobs). The mixed scenario ran alone (15:23–15:43); another job took a second run slot at 15:44, so the batch-8 cells are noisy, the third repetition most of all, and are left out here.
 
 | Arm | Mean build finish (s) | First build (s) | All builds (s) | Small jobs run | Small job p50 / p90 / max (s) | Peak RSS (GiB) |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -137,7 +137,7 @@ The natural next step is a hybrid: jobserver tokens for CPU, plus a cap on concu
 
 ### Round 9: the shim's kind defaults
 
-`omarchy1-r9-*.json`: no daemon, the default lanes with the benchmark's hand-given sizes (`run --cpu 8 --mem-mb 3000` for cold builds, `--cpu 2 --mem-mb 1000` for edits), and the same lanes reached through the shim, three repetitions. In the shim arm every command is a plain `cargo build` with the shim first on `PATH`, sized by the kind table in the crate. The question is whether "a target dir already holds a build" sorts real work into the right lane. No other remote job ran, but the box was busy from outside (load before an arm 17–61), so the batch cells are noisy, the third repetition most of all.
+`linux16-r9-*.json`: no daemon, the default lanes with the benchmark's hand-given sizes (`run --cpu 8 --mem-mb 3000` for cold builds, `--cpu 2 --mem-mb 1000` for edits), and the same lanes reached through the shim, three repetitions. In the shim arm every command is a plain `cargo build` with the shim first on `PATH`, sized by the kind table in the crate. The question is whether "a target dir already holds a build" sorts real work into the right lane. No other remote job ran, but the box was busy from outside (load before an arm 17–61), so the batch cells are noisy, the third repetition most of all.
 
 **Every lease got its intended size**: all 42 cold builds were `cold 8cpu/3000MB`, and all 194 agent edits were `rebuild 2cpu/1000MB`, the hand-given numbers.
 
@@ -153,7 +153,7 @@ The natural next step is a hybrid: jobserver tokens for CPU, plus a cap on concu
 - **The shim matches hand sizing.** Same lanes, same lease sizes, and results within the run-to-run spread; its third batch repetition started under the heaviest outside load.
 - **Going through the shim costs nothing measurable**: edits took about a second, as with hand-given sizes.
 
-Earlier results (`omarchy1-corrected-*.json`, `omarchy1-n*.jsonl`) came from the supervisor backend in a PID namespace; the `.jsonl` files used launch-order waits and overstate first and mean finish times.
+Earlier results (`linux16-corrected-*.json`, `linux16-n*.jsonl`) came from the supervisor backend in a PID namespace; the `.jsonl` files used launch-order waits and overstate first and mean finish times.
 
 ## References
 

@@ -4,7 +4,7 @@
 # is a local echo server on a non-TLS port, so the SNI check is skipped.
 # The stream cases assume the proxy sets TCP_NODELAY (fix/egress-proxy-nodelay); without it
 # every round trip over one segment stalls ~40 ms and the allocator does not matter.
-# Run from the repo root on Linux (omarchy1). Output: ../results/<host>-<time>-egress.tsv
+# Run from the repo root on Linux. Output: ../results/<host>-<time>-egress.tsv
 set -euo pipefail
 ROOT=$(pwd); HERE=$ROOT/experiments/tokio-allocator/egress
 REPEAT=${REPEAT:-3}; SECS=${SECS:-15}; CONNS=${CONNS:-64}; CASES=${CASES:-connect:1024 stream:16384}
