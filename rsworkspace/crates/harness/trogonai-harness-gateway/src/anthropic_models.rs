@@ -6,7 +6,7 @@ use trogonai_harness_host::cancel::CancelToken;
 use trogonai_harness_host::http::{HttpError, HttpRequest, HttpTransport};
 use trogonai_harness_types::HttpStatus;
 
-use crate::anthropic_messages_protocol::{AnthropicMessagesOptions, ThinkingMode};
+use crate::anthropic_messages_protocol::{AnthropicMessagesOptions, RefusalFallback, ThinkingMode};
 use crate::chat_stream_types::{
     ChatStreamError, ConfiguredModelMetadata, ConfiguredProviderSpec, ConfiguredStreamTiming, head_deadline,
 };
@@ -92,6 +92,9 @@ fn metadata_for(id: &str, row: &Value) -> ConfiguredModelMetadata {
             .map(str::to_owned),
         reasoning_efforts,
         thinking,
+        // Only a definition turns this on: a listed model is not a person's
+        // consent to be answered by another one.
+        refusal_fallback: RefusalFallback::Off,
     }
 }
 

@@ -11,7 +11,9 @@ use trogonai_harness_types::HttpStatus;
 use trogonai_harness_types::completion::ProviderCompletion;
 use trogonai_harness_types::provider::ProviderId;
 
-use crate::anthropic_messages_protocol::{AnthropicMessagesOptions, AnthropicMessagesProtocolError, ThinkingMode};
+use crate::anthropic_messages_protocol::{
+    AnthropicMessagesOptions, AnthropicMessagesProtocolError, RefusalFallback, ThinkingMode,
+};
 use crate::anthropic_messages_reducer::AnthropicReducerError;
 use crate::chat_completions_protocol::{ChatCompletionsProtocolError, SystemMessages, ToolChoiceMode};
 use crate::chat_completions_reducer::Limits;
@@ -107,6 +109,9 @@ pub struct ConfiguredModelMetadata {
     /// How the model is asked to think. Only the Anthropic Messages protocol
     /// reads this.
     pub thinking: ThinkingMode,
+    /// Whether a declined request is answered by another model. Only the
+    /// Anthropic Messages protocol reads this.
+    pub refusal_fallback: RefusalFallback,
 }
 
 /// Borrowed configured-provider definition the gateway can encode and stream.
