@@ -27,8 +27,10 @@ passes and no `pass_to_pass` test breaks. The test ids were recorded by
 running the hidden tests on the base tree with and without the fix.
 `/logs/verifier/grade.json` lists what failed.
 
-The verifier runs with `network_mode = "no-network"`. The agent phase keeps
-the network so the agent can reach its model. Each environment gets 3 CPUs
+Both phases run with `network_mode = "no-network"`, so an agent cannot fetch
+the upstream fix. A run allowlists its model endpoint with Harbor's
+`extra_allowed_hosts`, which needs the Docker buildx plugin for the egress
+sidecar. Agent setup still has the network. Each environment gets 3 CPUs
 and 6 GiB, the tier the noise measurements settled on: at 1 CPU sqlglot
 tasks were killed for memory, and the score did not change above 3.
 
@@ -51,6 +53,12 @@ uv run harbor run -p realrepo/tasks -a nop -n 4      # every task should score 0
 
 To run the native agent, use the adapter as described in the parent README,
 with `-p realrepo/tasks` (or one task directory) instead of the smoke task.
+
+`bench.py` runs the native agent, opencode and pi through one OpenEnv capture
+proxy, so every arm's model traffic is recorded the same way and only the
+proxy holds the upstream key. It allowlists the proxy host for each trial and
+appends one row per trial to `<out>/results.jsonl`; a rerun with the same
+`--out` skips finished trials. See its docstring for the flags.
 
 When comparing agents, one attempt per task cannot separate gaps of two
 tasks or fewer: `click-3769`, `sqlglot-9330` and `tomlkit-677` each passed

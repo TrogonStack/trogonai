@@ -80,8 +80,10 @@ def _run_openssl(args: list[str]) -> None:
     subprocess.run(["openssl", *args], check=True, capture_output=True)
 
 
-def _make_certificates(directory: Path) -> tuple[Path, Path, Path]:
-    """Return (ca_pem, server_cert, server_key) for host.docker.internal."""
+def make_certificates(
+    directory: Path, subject_alt_name: str = "DNS:host.docker.internal,IP:127.0.0.1"
+) -> tuple[Path, Path, Path]:
+    """Return (ca_pem, server_cert, server_key) for ``subject_alt_name``."""
     ca_key = directory / "ca.key"
     ca_pem = directory / "ca.pem"
     server_key = directory / "server.key"
@@ -123,8 +125,7 @@ def _make_certificates(directory: Path) -> tuple[Path, Path, Path]:
         ]
     )
     extensions.write_text(
-        "subjectAltName=DNS:host.docker.internal,IP:127.0.0.1\n"
-        "extendedKeyUsage=serverAuth\n",
+        f"subjectAltName={subject_alt_name}\nextendedKeyUsage=serverAuth\n",
         encoding="utf-8",
     )
     _run_openssl(
@@ -180,7 +181,7 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
         work = resources.enter_context(
             tempfile.TemporaryDirectory(prefix="trogonai-harbor-smoke-", dir=output_dir)
         )
-        ca_pem, server_cert, server_key = _make_certificates(Path(work))
+        ca_pem, server_cert, server_key = make_certificates(Path(work))
         upstream = resources.enter_context(
             ScriptedUpstream(
                 tool_arguments={"path": "answer.txt", "content": SMOKE_CONTENT},

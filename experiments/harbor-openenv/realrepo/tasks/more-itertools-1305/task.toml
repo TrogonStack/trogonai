@@ -7,6 +7,9 @@ keywords = ["realrepo", "bug-fix", "python", "more-itertools"]
 
 [agent]
 timeout_sec = 2400.0
+# A run allowlists its model endpoint (Harbor's extra_allowed_hosts); nothing
+# else, so the agent cannot fetch the upstream fix.
+network_mode = "no-network"
 
 [verifier]
 timeout_sec = 1200.0

@@ -39,6 +39,7 @@ def test_suite_has_the_sixteen_clean_tasks() -> None:
 def test_task_loads_and_is_wired_to_its_upstream_base(task_dir: Path) -> None:
     task = Task(task_dir)
     assert task.config.verifier.network_mode.value == "no-network"
+    assert task.config.agent.network_mode.value == "no-network"
 
     tests = json.loads((task_dir / "tests" / "config.json").read_text())
     assert tests["fail_to_pass"], (
