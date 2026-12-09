@@ -38,6 +38,14 @@ gathered three kinds of evidence:
   guidance sat in the system prompt or the user turn (qwen obeyed only the
   user turn). The skill hint was redundant on the stronger model (15/16
   without, 16/16 with, about 3% more input) and harmless.
+- **A measured interaction.** The [lean prompt experiment](../../experiments/harness-benchmarks/lean-prompt/README.md)
+  replaced the six shipped system prompt sections (5.7 KB) with a 1.1 KB
+  version that drops the verification and process lines. On a hosted
+  frontier-class model it lost none of 96 paired runs, gained 4, and used
+  0.84× the input and 0.79× the output tokens. On the small local model it
+  lost 4 of 32 and gained 1, with 1.26× the input; two of the losses stopped
+  early with an unchecked partial fix. The same text helps one model and
+  hurts the other, so no single shared prompt is right for both.
 
 The harness today has no model-name branching in its loop, but it keeps
 model differences in scattered places: name-keyed tables, a hard-coded model
@@ -68,10 +76,14 @@ Agent stays with [ADR#0072](./0072-agents-improve-through-recorded-candidates.md
 
 1. **Guidance is model-neutral by default.** A change to what the model sees
    (system prompt, per-turn notes, tool descriptions, send-backs) goes into
-   the shared path when it does not measurably hurt a strong model. A change
-   tuned on one model is measured on a strong model before it is called
-   model-specific. Its pull request records the measurement or says it was
-   not made.
+   the shared path when it does not measurably hurt a strong model. Hurting
+   includes costing tokens beyond rerun noise with no gain in results, not
+   only losing tasks. A change tuned on one model is measured on a strong
+   model before it is called model-specific. Its pull request records the
+   measurement or says it was not made. The shared text stays what the
+   weakest supported model measurably needs; a model that does better
+   without it gets a per-model override (decision 4) rather than the shared
+   text getting shorter for everyone.
 2. **A per-model difference needs a measurement.** Guidance goes into a model
    profile only when a measurement shows it costs or helps a specific model
    family beyond rerun noise. The profile entry records the measurement and
@@ -89,12 +101,17 @@ Agent stays with [ADR#0072](./0072-agents-improve-through-recorded-candidates.md
    the host.** The agent definition (`definitions.wit`) already carries every
    prompt part the guest runs under, by name, including `turn-guidance`. A
    measured per-model prompt difference is an override of named parts for a
-   model family, resolved by the host when it serves the definition (for
-   example `models/<family>/<part>.md` over `<part>.md`). Moving guidance
+   model family, resolved by the host when it serves the definition. In a
+   definition directory, `models/<model id>/<part>.md` (a model id with
+   slashes is a nested path) wins over `families/<family>/<part>.md`, which
+   wins over `<part>.md`, which wins over the shipped text. The family is
+   the one the model profile resolves for the turn's route. Moving guidance
    between the system prompt and the turn is an override of which part holds
-   the text. The guest stays unaware of models, and the host serves the
-   definition again when the session's model changes. The unused
-   `ModelPromptOverlay` slot is removed rather than built.
+   the text. The guest stays unaware of models. A native host resolves the
+   parts for each turn's model, so a session that switches models switches
+   prompts with it; the WASM host serves the definition again when the
+   session's model changes. The unused `ModelPromptOverlay` slot is removed
+   rather than built.
 5. **Code stays in fixed places.** Wire quirks live in the protocol adapter
    for each wire API, switched on by profile flags; no code outside them
    matches on a model name. Tool-call repair is model-neutral. The existing
@@ -122,6 +139,10 @@ Agent stays with [ADR#0072](./0072-agents-improve-through-recorded-candidates.md
   Profile settings a platform operator should tune per agent are exposed as
   runtime settings paths, so [ADR#0072](./0072-agents-improve-through-recorded-candidates.md) candidates can reach them; model
   selection itself stays outside candidates.
+- The shipped definition carries no per-model override until a measurement
+  for that model or family is recorded. The lean prompt result is from one
+  hosted model, not a vendor family, so it ships as an experiment directory
+  an operator can place under that model's layer.
 - Agent definitions stay one per agent, with per-model overrides as an
   optional layer, so an operator who replaces the definition keeps control
   of every model's prompt. Serving the definition again on a model switch
@@ -130,6 +151,8 @@ Agent stays with [ADR#0072](./0072-agents-improve-through-recorded-candidates.md
 ## References
 
 - [Model profiles research corpus](../research/model-profiles/index.md)
+- [Lean prompt experiment](../../experiments/harness-benchmarks/lean-prompt/README.md)
+- [Unhobbling agent harnesses (Anthropic)](https://claude.dev/blog/unhobbling-agent-harnesses/)
 - [Test-integrity results on a stronger model](../../experiments/harness-benchmarks/test-integrity/README.md#results-on-a-stronger-model)
 - [Skill-triggering results on a stronger model](../../experiments/harness-benchmarks/skill-triggering/README.md#a-stronger-hosted-model)
 - [Agent definitions (`definitions.wit`)](../../rsworkspace/wit/README.md#how-you-change-the-agent-definition)
