@@ -31,6 +31,7 @@ pub(crate) struct Cpu {
     pub debug: crate::debug_registers::DebugRegisters,
     pub single_step: bool,
     pub pan: bool,
+    pub uao: bool,
     pub vbar: u64,
     pub elr: u64,
     pub spsr: u64,
@@ -101,6 +102,7 @@ impl Cpu {
         self.elr = return_pc;
         self.esr = syndrome;
         self.spsr = (u64::from(self.flags) << 28)
+            | (u64::from(self.uao) << 23)
             | (u64::from(self.pan) << 22)
             | (u64::from(self.single_step) << 21)
             | (u64::from(self.daif) << 6)

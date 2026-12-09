@@ -9,6 +9,7 @@ fn earlier_snapshots_restore_new_system_registers_to_reset_values() -> Result<()
             fpcr: Cpu::FPCR_MASK,
             fpsr: Cpu::FPSR_MASK,
             event: true,
+            uao: true,
             ..Default::default()
         },
         base: 0x4000_0000,
@@ -31,11 +32,16 @@ fn earlier_snapshots_restore_new_system_registers_to_reset_values() -> Result<()
     assert_eq!(restored.cpu.fpcr, Cpu::FPCR_MASK);
     assert_eq!(restored.cpu.fpsr, Cpu::FPSR_MASK);
     assert!(restored.cpu.event);
+    assert!(restored.cpu.uao);
     let mut previous = current;
-    let wait_state = previous.len() - 8;
+    let uao_state = previous.len() - 8;
+    let mut invalid_uao = previous.clone();
+    invalid_uao[uao_state..].copy_from_slice(&2_u64.to_le_bytes());
+    assert!(matches!(Machine::restore(&invalid_uao), Err(Fault::Snapshot)));
+    let wait_state = uao_state - 8;
     for invalid in [1_u64, 2] {
         let mut bad_wait = previous.clone();
-        bad_wait[wait_state..].copy_from_slice(&invalid.to_le_bytes());
+        bad_wait[wait_state..uao_state].copy_from_slice(&invalid.to_le_bytes());
         assert!(matches!(Machine::restore(&bad_wait), Err(Fault::Snapshot)));
     }
     previous.truncate(wait_state);

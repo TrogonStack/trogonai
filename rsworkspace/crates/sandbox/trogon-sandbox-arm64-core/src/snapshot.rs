@@ -116,6 +116,7 @@ impl Machine {
         put(&mut result, self.cpu.fpsr);
         put(&mut result, u64::from(self.cpu.event));
         put(&mut result, self.cpu.wait_kind as u64);
+        put(&mut result, u64::from(self.cpu.uao));
         for (i, page) in self.ram.as_chunks::<PAGE>().0.iter().enumerate() {
             if page.iter().any(|b| *b != 0) {
                 put(&mut result, i as u64);
@@ -147,6 +148,7 @@ impl Machine {
             b"TRGARM21" => 21,
             b"TRGARM22" => 22,
             b"TRGARM23" => 23,
+            b"TRGARM24" => 24,
             _ => return Err(Fault::Snapshot),
         };
         let base = word(&mut source)?;
@@ -334,6 +336,13 @@ impl Machine {
             cpu.wait_kind = match word(&mut source)? {
                 0 => WaitKind::Interrupt,
                 1 if cpu.idle => WaitKind::Event,
+                _ => return Err(Fault::Snapshot),
+            };
+        }
+        if version >= 24 {
+            cpu.uao = match word(&mut source)? {
+                0 => false,
+                1 => true,
                 _ => return Err(Fault::Snapshot),
             };
         }

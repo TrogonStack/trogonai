@@ -117,6 +117,8 @@ impl Machine {
                 0xd500_409f | 0xd500_419f => self.cpu.pan = op & 0x100 != 0,
                 _ if op & 0xffff_ffe0 == 0xd518_4260 => self.cpu.pan = self.cpu.read(dst, false) & (1 << 22) != 0,
                 _ if op & 0xffff_ffe0 == 0xd538_4260 => self.cpu.write(dst, false, u64::from(self.cpu.pan) << 22),
+                _ if op & 0xffff_ffe0 == 0xd518_4280 => self.cpu.uao = self.cpu.read(dst, false) & (1 << 23) != 0,
+                _ if op & 0xffff_ffe0 == 0xd538_4280 => self.cpu.write(dst, false, u64::from(self.cpu.uao) << 23),
                 _ if op & 0xffff_ffe0 == 0xd518_2000 => self.cpu.translation.ttbr[0] = self.cpu.read(dst, false),
                 _ if op & 0xffff_ffe0 == 0xd518_2020 => self.cpu.translation.ttbr[1] = self.cpu.read(dst, false),
                 _ if op & 0xffff_ffe0 == 0xd518_2040 => self.cpu.translation.tcr = self.cpu.read(dst, false),
@@ -323,6 +325,7 @@ impl Machine {
                     let mode = Mode::from_pstate(self.cpu.spsr).ok_or_else(bad)?;
                     self.cpu.select_mode(mode);
                     self.cpu.single_step = self.cpu.spsr & (1 << 21) != 0;
+                    self.cpu.uao = self.cpu.spsr & (1 << 23) != 0;
                     self.cpu.pan = self.cpu.spsr & (1 << 22) != 0;
                     self.cpu.flags = ((self.cpu.spsr >> 28) & 15) as u8;
                     self.cpu.daif = ((self.cpu.spsr >> 6) & 15) as u8;
