@@ -7,6 +7,7 @@ use trogonai_harness_contracts::provider::{
 };
 use trogonai_harness_contracts::tool::ToolSpec;
 use trogonai_harness_gateway::capabilities::Capabilities;
+use trogonai_harness_tooling::Registry;
 use trogonai_harness_types::memory::{ToolResultMemory, provider_image_notice};
 use trogonai_harness_types::{Message, ModelId, ProviderId, ProviderSelection, project_provider_replay};
 
@@ -14,9 +15,11 @@ use crate::checkpoint::recovery_instruction;
 use crate::gateway_step::{StepToolExposure, ToolExposureInput};
 use crate::image_location_notes::{FileReadAccess, note_attachment_locations};
 use crate::loop_state::{SettledAttempt, StepOpening, TurnLoopState};
+use crate::parallel_execution::only_reads;
 use crate::prompt_context::GatewayRequestMessages;
 use crate::prompt_queue::QueuedPrompt;
 use crate::recovery::Strategy;
+use crate::repeated_reads::collapse_repeated_reads;
 use crate::request_image_budget::{
     RequestImageLimits, image_block_cut, request_image_count, request_image_sizes, withhold_image_count,
     withhold_images_past_limit, withhold_oldest_images,
@@ -49,6 +52,8 @@ pub struct AttemptRequestInput<'a> {
     pub vision_tool_registered: bool,
     /// The tools the step is prepared to advertise.
     pub offered_tools: Vec<ToolSpec>,
+    /// The tools the turn can run, which say which calls only read.
+    pub registry: &'a Registry,
 }
 
 /// One attempt's request, settled.
@@ -90,6 +95,7 @@ impl AttemptRequest {
             checkpoint_assistant_source,
             vision_tool_registered,
             offered_tools,
+            registry,
         } = input;
         let current_user_message_index = messages.current_user_message_index();
         let mut recovery_source_messages = messages.into_messages();
@@ -175,7 +181,8 @@ impl AttemptRequest {
         });
         let route = projected.route();
         let mode = projected.mode();
-        let messages = note_attachment_locations(projected.into_messages(), reading);
+        let mut messages = note_attachment_locations(projected.into_messages(), reading);
+        collapse_repeated_reads(&mut messages, |call| only_reads(registry, call));
         let image_history_end = current_user_ordinal
             .and_then(|ordinal| {
                 messages

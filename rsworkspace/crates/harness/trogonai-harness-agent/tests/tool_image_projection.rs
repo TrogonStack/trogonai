@@ -223,6 +223,7 @@ fn production_attempt_preserves_canonical_tool_image_bytes_for_recovery() {
         checkpoint_assistant_source: "",
         vision_tool_registered: false,
         offered_tools: Vec::new(),
+        registry: &trogonai_harness_tooling::Registry::new(),
     })
     .unwrap();
     assert!(request.messages()[2].memory().unwrap().images().is_empty());
