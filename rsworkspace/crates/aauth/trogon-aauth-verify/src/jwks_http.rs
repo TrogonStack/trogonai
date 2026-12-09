@@ -236,7 +236,7 @@ fn is_globally_routable_ipv6(ip: Ipv6Addr) -> bool {
         || s[0] == 0x2002
         // Documentation (RFC 3849 and RFC 9637).
         || (s[0] == 0x2001 && s[1] == 0x0db8)
-        || (s[0] == 0x3fff && (s[1] & 0xfff0) == 0)
+        || (s[0] == 0x3fff && (s[1] & 0xf000) == 0)
         // Segment routing SIDs (RFC 9602).
         || s[0] == 0x5f00
         // Unique local (RFC 4193) and deprecated site-local (RFC 3879).
@@ -252,9 +252,15 @@ fn is_globally_routable_ipv6(ip: Ipv6Addr) -> bool {
 /// URL, so a redirect would let a hostile issuer steer the fetch to plain
 /// HTTP, loopback or an IP literal. Every name is resolved through
 /// `dns_resolver`; with `enforce` on, non-global addresses are refused.
+///
+/// With `enforce` on, proxies from the environment (`HTTPS_PROXY` and the
+/// like) are ignored too: a proxy resolves the issuer name itself, so the
+/// fetch would reach a non-global address without passing the guard.
 #[allow(clippy::expect_used)]
 fn build_client(timeout: RequestTimeout, dns_resolver: Arc<dyn Resolve>, enforce: bool) -> reqwest::Client {
-    reqwest::Client::builder()
+    let builder = reqwest::Client::builder();
+    let builder = if enforce { builder.no_proxy() } else { builder };
+    builder
         .timeout(timeout.get())
         .redirect(reqwest::redirect::Policy::none())
         .dns_resolver(Arc::new(GuardedDnsResolver {

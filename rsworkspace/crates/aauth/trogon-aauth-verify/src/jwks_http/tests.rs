@@ -422,6 +422,7 @@ fn dns_guard_rejects_non_global_ipv6_addresses() {
         "2001:db8::1",
         "2002:7f00:1::",
         "3fff::1",
+        "3fff:0fff::1",
         "5f00::1",
         "fc00::1",
         "fd12:3456::1",
@@ -561,4 +562,40 @@ async fn allowed_issuers_can_use_a_pinned_internal_issuer() {
         .await
         .expect("a pinned internal issuer must resolve");
     assert!(set.keys.is_empty());
+}
+
+#[test]
+fn dns_guard_rfc9637_documentation_block_ends_at_its_slash_20() {
+    assert!(!is_globally_routable("3fff:0100::1".parse().unwrap()));
+    assert!(is_globally_routable("3fff:1000::1".parse().unwrap()));
+}
+
+#[tokio::test]
+async fn resolve_ignores_environment_proxy_when_guarding() {
+    // A proxy would resolve `issuer.example` itself, so the DNS guard would
+    // never see the loopback answer. The guarded client must not use it.
+    let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
+    // SAFETY: nextest runs each test in its own process, so no other thread
+    // reads the environment while it is changed.
+    unsafe {
+        std::env::set_var("HTTPS_PROXY", &proxy_url);
+        std::env::set_var("https_proxy", &proxy_url);
+        std::env::remove_var("NO_PROXY");
+        std::env::remove_var("no_proxy");
+    }
+    let resolver = HttpJwksResolver::with_dns_resolver_for_test(
+        vec![WellKnownDwk::new(DWK_AGENT).unwrap()],
+        RequestTimeout::default(),
+        MaxResponseBytes::default(),
+        Arc::new(StaticDnsResolver::new([SocketAddr::from(([127, 0, 0, 1], 443))])),
+    );
+    let err = resolver
+        .resolve("https://issuer.example")
+        .await
+        .expect_err("a name resolving to loopback must be refused");
+    match err {
+        JwksError::Transport(msg) => assert!(msg.contains("not globally routable"), "{msg}"),
+        other => panic!("expected the DNS guard to refuse the fetch, got {other:?}"),
+    }
 }
