@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! Registered memory updates preserve existing facts when storage cannot be read safely.
 
 use std::path::PathBuf;

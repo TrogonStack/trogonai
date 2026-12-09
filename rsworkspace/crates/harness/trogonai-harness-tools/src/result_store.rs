@@ -35,7 +35,7 @@ mod constants;
 pub use constants::{
     FULL_READ_CHUNK_BYTES, LARGE_RESULT_THRESHOLD_BYTES, MAX_RESULT_FRAME_BYTES, PREVIEW_BYTES, STORED_TEXT_MAX_BYTES,
 };
-use constants::{RESULT_SUFFIX, SEARCH_MATCH_LIMIT, TOOL_NAME_BUDGET, UNNAMED_TOOL, WRITE_CANNOT_FAIL};
+use constants::{RESULT_SUFFIX, SEARCH_MATCH_LIMIT, TOOL_NAME_BUDGET, UNNAMED_TOOL};
 
 /// Text that could not name a stored result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -80,6 +80,10 @@ impl ResultHandle {
         stem.push('-');
         stem.push_str(&digest_prefix(tool_call_id));
         stem.push_str(RESULT_SUFFIX);
+        #[expect(
+            clippy::expect_used,
+            reason = "the stem was just built ending with RESULT_SUFFIX, which is not empty"
+        )]
         let handle = ArtifactHandle::new(stem, RESULT_SUFFIX)
             .expect("a handle built with its own suffix ends with it")
             .content_addressed(&ContentHash::of(text.as_bytes()));
@@ -209,7 +213,7 @@ impl PreparedResult {
 pub fn format_stored_result_output(handle: &ResultHandle, preview: &str, stored_bytes: usize) -> String {
     let handle = handle.as_str();
     let mut out = String::new();
-    write!(
+    let _ = write!(
         out,
         "<tool_result_preview handle=\"{handle}\" stored_bytes=\"{stored_bytes}\">\n\
          {preview}\n\
@@ -217,8 +221,7 @@ pub fn format_stored_result_output(handle: &ResultHandle, preview: &str, stored_
          <tool_result_handle>{handle}</tool_result_handle>\n\
          Full result is stored outside session JSON. \
          Use read_tool_result with this handle to inspect a byte range or literal query."
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     out
 }
 
@@ -341,8 +344,8 @@ impl ResultStoreError {
     }
 }
 
-fn image_handle_for(base: &ResultHandle) -> ResultHandle {
-    ResultHandle::parse(&format!("image-{}", base.as_str())).expect("image prefix preserves validity")
+fn image_handle_for(base: &ResultHandle) -> Result<ResultHandle, ResultStoreError> {
+    ResultHandle::parse(&format!("image-{}", base.as_str())).map_err(|_| ResultStoreError::InvalidImageHandle)
 }
 
 /// One image as it is filed, in the order its keys are written.
@@ -364,6 +367,7 @@ fn encode_tool_images(images: &[ToolImage]) -> Result<String, ResultStoreError> 
             data: &image.data,
         });
     }
+    #[expect(clippy::expect_used, reason = "a list of string fields always serializes as JSON")]
     let encoded = serde_json::to_string(&items).expect("tool images serialize as JSON");
     if encoded.len() > MAX_RESULT_FRAME_BYTES {
         return Err(ResultStoreError::ResultTooLarge);
@@ -386,7 +390,7 @@ pub async fn store_tool_images(
 ) -> Result<ResultHandle, ResultStoreError> {
     let encoded = encode_tool_images(images)?;
     let base = ResultHandle::for_call(call_id, tool_name, &encoded);
-    let handle = image_handle_for(&base);
+    let handle = image_handle_for(&base)?;
     store_at_handle(capability, &handle, &encoded).await?;
     Ok(handle)
 }
@@ -507,13 +511,12 @@ pub async fn read_by_range(
     let handle = handle.as_str();
     let total = text.len();
     let mut out = String::new();
-    write!(
+    let _ = write!(
         out,
         "<tool_result handle=\"{handle}\" start_byte=\"{}\" end_byte=\"{safe_end}\" \
          total_bytes=\"{total}\">\n{window}\n</tool_result>",
         safe_start + 1
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     Ok(out)
 }
 
@@ -570,10 +573,11 @@ pub async fn search_by_query(
     }
     let text = read_stored_text(capability, handle).await?;
     let displayed_query = trogonai_harness_text::prefix_by_bytes(trimmed, PREVIEW_BYTES);
+    #[expect(clippy::expect_used, reason = "a string always serializes as JSON")]
     let quoted = serde_json::to_string(displayed_query).expect("a string is always JSON");
     let mut out = String::new();
-    writeln!(out, "<tool_result_query handle=\"{}\">", handle.as_str()).expect(WRITE_CANNOT_FAIL);
-    writeln!(out, "query: {quoted}").expect(WRITE_CANNOT_FAIL);
+    let _ = writeln!(out, "<tool_result_query handle=\"{}\">", handle.as_str());
+    let _ = writeln!(out, "query: {quoted}");
     if displayed_query.len() < trimmed.len() {
         out.push_str("[query display truncated; matching uses the full query]\n");
     }
@@ -599,12 +603,12 @@ pub async fn search_by_query(
         if label.len() + line.len() + 1 > room {
             let end = backward_boundary(line, room.saturating_sub(label.len() + 1));
             if end > 0 {
-                writeln!(out, "{label}{}", &line[..end]).expect(WRITE_CANNOT_FAIL);
+                let _ = writeln!(out, "{label}{}", &line[..end]);
             }
             continuation = Some(start_byte + end);
             break;
         }
-        writeln!(out, "{label}{line}").expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "{label}{line}");
     }
     if matches == 0 {
         out.push_str("(no matches)\n");

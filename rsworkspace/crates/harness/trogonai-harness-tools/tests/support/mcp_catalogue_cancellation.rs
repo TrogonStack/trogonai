@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic)]
 use std::future::{Future, poll_fn};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

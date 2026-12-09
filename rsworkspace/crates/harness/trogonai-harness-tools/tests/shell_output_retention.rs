@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic)]
 //! A real command that prints more than the shell keeps.
 //!
 //! Test runners, builds and loaders put their verdict on the last lines, so a

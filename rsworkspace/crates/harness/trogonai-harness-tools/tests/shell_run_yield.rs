@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic)]
 //! A real command that outlasts the run's wait.
 //!
 //! A run observes its command for at most 30 s and then returns with the
