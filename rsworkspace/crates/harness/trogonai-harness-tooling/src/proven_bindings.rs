@@ -134,7 +134,7 @@ fn collect_git_targets(command: &str, cwd: &Path, depth: usize, targets: &mut Gi
         if names.is_unknown(&argv, index) {
             targets.certain = false;
         }
-        if let Some((script, next)) = handed_script(&argv, index) {
+        if let Some((script, next)) = handed_script(command, &argv, index) {
             match (script, depth) {
                 (Some(script), 1..) => collect_git_targets(&script, &dir, depth - 1, targets),
                 _ => targets.certain = false,
@@ -218,17 +218,11 @@ fn collect_git_targets(command: &str, cwd: &Path, depth: usize, targets: &mut Gi
 /// it reads the outer one, whether or not its text says git. A script an
 /// expansion builds is known only once the outer shell expands it, and it
 /// may then hold any command: it comes back as `None`.
-fn handed_script(argv: &[command_lex::ArgvToken<'_>], index: usize) -> Option<(Option<String>, usize)> {
+fn handed_script(command: &str, argv: &[command_lex::ArgvToken<'_>], index: usize) -> Option<(Option<String>, usize)> {
     let token = &argv[index];
-    if token.quoted {
-        return None;
-    }
-    let end = argv[index..]
-        .iter()
-        .position(|word| is_operator(word) || is_group_mark(word))
-        .map_or(argv.len(), |offset| index + offset);
+    let end = simple_command_end(command, argv, index);
+    let words = &argv[index + 1..end];
     if token.value == "eval" {
-        let words = &argv[index + 1..end];
         let script = words.iter().all(|word| literal_shell_token(word.raw)).then(|| {
             words
                 .iter()
@@ -242,16 +236,36 @@ fn handed_script(argv: &[command_lex::ArgvToken<'_>], index: usize) -> Option<(O
     if !SCRIPT_SHELLS.contains(&name) {
         return None;
     }
-    let mut option = index + 1;
-    while option < end && argv[option].value.starts_with('-') && !argv[option].value.starts_with("--") {
-        if argv[option].value.contains('c') {
-            let script = argv.get(option + 1).filter(|_| option + 1 < end)?;
-            let known = literal_shell_token(script.raw).then(|| script.value.clone());
-            return Some((known, end));
-        }
-        option += 1;
-    }
-    None
+    let handoff = words
+        .iter()
+        .position(|word| word.value.starts_with('-') && !word.value.starts_with("--") && word.value.contains('c'))?;
+    // Only `sh [-flags] -c script` is read. Any other word before the
+    // script (a long option, an option's value, a redirection) or a
+    // script that is not one plain word leaves the script unknown.
+    let plain_flags = words[..=handoff].iter().all(|word| {
+        word.value.len() > 1
+            && word.value[1..]
+                .bytes()
+                .all(|byte| byte.is_ascii_alphabetic() && !b"oO".contains(&byte))
+            && !word.value.starts_with("--")
+            && literal_shell_token(word.raw)
+    });
+    let script = words
+        .get(handoff + 1)
+        .filter(|script| plain_flags && !script.value.starts_with('-') && literal_shell_token(script.raw))
+        .map(|script| script.value.clone());
+    Some((script, end))
+}
+
+/// Where the simple command that word `index` starts ends: at the next
+/// operator, group mark or new line.
+fn simple_command_end(command: &str, argv: &[command_lex::ArgvToken<'_>], index: usize) -> usize {
+    (index + 1..argv.len())
+        .find(|&next| {
+            let gap = command.get(argv[next - 1].end..argv[next].start).unwrap_or_default();
+            is_operator(&argv[next]) || is_group_mark(&argv[next]) || gap.contains('\n')
+        })
+        .unwrap_or(argv.len())
 }
 
 /// Which words of a command sit where a command's name goes.

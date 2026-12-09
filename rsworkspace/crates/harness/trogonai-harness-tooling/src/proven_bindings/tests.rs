@@ -216,6 +216,14 @@ fn a_script_handed_to_eval_or_a_shell_is_read_as_a_command() {
         "CMD='git fetch origin'; cd /b; sh -c \"$CMD\"",
         "cd /b; sh -c \"echo $CMD\"",
         "cd /b; eval echo \"$CMD\"",
+        "\"sh\" -c '\"$G\" fetch'",
+        "'eval' '\"$G\" fetch'",
+        "bash --norc -c '$G fetch'",
+        "bash -o pipefail -c '$G fetch'",
+        "sh 2>/dev/null -c '$G fetch'",
+        "sh -c'$G fetch'",
+        "sh -c 'echo hi'\n\"$G\" fetch",
+        "eval echo hi\n\"$G\" fetch",
     ] {
         assert!(
             fetch_in(&files, command).repository_git_programs_incomplete,
@@ -226,6 +234,14 @@ fn a_script_handed_to_eval_or_a_shell_is_read_as_a_command() {
         assert!(
             !fetch_in(&files, command).repository_git_programs_incomplete,
             "a script that names its commands leaves no doubt: {command}"
+        );
+    }
+    for command in ["sh -c 'echo hi'\ngit -C /b fetch", "eval echo hi\ngit -C /b fetch"] {
+        assert!(
+            git_targets(command, Path::new("/w"))
+                .dirs
+                .contains(&PathBuf::from("/b")),
+            "the command after the script's line is still read: {command}"
         );
     }
 }
