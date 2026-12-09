@@ -211,6 +211,16 @@ impl Machine {
                 _ if op & 0xbfe0_8400 == 0x2e00_0000 => self.extract_vector(op)?,
                 _ if op & 0x9f20_fc00 == 0x0e20_1c00 => self.vector_logic(op)?,
                 _ if op & 0x9f20_fc00 == 0x0e20_4400 => self.shift_vector(op)?,
+                _ if op & 0xffe0_fc00 == 0x5e00_0000 => self.sha1_hash(op, crate::simd::Sha1Operation::Choose)?,
+                _ if op & 0xffe0_fc00 == 0x5e00_1000 => self.sha1_hash(op, crate::simd::Sha1Operation::Parity)?,
+                _ if op & 0xffe0_fc00 == 0x5e00_2000 => self.sha1_hash(op, crate::simd::Sha1Operation::Majority)?,
+                _ if op & 0xffe0_fc00 == 0x5e00_3000 => self.sha1_su0(op)?,
+                _ if op & 0xffe0_fc00 == 0x5e00_4000 => self.sha256_hash(op, true)?,
+                _ if op & 0xffe0_fc00 == 0x5e00_5000 => self.sha256_hash(op, false)?,
+                _ if op & 0xffe0_fc00 == 0x5e00_6000 => self.sha256_su1(op)?,
+                _ if op & 0xffff_fc00 == 0x5e28_0800 => self.sha1h(op)?,
+                _ if op & 0xffff_fc00 == 0x5e28_1800 => self.sha1_su1(op)?,
+                _ if op & 0xffff_fc00 == 0x5e28_2800 => self.sha256_su0(op)?,
                 _ if matches!(op & 0xbfe0_fc00, 0x0e00_0c00 | 0x0e00_0400) || op & 0xffe0_fc00 == 0x5e00_0400 => {
                     let imm5 = (op >> 16) & 31;
                     let size = imm5.trailing_zeros();
