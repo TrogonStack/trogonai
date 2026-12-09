@@ -45,6 +45,16 @@ fn the_digest_names_the_prompt_and_guidance() {
     );
 }
 
+#[test]
+fn a_blank_finish_review_asks_for_none_and_any_review_changes_the_digest() {
+    let blank = PromptPolicy::new("system").with_finish_review("");
+    let review = PromptPolicy::new("system").with_finish_review("check it");
+
+    assert_eq!(blank.shared().finish_review(), None);
+    assert_eq!(review.shared().finish_review(), Some("check it"));
+    assert_ne!(review.shared().digest(), blank.shared().digest());
+}
+
 fn model(slug: &str) -> ModelId {
     ModelId::new(slug).expect("valid model id")
 }

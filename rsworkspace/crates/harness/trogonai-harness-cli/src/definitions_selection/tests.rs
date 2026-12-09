@@ -94,6 +94,21 @@ fn model_and_family_parts_layer_over_the_directorys_own() {
 }
 
 #[test]
+fn a_blank_finish_review_turns_the_review_off_for_that_model_alone() {
+    let directory = tempfile::tempdir().unwrap();
+    write(&directory.path().join("models/strong-model/finish-review.md"), "\n");
+    let gateway = trogonai_harness_types::ProviderId::Gateway;
+
+    let policy = resolve(&naming(directory.path())).unwrap().unwrap();
+
+    assert_eq!(policy.for_route(&gateway, &model("strong-model")).finish_review(), None);
+    assert_eq!(
+        policy.for_route(&gateway, &model("local-small-model")).finish_review(),
+        Some(trogonai_harness_agent::builtin_prompt::FINISH_REVIEW)
+    );
+}
+
+#[test]
 fn an_unreadable_model_part_fails_the_launch() {
     let directory = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(directory.path().join("models/m")).unwrap();

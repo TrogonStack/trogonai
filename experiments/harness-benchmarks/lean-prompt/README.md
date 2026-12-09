@@ -88,6 +88,22 @@ added nothing measurable. A report *tool* could not be tested fairly: the
 harness defers MCP tools behind capability search, and the model never found
 it.
 
+### Finish review
+
+A headless run whose turn changed files and took 50 or more steps has its
+final answer sent back once for a check against the request. Counted from the
+runs above, not a separate A/B:
+
+| Model | Runs it fired in | Led to an edit | Of those, passed |
+| --- | ---: | ---: | ---: |
+| F | 25/288 | 1 | 0 |
+| A | 23/64 | 3 | 1 |
+
+On model F each review mostly re-ran passing tests. An earlier six-run A/B on
+model C with the review off used 23% less input at the same score. The review
+is therefore a definition part, `finish-review`, that a strong model's layer
+can leave empty.
+
 ## Reading
 
 - For model F, the verification and process lines in the shipped prompt are
@@ -105,4 +121,6 @@ it.
 Run the agent with `TROGONAI_AGENT_DEFINITIONS` naming a directory that has the
 lean parts under the model's own layer, for example
 `models/<model id>/identity.md`, or under `families/<family>/` for a whole
-vendor family. Models with no layer keep the shipped prompt.
+vendor family. Models with no layer keep the shipped prompt. An empty
+`finish-review.md` in the same layer turns the finish review off for that
+model.

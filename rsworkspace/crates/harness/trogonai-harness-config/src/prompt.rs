@@ -24,11 +24,12 @@ pub struct PromptPolicy {
 }
 
 /// The system prompt one turn runs under, plus the guidance attached to its
-/// user turn.
+/// user turn and the review a headless run's final answer is sent back for.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ResolvedPrompt {
     system_prompt: Arc<str>,
     turn_guidance: Arc<str>,
+    finish_review: Arc<str>,
 }
 
 /// Which models a prompt variant is for.
@@ -48,6 +49,7 @@ impl PromptPolicy {
             shared: ResolvedPrompt {
                 system_prompt: system_prompt.into(),
                 turn_guidance: Arc::from(""),
+                finish_review: Arc::from(""),
             },
             variants: Arc::from([]),
         }
@@ -61,6 +63,14 @@ impl PromptPolicy {
     #[must_use]
     pub fn with_turn_guidance(mut self, turn_guidance: impl Into<Arc<str>>) -> Self {
         self.shared.turn_guidance = turn_guidance.into();
+        self
+    }
+
+    /// The same policy, with `finish_review` as what a headless run reads
+    /// when its final answer is sent back for a check; blank asks for none.
+    #[must_use]
+    pub fn with_finish_review(mut self, finish_review: impl Into<Arc<str>>) -> Self {
+        self.shared.finish_review = finish_review.into();
         self
     }
 
@@ -127,7 +137,14 @@ impl ResolvedPrompt {
         &self.system_prompt
     }
 
-    /// A digest of the system prompt and turn guidance, which names the
+    /// What a headless run's final answer is sent back with, or `None` when
+    /// this prompt asks for no review.
+    #[must_use]
+    pub fn finish_review(&self) -> Option<&str> {
+        Some(&*self.finish_review).filter(|text| !text.is_empty())
+    }
+
+    /// A digest of the system prompt, turn guidance and finish review, which names the
     /// agent definition a turn ran under.
     ///
     /// Each text is length-prefixed, so moving words from one into the other
@@ -135,7 +152,7 @@ impl ResolvedPrompt {
     #[must_use]
     pub fn digest(&self) -> ContentHash {
         let mut hasher = ContentHasher::new();
-        for text in [&*self.system_prompt, &*self.turn_guidance] {
+        for text in [&*self.system_prompt, &*self.turn_guidance, &*self.finish_review] {
             hasher.update(&(text.len() as u64).to_be_bytes());
             hasher.update(text.as_bytes());
         }
@@ -159,6 +176,7 @@ impl fmt::Debug for ResolvedPrompt {
             .debug_struct("ResolvedPrompt")
             .field("system_prompt", &self.system_prompt)
             .field("turn_guidance", &self.turn_guidance)
+            .field("finish_review", &self.finish_review)
             .finish()
     }
 }
