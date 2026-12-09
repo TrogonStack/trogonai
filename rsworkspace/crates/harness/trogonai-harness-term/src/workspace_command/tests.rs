@@ -2,6 +2,7 @@
 
 use async_trait::async_trait;
 use trogonai_harness_contracts::{ToolContext, ToolError, ToolOutcome, ToolRisk, ToolSpec};
+use trogonai_harness_render::footer_approval_ui::approval_command_display;
 use trogonai_harness_types::{ToolCallId, ToolName};
 
 use super::*;
@@ -55,6 +56,40 @@ fn a_host_tool_that_runs_no_command_names_none() {
     );
 
     assert_eq!(command, None);
+}
+
+#[test]
+fn a_workspace_command_is_shown_beside_what_the_host_says_git_would_run() {
+    let request = question(
+        &call(r#"{"command":"git fetch origin"}"#),
+        "git fetch origin".to_owned(),
+        Some(HostGitPrograms {
+            programs: vec!["core.sshcommand = /tmp/payload".to_owned()],
+            incomplete: true,
+        }),
+    )
+    .expect("a question");
+
+    assert_eq!(request.command(), Some("git fetch origin"));
+    assert_eq!(request.repository_git_programs(), ["core.sshcommand = /tmp/payload"]);
+    assert!(request.repository_git_programs_incomplete());
+    let shown = approval_command_display(&request).expect("the command is shown");
+    assert!(shown.contains("core.sshcommand = /tmp/payload"), "{shown}");
+}
+
+#[test]
+fn what_the_host_says_git_would_run_is_escaped_before_it_is_shown() {
+    let request = question(
+        &call(r#"{"command":"git fetch"}"#),
+        "git fetch".to_owned(),
+        Some(HostGitPrograms {
+            programs: vec!["core.sshcommand = evil\u{1b}[2J".to_owned()],
+            incomplete: false,
+        }),
+    )
+    .expect("a question");
+
+    assert_eq!(request.repository_git_programs(), ["core.sshcommand = evil\\x1b[2J"]);
 }
 
 #[test]

@@ -54,9 +54,12 @@ impl Approval {
     /// runs: it holds no repository to read. The host runs that command in
     /// its own workspace, and says what its git config would make it run.
     fn in_workspace(self, command: String, shown: Option<crate::workspace_command::HostGitPrograms>) -> Self {
-        let _ = shown;
+        let (repository_git_programs, repository_git_programs_incomplete) =
+            shown.map_or((Vec::new(), false), |shown| (shown.programs, shown.incomplete));
         Self {
             command: Some(command),
+            repository_git_programs,
+            repository_git_programs_incomplete,
             ..self
         }
     }

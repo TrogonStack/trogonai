@@ -35,8 +35,10 @@ pub(crate) fn question(call: &ToolCall, command: String, shown: Option<HostGitPr
     let request = PermissionRequest::new(0, crate::interaction::label(call))
         .ok()?
         .about_a_command(command);
-    let _ = shown;
-    Some(request)
+    Some(match shown {
+        Some(shown) => request.showing_repository_git_programs(shown.programs, shown.incomplete),
+        None => request,
+    })
 }
 
 /// Asks the host what `command` would make git run in the workspace.
