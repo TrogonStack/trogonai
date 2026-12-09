@@ -49,3 +49,17 @@ fn reads_the_consumer_sequence_in_both_layouts() {
 
     assert_eq!(consumer_sequence(&with_reply(None)), None);
 }
+
+#[test]
+fn reads_the_delivery_count_in_both_layouts() {
+    let original = with_reply(Some("$JS.ACK.ACP_COMMANDS.AGENT_COMMANDS.3.42.7.1700000000000000000.0"));
+    assert_eq!(delivery_count(&original), Some(3));
+
+    let longer = with_reply(Some(
+        "$JS.ACK._.HASH.ACP_COMMANDS.AGENT_COMMANDS.3.42.7.1700000000000000000.0",
+    ));
+    assert_eq!(delivery_count(&longer), Some(3));
+
+    assert_eq!(delivery_count(&with_reply(None)), None);
+    assert_eq!(delivery_count(&with_reply(Some("$JS.ACK.S.C.x.42.7.0.0"))), None);
+}
