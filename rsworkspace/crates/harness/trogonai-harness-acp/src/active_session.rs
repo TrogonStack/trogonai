@@ -382,7 +382,7 @@ impl ActiveSessionState {
         Ok(state)
     }
 
-    fn restore_journal_progress(&self, state: &trogonai_harness_agent::portable_journal::JournalState) {
+    pub(crate) fn restore_journal_progress(&self, state: &trogonai_harness_agent::portable_journal::JournalState) {
         let steers = state
             .pending_inputs()
             .filter(|input| input.input.kind == trogonai_harness_agent::portable_journal::InputKind::Steer)
