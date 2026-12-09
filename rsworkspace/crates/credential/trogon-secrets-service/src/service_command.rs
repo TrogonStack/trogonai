@@ -1,6 +1,7 @@
 use clap::Subcommand;
 
 use super::ConfigCommand;
+use crate::broker::executor_authority::provisioning::ExecutorRegistrationCommand;
 
 /// What the secrets service does other than serve releases, which it does
 /// when no command is given.
@@ -10,5 +11,10 @@ pub enum ServiceCommand {
     Config {
         #[command(subcommand)]
         command: ConfigCommand,
+    },
+    /// Issues and withdraws executor registrations with the operator's NATS identity.
+    ExecutorRegistration {
+        #[command(subcommand)]
+        command: ExecutorRegistrationCommand,
     },
 }

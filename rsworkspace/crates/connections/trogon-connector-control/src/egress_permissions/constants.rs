@@ -1,0 +1,1 @@
+pub(super) const MAX_EGRESS_PERMISSION_EVENTS: u64 = 4096;

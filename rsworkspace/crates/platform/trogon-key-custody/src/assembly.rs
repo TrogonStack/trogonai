@@ -14,7 +14,8 @@ use async_nats::jetstream::stream::StorageType;
 use async_nats::jetstream::{self, kv};
 use trogon_decider::{EventDecodeOutcome, EventPayloadError};
 use trogon_decider_nats::{
-    EnsureBucketError, JetStreamStore, StreamStoreError, SubjectScopeError, ensure_bucket, read_stream_range,
+    EnsureBucketError, JetStreamStore, KvConfigMismatchError, ProtectedHistoryError, StreamConfigMismatchError,
+    StreamStoreError, SubjectScopeError, ensure_bucket, read_stream_range,
 };
 use trogon_decider_runtime::{StreamAppend, StreamRead};
 use trogon_key_management::{KeyOperationError, KeyRef};
@@ -206,6 +207,36 @@ pub enum KeyCustodyStoreError {
     BucketNotDurable { bucket: String },
     #[error("key-state observation bucket '{bucket}' must be distinct from the rebuildable projection bucket")]
     ObservationBucketAliasesIndex { bucket: String },
+    #[error("failed to attach to pre-provisioned stream '{stream}': {source}")]
+    ReadStreamUnavailable {
+        stream: String,
+        #[source]
+        source: async_nats::jetstream::context::GetStreamError,
+    },
+    #[error("pre-provisioned stream '{stream}' has an incompatible contract: {source}")]
+    ReadStreamContract {
+        stream: String,
+        #[source]
+        source: StreamConfigMismatchError,
+    },
+    #[error("pre-provisioned stream '{stream}' does not preserve its event history: {source}")]
+    ReadStreamHistory {
+        stream: String,
+        #[source]
+        source: ProtectedHistoryError,
+    },
+    #[error("failed to attach to pre-provisioned KV bucket '{bucket}': {source}")]
+    ReadBucketUnavailable {
+        bucket: String,
+        #[source]
+        source: async_nats::jetstream::context::KeyValueError,
+    },
+    #[error("pre-provisioned KV bucket '{bucket}' has an incompatible contract: {source}")]
+    ReadBucketContract {
+        bucket: String,
+        #[source]
+        source: KvConfigMismatchError,
+    },
 }
 
 pub type RegistrationStore = JetStreamStore<KeyCustodySubjectResolver>;

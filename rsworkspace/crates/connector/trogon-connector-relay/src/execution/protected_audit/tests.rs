@@ -1,9 +1,12 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::num::NonZeroUsize;
+use std::time::Duration;
 
-use buffa::MessageField;
+use async_nats::jetstream::{kv, stream::RawMessageErrorKind};
+use buffa::{Message, MessageField};
 use buffa_types::google::protobuf::Timestamp;
+use tokio_util::sync::CancellationToken;
 use trogon_connection_audit::{
     AuditAuthorization, AuditFactKey, AuditReadError, AuditReadQuery, CONNECTION_AUDIT_STREAM_NAME,
     ConnectionAuditReader, ConnectionAuditWriter, provision_connection_audit_stream,
@@ -15,14 +18,15 @@ use trogon_secrets_service::broker::admission::{
     InvocationQuery,
 };
 use trogonai_proto::connections::audit::v1alpha1::{
-    ConnectionAuditFact, ConnectionUseAccepted, GrantedUse, connection_audit_fact,
+    ConnectionAuditFact, ConnectionUseAccepted, GrantedUse, ProviderRequestAbsence, connection_audit_fact,
+    connection_use_completed,
 };
 use trogonai_proto::connections::grants::state::v1alpha1::ConnectionGrant;
 use trogonai_proto::connections::grants::v1alpha1::{ConnectionGrantLifecycle, ConnectionGrantTerms};
 use trogonai_proto::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantId, ConnectionGrantRef, ConnectionId, ConnectionRef, ConnectionUseMode,
-    ConnectorId, ConnectorReleaseId, ConnectorReleaseRef, Digest, InvocationId, PrincipalId, ProjectResourceParent,
-    ProxyBindingId,
+    ConnectionUseResult, ConnectorId, ConnectorReleaseId, ConnectorReleaseRef, Digest, InvocationId, McpBindingId,
+    McpToolName, PrincipalId, ProjectResourceParent, ProxyBindingId,
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
@@ -30,7 +34,12 @@ use trogonai_proto::session::sessions::v1alpha1::SessionId;
 
 use super::{ConnectionAuditWriterAdapter, RelayJournalCorrelation};
 use crate::execution::AcceptanceAcknowledgement;
-use crate::journal::{ClaimInvocation, DeciderJournal, RecordAcceptance, RelayInvocationKey, RelayJournal};
+use crate::execution::completion_outbox::{CompletionAuditOutbox, publish_completion};
+use crate::journal::{
+    ClaimInvocation, DeciderJournal, RESTORE_FENCE_BUCKET, RecordAcceptance, RecordSendIntent, RecordTerminal,
+    RelayInvocationKey, RelayJournal, RestoreFence, TerminalOutcome, protected_relay_stream_config,
+    provision_jetstream_journal,
+};
 
 const TENANT: &str = "tenant-a";
 const GRANT_PROJECT: &str = "session-project";
@@ -172,6 +181,232 @@ fn journal_key() -> RelayInvocationKey {
     RelayInvocationKey::new(TENANT, GRANT_PROJECT, GRANT_ID, INVOCATION).unwrap()
 }
 
+#[tokio::test]
+async fn completion_outbox_replays_the_durable_outcome_without_duplicating_the_audit_fact() {
+    replay_completion_outbox(
+        accepted_fact(),
+        TerminalOutcome::Completed {
+            result: "upstream".to_owned(),
+            response_bytes: 21,
+        },
+        Some(201),
+        21,
+        ConnectionUseResult::Completed,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn completion_outbox_replays_an_mcp_tool_result_without_http_metadata() {
+    let fact = ConnectionAuditFact {
+        mode: Some(ConnectionUseMode::McpSession.into()),
+        proxy_binding_id: MessageField::none(),
+        mcp_binding_id: MessageField::some(McpBindingId {
+            value: "binding-1".to_owned(),
+        }),
+        mcp_tool: MessageField::some(McpToolName {
+            value: "read_resource".to_owned(),
+        }),
+        ..accepted_fact()
+    };
+    replay_completion_outbox(
+        fact,
+        TerminalOutcome::Completed {
+            result: "mcp_tool".to_owned(),
+            response_bytes: 0,
+        },
+        None,
+        0,
+        ConnectionUseResult::Completed,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn completion_outbox_records_input_rejection_as_not_dispatched() {
+    replay_completion_outbox(
+        accepted_fact(),
+        TerminalOutcome::NotSent {
+            reason: "INPUT_REJECTED".to_owned(),
+        },
+        None,
+        0,
+        ConnectionUseResult::InputRejected,
+    )
+    .await;
+}
+
+async fn replay_completion_outbox(
+    acceptance: ConnectionAuditFact,
+    outcome: TerminalOutcome,
+    status: Option<u16>,
+    response_bytes: u64,
+    expected_result: ConnectionUseResult,
+) {
+    let server = JetStreamTestServer::start_with_atomic_batches().await;
+    let js = server.jetstream().await;
+    let audit = provision_connection_audit_stream(&js, NonZeroUsize::MIN).await.unwrap();
+    let writer = ConnectionAuditWriter::new(js.clone(), audit.clone());
+
+    let restore_server = JetStreamTestServer::start().await;
+    let restore_js = restore_server.jetstream().await;
+    let restore_bucket = restore_js
+        .create_key_value(kv::Config {
+            bucket: RESTORE_FENCE_BUCKET.to_owned(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let restore_fence = RestoreFence::new(restore_bucket);
+    restore_fence.advance().await.unwrap();
+    let prefix = "connector-relay.journal";
+    let journal = provision_jetstream_journal(
+        &js,
+        protected_relay_stream_config("CONNECTOR_RELAY_JOURNAL", prefix).unwrap(),
+        kv::Config {
+            bucket: "connector-relay-journal-snapshots".to_owned(),
+            ..Default::default()
+        },
+        prefix,
+        restore_fence.clone(),
+    )
+    .await
+    .unwrap();
+    let key = journal_key();
+    let accepted = writer
+        .append_accepted(&audit_key(), &key.acceptance_event_id(), &acceptance)
+        .await
+        .unwrap();
+    journal
+        .claim(ClaimInvocation::new(key.clone(), "binding-1", 7))
+        .await
+        .unwrap();
+    let receipt = AcceptanceAcknowledgement::from_durable_ack(
+        accepted.event_id(),
+        accepted.stream(),
+        accepted.sequence(),
+        invocation(),
+        correlation(),
+    )
+    .unwrap();
+    let input_rejected = expected_result == ConnectionUseResult::InputRejected;
+    let record = RecordAcceptance::new(key.clone(), 7, receipt);
+    let record = if input_rejected {
+        record.with_input_rejection()
+    } else {
+        record
+    };
+    journal.record_acceptance(record).await.unwrap();
+    let correlation_proof = RelayJournalCorrelation::open(
+        &js,
+        "CONNECTOR_RELAY_JOURNAL",
+        "connector-relay-journal-snapshots",
+        prefix,
+        &restore_js,
+    )
+    .await
+    .unwrap();
+    let history =
+        ConnectionAuditHistory::with_correlation_proof(writer.reader(), Grants(grant_record()), correlation_proof);
+    let has_send_intent = !matches!(outcome, TerminalOutcome::NotSent { .. });
+    if !input_rejected {
+        assert_eq!(
+            history.accepted(broker_query()).await.unwrap().acknowledgement.sequence,
+            accepted.sequence()
+        );
+        if has_send_intent {
+            journal
+                .record_send_intent(RecordSendIntent::new(key.clone(), 7))
+                .await
+                .unwrap();
+        }
+        let terminal = RecordTerminal::new(key.clone(), 7, outcome);
+        let terminal = match status {
+            Some(status) => terminal.with_provider_status(status),
+            None => terminal,
+        };
+        journal.record_terminal(terminal).await.unwrap();
+    }
+    assert!(
+        matches!(history.accepted(broker_query()).await, Err(AdmissionError::Denied(_))),
+        "the terminal relay journal must withdraw Broker admission before completion publication",
+    );
+
+    let outbox = CompletionAuditOutbox::open(journal.clone(), writer.clone(), prefix.to_owned())
+        .await
+        .unwrap();
+    let shutdown = CancellationToken::new();
+    let worker = tokio::spawn(outbox.run(shutdown.clone()));
+    let message = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match audit.get_raw_message(accepted.sequence() + 1).await {
+                Ok(message) => break message,
+                Err(error) if error.kind() == RawMessageErrorKind::NoMessageFound => {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                Err(error) => panic!("could not read completion audit: {error}"),
+            }
+        }
+    })
+    .await;
+    shutdown.cancel();
+    worker.await.unwrap().unwrap();
+
+    let message = message.expect("the outbox should publish a completion for the durable result");
+    let completed = ConnectionAuditFact::decode_from_slice(&message.payload).unwrap();
+    assert_eq!(completed.mode, acceptance.mode);
+    assert_eq!(completed.mcp_tool, acceptance.mcp_tool);
+    let Some(connection_audit_fact::Fact::Completed(outcome)) = completed.fact.as_ref() else {
+        panic!("the audit fact should be a completion");
+    };
+    assert_eq!(outcome.provider_status_code, status.map(u32::from));
+    assert_eq!(outcome.provider_status_class.is_some(), status.is_some());
+    assert_eq!(outcome.response_bytes, response_bytes);
+    assert_eq!(outcome.result, expected_result);
+    let absence = match (has_send_intent, status) {
+        (false, _) => ProviderRequestAbsence::NotDispatched,
+        (true, Some(_)) => ProviderRequestAbsence::NotProvidedByProvider,
+        (true, None) => ProviderRequestAbsence::McpToolResponse,
+    };
+    assert_eq!(
+        outcome.provider_request,
+        Some(connection_use_completed::ProviderRequest::ProviderRequestAbsence(
+            absence.into()
+        ))
+    );
+    let query = AuditReadQuery::new(
+        node(TENANT),
+        invocation(),
+        AuditAuthorization::Granted(grant_ref()),
+        correlation(),
+        Some(connection_ref()),
+    )
+    .unwrap();
+    assert!(matches!(
+        writer.reader().accepted(&query).await,
+        Err(AuditReadError::NotAccepted(_))
+    ));
+    let state = journal.load(&key).await.unwrap();
+    publish_completion(&writer, &state, completed.occurred_at.as_option().unwrap().clone())
+        .await
+        .unwrap();
+    assert!(
+        writer
+            .append_completion_after(&accepted, "different-terminal-id", &completed)
+            .await
+            .is_err()
+    );
+    assert!(matches!(
+        audit.get_raw_message(message.sequence + 1).await,
+        Err(error) if error.kind() == RawMessageErrorKind::NoMessageFound
+    ));
+    restore_fence.advance().await.unwrap();
+    assert!(matches!(
+        history.accepted(broker_query()).await,
+        Err(AdmissionError::Unavailable)
+    ));
+}
+
 async fn journal_with_acceptance(event_id: &str, stream: &str, sequence: u64) -> DeciderJournal<InMemoryStore> {
     let journal = DeciderJournal::new(InMemoryStore::new());
     let key = journal_key();
@@ -213,7 +448,7 @@ async fn an_accepted_fact_is_readable_through_the_real_broker_audit_query() {
 
     let journal = journal_with_acceptance(&event_id, acknowledgement.stream(), acknowledgement.sequence()).await;
     let history = ConnectionAuditHistory::with_correlation_proof(
-        ConnectionAuditReader::new(stream),
+        ConnectionAuditReader::new(stream.clone()),
         Grants(grant_record()),
         RelayJournalCorrelation::new(journal),
     );
@@ -224,6 +459,18 @@ async fn an_accepted_fact_is_readable_through_the_real_broker_audit_query() {
     assert_eq!(audited.acknowledgement.stream, CONNECTION_AUDIT_STREAM_NAME);
     assert_eq!(audited.acknowledgement.sequence, acknowledgement.sequence());
     assert_eq!(audited.acknowledgement.correlation_id, correlation());
+
+    let wrong_receipt =
+        journal_with_acceptance(&event_id, acknowledgement.stream(), acknowledgement.sequence() + 1).await;
+    let mismatched = ConnectionAuditHistory::with_correlation_proof(
+        ConnectionAuditReader::new(stream),
+        Grants(grant_record()),
+        RelayJournalCorrelation::new(wrong_receipt),
+    );
+    assert!(matches!(
+        mismatched.accepted(broker_query()).await,
+        Err(AdmissionError::Denied("audit acknowledgement"))
+    ));
 }
 
 #[tokio::test]

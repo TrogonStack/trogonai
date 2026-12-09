@@ -33,6 +33,7 @@ trogon-decider-nats = { workspace = true }
 trogon-decider-runtime = { workspace = true }
 trogon-identity-types = { workspace = true }
 trogon-nats = { workspace = true }
+trogon-policy-eval = { workspace = true, features = ["egress-history"] }
 trogon-proto-preflight = { path = "../../platform/trogon-proto-preflight" }
 trogonai-proto = { workspace = true, features = ["credential-broker"] }
 url = { workspace = true }

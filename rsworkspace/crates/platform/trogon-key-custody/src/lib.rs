@@ -15,11 +15,14 @@ pub use commands::{
     pause_key_backend_from_proto, register_key_backend_from_proto, resume_key_backend_from_proto,
     retire_key_backend_from_proto, validate_key_backend_from_proto,
 };
+pub mod data_plane;
 pub mod default_key;
 mod event_codec;
 pub mod openbao_binding_validation;
 pub mod openbao_key_state;
+pub mod process;
 mod projection;
+pub mod read;
 pub mod reconciliation;
 pub mod registration_dispatch;
 mod repository;
@@ -37,6 +40,9 @@ pub use assembly::{
     KEY_CUSTODY_KEY_STATE_OBSERVATIONS_BUCKET, KeyCustodyAssembly, KeyCustodyStoreConfig, KeyCustodyStoreError,
     KeyCustodyStores, OwnerLocatorReadError, ProjectionCatchUpError, RegistrationStore, ScopedKeyCustodyAssemblyError,
 };
+pub use data_plane::{
+    FileJwtAssertion, FileJwtAssertionError, JwtWorkloadCredential, JwtWorkloadCredentialError, OpenBaoDataPlaneAuth,
+};
 pub use default_key::{KEY_CUSTODY_DEFAULT_KEY_SNAPSHOT_BUCKET, TenantAdminResolutionError, resolve_tenant_admin};
 pub use event_codec::{KEY_BACKEND_EVENT_TYPE, KeyBackendEvent};
 pub use openbao_binding_validation::{
@@ -52,12 +58,17 @@ pub use openbao_key_state::{
     KeyStateObservationReport, KeyStateObservationSchedule, ObservationTime, OpenBaoKeyStateObservationError,
     OpenBaoKeyStateObserver, SystemObservationTime,
 };
+pub use process::{
+    AppRoleOpenBaoTokenSource, AppRoleOpenBaoTokenSourceError, KeyCustodyProcess, KeyCustodyProcessConfig,
+    KeyCustodyProcessConfigError, KeyCustodyProcessError,
+};
 pub use projection::{
     AdmissionView, AuthoritativeBinding, AuthoritativeRegistration, AuthoritativeRegistrationReader,
     InMemoryProjection, InMemoryProjectionError, KeyCustodyProjection, KvProjection, KvProjectionError, ObservedAt,
     ProjectedAdmission, ProjectedBinding, ProjectedCapability, ProjectedKeyState, ProjectedKeyStateObservation,
     ProjectedLifecycle, ProjectedRegistration, ProjectionApplyError, RoutedKey,
 };
+pub use read::KeyCustodyRead;
 pub use reconciliation::{AuditedKeyRef, KeyRefEnumerationError, KeyStateReconciler, KeyStateReconciliationError};
 pub use repository::{
     CustodyCommandError, CustodyExecution, KeyCustodyRepository, LoadError, LoadedRegistration, RepositoryError,

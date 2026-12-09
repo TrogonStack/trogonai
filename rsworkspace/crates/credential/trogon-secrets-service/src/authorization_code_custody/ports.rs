@@ -439,6 +439,11 @@ impl XkeySealedCodeOpener {
         })
     }
 
+    #[cfg(feature = "connector-authority")]
+    pub(crate) fn public_key(&self) -> String {
+        self.service.public_key()
+    }
+
     fn open_with(&self, sealed: &[u8], sender: &RequesterXkey) -> Result<SecretString, SealedMaterialOpenError> {
         let opened = self
             .service
@@ -488,6 +493,11 @@ impl XkeySealedVerifierOpener {
             broker: XKey::from_seed(broker_seed.as_str()).map_err(|_| crate::XkeySealerError::NotACurveSeed)?,
             service_public,
         })
+    }
+
+    #[cfg(feature = "connector-authority")]
+    pub(crate) fn matches_recipient(&self, recipient: &RequesterXkey) -> bool {
+        self.broker.public_key() == recipient.as_str()
     }
 }
 

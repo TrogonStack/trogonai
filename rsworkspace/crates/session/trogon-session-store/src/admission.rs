@@ -12,6 +12,13 @@ pub struct CreateAdmission<'a> {
     pub original_command: &'a [u8],
 }
 
+pub struct ReadyPlanAdmission<'a> {
+    pub caller: &'a SubjectPrincipal,
+    pub key: &'a SessionKey,
+    pub session: &'a wire::SessionStarted,
+    pub original_session: &'a [u8],
+}
+
 pub struct DispatchAdmission<'a> {
     pub caller: &'a SubjectPrincipal,
     pub key: &'a SessionKey,
@@ -80,4 +87,14 @@ pub trait SessionAdmissionLease: Send + Sync {
     fn deadline(&self) -> Instant;
 
     fn withdrawn(&self) -> impl Future<Output = ()> + Send;
+}
+
+/// Revalidates the immutable plan against its current owners before reading its identity.
+pub trait ReadyPlanAuthority: SessionAdmission {
+    type PlanIdentity: Send;
+
+    fn authorize_ready_plan(
+        &self,
+        material: ReadyPlanAdmission<'_>,
+    ) -> impl Future<Output = Result<(Self::PlanIdentity, Self::Lease), Self::Error>> + Send;
 }

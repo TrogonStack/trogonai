@@ -59,6 +59,24 @@ fn an_invalid_boolean_is_refused() {
 }
 
 #[test]
+fn the_authority_file_environment_setting_overrides_the_service_file() {
+    let env = env();
+    env.set(
+        ConfigSetting::BrokerConnectorAuthoritiesFile.env(),
+        "/etc/trogon/runtime-authorities.toml",
+    );
+    let wire = crate::broker_section_wire::BrokerSectionWire {
+        connector_authorities_file: Some("/etc/trogon/default-authorities.toml".to_owned()),
+        ..Default::default()
+    };
+    let config = BrokerConfig::from_wire(wire, &env).unwrap();
+    assert_eq!(
+        config.connector_authorities_file.as_deref(),
+        Some(std::path::Path::new("/etc/trogon/runtime-authorities.toml"))
+    );
+}
+
+#[test]
 fn a_stream_name_must_be_a_nats_token() {
     let env = env();
     env.set(ConfigSetting::BrokerAcquisitionStream.env(), "not a token");

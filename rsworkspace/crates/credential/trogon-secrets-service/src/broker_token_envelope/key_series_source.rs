@@ -351,6 +351,38 @@ where
         generation: NonZeroU32,
         stored_keys: &[KeyRef],
     ) -> Result<TokenSetKeySeries, TokenSetKeySelectionError> {
+        let (platform, customer) = self.stored_tiers(stored_keys).await?;
+        let series = match customer {
+            Some(customer) => {
+                TokenSetKeySeries::customer_managed(&binding.tenant_id, generation.get(), platform, customer)?
+            }
+            None => TokenSetKeySeries::new(&binding.tenant_id, generation.get(), platform)?,
+        };
+        self.recheck_series(&series, tenant, KeyUsage::Unwrap).await?;
+        Ok(series)
+    }
+
+    /// Authorizes the wrapping keys a stored envelope names, platform share
+    /// first and optional customer share second, for unwrapping by `tenant`.
+    ///
+    /// The returned keys keep the stored order. The current default is never
+    /// consulted, so a later default or tier change does not retarget an
+    /// existing envelope.
+    pub async fn authorize_stored_keys(
+        &self,
+        tenant: &TenantId,
+        stored_keys: &[KeyRef],
+    ) -> Result<Vec<KeyRef>, TokenSetKeySelectionError> {
+        let (platform, customer) = self.stored_tiers(stored_keys).await?;
+        let keys: Vec<KeyRef> = std::iter::once(platform).chain(customer).collect();
+        self.recheck_keys(keys.iter(), tenant, KeyUsage::Unwrap).await?;
+        Ok(keys)
+    }
+
+    async fn stored_tiers(
+        &self,
+        stored_keys: &[KeyRef],
+    ) -> Result<(KeyRef, Option<KeyRef>), TokenSetKeySelectionError> {
         if stored_keys.is_empty() {
             return Err(TokenSetKeySelectionError::Invalid);
         }
@@ -366,15 +398,7 @@ where
                 _ => return Err(TokenSetKeySelectionError::Invalid),
             }
         }
-        let platform = platform.ok_or(TokenSetKeySelectionError::Denied)?;
-        let series = match customer {
-            Some(customer) => {
-                TokenSetKeySeries::customer_managed(&binding.tenant_id, generation.get(), platform, customer)?
-            }
-            None => TokenSetKeySeries::new(&binding.tenant_id, generation.get(), platform)?,
-        };
-        self.recheck_series(&series, tenant, KeyUsage::Unwrap).await?;
-        Ok(series)
+        Ok((platform.ok_or(TokenSetKeySelectionError::Denied)?, customer))
     }
 
     async fn select_historical(
@@ -439,8 +463,17 @@ where
         tenant: &TenantId,
         usage: KeyUsage,
     ) -> Result<(), TokenSetKeySelectionError> {
+        self.recheck_keys(series.wrapping_keys(), tenant, usage).await
+    }
+
+    async fn recheck_keys<'a>(
+        &self,
+        keys: impl Iterator<Item = &'a KeyRef>,
+        tenant: &TenantId,
+        usage: KeyUsage,
+    ) -> Result<(), TokenSetKeySelectionError> {
         let purpose = sealing_purpose()?;
-        for key in series.wrapping_keys() {
+        for key in keys {
             let binding = self.admission.binding(key).await.map_err(map_admission)?;
             if binding.key_ref() != key {
                 return Err(TokenSetKeySelectionError::Denied);

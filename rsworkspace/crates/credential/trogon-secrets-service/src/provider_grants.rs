@@ -22,7 +22,7 @@ mod refresh;
 mod token_exchange;
 
 #[cfg(test)]
-pub(crate) mod test_support;
+pub(crate) mod test_support_tests;
 #[cfg(test)]
 mod tests;
 

@@ -14,12 +14,13 @@ use trogon_secrets_service::{ConfigSetting, ReleaseCaller, ServiceArgs, ServiceC
 use trogon_std::env::InMemoryEnv;
 use trogon_std::fs::MemFs;
 use trogonai_proto::connections::types::v1alpha1::{
-    AuditCorrelationId, CredentialOperationId, Digest, InvocationId, ProjectResourceParent,
+    AuditCorrelationId, CredentialOperationId, Digest, GrantedAuthority, InvocationId, ProjectResourceParent,
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::secrets::broker::custody::v1alpha1::{
-    CredentialRefreshRef, CustodyOperationRef, custody_operation_event,
+    CredentialRefreshRecoveryInputs, CredentialRefreshRef, CustodyOperationRef, RefreshRequestedScope,
+    custody_operation_event,
 };
 use trogonai_proto::secrets::broker::v1alpha1::{AcquireCredentialRequest, AcquisitionId, AcquisitionRef};
 use trogonai_proto::secrets::v1alpha1::SecretRef;
@@ -165,6 +166,14 @@ async fn refresh_dispatch_links_through_the_protected_custody_store() {
             value: "refresh-1".to_owned(),
         }
         .into(),
+        recovery_inputs: CredentialRefreshRecoveryInputs {
+            original_store_version: 3,
+            expected_bundle_generation: 1,
+            fence: 7,
+            requested_scope: RefreshRequestedScope { scopes: Vec::new() }.into(),
+            granted_authority: GrantedAuthority::default().into(),
+        }
+        .into(),
     };
     let link = CustodyRefreshLink::new(stores.custody.clone());
     assert!(link.link(&operation, refresh.clone()).await.is_err());
@@ -184,6 +193,24 @@ async fn refresh_dispatch_links_through_the_protected_custody_store() {
         .await
         .expect("append refresh link");
     assert!(link.link(&operation, refresh.clone()).await.is_err());
+    let conflict = CredentialRefreshRef {
+        recovery_inputs: CredentialRefreshRecoveryInputs {
+            original_store_version: 4,
+            ..refresh.recovery_inputs.as_option().unwrap().clone()
+        }
+        .into(),
+        ..refresh.clone()
+    };
+    assert!(link.link(&operation, conflict).await.is_err());
+    let legacy = CredentialRefreshRef {
+        refresh_operation_id: CredentialOperationId {
+            value: "legacy-refresh".to_owned(),
+        }
+        .into(),
+        recovery_inputs: MessageField::default(),
+        ..refresh.clone()
+    };
+    link.link(&operation, legacy.clone()).await.expect("append legacy link");
 
     let history = stores
         .custody
@@ -193,8 +220,8 @@ async fn refresh_dispatch_links_through_the_protected_custody_store() {
         })
         .await
         .expect("custody history");
-    let [_, link] = history.events.as_slice() else {
-        panic!("expected the claim and one link");
+    let [_, link, legacy_link] = history.events.as_slice() else {
+        panic!("expected the claim and two links");
     };
     let EventDecodeOutcome::Decoded(event) = link.decode::<CustodyOperationEventEnvelope>().expect("decode link")
     else {
@@ -202,4 +229,11 @@ async fn refresh_dispatch_links_through_the_protected_custody_store() {
     };
     assert_eq!(event.0.operation.as_option(), Some(&operation));
     assert!(matches!(event.0.event, Some(custody_operation_event::Event::RefreshLinked(linked)) if *linked == refresh));
+    let EventDecodeOutcome::Decoded(event) = legacy_link
+        .decode::<CustodyOperationEventEnvelope>()
+        .expect("decode legacy link")
+    else {
+        panic!("expected the legacy custody refresh event");
+    };
+    assert!(matches!(event.0.event, Some(custody_operation_event::Event::RefreshLinked(linked)) if *linked == legacy));
 }

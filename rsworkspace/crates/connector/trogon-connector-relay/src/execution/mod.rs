@@ -1,5 +1,6 @@
 mod admission;
 mod broker_only;
+mod completion_outbox;
 mod http_admission;
 mod http_effect;
 pub mod http_ingress;
@@ -32,7 +33,7 @@ pub use ingress_admission::{
 pub use journaled_http::{
     AdmittedHttpBinding, HttpEffectPort, HttpEffectResponse, HttpInvocationDenial, HttpInvocationRevalidator,
     HttpRequestFacts, HttpResponseRejection, JournaledHttpError, JournaledHttpExecutor, JournaledHttpOutcome,
-    ReplayStatus, RevalidatedAuthority, RevalidationRequest, SendAuthorization,
+    ProviderResponseObservation, ReplayStatus, RevalidatedAuthority, RevalidationRequest, SendAuthorization,
 };
 pub use journaled_mcp::{
     JournaledMcpError, JournaledMcpExecutor, JournaledMcpOutcome, McpAuditAcceptancePort, McpAuthorityError,

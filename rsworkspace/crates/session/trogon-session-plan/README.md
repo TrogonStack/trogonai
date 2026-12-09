@@ -38,6 +38,26 @@ leases. Checkout admission must establish the actual immutable checkout root,
 filesystem contract and symlink containment. A revision, digest, relative path
 or copied plan declaration cannot establish those facts.
 
+## Checked owner composition
+
+`ReadyPlanOwners::new(namespace, source, plans)` is the narrow Broker-facing
+startup boundary. It requires a `SessionSourceAuthority` and a `ReadyPlanSource`
+bound to the same `NatsToken`, rejects a cross-namespace Session key before
+calling either owner, and requires the plan's Session id, Agent revision,
+configuration digest, project and candidate to match the authenticated owner
+lease. `PlanOwnerSet` adds a `DelegationAuthority` for hosts that support
+delegation. `ReadyPlanOwners` refuses delegation instead of weakening it.
+
+`VerifiedPlanSourceLease` checks the retained original configuration digest and
+runtime registration before exposing owner-provided bytes. `CombinedLease`
+retains independent source, registry and policy leases with the earliest
+deadline and withdrawal from any member. Neither type supplies an owner.
+
+No production Agent registry/configuration, policy or runtime-interpreter client
+is included yet, so this is a checked composition API, not a deployable Broker
+authority. The owner adapters must be real transports or stores; fixture
+implementations are test-only.
+
 `PlanSourceLease` exposes the original configuration and the exact runtime
 registration under that retained authority. `RuntimePlanInterpreter` must
 validate the complete native settings against its registered descriptor and
@@ -45,6 +65,73 @@ semantics, validate its supported integrations, and derive the exact effective
 configuration. Matching hashes alone cannot implement an interpreter. A future
 candidate adapter must additionally prove the original delta and eligibility;
 matching a candidate reference does not supply that proof.
+
+## Agent configuration artifact storage
+
+`AgentConfigurationArtifactStoreConfig` is an explicit stream name, subject
+prefix and replica requirement. It has no production default. The provisioning
+helper creates or validates a file-backed, non-expiring stream with delete,
+purge, rollup and eviction protections. Writer and reader opens never provision
+or repair that stream, and both revalidate its current profile before use.
+
+`AgentConfigurationArtifactWriter::store_once` is the write capability for the
+real Agent configuration owner. After authenticating the artifact owner and
+validating the configuration contract, that owner can store an admitted
+`StoredAgentConfiguration` before issuing its `AgentConfigurationRef`. No such
+production Agent configuration service exists in this checkout, so this crate
+does not supply the caller identity, contract admission, Agent revision or
+lifecycle authority. Holding the writer and its JetStream credentials is the
+only storage authority represented here.
+
+Writes require non-empty configuration bytes up to 65536 bytes, an exact
+`sha256` digest declaration of 32 bytes, and a match with the actual SHA-256 of
+those original bytes. The subject is derived from that digest and the write uses
+`Nats-Expected-Stream` plus `Nats-Expected-Last-Subject-Sequence: 0`. Retries
+reconcile the exact subject and payload: identical bytes are idempotent, while
+different bytes at the same content address conflict. The original
+`configuration_bytes` are never decoded or re-encoded for identity.
+
+`AgentConfigurationArtifactReader` is independently opened and lookup-only. It
+requires the requested reference and stored declaration to match, verifies the
+stored bytes against their actual SHA-256, rejects malformed or ambiguous
+records, and returns only `StoredAgentConfiguration`. It does not claim Agent
+revision, lifecycle, caller, plan, checkout, dependency or runtime authority,
+and it does not decode `AgentConfiguration`.
+
+## Agent revision history owner
+
+`AgentRevisionHistoryConfig` is an explicit stream name, subject prefix and
+replica requirement. It has no production default. The subject binding is
+`{prefix}.{hex(agent_id)}`, exposed through `AgentRevisionSubjects` for a real
+writer and reader to share. This is a proposed storage contract, not an
+observed production convention: no Agent registry service or event producer
+exists in this checkout.
+
+A real Agent writer must provision the protected stream with
+`provision_agent_revision_history_stream` or an equivalent operator path,
+authenticate contract admission and lifecycle commands, append
+`AgentRegistryEvent` payloads through the decider runtime under that exact
+binding, and use expected-revision concurrency. It must also invoke the real
+configuration owner, which stores the original artifact and retains its lease
+before issuing an `AgentConfigurationRef`. Opening a reader never provisions or
+repairs either stream.
+
+`AgentRevisionReader` reads the complete subject history from the beginning,
+requires the observed high-watermark to match the last replayed event, rejects
+unknown event types, malformed or truncated history, illegal lifecycle
+transitions, non-contiguous revisions, duplicate proposal activations, and
+inexact revert targets. Unknown lifecycle values and missing history fail
+closed. `resolve` returns the exact recorded revision and current lifecycle;
+`read` additionally verifies the complete `AgentRevisionRef`, including its
+configuration digest; `read_active` gates new work on ACTIVE; and
+`read_configuration` joins the exact original bytes through an independently
+opened `AgentConfigurationArtifactReader`.
+
+The artifact reader remains a content-addressed byte lookup, not revision or
+lifecycle authority. Real caller/Session source authority, current
+project/checkout/target policy, a registered `RuntimePlanInterpreter`, the
+authenticated Session fact codec, and standalone Broker composition remain
+separate owners. The parent owns the Broker wiring.
 
 The admission result retains the original leases across subsequent Session
 sealing, native append and reconciliation. Original deadlines never renew, and

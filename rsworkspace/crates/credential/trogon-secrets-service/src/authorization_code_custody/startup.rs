@@ -2,8 +2,14 @@ use std::sync::Arc;
 
 use async_nats::Client;
 use async_nats::jetstream;
+#[cfg(feature = "connector-authority")]
+use trogonai_proto::connections::types::v1alpha1::ProjectResourceParent;
 
+#[cfg(feature = "connector-authority")]
+use crate::TenantAccount;
 use crate::capsule::{CapsuleAdmission, CapsuleCaller, CapsuleCustody, JetStreamCapsuleStore};
+#[cfg(feature = "connector-authority")]
+use crate::oauth_state::OAuthStateKeyRingAdapter;
 use crate::{AdmissionLimit, RequesterXkey, XkeySealer};
 
 use super::{
@@ -11,6 +17,11 @@ use super::{
     AuthorizationCodeExchangeServerError, AuthorizationCodeStage, CapsuleCustodyConsumer, ExchangeStateBinder,
     JetStreamExchangeJournalStore, JetStreamExchangeJournalStoreError, SealedAuthorizationCodeOpener,
     SealedVerifierOpener, StoreExchangeJournal,
+};
+#[cfg(feature = "connector-authority")]
+use super::{
+    AuthorizationCodeAdmissionVerifier, ConnectorAuthorizationAttemptSource, OAuthExchangeStateBinder,
+    RegisteredExchangeCallers,
 };
 
 /// Authorities supplied by the deployment for one authorization-code route.
@@ -23,6 +34,63 @@ pub struct NativeCodeExchange<A, O, V, B, E, S> {
     pub stage: S,
     pub capsule_broker: CapsuleCaller,
     pub capsule_reply_key: RequesterXkey,
+}
+
+/// The native exchange shape produced by the Connector startup bridge.
+#[cfg(feature = "connector-authority")]
+pub type ConnectorNativeCodeExchange<R, A, P, C, O, V, E, S> = NativeCodeExchange<
+    AuthorizationCodeAdmissionVerifier<RegisteredExchangeCallers<R>, ConnectorAuthorizationAttemptSource<A>, P, C>,
+    O,
+    V,
+    OAuthExchangeStateBinder,
+    E,
+    S,
+>;
+
+/// Composes the native authorization-code exchange from Connector-owned
+/// authorities.
+///
+/// The exchange endpoint reads the exact attempt through
+/// [`ConnectorAuthorizationAttemptSource::for_exchange`] and verifies the
+/// callback state with [`OAuthExchangeStateBinder`]. The caller still supplies
+/// the reviewed profile source, provider effect, capsule keys, and stage
+/// dispatcher because those authorities belong to their own composition
+/// boundaries. In particular, this function has no fixture or permissive
+/// fallback.
+#[cfg(feature = "connector-authority")]
+#[allow(clippy::too_many_arguments)]
+#[allow(clippy::type_complexity)]
+pub fn connector_native_code_exchange<R, A, P, C, O, V, E, S>(
+    tenant: TenantAccount,
+    parent: ProjectResourceParent,
+    callers: R,
+    attempts: A,
+    profiles: P,
+    clock: C,
+    code_opener: O,
+    verifier_opener: V,
+    state_ring: OAuthStateKeyRingAdapter,
+    effects: E,
+    stage: S,
+    capsule_broker: CapsuleCaller,
+    capsule_reply_key: RequesterXkey,
+) -> ConnectorNativeCodeExchange<R, A, P, C, O, V, E, S> {
+    let admission = AuthorizationCodeAdmissionVerifier::new(
+        RegisteredExchangeCallers::new(callers),
+        ConnectorAuthorizationAttemptSource::for_exchange(tenant.clone(), parent, attempts),
+        profiles,
+        clock,
+    );
+    NativeCodeExchange {
+        admission,
+        code_opener,
+        verifier_opener,
+        state_binder: OAuthExchangeStateBinder::new(tenant, state_ring),
+        effects,
+        stage,
+        capsule_broker,
+        capsule_reply_key,
+    }
 }
 
 impl<A, O, V, B, E, S> NativeCodeExchange<A, O, V, B, E, S>

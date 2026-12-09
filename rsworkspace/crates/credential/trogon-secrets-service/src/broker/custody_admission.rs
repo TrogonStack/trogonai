@@ -86,6 +86,7 @@ pub trait CustodyCredentialHistory: Send + Sync {
 }
 
 /// Opens resource-parent-scoped views over a protected credential history backend.
+#[derive(Clone)]
 pub struct ScopedCustodyCredentialHistory<S> {
     store: S,
 }
@@ -93,6 +94,13 @@ pub struct ScopedCustodyCredentialHistory<S> {
 impl<S> ScopedCustodyCredentialHistory<S> {
     pub fn new(store: S) -> Self {
         Self { store }
+    }
+
+    pub fn for_parent(&self, parent: CredentialResourceParent) -> CredentialHistoryStore<S>
+    where
+        S: Clone,
+    {
+        CredentialHistoryStore::new(self.store.clone(), parent)
     }
 }
 
@@ -107,7 +115,7 @@ where
         parent: &CredentialResourceParent,
         secret_ref: &SecretRef,
     ) -> Result<Option<Credential>, Self::Error> {
-        let history = CredentialHistoryStore::new(self.store.clone(), parent.clone());
+        let history = self.for_parent(parent.clone());
         Ok(history.load(secret_ref).await?.state.into_present())
     }
 }
@@ -328,7 +336,7 @@ where
             return Err(AdmissionError::Stale);
         }
 
-        let recipient = self.registered_recipient(&initial.acceptance).await?;
+        let recipient = self.registered_recipient(&initial).await?;
         let generation = self.credential_generation(&initial).await?;
 
         native
@@ -342,7 +350,7 @@ where
         if self.executor(&current).await? != durable_executor {
             return Err(AdmissionError::Stale);
         }
-        if self.registered_recipient(&current.acceptance).await? != recipient {
+        if self.registered_recipient(&current).await? != recipient {
             return Err(AdmissionError::Stale);
         }
         if self.credential_generation(&current).await? != generation {
@@ -494,10 +502,18 @@ where
 
     async fn registered_recipient(
         &self,
-        acceptance: &AcquisitionAcceptance,
+        dispatch: &DispatchedAcquisition,
     ) -> Result<(PrincipalId, u64, u64, RequesterXkey), AdmissionError> {
-        let recipient = acceptance.recipient.as_option().ok_or_else(|| denied("recipient"))?;
-        let registered = self.recipients.resolve(recipient).await.map_err(recipient_error)?;
+        let recipient = dispatch
+            .acceptance
+            .recipient
+            .as_option()
+            .ok_or_else(|| denied("recipient"))?;
+        let registered = self
+            .recipients
+            .resolve_recipient(&dispatch.reference, recipient)
+            .await
+            .map_err(recipient_error)?;
         let observed = (
             registered.principal_id.clone(),
             registered.registration_revision,

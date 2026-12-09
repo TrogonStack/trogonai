@@ -161,6 +161,14 @@ impl StaticCapsuleRegistry {
             registrations: by_tenant,
         })
     }
+
+    #[cfg(feature = "connector-authority")]
+    pub(crate) fn for_tenant(&self, tenant: &TenantAccount) -> Result<Self, CapsuleRegistryError> {
+        let registration = self.registrations.get(tenant).ok_or(CapsuleRegistryError::NotFound)?;
+        Ok(Self {
+            registrations: BTreeMap::from([(tenant.clone(), registration.clone())]),
+        })
+    }
 }
 
 impl CapsuleServiceRegistry for StaticCapsuleRegistry {

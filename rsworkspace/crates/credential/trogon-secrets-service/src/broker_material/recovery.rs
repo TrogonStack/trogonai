@@ -11,24 +11,20 @@
 
 use std::error::Error;
 use std::future::Future;
-use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
 use trogon_credential_domain::CredentialVersion;
-use trogon_decider_runtime::{CommandExecution, CommandId, StreamAppend, StreamRead};
+use trogon_decider_runtime::{StreamAppend, StreamRead};
 use trogon_secret_store::{SecretMaterial, SecretStoreTokenSetGet, TokenSetRef, TokenSetStoreError};
 use trogonai_proto::connections::types::v1alpha1::{
-    AccessExpiry, AuditCorrelationId, ConnectionHealthReason, CredentialOperationId, GrantedAuthority, ProviderScope,
-    ScopeEvidence,
+    AccessExpiry, AuditCorrelationId, CredentialOperationId, GrantedAuthority, ProviderScope, ScopeEvidence,
 };
-use trogonai_proto::secrets::credentials::v1alpha1::{InvalidateCredential, TokenBundle};
+use trogonai_proto::secrets::credentials::v1alpha1::TokenBundle;
 use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
-use crate::broker_credential_history::{
-    CredentialHistoryStore, CredentialHistoryStoreError, InvalidateCredentialCommand, credential_history_stream_id,
-};
+use crate::broker_credential_history::CredentialHistoryStore;
 
 use super::refresh::granted_authority;
 use super::rotation::decode_stored_token_set;
@@ -57,6 +53,14 @@ pub trait TokenSetCandidateSource: Send + Sync {
         &self,
         request: &RecoveryRequest,
     ) -> impl Future<Output = Result<Option<TokenSetCandidate>, Self::Error>> + Send;
+}
+
+impl<S: TokenSetCandidateSource + ?Sized> TokenSetCandidateSource for &S {
+    type Error = S::Error;
+
+    async fn candidate(&self, request: &RecoveryRequest) -> Result<Option<TokenSetCandidate>, Self::Error> {
+        S::candidate(*self, request).await
+    }
 }
 
 /// Reads the successor token-set version and opens it at the expected
@@ -201,6 +205,14 @@ pub trait RecoveryJournal: Send + Sync {
         secret_ref: &SecretRef,
     ) -> impl Future<Output = Result<Option<UnsettledRefreshFacts>, Self::Error>> + Send;
 
+    /// Returns a terminal outcome only for the exact settled dispatch.
+    fn load_terminal(
+        &self,
+        _request: &RecoveryRequest,
+    ) -> impl Future<Output = Result<Option<RecoveryOutcome>, Self::Error>> + Send {
+        async { Ok(None) }
+    }
+
     /// Appends the committed settlement for an attributable candidate.
     fn commit_recovered(
         &self,
@@ -215,6 +227,19 @@ pub trait RecoveryJournal: Send + Sync {
         &self,
         secret_ref: SecretRef,
         operation_id: CredentialOperationId,
+        expected_bundle_generation: u64,
+        fence: u64,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// Records the exact operation/generation as unknown after its durable
+    /// sender expiry. The Decider rejects this before expiry.
+    fn record_expired_outcome_unknown(
+        &self,
+        secret_ref: SecretRef,
+        operation_id: CredentialOperationId,
+        expected_bundle_generation: u64,
+        fence: u64,
+        observed_at: SystemTime,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Records `AUTHORITY_WIDENED` and the provider-revoke cleanup debt for a
@@ -252,7 +277,22 @@ where
                 expected_bundle_generation: unsettled.expected_bundle_generation,
                 fence: unsettled.fence,
                 outcome_unknown: unsettled.outcome_unknown,
+                sender_expires_at: unsettled
+                    .sender_expires_at
+                    .as_option()
+                    .and_then(super::history::system_time),
             }))
+    }
+
+    async fn load_terminal(&self, request: &RecoveryRequest) -> Result<Option<RecoveryOutcome>, Self::Error> {
+        self.load_refresh_recovery_outcome(
+            &request.secret_ref,
+            &request.operation_id,
+            request.expected_bundle_generation,
+            request.fence,
+        )
+        .await
+        .map_err(|error| RecoveryJournalError::History(error.to_string()))
     }
 
     async fn commit_recovered(
@@ -262,7 +302,7 @@ where
         bundle_generation: u64,
         bundle: TokenBundle,
     ) -> Result<(), Self::Error> {
-        super::RefreshJournal::append_committed(self, secret_ref, operation_id, bundle_generation, bundle)
+        self.append_committed_inner(secret_ref, operation_id, bundle_generation, bundle, true)
             .await
             .map_err(|error| RecoveryJournalError::Append(error.to_string()))
     }
@@ -271,54 +311,30 @@ where
         &self,
         secret_ref: SecretRef,
         operation_id: CredentialOperationId,
+        expected_bundle_generation: u64,
+        fence: u64,
     ) -> Result<(), Self::Error> {
-        let snapshot = CredentialHistoryStore::load(self, &secret_ref)
+        self.append_refresh_outcome_lost(secret_ref, operation_id, expected_bundle_generation, fence)
             .await
-            .map_err(|error| RecoveryJournalError::History(error.to_string()))?;
-        let credential = snapshot.present().ok_or(RecoveryJournalError::NotUnsettled)?;
-        if credential.lifecycle.as_known()
-            == Some(trogonai_proto::secrets::credentials::v1alpha1::CredentialLifecycle::Unusable)
-            && credential
-                .invalidation_reason
-                .as_ref()
-                .and_then(|reason| reason.as_known())
-                == Some(ConnectionHealthReason::RefreshOutcomeLost)
-        {
-            return Ok(());
-        }
-        let unsettled = credential
-            .unsettled_refresh
-            .as_option()
-            .ok_or(RecoveryJournalError::NotUnsettled)?;
-        if unsettled.operation_id.as_option() != Some(&operation_id) {
-            return Err(RecoveryJournalError::NotUnsettled);
-        }
-        let revision = snapshot.revision.ok_or(RecoveryJournalError::NotUnsettled)?;
-        let stream_id = credential_history_stream_id(self.resource_parent(), &secret_ref)
-            .map_err(|error| RecoveryJournalError::History(error.to_string()))?;
-        let command = InvalidateCredentialCommand {
-            stream_id,
-            command: InvalidateCredential {
-                secret_ref: MessageField::some(secret_ref.clone()),
-                reason: ConnectionHealthReason::RefreshOutcomeLost.into(),
-                resource_parent: MessageField::some(self.resource_parent().clone()),
-            },
-        };
-        let namespace = CommandId::from_str(OUTCOME_LOST_NAMESPACE)
-            .map_err(|_| RecoveryJournalError::Append("command identity".to_owned()))?
-            .as_uuid();
-        let mut key = Vec::with_capacity(secret_ref.id.len() + operation_id.value.len() + 1);
-        key.extend_from_slice(secret_ref.id.as_bytes());
-        key.push(0);
-        key.extend_from_slice(operation_id.value.as_bytes());
-        let command_id = CommandId::derive(&namespace, &key);
-        CommandExecution::new(self.inner(), &command)
-            .with_command_id(command_id)
-            .with_expected_revision(Some(revision))
-            .execute()
-            .await
-            .map_err(|error| RecoveryJournalError::Append(error.to_string()))?;
-        Ok(())
+            .map_err(|error| RecoveryJournalError::Append(error.to_string()))
+    }
+
+    async fn record_expired_outcome_unknown(
+        &self,
+        secret_ref: SecretRef,
+        operation_id: CredentialOperationId,
+        expected_bundle_generation: u64,
+        fence: u64,
+        observed_at: SystemTime,
+    ) -> Result<(), Self::Error> {
+        self.append_outcome_unknown_inner(
+            secret_ref,
+            operation_id,
+            Some((expected_bundle_generation, fence)),
+            Some(observed_at),
+        )
+        .await
+        .map_err(|error| RecoveryJournalError::Append(error.to_string()))
     }
 
     async fn record_authority_widened(
@@ -345,8 +361,6 @@ where
 pub enum RecoveryJournalError {
     #[error("the credential history is unavailable: {0}")]
     History(String),
-    #[error("the credential has no matching unsettled refresh")]
-    NotUnsettled,
     #[error("the recovery settlement could not be appended: {0}")]
     Append(String),
 }
@@ -371,10 +385,25 @@ where
 {
     /// Settles an unsettled refresh from its exact durable successor, even if
     /// the sender died before recording `OutcomeUnknown`. It never dispatches.
+    ///
+    /// Without a successor, the sender's durable expiry must first pass. The
+    /// exact operation/generation is then recorded unknown before the
+    /// credential is invalidated, so a late sender cannot settle it.
     pub async fn recover(
         &self,
         request: RecoveryRequest,
         authority: GrantedAuthority,
+    ) -> Result<RecoveryOutcome, RecoveryError> {
+        self.recover_at(request, authority, SystemTime::now()).await
+    }
+
+    /// Recovery with an explicit observation time, for deterministic callers
+    /// and tests. The journal still enforces the persisted sender expiry.
+    pub async fn recover_at(
+        &self,
+        request: RecoveryRequest,
+        authority: GrantedAuthority,
+        observed_at: SystemTime,
     ) -> Result<RecoveryOutcome, RecoveryError> {
         if request.seal_binding.bundle_generation
             != request
@@ -393,7 +422,12 @@ where
             .await
             .map_err(|error| RecoveryError::History(error.to_string()))?
         else {
-            return Ok(RecoveryOutcome::NotUnsettled);
+            return self
+                .journal
+                .load_terminal(&request)
+                .await
+                .map(|outcome| outcome.unwrap_or(RecoveryOutcome::NotUnsettled))
+                .map_err(|error| RecoveryError::History(error.to_string()));
         };
         if unsettled.operation_id != request.operation_id.value
             || unsettled.expected_bundle_generation != request.expected_bundle_generation
@@ -407,27 +441,74 @@ where
             .candidate(&request)
             .await
             .map_err(|error| RecoveryError::Candidate(error.to_string()))?;
-        let Some(candidate) = candidate else {
-            if !unsettled.outcome_unknown {
-                // The sender may still be writing the successor.
+        if let Some(candidate) = candidate {
+            return self.settle_candidate(request, authority, candidate).await;
+        }
+        if !unsettled.outcome_unknown {
+            let Some(sender_expires_at) = unsettled.sender_expires_at else {
+                // A legacy dispatch has no authoritative expiry. Only the
+                // sender's own OutcomeUnknown may release it.
+                return Ok(RecoveryOutcome::NotUnsettled);
+            };
+            if observed_at < sender_expires_at {
                 return Ok(RecoveryOutcome::NotUnsettled);
             }
-            self.journal
-                .record_outcome_lost(request.secret_ref.clone(), request.operation_id.clone())
+            if let Err(error) = self
+                .journal
+                .record_expired_outcome_unknown(
+                    request.secret_ref.clone(),
+                    request.operation_id.clone(),
+                    request.expected_bundle_generation,
+                    request.fence,
+                    observed_at,
+                )
                 .await
-                .map_err(|error| RecoveryError::Journal(error.to_string()))?;
-            return Ok(RecoveryOutcome::ReconnectRequired);
-        };
+            {
+                return self.after_journal_error(&request, error).await;
+            }
+            if let Some(candidate) = self
+                .candidates
+                .candidate(&request)
+                .await
+                .map_err(|error| RecoveryError::Candidate(error.to_string()))?
+            {
+                return self.settle_candidate(request, authority, candidate).await;
+            }
+        }
+        match self
+            .journal
+            .record_outcome_lost(
+                request.secret_ref.clone(),
+                request.operation_id.clone(),
+                request.expected_bundle_generation,
+                request.fence,
+            )
+            .await
+        {
+            Ok(()) => Ok(RecoveryOutcome::ReconnectRequired),
+            Err(error) => self.after_journal_error(&request, error).await,
+        }
+    }
+
+    async fn settle_candidate(
+        &self,
+        request: RecoveryRequest,
+        authority: GrantedAuthority,
+        candidate: TokenSetCandidate,
+    ) -> Result<RecoveryOutcome, RecoveryError> {
         let Some(granted) = granted_authority(
             &authority,
             request.requested_scope.as_deref(),
             candidate.granted_scope.as_deref(),
         ) else {
             let widened = widened_authority(&authority, &candidate.granted_scope);
-            self.journal
+            if let Err(error) = self
+                .journal
                 .record_authority_widened(request.secret_ref.clone(), request.operation_id.clone(), widened)
                 .await
-                .map_err(|error| RecoveryError::Journal(error.to_string()))?;
+            {
+                return self.after_journal_error(&request, error).await;
+            }
             return Ok(RecoveryOutcome::ReconnectRequired);
         };
 
@@ -444,11 +525,30 @@ where
             granted_authority: MessageField::some(granted),
             access_expiry: MessageField::some(candidate.access_expiry),
         };
-        self.journal
-            .commit_recovered(request.secret_ref, request.operation_id, bundle_generation, bundle)
+        if let Err(error) = self
+            .journal
+            .commit_recovered(
+                request.secret_ref.clone(),
+                request.operation_id.clone(),
+                bundle_generation,
+                bundle,
+            )
             .await
-            .map_err(|error| RecoveryError::Journal(error.to_string()))?;
+        {
+            return self.after_journal_error(&request, error).await;
+        }
         Ok(RecoveryOutcome::Committed { bundle_generation })
+    }
+
+    async fn after_journal_error(
+        &self,
+        request: &RecoveryRequest,
+        error: impl std::fmt::Display,
+    ) -> Result<RecoveryOutcome, RecoveryError> {
+        match self.journal.load_terminal(request).await {
+            Ok(Some(outcome)) => Ok(outcome),
+            _ => Err(RecoveryError::Journal(error.to_string())),
+        }
     }
 }
 
@@ -482,11 +582,3 @@ fn timestamp(time: SystemTime) -> Result<Timestamp, RecoveryError> {
         ..Default::default()
     })
 }
-
-#[allow(dead_code)]
-fn history_error(error: CredentialHistoryStoreError) -> RecoveryError {
-    RecoveryError::History(error.to_string())
-}
-
-mod constants;
-use constants::OUTCOME_LOST_NAMESPACE;

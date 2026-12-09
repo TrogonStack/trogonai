@@ -11,6 +11,62 @@ use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 
 use super::*;
 
+#[tokio::test]
+async fn recipient_lookup_requires_live_tenant_project_and_exact_registration() {
+    let fixture = Fixture::new();
+    let mut acquisition = AcquisitionRef {
+        tenant_id: Some(fixture.query.tenant_id.clone()).into(),
+        resource_parent: Some(fixture.query.project.clone()).into(),
+        ..Default::default()
+    };
+    let expected = AcquisitionRecipient {
+        principal_id: Some(fixture.query.principal_id.clone()).into(),
+        registration_revision: 7,
+        recovery_fence: 11,
+        reply_key_sha256: Sha256::digest(fixture.xkey.as_str().as_bytes()).to_vec(),
+    };
+    let found = fixture
+        .authority
+        .resolve_recipient(&acquisition, &expected)
+        .await
+        .expect("live reply key");
+    assert_eq!(found.xkey, fixture.xkey);
+
+    acquisition.tenant_id = Some(node("different-tenant")).into();
+    assert_eq!(
+        fixture.authority.resolve_recipient(&acquisition, &expected).await.err(),
+        Some(RecipientError::NotFound)
+    );
+    acquisition.tenant_id = Some(fixture.query.tenant_id.clone()).into();
+    acquisition.resource_parent = Some(project("different-project")).into();
+    assert_eq!(
+        fixture.authority.resolve_recipient(&acquisition, &expected).await.err(),
+        Some(RecipientError::NotFound)
+    );
+    acquisition.resource_parent = Some(fixture.query.project.clone()).into();
+    let mut stale = expected.clone();
+    stale.registration_revision -= 1;
+    assert_eq!(
+        fixture.authority.resolve_recipient(&acquisition, &stale).await.err(),
+        Some(RecipientError::NotFound)
+    );
+    let mut wrong_key = expected.clone();
+    wrong_key.reply_key_sha256.fill(0);
+    assert_eq!(
+        fixture
+            .authority
+            .resolve_recipient(&acquisition, &wrong_key)
+            .await
+            .err(),
+        Some(RecipientError::NotFound)
+    );
+    fixture.owner.withdraw();
+    assert_eq!(
+        fixture.authority.resolve_recipient(&acquisition, &expected).await.err(),
+        Some(RecipientError::NotFound)
+    );
+}
+
 const NOW_SECS: u64 = 1_000_000;
 
 fn now() -> SystemTime {

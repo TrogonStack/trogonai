@@ -138,7 +138,7 @@ impl RegisteredPlanDecoder {
     }
 
     pub fn decode_agent_configuration(&self, original: &[u8]) -> Result<agent::AgentConfiguration, PlanError> {
-        if original.is_empty() || original.len() > 65536 {
+        if original.is_empty() || original.len() > crate::artifact::MAX_AGENT_CONFIGURATION_BYTES {
             return Err(PlanError::Limit);
         }
         let descriptor = self

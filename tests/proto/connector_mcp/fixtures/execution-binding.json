@@ -3142,6 +3142,33 @@
       "patch": []
     },
     {
+      "name": "MCP tool completion records a response without HTTP metadata",
+      "template": "audit",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/mcpTool",
+          "value": {
+            "value": "read_resource"
+          }
+        },
+        {
+          "op": "remove",
+          "path": "/accepted"
+        },
+        {
+          "op": "add",
+          "path": "/completed",
+          "value": {
+            "result": 1,
+            "providerRequestAbsence": 5,
+            "responseBytes": "0",
+            "totalDuration": "1s"
+          }
+        }
+      ]
+    },
+    {
       "name": "historical MCP audit remains valid without binding provenance",
       "template": "audit",
       "patch": [
@@ -3149,6 +3176,61 @@
           "op": "remove",
           "path": "/mcpBindingId"
         }
+      ]
+    },
+    {
+      "name": "MCP tool completion requires tool attribution for the MCP absence reason",
+      "template": "audit",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/accepted"
+        },
+        {
+          "op": "add",
+          "path": "/completed",
+          "value": {
+            "result": 1,
+            "providerRequestAbsence": 5,
+            "responseBytes": "0",
+            "totalDuration": "1s"
+          }
+        }
+      ],
+      "violations": [
+        "the MCP response absence reason requires an MCP tool call"
+      ]
+    },
+    {
+      "name": "MCP tool completion cannot report an HTTP status with the MCP absence reason",
+      "template": "audit",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/mcpTool",
+          "value": {
+            "value": "read_resource"
+          }
+        },
+        {
+          "op": "remove",
+          "path": "/accepted"
+        },
+        {
+          "op": "add",
+          "path": "/completed",
+          "value": {
+            "result": 1,
+            "providerStatusClass": 1,
+            "providerStatusCode": 200,
+            "providerRequestAbsence": 5,
+            "responseBytes": "0",
+            "totalDuration": "1s"
+          }
+        }
+      ],
+      "violations": [
+        "a provider status class requires a provider response"
       ]
     },
     {

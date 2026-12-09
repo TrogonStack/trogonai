@@ -54,6 +54,7 @@ release.invalidation_stream_replicas (TROGON_SECRETS_INVALIDATION_STREAM_REPLICA
 audit.tenant (TROGON_SECRETS_AUDIT_TENANT) = acme (from environment)
 audit.project (TROGON_SECRETS_AUDIT_PROJECT) = platform (from environment)
 audit.instance (TROGON_SECRETS_AUDIT_INSTANCE) = secrets-0 (from environment)
+broker.connector_authorities_file (TROGON_SECRETS_BROKER_CONNECTOR_AUTHORITIES_FILE) = <unset> (from default)
 ";
 
 /// A configuration file that sets every setting a file may set.
@@ -135,6 +136,7 @@ release.invalidation_stream_replicas (TROGON_SECRETS_INVALIDATION_STREAM_REPLICA
 audit.tenant (TROGON_SECRETS_AUDIT_TENANT) = acme (from file)
 audit.project (TROGON_SECRETS_AUDIT_PROJECT) = platform (from file)
 audit.instance (TROGON_SECRETS_AUDIT_INSTANCE) = secrets-0 (from file)
+broker.connector_authorities_file (TROGON_SECRETS_BROKER_CONNECTOR_AUTHORITIES_FILE) = <unset> (from default)
 ";
 
 /// A value for the environment variable of every setting the file may set,

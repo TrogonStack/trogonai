@@ -36,7 +36,7 @@ pub(crate) fn verify<L: PlanSourceLease>(
         return Err(PlanError::OriginalSourceMismatch);
     }
     let original = source.original_configuration()?;
-    if original.is_empty() || original.len() > 65536 {
+    if original.is_empty() || original.len() > crate::artifact::MAX_AGENT_CONFIGURATION_BYTES {
         return Err(PlanError::Limit);
     }
     let actual: [u8; 32] = Sha256::digest(original).into();

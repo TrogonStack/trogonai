@@ -51,6 +51,7 @@ mod openbao_release_reader;
 mod openbao_secret_store;
 mod openbao_secret_store_config_error;
 mod openbao_token_role;
+mod openbao_token_set_material;
 mod openbao_token_source;
 mod secret_destroy_reason;
 mod secret_material;
@@ -74,6 +75,7 @@ pub use openbao_release_reader::OpenBaoReleaseReader;
 pub use openbao_secret_store::{OpenBaoMount, OpenBaoMountError, OpenBaoSecretStore, OpenBaoTransport};
 pub use openbao_secret_store_config_error::OpenBaoSecretStoreConfigError;
 pub use openbao_token_role::OpenBaoTokenRole;
+pub use openbao_token_set_material::{OpenBaoStageDestroyer, OpenBaoTokenSetCreator, OpenBaoTokenSetMaterial};
 pub use secret_destroy_reason::{SecretDestroyReason, SecretDestroyReasonError};
 pub use secret_material::SecretMaterial;
 pub use secret_store_cas_error::SecretStoreCasError;
@@ -84,9 +86,9 @@ pub use token_set::{
     TokenSetStoreError,
 };
 pub use traits::{
-    SecretStoreCompareAndSet, SecretStoreCorrelatedGet, SecretStoreCreateTokenSet, SecretStoreDestroy, SecretStoreGet,
-    SecretStoreMetadata, SecretStorePut, SecretStoreRevoke, SecretStoreRotate, SecretStoreTokenSetCompareAndSet,
-    SecretStoreTokenSetDestroy, SecretStoreTokenSetGet,
+    SecretStoreCompareAndSet, SecretStoreCorrelatedGet, SecretStoreCorrelatedStageDestroy, SecretStoreCreateTokenSet,
+    SecretStoreDestroy, SecretStoreGet, SecretStoreMetadata, SecretStorePut, SecretStoreRevoke, SecretStoreRotate,
+    SecretStoreTokenSetCompareAndSet, SecretStoreTokenSetDestroy, SecretStoreTokenSetGet,
 };
 
 use openbao_app_role_session::OpenBaoAppRoleSession;

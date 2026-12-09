@@ -28,6 +28,26 @@ impl Harness {
             .await
             .unwrap();
     }
+
+    async fn append_lifecycle_fact<T: Message + MessageName>(&self, key: &SessionKey, value: &T) {
+        let current = self
+            .store
+            .read_stream(ReadStreamRequest {
+                stream_id: key,
+                from: ReadFrom::Beginning,
+            })
+            .await
+            .unwrap();
+        let event = self.fact(key, command_id(), 0, value).await;
+        self.store
+            .append_stream(AppendStreamRequest {
+                stream_id: key,
+                stream_write_precondition: StreamWritePrecondition::At(current.current_position.unwrap()),
+                events: vec![event],
+            })
+            .await
+            .unwrap();
+    }
 }
 
 fn attempt(
@@ -80,6 +100,83 @@ fn ended(session: &str, id: &str) -> wire::ExecutionAttemptEnded {
         }
         .into(),
     }
+}
+
+#[tokio::test]
+async fn ready_attempt_proof_requires_the_live_source_and_exact_current_plan() {
+    let harness = Harness::new().await;
+    let parent_key = key("parent");
+    let parent = started("parent", b"original parent plan");
+    let first = attempt(&parent, "first", 1, None);
+    let second = attempt(&parent, "second", 2, Some("first"));
+    let pinned = parent.execution_plan.plan_digest.as_option().unwrap().clone();
+    harness
+        .append_original_history(
+            &parent_key,
+            vec![
+                encoded(parent),
+                encoded(first),
+                encoded(ready("parent", "first")),
+                encoded(ended("parent", "first")),
+                encoded(second),
+            ],
+        )
+        .await;
+    let runtime = harness.runtime();
+    assert!(
+        runtime
+            .verify_ready_attempt(&caller(), &parent_key, "second", &pinned)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    harness
+        .append_lifecycle_fact(&parent_key, &ready("parent", "second"))
+        .await;
+    assert!(
+        runtime
+            .verify_ready_attempt(&caller(), &parent_key, "second", &pinned)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        runtime
+            .verify_ready_attempt(&caller(), &parent_key, "first", &pinned)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let different_plan = wire::Digest {
+        value: vec![0; 32],
+        ..pinned.clone()
+    };
+    assert!(
+        runtime
+            .verify_ready_attempt(&caller(), &parent_key, "second", &different_plan)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    harness
+        .append_lifecycle_fact(&parent_key, &ended("parent", "second"))
+        .await;
+    assert!(
+        runtime
+            .verify_ready_attempt(&caller(), &parent_key, "second", &pinned)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    harness.admission.expired_source.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        runtime
+            .verify_ready_attempt(&caller(), &parent_key, "second", &pinned)
+            .await,
+        Err(SessionError::AuthorityExpired)
+    ));
 }
 
 fn reservation(session: &str, operation: &str) -> wire::OperationReserved {

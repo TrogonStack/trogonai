@@ -26,6 +26,10 @@ use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use super::facts::{AdmissionError, AuditedInvocation, InvocationAcknowledgement};
 use super::ports::{ConnectionGrantStateSource, InvocationAuditSource, InvocationQuery};
 
+mod relay;
+
+pub use relay::{RelayCorrelationOpenError, RelayJournalCorrelation};
+
 /// Reads the accepted fact from the protected audit stream.
 pub trait ProtectedAuditReader: Send + Sync {
     fn accepted(&self, query: AuditReadQuery) -> impl Future<Output = Result<AuditedFact, AuditReadError>> + Send;
@@ -42,6 +46,23 @@ impl ProtectedAuditReader for ConnectionAuditReader {
 pub trait CorrelationProof: Send + Sync {
     fn prove(&self, query: &InvocationQuery)
     -> impl Future<Output = Result<AuditCorrelationId, AdmissionError>> + Send;
+
+    fn prove_with_receipt(
+        &self,
+        query: &InvocationQuery,
+    ) -> impl Future<Output = Result<ConnectionCorrelationEvidence, AdmissionError>> + Send {
+        async move {
+            Ok(ConnectionCorrelationEvidence {
+                correlation: self.prove(query).await?,
+                receipt: None,
+            })
+        }
+    }
+}
+
+pub struct ConnectionCorrelationEvidence {
+    correlation: AuditCorrelationId,
+    receipt: Option<InvocationAcknowledgement>,
 }
 
 /// The identity-probe binding. No grant, mode, generation or permit exists.
@@ -234,7 +255,8 @@ where
     P: CorrelationProof,
 {
     async fn accepted(&self, query: InvocationQuery) -> Result<AuditedInvocation, AdmissionError> {
-        let correlation = self.correlation.prove(&query).await?;
+        let ConnectionCorrelationEvidence { correlation, receipt } =
+            self.correlation.prove_with_receipt(&query).await?;
         if correlation != query.correlation_id {
             return Err(AdmissionError::Denied("audit correlation"));
         }
@@ -269,6 +291,11 @@ where
             || ack.key().invocation() != &query.invocation_id
             || ack.key().authorization().grant_ref() != Some(&query.grant_ref)
             || ack.key().correlation() != &query.correlation_id
+            || receipt.is_some_and(|receipt| {
+                receipt.event_id != ack.event_id()
+                    || receipt.stream != ack.stream()
+                    || receipt.sequence != ack.sequence()
+            })
         {
             return Err(AdmissionError::Denied("audit acknowledgement"));
         }

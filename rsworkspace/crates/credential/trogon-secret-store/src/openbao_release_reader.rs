@@ -1,19 +1,14 @@
-use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
-use serde::Serialize;
 use trogon_credential_domain::{AuditCorrelationId, CredentialRef};
 use trogon_std::{SecretString, SystemClock};
 
-use super::constants::{
-    CHILD_TOKEN_DISPLAY_NAME, CHILD_TOKEN_TTL, CHILD_TOKEN_USES, CORRELATION_ID_METADATA_KEY, TOKEN_CREATE_PATH,
-};
+use super::constants::{CHILD_TOKEN_DISPLAY_NAME, CHILD_TOKEN_USES};
 use super::openbao_app_role_session::OpenBaoClock;
-use super::openbao_http::{api_url, send_json};
 use super::{
-    OpenBaoAppRole, OpenBaoAuthResponse, OpenBaoCallError, OpenBaoCaller, OpenBaoChildTokens, OpenBaoLoginError,
-    OpenBaoMount, OpenBaoSecretStore, OpenBaoTransport, SecretMaterial, SecretStoreCorrelatedGet, SecretStoreError,
+    OpenBaoAppRole, OpenBaoCaller, OpenBaoChildTokens, OpenBaoLoginError, OpenBaoMount, OpenBaoSecretStore,
+    OpenBaoTransport, SecretMaterial, SecretStoreCorrelatedGet, SecretStoreError,
 };
 
 /// Reads credential material for the secrets service's releases.
@@ -53,23 +48,15 @@ impl OpenBaoReleaseReader {
         Ok(Self { store, child_tokens })
     }
 
-    async fn mint_child(
-        &self,
-        login: &OpenBaoCaller,
-        correlation_id: &AuditCorrelationId,
-    ) -> Result<SecretString, OpenBaoCallError> {
-        let url = api_url(
-            self.store.address(),
-            &format!("{TOKEN_CREATE_PATH}/{}", self.child_tokens.role()),
-        )
-        .map_err(OpenBaoCallError::InvalidEndpoint)?;
-        let response: OpenBaoAuthResponse = send_json(
-            login
-                .authorize(self.store.http().post(url))
-                .json(&OpenBaoChildTokenRequest::new(&self.child_tokens, correlation_id)),
-        )
-        .await?;
-        Ok(response.into_token())
+    async fn mint_child(&self, correlation_id: &AuditCorrelationId) -> Result<SecretString, SecretStoreError> {
+        self.store
+            .mint_child_token(
+                &self.child_tokens,
+                correlation_id,
+                CHILD_TOKEN_USES,
+                CHILD_TOKEN_DISPLAY_NAME,
+            )
+            .await
     }
 }
 
@@ -81,11 +68,7 @@ impl SecretStoreCorrelatedGet for OpenBaoReleaseReader {
         credential: &CredentialRef,
         correlation_id: &AuditCorrelationId,
     ) -> Result<SecretMaterial, Self::Error> {
-        let login = OpenBaoCaller::correlated(self.store.token().await?, correlation_id.clone());
-        let child = self
-            .mint_child(&login, correlation_id)
-            .await
-            .map_err(OpenBaoCallError::into_store_error)?;
+        let child = self.mint_child(correlation_id).await?;
         self.store
             .read_material(credential, &OpenBaoCaller::correlated(child, correlation_id.clone()))
             .await
@@ -98,31 +81,6 @@ impl fmt::Debug for OpenBaoReleaseReader {
             .field("store", &self.store)
             .field("child_tokens", &self.child_tokens)
             .finish()
-    }
-}
-
-#[derive(Serialize)]
-struct OpenBaoChildTokenRequest<'a> {
-    policies: [&'a str; 1],
-    no_default_policy: bool,
-    ttl: String,
-    num_uses: u32,
-    renewable: bool,
-    display_name: &'static str,
-    meta: BTreeMap<&'static str, &'a str>,
-}
-
-impl<'a> OpenBaoChildTokenRequest<'a> {
-    fn new(child_tokens: &'a OpenBaoChildTokens, correlation_id: &'a AuditCorrelationId) -> Self {
-        Self {
-            policies: [child_tokens.policy().as_str()],
-            no_default_policy: true,
-            ttl: format!("{}s", CHILD_TOKEN_TTL.as_secs()),
-            num_uses: CHILD_TOKEN_USES,
-            renewable: false,
-            display_name: CHILD_TOKEN_DISPLAY_NAME,
-            meta: BTreeMap::from([(CORRELATION_ID_METADATA_KEY, correlation_id.as_str())]),
-        }
     }
 }
 

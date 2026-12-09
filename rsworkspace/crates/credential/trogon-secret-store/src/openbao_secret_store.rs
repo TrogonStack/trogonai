@@ -14,16 +14,17 @@ use trogon_credential_domain::{
 use trogon_std::{SecretString, SystemClock};
 use url::Url;
 
-use super::constants::{CAS_MISMATCH, RELEASE_REQUEST_TIMEOUT, STATIC_TOKEN_REQUEST_TIMEOUT};
+use super::constants::{CAS_MISMATCH, RELEASE_REQUEST_TIMEOUT, STATIC_TOKEN_REQUEST_TIMEOUT, TOKEN_CREATE_PATH};
 use super::openbao_app_role_session::OpenBaoClock;
+use super::openbao_child_tokens::OpenBaoChildTokenRequest;
 use super::openbao_http::{api_url, send_empty, send_json};
 use super::{
-    OpenBaoAppRole, OpenBaoAppRoleSession, OpenBaoCallError, OpenBaoCaller, OpenBaoLoginError,
-    OpenBaoSecretStoreConfigError, OpenBaoTokenSource, SecretDestroyReason, SecretMaterial, SecretStoreCasError,
-    SecretStoreCompareAndSet, SecretStoreCreateTokenSet, SecretStoreDestroy, SecretStoreError, SecretStoreGet,
-    SecretStoreMetadata, SecretStorePut, SecretStoreRevoke, SecretStoreRotate, SecretStoreTokenSetCompareAndSet,
-    SecretStoreTokenSetDestroy, SecretStoreTokenSetGet, TokenSetCreateError, TokenSetCreatePolicy, TokenSetLocator,
-    TokenSetRef, TokenSetStoreError, fingerprint,
+    OpenBaoAppRole, OpenBaoAppRoleSession, OpenBaoAuthResponse, OpenBaoCallError, OpenBaoCaller, OpenBaoChildTokens,
+    OpenBaoLoginError, OpenBaoSecretStoreConfigError, OpenBaoTokenSource, SecretDestroyReason, SecretMaterial,
+    SecretStoreCasError, SecretStoreCompareAndSet, SecretStoreCreateTokenSet, SecretStoreDestroy, SecretStoreError,
+    SecretStoreGet, SecretStoreMetadata, SecretStorePut, SecretStoreRevoke, SecretStoreRotate,
+    SecretStoreTokenSetCompareAndSet, SecretStoreTokenSetDestroy, SecretStoreTokenSetGet, TokenSetCreateError,
+    TokenSetCreatePolicy, TokenSetLocator, TokenSetRef, TokenSetStoreError, fingerprint,
 };
 
 #[derive(Clone)]
@@ -119,18 +120,42 @@ impl OpenBaoSecretStore {
         )
     }
 
-    pub(crate) fn address(&self) -> &Url {
-        &self.address
-    }
-
-    pub(crate) fn http(&self) -> &reqwest::Client {
-        &self.http
-    }
-
     /// The token this store holds, renewed or replaced first when it is close
     /// to expiry.
     pub(crate) async fn token(&self) -> Result<SecretString, SecretStoreError> {
         self.tokens.token(&self.http, &self.address).await
+    }
+
+    /// A short-lived view of this store that sends `child` as its only token.
+    ///
+    /// The child is minted for one operation by [`Self::mint_child_token`].
+    /// Callers keep the returned store only for that operation; the adapter
+    /// does not retain it or its plaintext result.
+    pub(crate) fn for_child_token(&self, child: SecretString) -> Self {
+        Self {
+            tokens: OpenBaoTokenSource::Static(child),
+            ..self.clone()
+        }
+    }
+
+    /// Mints one use-bounded child through the configured token role.
+    pub(crate) async fn mint_child_token(
+        &self,
+        child_tokens: &OpenBaoChildTokens,
+        correlation_id: &AuditCorrelationId,
+        num_uses: u32,
+        display_name: &'static str,
+    ) -> Result<SecretString, SecretStoreError> {
+        let login = OpenBaoCaller::correlated(self.token().await?, correlation_id.clone());
+        let url = api_url(&self.address, &format!("{TOKEN_CREATE_PATH}/{}", child_tokens.role()))
+            .map_err(OpenBaoCallError::InvalidEndpoint)
+            .map_err(OpenBaoCallError::into_store_error)?;
+        let response: OpenBaoAuthResponse = send_json(login.authorize(self.http.post(url)).json(
+            &OpenBaoChildTokenRequest::new(child_tokens, correlation_id, num_uses, display_name),
+        ))
+        .await
+        .map_err(OpenBaoCallError::into_store_error)?;
+        Ok(response.into_token())
     }
 
     async fn caller(&self) -> Result<OpenBaoCaller, SecretStoreError> {
@@ -502,9 +527,20 @@ impl SecretStoreTokenSetDestroy for OpenBaoSecretStore {
             .map_err(|error| TokenSetStoreError::BackendUnavailable {
                 message: error.to_string(),
             })?;
+        self.destroy_token_set_as(token_set, reason, &caller).await
+    }
+}
+
+impl OpenBaoSecretStore {
+    pub(crate) async fn destroy_token_set_as(
+        &self,
+        token_set: &TokenSetRef,
+        reason: &SecretDestroyReason,
+        caller: &OpenBaoCaller,
+    ) -> Result<(), TokenSetStoreError> {
         let path = OpenBaoSecretPath::TokenSet(token_set.locator().clone());
         let metadata = self
-            .openbao_metadata_at(&path, &caller)
+            .openbao_metadata_at(&path, caller)
             .await
             .map_err(|error| TokenSetStoreError::BackendUnavailable {
                 message: error.to_string(),

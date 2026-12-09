@@ -10,6 +10,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Instant;
 
+use trogon_secret_store::TokenSetRef;
 use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, CredentialOperationId, Digest};
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::secrets::broker::custody::v1alpha1::{
@@ -21,6 +22,7 @@ use trogonai_proto::secrets::broker::v1alpha1::{
 };
 
 use crate::ReleaseCaller;
+use crate::broker_material::DurableRefreshDispatch;
 
 /// Resolves the protected route's tenant account to its hierarchy node.
 pub trait TenantDirectory: Send + Sync {
@@ -257,6 +259,16 @@ pub trait KeyPolicy: Send + Sync {
     /// Rechecks current key eligibility. Unavailable policy fails closed.
     fn recheck(&self, request: KeyPolicyRequest)
     -> impl Future<Output = Result<KeyPolicyDecision, Self::Error>> + Send;
+
+    /// Rechecks the original token-set version after the refresh journal grants this sender its write right.
+    fn recheck_refresh_sender(
+        &self,
+        request: KeyPolicyRequest,
+        _dispatch: &DurableRefreshDispatch,
+        _original: &TokenSetRef,
+    ) -> impl Future<Output = Result<KeyPolicyDecision, Self::Error>> + Send {
+        self.recheck(request)
+    }
 }
 
 impl<K: KeyPolicy + ?Sized> KeyPolicy for Arc<K> {
@@ -264,6 +276,15 @@ impl<K: KeyPolicy + ?Sized> KeyPolicy for Arc<K> {
 
     async fn recheck(&self, request: KeyPolicyRequest) -> Result<KeyPolicyDecision, Self::Error> {
         self.as_ref().recheck(request).await
+    }
+
+    async fn recheck_refresh_sender(
+        &self,
+        request: KeyPolicyRequest,
+        dispatch: &DurableRefreshDispatch,
+        original: &TokenSetRef,
+    ) -> Result<KeyPolicyDecision, Self::Error> {
+        self.as_ref().recheck_refresh_sender(request, dispatch, original).await
     }
 }
 

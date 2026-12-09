@@ -9,13 +9,15 @@ use trogon_std::time::EpochClock;
 use trogonai_proto::connections::types::v1alpha1::{
     CredentialOperationId, GrantedAuthority, ProviderScope, ScopeEvidence,
 };
-use trogonai_proto::secrets::broker::custody::v1alpha1::{CredentialRefreshRef, CustodyOperationRef};
+use trogonai_proto::secrets::broker::custody::v1alpha1::{
+    CredentialRefreshRecoveryInputs, CredentialRefreshRef, CustodyOperationRef, RefreshRequestedScope,
+};
 use trogonai_proto::secrets::credentials::v1alpha1::{
     CredentialPurpose, RefreshRejectionReason, RefreshTrigger, TokenBundle,
 };
 use trogonai_proto::secrets::v1alpha1::SecretRef;
 
-use crate::broker::ports::KeyPolicy;
+use crate::broker::ports::{KeyPolicy, KeyPolicyDecision};
 use crate::provider_grants::{
     ProviderGrantEffects, ProviderGrantError, ProviderHttp, ProviderRefusal, RefreshRequest as ProviderRefreshRequest,
     TOKEN_REQUEST_TIMEOUT,
@@ -262,17 +264,25 @@ where
             }
         };
         let refresh_link = CredentialRefreshRef {
-            resource_parent: match material
-                .operation
-                .acquisition_ref
+            resource_parent: material
+                .acceptance
+                .connection_ref
                 .as_option()
-                .and_then(|reference| reference.resource_parent.as_option())
-            {
-                Some(parent) => MessageField::some(parent.clone()),
-                None => MessageField::default(),
-            },
+                .map(|connection| connection.resource_parent.clone())
+                .unwrap_or_default(),
             secret_ref: MessageField::some(selected.secret_ref.clone()),
             refresh_operation_id: MessageField::some(profile.operation_id.clone()),
+            recovery_inputs: MessageField::some(CredentialRefreshRecoveryInputs {
+                original_store_version: selected.store_ref.version().get(),
+                expected_bundle_generation: selected.bundle_generation,
+                fence: profile.fence,
+                requested_scope: profile
+                    .scope
+                    .as_deref()
+                    .map(|values| MessageField::some(RefreshRequestedScope { scopes: scopes(values) }))
+                    .unwrap_or_default(),
+                granted_authority: MessageField::some(profile.granted_authority.clone()),
+            }),
         };
         if self.link.link(&material.operation, refresh_link).await.is_err() {
             return Ok(RefreshSettlement::NotDispatched {
@@ -313,6 +323,11 @@ where
             expected_bundle_generation: selected.bundle_generation,
             fence: profile.fence,
             trigger: request.trigger,
+            sender_expires_at: self
+                .clock
+                .system_time()
+                .checked_add(deadline.saturating_duration_since(Instant::now()))
+                .ok_or(BrokerMaterialError::Internal)?,
         };
         let durable = match self.journal.append_dispatched(dispatch.clone()).await {
             Ok(durable) => durable,
@@ -325,7 +340,11 @@ where
         if durable.dispatch() != &dispatch {
             return Err(BrokerMaterialError::IntegrityFailure);
         }
-        if recheck(&self.key_policy, &key_request).await.is_err()
+        let eligible = self
+            .key_policy
+            .recheck_refresh_sender(key_request, &durable, &selected.store_ref)
+            .await;
+        if !matches!(eligible, Ok(KeyPolicyDecision::Eligible))
             || deadline.saturating_duration_since(Instant::now()) < minimum_window
         {
             return self.settle_unknown(&selected.secret_ref, &profile.operation_id).await;

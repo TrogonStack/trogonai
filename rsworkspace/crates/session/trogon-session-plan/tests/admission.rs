@@ -3,14 +3,17 @@
 mod support;
 
 use async_nats::jetstream;
-use buffa::Message;
+use buffa::{Message, MessageName};
 use sha2::{Digest as _, Sha256};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
 use trogon_decider_nats::JetStreamStore;
-use trogon_decider_runtime::{CommandId, ReadFrom, ReadStreamRequest, StreamRead};
+use trogon_decider_runtime::{
+    AppendStreamRequest, CommandId, Event, Headers, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead,
+    StreamWritePrecondition,
+};
 use trogon_identity_types::SubjectPrincipal;
 use trogon_nats::{NatsToken, test_support::JetStreamTestServer};
 use trogon_session_plan::{
@@ -19,8 +22,8 @@ use trogon_session_plan::{
     wire::{agent, plan, session},
 };
 use trogon_session_store::{
-    CreateAdmission, SessionAdmission, SessionAdmissionLease, SessionKey, SessionRuntime, SessionStreamProfile,
-    SessionSubjectResolver,
+    CreateAdmission, SessionAdmission, SessionAdmissionLease, SessionFactCodec, SessionKey, SessionRuntime,
+    SessionStreamProfile, SessionSubjectResolver,
 };
 use trogon_std::env::{ReadEnv, SystemEnv};
 
@@ -638,9 +641,11 @@ impl trogon_session_store::SessionFactCodec for FixtureCodec {
     }
 }
 
-#[tokio::test]
-async fn admitted_original_plans_flow_through_native_acknowledgement_and_child_recovery() {
-    let fixture = delegation_fixture(Some("worker"), "worker", true, true);
+async fn session_store() -> (
+    JetStreamTestServer,
+    Arc<JetStreamStore<SessionSubjectResolver>>,
+    NatsToken,
+) {
     let server = match SystemEnv.var("TROGON_SESSION_TEST_NETWORK") {
         Ok(network) => JetStreamTestServer::start_on_network(&network).await,
         Err(_) => JetStreamTestServer::start().await,
@@ -676,6 +681,111 @@ async fn admitted_original_plans_flow_through_native_acknowledgement_and_child_r
     let store = Arc::new(JetStreamStore::builder(js, stream, snapshots).with_subject_resolver(
         SessionSubjectResolver::new(SessionStreamProfile::new(name, namespace.clone(), 1).unwrap()),
     ));
+    (server, store, namespace)
+}
+
+#[tokio::test]
+async fn ready_attempt_identity_rechecks_the_retained_plan_owner() {
+    let (_server, store, namespace) = session_store().await;
+    let (source, command, _live) = fixture_material();
+    let codec = Arc::new(FixtureCodec);
+    let runtime = SessionRuntime::new(store.clone(), Arc::new(adapter(source.clone())), codec.clone());
+    let key = SessionKey::new(namespace, &command.session_id).unwrap();
+    let caller = SubjectPrincipal::from_tokens("person", "fixture").unwrap();
+    let initial = runtime
+        .create_session(
+            &caller,
+            &key,
+            CommandId::new(uuid::Uuid::new_v4()),
+            &command.encode_to_vec(),
+        )
+        .await
+        .unwrap();
+    let digest = command.execution_plan.plan_digest.as_option().unwrap();
+    assert!(
+        runtime
+            .authorize_ready_attempt(&caller, &key, "attempt", digest)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let claim = session::ClaimCheck {
+        storage_ref: session::StorageLocator {
+            value: "fixture-host".into(),
+        }
+        .into(),
+        digest: digest.clone().into(),
+    };
+    let started = session::ExecutionAttemptStarted {
+        session_id: command.session_id.clone(),
+        execution_attempt_id: "attempt".into(),
+        session_execution_plan_digest: digest.clone().into(),
+        attempt_number: 1,
+        started_at: buffa_types::google::protobuf::Timestamp {
+            seconds: 1,
+            ..Default::default()
+        }
+        .into(),
+        host_artifact_ref: claim.clone().into(),
+        ..Default::default()
+    };
+    let ready = session::ExecutionAttemptReady {
+        session_id: command.session_id.clone(),
+        execution_attempt_id: started.execution_attempt_id.clone(),
+        ready_at: buffa_types::google::protobuf::Timestamp {
+            seconds: 2,
+            ..Default::default()
+        }
+        .into(),
+        ready_attestation_ref: claim.into(),
+    };
+    let write = CommandId::new(uuid::Uuid::new_v4());
+    let facts = [
+        (session::ExecutionAttemptStarted::FULL_NAME, started.encode_to_vec()),
+        (session::ExecutionAttemptReady::FULL_NAME, ready.encode_to_vec()),
+    ];
+    let mut events = Vec::new();
+    for (index, (kind, bytes)) in facts.into_iter().enumerate() {
+        let id = write.event_id(index);
+        events.push(Event {
+            id,
+            r#type: kind.into(),
+            content: codec.seal(&key, id, kind, &bytes).await.unwrap(),
+            headers: Headers::empty(),
+        });
+    }
+    let committed = store
+        .append_stream(AppendStreamRequest {
+            stream_id: &key,
+            stream_write_precondition: StreamWritePrecondition::At(initial),
+            events,
+        })
+        .await
+        .unwrap();
+    let (position, identity) = runtime
+        .authorize_ready_attempt(&caller, &key, "attempt", digest)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(position, committed.stream_position);
+    assert_eq!(identity.project_id.value, "project-example");
+    assert_eq!(identity.agent_revision, source.revision);
+
+    let mut replacement = source;
+    replacement.revision.revision_number += 1;
+    let runtime = SessionRuntime::new(store, Arc::new(adapter(replacement)), codec);
+    assert!(matches!(
+        runtime.authorize_ready_attempt(&caller, &key, "attempt", digest).await,
+        Err(trogon_session_store::SessionError::Admission(error))
+            if matches!(error.downcast_ref::<PlanError>(), Some(PlanError::OriginalSourceMismatch))
+    ));
+}
+
+#[tokio::test]
+async fn admitted_original_plans_flow_through_native_acknowledgement_and_child_recovery() {
+    let fixture = delegation_fixture(Some("worker"), "worker", true, true);
+    let (_server, store, namespace) = session_store().await;
     let parent = SessionKey::new(namespace.clone(), "parent-example").unwrap();
     let child = SessionKey::new(namespace, "child-example").unwrap();
     let caller = SubjectPrincipal::from_tokens("person", "fixture").unwrap();

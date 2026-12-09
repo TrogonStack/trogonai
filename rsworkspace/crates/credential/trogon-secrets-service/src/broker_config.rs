@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use trogon_nats::{NatsConfig, NatsSettings, NatsToken};
 use trogon_std::env::ReadEnv;
 
@@ -15,6 +17,7 @@ pub struct BrokerConfig {
     pub enabled: bool,
     pub stores: BrokerStoreConfig,
     pub restore_nats: Option<NatsConfig>,
+    pub connector_authorities_file: Option<PathBuf>,
 }
 
 impl BrokerConfig {
@@ -65,6 +68,12 @@ impl BrokerConfig {
                 custody_stream,
             },
             restore_nats,
+            connector_authorities_file: super::service_config::layered(
+                env,
+                ConfigSetting::BrokerConnectorAuthoritiesFile,
+                wire.connector_authorities_file,
+            )?
+            .map(PathBuf::from),
         })
     }
 }

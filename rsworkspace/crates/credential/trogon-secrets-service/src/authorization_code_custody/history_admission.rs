@@ -12,7 +12,7 @@ use std::future::Future;
 
 use buffa::Message as _;
 use sha2::{Digest as _, Sha256};
-use trogon_connector_control::authorization_attempts::AttemptStore;
+use trogon_connector_control::authorization_attempts::{AttemptStore, AuthorizationAttemptState};
 use trogon_connector_control::consent_redirect::{AuthorizationMetadata, AuthorizationMetadataSource};
 use trogon_connector_control::runtime::ConnectorRuntime;
 use trogonai_proto::connections::authorization_attempts::state::v1alpha1::AuthorizationAttempt;
@@ -47,6 +47,29 @@ use crate::provider_app_client_authentication::{
     CodeExchangeAuthenticationContextError, CodeExchangeAuthenticationContextSource,
 };
 use crate::provider_grants::{ClientAuthentication, OAuthResponseSpec, TokenEndpoint};
+
+/// The read-only surface code exchange needs from the Connector's attempt owner.
+pub trait ConnectorAttemptReader: Send + Sync {
+    type Error: std::error::Error + Send + Sync + 'static;
+
+    fn read_attempt(
+        &self,
+        parent: &ProjectResourceParent,
+        attempt_id: &str,
+    ) -> impl Future<Output = Result<(AuthorizationAttemptState, Option<u64>), Self::Error>> + Send;
+}
+
+impl<S: AttemptStore + Send + Sync> ConnectorAttemptReader for S {
+    type Error = S::Error;
+
+    fn read_attempt(
+        &self,
+        parent: &ProjectResourceParent,
+        attempt_id: &str,
+    ) -> impl Future<Output = Result<(AuthorizationAttemptState, Option<u64>), Self::Error>> + Send {
+        self.load_attempt(parent, attempt_id)
+    }
+}
 
 /// Reads the exact protected attempt for one tenant/project.
 ///
@@ -83,7 +106,7 @@ impl<S> ConnectorAuthorizationAttemptSource<S> {
 
 impl<S> AuthorizationAttemptSource for ConnectorAuthorizationAttemptSource<S>
 where
-    S: AttemptStore + Send + Sync,
+    S: ConnectorAttemptReader,
 {
     async fn load(
         &self,
@@ -108,7 +131,7 @@ where
 
         let (state, revision) = self
             .attempts
-            .load_attempt(parent, &attempt_id.value)
+            .read_attempt(parent, &attempt_id.value)
             .await
             .map_err(|_| AttemptSourceError::Unavailable)?;
         let Some(attempt) = state.present().cloned() else {
@@ -341,33 +364,36 @@ where
             .as_option()
             .is_some_and(|refresh| refresh.refresh_optional);
 
-        let context = self
-            .contexts
-            .key_policy(tenant, connector_release, provider_app, request)
-            .await
-            .map_err(map_context)?;
-        let (credential_ref, credential_kind) = client
-            .credential
-            .clone()
-            .unwrap_or_else(|| (SecretRef::default(), CredentialKind::default()));
-        let client_authentication = self
-            .client_authentication
-            .authenticate(&ClientAuthenticationRequest {
-                app_ref: provider_app.clone(),
-                client_id: client.client_id.clone(),
-                method: client.method,
-                credential_ref,
-                credential_kind,
-                token_endpoint: token_endpoint.clone(),
-                issuer: app
-                    .issuer
-                    .as_option()
-                    .map(|issuer| issuer.value.clone())
-                    .unwrap_or_default(),
-                key_policy: context,
-            })
-            .await
-            .map_err(map_client_authentication)?;
+        let client_authentication = match client.method {
+            ClientAuthenticationMethod::None => ClientAuthentication::None {
+                client_id: Some(client.client_id.clone()),
+            },
+            _ => {
+                let context = self
+                    .contexts
+                    .key_policy(tenant, connector_release, provider_app, request)
+                    .await
+                    .map_err(map_context)?;
+                let (credential_ref, credential_kind) = client.credential.clone().ok_or(ProfileSourceError::Invalid)?;
+                self.client_authentication
+                    .authenticate(&ClientAuthenticationRequest {
+                        app_ref: provider_app.clone(),
+                        client_id: client.client_id.clone(),
+                        method: client.method,
+                        credential_ref,
+                        credential_kind,
+                        token_endpoint: token_endpoint.clone(),
+                        issuer: app
+                            .issuer
+                            .as_option()
+                            .map(|issuer| issuer.value.clone())
+                            .unwrap_or_default(),
+                        key_policy: context,
+                    })
+                    .await
+                    .map_err(map_client_authentication)?
+            }
+        };
         if !matches_client_authentication(&client_authentication, &client.client_id, client.method) {
             return Err(ProfileSourceError::Invalid);
         }

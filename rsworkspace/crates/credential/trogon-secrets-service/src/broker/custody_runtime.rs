@@ -234,29 +234,7 @@ where
     }
 
     async fn load(&self, stream_id: &str) -> Result<Option<CustodyOperationState>, CustodyRuntimeError> {
-        let response = self
-            .store
-            .read_stream(ReadStreamRequest {
-                stream_id,
-                from: ReadFrom::Beginning,
-            })
-            .await
-            .map_err(|_| CustodyRuntimeError::Store)?;
-        let mut state = CustodyOperationState::default();
-        let mut any = false;
-        for event in response.events {
-            any = true;
-            match event
-                .decode::<CustodyOperationEventEnvelope>()
-                .map_err(|_| CustodyRuntimeError::Store)?
-            {
-                EventDecodeOutcome::Decoded(event) => {
-                    state = state.evolve(&event).map_err(|_| CustodyRuntimeError::Store)?;
-                }
-                EventDecodeOutcome::Skipped => return Err(CustodyRuntimeError::Store),
-            }
-        }
-        Ok(any.then_some(state))
+        read_custody(&self.store, stream_id).await
     }
 
     async fn fail(
@@ -291,6 +269,33 @@ where
         let state = self.load(stream_id).await?.ok_or(CustodyRuntimeError::Store)?;
         receipt_of(&state)
     }
+}
+
+pub(super) async fn read_custody<S: StreamRead<str>>(
+    store: &S,
+    stream_id: &str,
+) -> Result<Option<CustodyOperationState>, CustodyRuntimeError> {
+    let response = store
+        .read_stream(ReadStreamRequest {
+            stream_id,
+            from: ReadFrom::Beginning,
+        })
+        .await
+        .map_err(|_| CustodyRuntimeError::Store)?;
+    let mut state = CustodyOperationState::default();
+    let any = !response.events.is_empty();
+    for event in response.events {
+        match event
+            .decode::<CustodyOperationEventEnvelope>()
+            .map_err(|_| CustodyRuntimeError::Store)?
+        {
+            EventDecodeOutcome::Decoded(event) => {
+                state = state.evolve(&event).map_err(|_| CustodyRuntimeError::Store)?;
+            }
+            EventDecodeOutcome::Skipped => return Err(CustodyRuntimeError::Store),
+        }
+    }
+    Ok(any.then_some(state))
 }
 
 impl CustodyOperationWriter for CustodyStore {

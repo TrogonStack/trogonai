@@ -43,6 +43,6 @@ pub use snapshot_store::{
 pub use store::{JetStreamStore, JetStreamStoreBuilder, JetStreamStoreError, OptimisticConcurrencyConflictError};
 pub use stream_store::{
     PublishStreamError, ReadStreamError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
-    SubjectScopeError, SubjectState, append_stream, read_stream, read_stream_range, record_stream_message,
-    subject_current_position,
+    SubjectScopeError, SubjectState, append_stream, read_stream, read_stream_range, read_subject_stream,
+    read_subject_stream_bounded, record_stream_message, subject_current_position,
 };

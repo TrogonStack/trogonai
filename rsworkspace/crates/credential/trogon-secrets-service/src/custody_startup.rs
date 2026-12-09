@@ -19,12 +19,6 @@
 //! - `AccountIdentityKeys` must supply the custody key ring and its external
 //!   monotonic recovery fence.
 //!
-//! The current checkout has no live Connector `CapsuleServiceRegistry`, no
-//! production probe-worker registry, no custody KMS-backed
-//! `AccountIdentityKeys`, and no production `StagePromotionContextSource`.
-//! Those owners must supply their ports, or their fail-closed `Unavailable`
-//! implementations, before this composition is enabled.
-
 use std::future::Future;
 use std::sync::Arc;
 
@@ -32,6 +26,8 @@ use async_nats::Client;
 use async_nats::jetstream;
 use tokio_util::sync::CancellationToken;
 use trogon_credential_domain::RuntimeServiceId;
+#[cfg(feature = "connector-authority")]
+use trogon_decider_nats::JetStreamStore;
 use trogon_std::EpochClock;
 
 use crate::account_identity::{
@@ -40,6 +36,8 @@ use crate::account_identity::{
     AccountIdentityServiceError, AuthorityError, AuthorizedAttempt, AuthorizedProbeWorker,
     JetStreamAccountIdentityStore, JetStreamAccountIdentityStoreError,
 };
+#[cfg(feature = "connector-authority")]
+use crate::broker_credential_history::CredentialHistorySubjects;
 use crate::broker_credential_history::{
     CredentialHistoryStore, CredentialHistoryStoreConfig, CredentialHistoryStoreError,
 };
@@ -69,13 +67,33 @@ pub struct NativeCustodyPorts<A, M, I, K, X, C, R> {
 
 /// The protected stage and account-identity routes as one supervised unit.
 pub struct NativeCustody<A, M, I, K, X, C, R> {
-    stage_history: CredentialHistoryStoreConfig,
+    stage_history: NativeStageHistory,
     ports: NativeCustodyPorts<A, M, I, K, X, C, R>,
+}
+
+enum NativeStageHistory {
+    Configured(CredentialHistoryStoreConfig),
+    #[cfg(feature = "connector-authority")]
+    Opened(Box<StageStore<JetStreamStore<CredentialHistorySubjects>>>),
 }
 
 impl<A, M, I, K, X, C, R> NativeCustody<A, M, I, K, X, C, R> {
     pub fn new(stage_history: CredentialHistoryStoreConfig, ports: NativeCustodyPorts<A, M, I, K, X, C, R>) -> Self {
-        Self { stage_history, ports }
+        Self {
+            stage_history: NativeStageHistory::Configured(stage_history),
+            ports,
+        }
+    }
+
+    #[cfg(feature = "connector-authority")]
+    pub(crate) fn from_stage_store(
+        store: StageStore<JetStreamStore<CredentialHistorySubjects>>,
+        ports: NativeCustodyPorts<A, M, I, K, X, C, R>,
+    ) -> Self {
+        Self {
+            stage_history: NativeStageHistory::Opened(Box::new(store)),
+            ports,
+        }
     }
 }
 
@@ -119,21 +137,21 @@ where
                 result.map_err(NativeCustodyError::IdentityRegistry)?
             }
         };
-        let stage_history = tokio::select! {
-            biased;
-            () = shutdown.cancelled() => return Ok(()),
-            result = CredentialHistoryStore::open(context.clone(), self.stage_history) => {
-                result.map_err(NativeCustodyError::StageHistory)?
-            }
+        let stage_history = match self.stage_history {
+            NativeStageHistory::Configured(config) => tokio::select! {
+                biased;
+                () = shutdown.cancelled() => return Ok(()),
+                result = Box::pin(CredentialHistoryStore::open(context.clone(), config)) => {
+                    StageStore::new(result.map_err(NativeCustodyError::StageHistory)?)
+                }
+            },
+            #[cfg(feature = "connector-authority")]
+            NativeStageHistory::Opened(store) => *store,
         };
 
         let callers = RegisteredCallerPolicy::new(self.ports.caller_policy);
         let stage_authority = RegisteredStageAuthority::new(self.ports.stage_authority, callers.clone());
-        let stage_service = StageCustodyService::new(
-            StageStore::new(stage_history),
-            stage_authority,
-            self.ports.stage_material,
-        );
+        let stage_service = StageCustodyService::new(stage_history, stage_authority, self.ports.stage_material);
         let stage = tokio::select! {
             biased;
             () = shutdown.cancelled() => return Ok(()),

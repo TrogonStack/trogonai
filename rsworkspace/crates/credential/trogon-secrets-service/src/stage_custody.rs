@@ -14,6 +14,7 @@
 //! protection receipt, the staged stream and authoritative connection history.
 
 mod commands;
+mod credential_context;
 mod error;
 #[cfg(feature = "connector-authority")]
 pub mod history_authority;
@@ -32,6 +33,7 @@ pub use commands::{
     CloseStageCommand, CloseStageOutcome, DestroyStageMaterialCommand, ProtectStagePromotionCommand,
     RecordStageCleanupDebtCommand, StageTokenBundleCommand,
 };
+pub use credential_context::AttemptStageCredentialContextSource;
 pub use error::{StageCommandError, StageError, StageStoreError};
 pub use material_adapter::{
     AttemptStageHistory, AuthorizationCodeStageAdapter, AuthorizationCodeStageDispatcher,

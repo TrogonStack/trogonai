@@ -36,8 +36,8 @@ pub use admission::{
 pub use custody::{AuthorizationCodeCustody, ExchangeFailure, ExchangeOutcome, ExchangeRecoveryOutcome};
 #[cfg(feature = "connector-authority")]
 pub use history_admission::{
-    ConnectorAuthorizationAttemptSource, ConnectorCodeExchangeProfileSource, ConnectorExchangeHistory,
-    ConnectorExchangeHistoryError, UnavailableCallbackMetadata,
+    ConnectorAttemptReader, ConnectorAuthorizationAttemptSource, ConnectorCodeExchangeProfileSource,
+    ConnectorExchangeHistory, ConnectorExchangeHistoryError, UnavailableCallbackMetadata,
 };
 pub use journal::{
     EXCHANGE_JOURNAL_BUCKET, EXCHANGE_JOURNAL_MIN_MAX_AGE, ExchangeJournalStore, JetStreamExchangeJournalStore,
@@ -51,6 +51,8 @@ pub use ports::{
     SealedMaterialOpenError, SealedVerifierOpener, StageAuthorizationCodeRequest, StageFailure,
     StagedAuthorizationCode, StateBindError, VerifiedExchangeIntent, XkeySealedCodeOpener, XkeySealedVerifierOpener,
 };
+#[cfg(feature = "connector-authority")]
+pub use startup::{ConnectorNativeCodeExchange, connector_native_code_exchange};
 pub use startup::{NativeCodeExchange, NativeCodeExchangeError};
 pub use state_binding::OAuthExchangeStateBinder;
 pub use transport::{AuthorizationCodeExchangeServer, AuthorizationCodeExchangeServerError};

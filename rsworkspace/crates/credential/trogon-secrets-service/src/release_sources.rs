@@ -73,7 +73,7 @@ impl ReleaseSources {
     }
 }
 
-fn read_seed(
+pub(crate) fn read_seed(
     reference: &SecretReference,
     env: &impl ReadEnv,
     fs: &impl ReadFile,

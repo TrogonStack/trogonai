@@ -34,6 +34,6 @@ pub use key_series_source::{
     TokenSetKeyHistoryError,
 };
 pub use ksm::{
-    KsmErrorCategory, KsmErrorClass, KsmPreparedTokenSetSeal, KsmTokenSetEnvelope, SEALING_PURPOSE,
-    SEALING_RESOURCE_TYPE, TokenSetKsm,
+    CustodyTokenSetEnvelope, KsmErrorCategory, KsmErrorClass, KsmPreparedTokenSetSeal, KsmTokenSetEnvelope,
+    SEALING_PURPOSE, SEALING_RESOURCE_TYPE, TokenSetKsm,
 };

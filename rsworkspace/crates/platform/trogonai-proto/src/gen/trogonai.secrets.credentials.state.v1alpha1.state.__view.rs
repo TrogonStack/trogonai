@@ -1560,6 +1560,13 @@ pub struct UnsettledRefreshView<'a> {
     ///
     /// Field 5: `outcome_unknown`
     pub outcome_unknown: bool,
+    /// No ordinary sender settlement is accepted after this instant. Exact
+    /// successor recovery remains possible while the operation is unsettled.
+    ///
+    /// Field 6: `sender_expires_at`
+    pub sender_expires_at: ::buffa::MessageFieldView<
+        ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
+    >,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -1692,6 +1699,27 @@ impl<'a> ::buffa::MessageView<'a> for UnsettledRefreshView<'a> {
                 view.outcome_unknown = ::buffa::types::decode_bool(&mut cur)?;
                 view.__buffa_required_seen_0 |= 8u64;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.sender_expires_at.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.sender_expires_at = ::buffa::MessageFieldView::set(
+                            <::buffa_types::google::protobuf::__buffa::view::TimestampView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -1727,6 +1755,15 @@ impl<'a> ::buffa::MessageView<'a> for UnsettledRefreshView<'a> {
             fence: self.fence,
             trigger: self.trigger,
             outcome_unknown: self.outcome_unknown,
+            sender_expires_at: match self.sender_expires_at.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        ::buffa_types::google::protobuf::Timestamp,
+                        ::buffa::Inline<::buffa_types::google::protobuf::Timestamp>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             ..::core::default::Default::default()
         })
     }
@@ -1755,6 +1792,14 @@ impl<'a> ::buffa::ViewEncode<'a> for UnsettledRefreshView<'a> {
             size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
         }
         size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        if self.sender_expires_at.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.sender_expires_at.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -1777,6 +1822,14 @@ impl<'a> ::buffa::ViewEncode<'a> for UnsettledRefreshView<'a> {
         ::buffa::types::put_uint64_field(3u32, self.fence, buf);
         ::buffa::types::put_int32_field(4u32, self.trigger.to_i32(), buf);
         ::buffa::types::put_bool_field(5u32, self.outcome_unknown, buf);
+        if self.sender_expires_at.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                6u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.sender_expires_at.write_to(__cache, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -1821,6 +1874,12 @@ impl<'__a> ::serde::Serialize for UnsettledRefreshView<'__a> {
         }
         {
             __map.serialize_entry("outcomeUnknown", &self.outcome_unknown)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.sender_expires_at.as_option()
+            {
+                __map.serialize_entry("senderExpiresAt", __v)?;
+            }
         }
         __map.end()
     }
@@ -1950,6 +2009,18 @@ impl UnsettledRefreshOwnedView {
     #[must_use]
     pub fn outcome_unknown(&self) -> bool {
         self.0.reborrow().outcome_unknown
+    }
+    /// No ordinary sender settlement is accepted after this instant. Exact
+    /// successor recovery remains possible while the operation is unsettled.
+    ///
+    /// Field 6: `sender_expires_at`
+    #[must_use]
+    pub fn sender_expires_at(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        ::buffa_types::google::protobuf::__buffa::view::TimestampView<'_>,
+    > {
+        &self.0.reborrow().sender_expires_at
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<UnsettledRefreshView<'static>>>

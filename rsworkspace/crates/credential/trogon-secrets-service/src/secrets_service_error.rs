@@ -49,6 +49,12 @@ pub enum SecretsServiceError {
     Serve(#[source] ReleaseServerError<SubscribeError>),
     #[error("the credential broker stopped serving")]
     Broker(#[source] BrokerNatsError),
+    #[cfg(feature = "connector-authority")]
+    #[error("the native stored-OAuth Broker could not be configured")]
+    BrokerStartup(#[from] crate::broker::BrokerStartupError),
+    #[cfg(feature = "connector-authority")]
+    #[error("the native OAuth refresh recovery worker could not start or stopped serving")]
+    NativeOAuthRecovery(#[source] crate::broker::startup::NativeOAuthRecoveryDeliveryError),
     #[error("the PKCE capsule service could not start or stopped serving")]
     Capsule(#[source] CapsuleServerError),
     #[error("the protected custody service could not start or stopped serving")]

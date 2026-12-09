@@ -8,8 +8,10 @@ use sha2::{Digest as _, Sha256};
 use trogon_connector_control::connection_grants::ConnectionGrantReader;
 use trogon_connector_control::connection_permissions::ConnectionPermissionReader;
 use trogon_connector_control::runtime::ConnectorRuntime;
+use trogonai_proto::connections::catalog::state::v1alpha1::ConnectorRelease;
 use trogonai_proto::connections::catalog::v1alpha1::ConnectorDefinition;
 use trogonai_proto::connections::connections::v1alpha1::ConnectionConfiguration;
+use trogonai_proto::connections::provider_apps::state::v1alpha1::ProviderApp;
 use trogonai_proto::connections::types::v1alpha1::{
     ConnectionGrantRef, ConnectionRef, ConnectorReleaseRef, Digest, ProviderAppRef,
 };
@@ -20,6 +22,7 @@ use super::facts::{
     ReleaseObservation,
 };
 use super::ports::{ConnectionGrantStateSource, ConnectionHistory, ConnectionPermissionStateSource};
+use crate::authorization_code_custody::{ConnectorExchangeHistory, ConnectorExchangeHistoryError};
 
 impl ConnectionGrantStateSource for ConnectionGrantReader {
     async fn grant_state(&self, reference: &ConnectionGrantRef) -> Result<ConnectionGrantRecord, AdmissionError> {
@@ -64,6 +67,31 @@ pub struct ConnectorRuntimeHistory {
 impl ConnectorRuntimeHistory {
     pub fn new(runtime: ConnectorRuntime) -> Self {
         Self { runtime }
+    }
+}
+
+impl ConnectorExchangeHistory for ConnectorRuntimeHistory {
+    async fn release(
+        &self,
+        reference: &ConnectorReleaseRef,
+    ) -> Result<Option<(ConnectorRelease, u64)>, ConnectorExchangeHistoryError> {
+        ConnectorExchangeHistory::release(&self.runtime, reference).await
+    }
+
+    async fn app(
+        &self,
+        reference: &ProviderAppRef,
+    ) -> Result<Option<(ProviderApp, u64)>, ConnectorExchangeHistoryError> {
+        ConnectorExchangeHistory::app(&self.runtime, reference).await
+    }
+}
+
+impl crate::broker_material::RefreshAppSource for ConnectorRuntimeHistory {
+    async fn app(
+        &self,
+        reference: &ProviderAppRef,
+    ) -> Result<crate::broker_material::RefreshAppFacts, crate::broker_material::RefreshProfileError> {
+        crate::broker_material::RefreshAppSource::app(&self.runtime, reference).await
     }
 }
 

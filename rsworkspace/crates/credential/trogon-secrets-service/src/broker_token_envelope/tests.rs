@@ -3,7 +3,7 @@ use std::time::Duration;
 use std::time::UNIX_EPOCH;
 
 use buffa_types::google::protobuf::Timestamp;
-use trogon_key_custody::{KeyCustodyAssembly, KeyCustodyStoreConfig, StaticOpenBaoToken};
+use trogon_key_custody::{KeyCustodyRead, KeyCustodyStoreConfig, KeyCustodyStores, StaticOpenBaoToken};
 use trogon_key_management::test_support::{InMemoryKeyManagement, TestAdmission};
 use trogon_key_management::{KeyPurpose, KeyRef, TenantId};
 use trogon_key_management_openbao::ExecuteHttp;
@@ -126,18 +126,22 @@ impl ExecuteHttp for RefuseHttp {
 }
 
 #[tokio::test]
-async fn a_custody_assembly_without_a_tenant_default_cannot_seal() {
+async fn the_custody_reader_without_a_tenant_default_cannot_seal() {
     let nats = JetStreamTestServer::start().await;
-    let custody = KeyCustodyAssembly::open(
-        nats.jetstream().await,
-        KeyCustodyStoreConfig::default(),
+    let js = nats.jetstream().await;
+    let config = KeyCustodyStoreConfig::default();
+    KeyCustodyStores::open(js.clone(), config.clone())
+        .await
+        .expect("provision protected key-custody stores");
+    let custody = KeyCustodyRead::open(js, config)
+        .await
+        .expect("attach to protected key-custody stores");
+    let envelope = KsmTokenSetEnvelope::from_custody_read(
+        &custody,
         RefuseHttp,
         StaticOpenBaoToken::new("fixture-token"),
         Duration::from_secs(1),
-    )
-    .await
-    .expect("open protected key-custody stores");
-    let envelope = KsmTokenSetEnvelope::from_custody(&custody);
+    );
     let binding = binding(TENANT, CredentialPurpose::Live, 1);
 
     assert!(matches!(

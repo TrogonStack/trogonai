@@ -18,6 +18,7 @@ use trogon_aauth_verify::TimeSource;
 use trogonai_proto::connections::catalog::v1alpha1::ProxyProfile;
 use trogonai_proto::connections::types::v1alpha1::{Digest, HttpRequestRestrictions};
 
+use super::completion_outbox::CompletionAuditOutbox;
 use super::http_effect::{ConcurrencyBudget, HttpEffect, HttpEffectError};
 use super::http_ingress::{
     HttpIngress, HttpIngressConfig, IngressAdmissionPort, IngressBudget, IngressLimits, IngressSetupError,
@@ -312,6 +313,8 @@ pub enum RelayStartupError {
     Journal(#[from] RelayJournalConfigError),
     #[error("the Connector authority could not be opened")]
     Authority(#[from] ConnectorAuthorityConfigError),
+    #[error("the protected relay completion audit worker is unavailable")]
+    CompletionAudit(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("the provider effect is not usable")]
     Effect(#[from] HttpEffectError),
     #[error("the TLS configuration is not usable")]
@@ -430,6 +433,7 @@ impl ValidatedRelayStartup {
             tls,
             listener: self.config.listener,
             listen: self.config.listen,
+            completion_audit: None,
         })
     }
 }
@@ -441,6 +445,7 @@ pub struct RelayRuntime<J, P, A, Q> {
     tls: RelayTlsConfig,
     listener: HttpsListenerConfig,
     listen: std::net::SocketAddr,
+    completion_audit: Option<CompletionAuditOutbox>,
 }
 
 impl<J, P, A, Q> RelayRuntime<J, P, A, Q>
@@ -484,17 +489,18 @@ where
                 address: self.listen,
                 source,
             })?;
-        Ok(SupervisedHttpsListener::new(
-            listener,
-            self.tls,
-            Arc::new(self.factory),
-            self.listener,
-        ))
+        Ok(
+            SupervisedHttpsListener::new(listener, self.tls, Arc::new(self.factory), self.listener)
+                .with_completion_audit(self.completion_audit),
+        )
     }
 
     pub async fn run(self, shutdown: CancellationToken) -> Result<(), RelayStartupError> {
-        self.bind().await?.run(shutdown).await;
-        Ok(())
+        self.bind()
+            .await?
+            .run_checked(shutdown)
+            .await
+            .map_err(RelayStartupError::CompletionAudit)
     }
 }
 

@@ -58,14 +58,20 @@ pub(super) mod tests;
 #[cfg(feature = "connector-authority")]
 pub use account::ProviderAccountClaimHistory;
 pub use audit_history::{
-    CallerSuppliedCorrelation, CallerSuppliedIdentityProbeCorrelation, ConnectionAuditHistory, CorrelationProof,
-    IdentityProbeAuditEvidence, IdentityProbeAuditHistory, IdentityProbeAuditQuery, IdentityProbeCorrelationProof,
-    ProtectedAuditReader,
+    CallerSuppliedCorrelation, CallerSuppliedIdentityProbeCorrelation, ConnectionAuditHistory,
+    ConnectionCorrelationEvidence, CorrelationProof, IdentityProbeAuditEvidence, IdentityProbeAuditHistory,
+    IdentityProbeAuditQuery, IdentityProbeCorrelationProof, ProtectedAuditReader, RelayCorrelationOpenError,
+    RelayJournalCorrelation,
 };
 pub use connector::ConnectorStanding;
 #[cfg(feature = "connector-authority")]
 pub use connector_runtime::ConnectorRuntimeHistory;
 pub use egress::ScopedEgressPolicy;
+#[cfg(feature = "connector-authority")]
+pub use egress::{
+    ProtectedSessionEgress, ReadySessionEgressContext, SessionEgressContext, SessionEgressContextSource,
+    SessionEgressQuery,
+};
 pub use facts::{
     AccountClaimObservation, AccountClaimQuery, AdmissionError, AppObservation, AuditedInvocation,
     ConnectionGrantRecord, ConnectionObservation, ConnectionPermissionRecord, ConnectionStanding, EgressObservation,

@@ -15,12 +15,11 @@
 use trogon_connection_audit::{
     AuditAck, AuditFactKey, AuditFactKeyError, AuditWriteError, ConnectionAuditWriter, key_from_fact,
 };
-use trogon_secrets_service::broker::admission::{AdmissionError, CorrelationProof, InvocationQuery};
-use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, ConnectionGrantRef};
+pub use trogon_secrets_service::broker::admission::RelayJournalCorrelation;
+use trogonai_proto::connections::types::v1alpha1::AuditCorrelationId;
 
 use crate::execution::http_ingress::IngressAdmissionError;
 use crate::execution::ingress_admission::{AuditReceipt, ConnectionAuditSink};
-use crate::journal::{RelayInvocationKey, RelayJournal};
 
 /// Appends relay acceptance facts through the protected audit writer.
 #[derive(Clone)]
@@ -101,80 +100,6 @@ pub enum ConnectionAuditAdapterError {
     NotGrantAuthorized,
     #[error("the protected audit writer acknowledged a different key")]
     AcknowledgementMismatch,
-}
-
-/// Owner-backed `CorrelationProof` for Broker audit queries.
-///
-/// The relay journal is read by its exact tenant, grant project, grant and
-/// invocation key. The acceptance row must be present and must carry the
-/// query's correlation and durable audit coordinates. This proves only the
-/// correlation binding; `ConnectionAuditHistory` still reads the accepted
-/// fact from the protected audit stream.
-#[derive(Clone, Debug)]
-pub struct RelayJournalCorrelation<J> {
-    journal: J,
-}
-
-impl<J> RelayJournalCorrelation<J> {
-    #[must_use]
-    pub const fn new(journal: J) -> Self {
-        Self { journal }
-    }
-}
-
-impl<J> CorrelationProof for RelayJournalCorrelation<J>
-where
-    J: RelayJournal,
-{
-    async fn prove(&self, query: &InvocationQuery) -> Result<AuditCorrelationId, AdmissionError> {
-        let key = invocation_key(query).ok_or(AdmissionError::Denied("audit correlation"))?;
-        let state = self.journal.load(&key).await.map_err(|_| AdmissionError::Unavailable)?;
-        if state.key() != Some(&key) {
-            return Err(AdmissionError::Denied("audit correlation"));
-        }
-        let acceptance = state.acceptance().ok_or(AdmissionError::Denied("audit correlation"))?;
-        if acceptance.event_id != key.acceptance_event_id()
-            || acceptance.acknowledged_event_id.is_empty()
-            || acceptance.stream.is_empty()
-            || acceptance.sequence == 0
-            || acceptance.invocation_id != query.invocation_id.value
-            || acceptance.correlation_id != query.correlation_id.value
-        {
-            return Err(AdmissionError::Denied("audit correlation"));
-        }
-        Ok(AuditCorrelationId {
-            value: acceptance.correlation_id.clone(),
-        })
-    }
-}
-
-fn invocation_key(query: &InvocationQuery) -> Option<RelayInvocationKey> {
-    let grant_id = grant_id(&query.grant_ref)?;
-    let grant_project = grant_project(&query.grant_ref)?;
-    RelayInvocationKey::new(
-        query.tenant_id.value.as_str(),
-        grant_project,
-        grant_id,
-        query.invocation_id.value.as_str(),
-    )
-    .ok()
-}
-
-fn grant_id(reference: &ConnectionGrantRef) -> Option<&str> {
-    reference
-        .grant_id
-        .as_option()
-        .map(|id| id.value.as_str())
-        .filter(|id| !id.is_empty())
-}
-
-fn grant_project(reference: &ConnectionGrantRef) -> Option<&str> {
-    reference
-        .resource_parent
-        .as_option()
-        .and_then(|parent| parent.project_id.as_option())
-        .map(|project| project.value.as_str())
-        .filter(|project| !project.is_empty())
 }
 
 #[cfg(test)]
