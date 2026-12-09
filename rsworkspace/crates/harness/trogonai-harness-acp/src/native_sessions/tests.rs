@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures_executor::block_on;
+use trogonai_harness_agent::portable_journal::{Journal, JournalEvent};
 use trogonai_harness_host::NoSecretStore;
 use trogonai_harness_host::attached_process::NoAttachedProcesses;
 use trogonai_harness_host::memory::{FixedClock, FixedEntropy, FixedTimer, OfflineTransport};
@@ -14,10 +15,13 @@ use trogonai_harness_mcp::credential_store::CredentialStore;
 use trogonai_harness_mcp::features::tools::Limits;
 use trogonai_harness_mcp::server_runtime::connect::BareProtocolDiagnostic;
 use trogonai_harness_mcp::server_runtime::published_tools::NoReservedToolNames;
+use trogonai_harness_session::event_log::EventIdentifier;
 use trogonai_harness_session::log::{Boundary, CrashPoints, InterruptedError};
 use trogonai_harness_session::migration::MigrationSettings;
+use trogonai_harness_session::reply_usage::ReplyUsage;
 use trogonai_harness_types::ImageAttachment;
 use trogonai_harness_types::Profile;
+use trogonai_harness_types::ProviderUsage;
 
 use super::*;
 use crate::embedding::FastModeChoice;
@@ -1917,6 +1921,48 @@ fn a_journal_that_cannot_open_keeps_the_active_session_and_leaves_no_new_one() {
         .map(|session| session["sessionId"].clone())
         .collect();
     assert_eq!(ids, vec![json!(kept)]);
+}
+
+#[test]
+fn a_journal_already_written_to_is_not_taken_over_by_a_new_session() {
+    // Sessions get the same id in states with the same fixture clock and entropy.
+    let probe_sink = Collected::default();
+    let mut probe = initialized_state(probe_sink.clone(), Some(home_over(empty_home_dir())));
+    block_on(backend().new_session(&mut probe, &request(1, "session/new", json!({})))).unwrap();
+    let id = response_with_id(&probe_sink, 1)["result"]["sessionId"]
+        .as_str()
+        .expect("a session id")
+        .to_owned();
+    let sink = Collected::default();
+    let mut state = initialized_state(sink.clone(), Some(home_over(empty_home_dir())));
+    let store = Arc::new(trogonai_harness_host::memory::MemoryJournalStore::with_clock(
+        state.host.clock.clone(),
+    ));
+    block_on(async {
+        let mut journal = Journal::open(store.clone(), JournalId::new(&id).expect("a journal id"))
+            .await
+            .expect("the journal opens");
+        journal
+            .append(JournalEvent::ReplyUsage(ReplyUsage {
+                id: EventIdentifier::from_bytes([9; 16]),
+                usage: ProviderUsage::default(),
+            }))
+            .await
+            .expect("the event is kept");
+    });
+
+    block_on(
+        backend()
+            .with_journal(store)
+            .new_session(&mut state, &request(1, "session/new", json!({}))),
+    )
+    .unwrap();
+
+    assert_eq!(
+        response_with_id(&sink, 1)["error"]["message"],
+        "Failed to open the session journal"
+    );
+    assert!(state.active_session.is_none());
 }
 
 #[test]
