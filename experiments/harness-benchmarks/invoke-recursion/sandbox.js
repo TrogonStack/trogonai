@@ -93,17 +93,29 @@ async function run(request) {
   }
   if (request.store !== undefined) {
     // The store is whatever the global `store` holds when the program ends.
-    const saved = vm.runInContext('JSON.stringify(typeof store === "undefined" ? {} : store)', context);
-    if (saved === undefined) {
-      outcome.store_error = 'store must stay a JSON value';
-    } else if (Buffer.byteLength(saved) > request.store_cap) {
-      outcome.store_error = `store is ${Buffer.byteLength(saved)} bytes, over the cap of ${request.store_cap}; nothing was saved`;
-    } else {
-      outcome.store = JSON.parse(saved);
+    // Serializing it runs program code (a toJSON), so it gets the same
+    // timeout, and a store that cannot be serialized is refused, not fatal.
+    let saved;
+    try {
+      saved = vm.runInContext('JSON.stringify(typeof store === "undefined" ? {} : store)', context, {
+        timeout: request.sync_ms || 2000,
+      });
+    } catch (error) {
+      outcome.store_error = `store could not be saved: ${describe(error)}; nothing was saved`;
+    }
+    if (!outcome.store_error) {
+      if (typeof saved !== 'string') {
+        outcome.store_error = 'store must stay a JSON value; nothing was saved';
+      } else if (Buffer.byteLength(saved) > request.store_cap) {
+        outcome.store_error = `store is ${Buffer.byteLength(saved)} bytes, over the cap of ${request.store_cap}; nothing was saved`;
+      } else {
+        outcome.store = JSON.parse(saved);
+      }
     }
   }
-  send(outcome);
-  process.exit(0);
+  // Exit only once the line is flushed: a pipe takes a large outcome in
+  // several writes, and exiting early would cut it off.
+  process.stdout.write(`${JSON.stringify(outcome)}\n`, () => process.exit(0));
 }
 
 readline.createInterface({ input: process.stdin }).on('line', (line) => {

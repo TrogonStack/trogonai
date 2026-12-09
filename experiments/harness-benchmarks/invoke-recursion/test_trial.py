@@ -73,6 +73,43 @@ class TrialTests(unittest.TestCase):
         self.assertIn("over the cap", outcome["store_error"])
         self.assertEqual(agent.store, {"small": True})
 
+    def test_a_store_larger_than_a_pipe_buffer_arrives_whole(self):
+        agent = trial.Agent("invoke", silent_model, trial.Ledger(), 4000, {})
+        outcome = script(agent, "store.big = 'x'.repeat(200000); return 'saved';")
+        self.assertEqual(outcome["result"], "saved")
+        self.assertEqual(len(agent.store["big"]), 200000)
+
+    def test_a_store_that_cannot_be_serialized_is_refused_without_losing_the_result(self):
+        agent = trial.Agent("invoke", silent_model, trial.Ledger(), 4000, {})
+        script(agent, "store.kept = 1;")
+        for code in ("store.self = store;", "store.n = 1n;",
+                     "store.toJSON = () => { throw new Error('nope'); };",
+                     "store.toJSON = () => { for (;;) {} };"):
+            with self.subTest(code=code):
+                outcome = script(agent, f"console.log('ran'); {code} return 'result';")
+                self.assertEqual((outcome["result"], outcome["console"]), ("result", ["ran"]))
+                self.assertIn("nothing was saved", outcome["store_error"])
+                self.assertEqual(agent.store, {"kept": 1})
+
+    def test_compaction_does_not_summarize_a_summary_when_one_turn_is_over_budget(self):
+        steps = iter(range(100))
+
+        def busy_model(messages, tools):
+            if tools is None:
+                return {"role": "assistant", "content": "summary"}
+            if messages[-1]["role"] == "user" or next(steps) % 4:
+                return {"role": "assistant", "content": None, "tool_calls": [{
+                    "id": f"c{next(steps)}", "type": "function",
+                    "function": {"name": "read_file", "arguments": json.dumps({"path": "big"})}}]}
+            return {"role": "assistant", "content": "done"}
+
+        agent = trial.Agent("baseline", busy_model, trial.Ledger(), 400, {"big": "y" * 4000})
+        agent.run_turn("Logbook, day 1: crate A-101 to Oslo, 5 kg.")
+        agent.run_turn("Logbook, day 2: crate A-102 to Oslo, 5 kg.")
+        before = agent.ledger.compactions
+        agent.run_turn("Logbook, day 3: crate A-103 to Oslo, 5 kg.")
+        self.assertLessEqual(agent.ledger.compactions - before, 1)
+
     def test_invoke_runs_a_child_and_is_refused_past_the_depth_limit(self):
         ledger = trial.Ledger()
         agent = trial.Agent("invoke", silent_model, ledger, 4000, {})

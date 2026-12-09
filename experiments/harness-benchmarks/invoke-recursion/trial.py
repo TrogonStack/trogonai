@@ -52,6 +52,7 @@ CHILD_SYSTEM = (
     "You are a helper agent started by another agent. Do the task you are given, using your "
     "tools if they help, and finish with a plain text reply holding the result."
 )
+SUMMARY_MARK = "[Earlier turns were summarized]\n"
 SUMMARIZE = (
     "Summarize the conversation below for your future self. Older turns will be removed and "
     "only this summary kept, so keep every fact you may need later, exactly."
@@ -163,15 +164,21 @@ class Agent:
         starts = [i for i, m in enumerate(self.messages) if m["role"] == "user" and i > 1]
         keep = next((i for i in starts if estimate_tokens(self.messages[i:]) <= self.budget * KEEP_FRACTION),
                     starts[-1] if starts else None)
-        if keep is None or keep <= 1:
+        # Nothing to drop but an earlier summary: the current turn alone is
+        # over budget, and summarizing the summary again would only cost tokens.
+        if keep is None or keep <= 1 or (keep == 2 and self.is_summary(self.messages[1])):
             return
         old = self.messages[1:keep]
         text = self.call_model([{"role": "system", "content": SUMMARIZE},
                                 {"role": "user", "content": json.dumps(old)}], None)
-        summary = {"role": "user", "content": "[Earlier turns were summarized]\n" + (text.get("content") or "")}
+        summary = {"role": "user", "content": SUMMARY_MARK + (text.get("content") or "")}
         self.messages = [self.messages[0], summary] + self.messages[keep:]
         self.history.append({"turn": self.turn, "role": "summary", "content": summary["content"]})
         self.ledger.compactions += 1
+
+    @staticmethod
+    def is_summary(message):
+        return message["role"] == "user" and message["content"].startswith(SUMMARY_MARK)
 
     def run_turn(self, text, max_steps=MAX_TURN_STEPS):
         """Gives the agent `text` and runs until it replies in text or answers. Returns the reply."""
@@ -323,7 +330,7 @@ def control_model(arm):
             return reply_text("child-ok")
         last = messages[-1]
         asked = next(m["content"] for m in reversed(messages)
-                     if m["role"] == "user" and not m["content"].startswith("[Earlier"))
+                     if m["role"] == "user" and not m["content"].startswith(SUMMARY_MARK))
         if last["role"] == "user":
             if asked.startswith("Logbook"):
                 if arm == "invoke":
