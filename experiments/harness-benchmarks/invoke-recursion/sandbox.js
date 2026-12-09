@@ -87,7 +87,12 @@ async function run(request) {
   try {
     const program = new vm.Script(`(async () => {\n${request.code}\n})()`, { filename: 'program.js' });
     const value = await program.runInContext(context, { timeout: request.sync_ms || 2000 });
-    outcome.result = value === undefined ? null : JSON.parse(JSON.stringify(value));
+    // Serializing runs program code (a toJSON), so it runs in the program's
+    // realm under the same timeout.
+    context.__result = value;
+    const json = vm.runInContext('JSON.stringify(__result)', context, { timeout: request.sync_ms || 2000 });
+    delete context.__result;
+    outcome.result = json === undefined ? null : JSON.parse(json);
   } catch (error) {
     outcome.error = describe(error);
   }

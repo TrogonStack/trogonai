@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import time
 import unittest
 
 import score
@@ -110,6 +111,49 @@ class TrialTests(unittest.TestCase):
         agent.run_turn("Logbook, day 3: crate A-103 to Oslo, 5 kg.")
         self.assertLessEqual(agent.ledger.compactions - before, 1)
 
+    def test_a_result_whose_tojson_never_returns_is_stopped_by_the_timeout(self):
+        agent = trial.Agent("baseline", silent_model, trial.Ledger(), 4000, {})
+        started = time.monotonic()
+        outcome = script(agent, "return {toJSON() { for (;;) {} }};")
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertIn("timed out", outcome["error"])
+
+    def test_a_program_that_loops_after_an_await_is_stopped(self):
+        agent = trial.Agent("invoke", silent_model, trial.Ledger(), 4000, {})
+        slice_s, trial.PROGRAM_SLICE_S = trial.PROGRAM_SLICE_S, 3
+        try:
+            started = time.monotonic()
+            outcome = script(agent, "await invoke('Say ok.'); for (;;) {}")
+        finally:
+            trial.PROGRAM_SLICE_S = slice_s
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertIn("without waiting on invoke", outcome["error"])
+        self.assertEqual(agent.ledger.refused, {"program_slice": 1})
+
+    def test_tool_arguments_that_are_not_an_object_are_refused_not_fatal(self):
+        agent = trial.Agent("baseline", silent_model, trial.Ledger(), 4000, {})
+        for arguments in ("null", "[]", "3", '"code"'):
+            with self.subTest(arguments=arguments):
+                reply = agent.dispatch({"id": "c", "function": {"name": "read_file", "arguments": arguments}})
+                self.assertIn("must be a JSON object", reply)
+        self.assertEqual(agent.ledger.refused, {"malformed_arguments": 4})
+
+    def test_the_default_workload_needs_recall_even_from_a_model_that_keeps_nothing(self):
+        for seed in range(3):
+            task = workload.make_task(seed)
+            with self.subTest(kind=task.kind):
+                row = trial.run_task(task, "baseline", silent_model, 2000)
+                self.assertTrue(row["beyond_window"], row)
+
+    def test_the_control_model_answers_a_long_logbook_without_passing_the_output_cap(self):
+        for seed in range(3):
+            task = workload.make_task(seed, days=120)
+            for arm in trial.ARMS:
+                with self.subTest(kind=task.kind, arm=arm):
+                    row = trial.run_task(task, arm, trial.control_model(arm), budget=2000)
+                    self.assertIsNone(row["error"])
+                    self.assertTrue(row["correct"], row)
+
     def test_invoke_runs_a_child_and_is_refused_past_the_depth_limit(self):
         ledger = trial.Ledger()
         agent = trial.Agent("invoke", silent_model, ledger, 4000, {})
@@ -122,7 +166,8 @@ class TrialTests(unittest.TestCase):
     def test_the_bar_needs_both_pass_rate_and_a_thirty_percent_saving(self):
         def row(arm, task, correct, total):
             return {"arm": arm, "task": task, "correct": correct, "mode": "live", "model": "m",
-                    "budget": 4000, "days": 40, "tokens": {"total": total, "estimated": False}}
+                    "budget": 4000, "days": 40, "beyond_window": True,
+                    "tokens": {"total": total, "estimated": False}}
 
         meets = [row("baseline", 1, True, 100), row("invoke", 1, True, 70)]
         self.assertTrue(score.verdict(next(iter(score.paired(meets).values())))["meets_bar"])
@@ -132,6 +177,37 @@ class TrialTests(unittest.TestCase):
         self.assertFalse(score.verdict(next(iter(score.paired(worse).values())))["meets_bar"])
         unpaired = [row("baseline", 1, True, 100), row("invoke", 2, True, 10)]
         self.assertIsNone(score.verdict(next(iter(score.paired(unpaired).values()))))
+
+
+class ScoreTests(unittest.TestCase):
+    @staticmethod
+    def row(arm, task, total, estimated=False, beyond=True):
+        return {"arm": arm, "task": task, "correct": True, "mode": "live", "model": "m",
+                "budget": 2000, "days": 60, "beyond_window": beyond,
+                "tokens": {"total": total, "estimated": estimated}}
+
+    def verdict(self, rows):
+        return score.verdict(next(iter(score.paired(rows).values())))
+
+    def test_a_task_run_twice_in_one_arm_is_refused_rather_than_overwritten(self):
+        rows = [self.row("baseline", 1, 100), self.row("invoke", 1, 90), self.row("invoke", 1, 60)]
+        with self.assertRaisesRegex(score.DuplicateRun, "task 1 ran twice in the invoke arm"):
+            score.paired(rows)
+        # The arms of one pair may still come from separate files.
+        self.assertEqual(len(next(iter(score.paired(rows[:2]).values()))), 1)
+
+    def test_estimated_token_counts_leave_the_verdict_open(self):
+        result = self.verdict([self.row("baseline", 1, 100), self.row("invoke", 1, 70, estimated=True)])
+        self.assertIsNone(result["meets_bar"])
+        self.assertTrue(self.verdict([self.row("baseline", 1, 100), self.row("invoke", 1, 70)])["meets_bar"])
+
+    def test_a_pair_whose_question_never_left_the_context_does_not_count(self):
+        rows = [self.row("baseline", 1, 100), self.row("invoke", 1, 70),
+                self.row("baseline", 2, 100, beyond=False), self.row("invoke", 2, 100)]
+        result = self.verdict(rows)
+        self.assertEqual((result["tasks"], result["excluded"]), (1, 1))
+        self.assertTrue(result["meets_bar"])
+        self.assertIsNone(self.verdict(rows[2:]))
 
 
 if __name__ == "__main__":

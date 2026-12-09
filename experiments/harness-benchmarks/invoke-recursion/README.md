@@ -15,7 +15,9 @@ Nothing here is a shipped host function.
 `workload.py` generates a shipping logbook from a seed: one day per turn,
 two to four crates a day, then one question. The context budget (`--budget`,
 in estimated tokens) is small, so early days are summarized away long before
-the question arrives. There are three kinds of question, each with one exact
+the question arrives. At the defaults (60 days, a budget of 2000) that holds
+even for a model that replies "noted" and uses no tool: the logbook alone is
+larger than the budget. There are three kinds of question, each with one exact
 answer:
 
 | Kind | Question |
@@ -42,6 +44,13 @@ empty store and only its own history (the ADR leaves this open). Children can
 invoke one level deeper, to depth 2, and a program can invoke at most 16
 times. `delegate` children cannot delegate.
 
+A program's synchronous code is cut off after 2 s by `vm`, and so is turning
+its result or the store into JSON. Code that resumes after an `await` is out
+of `vm`'s reach, so the driver stops a program that keeps running for 30 s
+without handing control back by calling `invoke`. Time spent in a child is not
+counted. A store that cannot be serialized, or is over the cap, is refused and
+the previous store kept; the program's result still comes back.
+
 Compaction is the same in both arms. Once the context passes the budget, the
 oldest turns are replaced by a summary the model writes, keeping a tail of
 about half the budget. The summary call counts toward the task's tokens.
@@ -49,6 +58,7 @@ about half the budget. The summary call counts toward the task's tokens.
 ## Run it
 
 Check the plumbing first. A scripted model plays both arms the intended way,
+keeping each city's rows apart and reading back only what the question needs,
 and no provider is called:
 
 ```bash
@@ -71,23 +81,32 @@ python3 trial.py --endpoint https://gateway.example/v1/chat/completions --model 
 python3 score.py /path/outside/the/repo/invoke.jsonl
 ```
 
-`--days` (default 40), `--budget` (default 4000) and `--seed` (default 105)
+`--days` (default 60), `--budget` (default 2000) and `--seed` (default 105)
 shape the workload, and `--arms` runs one arm. The output file must not exist
 yet. Each line is one run, with its answer, billed tokens (prompt and
 completion, the agent's, its children's and compaction's), model calls,
-compactions, scripts, invokes, delegations and refused calls.
+compactions, scripts, invokes, delegations, refused calls, and
+`beyond_window`: whether any day the question depends on had left the
+context when the question arrived.
 
-At the defaults a task costs on the order of 150k tokens per arm, because
-every one of the 40 turns sends a context near the budget.
+At the defaults a task costs at least 120k tokens per arm, because every one
+of the 60 turns sends a context near the budget, and each tool call adds a
+model call. The scripted control model uses about 190k (invoke) and 380k
+(baseline).
 
 ## Reading the scorecard
 
 `score.py` pairs the arms by task and prints one table per model, budget and
-logbook length. The verdict applies ADR#0105's bar: the invoke arm's pass
-rate is no lower than the baseline's, and it uses at least 30% fewer billed
-tokens in total. When the provider returns no usage, tokens are estimated
-from characters and the scorecard says so. An estimate does not settle the
-bar.
+logbook length. The verdict applies ADR#0105's bar to the pairs where both
+questions were `beyond_window`: the invoke arm's pass rate is no lower than
+the baseline's, and it uses at least 30% fewer billed tokens in total. Pairs
+whose source days were still in context test nothing about recall; they are
+left out, and the scorecard says how many. When the provider returns no
+usage, tokens are estimated from characters, and the verdict is
+inconclusive: an estimate does not settle the bar.
+
+A task ran twice in one arm is an error, not a silent overwrite. Run repeats
+with another `--seed`, which gives them their own task ids.
 
 ## Limits
 

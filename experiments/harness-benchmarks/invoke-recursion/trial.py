@@ -37,7 +37,8 @@ MAX_CHILD_STEPS = 8
 MAX_DEPTH = 2              # the root is depth 0; a child at MAX_DEPTH may not invoke
 MAX_INVOKES_PER_RUN = 16
 STORE_CAP_BYTES = 256 * 1024
-SCRIPT_DEADLINE_S = 900
+SCRIPT_DEADLINE_S = 900   # a whole run, waits on children included
+PROGRAM_SLICE_S = 30      # running between waits: the vm timeout cannot reach code after an await
 TOOL_OUTPUT_CHARS = 6000
 CHILD_REPLY_CHARS = 4000
 KEEP_FRACTION = 0.5        # compaction keeps a tail up to this share of the budget
@@ -131,6 +132,30 @@ class Ledger:
                 "invokes": self.invokes, "delegates": self.delegates, "refused": self.refused}
 
 
+class Watchdog:
+    """Kills a process that keeps running for `seconds` after being armed."""
+
+    def __init__(self, proc, seconds):
+        self.proc, self.seconds = proc, seconds
+        self.timer = None
+        self.fired = False
+
+    def _fire(self):
+        self.fired = True
+        self.proc.kill()
+
+    def arm(self):
+        self.disarm()
+        self.timer = threading.Timer(self.seconds, self._fire)
+        self.timer.daemon = True
+        self.timer.start()
+
+    def disarm(self):
+        if self.timer is not None:
+            self.timer.cancel()
+            self.timer = None
+
+
 class Agent:
     def __init__(self, arm, model_call, ledger, budget, files, depth=0, system=SYSTEM):
         self.arm, self.model_call, self.ledger = arm, model_call, ledger
@@ -140,6 +165,7 @@ class Agent:
         self.store = {} if arm == "invoke" else None
         self.turn = 0
         self.answer = None
+        self.turn_context = []
         self.tools = tools_for(arm, depth)
 
     def show(self, message):
@@ -184,8 +210,11 @@ class Agent:
         """Gives the agent `text` and runs until it replies in text or answers. Returns the reply."""
         self.turn += 1
         self.show({"role": "user", "content": text})
-        for _ in range(max_steps):
+        for step in range(max_steps):
             self.compact()
+            if step == 0:
+                # What the model had in context when it first saw this turn.
+                self.turn_context = [m.get("content") or "" for m in self.messages]
             reply = self.call_model(self.messages, self.tools)
             calls = reply.get("tool_calls") or []
             self.show({"role": "assistant", "content": reply.get("content"), **({"tool_calls": calls} if calls else {})})
@@ -206,6 +235,9 @@ class Agent:
         except json.JSONDecodeError as error:
             self.ledger.refuse("malformed_arguments")
             return json.dumps({"error": f"arguments are not JSON: {error}"})
+        if not isinstance(args, dict):
+            self.ledger.refuse("malformed_arguments")
+            return json.dumps({"error": "arguments must be a JSON object"})
         if name not in {t["function"]["name"] for t in self.tools}:
             self.ledger.refuse("unknown_tool")
             return json.dumps({"error": f"no tool named {name}"})
@@ -251,11 +283,16 @@ class Agent:
                                 stderr=subprocess.PIPE, text=True, env={"PATH": os.environ.get("PATH", "")})
         killer = threading.Timer(SCRIPT_DEADLINE_S, proc.kill)
         killer.start()
+        # The program runs whenever it holds control: from the start, and after
+        # each answer. It hands control back by asking for an invoke.
+        slice_ = Watchdog(proc, PROGRAM_SLICE_S)
         invokes = 0
         try:
             proc.stdin.write(json.dumps(req) + "\n")
             proc.stdin.flush()
+            slice_.arm()
             for line in proc.stdout:
+                slice_.disarm()
                 message = json.loads(line)
                 if message["type"] == "invoke":
                     invokes += 1
@@ -271,17 +308,23 @@ class Agent:
                         reply["value"] = self.child(message["prompt"], message.get("inputs"), "invoke_child")
                     proc.stdin.write(json.dumps(reply) + "\n")
                     proc.stdin.flush()
+                    slice_.arm()
                     continue
                 if message.get("store_error"):
-                    self.ledger.refuse("store_cap")
+                    self.ledger.refuse("store_refused")
                 elif "store" in message:
                     self.store = message["store"]
                 outcome = {k: message.get(k) for k in ("result", "console", "error")}
                 if message.get("store_error"):
                     outcome["store_error"] = message["store_error"]
                 return json.dumps(outcome)
+            if slice_.fired:
+                self.ledger.refuse("program_slice")
+                return json.dumps({"error": f"the program was stopped: it ran for {PROGRAM_SLICE_S}s "
+                                            "without waiting on invoke"})
             return json.dumps({"error": "the program was stopped: " + (proc.stderr.read()[-500:] or "deadline")})
         finally:
+            slice_.disarm()
             killer.cancel()
             proc.kill()
             proc.wait()
@@ -297,21 +340,31 @@ def run_task(task, arm, model_call, budget):
     agent = Agent(arm, model_call, ledger, budget, files={})
     started = time.monotonic()
     error = None
+    beyond_window = None
     try:
         for day in task.days:
             agent.run_turn(day)
         agent.run_turn(task.question)
+        # Only a question whose source days had left the context tests recall.
+        beyond_window = not all(any(text in content for content in agent.turn_context)
+                                for text in task.source_texts())
     except Exception as exc:  # recorded per run; one failed run does not end the trial
         error = f"{type(exc).__name__}: {exc}"
     answer = agent.answer
     return {"arm": arm, "task": task.seed, "kind": task.kind, "days": len(task.days), "budget": budget,
+            "beyond_window": beyond_window,
             "expected": task.expected, "answer": answer,
             "correct": answer is not None and workload.normalize(answer) == workload.normalize(task.expected),
             "seconds": round(time.monotonic() - started, 1), "error": error, **ledger.row()}
 
 
 def control_model(arm):
-    """A scripted model that plays each arm the intended way, for plumbing checks."""
+    """A scripted model that plays each arm the intended way, for plumbing checks.
+
+    It keeps each city's rows apart (a file per city, or a list per city in the
+    store) and reads back only what the question needs, so no read passes the
+    output cap however long the logbook is.
+    """
 
     def reply_text(text):
         return {"role": "assistant", "content": text}
@@ -323,31 +376,58 @@ def control_model(arm):
             "function": {"name": name, "arguments": json.dumps(args)}}]}
     call.n = 0
 
+    def cities_for(question):
+        found = workload.TOTAL_Q.search(question) or workload.CRATE_Q.search(question)
+        return [found.group(1)] if found else list(workload.CITIES)
+
     def model(messages, tools):
         if tools is None:
             return reply_text("The logbook entries so far were recorded.")
         if messages[0]["content"] == CHILD_SYSTEM:
             return reply_text("child-ok")
-        last = messages[-1]
-        asked = next(m["content"] for m in reversed(messages)
-                     if m["role"] == "user" and not m["content"].startswith(SUMMARY_MARK))
-        if last["role"] == "user":
-            if asked.startswith("Logbook"):
-                if arm == "invoke":
-                    return call("run_script", {"code": f"store.log = (store.log || []).concat([{json.dumps(asked)}]);\nreturn store.log.length;"})
-                return call("append_file", {"path": "log.txt", "text": asked + "\n"})
-            if arm == "invoke":
-                return call("run_script", {"code": "const child = await invoke('Reply child-ok.', {n: 1});\n"
-                                                   "return {log: store.log, child, seen: history.filter(h => h.role === 'user').length};"})
-            return call("read_file", {"path": "log.txt"})
+        start = max(i for i, m in enumerate(messages)
+                    if m["role"] == "user" and not m["content"].startswith(SUMMARY_MARK))
+        asked = messages[start]["content"]
+        results = [m["content"] for m in messages[start + 1:] if m["role"] == "tool"]
         if asked.startswith("Logbook"):
+            lines = [(city, workload.day_text(day, [(crate, city, kg)]))
+                     for day, crate, city, kg in workload.parse(asked)]
+            if arm == "invoke":
+                if results:
+                    return reply_text("noted")
+                return call("run_script", {"code": (
+                    "store.byCity = store.byCity || {};\n"
+                    f"for (const [city, line] of {json.dumps(lines)}) "
+                    "(store.byCity[city] = store.byCity[city] || []).push(line);\n"
+                    "return true;")})
+            if len(results) < len(lines):
+                city, line = lines[len(results)]
+                return call("append_file", {"path": f"{city}.txt", "text": line + "\n"})
             return reply_text("noted")
-        content = last["content"]
+        cities = cities_for(asked)
         if arm == "invoke":
-            result = json.loads(content)["result"]
-            assert result["child"] == "child-ok" and result["seen"] >= len(result["log"]), result
-            content = " ".join(result["log"])
-        value = workload.answer_for(asked, workload.parse(content))
+            if not results:
+                single = json.dumps(cities[0] if len(cities) == 1 else None)
+                return call("run_script", {"code": (
+                    "const child = await invoke('Reply child-ok.', {n: 1});\n"
+                    "const by = store.byCity || {};\n"
+                    "const totals = Object.fromEntries(Object.entries(by).map(([c, ls]) =>\n"
+                    "  [c, ls.reduce((sum, l) => sum + Number(/, (\\d+) kg/.exec(l)[1]), 0)]));\n"
+                    f"const city = {single};\n"
+                    "return {child, seen: history.filter(h => h.role === 'user').length, totals,\n"
+                    "        lines: city ? by[city] || [] : []};")})
+            result = json.loads(results[0])["result"]
+            assert result["child"] == "child-ok" and result["seen"] > 0, result
+            if len(cities) > 1:
+                best = max(result["totals"].values())
+                winners = [c for c, kg in result["totals"].items() if kg == best]
+                value = winners[0] if len(winners) == 1 else None
+            else:
+                value = workload.answer_for(asked, workload.parse(" ".join(result["lines"])))
+            return call("answer", {"value": value or "unknown"})
+        if len(results) < len(cities):
+            return call("read_file", {"path": f"{cities[len(results)]}.txt"})
+        value = workload.answer_for(asked, workload.parse(" ".join(results)))
         return call("answer", {"value": value or "unknown"})
 
     def with_usage(messages, tools):
@@ -398,8 +478,8 @@ def main():
                         "(default: the INVOKE_TRIAL_API_KEY variable)")
     parser.add_argument("--output", type=Path, required=True, help="new JSON-lines results file")
     parser.add_argument("--tasks", type=int, default=6)
-    parser.add_argument("--days", type=int, default=40)
-    parser.add_argument("--budget", type=int, default=4000, help="context budget, in estimated tokens")
+    parser.add_argument("--days", type=int, default=60)
+    parser.add_argument("--budget", type=int, default=2000, help="context budget, in estimated tokens")
     parser.add_argument("--seed", type=int, default=105)
     parser.add_argument("--arms", nargs="+", choices=ARMS, default=list(ARMS))
     args = parser.parse_args()

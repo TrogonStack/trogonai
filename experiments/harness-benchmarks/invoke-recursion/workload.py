@@ -27,6 +27,10 @@ class Task:
     days: tuple
     question: str
     expected: str
+    source_days: tuple   # the days the answer depends on
+
+    def source_texts(self):
+        return tuple(self.days[day - 1] for day in self.source_days)
 
 
 def day_text(day, rows):
@@ -78,7 +82,7 @@ def normalize(answer):
     return text
 
 
-def make_task(seed, days=40):
+def make_task(seed, days=60):
     rng = random.Random(seed)
     crates = set()
     logbook = []
@@ -93,6 +97,7 @@ def make_task(seed, days=40):
     all_rows = parse(" ".join(logbook))
     kind = KINDS[seed % len(KINDS)]
     question = None
+    source_days = tuple(range(1, days + 1))
     if kind == "heaviest":
         question = ("Question: which city received the greatest total weight across the whole "
                     "logbook? Use the answer tool with the city name only.")
@@ -101,6 +106,7 @@ def make_task(seed, days=40):
     if kind == "crate_on":
         # A day from the first quarter: compacted long before the question arrives.
         day, crate, city, _ = rng.choice([r for r in all_rows if r[0] <= max(1, days // 4)])
+        source_days = (day,)
         question = (f"Question: which crate was shipped to {city} on day {day}? "
                     "Use the answer tool with the crate id only.")
     if kind == "total_to":
@@ -109,4 +115,5 @@ def make_task(seed, days=40):
                     "logbook? Use the answer tool with the number only.")
     expected = answer_for(question, all_rows)
     assert expected is not None, (seed, question)
-    return Task(seed=seed, kind=kind, days=tuple(logbook), question=question, expected=expected)
+    return Task(seed=seed, kind=kind, days=tuple(logbook), question=question, expected=expected,
+                source_days=source_days)
