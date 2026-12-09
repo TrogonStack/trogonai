@@ -5,7 +5,7 @@ use std::time::Duration;
 use acp_nats::{AcpPrefix, AgentHandler as _, Bridge, Config, NatsConfig};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{Implementation, InitializeRequest};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use board_acp_worker::{PermissionPolicy, TaskClient, WorkerSettings};
 use clap::Parser;
 use tokio_util::sync::CancellationToken;
@@ -73,7 +73,7 @@ async fn main() -> Result<()> {
         PermissionPolicy::Deny
     };
     let client = Arc::new(TaskClient::new(policy));
-    let client_task = tokio::spawn(acp_nats::client::run(nats, client.clone(), bridge.clone()));
+    let mut client_task = tokio::spawn(acp_nats::client::run(nats, client.clone(), bridge.clone()));
 
     let initialize = InitializeRequest::new(ProtocolVersion::V1)
         .client_info(Implementation::new("board-acp-worker", env!("CARGO_PKG_VERSION")));
@@ -100,7 +100,20 @@ async fn main() -> Result<()> {
         wait: args.wait,
         cwd,
     };
-    board_acp_worker::run(&board, bridge.as_ref(), &client, &settings, &stop).await;
-    client_task.abort();
-    Ok(())
+    // Without the client task nobody receives the agent's updates or answers
+    // its permission requests, so its end stops the worker: the current task
+    // is released and the process fails for its supervisor to restart.
+    let worker = board_acp_worker::run(&board, bridge.as_ref(), &client, &settings, &stop);
+    tokio::pin!(worker);
+    tokio::select! {
+        () = &mut worker => {
+            client_task.abort();
+            Ok(())
+        }
+        ended = &mut client_task => {
+            stop.cancel();
+            worker.await;
+            bail!("the ACP client task ended ({ended:?}); agent updates can no longer be received")
+        }
+    }
 }
