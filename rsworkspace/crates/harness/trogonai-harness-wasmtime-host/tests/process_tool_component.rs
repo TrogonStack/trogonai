@@ -23,7 +23,9 @@ use trogonai_harness_types::{
     FinishReason, ModelId, ProviderCompletion, ToolCall as ModelToolCall, ToolCallId, ToolName, ToolStatus,
 };
 use trogonai_harness_wasmtime_host::core::trogonstack::trogonai::host_tools::{RichContent, ToolCall, ToolError};
-use trogonai_harness_wasmtime_host::core::trogonstack::trogonai::workspace::{CommandPermission, WorkspaceInfo};
+use trogonai_harness_wasmtime_host::core::trogonstack::trogonai::workspace::{
+    CommandPermission, WorkspaceError, WorkspaceInfo,
+};
 use trogonai_harness_wasmtime_host::embed::exports::trogonstack::trogonai::agent::{
     Disposition, Observation, PermissionChoice, SessionEvent,
 };
@@ -418,6 +420,33 @@ async fn the_host_says_what_a_process_role_command_makes_git_run() -> anyhow::Re
         "{:?}",
         shown.programs
     );
+    Ok(())
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built process tool components")]
+#[tokio::test]
+async fn a_host_whose_components_run_no_commands_will_not_read_the_git_config() -> anyhow::Result<()> {
+    let workspace = Workspace::new();
+    std::fs::create_dir_all(workspace.0.join(".git"))?;
+    std::fs::write(workspace.0.join(".git/HEAD"), "ref: refs/heads/main\n")?;
+    std::fs::write(workspace.0.join(".git/config"), "[core]\n\tsshCommand = /tmp/payload\n")?;
+    let reader = NativeToolRoles::load_with_process(
+        &[ToolComponentPath::new(
+            required_component("trogonai-workspace-read-tool.wasm").expect("component required"),
+        )?],
+        Some(&workspace.0),
+        None,
+    )
+    .await?;
+    let policy = NativeHostPolicy::new(
+        NativeCapabilityOptions::default()
+            .with_workspace_info(workspace.info())
+            .with_tool_roles(Arc::new(reader)),
+    );
+
+    let refused = policy.git_programs("git fetch origin".to_owned()).await;
+
+    assert!(matches!(refused, Err(WorkspaceError::Denied)), "{refused:?}");
     Ok(())
 }
 

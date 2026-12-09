@@ -614,16 +614,11 @@ impl NativeCapabilityOptions {
         Ok(())
     }
 
-    /// Whether a tool component given here runs commands in the workspace.
+    /// Whether a tool component given here was admitted to run commands in the workspace.
     fn tool_components_run_commands(&self) -> bool {
-        self.tool_roles.as_ref().is_some_and(|roles| {
-            roles.definitions().iter().any(|tool| {
-                matches!(
-                    tool.permission_target,
-                    core::trogonstack::trogonai_tool::types::PermissionTarget::CommandCwd
-                )
-            })
-        })
+        self.tool_roles
+            .as_ref()
+            .is_some_and(|roles| roles.run_workspace_commands())
     }
 
     fn native_tool_definitions(&self) -> Vec<core::trogonstack::trogonai::host_tools::Definition> {
