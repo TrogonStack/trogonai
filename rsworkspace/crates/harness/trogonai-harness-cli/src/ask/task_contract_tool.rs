@@ -83,13 +83,6 @@ impl TaskContractTool {
     ///
     /// Without `checker_for` the tool is not offered: a contract nobody can
     /// judge would hold the run to nothing.
-    #[cfg_attr(
-        dylint_lib = "trogon_dylint_lints",
-        allow(
-            fallible_new,
-            reason = "`TASK_CONTRACT_TOOL` is a shipped literal that is a valid tool name, so the name conversion cannot fail for any caller"
-        )
-    )]
     pub(crate) fn new(
         slot: ContractSlot,
         checker_for: Option<CheckerFor>,
@@ -98,7 +91,7 @@ impl TaskContractTool {
     ) -> Self {
         Self {
             spec: ToolSpec {
-                name: ToolName::new(TASK_CONTRACT_TOOL).expect("static name"),
+                name: const { ToolName::from_static(TASK_CONTRACT_TOOL) },
                 description: DESCRIPTION.into(),
                 input_schema: schema(),
                 risk: ToolRisk::Reversible,

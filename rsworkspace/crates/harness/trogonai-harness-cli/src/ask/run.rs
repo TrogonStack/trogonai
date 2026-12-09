@@ -3403,8 +3403,11 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
                 name.as_str()
             ))?;
         }
-        let shell_offered = trogonai_harness_types::ToolName::new("shell")
-            .is_ok_and(|shell| ctx.deps.tool_registry.get(&shell).is_some());
+        let shell_offered = ctx
+            .deps
+            .tool_registry
+            .get(&const { trogonai_harness_types::ToolName::from_static("shell") })
+            .is_some();
 
         let projection = advertise_within_mode(
             ctx.cfg.mode_registry,
@@ -3657,8 +3660,10 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
     // A `--tools` list can take the search away again, and a note sending the
     // agent to a tool it does not have would cost it a call every turn.
     config.session_history_note = ctx.session_history_note.clone().filter(|_| {
-        trogonai_harness_types::ToolName::new("search_session_history")
-            .is_ok_and(|name| ctx.deps.tool_registry.get(&name).is_some())
+        ctx.deps
+            .tool_registry
+            .get(&const { trogonai_harness_types::ToolName::from_static("search_session_history") })
+            .is_some()
     });
     config.notes_review = ctx
         .notes_review_earlier

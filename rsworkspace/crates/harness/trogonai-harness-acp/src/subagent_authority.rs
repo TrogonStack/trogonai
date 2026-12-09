@@ -14,8 +14,7 @@ use crate::active_session::ActiveSessionState;
 use crate::prompt::mcp_runtime_adapter::RuleRevocation;
 
 fn mcp_features_tool_name() -> ToolName {
-    ToolName::new(trogonai_harness_tooling::mcp_features::MCP_FEATURES)
-        .expect("the shipped `mcp_features` name is a valid tool name")
+    const { ToolName::from_static(trogonai_harness_tooling::mcp_features::MCP_FEATURES) }
 }
 
 /// [`HostResolver`] over one connection's active session.

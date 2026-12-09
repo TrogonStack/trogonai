@@ -1284,8 +1284,7 @@ impl RevokedTools for RuleRevocation<'_> {
 /// `mcp_features_tool_name`, for the same reason [`RuleRevocation`] is
 /// mirrored rather than imported.
 fn mcp_features_tool_name() -> ToolName {
-    ToolName::new(trogonai_harness_tooling::mcp_features::MCP_FEATURES)
-        .expect("the shipped `mcp_features` name is a valid tool name")
+    const { ToolName::from_static(trogonai_harness_tooling::mcp_features::MCP_FEATURES) }
 }
 
 /// Resolves the authority a headless `trogonai-agent ask` run's subagents inherit from

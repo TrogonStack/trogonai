@@ -31,7 +31,8 @@ use super::{MAX_APPROVAL_PROJECTION_BYTES, MAX_DELIVERY_CONTENT_BYTES};
 
 mod constants;
 
-use constants::{RUN_COMMAND_TOOL, TERMINAL_TOOL};
+use constants::TERMINAL_TOOL;
+use trogonai_harness_tooling::RUN_COMMAND_TOOL;
 
 /// What an approval is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -646,7 +647,7 @@ impl LiveAuthority<'_> {
     /// the permission a person granted when they allowed the command to run.
     fn judged_as(tool: &ToolName, kind: TargetKind) -> ToolName {
         if kind == TargetKind::CommandCwd && tool.as_str() == TERMINAL_TOOL {
-            return ToolName::new(RUN_COMMAND_TOOL).expect("run_command names a tool");
+            return const { ToolName::from_static(RUN_COMMAND_TOOL) };
         }
         tool.clone()
     }

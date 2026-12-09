@@ -208,7 +208,7 @@ pub fn skill_whole_content(
     model_output.push_str(trailer);
     model_output.push_str("\n</skill_content>");
 
-    let tool = ToolName::new("skill").expect("`skill` names a tool");
+    let tool = const { ToolName::from_static("skill") };
     let prepared = ModelOutput::prepare(&tool, &model_output, primary_budget);
     if prepared.as_str().len() > primary_budget.max_bytes {
         return SkillExecution::Failure(SkillOutput {

@@ -1685,7 +1685,7 @@ fn commit_lifecycle_terminal_detail(
     let tool_name = record
         .tool_name
         .clone()
-        .unwrap_or_else(|| ToolName::new("tool").expect("fallback tool name is valid"));
+        .unwrap_or(const { ToolName::from_static("tool") });
     if detail_index(store, record.entry.get()).is_err() {
         upsert_lifecycle_detail_start(
             store,
@@ -1826,8 +1826,10 @@ fn apply_provisional_lifecycle(
         );
         return Ok(LifecycleReduction::default());
     }
-    let fallback_name = ToolName::new("tool").expect("fallback tool name is valid");
-    let detail_name = provisional.tool_name.clone().unwrap_or_else(|| fallback_name.clone());
+    let detail_name = provisional
+        .tool_name
+        .clone()
+        .unwrap_or(const { ToolName::from_static("tool") });
     let entry_id = create_tool_activity(
         store,
         state,
@@ -2052,7 +2054,7 @@ fn apply_turn_finished_lifecycle(
         let tool_name = record
             .tool_name
             .clone()
-            .unwrap_or_else(|| ToolName::new("tool").expect("fallback tool name is valid"));
+            .unwrap_or(const { ToolName::from_static("tool") });
         if detail_index(store, fallback.entry.get()).is_err() {
             upsert_lifecycle_detail_start(
                 store,
@@ -2618,7 +2620,7 @@ impl TranscriptRuntime {
             let tool_name = record
                 .tool_name
                 .clone()
-                .unwrap_or_else(|| ToolName::new("tool").expect("fallback tool name is valid"));
+                .unwrap_or(const { ToolName::from_static("tool") });
             if detail_index(&self.store, entry.entry.get()).is_err() {
                 upsert_lifecycle_detail_start(
                     &mut self.store,

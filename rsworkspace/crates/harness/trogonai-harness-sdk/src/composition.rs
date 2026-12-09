@@ -105,8 +105,7 @@ pub(crate) async fn prepare(system: &System, reopen: Option<&SessionId>) -> Resu
         Arc::clone(&tracer),
     )?;
     let read_only = trogonai_harness_tools::builtin_tools::read_only_tools();
-    #[expect(clippy::expect_used, reason = "\"sdk-read-only\" is a valid mode name")]
-    let mode = ModeId::new("sdk-read-only").expect("static mode name");
+    let mode = const { ModeId::from_static("sdk-read-only") };
     let modes = Modes::new(
         mode.clone(),
         read_only,

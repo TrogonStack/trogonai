@@ -346,7 +346,7 @@ where
 
         let synthetic_call = ToolCall::local(
             ToolCallId::new(CHILD_TOOL_WORLD_CALL_ID).expect("a valid call id"),
-            ToolName::new("bash").expect("a valid tool name"),
+            const { ToolName::from_static("bash") },
             "{}".to_owned(),
         );
         let tool_machine_parts = self.ctx.tool_machine(&synthetic_call);
