@@ -179,11 +179,14 @@ impl ResolvedAdmission<'_> {
 
         let command = self.command_context(call, arguments, runs_command).await;
         let runs_repository_programs = self.runs_repository_programs(command.as_ref()).await;
-        let grants = current_grants(self.grants, runs_command, requests_reload(arguments));
-        let grants = match runs_repository_programs {
-            true => grants.current(|_| false),
-            false => grants,
+        let mut considered = match runs_repository_programs {
+            true => self.grants.current(|_| false),
+            false => self.grants.clone(),
         };
+        for grant in self.answered_now.map_or(&[][..], SessionGrants::grants) {
+            considered.allow(grant.clone());
+        }
+        let grants = current_grants(&considered, runs_command, requests_reload(arguments));
         let mut configured_ask = false;
         let mut all_by_rule = true;
         let mut used_grant = false;

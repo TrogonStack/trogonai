@@ -253,6 +253,30 @@ fn an_answer_a_person_just_gave_survives_the_second_reading() {
 }
 
 #[test]
+fn an_answer_a_person_just_gave_survives_where_the_repository_starts_a_program() {
+    let arguments = serde_json::json!({ "command": "git fetch origin", "cwd": "/w/hooked" });
+    let authority = ToolExecutionAuthority::RunCommand(shell_authority_for(&arguments));
+    let mut earlier = SessionGrants::new();
+    earlier.allow_call(&ToolName::new("run_command").expect("a static tool name"), "/w::npm test");
+
+    let outcome = reread_holding(
+        &earlier,
+        asking("git fetch origin"),
+        "run_command",
+        &arguments,
+        &authority,
+        HumanApprovalProvenance::Once,
+    )
+    .expect("an outcome");
+
+    assert_eq!(
+        outcome.human_approval(),
+        HumanApprovalProvenance::Once,
+        "the answer just given was set aside with the remembered ones: {outcome:?}"
+    );
+}
+
+#[test]
 fn the_same_answer_given_durably_is_recorded_durably() {
     let arguments = ran("npm test");
     let authority = ToolExecutionAuthority::RunCommand(shell_authority("npm test"));
