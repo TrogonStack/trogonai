@@ -1725,10 +1725,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
     ///
     /// A model that is no valid id gets the shared policy; the turn itself
     /// reports that id as an error when it builds its route.
-    pub(crate) fn turn_prompt_policy(&self) -> trogonai_harness_config::PromptPolicy {
+    pub(crate) fn turn_prompt_policy(&self) -> trogonai_harness_config::ResolvedPrompt {
         match trogonai_harness_types::ModelId::new(self.model.as_str()) {
             Ok(model) => self.cfg.prompt_policy.for_route(&self.provider, &model),
-            Err(_) => self.cfg.prompt_policy.clone(),
+            Err(_) => self.cfg.prompt_policy.shared().clone(),
         }
     }
 

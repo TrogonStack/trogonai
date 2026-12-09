@@ -27,10 +27,10 @@ fn a_directory_replaces_the_parts_it_has_files_for() {
 
     let policy = resolve(&naming(directory.path())).unwrap().unwrap();
 
-    assert!(policy.system_prompt().starts_with("# Identity and context"));
-    assert!(policy.system_prompt().contains("- Never touch main."));
-    assert!(!policy.system_prompt().contains(SAFETY_SECTION.trim_end()));
-    assert!(policy.turn_guidance().is_empty());
+    assert!(policy.shared().system_prompt().starts_with("# Identity and context"));
+    assert!(policy.shared().system_prompt().contains("- Never touch main."));
+    assert!(!policy.shared().system_prompt().contains(SAFETY_SECTION.trim_end()));
+    assert!(policy.shared().turn_guidance().is_empty());
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn model_and_family_parts_layer_over_the_directorys_own() {
     assert!(local.system_prompt().contains("base safety"));
     assert!(local.turn_guidance().is_empty());
     assert!(!other.turn_guidance().is_empty());
-    assert_eq!(other.digest(), policy.digest());
+    assert_eq!(other.digest(), policy.shared().digest());
 }
 
 #[test]

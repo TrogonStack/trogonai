@@ -5,9 +5,9 @@ fn a_policy_has_no_turn_guidance_unless_given_one() {
     let plain = PromptPolicy::new("system");
     let guided = plain.clone().with_turn_guidance("guidance");
 
-    assert_eq!(plain.turn_guidance(), "");
-    assert_eq!(guided.turn_guidance(), "guidance");
-    assert_eq!(guided.system_prompt(), "system");
+    assert_eq!(plain.shared().turn_guidance(), "");
+    assert_eq!(guided.shared().turn_guidance(), "guidance");
+    assert_eq!(guided.shared().system_prompt(), "system");
 }
 
 #[test]
@@ -38,10 +38,10 @@ fn response_language_failure_notice_matches_orchestrator() {
 fn the_digest_names_the_prompt_and_guidance() {
     let policy = PromptPolicy::new("system").with_turn_guidance("guidance");
 
-    assert_ne!(policy.digest(), PromptPolicy::new("system").digest());
+    assert_ne!(policy.shared().digest(), PromptPolicy::new("system").shared().digest());
     assert_ne!(
-        PromptPolicy::new("ab").with_turn_guidance("c").digest(),
-        PromptPolicy::new("a").with_turn_guidance("bc").digest()
+        PromptPolicy::new("ab").with_turn_guidance("c").shared().digest(),
+        PromptPolicy::new("a").with_turn_guidance("bc").shared().digest()
     );
 }
 
@@ -79,16 +79,18 @@ fn a_turn_runs_under_its_models_variant_before_its_familys() {
 }
 
 #[test]
-fn a_resolved_policy_carries_no_variants_and_digests_its_own_text() {
+fn a_resolved_prompt_digests_its_own_text() {
     let policy = scoped();
 
     let other = policy.for_route(&ProviderId::Gateway, &model("local-small-model"));
     let family = policy.for_route(&ProviderId::Gateway, &model("anthropic/claude-haiku-5-5"));
 
-    assert!(other.variants.is_empty());
     assert_eq!(
         other.digest(),
-        PromptPolicy::new("base").with_turn_guidance("base guidance").digest()
+        PromptPolicy::new("base")
+            .with_turn_guidance("base guidance")
+            .shared()
+            .digest()
     );
     assert_ne!(family.digest(), other.digest());
 }

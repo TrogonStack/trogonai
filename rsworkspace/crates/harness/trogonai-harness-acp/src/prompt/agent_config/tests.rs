@@ -201,5 +201,8 @@ fn the_preamble_names_the_definition_its_prompt_came_from() {
 
     let config = build_agent_config(&handles, sections(), None);
 
-    assert_eq!(config.preamble.definition, Some(handles.cfg.prompt_policy.digest()));
+    assert_eq!(
+        config.preamble.definition,
+        Some(handles.cfg.prompt_policy.shared().digest())
+    );
 }

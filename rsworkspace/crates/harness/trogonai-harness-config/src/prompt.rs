@@ -10,17 +10,25 @@ pub use constants::{
     RESPONSE_LANGUAGE_CONTROL, RESPONSE_LANGUAGE_CORRECTION_CONTROL, RESPONSE_LANGUAGE_FAILURE_NOTICE,
 };
 
-/// The system prompt a session runs under, plus the guidance attached to each
-/// user turn.
+/// The prompts a session may run under: one shared prompt, plus variants for
+/// one model or one model family.
 ///
-/// A policy may carry variants for one model or one model family. A turn runs
-/// under [`PromptPolicy::for_route`], which picks the variant for the turn's
-/// model, so a session that switches models switches prompts with it.
+/// A policy holds no text a request can use directly. A turn gets its text
+/// from [`PromptPolicy::for_route`], which picks the variant for the model it
+/// is sent to, so code that builds a request cannot skip the choice, and a
+/// session that switches models switches prompts with it.
 #[derive(Clone)]
 pub struct PromptPolicy {
+    shared: ResolvedPrompt,
+    variants: Arc<[(PromptScope, ResolvedPrompt)]>,
+}
+
+/// The system prompt one turn runs under, plus the guidance attached to its
+/// user turn.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ResolvedPrompt {
     system_prompt: Arc<str>,
     turn_guidance: Arc<str>,
-    variants: Arc<[(PromptScope, PromptPolicy)]>,
 }
 
 /// Which models a prompt variant is for.
@@ -37,8 +45,10 @@ impl PromptPolicy {
     #[must_use]
     pub fn new(system_prompt: impl Into<Arc<str>>) -> Self {
         Self {
-            system_prompt: system_prompt.into(),
-            turn_guidance: Arc::from(""),
+            shared: ResolvedPrompt {
+                system_prompt: system_prompt.into(),
+                turn_guidance: Arc::from(""),
+            },
             variants: Arc::from([]),
         }
     }
@@ -49,37 +59,37 @@ impl PromptPolicy {
     /// differently: an instruction they ignore at the top of the request, they
     /// follow when it sits beside the request it applies to.
     #[must_use]
-    pub fn with_turn_guidance(self, turn_guidance: impl Into<Arc<str>>) -> Self {
-        Self {
-            turn_guidance: turn_guidance.into(),
-            ..self
-        }
+    pub fn with_turn_guidance(mut self, turn_guidance: impl Into<Arc<str>>) -> Self {
+        self.shared.turn_guidance = turn_guidance.into();
+        self
     }
 
-    /// The same policy, with `variant` used for the models `scope` names.
+    /// The same policy, with `variant`'s shared prompt used for the models
+    /// `scope` names.
     ///
-    /// A later variant for the same scope replaces an earlier one. The
-    /// variant's own variants are dropped: it is used as given.
+    /// A later variant for the same scope replaces an earlier one, and the
+    /// variant's own variants are not carried over.
     #[must_use]
     pub fn with_variant(self, scope: PromptScope, variant: Self) -> Self {
-        let variant = variant.without_variants();
         let mut variants: Vec<_> = self
             .variants
             .iter()
             .filter(|(existing, _)| *existing != scope)
             .cloned()
             .collect();
-        variants.push((scope, variant));
-        let variants = variants.into();
-        Self { variants, ..self }
+        variants.push((scope, variant.shared));
+        Self {
+            variants: variants.into(),
+            ..self
+        }
     }
 
-    /// The policy a turn on `model`, reached through `provider`, runs under:
-    /// the model's own variant, else its family's, else this policy.
+    /// What a turn on `model`, reached through `provider`, runs under: the
+    /// model's own variant, else its family's, else the shared prompt.
     ///
     /// The family is the one [`ModelProfile::for_route`] resolves.
     #[must_use]
-    pub fn for_route(&self, provider: &ProviderId, model: &ModelId) -> Self {
+    pub fn for_route(&self, provider: &ProviderId, model: &ModelId) -> ResolvedPrompt {
         let variant = |matches: &dyn Fn(&PromptScope) -> bool| {
             self.variants
                 .iter()
@@ -91,23 +101,27 @@ impl PromptPolicy {
                 let family = ModelProfile::for_route(provider, model).family;
                 variant(&|scope| *scope == PromptScope::Family(family))
             })
-            .unwrap_or_else(|| self.clone().without_variants())
+            .unwrap_or_else(|| self.shared.clone())
     }
 
-    fn without_variants(self) -> Self {
-        Self {
-            variants: Arc::from([]),
-            ..self
-        }
+    /// The prompt for a model that has no variant.
+    ///
+    /// For code with no model to ask about; a turn sent to a model uses
+    /// [`PromptPolicy::for_route`].
+    #[must_use]
+    pub fn shared(&self) -> &ResolvedPrompt {
+        &self.shared
     }
+}
 
-    /// The guidance attached to every user turn; empty when there is none.
+impl ResolvedPrompt {
+    /// The guidance attached to the user turn; empty when there is none.
     #[must_use]
     pub fn turn_guidance(&self) -> &str {
         &self.turn_guidance
     }
 
-    /// The prompt every model runs under.
+    /// The system prompt.
     #[must_use]
     pub fn system_prompt(&self) -> &str {
         &self.system_prompt
@@ -117,9 +131,7 @@ impl PromptPolicy {
     /// agent definition a turn ran under.
     ///
     /// Each text is length-prefixed, so moving words from one into the other
-    /// changes the digest. Variants are not part of it: digest the policy
-    /// [`PromptPolicy::for_route`] gives a turn to name what that turn ran
-    /// under.
+    /// changes the digest.
     #[must_use]
     pub fn digest(&self) -> ContentHash {
         let mut hasher = ContentHasher::new();
@@ -135,9 +147,18 @@ impl fmt::Debug for PromptPolicy {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("PromptPolicy")
+            .field("shared", &self.shared)
+            .field("variants", &self.variants)
+            .finish()
+    }
+}
+
+impl fmt::Debug for ResolvedPrompt {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ResolvedPrompt")
             .field("system_prompt", &self.system_prompt)
             .field("turn_guidance", &self.turn_guidance)
-            .field("variants", &self.variants)
             .finish()
     }
 }
