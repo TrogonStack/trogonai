@@ -1,5 +1,7 @@
 //! Profile selection and child identity follow the application's namespace.
 
+#![allow(clippy::expect_used)]
+
 use std::collections::BTreeMap;
 use std::path::Path;
 

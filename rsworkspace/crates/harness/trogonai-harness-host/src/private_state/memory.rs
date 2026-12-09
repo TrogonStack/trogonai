@@ -14,6 +14,8 @@ use std::task::{Poll, Waker};
 
 use async_trait::async_trait;
 
+use crate::lock;
+
 use super::{FileKind, HostFailureError, LeafName, Mode, Opened, PrivateDirHandle, PrivateFileHandle, Stat};
 
 /// The failures this host can be asked to produce.
@@ -59,13 +61,13 @@ impl FileSyncGate {
     /// Whether a file sync has reached the pause.
     #[must_use]
     pub fn entered(&self) -> bool {
-        self.state.lock().expect("file sync gate").entered
+        lock(&self.state).entered
     }
 
     /// Releases current and future syncs held by this gate.
     pub fn release(&self) {
         let waiters = {
-            let mut state = self.state.lock().expect("file sync gate");
+            let mut state = lock(&self.state);
             state.released = true;
             std::mem::take(&mut state.waiters)
         };
@@ -76,7 +78,7 @@ impl FileSyncGate {
 
     async fn wait(&self) {
         std::future::poll_fn(|cx| {
-            let mut state = self.state.lock().expect("file sync gate");
+            let mut state = lock(&self.state);
             if state.released {
                 return Poll::Ready(());
             }
@@ -220,11 +222,11 @@ impl Faults {
     }
 
     fn edit<T>(&self, change: impl FnOnce(&mut FaultState) -> T) -> T {
-        change(&mut self.state.lock().expect("no test panics while holding this"))
+        change(&mut lock(&self.state))
     }
 
     fn read(&self, question: impl FnOnce(&FaultState) -> bool) -> bool {
-        question(&self.state.lock().expect("no test panics while holding this"))
+        question(&lock(&self.state))
     }
 }
 
@@ -322,7 +324,7 @@ enum Entry {
 impl Entry {
     fn stat(&self) -> Stat {
         match self {
-            Self::File(file) => file.lock().expect("no test panics while holding this").stat(),
+            Self::File(file) => lock(file).stat(),
             Self::Dir(dir) => dir.own_stat(),
             Self::Symlink {
                 inode, device, at_ns, ..
@@ -439,9 +441,15 @@ impl MemoryPrivateDir {
 
     /// Puts a file there that something else also has a name for.
     pub fn put_linked_file(&self, name: &str, bytes: impl Into<Vec<u8>>, mode: Mode, links: u64) {
-        let file = self.new_file(bytes.into(), mode, links);
-        self.edit(|state| state.entries.insert(name.to_owned(), Entry::File(file)));
+        self.insert_file(name, bytes.into(), mode, links);
+    }
+
+    /// Puts a file there and hands back the file just put.
+    fn insert_file(&self, name: &str, bytes: Vec<u8>, mode: Mode, links: u64) -> Arc<Mutex<FileState>> {
+        let file = self.new_file(bytes, mode, links);
+        self.edit(|state| state.entries.insert(name.to_owned(), Entry::File(Arc::clone(&file))));
         self.touched();
+        file
     }
 
     /// Puts a symlink there, pointing at nothing this host can reach.
@@ -474,9 +482,7 @@ impl MemoryPrivateDir {
     #[must_use]
     pub fn read_through_link(&self, name: &str) -> Option<Vec<u8>> {
         self.edit(|state| match state.entries.get(name) {
-            Some(Entry::Symlink { target: Some(file), .. }) => {
-                Some(file.lock().expect("no test panics while holding this").bytes.clone())
-            }
+            Some(Entry::Symlink { target: Some(file), .. }) => Some(lock(file).bytes.clone()),
             _ => None,
         })
     }
@@ -513,9 +519,17 @@ impl MemoryPrivateDir {
     }
 
     /// Takes a file's lock, as another process would hold it.
+    ///
+    /// # Panics
+    ///
+    /// When no file has that name: the test asked for a lock on nothing.
+    #[expect(
+        clippy::expect_used,
+        reason = "naming a file that is not there is the test's own mistake"
+    )]
     pub fn hold_lock(&self, name: &str) {
         let file = self.file(name).expect("a file to lock");
-        file.lock().expect("no test panics while holding this").locked = true;
+        lock(&file).locked = true;
     }
 
     /// Releases a file's lock, as the process holding it would let go.
@@ -525,16 +539,24 @@ impl MemoryPrivateDir {
     /// succeeds while meaning nothing: [`PrivateFileHandle::unlock`] releases
     /// the lock its own handle holds, and a test that never took one holds
     /// none.
+    ///
+    /// # Panics
+    ///
+    /// When no file has that name: the test asked for a lock on nothing.
+    #[expect(
+        clippy::expect_used,
+        reason = "naming a file that is not there is the test's own mistake"
+    )]
     pub fn release_lock(&self, name: &str) {
         let file = self.file(name).expect("a file to unlock");
-        file.lock().expect("no test panics while holding this").locked = false;
+        lock(&file).locked = false;
     }
 
     /// What a file there contains, if a file is there.
     #[must_use]
     pub fn read(&self, name: &str) -> Option<Vec<u8>> {
         let file = self.file(name)?;
-        let bytes = file.lock().expect("no test panics while holding this").bytes.clone();
+        let bytes = lock(&file).bytes.clone();
         Some(bytes)
     }
 
@@ -542,7 +564,7 @@ impl MemoryPrivateDir {
     #[must_use]
     pub fn mode_of(&self, name: &str) -> Option<Mode> {
         let file = self.file(name)?;
-        let mode = file.lock().expect("no test panics while holding this").mode;
+        let mode = lock(&file).mode;
         Some(mode)
     }
 
@@ -556,7 +578,7 @@ impl MemoryPrivateDir {
     /// directory being reached for.
     #[must_use]
     pub fn dir(&self, name: &str) -> Option<Arc<Self>> {
-        let state = self.state.lock().expect("no test panics while holding this");
+        let state = lock(&self.state);
         match state.entries.get(name) {
             Some(Entry::Dir(dir)) => Some(Arc::clone(dir)),
             _ => None,
@@ -566,21 +588,15 @@ impl MemoryPrivateDir {
     /// Every name in the directory, in order.
     #[must_use]
     pub fn names(&self) -> Vec<String> {
-        self.state
-            .lock()
-            .expect("no test panics while holding this")
-            .entries
-            .keys()
-            .cloned()
-            .collect()
+        lock(&self.state).entries.keys().cloned().collect()
     }
 
     fn own_stat(&self) -> Stat {
-        let (modified_ns, changed_ns) = *self.times.lock().expect("no test panics while holding this");
+        let (modified_ns, changed_ns) = *lock(&self.times);
         Stat {
             kind: FileKind::Directory,
             links: 1,
-            mode: *self.mode.lock().expect("no test panics while holding this"),
+            mode: *lock(&self.mode),
             size: 0,
             inode: self.inode,
             device: self.identities.device,
@@ -593,12 +609,12 @@ impl MemoryPrivateDir {
     /// Records that the directory's own contents just changed.
     fn touched(&self) {
         let at = self.identities.moment();
-        let mut times = self.times.lock().expect("no test panics while holding this");
+        let mut times = lock(&self.times);
         *times = (at, at);
     }
 
     fn file(&self, name: &str) -> Option<Arc<Mutex<FileState>>> {
-        let state = self.state.lock().expect("no test panics while holding this");
+        let state = lock(&self.state);
         match state.entries.get(name) {
             Some(Entry::File(file)) => Some(Arc::clone(file)),
             _ => None,
@@ -606,7 +622,7 @@ impl MemoryPrivateDir {
     }
 
     fn edit<T>(&self, change: impl FnOnce(&mut DirState) -> T) -> T {
-        change(&mut self.state.lock().expect("no test panics while holding this"))
+        change(&mut lock(&self.state))
     }
 }
 
@@ -624,7 +640,7 @@ impl PrivateDirHandle for MemoryPrivateDir {
         if self.faults.read(|state| state.permissions) {
             return Err(HostFailureError::PermissionsUnsupported);
         }
-        *self.mode.lock().expect("no test panics while holding this") = mode;
+        *lock(&self.mode) = mode;
         Ok(())
     }
 
@@ -686,8 +702,7 @@ impl PrivateDirHandle for MemoryPrivateDir {
         if let Some(file) = existing {
             return Ok(Opened::Existing(self.handle(file)));
         }
-        self.put_file(name.as_str(), Vec::new(), mode);
-        let file = self.file(name.as_str()).expect("the file just created");
+        let file = self.insert_file(name.as_str(), Vec::new(), mode, 1);
         Ok(Opened::Created(self.handle(file)))
     }
 
@@ -748,12 +763,15 @@ impl PrivateDirHandle for MemoryPrivateDir {
             state.temp_names_minted += 1;
             state.temp_names_minted
         });
-        let name = LeafName::new(format!(".{base}.tmp.{minted:016x}")).expect("a leaf name with a leaf name inside it");
+        #[expect(
+            clippy::expect_used,
+            reason = "a leaf name with a dot prefix and a hex suffix is still a leaf name"
+        )]
+        let name = LeafName::new(format!(".{base}.tmp.{minted:016x}")).expect("a temp name is a leaf name");
         if self.edit(|state| state.entries.contains_key(name.as_str())) {
             return Err(HostFailureError::AlreadyExists);
         }
-        self.put_file(name.as_str(), Vec::new(), mode);
-        let file = self.file(name.as_str()).expect("the file just created");
+        let file = self.insert_file(name.as_str(), Vec::new(), mode, 1);
         Ok((name, self.handle(file)))
     }
 
@@ -842,7 +860,7 @@ struct MemoryPrivateFile {
 
 impl MemoryPrivateFile {
     fn edit<T>(&self, change: impl FnOnce(&mut FileState) -> T) -> T {
-        change(&mut self.file.lock().expect("no test panics while holding this"))
+        change(&mut lock(&self.file))
     }
 }
 
