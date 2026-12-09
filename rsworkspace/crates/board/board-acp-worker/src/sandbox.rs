@@ -63,7 +63,9 @@ use crate::constants::{
     ACP_HOST_AGENT_ENV, AGENT_PORT_ENV, HOST_STREAMS, INITIALIZE_RETRY, LEASE_GRANT_TIMEOUT, PROBE_HOLD,
     PROBE_INTERVAL, SANDBOX_WORKSPACE, SHA_LABEL, STDIO_BRIDGE_FLAG,
 };
-use crate::worker::{Claimed, Turn, WorkerSettings, claim, fail, initialize_request, run_passes, work};
+use crate::worker::{
+    Claimed, ClientEndedError, Turn, WorkerSettings, claim, fail, initialize_request, run_passes, work,
+};
 
 type TaskBridge = Bridge<async_nats::Client, SystemClock, NatsJetStreamClient>;
 
@@ -231,26 +233,10 @@ async fn run_in(
             if let Err(error) = turn.await {
                 warn!(error = format!("{error:#}"), "Could not settle the task after its ACP client ended");
             }
-            Err(anyhow::Error::new(ClientEnded(format!("{ended:?}"))))
+            Err(anyhow::Error::new(ClientEndedError(format!("{ended:?}"))))
         }
     }
 }
-
-/// The ACP client of a task's sandbox ended mid-turn. The worker stops on it.
-#[derive(Debug)]
-pub struct ClientEnded(String);
-
-impl std::fmt::Display for ClientEnded {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "the task's ACP client ended ({}); agent updates can no longer be received",
-            self.0
-        )
-    }
-}
-
-impl std::error::Error for ClientEnded {}
 
 /// Run `work` while renewing `task`'s claim, as [`tasks::hold`] does, from
 /// the expiry `thread` shows.

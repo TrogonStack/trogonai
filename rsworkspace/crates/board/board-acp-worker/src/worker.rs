@@ -19,7 +19,11 @@ use tracing::{info, warn};
 use crate::agent_client::TaskClient;
 use crate::constants::RETRY_AFTER;
 use crate::prompt::task_prompt;
-use crate::sandbox::ClientEnded;
+
+/// The ACP client of a task's sandbox ended mid-turn. The worker stops on it.
+#[derive(Debug, thiserror::Error)]
+#[error("the task's ACP client ended ({0}); agent updates can no longer be received")]
+pub struct ClientEndedError(pub(crate) String);
 
 /// Which tasks the worker takes and how it holds them.
 #[derive(Debug, Clone)]
@@ -167,7 +171,7 @@ pub(crate) async fn work(
 
 /// Run tasks one after another until `stop` fires. Errors from one task are
 /// logged and the worker claims again after a pause. An error means the
-/// worker cannot go on (see [`crate::sandbox::ClientEnded`]).
+/// worker cannot go on (see [`ClientEndedError`]).
 pub async fn run(
     board: &BoardClient,
     agent: &impl AgentHandler,
@@ -180,7 +184,7 @@ pub async fn run(
 
 /// Call `pass` until `stop` fires or a pass reports [`Turn::Stopped`]. A
 /// failed pass is logged and the next one starts after a pause, except a
-/// [`ClientEnded`], which ends the loop with that error.
+/// [`ClientEndedError`], which ends the loop with that error.
 pub(crate) async fn run_passes<F, Fut>(stop: &CancellationToken, mut pass: F) -> Result<()>
 where
     F: FnMut() -> Fut,
@@ -191,7 +195,7 @@ where
             Ok(Turn::Stopped) => break,
             Ok(Turn::Idle | Turn::Completed { .. }) => {}
             Ok(Turn::Failed { task, reason }) => warn!(%task, %reason, "Failed a task"),
-            Err(error) if error.is::<ClientEnded>() => return Err(error),
+            Err(error) if error.is::<ClientEndedError>() => return Err(error),
             Err(error) => {
                 warn!(
                     error = format!("{error:#}"),

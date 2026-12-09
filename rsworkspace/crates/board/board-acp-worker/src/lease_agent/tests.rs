@@ -22,9 +22,9 @@ fn settings_default_to_the_harness_agent_on_the_default_port() {
 
 #[cfg(unix)]
 fn executable(path: &std::path::Path) {
-    use std::os::unix::fs::PermissionsExt as _;
     std::fs::write(path, "#!/bin/sh\n").unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mode = <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755);
+    std::fs::set_permissions(path, mode).unwrap();
 }
 
 #[cfg(unix)]
