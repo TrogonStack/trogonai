@@ -266,6 +266,25 @@ class ScoreTests(unittest.TestCase):
         self.assertTrue(result["meets_bar"])
         self.assertIsNone(self.verdict(rows[2:]))
 
+    def test_a_run_that_failed_counts_as_a_failure_not_as_left_out(self):
+        failed = dict(self.row("invoke", 1, 40, beyond=None), correct=False, error="RuntimeError: down")
+        result = self.verdict([self.row("baseline", 1, 100), failed])
+        self.assertEqual((result["tasks"], result["excluded"]), (1, 0))
+        self.assertEqual(result["invoke_pass"], 0)
+        self.assertFalse(result["meets_bar"])
+
+    def test_a_run_that_fails_at_its_question_still_records_the_window(self):
+        def failing_at_question(messages, tools):
+            if any((m.get("content") or "").startswith("Question:") for m in messages):
+                raise RuntimeError("provider down")
+            return silent_model(messages, tools)
+
+        task = workload.make_task(105000)
+        row = trial.run_task(task, "baseline", failing_at_question, budget=2000)
+        self.assertEqual(row["error"], "RuntimeError: provider down")
+        self.assertIs(row["beyond_window"], True)
+        self.assertFalse(row["correct"])
+
 
 if __name__ == "__main__":
     unittest.main()

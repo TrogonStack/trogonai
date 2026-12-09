@@ -102,7 +102,8 @@ logbook length. The verdict applies ADR#0105's bar to the pairs where both
 questions were `beyond_window`: the invoke arm's pass rate is no lower than
 the baseline's, and it uses at least 30% fewer billed tokens in total. Pairs
 whose source days were still in context test nothing about recall; they are
-left out, and the scorecard says how many. When the provider returns no
+left out, and the scorecard says how many. A run that failed stays in as a
+failure, with its tokens. When the provider returns no
 usage, tokens are estimated from characters, and the verdict is
 inconclusive: an estimate does not settle the bar.
 

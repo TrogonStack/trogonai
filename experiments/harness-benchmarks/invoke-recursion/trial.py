@@ -380,12 +380,16 @@ def run_task(task, arm, model_call, budget):
     try:
         for day in task.days:
             agent.run_turn(day)
+        agent.turn_context = None
         agent.run_turn(task.question)
-        # Only a question whose source days had left the context tests recall.
-        beyond_window = not all(any(text in content for content in agent.turn_context)
-                                for text in task.source_texts())
     except Exception as exc:  # recorded per run; one failed run does not end the trial
         error = f"{type(exc).__name__}: {exc}"
+    # Only a question whose source days had left the context tests recall. It
+    # is known once the question was sent, even if the run failed after;
+    # before that it stays None, and the scorer counts the run as a failure.
+    if agent.turn_context is not None:
+        beyond_window = not all(any(text in content for content in agent.turn_context)
+                                for text in task.source_texts())
     answer = agent.answer
     return {"arm": arm, "task": task.seed, "kind": task.kind, "days": len(task.days), "budget": budget,
             "beyond_window": beyond_window,

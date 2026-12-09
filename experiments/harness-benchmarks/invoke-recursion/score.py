@@ -46,9 +46,14 @@ def paired(rows):
 
 
 def verdict(tasks):
-    """The bar over the pairs that tested recall. meets_bar is None when it cannot be settled."""
+    """The bar over the pairs that tested recall. meets_bar is None when it cannot be settled.
+
+    A pair is left out only when a run shows its source days were still in
+    context. A run that failed before its question (beyond_window is None)
+    stays in, as a failure: leaving it out would hide the failure.
+    """
     eligible = {task: arms for task, arms in tasks.items()
-                if all(arms[arm].get("beyond_window") for arm in ("baseline", "invoke"))}
+                if all(arms[arm].get("beyond_window") is not False for arm in ("baseline", "invoke"))}
     if not eligible:
         return None
     base = [arms["baseline"] for arms in eligible.values()]
