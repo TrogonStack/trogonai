@@ -54,7 +54,7 @@ replay is not worth building for that workload.
 - A replay that matched here could still be wrong in a live run if the
   workspace changed. The outcome in the state (exit code, status) is the only
   guard it models.
-- Only tool-call steps are ever replayed, as ADR#0104 requires. A reply
+- Only tool-call steps are ever replayed, as [ADR#0104](../../docs/adr/0104-recorded-steps-replace-model-calls-only-as-measured-candidates.md) requires. A reply
   that ends the turn, replies in text, or asks the provider to run a tool is
   counted as a model call and never replayed. So is the first step after a
   person steers. Local calls in a reply that also asked the provider to run a
