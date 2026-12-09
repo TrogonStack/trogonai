@@ -33,6 +33,7 @@ rcgen = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
+opentelemetry_sdk = { workspace = true }
 rcgen = { workspace = true }
 # Links ring next to aws-lc-rs so tests/tls_handshake.rs always meets the two-provider panic that connect prevents.
 rustls = { workspace = true, features = ["ring"] }

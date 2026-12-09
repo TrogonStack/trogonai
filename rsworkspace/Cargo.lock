@@ -12452,6 +12452,7 @@ dependencies = [
  "log",
  "nkeys",
  "opentelemetry",
+ "opentelemetry_sdk",
  "rcgen",
  "rustls",
  "serde",
