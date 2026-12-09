@@ -2863,7 +2863,7 @@ pub async fn load_conversation_recovery_state(
 ) -> Result<DurableSessionState, ConversationStorageError> {
     if read_conversation_metadata(store)
         .await?
-        .is_some_and(|metadata| metadata.schema_version >= crate::logical_read::METADATA_SCHEMA)
+        .is_some_and(|metadata| metadata.needs_logical_reader())
     {
         return Err(ConversationStorageError::InvalidMetadata);
     }

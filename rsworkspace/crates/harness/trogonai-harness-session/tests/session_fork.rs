@@ -207,13 +207,19 @@ impl Conversation {
     }
 
     fn append(&mut self, prompt: &str, harness: &Harness) {
+        self.append_turn(prompt, None, harness);
+    }
+
+    fn append_turn(&mut self, prompt: &str, definition: Option<ContentHash>, harness: &Harness) {
         let mut user = UserTurn::new(prompt);
         user.operations.push(TurnOperation {
             id: OperationId::new(prompt).expect("an operation id"),
             fingerprint: ContentHash::of(prompt.as_bytes()),
             answer: None,
         });
-        let turn = HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(user, format!("answer to {prompt}"))));
+        let mut answered = AssistantHistoryTurn::new(user, format!("answer to {prompt}"));
+        answered.definition = definition;
+        let turn = HistoryTurn::Assistant(Box::new(answered));
         block_on(self.native.append_event(
             Event::HistoryTurnCommitted(HistoryTurnCommitted {
                 conversation_language: self.native.state().conversation_language.clone(),
@@ -342,6 +348,18 @@ fn a_fork_can_be_forked_again() {
     let second = conversation.fork(&first, 2, &harness).expect("second fork");
     assert_eq!(conversation.prompts_of(&second, &harness), vec!["alpha"]);
     assert_eq!(conversation.prompts_of(&first, &harness), vec!["alpha", "bravo"]);
+}
+
+#[test]
+fn a_fork_of_turns_that_name_their_agent_definition_can_be_forked_again() {
+    let harness = Harness::new();
+    let mut conversation = Conversation::new(&harness, &[]);
+    for prompt in PROMPTS {
+        conversation.append_turn(prompt, Some(ContentHash::of(b"the shipped definition")), &harness);
+    }
+    let first = conversation.fork(&conversation.id, 3, &harness).expect("first fork");
+    let second = conversation.fork(&first, 2, &harness).expect("second fork");
+    assert_eq!(conversation.prompts_of(&second, &harness), vec!["alpha"]);
 }
 
 #[test]
