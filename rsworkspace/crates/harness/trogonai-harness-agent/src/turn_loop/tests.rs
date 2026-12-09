@@ -697,6 +697,15 @@ fn a_model_that_worked_in_silence_is_asked_what_it_did_once() {
 }
 
 #[test]
+fn a_model_that_worked_in_silence_with_no_step_left_is_not_asked_what_it_did() {
+    let mut silent = SilentAsks::new();
+
+    let ending = SilentStepEnding::of(&mut silent, "", Disposition::Completed, None, false, true);
+
+    assert_eq!(ending, SilentStepEnding::Settles);
+}
+
+#[test]
 fn a_step_the_provider_cut_short_is_not_asked_for_an_account() {
     let mut silent = SilentAsks::new();
 
