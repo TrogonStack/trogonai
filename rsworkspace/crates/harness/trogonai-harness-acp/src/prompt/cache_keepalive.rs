@@ -18,12 +18,13 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use futures_util::StreamExt;
 use trogonai_harness_config::configured_provider::Protocol;
 use trogonai_harness_contracts::provider::{ProviderRequest, StreamEvent, StreamProvider};
 use trogonai_harness_gateway::CacheTtl;
+use trogonai_harness_host::Clock;
 use trogonai_harness_host::http::HttpTransport;
 use trogonai_harness_host::trace_log;
 use trogonai_harness_types::{ProviderId, ProviderUsage};
@@ -74,22 +75,33 @@ impl std::fmt::Debug for CacheKeepAlive {
 }
 
 impl CacheKeepAlive {
-    /// Starts keeping the cache warm for `request`, sent at `sent_at`,
-    /// replacing any earlier keep-alive. Does nothing when no thread can be
-    /// started.
+    /// Starts keeping the cache warm for `request`, sent at `sent_at` on
+    /// `clock`, replacing any earlier keep-alive. Does nothing when no thread
+    /// can be started, as under `wasm32`.
     pub(crate) fn start(
         &self,
         provider: Arc<dyn StreamProvider>,
         request: ProviderRequest,
-        sent_at: Instant,
+        sent_at: Duration,
         schedule: Schedule,
+        clock: Arc<dyn Clock>,
     ) {
         self.stop();
         let (sender, receiver) = mpsc::channel();
         let usage = Arc::clone(&self.usage);
         let started = thread::Builder::new()
             .name("trogonai-acp-cache-keepalive".to_owned())
-            .spawn(move || keep_warm(provider.as_ref(), request, sent_at, schedule, &receiver, &usage));
+            .spawn(move || {
+                keep_warm(
+                    provider.as_ref(),
+                    clock.as_ref(),
+                    request,
+                    sent_at,
+                    schedule,
+                    &receiver,
+                    &usage,
+                )
+            });
         if started.is_ok() {
             *self.stop.borrow_mut() = Some(sender);
         }
@@ -125,7 +137,6 @@ pub(crate) fn maybe_start<Transport: HttpTransport + Clone + 'static>(handles: &
     if !keeps_a_five_minute_cache(&handles.connection.borrow().configured_providers, provider) {
         return;
     }
-    // Unset under `wasm32`, which has no clock to keep the schedule with.
     let Some(sent_at) = session.last_turn_request.sent_at() else {
         return;
     };
@@ -152,9 +163,13 @@ pub(crate) fn maybe_start<Transport: HttpTransport + Clone + 'static>(handles: &
         Arc::clone(&handles.host.clock),
         trogonai_harness_gateway::ModelPurpose::Auxiliary,
     );
-    session
-        .cache_keepalive
-        .start(Arc::new(provider), request, sent_at, Schedule::FIVE_MINUTE_CACHE);
+    session.cache_keepalive.start(
+        Arc::new(provider),
+        request,
+        sent_at,
+        Schedule::FIVE_MINUTE_CACHE,
+        Arc::clone(&handles.host.clock),
+    );
 }
 
 /// Whether `provider` is a configured Anthropic provider on the five-minute
@@ -189,13 +204,14 @@ pub(crate) async fn settle(session: &ActiveSessionState, host: &ServerHost) {
 
 fn keep_warm(
     provider: &dyn StreamProvider,
+    clock: &dyn Clock,
     mut request: ProviderRequest,
-    mut warmed_at: Instant,
+    mut warmed_at: Duration,
     schedule: Schedule,
     stop: &mpsc::Receiver<()>,
     usage: &Mutex<Vec<ProviderUsage>>,
 ) {
-    let idle_until = Instant::now() + schedule.max_idle;
+    let idle_until = clock.elapsed() + schedule.max_idle;
     request.options.max_output_tokens = Some(1);
     request.options.deadline = Some(schedule.deadline);
     loop {
@@ -203,11 +219,11 @@ fn keep_warm(
         if due >= idle_until {
             return;
         }
-        let wait = due.saturating_duration_since(Instant::now());
+        let wait = due.saturating_sub(clock.elapsed());
         if !matches!(stop.recv_timeout(wait), Err(RecvTimeoutError::Timeout)) {
             return;
         }
-        let started = Instant::now();
+        let started = clock.elapsed();
         let Some(spent) = futures_executor::block_on(resend(provider, request.clone())) else {
             return;
         };

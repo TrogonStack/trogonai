@@ -1,4 +1,5 @@
 use std::sync::Mutex;
+use std::time::{Instant, SystemTime};
 
 use trogonai_harness_contracts::provider::{EventStream, ProviderError, RequestOptions};
 use trogonai_harness_types::{Message, ModelId, ProviderCompletion};
@@ -79,6 +80,34 @@ const fn schedule(lifetime_ms: u64, lead_ms: u64, max_idle_ms: u64) -> Schedule 
     }
 }
 
+/// The host's monotonic clock, started a second before the test.
+struct Monotonic(Instant);
+
+impl Clock for Monotonic {
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.0.elapsed()
+    }
+}
+
+fn clock() -> Arc<dyn Clock> {
+    Arc::new(Monotonic(
+        Instant::now()
+            .checked_sub(Duration::from_secs(1))
+            .expect("the clock runs past one second"),
+    ))
+}
+
+/// Starts `keepalive` for a turn whose last request was sent `ago` before now.
+fn start_sent(keepalive: &CacheKeepAlive, model: &Arc<Model>, ago: Duration, schedule: Schedule) {
+    let clock = clock();
+    let sent_at = clock.elapsed().saturating_sub(ago);
+    keepalive.start(model.clone(), turn_request(), sent_at, schedule, clock);
+}
+
 /// Waits long enough for every re-send the schedule allows to have happened.
 fn settle_for(duration_ms: u64) {
     thread::sleep(Duration::from_millis(duration_ms));
@@ -88,7 +117,7 @@ fn settle_for(duration_ms: u64) {
 fn the_last_request_is_resent_for_one_token_before_expiry_until_the_idle_limit() {
     let model = Model::new(Some(9_000), false);
     let keepalive = CacheKeepAlive::default();
-    keepalive.start(model.clone(), turn_request(), Instant::now(), schedule(40, 20, 100));
+    start_sent(&keepalive, &model, Duration::ZERO, schedule(40, 20, 100));
     settle_for(400);
 
     let requests = model.requests();
@@ -108,7 +137,7 @@ fn the_last_request_is_resent_for_one_token_before_expiry_until_the_idle_limit()
 fn a_stopped_keepalive_sends_nothing() {
     let model = Model::new(Some(9_000), false);
     let keepalive = CacheKeepAlive::default();
-    keepalive.start(model.clone(), turn_request(), Instant::now(), schedule(150, 0, 10_000));
+    start_sent(&keepalive, &model, Duration::ZERO, schedule(150, 0, 10_000));
     keepalive.stop();
     settle_for(400);
 
@@ -119,7 +148,7 @@ fn a_stopped_keepalive_sends_nothing() {
 fn dropping_the_session_stops_the_keepalive() {
     let model = Model::new(Some(9_000), false);
     let keepalive = CacheKeepAlive::default();
-    keepalive.start(model.clone(), turn_request(), Instant::now(), schedule(150, 0, 10_000));
+    start_sent(&keepalive, &model, Duration::ZERO, schedule(150, 0, 10_000));
     drop(keepalive);
     settle_for(400);
 
@@ -130,7 +159,7 @@ fn dropping_the_session_stops_the_keepalive() {
 fn a_resend_that_misses_the_cache_is_the_last() {
     let model = Model::new(Some(0), false);
     let keepalive = CacheKeepAlive::default();
-    keepalive.start(model.clone(), turn_request(), Instant::now(), schedule(20, 10, 10_000));
+    start_sent(&keepalive, &model, Duration::ZERO, schedule(20, 10, 10_000));
     settle_for(300);
 
     assert_eq!(model.requests().len(), 1);
@@ -141,7 +170,7 @@ fn a_resend_that_misses_the_cache_is_the_last() {
 fn a_failed_resend_is_the_last() {
     let model = Model::new(Some(9_000), true);
     let keepalive = CacheKeepAlive::default();
-    keepalive.start(model.clone(), turn_request(), Instant::now(), schedule(20, 10, 10_000));
+    start_sent(&keepalive, &model, Duration::ZERO, schedule(20, 10, 10_000));
     settle_for(300);
 
     assert_eq!(model.requests().len(), 1);
@@ -153,8 +182,7 @@ fn a_turn_sent_long_ago_is_resent_at_once() {
     let model = Model::new(Some(9_000), false);
     let keepalive = CacheKeepAlive::default();
     // The turn's last request started 50 ms ago, so its entry is due now.
-    let sent_at = Instant::now().checked_sub(Duration::from_millis(50)).expect("clock");
-    keepalive.start(model.clone(), turn_request(), sent_at, schedule(60, 10, 30));
+    start_sent(&keepalive, &model, Duration::from_millis(50), schedule(60, 10, 30));
     settle_for(300);
 
     assert_eq!(model.requests().len(), 1);

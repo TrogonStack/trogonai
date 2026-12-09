@@ -333,15 +333,14 @@ pub struct LastTurnRequest(std::sync::Arc<std::sync::Mutex<Option<RecordedReques
 
 struct RecordedRequest {
     request: ProviderRequest,
-    /// When it was sent. A prompt cache entry's lifetime counts from the
-    /// start of the request that last wrote or read it. There is no clock to
-    /// read under `wasm32`, where nothing keeps the cache warm.
-    sent_at: Option<std::time::Instant>,
+    /// When it was sent, on the host's monotonic clock. A prompt cache
+    /// entry's lifetime counts from the start of the request that last wrote
+    /// or read it.
+    sent_at: std::time::Duration,
 }
 
 impl LastTurnRequest {
-    pub(crate) fn record(&self, request: ProviderRequest) {
-        let sent_at = (!cfg!(target_arch = "wasm32")).then(std::time::Instant::now);
+    pub(crate) fn record(&self, request: ProviderRequest, sent_at: std::time::Duration) {
         *self.0.lock().expect("last turn request lock") = Some(RecordedRequest { request, sent_at });
     }
 
@@ -350,8 +349,8 @@ impl LastTurnRequest {
     }
 
     /// When the recorded request was sent.
-    pub(crate) fn sent_at(&self) -> Option<std::time::Instant> {
-        self.0.lock().expect("last turn request lock").as_ref()?.sent_at
+    pub(crate) fn sent_at(&self) -> Option<std::time::Duration> {
+        Some(self.0.lock().expect("last turn request lock").as_ref()?.sent_at)
     }
 
     /// The recorded request extended with the reply that ended its turn.
