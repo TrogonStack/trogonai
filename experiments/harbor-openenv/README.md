@@ -142,7 +142,7 @@ The smoke asserts:
 
 ## Real-repo bug-fix tasks
 
-`realrepo/tasks` holds sixteen Harbor tasks built from upstream bug fixes in
+`realrepo/tasks` holds fifteen Harbor tasks built from upstream bug fixes in
 sqlglot, networkx, tomlkit, more-itertools and click, each graded by the fix's
 hidden tests. See [realrepo/README.md](realrepo/README.md).
 
