@@ -362,10 +362,7 @@ pub const MAX_HISTORY_TURNS: usize = 1024;
 /// The scope the turn's account of its diagnostics goes to.
 pub(crate) const LANGUAGE_DIAGNOSTICS_TRACE_SCOPE: &str = "lsp";
 
-/// How long a run of wordless tool steps goes before the model is asked to talk.
-pub(crate) const SILENT_STEP_RUN_BEFORE_SUMMARY: usize = 2;
-
-/// What the model is asked when it has run tools for a while without a word.
+/// What the model is asked when it ran tools and then ended without a word.
 pub const SUMMARIZE_WHAT_YOU_DID: &str = "Summarize what you just did.";
 
 /// How many times one turn sends a final answer back for a review of its changes.

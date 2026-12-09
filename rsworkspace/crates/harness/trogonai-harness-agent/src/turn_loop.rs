@@ -20,7 +20,7 @@ use crate::finalization::{
 use crate::gateway_step::UnusableAnswer;
 use crate::lifecycle::TurnCancelledError;
 use crate::loop_state::{
-    CommonStopState, LastWord, ParentTurnDeliveryState, SilentSteps, StepOpening, StepRequestInput, TurnLoopState,
+    CommonStopState, LastWord, ParentTurnDeliveryState, SilentAsks, StepOpening, StepRequestInput, TurnLoopState,
     TurnRecoveryPlan,
 };
 use crate::prompt_context::{GatewayRequestMessages, StepOverlay, step_overlay};
@@ -431,7 +431,7 @@ pub enum SilentStepEnding {
     LastWordFellThrough(LastWord),
     /// A last word said nothing, and is asked for once more.
     LastWordAskedAgain(LastWord),
-    /// The model is asked to say what it did, because it has not said in a while.
+    /// The model is asked to say what it did, because it ran tools and then ended without a word.
     AsksForAnAccount,
     /// The turn ends on what the model wrote.
     Settles,
@@ -445,11 +445,12 @@ impl SilentStepEnding {
     /// A last word is asked again only when `can_continue`: with no step left, the
     /// ask would end the turn on the step limit instead of the last word's own fallback.
     pub fn of(
-        silent: &mut SilentSteps,
+        silent: &mut SilentAsks,
         said: &str,
         disposition: Disposition,
         last_word: Option<LastWord>,
         can_continue: bool,
+        ran_tools: bool,
     ) -> Self {
         let spoke = !said.trim_matches(TRIMMED).is_empty();
         if let Some(last_word) = last_word
@@ -461,7 +462,7 @@ impl SilentStepEnding {
                 Self::LastWordFellThrough(last_word)
             };
         }
-        if silent.asks_for_a_summary(disposition == Disposition::Completed, spoke) {
+        if silent.asks_for_a_summary(disposition == Disposition::Completed, spoke, ran_tools) {
             return Self::AsksForAnAccount;
         }
         Self::Settles

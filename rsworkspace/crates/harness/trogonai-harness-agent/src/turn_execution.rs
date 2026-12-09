@@ -61,8 +61,7 @@ use crate::http_error_ending::{HttpFailureSeams, RefusedRequest, end_on_http_ref
 use crate::interruption::{InterruptedTurn, InterruptionRecord};
 use crate::lifecycle::{LifecycleContext, TurnCancelledError};
 use crate::loop_state::{
-    AbandonedToolStart, CommonStopState, LastWord, SUMMARIZE_WHAT_YOU_DID, StepRequestInput, TurnLoopStart,
-    TurnLoopStartError, TurnLoopState,
+    AbandonedToolStart, CommonStopState, LastWord, StepRequestInput, TurnLoopStart, TurnLoopStartError, TurnLoopState,
 };
 use crate::parallel_execution::InnerToolUsageSink;
 use crate::permission_recovery::exhausted_turn;
@@ -1884,11 +1883,12 @@ async fn run_step_loop(
                 )
             };
             match SilentStepEnding::of(
-                &mut state.silent_steps,
+                &mut state.silent_asks,
                 &said,
                 disposition,
                 opened.opening.last_word,
                 config.steps.limit.allows_step(step + 1),
+                suffix.ran_tools(),
             ) {
                 SilentStepEnding::LastWordFellThrough(last_word) => {
                     finish_failed_turn_with_notice(
@@ -1924,14 +1924,13 @@ async fn run_step_loop(
                     break 'step StepFlow::Again;
                 }
                 SilentStepEnding::AsksForAnAccount => {
-                    let silent_steps = state.silent_steps.run();
                     trace_log!(
                         seams.tracer,
                         AGENT_TRACE_SCOPE,
-                        "injecting continuation after {} silent tool steps",
-                        silent_steps
+                        "asking for an account of an empty answer after tool work"
                     );
-                    suffix.send_answer_back(answer.content.clone(), provider_replay, SUMMARIZE_WHAT_YOU_DID);
+                    // As above, the empty reply is not kept.
+                    suffix.append_user_continuation(crate::constants::SUMMARIZE_WHAT_YOU_DID);
                     break 'step StepFlow::Again;
                 }
                 SilentStepEnding::Settles => {}

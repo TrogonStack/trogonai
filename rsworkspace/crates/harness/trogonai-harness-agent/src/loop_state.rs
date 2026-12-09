@@ -535,7 +535,7 @@ pub struct TurnLoopState {
     /// The credential this turn's requests go out on.
     pub authorization: trogonai_harness_types::ProviderAuthorization,
     /// The steps in a row that ran tools without the model saying anything.
-    pub silent_steps: SilentSteps,
+    pub silent_asks: SilentAsks,
     /// The reviews of its own work this turn has asked the model for.
     pub finish_review: FinishReview,
     /// Whether this turn has kept the agent's notes up to date, when it keeps any.
@@ -656,7 +656,7 @@ impl TurnLoopState {
             },
             root_intent: root_intent(config, job)?,
             authorization: job.route.authorization.clone(),
-            silent_steps: SilentSteps::new(),
+            silent_asks: SilentAsks::new(),
             finish_review: FinishReview::new(),
             project_notes,
             empty_length_retry_output_tokens: None,
@@ -753,8 +753,7 @@ impl TurnLoopState {
     }
 }
 
-pub use crate::constants::SUMMARIZE_WHAT_YOU_DID;
-use crate::constants::{FINISH_REVIEW_LIMIT, FINISH_REVIEW_MIN_STEPS, SILENT_STEP_RUN_BEFORE_SUMMARY};
+use crate::constants::{FINISH_REVIEW_LIMIT, FINISH_REVIEW_MIN_STEPS};
 
 /// The reviews a turn asks for before it accepts the model's final answer.
 ///
@@ -803,46 +802,34 @@ impl FinishReview {
     }
 }
 
-/// The turn's account of steps that ran tools and said nothing.
+/// The asks a turn spends on answers that said nothing.
 ///
-/// Here the count cannot be read without the flags, so however the loop branches the model is
-/// asked to say what it did at most once, and for a silent last word at most once more.
+/// However the loop branches, the model is asked to say what it did at most once, and for a
+/// silent last word at most once more.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SilentSteps {
-    run: usize,
+pub struct SilentAsks {
     asked: bool,
     reasked: bool,
 }
 
-impl SilentSteps {
-    /// A turn that has not taken a step yet.
+impl SilentAsks {
+    /// A turn that has asked nothing yet.
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            run: 0,
             asked: false,
             reasked: false,
         }
     }
 
-    /// Records a step, and whether the model said anything of its own in it.
-    pub const fn stepped(&mut self, spoke: bool) {
-        self.run = if spoke { 0 } else { self.run + 1 };
-    }
-
-    /// How many steps in a row have run tools without a word.
-    #[must_use]
-    pub const fn run(&self) -> usize {
-        self.run
-    }
-
     /// Whether this step is the one that asks the model to say what it did.
     ///
+    /// A turn that ran tools and then ended without a word would leave the
+    /// person with no answer, however much the model narrated on the way.
     /// Answering yes spends the ask, because a turn that keeps asking the same
-    /// thing is a turn that never ends. A step the model spoke in, or one that
-    /// did not complete, is not a step to ask about.
-    pub const fn asks_for_a_summary(&mut self, completed: bool, spoke: bool) -> bool {
-        let asking = completed && !self.asked && !spoke && self.run >= SILENT_STEP_RUN_BEFORE_SUMMARY;
+    /// thing is a turn that never ends.
+    pub const fn asks_for_a_summary(&mut self, completed: bool, spoke: bool, ran_tools: bool) -> bool {
+        let asking = completed && !self.asked && !spoke && ran_tools;
         if asking {
             self.asked = true;
         }

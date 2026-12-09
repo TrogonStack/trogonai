@@ -284,14 +284,18 @@ fn resumed_saved_images_remain_work_without_plain_text() {
         .carrying(vec![image.clone()])
         .saving_images("saved-image");
     let job = recovering_job("", execution(memory.clone()));
-    let provider = Scripted::new(vec![vec![stopped(None)]]);
+    let provider = Scripted::new(vec![vec![stopped(None)], vec![stopped(None)]]);
     let mut rig = Rig::new();
     let mut metadata = trogonai_harness_gateway::capabilities::GatewayMetadata::default();
     metadata.features.vision = true;
     metadata.features.file_input = true;
     rig.catalog.capabilities = Some(Capabilities::resolve(job.route.model.as_str(), Some(&metadata)));
     rig.run(&a_config(), &job, &Serving(provider.clone())).unwrap();
-    assert_eq!(provider.requests.lock().unwrap().len(), 1);
+    assert_eq!(
+        provider.requests.lock().unwrap().len(),
+        2,
+        "asked once what it did, then left to end"
+    );
     assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
     let answer = durable(&rig);
     assert_eq!(answer.execution.tool_steps.len(), 1);
@@ -314,10 +318,14 @@ fn resumed_fragment_work_is_not_reclassified_as_an_empty_turn() {
         ),
     ]);
     let job = recovering_job("", execution(memory.clone()));
-    let provider = Scripted::new(vec![vec![stopped(None)]]);
+    let provider = Scripted::new(vec![vec![stopped(None)], vec![stopped(None)]]);
     let rig = Rig::new();
     rig.run(&a_config(), &job, &Serving(provider.clone())).unwrap();
-    assert_eq!(provider.requests.lock().unwrap().len(), 1);
+    assert_eq!(
+        provider.requests.lock().unwrap().len(),
+        2,
+        "asked once what it did, then left to end"
+    );
     assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
     let requests = provider.requests.lock().unwrap();
     assert!(requests[0].messages.iter().any(|message| matches!(
@@ -341,11 +349,16 @@ fn provider_executed_tool_work_can_complete_without_prose() {
             ..answering(None, FinishReason::ToolCalls)
         }))],
         vec![stopped(None)],
+        vec![stopped(None)],
     ]);
     let rig = Rig::new();
     rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
         .unwrap();
-    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+    assert_eq!(
+        provider.requests.lock().unwrap().len(),
+        3,
+        "asked once what it did, then left to end"
+    );
     assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
     let answer = durable(&rig);
     assert_eq!(answer.execution.tool_steps.len(), 1);
@@ -464,6 +477,7 @@ fn a_real_local_read_can_complete_without_assistant_prose() {
             ..answering(None, FinishReason::ToolCalls)
         }))],
         vec![stopped(None)],
+        vec![stopped(None)],
     ]);
     crate::step_dispatch::tests::with_permissive_tools(&config.cancel, |baseline| {
         let tools = ToolDispatchSeams {
@@ -481,7 +495,11 @@ fn a_real_local_read_can_complete_without_assistant_prose() {
         )
         .unwrap();
     });
-    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+    assert_eq!(
+        provider.requests.lock().unwrap().len(),
+        3,
+        "asked once what it did, then left to end"
+    );
     assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
     let answer = durable(&rig);
     assert_eq!(answer.execution.tool_steps.len(), 1);
