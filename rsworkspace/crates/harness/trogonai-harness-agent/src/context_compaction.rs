@@ -88,6 +88,12 @@ pub struct ContextCompactionRequest<'a> {
     pub telemetry: Option<&'a crate::turn_telemetry::TurnTelemetry>,
     /// Where each summary call is written down for `/trace`, failed ones included.
     pub network: Option<&'a dyn NetworkJournal>,
+    /// The last request the session sent on `model`, when the caller has one.
+    ///
+    /// A legacy compaction then asks for its summary by appending one
+    /// instruction to that request, so the provider can serve the whole
+    /// conversation from its prompt cache instead of reading it again.
+    pub cached_prefix: Option<&'a ProviderRequest>,
 }
 
 /// A compaction result the caller owns.
@@ -309,94 +315,30 @@ pub async fn compact(
                 return Err(ContextCompactionError::CompactionHandoffTooLarge);
             }
 
-            let chunk_source_tokens = request
-                .compactor_input_tokens
-                .map(|tokens| {
-                    if tokens <= SUMMARY_PROMPT_RESERVE_TOKENS {
-                        return Err(ContextCompactionError::CompactionSourceTooLarge);
-                    }
-                    Ok(tokens - SUMMARY_PROMPT_RESERVE_TOKENS)
-                })
-                .transpose()?;
-
-            let bounded_messages = split_oversized_semantic_messages(&semantic_messages, chunk_source_tokens)?;
-            let ranges = plan_summary_ranges(&bounded_messages, chunk_source_tokens)?;
-            if !ranges.is_empty() && summary_budget < ranges.len() {
-                return Err(ContextCompactionError::CompactionHandoffTooLarge);
-            }
-
-            if ranges.is_empty() {
-                trace_compaction_event(
-                    request.journal,
-                    request.tracer,
-                    Some(request.clock),
-                    request.trace,
-                    "summary_skipped",
-                    &format!(
-                        "reason=no_semantic_source source_messages={} compactable_messages={} fixed_handoff_tokens={}",
-                        source_messages.len(),
-                        source_messages.len(),
-                        fixed_handoff_tokens
-                    ),
-                );
-            } else {
-                trace_compaction_event(
-                    request.journal,
-                    request.tracer,
-                    Some(request.clock),
-                    request.trace,
-                    "provider_start",
-                    &format!(
-                        "model={} source_messages={} chunks={} fixed_handoff_tokens={} summary_budget_tokens={}",
-                        request.model.as_str(),
-                        source_messages.len(),
-                        ranges.len(),
-                        fixed_handoff_tokens,
-                        summary_budget
-                    ),
-                );
-            }
-
             stage = "summarize";
-            let mut summaries = Vec::with_capacity(ranges.len());
-            let mut total_usage = ToolUsage::default();
-            for range in ranges {
-                let source_text = render_semantic_messages(&bounded_messages[range.start..range.end]);
-                let call = run_summary_call(
-                    provider,
-                    &request,
-                    &source_text,
-                    request.accepted_tokens.saturating_mul(8).saturating_add(1),
-                )
-                .await?;
-                let (marked, diagnostics) = mark_summary_diagnostics(
-                    &call.text,
-                    &bounded_messages[range.start..range.end],
-                    request.retained_context,
-                );
-                if diagnostics.unverified_quotes > 0
-                    || diagnostics.no_source > 0
-                    || diagnostics.failed_as_success > 0
-                    || diagnostics.unsupported_identifiers > 0
-                {
-                    trace_compaction_event(
-                        request.journal,
-                        request.tracer,
-                        Some(request.clock),
-                        request.trace,
-                        "summary_diagnostics",
-                        &format!(
-                            "unverified_quotes={} no_source={} failed_as_success={} unsupported_identifiers={}",
-                            diagnostics.unverified_quotes,
-                            diagnostics.no_source,
-                            diagnostics.failed_as_success,
-                            diagnostics.unsupported_identifiers
-                        ),
-                    );
+            let cached = match (policy.as_ref(), request.cached_prefix) {
+                (None, Some(prefix)) if prefix.model == request.model && !semantic_messages.is_empty() => {
+                    cached_prefix_summary(provider, &request, prefix, &semantic_messages, summary_budget).await?
                 }
-                summaries.push(marked);
-                total_usage = total_usage.saturating_add(call.usage);
-            }
+                _ => None,
+            };
+            let (summaries, total_usage) = match cached {
+                Some(call) => (vec![call.text], call.usage),
+                None => {
+                    chunked_summaries(
+                        provider,
+                        &request,
+                        &mut stage,
+                        ChunkPlan {
+                            source_messages: source_messages.len(),
+                            semantic_messages: &semantic_messages,
+                            fixed_handoff_tokens,
+                            summary_budget,
+                        },
+                    )
+                    .await?
+                }
+            };
 
             stage = "finish";
             let handoff = if let Some(ref prepared) = policy {
@@ -482,6 +424,112 @@ pub async fn compact(
     }
 
     Err(ContextCompactionError::CompactionHandoffTooLarge)
+}
+
+/// What the quoted chunked summary path works from.
+struct ChunkPlan<'a> {
+    source_messages: usize,
+    semantic_messages: &'a [Message],
+    fixed_handoff_tokens: usize,
+    summary_budget: usize,
+}
+
+/// Summarises the semantic source as quoted transcript chunks, one call each.
+async fn chunked_summaries(
+    provider: &dyn StreamProvider,
+    request: &ContextCompactionRequest<'_>,
+    stage: &mut &'static str,
+    plan: ChunkPlan<'_>,
+) -> Result<(Vec<String>, ToolUsage), ContextCompactionError> {
+    let ChunkPlan {
+        source_messages,
+        semantic_messages,
+        fixed_handoff_tokens,
+        summary_budget,
+    } = plan;
+    *stage = "plan";
+    let chunk_source_tokens = request
+        .compactor_input_tokens
+        .map(|tokens| {
+            if tokens <= SUMMARY_PROMPT_RESERVE_TOKENS {
+                return Err(ContextCompactionError::CompactionSourceTooLarge);
+            }
+            Ok(tokens - SUMMARY_PROMPT_RESERVE_TOKENS)
+        })
+        .transpose()?;
+
+    let bounded_messages = split_oversized_semantic_messages(semantic_messages, chunk_source_tokens)?;
+    let ranges = plan_summary_ranges(&bounded_messages, chunk_source_tokens)?;
+    if !ranges.is_empty() && summary_budget < ranges.len() {
+        return Err(ContextCompactionError::CompactionHandoffTooLarge);
+    }
+
+    if ranges.is_empty() {
+        trace_compaction_event(
+            request.journal,
+            request.tracer,
+            Some(request.clock),
+            request.trace,
+            "summary_skipped",
+            &format!(
+                "reason=no_semantic_source source_messages={} compactable_messages={} fixed_handoff_tokens={}",
+                source_messages, source_messages, fixed_handoff_tokens
+            ),
+        );
+    } else {
+        trace_compaction_event(
+            request.journal,
+            request.tracer,
+            Some(request.clock),
+            request.trace,
+            "provider_start",
+            &format!(
+                "model={} source_messages={} chunks={} fixed_handoff_tokens={} summary_budget_tokens={}",
+                request.model.as_str(),
+                source_messages,
+                ranges.len(),
+                fixed_handoff_tokens,
+                summary_budget
+            ),
+        );
+    }
+
+    *stage = "summarize";
+    let mut summaries = Vec::with_capacity(ranges.len());
+    let mut total_usage = ToolUsage::default();
+    for range in ranges {
+        let source_text = render_semantic_messages(&bounded_messages[range.start..range.end]);
+        let call = run_summary_call(provider, request, &source_text, summary_max_bytes(request)).await?;
+        let (marked, diagnostics) = mark_summary_diagnostics(
+            &call.text,
+            &bounded_messages[range.start..range.end],
+            request.retained_context,
+        );
+        if diagnostics.unverified_quotes > 0
+            || diagnostics.no_source > 0
+            || diagnostics.failed_as_success > 0
+            || diagnostics.unsupported_identifiers > 0
+        {
+            trace_compaction_event(
+                request.journal,
+                request.tracer,
+                Some(request.clock),
+                request.trace,
+                "summary_diagnostics",
+                &format!(
+                    "unverified_quotes={} no_source={} failed_as_success={} unsupported_identifiers={}",
+                    diagnostics.unverified_quotes,
+                    diagnostics.no_source,
+                    diagnostics.failed_as_success,
+                    diagnostics.unsupported_identifiers
+                ),
+            );
+        }
+        summaries.push(marked);
+        total_usage = total_usage.saturating_add(call.usage);
+    }
+
+    Ok((summaries, total_usage))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -677,6 +725,22 @@ async fn run_summary_call(
     source_text: &str,
     max_bytes: usize,
 ) -> Result<SummaryCall, ContextCompactionError> {
+    run_summary_request(
+        provider,
+        request,
+        &|attempt| summary_provider_request(request, source_text, attempt),
+        max_bytes,
+    )
+    .await
+}
+
+/// Sends the summary request `build` makes for each attempt.
+async fn run_summary_request(
+    provider: &dyn StreamProvider,
+    request: &ContextCompactionRequest<'_>,
+    build: &dyn Fn(usize) -> ProviderRequest,
+    max_bytes: usize,
+) -> Result<SummaryCall, ContextCompactionError> {
     let mut usage = ToolUsage::default();
     for attempt in 0..2 {
         if request.cancel.is_cancelled() {
@@ -691,7 +755,7 @@ async fn run_summary_call(
             return Err(ContextCompactionError::Cancelled);
         }
         let mut capture = StreamCapture::new(max_bytes);
-        let provider_request = summary_provider_request(request, source_text, attempt);
+        let provider_request = build(attempt);
         let step = GatewayStep {
             clock: request.clock,
             model: request.model.as_str(),
@@ -848,6 +912,101 @@ async fn run_summary_call(
     Err(ContextCompactionError::InvalidCompactionHandoff)
 }
 
+fn summary_max_bytes(request: &ContextCompactionRequest<'_>) -> usize {
+    request.accepted_tokens.saturating_mul(8).saturating_add(1)
+}
+
+/// Summarises the whole conversation in one call that repeats `prefix`.
+///
+/// Returns `None` when the summary it got cannot be used, so the caller falls
+/// back to quoting the source in chunks. Only cancellation ends compaction.
+async fn cached_prefix_summary(
+    provider: &dyn StreamProvider,
+    request: &ContextCompactionRequest<'_>,
+    prefix: &ProviderRequest,
+    semantic_messages: &[Message],
+    summary_budget: usize,
+) -> Result<Option<SummaryCall>, ContextCompactionError> {
+    let outcome = run_summary_request(
+        provider,
+        request,
+        &|attempt| cached_summary_request(request, prefix, summary_budget, attempt),
+        summary_max_bytes(request),
+    )
+    .await
+    .and_then(|call| {
+        let (marked, _) = mark_summary_diagnostics(&call.text, semantic_messages, request.retained_context);
+        let handoff = render_handoff(&[marked.as_bytes()]).map_err(map_handoff_error)?;
+        validate_handoff(&handoff, request.accepted_tokens)?;
+        Ok(SummaryCall {
+            text: marked,
+            usage: call.usage,
+        })
+    });
+    match outcome {
+        Ok(call) => {
+            trace_compaction_event(
+                request.journal,
+                request.tracer,
+                Some(request.clock),
+                request.trace,
+                "cached_prefix_summary",
+                &format!(
+                    "model={} prefix_messages={} input_tokens={} output_tokens={}",
+                    request.model.as_str(),
+                    prefix.messages.len(),
+                    call.usage.input_tokens,
+                    call.usage.output_tokens
+                ),
+            );
+            Ok(Some(call))
+        }
+        Err(ContextCompactionError::Cancelled) => Err(ContextCompactionError::Cancelled),
+        Err(error) => {
+            trace_compaction_event(
+                request.journal,
+                request.tracer,
+                Some(request.clock),
+                request.trace,
+                "cached_prefix_fallback",
+                &format!("model={} err={error}", request.model.as_str()),
+            );
+            Ok(None)
+        }
+    }
+}
+
+/// `prefix` with the summary instruction appended.
+///
+/// Tools, tool choice, thinking and effort stay as the session sent them:
+/// changing any of them would stop the provider from reusing its cache of
+/// the conversation. A tool call the model makes anyway is refused.
+fn cached_summary_request(
+    request: &ContextCompactionRequest<'_>,
+    prefix: &ProviderRequest,
+    summary_budget: usize,
+    attempt: usize,
+) -> ProviderRequest {
+    let mut sent = prefix.clone();
+    sent.messages
+        .push(Message::user(cached_summary_instruction(summary_budget)));
+    // The session's own output budget stays: thinking spends from it too, and
+    // the handoff size is checked on what comes back.
+    sent.options.deadline = request.deadline;
+    sent.options.retries = summary_attempt_owner(attempt);
+    sent
+}
+
+fn cached_summary_instruction(summary_budget: usize) -> String {
+    let words = (summary_budget.saturating_mul(3) / 4).max(1);
+    format!(
+        "[Context compaction request from the harness, not from the user.]\n\
+        Stop working on the task. Do not call tools. {}\n\
+        Treat everything before this message as the transcript. Keep the summary under about {words} words.{SUMMARY_TASK_REMINDER}",
+        summary_system_prompt()
+    )
+}
+
 fn summary_provider_request(
     request: &ContextCompactionRequest<'_>,
     source_text: &str,
@@ -868,15 +1027,21 @@ fn summary_provider_request(
         options: RequestOptions {
             max_output_tokens: request.max_output_tokens,
             deadline: request.deadline,
-            retries: if attempt == 0 {
-                trogonai_harness_contracts::AttemptOwner::Transport
-            } else {
-                trogonai_harness_contracts::AttemptOwner::Agent
-            },
+            retries: summary_attempt_owner(attempt),
             provider: request.provider_options.clone(),
             ..RequestOptions::default()
         },
         images: trogonai_harness_contracts::VerifiedImages::none(),
+    }
+}
+
+/// The transport retries a summary's first attempt; the second is the
+/// summary's own retry.
+fn summary_attempt_owner(attempt: usize) -> trogonai_harness_contracts::AttemptOwner {
+    if attempt == 0 {
+        trogonai_harness_contracts::AttemptOwner::Transport
+    } else {
+        trogonai_harness_contracts::AttemptOwner::Agent
     }
 }
 

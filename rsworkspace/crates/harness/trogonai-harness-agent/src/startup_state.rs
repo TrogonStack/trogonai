@@ -84,6 +84,8 @@ pub struct StartupState {
     /// Whether the project notes are checked against the sessions since they
     /// were last checked before a new session's first turn.
     pub notes_review: bool,
+    /// Whether an idle session keeps its prompt cache warm.
+    pub prompt_cache_keepalive: bool,
     /// How much of a tool result reaches the model.
     pub max_tool_result_bytes: OutputLimit,
     /// How much of anything this run will read into a turn.
@@ -605,6 +607,7 @@ pub fn load_libtrogonai_startup_state(
         project_notes: false,
         session_history: false,
         notes_review: false,
+        prompt_cache_keepalive: false,
         max_tool_result_bytes: OutputLimit::DEFAULT,
         context_limits: Limits::default(),
         context_enabled: false,
@@ -897,6 +900,7 @@ async fn load_startup_state_from_owned_workspace(
         project_notes: preferences.project_notes,
         session_history: preferences.session_history,
         notes_review: preferences.notes_review,
+        prompt_cache_keepalive: preferences.prompt_cache_keepalive,
         max_tool_result_bytes: preferences.max_tool_result_bytes,
         context_limits: settings.resolve_context_limits(&[]),
         context_enabled: preferences.context_enabled,
@@ -951,6 +955,8 @@ pub struct ResolvedPreferences {
     pub session_history: bool,
     /// Whether the notes are checked against earlier sessions, off when nobody said.
     pub notes_review: bool,
+    /// Whether an idle session keeps its prompt cache warm, off when nobody said.
+    pub prompt_cache_keepalive: bool,
     /// Tool-result budget admitted by its owner.
     pub max_tool_result_bytes: OutputLimit,
     /// Whether project instructions participate.
@@ -1007,6 +1013,7 @@ pub fn resolve_preferences(
         project_notes: settings.project_notes.unwrap_or(false),
         session_history: settings.session_history.unwrap_or(false),
         notes_review: settings.notes_review.unwrap_or(false),
+        prompt_cache_keepalive: settings.prompt_cache_keepalive.unwrap_or(false),
         max_tool_result_bytes: OutputLimit::resolved(settings.max_tool_result_bytes),
         context_enabled: settings.context.unwrap_or(true),
         slash_menu_categories: settings.slash_menu_categories.unwrap_or(true),
@@ -1048,6 +1055,7 @@ impl ResolvedPreferences {
             "project_notes" => serde_json::to_value(self.project_notes).ok()?,
             "session_history" => serde_json::to_value(self.session_history).ok()?,
             "notes_review" => serde_json::to_value(self.notes_review).ok()?,
+            "prompt_cache_keepalive" => serde_json::to_value(self.prompt_cache_keepalive).ok()?,
             "max_tool_result_bytes" => serde_json::to_value(self.max_tool_result_bytes.max_bytes).ok()?,
             "slash_menu_categories" => serde_json::to_value(self.slash_menu_categories).ok()?,
             "collapse_tool_calls" => serde_json::to_value(self.collapse_tool_calls).ok()?,
@@ -1155,6 +1163,9 @@ pub fn apply_run_settings(
     }
     if let Some(value) = settings.notes_review {
         state.notes_review = value;
+    }
+    if let Some(value) = settings.prompt_cache_keepalive {
+        state.prompt_cache_keepalive = value;
     }
     if let Some(value) = settings.max_tool_result_bytes {
         state.max_tool_result_bytes.max_bytes = value;

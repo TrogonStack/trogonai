@@ -233,10 +233,17 @@ impl StepMcpAdvertisement {
         Ok(())
     }
 
-    pub(super) fn recording(&self, provider: Arc<dyn StreamProvider>) -> Arc<dyn StreamProvider> {
+    /// Wraps a turn's `provider` so each request it sends sets this step's
+    /// advertisement and becomes the session's `last_turn` request.
+    pub(super) fn recording(
+        &self,
+        provider: Arc<dyn StreamProvider>,
+        last_turn: &super::context_compaction::LastTurnRequest,
+    ) -> Arc<dyn StreamProvider> {
         Arc::new(RecordingProvider {
             provider,
             advertisement: self.clone(),
+            last_turn: last_turn.clone(),
         })
     }
 }
@@ -244,6 +251,7 @@ impl StepMcpAdvertisement {
 struct RecordingProvider {
     provider: Arc<dyn StreamProvider>,
     advertisement: StepMcpAdvertisement,
+    last_turn: super::context_compaction::LastTurnRequest,
 }
 
 pub(super) struct CallMcpIdentity {
@@ -610,7 +618,10 @@ impl StreamProvider for RecordingProvider {
     async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
         // Selection results do not authorize calls until the next step actually offers their schemas.
         self.advertisement.replace(&request)?;
-        self.provider.stream(request).await
+        let sent = request.clone();
+        let stream = self.provider.stream(request).await?;
+        self.last_turn.record(sent);
+        Ok(stream)
     }
 
     async fn models(&self) -> Result<Vec<ModelId>, ProviderError> {

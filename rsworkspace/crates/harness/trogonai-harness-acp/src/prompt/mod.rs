@@ -1,6 +1,7 @@
 //! Running one turn for an ACP client.
 
 pub mod agent_config;
+pub mod cache_keepalive;
 pub mod client_system_prompt;
 pub mod committed_files;
 pub mod context;

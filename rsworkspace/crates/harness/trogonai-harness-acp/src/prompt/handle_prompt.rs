@@ -316,10 +316,10 @@ impl<Transport: HttpTransport + Clone + 'static> TurnProviders for SharedTurn<Tr
                 .clone(),
             None => provider,
         };
-        turn.handles()
-            .session
+        let session = &turn.handles().session;
+        session
             .journal
-            .guard_provider(turn.mcp_advertisement.recording(provider))
+            .guard_provider(turn.mcp_advertisement.recording(provider, &session.last_turn_request))
     }
 }
 
@@ -909,7 +909,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             let provider = handles
                 .session
                 .journal
-                .guard_provider(mcp_advertisement.recording(provider));
+                .guard_provider(mcp_advertisement.recording(provider, &handles.session.last_turn_request));
             trogonai_harness_contracts::provider::BoundHostProvider::capture(provider)
         } else {
             None
@@ -1389,6 +1389,9 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             offered_tools,
         };
 
+        // The turn reads the cache itself from here on.
+        super::cache_keepalive::settle(&handles.session, &handles.host).await;
+
         // The title is a model call of its own, made beside the turn, and a
         // count of the turn's calls has to include it.
         let title_provider = trogonai_harness_agent::journaled_provider::JournaledProvider::new(
@@ -1442,6 +1445,8 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         complete_acp_title_task(&handles.session).await;
 
         if let Err(error) = prompt_result {
+            // The failed turn's request carries a turn history does not.
+            handles.session.last_turn_request.clear();
             return Ok(internal_error(error.to_string()));
         }
         let ending = turn.borrow().ending();
@@ -1462,6 +1467,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         }
 
         parsed.borrow_mut().retain_image_snapshots();
+        super::cache_keepalive::maybe_start(&handles);
 
         Ok(ending)
     }

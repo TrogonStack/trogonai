@@ -242,6 +242,7 @@ fn resumed_turn_keeps_restored_guidance_when_another_checkpoint_is_built() {
             observation: None,
             telemetry: None,
             network: None,
+            cached_prefix: None,
         },
     ))
     .expect("public recovered-skill compaction");

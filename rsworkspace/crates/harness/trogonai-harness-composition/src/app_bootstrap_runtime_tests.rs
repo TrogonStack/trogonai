@@ -312,6 +312,7 @@ fn startup_state() -> StartupState {
         project_notes: false,
         session_history: false,
         notes_review: false,
+        prompt_cache_keepalive: false,
         max_tool_result_bytes: OutputLimit::resolved(Some(131_072)),
         context_limits: trogonai_harness_config::context_limits::Limits::default(),
         context_enabled: false,

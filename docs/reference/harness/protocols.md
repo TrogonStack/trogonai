@@ -600,9 +600,34 @@ deployments that accept only an older version.
 | Output limit | `max_tokens` is the request's own limit, else the model's `max_output_tokens`, else 64000. |
 | Thinking | `{"type": "adaptive", "display": "summarized"}`, unless the model's metadata sets `"thinking": "omitted"`. A thinking budget, disabled thinking and sampling parameters are never sent. |
 | Effort | A selected reasoning effort is sent as `output_config.effort`. A model offers the levels its metadata lists under `reasoning_efforts`. |
-| Prompt caching | The last `system` block and the last tool are marked as cache breakpoints, and a top-level `cache_control` asks for one on the conversation tail. |
+| Prompt caching | The last `system` block and the last tool are marked as cache breakpoints, and a top-level `cache_control` asks for one on the conversation tail. All three carry the provider's `cache_ttl`: no `ttl` for `5m`, `"ttl": "1h"` for `1h`. |
 | Images | Sent as base64 `image` blocks. A tool result's images go inside that result, and are left out of a failed result. |
 | Unsupported | Fast mode, a service tier, provider routing and a structured response format are refused before anything is sent. |
+
+#### Keeping the cache warm
+
+The five-minute cache entry lives from the start of the request that last
+wrote or read it. With `"prompt_cache_keepalive": true` in settings, an ACP
+session on an `anthropic-messages` provider with the five-minute `cache_ttl`
+re-sends its last request 30 seconds before the entry would expire, while the
+session is idle. The re-send carries the turn's final reply, so it reads the
+same prefix the next turn starts with. It asks for one output token, because
+the API refuses `max_tokens: 0` on a streamed request, and the reply is
+dropped.
+
+Each re-send bills a cache read of the conversation, 0.05 times the input
+price on Claude Opus 5.5, where an expired entry costs a 1.25 times write on
+the next turn. Re-sends stop:
+
+- when the next prompt arrives, a `/compact` starts, or the session closes,
+- after 60 minutes of idle time,
+- after a re-send that read nothing from the cache, since it paid for a full
+  write and the prefix may no longer match,
+- after a re-send that failed.
+
+Their usage is added to the session's when they stop. The setting is off by
+default, and it does nothing on the hosted gateway, on other protocols, or
+with `"cache_ttl": "1h"`.
 
 #### Saved thinking
 
