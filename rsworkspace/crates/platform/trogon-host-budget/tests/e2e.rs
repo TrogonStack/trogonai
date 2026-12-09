@@ -504,15 +504,14 @@ fn file_cache_a_lease_writes_is_not_counted_as_its_use() {
         .parse::<u64>()
         .unwrap()
         >> 20;
-    let mut use_mb = None;
-    wait_until(Duration::from_secs(5), || {
-        use_mb = d.status()["leases"][0]["rss_mb"].as_u64();
-        use_mb.is_some()
-    });
+    // The daemon samples every 50 ms: let several samples pass since the write ended,
+    // so the reading below cannot be one taken before it.
+    std::thread::sleep(Duration::from_millis(300));
+    let use_mb = d.status()["leases"][0]["rss_mb"].as_u64();
     lease.kill().unwrap();
     lease.wait().unwrap();
     assert!(cache_mb >= 200, "the write left only {cache_mb} MB in the scope");
-    let use_mb = use_mb.unwrap();
+    let use_mb = use_mb.expect("the lease has a use reading");
     assert!(use_mb < 100, "{use_mb} MB of file cache counted as the lease's use");
 }
 
