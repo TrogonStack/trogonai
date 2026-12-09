@@ -214,6 +214,8 @@ fn a_script_handed_to_eval_or_a_shell_is_read_as_a_command() {
         "/bin/sh -c 'cd /b && \"$G\" fetch'",
         "sh -c \"$SCRIPT\"",
         "CMD='git fetch origin'; cd /b; sh -c \"$CMD\"",
+        "cd /b; sh -c \"echo $CMD\"",
+        "cd /b; eval echo \"$CMD\"",
     ] {
         assert!(
             fetch_in(&files, command).repository_git_programs_incomplete,

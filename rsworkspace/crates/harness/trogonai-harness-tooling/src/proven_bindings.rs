@@ -135,9 +135,9 @@ fn collect_git_targets(command: &str, cwd: &Path, depth: usize, targets: &mut Gi
             targets.certain = false;
         }
         if let Some((script, next)) = handed_script(&argv, index) {
-            match depth {
-                0 => targets.certain = false,
-                _ => collect_git_targets(&script, &dir, depth - 1, targets),
+            match (script, depth) {
+                (Some(script), 1..) => collect_git_targets(&script, &dir, depth - 1, targets),
+                _ => targets.certain = false,
             }
             index = next;
             continue;
@@ -215,8 +215,10 @@ fn collect_git_targets(command: &str, cwd: &Path, depth: usize, targets: &mut Gi
 ///
 /// `eval` runs its words joined by spaces, and `sh -c` the word after the
 /// option. Either is a command line of its own, whose names this reads as
-/// it reads the outer one, whether or not its text says git.
-fn handed_script(argv: &[command_lex::ArgvToken<'_>], index: usize) -> Option<(String, usize)> {
+/// it reads the outer one, whether or not its text says git. A script an
+/// expansion builds is known only once the outer shell expands it, and it
+/// may then hold any command: it comes back as `None`.
+fn handed_script(argv: &[command_lex::ArgvToken<'_>], index: usize) -> Option<(Option<String>, usize)> {
     let token = &argv[index];
     if token.quoted {
         return None;
@@ -226,8 +228,15 @@ fn handed_script(argv: &[command_lex::ArgvToken<'_>], index: usize) -> Option<(S
         .position(|word| is_operator(word) || is_group_mark(word))
         .map_or(argv.len(), |offset| index + offset);
     if token.value == "eval" {
-        let words: Vec<&str> = argv[index + 1..end].iter().map(|word| word.value.as_str()).collect();
-        return Some((words.join(" "), end));
+        let words = &argv[index + 1..end];
+        let script = words.iter().all(|word| literal_shell_token(word.raw)).then(|| {
+            words
+                .iter()
+                .map(|word| word.value.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
+        return Some((script, end));
     }
     let name = token.value.rsplit('/').next().unwrap_or_default();
     if !SCRIPT_SHELLS.contains(&name) {
@@ -237,7 +246,8 @@ fn handed_script(argv: &[command_lex::ArgvToken<'_>], index: usize) -> Option<(S
     while option < end && argv[option].value.starts_with('-') && !argv[option].value.starts_with("--") {
         if argv[option].value.contains('c') {
             let script = argv.get(option + 1).filter(|_| option + 1 < end)?;
-            return Some((script.value.clone(), end));
+            let known = literal_shell_token(script.raw).then(|| script.value.clone());
+            return Some((known, end));
         }
         option += 1;
     }
