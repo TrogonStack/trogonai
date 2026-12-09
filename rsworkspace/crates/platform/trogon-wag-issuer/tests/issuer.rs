@@ -1,6 +1,13 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-use std::time::{Duration, SystemTime};
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
+
+use axum::{body::Body, http::Request};
+use http_body_util::BodyExt;
+use tower::ServiceExt;
 
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
 use serde_json::Value;
@@ -11,6 +18,7 @@ use trogon_key_management::{
 use trogon_wag_issuer::{
     AgentSubject, GrantRequest, GrantTarget, IssueError, IssuerUrl, StaticGrantPolicy, WagIssuer,
     constants::{PUBLISH_LEAD, WAG_TYP},
+    router,
 };
 
 const ISSUER: &str = "https://identity.trogon.test/issuers/acme";
@@ -30,14 +38,18 @@ struct Fixture {
     key: KeyRef,
 }
 
-fn fixture() -> Fixture {
-    let binding = AuthenticatedBinding::new(
+fn binding() -> AuthenticatedBinding {
+    AuthenticatedBinding::new(
         TenantId::new("acme").unwrap(),
         ResourceTypeId::new("workload-grant-issuer").unwrap(),
         ResourceId::new("acme").unwrap(),
         KeyPurpose::new("grant-signing").unwrap(),
         BindingVersion::new(1).unwrap(),
-    );
+    )
+}
+
+fn fixture() -> Fixture {
+    let binding = binding();
     let keys = InMemorySigningKeys::default();
     let key = KeyRef::new("acme-grants").unwrap();
     keys.install_key(
@@ -218,4 +230,46 @@ fn identifiers_refuse_what_receivers_cannot_compare_exactly() {
     }
     assert!(AgentSubject::new("trogon.test", "acme", "a/b").is_err());
     assert!(AgentSubject::new("", "acme", "a").is_err());
+}
+
+async fn get(app: &axum::Router, path: &str) -> (u16, String, Value) {
+    let response = app
+        .clone()
+        .oneshot(Request::get(path).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    let cache = response.headers()["cache-control"].to_str().unwrap().to_owned();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    (status, cache, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn the_router_serves_the_documents_a_receiver_fetches() {
+    let issuer = fixture().issuer;
+    let expected = issuer.documents(SystemTime::now()).await.unwrap();
+    let app = router(Arc::new(issuer));
+
+    let (status, cache, discovery) = get(&app, "/.well-known/openid-configuration").await;
+    assert_eq!((status, cache.as_str()), (200, "public, max-age=300"));
+    assert_eq!(discovery, serde_json::to_value(&expected.discovery).unwrap());
+    assert_eq!(discovery["jwks_uri"], format!("{ISSUER}/jwks.json"));
+
+    let (status, cache, key_set) = get(&app, "/jwks.json").await;
+    assert_eq!((status, cache.as_str()), (200, "public, max-age=300"));
+    assert_eq!(key_set, serde_json::to_value(&expected.key_set).unwrap());
+}
+
+#[tokio::test]
+async fn a_key_set_custody_cannot_read_is_unavailable_and_never_cached() {
+    let missing = WagIssuer::new(
+        IssuerUrl::new(ISSUER).unwrap(),
+        InMemorySigningKeys::default(),
+        KeyRef::new("acme-grants").unwrap(),
+        binding(),
+        StaticGrantPolicy::default(),
+    );
+
+    let (status, cache, _) = get(&router(Arc::new(missing)), "/jwks.json").await;
+    assert_eq!((status, cache.as_str()), (503, "no-store"));
 }

@@ -1,6 +1,7 @@
 //! Signs Workload Authorization Grants (draft-carleton-workload-authz-grant)
 //! for this platform's agents, with a key custody holds, and builds the
-//! issuer's discovery document and key set (ADR#0106 Decision 3).
+//! issuer's discovery document and key set (ADR#0106 Decision 3), served
+//! over HTTP by [`router`].
 //!
 //! An agent names a resource an administrator let it reach; the grant's
 //! audience is the authorization server pinned for that resource, never one
@@ -23,3 +24,5 @@ mod key_selection;
 pub use jwk::JwkError;
 mod issuer;
 pub use issuer::{DiscoveryDocument, Grant, GrantRequest, IssueError, IssuerDocuments, KeySet, WagIssuer};
+mod routes;
+pub use routes::router;

@@ -231,16 +231,21 @@ where
             .map(|key| PublishedKey::new(key).map(|published| published.jwk))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(IssuerDocuments {
-            discovery: DiscoveryDocument {
-                issuer: self.issuer.as_str().to_owned(),
-                jwks_uri: self.issuer.document(KEY_SET_PATH),
-                id_token_signing_alg_values_supported: vec![JwsAlgorithm::Es256.name()],
-                response_types_supported: vec!["id_token"],
-                subject_types_supported: vec!["public"],
-            },
+            discovery: self.discovery(),
             key_set: KeySet { keys },
-            cache_control: format!("public, max-age={}", KEY_SET_MAX_AGE.as_secs()),
+            cache_control: cache_control(),
         })
+    }
+
+    /// The discovery document alone; it names no key, so custody is not read.
+    pub fn discovery(&self) -> DiscoveryDocument {
+        DiscoveryDocument {
+            issuer: self.issuer.as_str().to_owned(),
+            jwks_uri: self.issuer.document(KEY_SET_PATH),
+            id_token_signing_alg_values_supported: vec![JwsAlgorithm::Es256.name()],
+            response_types_supported: vec!["id_token"],
+            subject_types_supported: vec!["public"],
+        }
     }
 
     async fn versions(&self) -> Result<Vec<VerificationKey>, IssueError<<K as SignJws>::Error>> {
@@ -249,6 +254,10 @@ where
             .await
             .map_err(IssueError::Keys)
     }
+}
+
+pub(crate) fn cache_control() -> String {
+    format!("public, max-age={}", KEY_SET_MAX_AGE.as_secs())
 }
 
 fn encode_part<E: std::error::Error + 'static>(value: &impl Serialize) -> Result<String, IssueError<E>> {

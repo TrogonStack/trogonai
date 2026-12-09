@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 aws-lc-rs = { workspace = true }
+axum = { workspace = true }
 base64 = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
@@ -21,5 +22,7 @@ url = { workspace = true }
 
 [dev-dependencies]
 jsonwebtoken = { workspace = true }
+http-body-util = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }
+tower = { workspace = true, features = ["util"] }
 trogon-key-management = { workspace = true, features = ["test-support"] }
