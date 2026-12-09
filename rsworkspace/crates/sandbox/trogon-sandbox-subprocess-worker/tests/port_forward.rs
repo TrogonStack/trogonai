@@ -15,9 +15,14 @@ use tokio::net::TcpStream;
 use trogon_sandbox_contract::{GetSandboxDomainResponse, LeaseError, LeaseId, LeaseRequest};
 use trogon_sandbox_protocol::Provider;
 use trogon_sandbox_subprocess_worker::bridge_io::Connector;
+use trogon_sandbox_subprocess_worker::fs_violation::FsDenialSink;
+use trogon_sandbox_subprocess_worker::isolation::limits::ResourceLimits;
+use trogon_sandbox_subprocess_worker::isolation::{BubblewrapBackend, IsolationBackend};
 use trogon_sandbox_subprocess_worker::namespace_bridge::NamespaceConnector;
 use trogon_sandbox_subprocess_worker::port_forward::PortForwardRegistry;
-use trogon_sandbox_subprocess_worker::{FuseConfig, IsolationBackendKind, SubprocessWorker, WorkerConfig};
+use trogon_sandbox_subprocess_worker::{
+    EgressPolicy, FuseConfig, IsolationBackendKind, LaunchSpec, SubprocessWorker, WorkerConfig,
+};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -365,6 +370,60 @@ async fn a_server_in_a_bubblewrap_lease_is_reached_through_the_forward() -> Test
     assert!(
         TcpStream::connect(&endpoint).await.is_err(),
         "the forward outlived the lease"
+    );
+    Ok(())
+}
+
+/// The worker binary always reports filesystem violations, which starts each
+/// lease behind the observer. The lease then runs in a user namespace nested
+/// inside the one that owns its network namespace, and the bridge must still
+/// reach the lease's loopback.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_behind_the_filesystem_observer_is_reached_through_the_bridge() -> TestResult {
+    if !tools_available()? {
+        return Ok(());
+    }
+    let root = tempfile::TempDir::new()?;
+    let workspace = workspace_with_server(root.path())?;
+    let backend = BubblewrapBackend::new(which::which("bwrap")?).with_observer(helper_binary());
+    let (denials, _reported) = FsDenialSink::channel();
+    let spec = LaunchSpec {
+        binary: PathBuf::from("/bin/sh"),
+        args: vec!["/workspace/server.sh".to_string()],
+        env: vec![("PATH".to_string(), "/usr/bin:/bin".to_string())],
+        workspace_host_path: workspace.clone(),
+        workspace_sandbox_path: PathBuf::from("/workspace"),
+        workspace_readonly: false,
+        egress_policy: EgressPolicy::DenyAll,
+        extra_binds: vec![],
+        user: None,
+        limits: ResourceLimits::default(),
+        fs_policy: None,
+        platform: Default::default(),
+        fs_denials: Some(denials),
+    };
+    let launched = backend.launch(&spec).await?;
+
+    let answered = format!("bridge answered {} bytes", b"pong:ready".len());
+    let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
+    let mut last = String::new();
+    while tokio::time::Instant::now() < deadline {
+        last = direct_dial(launched.pid, &helper_binary()).await;
+        if last == answered {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let mut tree = String::new();
+    process_tree(launched.pid, 0, &mut tree);
+    if let Some(mut child) = launched.child.lock().await.take() {
+        let _ = child.kill().await;
+    }
+    assert_eq!(
+        last,
+        answered,
+        "process tree:\n{tree}server.log:\n{}",
+        std::fs::read_to_string(workspace.join("server.log")).unwrap_or_default()
     );
     Ok(())
 }
