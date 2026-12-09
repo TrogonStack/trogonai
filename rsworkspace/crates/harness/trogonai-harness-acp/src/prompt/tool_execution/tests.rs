@@ -142,6 +142,110 @@ fn a_cancelled_authorized_error_is_reported_as_one_failed_update() {
     );
 }
 
+fn shell_call(id: &str, arguments: serde_json::Value) -> ToolCall {
+    ToolCall::local(
+        ToolCallId::new(id).expect("a call id"),
+        ToolName::new("shell").expect("a tool name"),
+        arguments.to_string(),
+    )
+}
+
+/// Announces a shell call and completes its transport with `body`.
+fn finish_shell_call(turn: &mut AcpContext<OfflineTransport>, call: &ToolCall, body: serde_json::Value) {
+    let acp_id = turn.send_tool_call_pending(call).expect("the call is announced");
+    complete_authorized_tool_call_transport(
+        turn,
+        call,
+        &acp_id,
+        ToolExecutionResult::success(body.to_string()),
+        &Tracer::disabled(),
+    );
+}
+
+fn still_running_body() -> serde_json::Value {
+    serde_json::json!({
+        "session_id": "shell-25",
+        "state": "running",
+        "backend": "captured",
+        "persistence": "session",
+        "output_truncated": false,
+        "note": "The command is still running in the background.",
+        "output_delta": "",
+    })
+}
+
+/// The `(status, frame)` of every update sent about `call_id`.
+fn updates_for(sink: &Collected, call_id: &str) -> Vec<(String, String)> {
+    sink.frames()
+        .into_iter()
+        .filter_map(|frame| {
+            let value: serde_json::Value = serde_json::from_str(&frame).ok()?;
+            let update = &value["params"]["update"];
+            (update["sessionUpdate"] == "tool_call_update" && update["toolCallId"] == call_id)
+                .then(|| (update["status"].as_str().unwrap_or_default().to_owned(), frame))
+        })
+        .collect()
+}
+
+#[test]
+fn a_shell_run_still_running_stays_in_progress_until_a_later_call_sees_it_end() {
+    let (sink, mut turn) = turn_with_sink();
+    let run = shell_call(
+        "run-call",
+        serde_json::json!({"action": "run", "command": "cargo test"}),
+    );
+    finish_shell_call(&mut turn, &run, still_running_body());
+
+    let held = updates_for(&sink, "run-call");
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(held[0].0, "in_progress", "{held:?}");
+    assert!(
+        held[0].1.contains("Still running in the background as shell-25."),
+        "{held:?}"
+    );
+
+    let wait = shell_call(
+        "wait-call",
+        serde_json::json!({"action": "interact", "session_id": "shell-25", "yield_time_ms": 300000}),
+    );
+    finish_shell_call(
+        &mut turn,
+        &wait,
+        serde_json::json!({"session_id": null, "state": "completed", "exit_code": 0, "output_delta": "test result: ok\n"}),
+    );
+
+    let run_updates = updates_for(&sink, "run-call");
+    let (status, frame) = run_updates.last().expect("the run's card is finished");
+    assert_eq!(status, "completed", "{run_updates:?}");
+    assert!(frame.contains("test result: ok"), "{frame}");
+    let wait_updates = updates_for(&sink, "wait-call");
+    assert_eq!(
+        wait_updates.last().map(|(status, _)| status.as_str()),
+        Some("completed")
+    );
+}
+
+#[test]
+fn a_shell_command_still_running_when_the_turn_ends_completes_naming_its_session() {
+    let (sink, mut turn) = turn_with_sink();
+    let run = shell_call(
+        "run-call",
+        serde_json::json!({"action": "run", "command": "cargo test"}),
+    );
+    finish_shell_call(&mut turn, &run, still_running_body());
+
+    turn.finish_open_tool_calls("Tool completion was not reported");
+
+    let updates = updates_for(&sink, "run-call");
+    let (status, frame) = updates.last().expect("the run's card is finished");
+    assert_eq!(status, "completed", "{updates:?}");
+    assert!(
+        frame.contains("Still running in the background as shell-25."),
+        "{frame}"
+    );
+    assert!(!frame.contains("Tool completion was not reported"), "{frame}");
+}
+
 #[test]
 fn an_ordinary_cancellation_is_reported_immediately() {
     let (sink, turn) = turn_with_sink();

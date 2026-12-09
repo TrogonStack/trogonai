@@ -122,3 +122,16 @@ fn a_command_that_cannot_be_read_keeps_its_output_as_printed() {
 fn a_call_with_no_command_is_rewritten_as_before() {
     assert!(rewrites_output(r#"{"action":"interact","session_id":"s1"}"#));
 }
+
+#[test]
+fn a_running_results_note_and_notice_reach_the_model() {
+    let mut running: Value = serde_json::from_str(&canonical("")).expect("json");
+    running["state"] = json!("running");
+    running["session_id"] = json!("shell-7");
+    running["note"] = json!("still running");
+    running["notice"] = json!("cut");
+    let body = model_snapshot_content(&running.to_string(), true).expect("a known envelope");
+    let projected: Value = serde_json::from_str(&body).expect("the projection is json");
+    assert_eq!(projected["note"], "still running");
+    assert_eq!(projected["notice"], "cut");
+}

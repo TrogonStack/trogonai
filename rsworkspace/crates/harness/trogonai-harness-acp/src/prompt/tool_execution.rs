@@ -31,7 +31,7 @@ use crate::prompt::context::{AcpContext, SendError, unannounced_tool_call_id};
 use crate::prompt::mcp_bridge::{active_mcp, mcp_has_tool};
 use crate::prompt::tool_machine::ToolMachineParts;
 use crate::prompt::tool_update::tool_update_content_text;
-use crate::tool_call_presentation::shell_update_content_text;
+use crate::tool_call_presentation::{running_shell_session, shell_update_content_text};
 
 /// Everything [`execute_authorized`] needs, resolved from the turn
 /// synchronously, plus what the completion step needs once it returns.
@@ -281,6 +281,14 @@ fn complete_tool_call_transport<Transport>(
         .unwrap_or_else(|| preview.to_owned());
     ctx.retain_tool_result(acp_id, &result.model_output);
 
+    if let Some(session) = running_shell_session(call.name.as_str(), &result.model_output) {
+        let _ = ctx.hold_running_shell_card(acp_id, session, &output_text);
+        return result;
+    }
+    if let Some(session) = shell_session_argument(call) {
+        ctx.release_running_shell_cards(&session, result.status == ToolExecutionStatus::Failure, &output_text);
+    }
+
     if result.status == ToolExecutionStatus::Failure {
         // A call the host or tool refused after it was admitted, such as a
         // file change the host would not commit, ends Denied, as the durable
@@ -311,6 +319,15 @@ fn complete_tool_call_transport<Transport>(
         result.command_result_json.as_deref(),
     );
     result
+}
+
+/// The session a `shell` call observed or stopped, as its arguments name it.
+fn shell_session_argument(call: &ToolCall) -> Option<String> {
+    if call.name.as_str() != "shell" {
+        return None;
+    }
+    let arguments: serde_json::Value = serde_json::from_str(&call.arguments_json).ok()?;
+    trogonai_harness_tools::shell::try_decode(&arguments).ok()?.session_id
 }
 
 /// What the model is told about a call that produced no result at all.
