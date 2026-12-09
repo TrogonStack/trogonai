@@ -639,7 +639,7 @@ fn valid_anchor_name(name: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':'))
 }
 
-fn keyword_contains_schema_map(dialect: Dialect, keyword: &str) -> bool {
+pub(crate) fn keyword_contains_schema_map(dialect: Dialect, keyword: &str) -> bool {
     match dialect {
         Dialect::Draft202012 => matches!(
             keyword,
@@ -652,7 +652,7 @@ fn keyword_contains_schema_map(dialect: Dialect, keyword: &str) -> bool {
     }
 }
 
-fn keyword_contains_schemas(dialect: Dialect, keyword: &str) -> bool {
+pub(crate) fn keyword_contains_schemas(dialect: Dialect, keyword: &str) -> bool {
     if keyword_contains_schema_map(dialect, keyword) {
         return true;
     }
