@@ -6,11 +6,16 @@
 //! to try and returns the first one that parses. `iss` is attacker-influenced
 //! (it comes from an unverified JWT claim before signature checking), so the
 //! resolver never trusts it beyond building a URL: it rejects non-https
-//! issuers outright and bounds both the read timeout and response body size
-//! so a hostile or slow endpoint cannot stall or exhaust verification.
+//! issuers outright, refuses names that resolve to non-global addresses, and
+//! bounds both the read timeout and response body size so a hostile or slow
+//! endpoint cannot stall or exhaust verification.
 
+use std::fmt::Write as _;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
 
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use trogon_identity_types::aauth::{DWK_AGENT, DWK_PERSON, DWK_RESOURCE};
 
 use crate::constants::{DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_REQUEST_TIMEOUT};
@@ -119,16 +124,169 @@ fn default_dwk_order() -> Vec<WellKnownDwk> {
         .collect()
 }
 
+/// DNS resolver that delegates to the system resolver and then refuses the
+/// whole answer if any address is not globally routable.
+///
+/// `require_https_issuer` can only vet the host *name* an issuer spells. This
+/// guard vets the addresses the connection will actually use, so wildcard DNS
+/// services (`127.0.0.1.nip.io`), attacker-controlled records pointing at
+/// private ranges, and DNS rebinding are all covered by the same check.
+///
+/// With `enforce` off (pinned issuers) it passes the answer through unchanged.
+struct GuardedDnsResolver {
+    inner: Arc<dyn Resolve>,
+    enforce: bool,
+}
+
+impl Resolve for GuardedDnsResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let inner = Arc::clone(&self.inner);
+        let enforce = self.enforce;
+        Box::pin(async move {
+            let addrs: Vec<SocketAddr> = inner.resolve(name).await?.collect();
+            // The request error that carries this refusal already names the
+            // issuer URL, so the message only needs the offending address.
+            match addrs.iter().find(|addr| enforce && !is_globally_routable(addr.ip())) {
+                Some(addr) => Err(format!("resolved address {} is not globally routable", addr.ip()).into()),
+                _ => Ok(Box::new(addrs.into_iter()) as Addrs),
+            }
+        })
+    }
+}
+
+/// System DNS resolution via `getaddrinfo`, used as the guarded resolver's
+/// inner source of addresses (reqwest's own `GaiResolver` is not public).
+struct SystemDnsResolver;
+
+impl Resolve for SystemDnsResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        Box::pin(async move {
+            let addrs: Vec<SocketAddr> = tokio::net::lookup_host((name.as_str(), 0))
+                .await
+                .map_err(|e| format!("DNS resolution failed for {:?}: {e}", name.as_str()))?
+                .collect();
+            Ok(Box::new(addrs.into_iter()) as Addrs)
+        })
+    }
+}
+
+/// Whether `ip` is a globally routable unicast address.
+///
+/// `std`'s `IpAddr::is_global` is still unstable, so this mirrors the IANA
+/// special-purpose registry: private, loopback, link-local, shared,
+/// documentation, benchmarking, multicast, reserved and other non-global
+/// ranges are all rejected. IPv4-mapped IPv6 and NAT64 addresses are
+/// classified by the IPv4 address they embed, since that is what the
+/// connection would actually reach.
+fn is_globally_routable(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_globally_routable_ipv4(v4),
+        IpAddr::V6(v6) => is_globally_routable_ipv6(v6),
+    }
+}
+
+fn is_globally_routable_ipv4(ip: Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    !(a == 0                                     // 0.0.0.0/8 "this host on this network"
+        || ip.is_private()                       // RFC 1918
+        || (a == 100 && (64..=127).contains(&b)) // 100.64.0.0/10 shared (RFC 6598)
+        || ip.is_loopback()                      // 127.0.0.0/8
+        || ip.is_link_local()                    // 169.254.0.0/16
+        || (a == 192 && b == 0 && c == 0)        // 192.0.0.0/24 IETF protocol assignments
+        || (a == 192 && b == 88 && c == 99)      // 192.88.99.0/24 deprecated 6to4 relay
+        || ip.is_documentation()                 // 192.0.2/24, 198.51.100/24, 203.0.113/24
+        || (a == 198 && (b == 18 || b == 19))    // 198.18.0.0/15 benchmarking
+        || ip.is_multicast()                     // 224.0.0.0/4
+        || a >= 240) // 240.0.0.0/4 reserved, incl. 255.255.255.255 broadcast
+}
+
+fn is_globally_routable_ipv6(ip: Ipv6Addr) -> bool {
+    // An IPv4-mapped address reaches the embedded IPv4 host, so classify it
+    // as IPv4 rather than letting `::ffff:127.0.0.1` look like a global v6.
+    if let Some(mapped) = ip.to_ipv4_mapped() {
+        return is_globally_routable_ipv4(mapped);
+    }
+    let s = ip.segments();
+    if s[0] == 0x0064 && s[1] == 0xff9b {
+        // NAT64 well-known prefix (RFC 6052): the translated destination is
+        // the embedded IPv4 address, so apply the IPv4 rules to it.
+        if s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0 {
+            return is_globally_routable_ipv4(Ipv4Addr::new(
+                (s[6] >> 8) as u8,
+                s[6] as u8,
+                (s[7] >> 8) as u8,
+                s[7] as u8,
+            ));
+        }
+        // 64:ff9b:1::/48 is local-use NAT64 (RFC 8215).
+        if s[2] == 1 {
+            return false;
+        }
+    }
+    !(ip.is_unspecified()
+        || ip.is_loopback()
+        // Deprecated IPv4-compatible addresses (`::/96`).
+        || (s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0)
+        // Discard-only address block (RFC 6666).
+        || (s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0)
+        // IETF protocol assignments (RFC 6890 `2001::/23`), which covers
+        // Teredo, benchmarking and ORCHIDv2.
+        || (s[0] == 0x2001 && s[1] <= 0x01ff)
+        // 6to4 (RFC 3056) embeds an IPv4 address in its prefix.
+        || s[0] == 0x2002
+        // Documentation (RFC 3849 and RFC 9637).
+        || (s[0] == 0x2001 && s[1] == 0x0db8)
+        || (s[0] == 0x3fff && (s[1] & 0xf000) == 0)
+        // Segment routing SIDs (RFC 9602).
+        || s[0] == 0x5f00
+        // Unique local (RFC 4193) and deprecated site-local (RFC 3879).
+        || ip.is_unique_local()
+        || (s[0] & 0xffc0) == 0xfec0
+        || ip.is_unicast_link_local()
+        || ip.is_multicast())
+}
+
+/// Builds the HTTP client used for JWKS fetches.
+///
+/// Redirects are never followed: `require_https_issuer` vets only the issuer
+/// URL, so a redirect would let a hostile issuer steer the fetch to plain
+/// HTTP, loopback or an IP literal. Every name is resolved through
+/// `dns_resolver`; with `enforce` on, non-global addresses are refused.
+///
+/// With `enforce` on, proxies from the environment (`HTTPS_PROXY` and the
+/// like) are ignored too: a proxy resolves the issuer name itself, so the
+/// fetch would reach a non-global address without passing the guard.
+#[allow(clippy::expect_used)]
+fn build_client(timeout: RequestTimeout, dns_resolver: Arc<dyn Resolve>, enforce: bool) -> reqwest::Client {
+    let builder = reqwest::Client::builder();
+    let builder = if enforce { builder.no_proxy() } else { builder };
+    builder
+        .timeout(timeout.get())
+        .redirect(reqwest::redirect::Policy::none())
+        .dns_resolver(Arc::new(GuardedDnsResolver {
+            inner: dns_resolver,
+            enforce,
+        }))
+        .build()
+        .expect("reqwest client with rustls-tls backend must build")
+}
+
 /// Resolves `iss -> JwkSet` by fetching `{iss}/.well-known/{dwk}` for each
 /// configured `dwk` filename, in order, returning the first one that parses.
 ///
 /// HTTPS-only: the AAuth draft requires HTTPS issuers, and `iss` is
 /// attacker-influenced (read from an unverified JWT claim before signature
 /// checking), so plaintext HTTP is rejected before any network call is made.
+/// Resolved addresses are also checked, so a public DNS name pointing at an
+/// internal address is refused before a connection is made.
 pub struct HttpJwksResolver {
     client: reqwest::Client,
     dwk_order: Vec<WellKnownDwk>,
     max_response_bytes: MaxResponseBytes,
+    timeout: RequestTimeout,
+    /// Inner resolver the client resolves through, retained so
+    /// `with_allowed_issuers` can disable the guard without changing DNS.
+    dns_resolver: Arc<dyn Resolve>,
     /// When set, only these exact issuers (trailing slash ignored) may be
     /// resolved. `iss` is attacker-influenced, so deployments that know
     /// their federation partners should pin them here rather than letting
@@ -161,30 +319,78 @@ impl HttpJwksResolver {
     ///
     /// Panics if the underlying `reqwest::Client` fails to build.
     #[must_use]
-    #[allow(clippy::expect_used)]
     pub fn with_config(
         dwk_order: Vec<WellKnownDwk>,
         timeout: RequestTimeout,
         max_response_bytes: MaxResponseBytes,
     ) -> Self {
-        // Never follow redirects: `require_https_issuer` vets only the
-        // issuer URL, so a redirect would let a hostile issuer steer the
-        // fetch to plain HTTP, loopback or an IP literal.
-        let client = reqwest::Client::builder()
-            .timeout(timeout.get())
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .expect("reqwest client with rustls-tls backend must build");
+        Self::build(
+            dwk_order,
+            timeout,
+            max_response_bytes,
+            Arc::new(SystemDnsResolver),
+            true,
+        )
+    }
+
+    fn build(
+        dwk_order: Vec<WellKnownDwk>,
+        timeout: RequestTimeout,
+        max_response_bytes: MaxResponseBytes,
+        dns_resolver: Arc<dyn Resolve>,
+        enforce: bool,
+    ) -> Self {
+        let client = build_client(timeout, Arc::clone(&dns_resolver), enforce);
         Self {
             client,
             dwk_order,
             max_response_bytes,
+            timeout,
+            dns_resolver,
             allowed_issuers: None,
         }
     }
 
+    /// Test-only constructor that skips the public-address DNS guard so
+    /// fetch/ordering tests can use a `wiremock` server on `127.0.0.1`.
+    #[cfg(test)]
+    fn without_dns_guard_for_test(
+        dwk_order: Vec<WellKnownDwk>,
+        timeout: RequestTimeout,
+        max_response_bytes: MaxResponseBytes,
+    ) -> Self {
+        Self::build(
+            dwk_order,
+            timeout,
+            max_response_bytes,
+            Arc::new(SystemDnsResolver),
+            false,
+        )
+    }
+
+    /// Test-only constructor that keeps the guard but resolves names through
+    /// an injected resolver, so a name can be made to resolve to loopback
+    /// without depending on public DNS.
+    #[cfg(test)]
+    fn with_dns_resolver_for_test(
+        dwk_order: Vec<WellKnownDwk>,
+        timeout: RequestTimeout,
+        max_response_bytes: MaxResponseBytes,
+        dns_resolver: Arc<dyn Resolve>,
+    ) -> Self {
+        Self::build(dwk_order, timeout, max_response_bytes, dns_resolver, true)
+    }
+
     /// Restricts resolution to an exact issuer allowlist (trailing slashes
     /// ignored). Any other `iss` is rejected before a network call is made.
+    ///
+    /// Pinning is an explicit trust decision: because only these exact
+    /// issuers can ever be fetched, the public-address DNS guard is disabled
+    /// so deployments can legitimately pin issuers on an internal network.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the underlying `reqwest::Client` fails to build.
     #[must_use]
     pub fn with_allowed_issuers(mut self, issuers: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.allowed_issuers = Some(
@@ -193,6 +399,7 @@ impl HttpJwksResolver {
                 .map(|i| i.into().trim_end_matches('/').to_owned())
                 .collect(),
         );
+        self.client = build_client(self.timeout, Arc::clone(&self.dns_resolver), false);
         self
     }
 }
@@ -244,9 +451,9 @@ impl HttpJwksResolver {
 /// IP-literal hosts and localhost names are rejected outright: legitimate
 /// AAuth issuers are public DNS names, while an attacker-minted `iss`
 /// pointing at an IP or loopback is an SSRF attempt against whatever sits
-/// next to the verifier. This does not defend against a hostile public DNS
-/// name resolving to an internal address -- deployments that need that
-/// guarantee should pin issuers via [`HttpJwksResolver::with_allowed_issuers`].
+/// next to the verifier. This name check is only the cheap early refusal;
+/// the client's DNS resolver enforces the same rule on the addresses a
+/// public name actually resolves to (see `GuardedDnsResolver`).
 fn require_https_issuer(iss: &str) -> Result<&str, JwksError> {
     let parsed = url::Url::parse(iss).map_err(|e| JwksError::Transport(format!("issuer is not a valid URL: {e}")))?;
     if parsed.scheme() != "https" {
@@ -284,16 +491,25 @@ fn well_known_url(base: &str, dwk: &WellKnownDwk) -> String {
     format!("{base}/.well-known/{}", dwk.as_str())
 }
 
+/// Formats a reqwest error together with its source chain. `reqwest::Error`'s
+/// `Display` only names the failed request stage, so without the chain a DNS
+/// guard refusal would surface as a bare "error sending request".
+fn request_error_message(err: &reqwest::Error) -> String {
+    let mut message = format!("request failed: {err}");
+    let mut source = std::error::Error::source(err);
+    while let Some(cause) = source {
+        let _ = write!(message, ": {cause}");
+        source = cause.source();
+    }
+    message
+}
+
 async fn fetch_jwks(
     client: &reqwest::Client,
     url: &str,
     max_response_bytes: MaxResponseBytes,
 ) -> Result<jsonwebtoken::jwk::JwkSet, String> {
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("request failed: {e}"))?;
+    let response = client.get(url).send().await.map_err(|e| request_error_message(&e))?;
     let status = response.status();
     if !status.is_success() {
         return Err(format!("status {status}"));
