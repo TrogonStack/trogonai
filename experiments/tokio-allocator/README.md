@@ -22,7 +22,7 @@ untried fallback). Modes (`src/main.rs`):
 python3 summarize.py results-*.tsv
 ```
 
-## Results: omarchy1, 2026-12-06
+## Results: a shared 16-thread Linux box, 2026-12-06
 
 16 threads, glibc 2.44. The box was shared and loaded (load average 15 to 94), so
 absolute numbers are low and noisy. Each repeat runs all allocators back to back,
@@ -93,14 +93,14 @@ to swap the allocator in one real binary and load-test it.
 `gateway/run.sh` builds `trogon-gateway` twice: with `--no-default-features` (glibc) and
 with its default `jemalloc` feature. These runs used an earlier opt-in version of the
 same feature. It load-tests the Linear webhook route on
-omarchy1: HMAC check, full `serde_json::Value` parse, JetStream publish and ack,
+the same box: HMAC check, full `serde_json::Value` parse, JetStream publish and ack,
 `info` logs, and OTel exported to a discard sink (`gateway/otlp_sink.py`).
 `gateway/loadgen` sends 64 closed-loop connections. Each request gets a unique
 `webhookId` (so JetStream dedup never short-circuits it), the current
 `webhookTimestamp` and a fresh signature. The gateway is pinned to 4 cores with 4
 Tokio workers; NATS (store in `/dev/shm`, fresh per run) and the load generator get
 other cores. Each run has a 3 s warmup, then 15 s measured. 5 repeats with alternating
-order; load average 14 to 30. Raw rows: `results/omarchy1-20261206-gateway.tsv`.
+order; load average 14 to 30. Raw rows: `results/linux16-20261206-gateway.tsv`.
 
 | body | allocator | req/s | p50 ms | p99 ms | gateway CPU ms per 1k req | peak RSS MB |
 |---|---|---:|---:|---:|---:|---:|
@@ -119,7 +119,7 @@ overflowed at these rates in both builds (the SDK drops spans by default).
 Same setup, after the load generator began sampling gateway CPU exactly at the
 measured window's edges and draining response bodies. This run used the default
 `jemalloc` feature and `--no-default-features`, under heavier load (load average
-about 40). Raw rows: `results/omarchy1-20261206-gateway-final.tsv`.
+about 40). Raw rows: `results/linux16-20261206-gateway-final.tsv`.
 
 | body | allocator | req/s | p50 ms | p99 ms | gateway CPU ms per 1k req | peak RSS MB |
 |---|---|---:|---:|---:|---:|---:|
@@ -144,7 +144,7 @@ front of an echo upstream on a non-TLS port. 64 closed-loop workers:
 
 Proxy pinned to 4 cores with 4 Tokio workers, as for the gateway. 5 repeats with
 alternating order; load average 8 to 17. Medians; raw rows:
-`results/omarchy1-20261206-egress.tsv`.
+`results/linux16-20261206-egress.tsv`.
 
 | case | allocator | ops/s | p50 ms | p99 ms | proxy CPU ms per 1k ops | peak RSS MB |
 |---|---|---:|---:|---:|---:|---:|

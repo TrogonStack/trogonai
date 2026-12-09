@@ -80,7 +80,7 @@ this model but harmless, so it stays for every model. [Per-run records](results-
 
 ### A third model family
 
-On `nemotron-3-ultra-550b-a55b` (free route, one run at a time, 4 attempts per
+On `nemotron-3-ultra-550b-a55b` (hosted, one run at a time, 4 attempts per
 task, 2026-12-07, `main` at `cf156e156` with the same switch):
 
 | Arm | Passed | Loaded | Median input tokens |
@@ -135,7 +135,7 @@ larkspur-finance does. On invoice review accounts-payable outranks it, and on
 overdue invoices collections and csv-cleanup do (every prompt names a `.csv`
 file), so the note left larkspur-finance out on both. The fix names up to six.
 
-The first model of the replication above, free route, one run at a time, 4
+The first model of the replication above, hosted, one run at a time, 4
 attempts per task, 2026-12-08:
 
 | Arm | Passed | Invoice review | Overdue | Median input tokens |

@@ -62,7 +62,7 @@ A baseline row would measure a different situation, so the suite has none.
 
 ## Results
 
-qwen3.6-35b-a3b on the Sparks, three attempts per case, 2026-12-03:
+qwen3.6-35b-a3b on a self-hosted inference box, three attempts per case, 2026-12-03:
 
 | Case | Runs | Results used | Lost | Duplicated | Polling calls | Wasted wakes | Malformed / failed calls | Median wall |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
