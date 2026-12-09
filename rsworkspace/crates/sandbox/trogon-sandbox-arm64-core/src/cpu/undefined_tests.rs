@@ -16,8 +16,15 @@ fn permanently_undefined_instructions_take_the_uncategorized_exception() -> Resu
             machine.cpu.vbar = 0x4000_0000;
             let fault_pc = machine.cpu.pc;
             machine.instruction()?;
-            assert_eq!(machine.cpu.elr, fault_pc, "ELR for {op:#010x} at offset {vector_offset:#x}");
-            assert_eq!(machine.cpu.esr, 1 << 25, "ESR for {op:#010x} at offset {vector_offset:#x}");
+            assert_eq!(
+                machine.cpu.elr, fault_pc,
+                "ELR for {op:#010x} at offset {vector_offset:#x}"
+            );
+            assert_eq!(
+                machine.cpu.esr,
+                1 << 25,
+                "ESR for {op:#010x} at offset {vector_offset:#x}"
+            );
             assert_eq!(
                 machine.cpu.pc,
                 0x4000_0000 + vector_offset,
