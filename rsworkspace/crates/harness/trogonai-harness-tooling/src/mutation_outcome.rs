@@ -17,15 +17,14 @@ use trogonai_harness_permissions::prior_tool_results::PriorToolResults;
 use trogonai_harness_types::ToolCall;
 
 use crate::auto_review::{
-    file_mutation_permission_targets, may_bypass_auto_review, may_use_auto_review, targets_contain_configured_ask,
+    auto_reviewable_change, file_mutation_permission_targets, may_bypass_auto_review, targets_contain_configured_ask,
 };
 use crate::command_admission::{
     HumanApprovalProvenance, PermissionOutcome, PermissionRequirement, ToolExecutionAuthority,
 };
-use crate::mutation::FileExecutionAuthorization;
+use crate::mutation::{AuthorizedChange, FileExecutionAuthorization};
 use crate::mutation_admission::FileMutationPreflight;
 use crate::resolved_admission::ResolvedAdmission;
-use crate::review_request::ReviewSubject;
 
 /// How far a change to a file got before a person is the only one left.
 #[derive(Debug)]
@@ -42,10 +41,6 @@ fn admitted<'c>(authorization: FileExecutionAuthorization<'c>) -> PermissionOutc
 }
 
 /// What is left to decide about a change the rules did not settle.
-#[expect(
-    clippy::expect_used,
-    reason = "a change a reviewer may be asked about is prepared or retained"
-)]
 pub async fn settle_file_mutation<'c>(
     preflight: FileMutationPreflight<'c>,
     admission: &ResolvedAdmission<'_>,
@@ -70,42 +65,47 @@ pub async fn settle_file_mutation<'c>(
     if may_bypass_auto_review(admission.scope, &authorization) {
         return FileMutationVerdict::Settled(admitted(authorization));
     }
-    if !may_use_auto_review(&authorization) {
+    let Some(change) = auto_reviewable_change(&authorization) else {
         return FileMutationVerdict::Prompt(authorization);
-    }
+    };
     let Some(review_turn) = admission.review.turn_for(review_turn) else {
         return FileMutationVerdict::Settled(admission.review.unavailable(call));
     };
 
     // The review outlives the action that borrows it.
     let review;
-    let action = if let Some(prepared) = authorization.prepared() {
-        ReviewSubject::FileMutation
-            .action(call, Some(prepared))
-            .expect("a change a reviewer may be asked about is already prepared")
-    } else {
+    let (display_path, preimage, file_review) = match change {
+        AuthorizedChange::Prepared(prepared) => (
+            prepared.display_path(),
+            match prepared.preimage() {
+                trogonai_harness_contracts::Preimage::Absent => Preimage::Absent,
+                trogonai_harness_contracts::Preimage::Present { .. } => Preimage::Present,
+            },
+            prepared.review(),
+        ),
         // A change the host staged is known by the preview the host made of it;
         // the guest never held the file. A preview that left anything out is
         // not something a reviewer can judge, so a person is asked instead.
-        let retained = authorization
-            .retained()
-            .expect("a change a reviewer may be asked about is prepared or retained");
-        let preview = retained.0.preview();
-        let Some(from_preview) = trogonai_harness_text::FileReview::from_preview(preview) else {
-            return FileMutationVerdict::Prompt(authorization);
-        };
-        review = from_preview;
-        Action::FileMutation(FileMutationAction {
-            tool_name: &call.name,
-            display_path: preview.path().as_str(),
-            preimage: if retained.0.before_hash().is_some() {
+        AuthorizedChange::Retained(retained) => {
+            let preview = retained.0.preview();
+            let Some(from_preview) = trogonai_harness_text::FileReview::from_preview(preview) else {
+                return FileMutationVerdict::Prompt(authorization);
+            };
+            review = from_preview;
+            let preimage = if retained.0.before_hash().is_some() {
                 Preimage::Present
             } else {
                 Preimage::Absent
-            },
-            review: &review,
-        })
+            };
+            (preview.path().as_str(), preimage, &review)
+        }
     };
+    let action = Action::FileMutation(FileMutationAction {
+        tool_name: &call.name,
+        display_path,
+        preimage,
+        review: file_review,
+    });
     let targets = file_mutation_permission_targets(authorization.policy_targets());
     let request = ReviewRequest {
         review_turn,
