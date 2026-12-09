@@ -2,6 +2,7 @@
 //! session's journal in NATS JetStream, where another process reads it back.
 
 #![cfg(unix)]
+#![allow(clippy::expect_used)]
 
 use std::sync::Arc;
 

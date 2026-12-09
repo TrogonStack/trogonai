@@ -468,7 +468,9 @@ pub fn estimate_history_turn_tokens(turn: &HistoryTurn) -> usize {
 
 /// The same estimate, for what a turn's tool calls carried.
 fn estimate_execution_tokens(execution: &ExecutionMemory) -> usize {
-    let mut total = 0usize;
+    // The named skills' instructions travel in the prompt.
+    let mut total = trogonai_harness_types::context_note::named_skill_text(&execution.context_notes)
+        .map_or(0, estimate_text_tokens);
     for step in &execution.tool_steps {
         if let Some(assistant) = &step.assistant {
             total += estimate_text_tokens(assistant);

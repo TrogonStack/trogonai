@@ -651,15 +651,7 @@ fn append_execution_conversation_events(
     }
     if !execution.context_notes.is_empty() || execution.initial_runtime_context.is_some() {
         events.push(ConversationEvent::ContextState(ConversationContextState {
-            notes: execution
-                .context_notes
-                .iter()
-                .cloned()
-                .map(|mut note| {
-                    note.note.complete();
-                    note
-                })
-                .collect(),
+            notes: execution.context_notes.clone(),
             initial_runtime_context: execution.initial_runtime_context.clone(),
         }));
     }

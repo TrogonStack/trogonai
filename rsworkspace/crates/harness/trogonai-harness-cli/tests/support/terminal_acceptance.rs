@@ -214,11 +214,16 @@ impl Profile {
     }
 
     pub fn enable_project_context(&self) {
+        self.set_setting("context", json!(true));
+    }
+
+    /// Sets one top-level key in the profile's settings.
+    pub fn set_setting(&self, key: &str, value: Value) {
         let path = self.home.join(".trogonai-agent/settings.json");
         let mut settings: Value =
             serde_json::from_slice(&std::fs::read(&path).expect("retained settings are readable"))
                 .expect("retained settings are JSON");
-        settings["context"] = json!(true);
+        settings[key] = value;
         std::fs::write(path, settings.to_string()).expect("retained settings are writable");
     }
 

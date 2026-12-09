@@ -225,17 +225,7 @@ impl TurnOpening {
         };
 
         let recovered_skill_text = job.recovery.as_ref().and_then(|recovery| {
-            recovery
-                .checkpoint
-                .execution
-                .context_notes
-                .iter()
-                .find_map(|note| match &note.note.kind {
-                    trogonai_harness_types::context_note::ContextNoteKind::SkillUsed { recovery_text } => {
-                        recovery_text.as_deref()
-                    }
-                    _ => None,
-                })
+            trogonai_harness_types::context_note::named_skill_text(&recovery.checkpoint.execution.context_notes)
         });
         let skill_text = recovered_skill_text.unwrap_or(&config.preamble.explicit_skills_section);
         Ok(Self {
@@ -248,15 +238,7 @@ impl TurnOpening {
             capabilities,
             project_notes,
             current_user_message: Message::User {
-                content: if skill_text.is_empty() {
-                    job.prompt.clone()
-                } else {
-                    format!(
-                        "{}\n\n{}",
-                        job.prompt,
-                        trogonai_harness_types::context_note::escape_context_tags(skill_text)
-                    )
-                },
+                content: trogonai_harness_types::context_note::prompt_with_skills(&job.prompt, skill_text),
                 images: job.images.clone(),
             },
         })

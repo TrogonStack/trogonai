@@ -74,3 +74,80 @@ fn acp_chat_requests_repeat_the_one_before_across_tool_turns_and_a_restart() {
         );
     }
 }
+
+/// Project notes, the earlier-sessions note, a named skill and a turn that
+/// rewrites the notes all add text to a turn; none of it may change what an
+/// earlier request already sent.
+#[test]
+fn acp_chat_requests_keep_their_prefix_with_notes_session_history_and_a_skill() {
+    let provider = Provider::new(vec![
+        Reply::Text("An earlier session."),
+        Reply::Text("The notes say to run the tests."),
+        Reply::Tool {
+            id: "call_notes",
+            name: "write_file",
+            arguments: json!({"path": ".memory/NOTES.md", "content": "Run the tests, then the linter.\n"}),
+        },
+        Reply::Text("Checked and noted."),
+        Reply::Text("Nothing else to do."),
+        Reply::Text("Still here after the restart."),
+    ]);
+    let profile = Profile::new("chat-cache-prefix-notes", Some(provider.url()), false);
+    profile.enable_project_context();
+    profile.set_setting("project_notes", json!(true));
+    profile.set_setting("session_history", json!(true));
+    let workspace = profile.workspace();
+    std::fs::create_dir_all(workspace.join(".memory")).unwrap();
+    std::fs::write(workspace.join(".memory/NOTES.md"), "Run the tests.\n").unwrap();
+    let skill = workspace.join(".agents/skills/cache-proof");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: cache-proof\ndescription: Check cache behavior.\n---\nInspect the actual source before answering.\n",
+    )
+    .unwrap();
+    provider.retain_requests(&profile);
+
+    let mut client = AcpClient::spawn(&profile, &workspace);
+    let earlier = client.new_session(&workspace);
+    let answer = client.prompt(&earlier, "Start something.");
+    assert!(answer.get("error").is_none(), "{answer}");
+    let first = model_turns(&provider).len();
+    let session = client.new_session(&workspace);
+    for text in [
+        "What do the notes say?",
+        "$cache-proof check it and note it.",
+        "Anything else?",
+    ] {
+        let answer = client.prompt(&session, text);
+        assert!(answer.get("error").is_none(), "{answer}");
+    }
+    client.input = None;
+    drop(client);
+
+    let mut client = AcpClient::spawn(&profile, &workspace);
+    let loaded = client.call(
+        "session/load",
+        json!({"sessionId": session, "cwd": workspace, "mcpServers": []}),
+    );
+    assert!(loaded.get("error").is_none(), "{loaded}");
+    let answer = client.prompt(&session, "After the restart?");
+    assert!(answer.get("error").is_none(), "{answer}");
+
+    let requests = model_turns(&provider);
+    let requests = &requests[first..];
+    assert_eq!(
+        5,
+        requests.len(),
+        "a plain turn, a tool turn, a plain one, then one after the restart"
+    );
+    for (index, pair) in requests.windows(2).enumerate() {
+        assert_prefix_kept(
+            &pair[0],
+            &pair[1],
+            "messages",
+            &["tools", "model"],
+            &format!("request {}", index + 1),
+        );
+    }
+}
