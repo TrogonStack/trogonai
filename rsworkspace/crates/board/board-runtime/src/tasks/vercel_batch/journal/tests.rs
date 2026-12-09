@@ -686,7 +686,13 @@ async fn conflicting_legacy_prefix_quarantines_only_the_conflicting_item() -> Re
     conflicting.content.as_option_mut().unwrap().markdown = "another thread".into();
     let command = super::super::item_command(&conflicting, &manifest.channel, None);
     store
-        .execute_thread_command(BOARD, &command, None, Some(&caller.actor()))
+        .execute_thread_command(
+            BOARD,
+            &command,
+            None,
+            Some(&caller.actor()),
+            crate::connector_write::ConnectorWriteIds::default(),
+        )
         .await?;
     let error = store
         .finish_batch(BOARD, &subject)
@@ -838,7 +844,13 @@ async fn deleted_batch_item_creation_receipt_finishes_the_batch() -> Result<()> 
     let key = format!("board.task-batch.{hash}.{}", item.request_key);
     let command = super::super::item_command(item, &decision.manifest.channel, Some(key));
     store
-        .execute_thread_command(BOARD, &command, None, Some(&item.actor))
+        .execute_thread_command(
+            BOARD,
+            &command,
+            None,
+            Some(&item.actor),
+            crate::connector_write::ConnectorWriteIds::default(),
+        )
         .await?;
     store
         .js

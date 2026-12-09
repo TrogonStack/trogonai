@@ -24,7 +24,15 @@ impl Store {
             AccessError::Denied
         );
         verify_intake_origin(intake, request.origin.as_ref())?;
-        Box::pin(self.post_connector(board, caller, None, request, Some(intake))).await
+        Box::pin(self.post_connector(
+            board,
+            caller,
+            None,
+            request,
+            Some(intake),
+            crate::connector_write::ConnectorWriteIds::default(),
+        ))
+        .await
     }
 
     pub async fn import_admitted_connector_reply(
@@ -41,7 +49,15 @@ impl Store {
             AccessError::Denied
         );
         verify_intake_origin(intake, request.origin.as_ref())?;
-        Box::pin(self.post_connector(board, caller, Some(thread), request, Some(intake))).await
+        Box::pin(self.post_connector(
+            board,
+            caller,
+            Some(thread),
+            request,
+            Some(intake),
+            crate::connector_write::ConnectorWriteIds::default(),
+        ))
+        .await
     }
 
     pub async fn change_admitted_connector_message(
@@ -58,9 +74,17 @@ impl Store {
             | crate::connector_change::ConnectorTargetInput::RootOrigin(thread) => {
                 ensure!(intake_thread(intake, thread), AccessError::Denied);
             }
-            crate::connector_change::ConnectorTargetInput::Message(_) => {}
+            crate::connector_change::ConnectorTargetInput::Message(_)
+            | crate::connector_change::ConnectorTargetInput::NativeMessage { .. } => {}
         }
-        Box::pin(self.change_connector_message_scoped(board, caller, request, Some(intake))).await
+        Box::pin(self.change_connector_message_scoped(
+            board,
+            caller,
+            request,
+            Some(intake),
+            crate::connector_write::ConnectorWriteIds::default(),
+        ))
+        .await
     }
 
     pub async fn import_admitted_slack_root(

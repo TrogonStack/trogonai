@@ -4,19 +4,25 @@ use anyhow::{Context, Result, ensure};
 use board_domain::{
     board::ChannelPath,
     emoji::Emoji,
-    thread::{ConnectorActor, ConnectorLink, Content, ThreadAction, ThreadCommand, ThreadError, ThreadState},
+    thread::{
+        ConnectorActor, ConnectorLink, Content, ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState,
+    },
 };
 
 use crate::{
-    Store,
+    Family, Store,
     access::{AccessError, Caller},
     connector_admission::ConnectorIntake,
     connector_import::rewrite_mentions,
+    connector_write::ConnectorWriteIds,
+    constants::SOURCE_REVISION_HEADER,
     thread_revision::is_revision_conflict,
 };
+use trogon_decider_runtime::{CommandId, EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead};
 
 pub enum ConnectorTargetInput<'a> {
     Message(&'a str),
+    NativeMessage { thread: &'a str, message: &'a str },
     Origin { thread: &'a str, message: &'a str },
     RootOrigin(&'a str),
 }
@@ -87,6 +93,15 @@ impl Store {
                     Err(error) => return Err(error),
                 }
             }
+            ConnectorTargetInput::NativeMessage { thread, message } => {
+                ensure!(
+                    crate::valid_id(thread, "thr-")
+                        && (crate::valid_id(message, "thr-") || crate::valid_id(message, "msg-")),
+                    crate::InvalidRequest("invalid connector message")
+                );
+                confirmed = Some((*message).to_owned());
+                (*thread).to_owned()
+            }
             ConnectorTargetInput::Origin { thread, message } => {
                 ensure!(
                     thread.strip_prefix(&namespace).is_some_and(|tail| !tail.is_empty())
@@ -139,6 +154,7 @@ impl Store {
         } else {
             match &input.target {
                 ConnectorTargetInput::Message(id) => state.message(id),
+                ConnectorTargetInput::NativeMessage { .. } => None,
                 ConnectorTargetInput::Origin {
                     thread: external,
                     message: wanted,
@@ -193,13 +209,15 @@ impl Store {
             }
             _ => false,
         };
-        let native_callback = matches!(input.target, ConnectorTargetInput::Message(_))
-            && matches!(
-                input.change,
-                ConnectorMutationInput::React { .. }
-                    | ConnectorMutationInput::Labels { .. }
-                    | ConnectorMutationInput::Links { .. }
-            );
+        let native_callback = matches!(
+            input.target,
+            ConnectorTargetInput::Message(_) | ConnectorTargetInput::NativeMessage { .. }
+        ) && matches!(
+            input.change,
+            ConnectorMutationInput::React { .. }
+                | ConnectorMutationInput::Labels { .. }
+                | ConnectorMutationInput::Links { .. }
+        );
         ensure!(
             confirmed.is_some() || own_import || own_copy || native_callback,
             AccessError::Denied
@@ -218,7 +236,28 @@ impl Store {
         caller: &Caller,
         input: ConnectorChangeInput<'_>,
     ) -> Result<Option<String>> {
-        Box::pin(self.change_connector_message_scoped(board, caller, input, None)).await
+        Box::pin(self.change_connector_message_scoped(board, caller, input, None, ConnectorWriteIds::default())).await
+    }
+
+    pub async fn change_connector_message_with_command_id(
+        &self,
+        board: &str,
+        caller: &Caller,
+        input: ConnectorChangeInput<'_>,
+        command_id: CommandId,
+        source_revision: Option<&str>,
+    ) -> Result<Option<String>> {
+        Box::pin(self.change_connector_message_scoped(
+            board,
+            caller,
+            input,
+            None,
+            ConnectorWriteIds {
+                command_id: Some(command_id),
+                source_revision,
+            },
+        ))
+        .await
     }
 
     pub(crate) async fn change_connector_message_scoped(
@@ -227,6 +266,7 @@ impl Store {
         caller: &Caller,
         input: ConnectorChangeInput<'_>,
         intake: Option<&ConnectorIntake>,
+        ids: ConnectorWriteIds<'_>,
     ) -> Result<Option<String>> {
         let key = self.authorize_connector_owner(board, caller, input.key).await?;
         let namespace = format!("{}:", key.as_str());
@@ -263,12 +303,13 @@ impl Store {
                 .message(&located.message)
                 .context(ThreadError::NoMessage)?;
             ensure!(!located.state.conversation().locked, ThreadError::Locked);
-            if matches!(input.target, ConnectorTargetInput::Message(_))
-                && matches!(
-                    input.change,
-                    ConnectorMutationInput::Edit { .. } | ConnectorMutationInput::Delete { .. }
-                )
-            {
+            if matches!(
+                input.target,
+                ConnectorTargetInput::Message(_) | ConnectorTargetInput::NativeMessage { .. }
+            ) && matches!(
+                input.change,
+                ConnectorMutationInput::Edit { .. } | ConnectorMutationInput::Delete { .. }
+            ) {
                 ensure!(profiled.authored_message(&message.author), AccessError::Denied);
             }
             let history = if requested_revision.is_some()
@@ -418,7 +459,7 @@ impl Store {
                 self.verify_connector_intake_command(board, caller, intake, &command)
                     .await?;
             }
-            match Box::pin(self.commit_thread(board, &command, &seen)).await {
+            match Box::pin(self.commit_thread_with_ids(board, &command, &seen, ids)).await {
                 Ok(_) => {
                     if reconcile {
                         Box::pin(self.reconcile_task_work(board, &located.thread, &command.actor)).await?;
@@ -433,5 +474,34 @@ impl Store {
             }
         }
         Err(ThreadError::RevisionConflict.into())
+    }
+
+    /// Latest source revision recorded for a connector message in its thread
+    /// history. Source revisions are opaque to Board; the source interprets
+    /// them when deciding whether a change is stale.
+    pub(crate) async fn connector_source_revision(
+        &self,
+        board: &str,
+        thread: &str,
+        message: &str,
+    ) -> Result<Option<String>> {
+        let adapter = self.aggregate(board, Family::Thread)?;
+        let history = adapter
+            .read_stream(ReadStreamRequest {
+                stream_id: thread,
+                from: ReadFrom::Beginning,
+            })
+            .await?;
+        for record in history.events.into_iter().rev() {
+            let Some(revision) = record.event.headers.get_str(SOURCE_REVISION_HEADER) else {
+                continue;
+            };
+            if let EventDecodeOutcome::Decoded(event) = record.decode::<ThreadEvent>()?
+                && event.message().is_some_and(|candidate| candidate.id == message)
+            {
+                return Ok(Some(revision.to_owned()));
+            }
+        }
+        Ok(None)
     }
 }

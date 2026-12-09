@@ -3,7 +3,7 @@ use board_domain::thread::{ThreadCommand, ThreadError, ThreadEvent, ThreadState}
 use trogon_decider_nats::{JetStreamStoreError, StreamSubjectResolver};
 use trogon_decider_runtime::{ExecutionResult, StreamPosition};
 
-use crate::{Family, Store};
+use crate::{Family, Store, connector_write::ConnectorWriteIds};
 
 /// A Thread subject revision together with the state folded no earlier than that revision.
 ///
@@ -46,7 +46,18 @@ impl Store {
         command: &ThreadCommand,
         seen: &ObservedThread,
     ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
-        Box::pin(self.append_thread_recorded(board, command, seen.position, Some(&command.actor))).await
+        self.commit_thread_with_ids(board, command, seen, ConnectorWriteIds::default())
+            .await
+    }
+
+    pub(crate) async fn commit_thread_with_ids(
+        &self,
+        board: &str,
+        command: &ThreadCommand,
+        seen: &ObservedThread,
+        ids: ConnectorWriteIds<'_>,
+    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+        Box::pin(self.append_thread_recorded_with_ids(board, command, seen.position, Some(&command.actor), ids)).await
     }
 }
 

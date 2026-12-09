@@ -57,3 +57,65 @@ fn binding_json_rejects_duplicate_integrations_and_bad_workloads() {
     }]"#;
     assert!(config_from_json(invalid_workload).is_err());
 }
+
+#[test]
+fn slack_team_json_supplies_connector_keys_and_bot_identities() {
+    let slack = SlackSourceConfig::from_json(
+        r#"[{
+            "integrationId":"support",
+            "teamId":"T0123",
+            "connectorKey":"slack-support",
+            "botUserId":"U0BOT",
+            "botId":"B0BOT"
+        }]"#,
+    )
+    .unwrap();
+
+    let integration = board_domain::gateway_ingress::GatewayIntegration::new("slack", "support").unwrap();
+    let team = slack.team(&integration, "T0123").unwrap();
+    assert_eq!(team.connector_key(), "slack-support");
+    assert!(team.is_bot_echo(Some("U0BOT"), None));
+    assert!(team.is_bot_echo(None, Some("B0BOT")));
+    assert!(!team.is_bot_echo(Some("U0123"), None));
+}
+
+#[test]
+fn slack_config_must_cover_every_slack_binding() {
+    let ingress = config_from_json(
+        r#"[{
+            "source":"slack",
+            "integrationId":"support",
+            "streamName":"SLACK_support",
+            "subjectPrefix":"slack-support",
+            "connectorWorkloadId":"board-slack-support"
+        }]"#,
+    )
+    .unwrap();
+    let missing = SlackSourceConfig::default();
+    assert!(validate_slack_config(&ingress, &missing).is_err());
+
+    let configured = SlackSourceConfig::from_json(
+        r#"[{
+            "integrationId":"support",
+            "teamId":"T0123",
+            "connectorKey":"slack-support",
+            "botUserId":"U0BOT"
+        }]"#,
+    )
+    .unwrap();
+    assert!(validate_slack_config(&ingress, &configured).is_ok());
+}
+
+#[test]
+fn slack_ingress_config_excludes_unregistered_sources() {
+    let ingress = config_from_json(
+        r#"[
+            {"source":"slack","integrationId":"support","streamName":"SLACK_support","subjectPrefix":"slack-support","connectorWorkloadId":"machine"},
+            {"source":"github","integrationId":"platform","streamName":"GITHUB_platform","subjectPrefix":"github-platform","connectorWorkloadId":"machine"}
+        ]"#,
+    )
+    .unwrap();
+    let slack = slack_ingress_config(&ingress);
+    assert_eq!(slack.bindings.len(), 1);
+    assert_eq!(slack.bindings[0].integration.source(), "slack");
+}

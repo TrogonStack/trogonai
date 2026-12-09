@@ -4,6 +4,8 @@ pub(crate) const VERCEL_OCCURRENCE: &str = "board.schedule.vercel.";
 
 pub(crate) const ORIGINAL_RECORDED_AT: &str = "transfer-original-recorded-at";
 
+pub(crate) const SOURCE_REVISION_HEADER: &str = "connector-source-revision";
+
 /// Each thread subscription is one subject under this scope, keyed by its owner and thread digest.
 pub(crate) const SUBSCRIPTIONS_SCOPE: &str = "trogonai.board.v1.events.tenant.subscriptions";
 /// Each idempotent request binding is one subject under this scope, keyed by its slot digest.

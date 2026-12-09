@@ -16,6 +16,7 @@ use trogon_nats::{DottedNatsToken, NatsToken};
 mod binding_store;
 mod constants;
 mod runtime;
+pub mod slack;
 #[cfg(test)]
 mod tests;
 

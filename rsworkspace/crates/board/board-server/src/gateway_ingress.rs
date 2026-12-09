@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use board_domain::board::{Principal, PrincipalId};
+use board_runtime::gateway_ingress::slack::SlackSourceConfig;
 use board_runtime::gateway_ingress::{
     GatewayFailure, GatewayIdentityResolver, GatewayIngressConfig, GatewayStreamBinding,
 };
@@ -14,7 +15,7 @@ use trogon_std::env::ReadEnv;
 
 use crate::Gateway;
 
-use constants::BINDINGS_ENV;
+use constants::{BINDINGS_ENV, SLACK_TEAMS_ENV};
 
 mod constants;
 
@@ -72,6 +73,37 @@ pub fn config_from_json(value: &str) -> Result<GatewayIngressConfig> {
     let config = GatewayIngressConfig { bindings };
     config.validate()?;
     Ok(config)
+}
+
+/// Reads Slack source configuration. An unset variable is valid only when no
+/// Slack gateway binding is enabled.
+pub fn slack_config_from_env(env: &impl ReadEnv) -> Result<SlackSourceConfig> {
+    match env.var(SLACK_TEAMS_ENV) {
+        Ok(value) => {
+            SlackSourceConfig::from_json(&value).map_err(|error| anyhow::anyhow!("invalid {SLACK_TEAMS_ENV}: {error}"))
+        }
+        Err(std::env::VarError::NotPresent) => Ok(SlackSourceConfig::default()),
+        Err(std::env::VarError::NotUnicode(_)) => bail!("{SLACK_TEAMS_ENV} is not valid unicode"),
+    }
+}
+
+/// Validates that every enabled Slack binding has a source configuration.
+pub fn validate_slack_config(ingress: &GatewayIngressConfig, slack: &SlackSourceConfig) -> Result<()> {
+    slack
+        .validate_bindings(&ingress.bindings)
+        .map_err(|error| anyhow::anyhow!(error))
+}
+
+/// Selects the bindings served by the Slack source runtime.
+pub fn slack_ingress_config(ingress: &GatewayIngressConfig) -> GatewayIngressConfig {
+    GatewayIngressConfig {
+        bindings: ingress
+            .bindings
+            .iter()
+            .filter(|binding| binding.integration.source() == "slack")
+            .cloned()
+            .collect(),
+    }
 }
 
 /// Resolves the connector workload recorded in configuration through the

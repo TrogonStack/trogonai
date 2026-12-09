@@ -267,8 +267,14 @@ impl Store {
                     );
                     let key = format!("board.task-batch.{hash}.{}", item.request_key);
                     let cmd = super::item_command(item, &decision.manifest.channel, Some(key.clone()));
-                    if let Err(error) =
-                        Box::pin(self.execute_thread_command(board, &cmd, None, Some(&item.actor))).await
+                    if let Err(error) = Box::pin(self.execute_thread_command(
+                        board,
+                        &cmd,
+                        None,
+                        Some(&item.actor),
+                        crate::connector_write::ConnectorWriteIds::default(),
+                    ))
+                    .await
                     {
                         if self.deletions.deleted(board, &item.thread_id).await? {
                             if self

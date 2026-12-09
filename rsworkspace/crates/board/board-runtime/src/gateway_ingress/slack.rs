@@ -1,0 +1,16 @@
+//! Slack source for gateway ingress.
+//!
+//! The translator accepts only Slack Events API messages and reactions. The
+//! executor writes through the generic connector import/change paths.
+
+mod config;
+mod executor;
+mod payload;
+mod translator;
+
+#[cfg(test)]
+mod tests;
+
+pub use config::{SlackConfigError, SlackSourceConfig, SlackTeamConfig};
+pub use executor::SlackExecutor;
+pub use translator::{SlackActor, SlackChangeCommand, SlackCommand, SlackPostCommand, SlackTranslator};
