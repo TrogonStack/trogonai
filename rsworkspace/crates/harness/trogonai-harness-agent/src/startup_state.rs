@@ -73,6 +73,8 @@ pub struct StartupState {
     /// How many steps one turn of a child session may take, before the cap
     /// its parent runs under is applied as well.
     pub subagent_step_limit: trogonai_harness_config::steps::MaxAgentSteps,
+    /// How many tokens the model replies of one turn may use.
+    pub turn_tokens: trogonai_harness_config::MaxTurnTokens,
     /// How many children of one root session may run a turn at once.
     pub running_subagent_limit: trogonai_harness_config::MaxRunningSubagents,
     /// Whether a child may ask for a git worktree of its own.
@@ -601,6 +603,7 @@ pub fn load_libtrogonai_startup_state(
         permission_rules_unreadable: false,
         agent_step_limit: default_agent_step_limit,
         subagent_step_limit: trogonai_harness_config::DEFAULT_SUBAGENT_STEPS,
+        turn_tokens: trogonai_harness_config::MaxTurnTokens::Unbounded,
         running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
         subagent_worktrees: true,
         project_notes: false,
@@ -893,6 +896,7 @@ async fn load_startup_state_from_owned_workspace(
         permission_rules_unreadable: detailed.permission_rules_unreadable,
         agent_step_limit: preferences.agent_step_limit,
         subagent_step_limit: preferences.subagent_step_limit,
+        turn_tokens: preferences.turn_tokens,
         running_subagent_limit: preferences.running_subagent_limit,
         subagent_worktrees: preferences.subagent_worktrees,
         project_notes: preferences.project_notes,
@@ -942,6 +946,8 @@ pub struct ResolvedPreferences {
     /// Step budget of one child session turn,
     /// [`trogonai_harness_config::DEFAULT_SUBAGENT_STEPS`] when nobody set one.
     pub subagent_step_limit: trogonai_harness_config::MaxAgentSteps,
+    /// Token budget of one turn after the process override, no cap when nobody set one.
+    pub turn_tokens: trogonai_harness_config::MaxTurnTokens,
     /// How many children of one root may run a turn at once,
     /// [`trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS`] when nobody set one.
     pub running_subagent_limit: trogonai_harness_config::MaxRunningSubagents,
@@ -1006,6 +1012,7 @@ pub fn resolve_preferences(
         subagent_step_limit: settings
             .max_subagent_steps
             .unwrap_or(trogonai_harness_config::DEFAULT_SUBAGENT_STEPS),
+        turn_tokens: load_turn_tokens(environment, settings.max_turn_tokens),
         running_subagent_limit: settings.max_running_subagents.unwrap_or_default(),
         subagent_worktrees: settings.subagent_worktrees.unwrap_or(true),
         project_notes: settings.project_notes.unwrap_or(false),
@@ -1048,6 +1055,7 @@ impl ResolvedPreferences {
             "context" => serde_json::to_value(self.context_enabled).ok()?,
             "max_agent_steps" => serde_json::to_value(self.agent_step_limit.count()).ok()?,
             "max_subagent_steps" => serde_json::to_value(self.subagent_step_limit.count()).ok()?,
+            "max_turn_tokens" => serde_json::to_value(self.turn_tokens.count()).ok()?,
             "max_running_subagents" => serde_json::to_value(self.running_subagent_limit.count()).ok()?,
             "subagent_worktrees" => serde_json::to_value(self.subagent_worktrees).ok()?,
             "project_notes" => serde_json::to_value(self.project_notes).ok()?,
@@ -1094,6 +1102,18 @@ fn load_agent_step_limit(
 ) -> trogonai_harness_config::steps::MaxAgentSteps {
     let raw = environment.var("TROGONAI_AGENT_MAX_AGENT_STEPS");
     trogonai_harness_config::steps::MaxAgentSteps::resolve(configured, fallback, raw.as_deref())
+}
+
+fn load_turn_tokens(
+    environment: &dyn Environment,
+    configured: Option<trogonai_harness_config::MaxTurnTokens>,
+) -> trogonai_harness_config::MaxTurnTokens {
+    let raw = environment.var("TROGONAI_AGENT_MAX_TURN_TOKENS");
+    trogonai_harness_config::MaxTurnTokens::resolve(
+        configured,
+        trogonai_harness_config::MaxTurnTokens::Unbounded,
+        raw.as_deref(),
+    )
 }
 
 fn initial_model_id(environment: &dyn Environment, default_model: &str, configured: Option<&str>) -> String {
@@ -1146,6 +1166,9 @@ pub fn apply_run_settings(
     }
     if let Some(value) = settings.max_subagent_steps {
         state.subagent_step_limit = value;
+    }
+    if let Some(value) = settings.max_turn_tokens {
+        state.turn_tokens = load_turn_tokens(environment, Some(value));
     }
     if let Some(value) = settings.max_running_subagents {
         state.running_subagent_limit = value;

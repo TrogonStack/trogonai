@@ -429,6 +429,7 @@ pub(crate) fn stub_load_startup_state_without_credentials(
         permission_rules_unreadable: false,
         agent_step_limit: _steps,
         subagent_step_limit: Default::default(),
+        turn_tokens: Default::default(),
         running_subagent_limit: Default::default(),
         subagent_worktrees: true,
         project_notes: false,

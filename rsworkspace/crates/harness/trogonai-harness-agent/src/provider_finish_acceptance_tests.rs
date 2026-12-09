@@ -711,6 +711,61 @@ fn a_turn_that_fails_at_its_limit_still_fails_with_its_tools_offered_to_the_end(
     assert!(rig.traced().contains("step_limit_reached"), "{}", rig.traced());
 }
 
+/// A step of provider-executed tool work whose reply used 600 input and 100 output tokens.
+fn costly_provider_step(id: &str) -> Vec<StreamEvent> {
+    let mut step = provider_step(id);
+    if let Some(StreamEvent::Finished(completion)) = step.first_mut() {
+        completion.usage = trogonai_harness_types::ProviderUsage {
+            input_tokens: Some(600),
+            output_tokens: Some(100),
+            ..Default::default()
+        };
+    }
+    step
+}
+
+fn costly_tool_work() -> Vec<Vec<StreamEvent>> {
+    vec![
+        costly_provider_step("p-1"),
+        costly_provider_step("p-2"),
+        costly_provider_step("p-3"),
+    ]
+}
+
+#[test]
+fn a_turn_stops_once_its_replies_have_used_the_token_budget() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.turn_tokens = trogonai_harness_config::MaxTurnTokens::from_count(1000);
+    let provider = Finishing::with(costly_tool_work());
+
+    run_offering_tools(&rig, &config, &provider);
+
+    assert_eq!(
+        provider.requests.lock().unwrap().len(),
+        2,
+        "700 tokens leave room for a second reply, 1400 leave none for a third"
+    );
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    let notice = crate::constants::token_limit_notice(1000);
+    assert!(rig.said.text().contains(&notice), "{}", rig.said.text());
+    assert!(!rig.said.text().contains(SENTINEL));
+    assert!(rig.traced().contains("outcome_kind=token_limit"), "{}", rig.traced());
+}
+
+#[test]
+fn a_turn_without_a_token_budget_runs_on_whatever_its_replies_use() {
+    let rig = Rig::new();
+    let config = a_config();
+    let provider = Finishing::with(costly_tool_work());
+
+    run_offering_tools(&rig, &config, &provider);
+
+    assert_eq!(provider.requests.lock().unwrap().len(), 4);
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+    assert!(!rig.traced().contains("outcome_kind=token_limit"), "{}", rig.traced());
+}
+
 #[test]
 fn a_subagent_that_calls_a_tool_when_its_report_is_due_ends_saying_so() {
     let rig = Rig::new();

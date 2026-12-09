@@ -72,6 +72,8 @@ pub enum PromptOutcome {
     RouteRecoveryStopped,
     /// The turn ran out of steps.
     StepLimit,
+    /// The turn's replies used every token its budget allows.
+    TokenLimit,
     /// A subagent's report fell due and it gave none.
     ReportDue,
     /// The answer stopped arriving partway through.
@@ -115,6 +117,7 @@ impl PromptOutcome {
             Self::RouteRecoveryStopped => "route_recovery_stopped",
             Self::ReportDue => "report_due",
             Self::StepLimit => "step_limit",
+            Self::TokenLimit => "token_limit",
             Self::StreamInterrupted => "stream_interrupted",
             Self::TerminalValidationRetry => "terminal_validation_retry",
             Self::SteeringHandoff => "steering_handoff",

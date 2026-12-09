@@ -910,6 +910,12 @@ pub async fn run_attempt_loop(
                 .checked_add(1)
                 .ok_or(crate::runtime_deps::UsagePersistenceError::Unavailable)?;
             *seams.completed_reply_count = count;
+            let usage = settled.completion.usage;
+            seams.state.reply_tokens_spent = seams
+                .state
+                .reply_tokens_spent
+                .saturating_add(usage.input_tokens.unwrap_or(0))
+                .saturating_add(usage.output_tokens.unwrap_or(0));
             if let Some(tally) = seams.usage {
                 tally
                     .report_reply_usage(
@@ -919,7 +925,7 @@ pub async fn run_attempt_loop(
                             reply: NonZeroU64::new(count)
                                 .ok_or(crate::runtime_deps::UsagePersistenceError::Unavailable)?,
                         },
-                        settled.completion.usage,
+                        usage,
                     )
                     .await?;
                 if let Some(provider) = settled.completion.served_provider.clone() {

@@ -277,6 +277,7 @@ where
             authorization,
             credential_source,
             agent_step_limit,
+            turn_tokens,
             fast_mode,
             service_tier,
             routing,
@@ -291,6 +292,7 @@ where
                 // whichever is tighter: delegating must not be a way around
                 // either.
                 settings.agent_step_limit.tighter(settings.subagent_step_limit),
+                settings.turn_tokens,
                 settings.fast_mode,
                 settings
                     .service_tier
@@ -450,6 +452,7 @@ where
             gateway_retry_count: handles.cfg.gateway_retry_count,
             gateway_chat_url: handles.cfg.gateway_chat_url.clone(),
             agent_step_limit,
+            turn_tokens,
             access_scope: Some(handles.workspace_access.scope(project_root.clone())),
             context_limits: limits,
             agent_stream_provider: crate::server::stream_provider_for(
