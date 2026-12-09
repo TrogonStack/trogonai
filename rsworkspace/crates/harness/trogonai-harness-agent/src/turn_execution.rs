@@ -1950,7 +1950,7 @@ async fn run_step_loop(
                     // start the changes that note just stopped.
                     finish_review: (config.finish_review
                         && opened.opening.last_word.is_none()
-                        && state.run_time_told != Some(crate::run_clock::RunPhase::WindingDown))
+                        && !state.told_to_wind_down())
                     .then_some(&mut state.finish_review),
                     project_notes: state
                         .project_notes

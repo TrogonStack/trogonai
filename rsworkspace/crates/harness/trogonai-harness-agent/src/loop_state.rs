@@ -601,6 +601,13 @@ pub struct ModelRequestCalibration {
 }
 
 impl TurnLoopState {
+    /// Whether the model has been told to wind down, by its run's time or by
+    /// its turn's steps.
+    #[must_use]
+    pub fn told_to_wind_down(&self) -> bool {
+        [self.run_time_told, self.steps_told].contains(&Some(crate::run_clock::RunPhase::WindingDown))
+    }
+
     pub(crate) fn validate_recovery(job: &QueuedPrompt) -> Result<(), TurnLoopStartError> {
         if job.recovery.as_ref().is_some_and(|recovery| {
             recovery.checkpoint.disposition == trogonai_harness_session::RecoveryCheckpointDisposition::HistoryOnly
