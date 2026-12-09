@@ -6,7 +6,6 @@ use std::sync::Arc;
 use trogonai_harness_contracts::Tool;
 use trogonai_harness_skills::{ROOT_POLICY, SharedSymlinkAuthorities, SkillLoadLog};
 use trogonai_harness_tooling::{ReadOnlyTools, Registry};
-use trogonai_harness_types::ToolName;
 
 use crate::entries::FileInfoTool;
 use crate::memory::MemoryTool;
@@ -14,29 +13,14 @@ use crate::open::OpenFileTool;
 use crate::read_tool_result::ReadToolResultTool;
 use crate::search::SemanticSearchTool;
 use crate::skill::SkillTool;
-use crate::tool_schema::shipped_name;
 
 mod constants;
 pub use constants::READ_ONLY_TOOL_NAMES;
 
-/// [`READ_ONLY_TOOL_NAMES`] as tool names, built when the crate is.
-///
-/// Destructured by length, so a name added to the list fails the build here
-/// until it is added below.
-const READ_ONLY_TOOLS: [ToolName; READ_ONLY_TOOL_NAMES.len()] = {
-    let [read, glob, grep, list] = READ_ONLY_TOOL_NAMES;
-    [
-        shipped_name(read),
-        shipped_name(glob),
-        shipped_name(grep),
-        shipped_name(list),
-    ]
-};
-
 /// [`READ_ONLY_TOOL_NAMES`] as the set the modes ask.
 #[must_use]
 pub fn read_only_tools() -> ReadOnlyTools {
-    ReadOnlyTools::only(READ_ONLY_TOOLS)
+    ReadOnlyTools::only(constants::READ_ONLY_TOOLS)
 }
 
 /// Every tool the runtime can run, in the order the product declares them.

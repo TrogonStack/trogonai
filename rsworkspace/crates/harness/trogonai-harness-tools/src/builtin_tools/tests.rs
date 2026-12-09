@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use trogonai_harness_contracts::schema::capped_schema_descriptions;
 
 use super::*;
+use trogonai_harness_types::ToolName;
 
 fn name(text: &str) -> ToolName {
     ToolName::new(text).expect("a name a tool may have")
