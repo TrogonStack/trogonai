@@ -631,6 +631,7 @@ pub async fn run_attempt_loop(
             checkpoint_assistant_source: &checkpoint_source,
             vision_tool_registered: turn.vision_tool_registered,
             offered_tools: turn.offered_tools.clone(),
+            registry: seams.row_context.registry,
         })?;
         let fitted = request.fit_images(
             &route.model,

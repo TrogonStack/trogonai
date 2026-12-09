@@ -97,6 +97,7 @@ pub mod question_tool;
 pub mod recovery;
 pub mod recovery_pause;
 pub mod render_metrics;
+pub mod repeated_reads;
 pub mod replay_ownership;
 pub mod request_image_budget;
 pub mod request_shape;
