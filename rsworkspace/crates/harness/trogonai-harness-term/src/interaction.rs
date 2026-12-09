@@ -65,17 +65,21 @@ impl Interaction {
         file: Option<trogonai_harness_permissions::FileApprovalRequest>,
         cancel: &CancelToken,
     ) -> Option<PromptAnswer> {
-        self.approve_request(call, file, cancel, false).await
+        let request = match file {
+            Some(file) => PermissionRequest::new(0, label(call)).ok()?.about_a_file(file).ok()?,
+            None => described(call)?,
+        };
+        self.approve_request(request.confirming_only(), cancel, false).await
     }
 
-    pub async fn approve_child(&self, call: &ToolCall, cancel: &CancelToken) -> Option<PromptAnswer> {
-        self.approve_request(call, None, cancel, true).await
+    /// Asks the question a child put, whose own turn may remember the answer.
+    pub async fn approve_child(&self, request: PermissionRequest, cancel: &CancelToken) -> Option<PromptAnswer> {
+        self.approve_request(request, cancel, true).await
     }
 
     async fn approve_request(
         &self,
-        call: &ToolCall,
-        file: Option<trogonai_harness_permissions::FileApprovalRequest>,
+        request: PermissionRequest,
         cancel: &CancelToken,
         remember: bool,
     ) -> Option<PromptAnswer> {
@@ -90,15 +94,7 @@ impl Interaction {
                 break current;
             }
         };
-        let preview = ProseDisplay::encode(trogonai_harness_text::mask_secrets(&call.arguments_json).as_str(), 4096)
-            .into_string();
-        let request = PermissionRequest::new(request_id, format!("{} ({})", call.name, call.id)).ok()?;
-        let request = match file {
-            Some(file) => request.about_a_file(file).ok()?,
-            None => request.showing_arguments(preview).ok()?,
-        }
-        .without_amendment();
-        let request = if remember { request } else { request.confirming_only() };
+        let request = request.numbered(request_id).without_amendment();
         let (sender, receiver) = oneshot::channel();
         {
             let mut state = self.state();
@@ -237,4 +233,20 @@ impl QuestionAsker for Interaction {
         self.redraw.store(true, Ordering::SeqCst);
         receiver.await.map_err(|_| AskFailure::Interrupted)
     }
+}
+
+/// The line a question about `call` is asked under: its name and identity.
+pub(crate) fn label(call: &ToolCall) -> String {
+    format!("{} ({})", call.name, call.id)
+}
+
+/// The question about `call` when nothing knows more about it than its name
+/// and what it was given: the arguments, masked for secrets and escaped.
+pub(crate) fn described(call: &ToolCall) -> Option<PermissionRequest> {
+    let preview =
+        ProseDisplay::encode(trogonai_harness_text::mask_secrets(&call.arguments_json).as_str(), 4096).into_string();
+    PermissionRequest::new(0, label(call))
+        .ok()?
+        .showing_arguments(preview)
+        .ok()
 }

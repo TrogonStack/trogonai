@@ -110,6 +110,17 @@ pub enum SessionEvent {
         tool_name: ToolName,
         /// Original arguments subject to approval.
         arguments_json: String,
+        /// The command line the call would run, as the person is shown it,
+        /// when the call runs one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
+        /// What the repository's git config would make that command run,
+        /// masked and escaped as the question shows it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        repository_git_programs: Vec<String>,
+        /// Whether the command may run more than `repository_git_programs` lists.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        repository_git_programs_incomplete: bool,
     },
     /// Cumulative turn token counts, preserving exact versus estimated values.
     TokenUsage {

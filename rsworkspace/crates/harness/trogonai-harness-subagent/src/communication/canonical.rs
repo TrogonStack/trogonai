@@ -265,6 +265,10 @@ pub(super) fn approval_charge(approval: &Approval) -> usize {
     if let Some(command) = approval.subject.command() {
         bytes += base64_text_bytes(command.as_str().len());
     }
+    if let Some(programs) = approval.subject.repository_git_programs() {
+        bytes += bytes_of(&Value::from("repository_git_programs")) + 2;
+        bytes += base64_text_bytes(programs.as_str().len());
+    }
     for grant in approval.subject.grants() {
         bytes += base64_text_bytes(grant.pattern.as_str().len());
     }
@@ -644,6 +648,14 @@ fn approval_value(approval: &Approval, form: TextForm) -> Value {
             .command()
             .map_or(Value::Null, |command| text_value(command.as_str(), form)),
     );
+    // Written only when there is one, so a record without it reads the same
+    // to a reader that predates it.
+    if let Some(programs) = approval.subject.repository_git_programs() {
+        object.insert(
+            "repository_git_programs".to_owned(),
+            text_value(programs.as_str(), form),
+        );
+    }
     object.insert(
         "file".to_owned(),
         approval.subject.file().map_or(Value::Null, file_value),

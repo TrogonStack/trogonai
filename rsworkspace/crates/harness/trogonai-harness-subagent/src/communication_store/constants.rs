@@ -125,6 +125,7 @@ pub(super) const APPROVAL_FIELDS: &[&str] = &[
     "label",
     "explanation",
     "command",
+    "repository_git_programs",
     "file",
     "grants",
     "status",
