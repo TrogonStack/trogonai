@@ -32,6 +32,7 @@ use std::collections::BTreeMap;
 use std::future::{Future, pending};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -52,8 +53,8 @@ use tracing::{info, warn};
 use trogon_nats::jetstream::NatsJetStreamClient;
 use trogon_sandbox_client::SandboxClient;
 use trogon_sandbox_contract::{
-    BootMode, CloneAuth, GetSandboxDomainResponse, LeaseId, LeaseRequest, LeaseRequestKey, OciImageRef, Port,
-    ProviderKind, SandboxImage, SandboxSpec, SandboxSpecParts, TenantId, WorkspaceSource,
+    BootMode, CloneAuth, GetSandboxDomainResponse, LeaseId, LeaseRequest, LeaseRequestKey, NetworkPolicy, OciImageRef,
+    Port, ProviderKind, SandboxImage, SandboxSpec, SandboxSpecParts, TenantId, WorkspaceSource,
 };
 use trogon_std::time::SystemClock;
 
@@ -108,14 +109,14 @@ pub struct SandboxRuntime {
 }
 
 /// Run tasks one after another, each in a sandbox of its own, until `stop`
-/// fires.
+/// fires. An error means the worker can't go on: a task's ACP client ended.
 pub async fn run_sandboxed(
     board: &BoardClient,
     runtime: &SandboxRuntime,
     settings: &WorkerSettings,
     stop: &CancellationToken,
-) {
-    run_passes(stop, || run_one_sandboxed(board, runtime, settings, stop)).await;
+) -> Result<()> {
+    run_passes(stop, || run_one_sandboxed(board, runtime, settings, stop)).await
 }
 
 /// Claim one ready task and run it in a sandbox of its own.
@@ -134,10 +135,19 @@ pub async fn run_one_sandboxed(
     }
     let key = format!("board-acp-worker-{}-{}", task.id, task.epoch());
     let request = lease_request(&runtime.settings, &key, &thread)?;
-    // A stop waits for the grant: dropping the request mid-way could leave a
+    let prefix = AcpPrefix::new(task_prefix(&runtime.settings.acp_prefix))?;
+    let expires_at_ms = task.live_until(&thread)?;
+    // A stop waits for the grant, and a grant the claim is lost during is
+    // still finished and deleted: dropping the request mid-way could leave a
     // sandbox nobody deletes before its TTL.
-    let lease = TaskSandbox::lease(runtime, &request);
-    let mut sandbox = match hold_from(board, settings, &task, &thread, lease, pending()).await {
+    let grant = TaskSandbox::lease(runtime, &request, prefix);
+    tokio::pin!(grant);
+    let held = tasks::hold(board, &settings.board, &task, expires_at_ms, grant.as_mut(), pending()).await;
+    let (held, abandoned) = finish_abandoned(grant, held).await;
+    if let Some(sandbox) = abandoned {
+        sandbox.close(runtime).await;
+    }
+    let mut sandbox = match held {
         Ok(Some(Ok(sandbox))) => sandbox,
         Ok(Some(Err(error))) => {
             let reason = format!("could not lease the task's sandbox: {error:#}");
@@ -149,6 +159,22 @@ pub async fn run_one_sandboxed(
     let turn = run_in(board, runtime, settings, &mut sandbox, task, stop).await;
     sandbox.close(runtime).await;
     turn
+}
+
+/// When holding the claim failed before `grant` finished, finish it, so a
+/// sandbox granted after the claim was lost is still handed back to be
+/// deleted. The grant's own timeout bounds the wait.
+pub(crate) async fn finish_abandoned<S, G>(
+    grant: Pin<&mut G>,
+    held: Result<Option<G::Output>>,
+) -> (Result<Option<G::Output>>, Option<S>)
+where
+    G: Future<Output = Result<S>>,
+{
+    match held {
+        Err(error) => (Err(error), grant.await.ok()),
+        held => (held, None),
+    }
 }
 
 /// Start the agent in `sandbox` and run the task there.
@@ -180,17 +206,51 @@ async fn run_in(
     let thread = current_thread(board, &settings.board, &task.id).await?;
     let claimed = Claimed { task, thread };
     let workspace = Path::new(SANDBOX_WORKSPACE);
-    work(
+    let client_task = sandbox
+        .client_task
+        .as_mut()
+        .context("the task's ACP client was not started")?;
+    // Without the client task nobody receives the agent's updates or answers
+    // its permission requests, so its end stops the turn, releases the task
+    // and stops the worker for its supervisor to restart.
+    let turn_stop = stop.child_token();
+    let turn = work(
         board,
         sandbox.bridge.as_ref(),
         &sandbox.client,
         settings,
         claimed,
         workspace,
-        stop,
-    )
-    .await
+        &turn_stop,
+    );
+    tokio::pin!(turn);
+    tokio::select! {
+        turn = &mut turn => turn,
+        ended = client_task => {
+            turn_stop.cancel();
+            if let Err(error) = turn.await {
+                warn!(error = format!("{error:#}"), "Could not settle the task after its ACP client ended");
+            }
+            Err(anyhow::Error::new(ClientEnded(format!("{ended:?}"))))
+        }
+    }
 }
+
+/// The ACP client of a task's sandbox ended mid-turn. The worker stops on it.
+#[derive(Debug)]
+pub struct ClientEnded(String);
+
+impl std::fmt::Display for ClientEnded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the task's ACP client ended ({}); agent updates can no longer be received",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for ClientEnded {}
 
 /// Run `work` while renewing `task`'s claim, as [`tasks::hold`] does, from
 /// the expiry `thread` shows.
@@ -229,11 +289,10 @@ struct TaskSandbox {
 }
 
 impl TaskSandbox {
-    async fn lease(runtime: &SandboxRuntime, request: &LeaseRequest) -> Result<Self> {
+    async fn lease(runtime: &SandboxRuntime, request: &LeaseRequest, prefix: AcpPrefix) -> Result<Self> {
         let granted = runtime.sandboxes.lease(request, LEASE_GRANT_TIMEOUT).await?;
         let lease = granted.lease_id;
         info!(lease = %lease, "Leased a sandbox for the task");
-        let prefix = AcpPrefix::new(task_prefix(&runtime.settings.acp_prefix))?;
         let config = Config::new(prefix.clone(), runtime.acp.nats().clone())
             .with_operation_timeout(runtime.acp.operation_timeout())
             .with_prompt_timeout(runtime.acp.prompt_timeout());
@@ -344,7 +403,10 @@ pub(crate) fn lease_request(settings: &SandboxSettings, key: &str, thread: &api:
         cpu_seconds: settings.cpu_seconds,
         memory_mib: settings.memory_mib,
         snapshot_out: None,
-        network_policy: None,
+        // Explicit: a lease without a policy gets whatever network the
+        // worker that takes it gives by default, which an unconfined worker
+        // leaves open. Deny-all also keeps the lease off such workers.
+        network_policy: Some(NetworkPolicy::DenyAll),
         mounts: Vec::new(),
         drives: Vec::new(),
         exposed_ports: vec![Port::new(settings.port)?],
@@ -393,8 +455,17 @@ pub(crate) fn task_sha(thread: &api::Thread) -> Option<&str> {
         .filter(|sha| !sha.trim().is_empty())
 }
 
+/// A per-task ACP prefix under `base`. It is longer than `base`, so check
+/// `base` with [`check_task_prefix`] at startup.
 fn task_prefix(base: &str) -> String {
     format!("{base}.task-{}", ulid::Ulid::new().to_string().to_lowercase())
+}
+
+/// Whether every task prefix under `base` is a valid ACP prefix.
+pub fn check_task_prefix(base: &str) -> Result<()> {
+    AcpPrefix::new(task_prefix(base))
+        .map(drop)
+        .with_context(|| format!("--acp-prefix {base:?} leaves no room for a per-task suffix"))
 }
 
 /// An `ACP_HOST_AGENT` value in the JSON form `acp-host` accepts, so no path

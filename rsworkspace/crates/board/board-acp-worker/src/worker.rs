@@ -19,6 +19,7 @@ use tracing::{info, warn};
 use crate::agent_client::TaskClient;
 use crate::constants::RETRY_AFTER;
 use crate::prompt::task_prompt;
+use crate::sandbox::ClientEnded;
 
 /// Which tasks the worker takes and how it holds them.
 #[derive(Debug, Clone)]
@@ -165,20 +166,22 @@ pub(crate) async fn work(
 }
 
 /// Run tasks one after another until `stop` fires. Errors from one task are
-/// logged and the worker claims again after a pause.
+/// logged and the worker claims again after a pause. An error means the
+/// worker cannot go on (see [`crate::sandbox::ClientEnded`]).
 pub async fn run(
     board: &BoardClient,
     agent: &impl AgentHandler,
     client: &TaskClient,
     settings: &WorkerSettings,
     stop: &CancellationToken,
-) {
-    run_passes(stop, || run_one(board, agent, client, settings, stop)).await;
+) -> Result<()> {
+    run_passes(stop, || run_one(board, agent, client, settings, stop)).await
 }
 
 /// Call `pass` until `stop` fires or a pass reports [`Turn::Stopped`]. A
-/// failed pass is logged and the next one starts after a pause.
-pub(crate) async fn run_passes<F, Fut>(stop: &CancellationToken, mut pass: F)
+/// failed pass is logged and the next one starts after a pause, except a
+/// [`ClientEnded`], which ends the loop with that error.
+pub(crate) async fn run_passes<F, Fut>(stop: &CancellationToken, mut pass: F) -> Result<()>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<Turn>>,
@@ -188,6 +191,7 @@ where
             Ok(Turn::Stopped) => break,
             Ok(Turn::Idle | Turn::Completed { .. }) => {}
             Ok(Turn::Failed { task, reason }) => warn!(%task, %reason, "Failed a task"),
+            Err(error) if error.is::<ClientEnded>() => return Err(error),
             Err(error) => {
                 warn!(
                     error = format!("{error:#}"),
@@ -200,6 +204,7 @@ where
             }
         }
     }
+    Ok(())
 }
 
 pub(crate) async fn fail(

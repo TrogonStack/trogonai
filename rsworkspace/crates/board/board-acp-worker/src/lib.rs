@@ -23,5 +23,5 @@ mod worker;
 pub use agent_client::{PermissionPolicy, TaskClient};
 pub use constants::{AGENT_COMMAND_ENV, AGENT_PORT_ENV, DEFAULT_AGENT_PORT};
 pub use prompt::task_prompt;
-pub use sandbox::{SandboxRuntime, SandboxSettings, run_one_sandboxed, run_sandboxed};
+pub use sandbox::{ClientEnded, SandboxRuntime, SandboxSettings, check_task_prefix, run_one_sandboxed, run_sandboxed};
 pub use worker::{Turn, WorkerSettings, initialize_request, run, run_one};

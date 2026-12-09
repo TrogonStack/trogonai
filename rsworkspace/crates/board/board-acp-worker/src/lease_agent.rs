@@ -69,15 +69,27 @@ pub fn settings_from_env(env: &impl ReadEnv) -> Result<(u16, AgentCommand)> {
 /// `program` as a path: a bare name is looked up in `search`. A sandbox may
 /// start its program without `PATH`, and the default search then leaves out
 /// `/usr/local/bin`, where the agent is installed next to the lease program.
-/// A name not found is returned as is, so starting it reports the problem.
+/// A file that is not executable is skipped, as a shell's search does. A name
+/// not found is returned as is, so starting it reports the problem.
 fn find_program(program: &str, search: &str) -> String {
     if program.contains('/') {
         return program.to_owned();
     }
     std::env::split_paths(search)
         .map(|dir| dir.join(program))
-        .find(|candidate| candidate.is_file())
+        .find(|candidate| is_executable(candidate))
         .map_or_else(|| program.to_owned(), |found| found.to_string_lossy().into_owned())
+}
+
+#[cfg(unix)]
+fn is_executable(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &std::path::Path) -> bool {
+    path.is_file()
 }
 
 /// Serve the agent on `127.0.0.1:port` until the process is stopped.

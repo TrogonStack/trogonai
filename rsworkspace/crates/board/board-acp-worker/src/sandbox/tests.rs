@@ -68,7 +68,7 @@ fn the_lease_exposes_the_agent_port_and_denies_the_network() {
         spec.exposed_ports().iter().map(|port| port.get()).collect::<Vec<_>>(),
         [7400]
     );
-    assert!(matches!(spec.network_policy(), None | Some(NetworkPolicy::DenyAll)));
+    assert_eq!(spec.network_policy(), Some(&NetworkPolicy::DenyAll));
     assert_eq!(spec.env().get(AGENT_PORT_ENV).map(String::as_str), Some("7400"));
     assert_eq!(
         spec.env().get("TROGONAI_AGENT_PROVIDER").map(String::as_str),
@@ -87,6 +87,35 @@ fn each_task_gets_its_own_prefix_under_the_base() {
     assert!(first.starts_with("agents.task-"));
     assert_ne!(first, second);
     AcpPrefix::new(first).unwrap();
+}
+
+#[test]
+fn a_base_prefix_too_long_for_the_task_suffix_is_refused() {
+    check_task_prefix("agents").unwrap();
+    let longest = "a".repeat(128);
+    AcpPrefix::new(longest.clone()).unwrap();
+    assert!(check_task_prefix(&longest).is_err());
+}
+
+#[tokio::test]
+async fn a_grant_that_finishes_after_the_claim_is_lost_is_handed_back() {
+    let grant = async {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        Ok::<_, anyhow::Error>(7)
+    };
+    tokio::pin!(grant);
+    let (held, abandoned) = finish_abandoned(grant, Err(anyhow::anyhow!("claim no longer held"))).await;
+    assert!(held.is_err());
+    assert_eq!(abandoned, Some(7));
+}
+
+#[tokio::test]
+async fn a_grant_that_finished_under_the_claim_is_not_awaited_again() {
+    let grant = std::future::pending::<Result<u32>>();
+    tokio::pin!(grant);
+    let (held, abandoned) = finish_abandoned(grant, Ok(Some(Ok(7)))).await;
+    assert_eq!(held.unwrap().unwrap().unwrap(), 7);
+    assert_eq!(abandoned, None);
 }
 
 #[test]

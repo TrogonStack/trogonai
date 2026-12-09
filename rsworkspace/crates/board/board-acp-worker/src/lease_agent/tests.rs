@@ -20,14 +20,25 @@ fn settings_default_to_the_harness_agent_on_the_default_port() {
     assert_eq!(command.args, ["acp"]);
 }
 
+#[cfg(unix)]
+fn executable(path: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::write(path, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
 #[test]
 fn a_bare_agent_name_is_found_on_the_search_path() {
     let root = std::env::temp_dir().join(format!("lease-agent-{}", ulid::Ulid::new()));
-    let (empty, bin) = (root.join("empty"), root.join("bin"));
-    std::fs::create_dir_all(&empty).unwrap();
-    std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("my-agent"), "").unwrap();
-    let search = std::env::join_paths([&empty, &bin]).unwrap();
+    let (empty, plain, bin) = (root.join("empty"), root.join("plain"), root.join("bin"));
+    for dir in [&empty, &plain, &bin] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    // A file that can't run earlier on the path doesn't hide the agent.
+    std::fs::write(plain.join("my-agent"), "").unwrap();
+    executable(&bin.join("my-agent"));
+    let search = std::env::join_paths([&empty, &plain, &bin]).unwrap();
     let search = search.to_str().unwrap();
     assert_eq!(find_program("my-agent", search), bin.join("my-agent").to_str().unwrap());
     assert_eq!(find_program("missing-agent", search), "missing-agent");

@@ -11,7 +11,7 @@ use board_acp_worker::{
 use board_client::BoardClient;
 use clap::{Args as ClapArgs, Parser};
 use tokio_util::sync::CancellationToken;
-use tracing::info;
+use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 use trogon_nats::jetstream::NatsJetStreamClient;
 use trogon_sandbox_client::SandboxClient;
@@ -174,8 +174,7 @@ async fn main() -> Result<()> {
             meter,
             settings: sandbox_settings(&args, policy)?,
         };
-        board_acp_worker::run_sandboxed(&board, &runtime, &settings, &stop).await;
-        return Ok(());
+        return board_acp_worker::run_sandboxed(&board, &runtime, &settings, &stop).await;
     }
 
     let bridge = Arc::new(Bridge::new(nats.clone(), jetstream, SystemClock, &meter, config));
@@ -204,13 +203,15 @@ async fn run_shared(
     let worker = board_acp_worker::run(board, bridge.as_ref(), &client, settings, stop);
     tokio::pin!(worker);
     tokio::select! {
-        () = &mut worker => {
+        result = &mut worker => {
             client_task.abort();
-            Ok(())
+            result
         }
         ended = &mut client_task => {
             stop.cancel();
-            worker.await;
+            if let Err(error) = worker.await {
+                warn!(error = format!("{error:#}"), "The worker failed while stopping");
+            }
             bail!("the ACP client task ended ({ended:?}); agent updates can no longer be received")
         }
     }
@@ -223,6 +224,7 @@ fn sandbox_settings(args: &Args, policy: PermissionPolicy) -> Result<SandboxSett
         .as_deref()
         .context("--sandbox needs --sandbox-tenant")?;
     let repo_url = sandbox.repo_url.clone().context("--sandbox needs --repo-url")?;
+    board_acp_worker::check_task_prefix(&args.acp_prefix)?;
     Ok(SandboxSettings {
         tenant: TenantId::new(tenant)?,
         program: sandbox.sandbox_program.clone(),
