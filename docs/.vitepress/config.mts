@@ -220,6 +220,7 @@ export default async () => {
                   { text: "Verify an Embedded Wasm Session", link: "/how-to/harness/embed-session" },
                   { text: "Run Headless Commands in Docker", link: "/how-to/harness/docker-execution" },
                   { text: "Trust an Extra CA", link: "/how-to/harness/trust-an-extra-ca" },
+                  { text: "Write a Skill the Agent Loads", link: "/how-to/harness/write-a-skill-the-agent-loads" },
                   { text: "Deploy the Harness Skill Dashboard", link: "/how-to/harness/deploy-skill-dashboard" },
                   { text: "Measure Worker Lifetimes", link: "/how-to/harness/measure-worker-lifetimes" },
                   { text: "Run Fuzzing Locally", link: "/how-to/harness/run-fuzzing-locally" },
