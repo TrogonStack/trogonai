@@ -4,6 +4,7 @@ use crate::ExceptionRetirementStatus;
 use crate::{Compression, MachineLimits};
 use std::collections::BTreeMap;
 use std::num::{NonZeroU64, NonZeroUsize};
+#[cfg(feature = "exception-retirement-observation")]
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
