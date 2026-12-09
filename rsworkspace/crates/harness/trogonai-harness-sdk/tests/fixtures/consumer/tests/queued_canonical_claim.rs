@@ -631,14 +631,14 @@ impl StreamProvider for QueuedOwnerProvider {
             "the queued worker must retain actual original read evidence"
         );
         assert_eq!(
-            messages[3],
+            messages[4],
             &Message::User {
                 content: "Session file evidence from previous tool execution. Re-read stale paths before relying on exact contents:\n- action=read status=success path=proof.txt model_view=full tool=read_file".to_owned(),
                 images: Vec::new(),
             }
         );
         assert!(
-            matches!(messages[4], Message::Assistant { content: Some(content), tool_calls, .. }
+            matches!(messages[3], Message::Assistant { content: Some(content), tool_calls, .. }
             if content == FIRST_FINAL && tool_calls.is_empty())
         );
         assert!(matches!(messages[5], Message::User { content, images }
