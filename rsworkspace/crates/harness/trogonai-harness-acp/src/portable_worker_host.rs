@@ -682,7 +682,8 @@ fn reservation_key(binding: &WorkerBinding, request: &ClaimRequest) -> JournalId
     reason = "a short fixed kind and a 64-character hex digest stay within the 128-byte journal id limit"
 )]
 fn metadata_key(kind: &'static str, journal: &JournalId, identity: &str) -> JournalId {
-    let key = serde_json::json!([kind, journal.as_str(), identity]).to_string();
+    // Strings always serialize, and the empty fallback is never hashed in practice.
+    let key = serde_json::to_string(&(kind, journal.as_str(), identity)).unwrap_or_default();
     JournalId::new(format!("portable-host-{kind}-{}", ContentHash::of(key.as_bytes())))
         .expect("bounded digest namespace")
 }
@@ -737,3 +738,6 @@ fn admission_error(error: HandoffError) -> HostAdapterError {
         other => HostAdapterError::Handoff(other),
     }
 }
+
+#[cfg(test)]
+mod tests;
