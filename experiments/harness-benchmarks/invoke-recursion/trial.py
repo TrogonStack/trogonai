@@ -134,7 +134,11 @@ class Ledger:
 
 
 class Watchdog:
-    """Kills a process that keeps running for `seconds` after being armed."""
+    """Kills a process that keeps running for `seconds` after being armed.
+
+    Arming an armed watchdog leaves its timer running: an answer that reaches
+    a program still running does not give it a fresh slice.
+    """
 
     def __init__(self, proc, seconds):
         self.proc, self.seconds = proc, seconds
@@ -148,7 +152,8 @@ class Watchdog:
 
     def arm(self):
         with self.lock:
-            self._cancel()
+            if self.timer is not None:
+                return
             self.timer = threading.Timer(self.seconds, self._fire)
             self.timer.daemon = True
             self.timer.start()
@@ -334,7 +339,9 @@ class Agent:
                     if proc.poll() is not None:
                         continue  # the program ended or was stopped while the child ran
                     # Count and arm before the answer can arrive, so the
-                    # `idle` it leads to is never taken for a stale one.
+                    # `idle` it leads to is never taken for a stale one. If
+                    # the program has not handed control back since its slice
+                    # began, the slice keeps running: arming does not restart it.
                     with slice_.lock:
                         answers[0] += 1
                     slice_.arm()

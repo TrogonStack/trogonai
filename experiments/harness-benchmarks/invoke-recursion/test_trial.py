@@ -163,6 +163,29 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(len(fired), 1)
         self.assertLess(fired[0] - started, 10)
 
+    def test_answers_to_a_program_that_never_yields_do_not_restart_its_slice(self):
+        fired = []
+
+        class Timed(trial.Watchdog):
+            def _fire(self):
+                fired.append(time.monotonic())
+                super()._fire()
+
+        agent = trial.Agent("invoke", silent_model, trial.Ledger(), 4000, {})
+        saved = trial.PROGRAM_SLICE_S, trial.SCRIPT_DEADLINE_S, trial.Watchdog
+        trial.PROGRAM_SLICE_S, trial.SCRIPT_DEADLINE_S, trial.Watchdog = 3, 25, Timed
+        try:
+            started = time.monotonic()
+            # Each fast answer arrives while the program is still running.
+            outcome = script(agent, "await invoke('Say ok.');\n"
+                                    "for (;;) { invoke('Say ok.'); const end = Date.now() + 1000;"
+                                    " while (Date.now() < end) {} }")
+        finally:
+            trial.PROGRAM_SLICE_S, trial.SCRIPT_DEADLINE_S, trial.Watchdog = saved
+        self.assertIn("without waiting on invoke", outcome["error"])
+        self.assertEqual(len(fired), 1)
+        self.assertLess(fired[0] - started, 10)
+
     def test_waiting_on_a_slow_child_does_not_count_against_the_program(self):
         def slow_model(messages, tools):
             time.sleep(5)
