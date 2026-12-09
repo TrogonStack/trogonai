@@ -123,10 +123,10 @@ fn sha256_hash(x: u128, y: u128, w: u128, part1: bool) -> u128 {
     let mut x = lanes(x);
     let mut y = lanes(y);
     let w = lanes(w);
-    for e in 0..4 {
+    for word in w {
         let chs = choose(y[0], y[1], y[2]);
         let maj = majority(x[0], x[1], x[2]);
-        let t = y[3].wrapping_add(sigma1(y[0])).wrapping_add(chs).wrapping_add(w[e]);
+        let t = y[3].wrapping_add(sigma1(y[0])).wrapping_add(chs).wrapping_add(word);
         x[3] = t.wrapping_add(x[3]);
         y[3] = t.wrapping_add(sigma0(x[0])).wrapping_add(maj);
         let next_x = [y[3], x[0], x[1], x[2]];
@@ -161,9 +161,9 @@ fn sha1_hash(x: u128, e: u32, w: u128, function: fn(u32, u32, u32) -> u32) -> u1
     let mut x = lanes(x);
     let mut y = e;
     let w = lanes(w);
-    for e in 0..4 {
+    for word in w {
         let t = function(x[1], x[2], x[3]);
-        y = y.wrapping_add(rol(x[0], 5)).wrapping_add(t).wrapping_add(w[e]);
+        y = y.wrapping_add(rol(x[0], 5)).wrapping_add(t).wrapping_add(word);
         x[1] = rol(x[1], 30);
         let next_x = [y, x[0], x[1], x[2]];
         let next_y = x[3];
@@ -359,17 +359,31 @@ fn sha1c_sha1p_sha1m_match_arm_reference() -> Result<(), Fault> {
         (SHA1P, parity),
         (SHA1M, majority),
     ] {
-        for (d, n, m, x, e, w) in [
+        for (d, n, m, xv, e, wv) in [
             (0, 1, 2, x, e, w),
             (5, 5, 6, x, x as u32, w),
             (5, 6, 5, x, e, x),
-            (5, 6, 6, x, e, w),
+            (5, 6, 6, x, e, u128::from(e)),
             (31, 31, 31, x, x as u32, x),
         ] {
-            let registers = input_values(&[(d, x), (n, u128::from(e)), (m, w)]);
+            let nv = if n == d {
+                xv
+            } else if n == m {
+                wv
+            } else {
+                u128::from(e)
+            };
+            let mv = if m == d {
+                xv
+            } else if m == n {
+                nv
+            } else {
+                wv
+            };
+            let registers = input_values(&[(d, xv), (n, nv), (m, mv)]);
             assert_eq!(
                 run_vectors(sha3(base, d, n, m), &registers, d)?,
-                sha1_hash(x, e, w, function),
+                sha1_hash(xv, e, wv, function),
                 "base {base:#010x}, d {d}, n {n}, m {m}"
             );
         }
@@ -441,11 +455,15 @@ fn unallocated_sha_encodings_remain_undefined() -> Result<(), Fault> {
 
 #[test]
 fn sha_instructions_require_simd_access() -> Result<(), Fault> {
-    let mut code = vec![0xd518_1040 | 21, sha3(SHA256H, 0, 1, 2)];
-    code.extend([0xd503_201f; 2]);
-    assert!(
-        matches!(execute(&code, |_| Ok(()), 1), Err(Fault::SystemTrap(syndrome)) if syndrome == ((7 << 26) | (1 << 25)))
-    );
+    let code = [0xd518_1040 | 21, sha3(SHA256H, 0, 1, 2)];
+    let mut machine = Machine::boot(&image(&code), 1)?;
+    for _ in 0..2 {
+        machine.instruction()?;
+    }
+    machine.instruction()?;
+    let snapshot = machine.snapshot();
+    let esr = u64::from_le_bytes(snapshot[112..120].try_into().map_err(|_| Fault::Snapshot)?);
+    assert_eq!(esr, (7 << 26) | (1 << 25));
     Ok(())
 }
 
