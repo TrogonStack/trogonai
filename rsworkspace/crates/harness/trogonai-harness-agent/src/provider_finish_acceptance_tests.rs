@@ -702,6 +702,46 @@ fn a_wrapping_up_turn_spends_its_last_step_summarizing_without_tools_and_complet
 }
 
 #[test]
+fn a_turn_with_a_step_limit_is_told_it_before_the_wrap_up() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.steps =
+        crate::runtime_config::StepBudget::of(trogonai_harness_config::MaxAgentSteps::from_count(3)).wrapping_up();
+    let provider = Finishing::with(vec![
+        provider_step("p-1"),
+        provider_step("p-2"),
+        vec![finished(Some(WRAP_UP_SUMMARY), FinishReason::Stop)],
+    ]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    let requests = provider.requests.lock().unwrap();
+    let step_notes = |request: &ProviderRequest| {
+        request
+            .messages
+            .iter()
+            .filter(|message| {
+                message
+                    .content()
+                    .is_some_and(|content| content.contains("steps for this task"))
+            })
+            .count()
+    };
+    assert!(
+        requests[0].messages.iter().any(|message| message
+            .content()
+            .is_some_and(|content| content.contains("You have 2 steps for this task"))),
+        "the first step is told the limit"
+    );
+    assert_eq!(
+        step_notes(&requests[1]),
+        1,
+        "a note is not repeated before the wind-down"
+    );
+    assert_eq!(step_notes(&requests[2]), 1, "the wrap-up adds no step note of its own");
+}
+
+#[test]
 fn a_subagent_whose_report_is_due_summarizes_without_tools_and_completes() {
     let rig = Rig::new();
     let mut config = a_config();

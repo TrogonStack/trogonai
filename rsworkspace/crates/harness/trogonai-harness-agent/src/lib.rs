@@ -129,6 +129,7 @@ pub mod step_dispatch;
 pub mod step_epilogue;
 pub mod step_gate;
 pub mod step_journal;
+mod step_pace;
 pub mod step_run;
 pub mod stop_policy;
 pub mod stream_settled;

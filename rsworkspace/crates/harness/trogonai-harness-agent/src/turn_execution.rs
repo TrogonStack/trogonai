@@ -1035,6 +1035,7 @@ async fn run_step_loop(
                             note
                         })
                     }),
+                    step_guidance: config.steps.step_guidance(&mut state.steps_told, step),
                     report_due: config.run_clock.is_some_and(|clock| clock.report_due(now)),
                 },
                 state,

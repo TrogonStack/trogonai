@@ -572,6 +572,8 @@ pub struct TurnLoopState {
     pub request_byte_limit: Option<ModelRequestByteLimit>,
     /// The phase of the run's time the model was last told about.
     pub run_time_told: Option<crate::run_clock::RunPhase>,
+    /// The phase of the turn's step limit the model was last told about.
+    pub steps_told: Option<crate::run_clock::RunPhase>,
 }
 
 /// A request body limit learned from a provider's size rejection, scoped to
@@ -688,6 +690,7 @@ impl TurnLoopState {
             request_token_calibration: None,
             request_byte_limit: None,
             run_time_told: None,
+            steps_told: None,
         })
     }
 

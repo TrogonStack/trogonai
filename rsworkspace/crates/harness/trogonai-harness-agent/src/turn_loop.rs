@@ -53,6 +53,8 @@ pub struct StepOpeningSeams<'a> {
     pub contract_guidance: Option<String>,
     /// What the model is told about the run's time, when the run has a limit.
     pub time_guidance: Option<String>,
+    /// What the model is told about the steps left, when the turn has a limit.
+    pub step_guidance: Option<String>,
     /// Whether this subagent's report fell due before this step opened.
     pub report_due: bool,
 }
@@ -91,6 +93,7 @@ pub async fn open_step(
         surface,
         contract_guidance,
         time_guidance,
+        step_guidance,
         report_due,
     } = seams;
     let opening = state.begin_step(config, turn, step, report_due, input.within_turn_suffix, tracer);
@@ -101,9 +104,11 @@ pub async fn open_step(
     let mut overlay = step_overlay(&config.preamble, opening.last_word, surface, parent_turn).await;
     let parent_delivery = overlay.take_parent_turn_delivery();
     // A last word carries everything the model is told about why it is the
-    // last, so the time note it would repeat is left off.
-    let time_guidance = time_guidance.filter(|_| opening.last_word.is_none());
-    for guidance in [contract_guidance, time_guidance].into_iter().flatten() {
+    // last, so the time and step notes it would repeat are left off.
+    let pacing = opening.last_word.is_none();
+    let time_guidance = time_guidance.filter(|_| pacing);
+    let step_guidance = step_guidance.filter(|_| pacing);
+    for guidance in [contract_guidance, time_guidance, step_guidance].into_iter().flatten() {
         overlay.append_guidance(guidance);
     }
     let captured = input.within_turn_suffix.iter().rev().find_map(|message| match message {
