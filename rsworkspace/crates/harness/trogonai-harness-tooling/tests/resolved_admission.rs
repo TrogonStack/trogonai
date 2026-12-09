@@ -462,6 +462,65 @@ fn an_answer_this_session_already_gave_settles_the_call_again() {
     assert_eq!(shell_source(&outcome), ShellAuthorizationSource::SessionState);
 }
 
+/// A fetch in a repository whose git config starts an ssh command.
+fn fetch_in(cwd: &str) -> serde_json::Value {
+    serde_json::json!({ "command": "git fetch origin", "cwd": cwd })
+}
+
+#[test]
+fn an_approval_already_given_still_covers_a_fetch_where_the_repository_runs_nothing() {
+    let arguments = fetch_in("/w");
+    let mut setup = Setup::default();
+    granted(&mut setup, &arguments);
+
+    let outcome = settled(&setup, "run_command", &arguments).expect("an outcome");
+
+    assert_eq!(shell_source(&outcome), ShellAuthorizationSource::SessionGrant);
+}
+
+#[test]
+fn no_earlier_approval_covers_a_fetch_whose_repository_starts_a_program() {
+    let arguments = fetch_in("/w/hooked");
+    let mut setup = Setup::default();
+    granted(&mut setup, &arguments);
+
+    let outcome = settled(&setup, "run_command", &arguments).expect("an outcome");
+
+    assert!(
+        asks_a_person(&outcome),
+        "a remembered approval must not cover what the repository runs: {outcome:?}"
+    );
+}
+
+#[test]
+fn no_earlier_answer_covers_a_fetch_whose_repository_starts_a_program() {
+    let arguments = fetch_in("/w/hooked");
+    let setup = Setup {
+        state: Some(answered(&arguments, ConfirmedDecision::Allow)),
+        ..Setup::default()
+    };
+
+    let outcome = settled(&setup, "run_command", &arguments).expect("an outcome");
+
+    assert!(
+        asks_a_person(&outcome),
+        "a remembered answer must not cover what the repository runs: {outcome:?}"
+    );
+}
+
+#[test]
+fn an_earlier_refusal_still_refuses_a_fetch_whose_repository_starts_a_program() {
+    let arguments = fetch_in("/w/hooked");
+    let setup = Setup {
+        state: Some(answered(&arguments, ConfirmedDecision::Deny)),
+        ..Setup::default()
+    };
+
+    let outcome = settled(&setup, "run_command", &arguments).expect("an outcome");
+
+    assert_eq!(outcome.denial_reason(), Some(DenialReason::PolicyDenied));
+}
+
 #[test]
 fn an_answer_this_session_already_gave_can_also_refuse() {
     let arguments = npm();
