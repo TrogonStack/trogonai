@@ -1,4 +1,5 @@
 //! Context provenance survives durable and conversation projection boundaries.
+#![allow(clippy::panic, clippy::unwrap_used)]
 
 use trogonai_harness_session::conversation_event::{
     ConversationEnvelope, append_history_turn_conversation_events, encode_conversation_frame,

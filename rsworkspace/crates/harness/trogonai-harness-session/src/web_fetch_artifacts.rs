@@ -134,6 +134,15 @@ impl ArtifactHandle {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The handle as the host takes an entry name.
+    #[expect(
+        clippy::expect_used,
+        reason = "parse admits only non-empty `artifact-` names of letters, digits, `-` and `.`, which are always leaf names"
+    )]
+    fn leaf(&self) -> LeafName {
+        LeafName::new(self.0.as_str()).expect("an artifact handle is a leaf name")
+    }
 }
 
 impl fmt::Display for ArtifactHandle {
@@ -363,9 +372,9 @@ impl Store {
         session_path: &str,
         limits: Limits,
     ) -> Result<Self, StoreError> {
-        let artifacts = session_dir.child(&leaf("artifacts")).await?;
+        let artifacts = session_dir.child(&crate::own_names::fixed_leaf("artifacts")).await?;
         let mut store = Self {
-            dir: artifacts.child(&leaf("web-fetch")).await?,
+            dir: artifacts.child(&crate::own_names::fixed_leaf("web-fetch")).await?,
             display_dir: format!("{}/{RELATIVE_DIR}", session_path.trim_end_matches('/')),
             quota: Quota::new(limits),
         };
@@ -428,7 +437,7 @@ impl Store {
         bytes: &[u8],
     ) -> Result<Artifact, StoreError> {
         self.quota.reserve(bytes.len())?;
-        if let Err(error) = self.dir.replace(&leaf(handle.as_str()), bytes).await {
+        if let Err(error) = self.dir.replace(&handle.leaf(), bytes).await {
             self.quota.rollback(bytes.len());
             return Err(StoreError::Durable(error));
         }
@@ -453,7 +462,7 @@ impl Store {
         if !self.contains(handle).await? {
             return Err(StoreError::NotFound);
         }
-        let Some(file) = self.dir.handle().open_child_file(&leaf(handle.as_str())).await? else {
+        let Some(file) = self.dir.handle().open_child_file(&handle.leaf()).await? else {
             return Err(StoreError::NotFound);
         };
         Ok(file.read_all(max_bytes).await?)
@@ -466,7 +475,7 @@ impl Store {
     /// [`StoreError::Corrupt`] when the name is taken by something other than a
     /// regular file, which is somebody else's doing rather than the store's.
     pub async fn contains(&self, handle: &ArtifactHandle) -> Result<bool, StoreError> {
-        let Some(stat) = self.dir.handle().stat_child(&leaf(handle.as_str())).await? else {
+        let Some(stat) = self.dir.handle().stat_child(&handle.leaf()).await? else {
             return Ok(false);
         };
         if !matches!(stat.kind, FileKind::File) {
@@ -510,11 +519,6 @@ impl fmt::Debug for Store {
             .field("quota", &self.quota)
             .finish_non_exhaustive()
     }
-}
-
-/// A name the runtime chose for itself, which is therefore a name.
-fn leaf(name: &str) -> LeafName {
-    LeafName::new(name).expect("a name trogonai composed under its own rules is a leaf name")
 }
 
 /// A moment as nanoseconds either side of the epoch.

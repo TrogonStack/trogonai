@@ -53,7 +53,7 @@ impl RenderedText {
                 if (bytes[0] < b' ' && bytes[0] != b'\n') || bytes[0] == 0x7f {
                     return Err(ResumeViewError::Invalid);
                 }
-                remaining.chars().next().expect("nonempty source").len_utf8()
+                remaining.chars().next().ok_or(ResumeViewError::Invalid)?.len_utf8()
             };
             if text.len() + length > MAX_TEXT_BYTES {
                 break;
@@ -204,7 +204,7 @@ pub async fn load_matching(session_dir: &PrivateStore, session_id: &SessionId, b
 }
 
 fn sidecar_name() -> LeafName {
-    LeafName::new(SIDECAR_FILE).expect("the sidecar's own name is a name")
+    crate::own_names::fixed_leaf(SIDECAR_FILE)
 }
 
 impl View {
@@ -232,8 +232,8 @@ impl View {
         }
 
         let session_id = self.session_id.as_str().as_bytes();
-        let session_id_len = u16::try_from(session_id.len()).expect("a session id is at most 255 bytes");
-        let text_len = u32::try_from(self.text.len()).expect("the text was just bounded");
+        let session_id_len = u16::try_from(session_id.len()).map_err(|_| ResumeViewError::Invalid)?;
+        let text_len = u32::try_from(self.text.len()).map_err(|_| ResumeViewError::TooLarge)?;
 
         let mut out = Vec::with_capacity(FIXED_HEADER_BYTES + session_id.len() + self.text.len());
         out.extend_from_slice(MAGIC);
@@ -265,10 +265,7 @@ impl View {
         let terminal_rows = cursor.read_u16()?;
         let terminal_cols = cursor.read_u16()?;
         let complete = cursor.take(1)?[0];
-        let generation: [u8; LogGeneration::BYTES] = cursor
-            .take(LogGeneration::BYTES)?
-            .try_into()
-            .expect("the cursor answered with the length that was asked for");
+        let generation: [u8; LogGeneration::BYTES] = cursor.take_array()?;
         let seq = cursor.read_u64()?;
         let event_log_bytes = cursor.read_u64()?;
         let text_len = usize::try_from(cursor.read_u32()?).map_err(|_| ResumeViewError::Invalid)?;
@@ -421,16 +418,23 @@ impl<'bytes> Cursor<'bytes> {
         Ok(taken)
     }
 
+    fn take_array<const N: usize>(&mut self) -> Result<[u8; N], ResumeViewError> {
+        let rest = self.bytes.get(self.offset..).ok_or(ResumeViewError::Invalid)?;
+        let taken = *rest.first_chunk::<N>().ok_or(ResumeViewError::Invalid)?;
+        self.offset += N;
+        Ok(taken)
+    }
+
     fn read_u16(&mut self) -> Result<u16, ResumeViewError> {
-        Ok(u16::from_le_bytes(self.take(2)?.try_into().expect("two bytes")))
+        Ok(u16::from_le_bytes(self.take_array()?))
     }
 
     fn read_u32(&mut self) -> Result<u32, ResumeViewError> {
-        Ok(u32::from_le_bytes(self.take(4)?.try_into().expect("four bytes")))
+        Ok(u32::from_le_bytes(self.take_array()?))
     }
 
     fn read_u64(&mut self) -> Result<u64, ResumeViewError> {
-        Ok(u64::from_le_bytes(self.take(8)?.try_into().expect("eight bytes")))
+        Ok(u64::from_le_bytes(self.take_array()?))
     }
 
     const fn is_done(&self) -> bool {

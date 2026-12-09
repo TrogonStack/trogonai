@@ -475,7 +475,7 @@ fn legacy_batches_remain_readable_but_cannot_mix_with_singular_data() {
                 compatibility_usage_totals: None,
             };
             assert_eq!(encode_conversation_frame(&envelope).is_ok(), version == accepted);
-            let wire = format!("{}\n", envelope_json(&envelope));
+            let wire = format!("{}\n", serde_json::Value::Object(envelope_json(&envelope)));
             assert_eq!(decode_conversation_envelope(&wire).is_ok(), version == accepted);
             assert_eq!(
                 crate::conversation_frame::decode_conversation_frame(&wire).is_ok(),

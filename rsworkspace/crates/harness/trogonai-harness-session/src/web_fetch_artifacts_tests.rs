@@ -347,3 +347,7 @@ fn a_total_that_would_not_fit_the_machine_is_not_a_total() {
     assert_eq!(checked_add(usize::MAX, 1), None);
     assert_eq!(checked_add(0, u64::MAX), usize::try_from(u64::MAX).ok());
 }
+
+fn leaf(name: &str) -> trogonai_harness_host::private_state::LeafName {
+    trogonai_harness_host::private_state::LeafName::new(name).expect("a test name is a leaf name")
+}

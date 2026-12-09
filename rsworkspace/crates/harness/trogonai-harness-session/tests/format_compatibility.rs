@@ -7,6 +7,7 @@
 //! here is loaded by a test; none is regenerated to make a test pass; a fixture
 //! that current code cannot read the way formats.md says is a failing assertion,
 //! not a rewritten fixture.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::sync::Arc;
 use std::time::Duration;

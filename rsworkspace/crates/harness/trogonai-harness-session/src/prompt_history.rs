@@ -138,8 +138,9 @@ pub fn compacted(contents: &[u8]) -> String {
         };
         retained_bytes += canonical.len();
         retained.push_back(canonical);
-        while retained.len() > COMPACTION_RECORD_LIMIT || retained_bytes > COMPACTION_BYTE_LIMIT {
-            let oldest = retained.pop_front().expect("a budget over an empty file");
+        while (retained.len() > COMPACTION_RECORD_LIMIT || retained_bytes > COMPACTION_BYTE_LIMIT)
+            && let Some(oldest) = retained.pop_front()
+        {
             retained_bytes -= oldest.len();
         }
     }
@@ -439,11 +440,7 @@ impl PromptHistoryStore {
             return Ok(AppendOutcome::RecordTooLarge);
         }
 
-        self.ensure_writable().await?;
-        let profile = self
-            .profile
-            .clone()
-            .expect("a writable history has a profile directory");
+        let profile = self.ensure_writable().await?;
         let _lock = profile.lock(&lock_name(), LOCK_DEADLINE, clock, timer, cancel).await?;
         self.resolve_indeterminate().await?;
 
@@ -494,11 +491,7 @@ impl PromptHistoryStore {
             return Ok(());
         }
 
-        self.ensure_writable().await?;
-        let profile = self
-            .profile
-            .clone()
-            .expect("a writable history has a profile directory");
+        let profile = self.ensure_writable().await?;
         let _lock = profile.lock(&lock_name(), LOCK_DEADLINE, clock, timer, cancel).await?;
         self.resolve_indeterminate().await?;
 
@@ -515,11 +508,12 @@ impl PromptHistoryStore {
 
     /// Brings the profile directory into being if it is not there, and makes
     /// sure it is the runtime's own either way.
-    async fn ensure_writable(&mut self) -> Result<(), PromptHistoryError> {
-        if self.profile.is_none() {
-            self.profile = Some(self.home.child(&self.home.profile_directory()).await?);
-        }
-        let profile = self.profile.as_ref().expect("the profile directory was just opened");
+    async fn ensure_writable(&mut self) -> Result<PrivateStore, PromptHistoryError> {
+        let opened = match self.profile.take() {
+            Some(profile) => profile,
+            None => self.home.child(&self.home.profile_directory()).await?,
+        };
+        let profile = self.profile.insert(opened);
         profile
             .handle()
             .set_permissions(Mode::PRIVATE_DIR)
@@ -529,7 +523,7 @@ impl PromptHistoryStore {
         if stat.kind != FileKind::Directory || stat.mode.bits() != Mode::PRIVATE_DIR.bits() {
             return Err(PromptHistoryError::Unavailable);
         }
-        Ok(())
+        Ok(profile.clone())
     }
 
     /// Opens the history file, one of the three ways it gets opened.
@@ -800,17 +794,17 @@ async fn read_whole(file: &dyn PrivateFileHandle) -> Result<Vec<u8>, PromptHisto
 /// The profile directory's name, which the runtime chose, and which is therefore a name.
 #[cfg(test)]
 fn profile_name() -> LeafName {
-    LeafName::new(Profile::DIR_NAME).expect("a name trogonai chose itself is a leaf name")
+    crate::own_names::fixed_leaf(Profile::DIR_NAME)
 }
 
 /// The history's name, which the runtime chose, and which is therefore a name.
 fn history_name() -> LeafName {
-    LeafName::new(Profile::PROMPT_HISTORY_FILE).expect("a name trogonai chose itself is a leaf name")
+    crate::own_names::fixed_leaf(Profile::PROMPT_HISTORY_FILE)
 }
 
 /// The lock's name, which the runtime chose, and which is therefore a name.
 fn lock_name() -> LeafName {
-    LeafName::new(HISTORY_LOCK_FILE).expect("a name trogonai chose itself is a leaf name")
+    crate::own_names::fixed_leaf(HISTORY_LOCK_FILE)
 }
 
 impl From<LockError> for PromptHistoryError {

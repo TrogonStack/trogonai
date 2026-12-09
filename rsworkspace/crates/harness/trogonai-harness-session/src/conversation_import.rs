@@ -149,13 +149,11 @@ impl ResourceTarget {
         )
     }
     fn name(self) -> &'static str {
-        let control = self.control();
-        if matches!(self, Self::MetadataPreimage) {
-            METADATA_PREIMAGE
-        } else if self.is_preimage() {
-            control.preimage().expect("preimage target")
-        } else {
-            control.name()
+        match self {
+            Self::MetadataPreimage => METADATA_PREIMAGE,
+            Self::PermissionsPreimage => PERMISSIONS_PREIMAGE,
+            Self::RecoveryPreimage => RECOVERY_PREIMAGE,
+            Self::Metadata | Self::Permissions | Self::Recovery => self.control().name(),
         }
     }
     fn original_restore(control: Control) -> Self {
@@ -917,14 +915,13 @@ async fn validate_preimages(
             return Err(ConversationStorageError::MigrationIncomplete);
         }
     }
-    for control in [Control::Permissions, Control::Recovery] {
-        let actual = witness_limited(
-            store,
-            control.preimage().expect("control has a preimage"),
-            Some(control.cap()),
-        )
-        .await?
-        .map_or(FileImage::Absent, FileImage::Present);
+    for (control, preimage) in [
+        (Control::Permissions, PERMISSIONS_PREIMAGE),
+        (Control::Recovery, RECOVERY_PREIMAGE),
+    ] {
+        let actual = witness_limited(store, preimage, Some(control.cap()))
+            .await?
+            .map_or(FileImage::Absent, FileImage::Present);
         let expected = intent.control(control).original;
         if actual != expected && (required || actual != FileImage::Absent) {
             return Err(ConversationStorageError::MigrationIncomplete);

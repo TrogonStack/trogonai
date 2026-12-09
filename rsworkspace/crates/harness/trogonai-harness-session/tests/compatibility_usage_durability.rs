@@ -1,4 +1,5 @@
 //! Compatibility totals survive the public native conversation storage boundary.
+#![allow(clippy::unwrap_used)]
 
 use std::sync::Arc;
 

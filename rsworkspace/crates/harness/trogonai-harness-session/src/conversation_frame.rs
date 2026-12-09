@@ -134,10 +134,10 @@ pub(crate) fn parse_event_kind(
     schema_version: u8,
 ) -> Result<ConversationEventKind, ConversationFrameError> {
     let object = event.as_object().ok_or(ConversationFrameError::InvalidFrame)?;
-    if object.len() != 1 {
+    let mut entries = object.iter();
+    let (Some((name, payload)), None) = (entries.next(), entries.next()) else {
         return Err(ConversationFrameError::InvalidFrame);
-    }
-    let (name, payload) = object.iter().next().expect("one key");
+    };
     match name.as_str() {
         "component_publication"
             if schema_version >= 2 && payload.as_object().is_some_and(serde_json::Map::is_empty) =>

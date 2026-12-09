@@ -18,7 +18,6 @@ use crate::constants::MIGRATION_READ_BYTES;
 use crate::constants::MIGRATION_SNAPSHOT_FILE;
 pub use crate::constants::RELATIONSHIP_MIGRATION_CANDIDATE_LIMIT;
 use crate::constants::SUMMARY_INDEX_SCHEMA_VERSION as SCHEMA_VERSION;
-use crate::constants::SUMMARY_INDEX_WRITE_CANNOT_FAIL as WRITE_CANNOT_FAIL;
 use std::cmp::Ordering;
 use std::fmt::Write as _;
 use std::num::NonZeroUsize;
@@ -107,7 +106,7 @@ impl SessionIndex {
     #[must_use]
     pub fn encode(&self) -> String {
         let mut text = String::new();
-        write!(text, "{{\"schema_version\":{SCHEMA_VERSION},\"sessions\":[").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(text, "{{\"schema_version\":{SCHEMA_VERSION},\"sessions\":[");
         for (position, summary) in self.summaries.iter().enumerate() {
             if position > 0 {
                 text.push(',');
@@ -362,28 +361,23 @@ fn required_usize(value: Option<&Value>) -> Result<usize, InvalidSessionIndexErr
 fn write_summary(out: &mut String, summary: &SessionSummary) {
     out.push_str("{\"id\":");
     write_string(out, summary.id.as_str());
-    write!(
+    let _ = write!(
         out,
         ",\"created_at_ms\":{},\"updated_at_ms\":{}",
         summary.created_at_ms.as_millis(),
         summary.updated_at_ms.as_millis()
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     out.push_str(",\"workspace_root\":");
     write_optional_string(out, summary.workspace_root.as_ref().map(WorkspaceRoot::as_str));
     out.push_str(",\"origin_workspace_root\":");
     write_optional_string(out, summary.origin_workspace_root.as_ref().map(WorkspaceRoot::as_str));
     out.push_str(",\"conversation_language\":");
     write_string(out, summary.conversation_language.as_str());
-    write!(
+    let _ = write!(
         out,
         ",\"history_len\":{},\"has_checkpoint\":{},\"has_managed_children\":{},\"display_metadata_present\":{},\"title\":",
-        summary.history_len,
-        summary.has_checkpoint,
-        summary.has_managed_children,
-        summary.display_metadata_present
-    )
-    .expect(WRITE_CANNOT_FAIL);
+        summary.history_len, summary.has_checkpoint, summary.has_managed_children, summary.display_metadata_present
+    );
     write_optional_string(out, summary.title.as_deref());
     out.push_str(",\"preview\":");
     write_optional_string(out, summary.preview.as_deref());
@@ -398,8 +392,7 @@ fn write_optional_string(out: &mut String, text: Option<&str>) {
 }
 
 fn write_string(out: &mut String, text: &str) {
-    let encoded = serde_json::to_string(text).expect("a string is always JSON");
-    out.push_str(&encoded);
+    out.push_str(&serde_json::Value::String(text.to_owned()).to_string());
 }
 
 /// Why the aggregate cache could not be read.
@@ -639,7 +632,9 @@ pub async fn read_index_workspace_candidates(
 ///
 /// [`IndexError::Durable`] when the directory would not take the new contents.
 pub async fn write_index(sessions: &PrivateStore, index: &SessionIndex) -> Result<(), IndexError> {
-    sessions.replace(&leaf(INDEX_FILE), index.encode().as_bytes()).await?;
+    sessions
+        .replace(&crate::own_names::fixed_leaf(INDEX_FILE), index.encode().as_bytes())
+        .await?;
     Ok(())
 }
 
@@ -649,7 +644,9 @@ pub async fn write_index(sessions: &PrivateStore, index: &SessionIndex) -> Resul
 ///
 /// [`IndexError::Durable`] when the directory would not take the marker.
 pub async fn write_index_marker(sessions: &PrivateStore) -> Result<(), IndexError> {
-    sessions.replace(&leaf(MARKER_FILE), MARKER_CONTENTS.as_bytes()).await?;
+    sessions
+        .replace(&crate::own_names::fixed_leaf(MARKER_FILE), MARKER_CONTENTS.as_bytes())
+        .await?;
     Ok(())
 }
 
@@ -663,7 +660,7 @@ pub async fn write_index_marker(sessions: &PrivateStore) -> Result<(), IndexErro
 /// [`IndexError::Invalid`] when something that is not the runtime's own marker holds the
 /// name, and [`IndexError::Host`] when the directory will not give it up.
 pub async fn remove_index_marker(sessions: &PrivateStore) -> Result<(), IndexError> {
-    let marker = leaf(MARKER_FILE);
+    let marker = crate::own_names::fixed_leaf(MARKER_FILE);
     if open_verified(sessions, &marker).await?.is_none() {
         return Ok(());
     }
@@ -679,12 +676,14 @@ pub async fn remove_index_marker(sessions: &PrivateStore) -> Result<(), IndexErr
 
 /// Whether the marker saying the index is being rewritten is there.
 async fn marker_present(sessions: &PrivateStore) -> Result<bool, IndexError> {
-    Ok(open_verified(sessions, &leaf(MARKER_FILE)).await?.is_some())
+    Ok(open_verified(sessions, &crate::own_names::fixed_leaf(MARKER_FILE))
+        .await?
+        .is_some())
 }
 
 /// The index as text, refusing anything larger than an index may be.
 async fn read_index_text(sessions: &PrivateStore) -> Result<String, IndexError> {
-    let Some(file) = open_verified(sessions, &leaf(INDEX_FILE)).await? else {
+    let Some(file) = open_verified(sessions, &crate::own_names::fixed_leaf(INDEX_FILE)).await? else {
         return Err(IndexError::Missing);
     };
     let bytes = file
@@ -714,11 +713,6 @@ async fn open_verified(
         return Err(InvalidSessionIndexError.into());
     }
     Ok(Some(file))
-}
-
-/// A name the runtime chose for itself, which is therefore a name.
-fn leaf(name: &str) -> LeafName {
-    LeafName::new(name).expect("a name trogonai chose itself is a leaf name")
 }
 
 /// Where a relationship migration stopped, and what it stopped in.
@@ -762,7 +756,7 @@ pub struct MigrationCandidatePage {
 /// [`IndexError::Invalid`] when what is there is not an index a migration
 /// walks.
 pub async fn refresh_migration_snapshot(sessions: &PrivateStore) -> Result<(), IndexError> {
-    let Some(source) = open_verified(sessions, &leaf(INDEX_FILE)).await? else {
+    let Some(source) = open_verified(sessions, &crate::own_names::fixed_leaf(INDEX_FILE)).await? else {
         return Err(IndexError::Missing);
     };
     let size = source.stat().await?.size;
@@ -777,7 +771,9 @@ pub async fn refresh_migration_snapshot(sessions: &PrivateStore) -> Result<(), I
     if !has_supported_migration_prefix(&bytes) || !bytes.ends_with(b"]}") {
         return Err(InvalidSessionIndexError.into());
     }
-    sessions.replace(&leaf(MIGRATION_SNAPSHOT_FILE), &bytes).await?;
+    sessions
+        .replace(&crate::own_names::fixed_leaf(MIGRATION_SNAPSHOT_FILE), &bytes)
+        .await?;
     Ok(())
 }
 
@@ -798,7 +794,7 @@ pub async fn read_migration_candidate_page(
     sessions: &PrivateStore,
     continuation: MigrationCursor,
 ) -> Result<MigrationCandidatePage, IndexError> {
-    let Some(file) = open_verified(sessions, &leaf(MIGRATION_SNAPSHOT_FILE)).await? else {
+    let Some(file) = open_verified(sessions, &crate::own_names::fixed_leaf(MIGRATION_SNAPSHOT_FILE)).await? else {
         return Err(IndexError::Missing);
     };
     let stat = file.stat().await?;

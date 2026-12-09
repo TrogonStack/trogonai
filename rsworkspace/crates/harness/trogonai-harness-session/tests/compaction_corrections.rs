@@ -1,4 +1,5 @@
 //! Native session compaction keeps recent corrections available to the next turn.
+#![allow(clippy::expect_used, clippy::panic)]
 
 use trogonai_harness_session::history_messages::append_history_messages;
 use trogonai_harness_session::runtime::SessionRuntime;

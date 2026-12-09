@@ -1,4 +1,5 @@
 //! An older reader must refuse new review authority before considering recovery rollback.
+#![allow(clippy::unwrap_used)]
 
 use std::num::{NonZeroU64, NonZeroUsize};
 use trogonai_harness_host::Environment as _;

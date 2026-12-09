@@ -989,7 +989,7 @@ pub fn apply_event_to_state(
 ) -> Result<(), EventLogError> {
     let envelope = Envelope {
         log_generation: EventIdentifier::from_bytes([0; EventIdentifier::BYTES]),
-        seq: NonZeroU64::new(1).expect("one"),
+        seq: NonZeroU64::MIN,
         event_id: EventIdentifier::from_bytes([0; EventIdentifier::BYTES]),
         timestamp: UnixMillis::new(timestamp_ms),
         event,

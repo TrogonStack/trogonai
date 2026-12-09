@@ -1,4 +1,5 @@
 //! Persisted native compaction retains recoverable source and complete tool exchanges.
+#![allow(clippy::expect_used, clippy::panic)]
 
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::Arc;

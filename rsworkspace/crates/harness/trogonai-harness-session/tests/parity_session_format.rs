@@ -1,4 +1,5 @@
 //! Replays `tests/parity/session_format.json` through the port.
+#![allow(clippy::expect_used, clippy::panic)]
 
 use serde_json::Value;
 use trogonai_harness_session::{

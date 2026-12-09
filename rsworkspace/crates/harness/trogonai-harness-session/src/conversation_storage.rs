@@ -729,11 +729,10 @@ async fn write_conversation_recovery_state_for_publication(
     {
         let bound = tag_recovery_control(
             store,
-            &serde_json::to_value(RecoveryControl {
+            &crate::plain_json::plain_value(&RecoveryControl {
                 conversation_seq,
                 checkpoint: (),
             })
-            .expect("a recovery control serializes as plain fields")
             .to_string(),
         )
         .await?;
@@ -2442,11 +2441,9 @@ pub(crate) async fn import_legacy_snapshot_state_admitted(
 
     let position = CommitPosition {
         log_generation: EventIdentifier::generate(entropy),
-        through_seq: NonZeroU64::new(conversation_writer.last_seq().max(1))
-            .expect("conversation seq is never zero after import"),
+        through_seq: NonZeroU64::new(conversation_writer.last_seq()).unwrap_or(NonZeroU64::MIN),
         through_event_id: EventIdentifier::generate(entropy),
-        through_event_log_bytes: NonZeroU64::new(conversation_writer.committed_bytes().max(1))
-            .expect("committed bytes are never zero after import"),
+        through_event_log_bytes: NonZeroU64::new(conversation_writer.committed_bytes()).unwrap_or(NonZeroU64::MIN),
     };
 
     Ok(crate::loaded_writable::LoadedWritableSession::imported(
@@ -2796,24 +2793,33 @@ async fn restore_execution_result_bodies_bounded(
     Ok(())
 }
 
+/// The read-only capability stored artifacts are read through, opened the first time one is read.
+async fn read_capability<'a>(
+    store: &PrivateStore,
+    capability: &'a mut Option<SessionChildCapability>,
+) -> Result<&'a mut SessionChildCapability, ChildStoreError> {
+    let opened = match capability.take() {
+        Some(opened) => opened,
+        None => SessionChildCapability::init(store.handle().clone(), ".".to_owned(), Mode::ReadOnly).await?,
+    };
+    Ok(capability.insert(opened))
+}
+
 async fn read_stored_tool_images(
     store: &PrivateStore,
     capability: &mut Option<SessionChildCapability>,
     handle: &str,
     raw: bool,
 ) -> Result<Vec<trogonai_harness_types::ToolImage>, ChildStoreError> {
-    if capability.is_none() {
-        *capability = Some(SessionChildCapability::init(store.handle().clone(), ".".to_owned(), Mode::ReadOnly).await?);
-    }
     if raw {
         crate::execution_externalization::load_externalized_tool_images_bounded(
-            capability.as_mut().expect("initialized above"),
+            read_capability(store, capability).await?,
             handle,
             crate::store_types::MAX_SESSION_BYTES,
         )
         .await
     } else {
-        load_externalized_tool_images(capability.as_mut().expect("initialized above"), handle).await
+        load_externalized_tool_images(read_capability(store, capability).await?, handle).await
     }
 }
 
@@ -2835,10 +2841,7 @@ async fn read_stored_result_body(
     stored_bytes: usize,
     raw: bool,
 ) -> Result<String, ChildStoreError> {
-    if capability.is_none() {
-        *capability = Some(SessionChildCapability::init(store.handle().clone(), ".".to_owned(), Mode::ReadOnly).await?);
-    }
-    let capability = capability.as_mut().expect("initialized above");
+    let capability = read_capability(store, capability).await?;
     let name = ManagedName::new(handle)?;
     let file = capability
         .open_file_read_only(ManagedChildKind::ToolResults, &name)
