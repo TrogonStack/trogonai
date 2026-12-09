@@ -571,31 +571,24 @@ fn dns_guard_rfc9637_documentation_block_ends_at_its_slash_20() {
 }
 
 #[tokio::test]
-async fn resolve_ignores_environment_proxy_when_guarding() {
+async fn guarded_client_drops_a_configured_proxy() {
     // A proxy would resolve `issuer.example` itself, so the DNS guard would
-    // never see the loopback answer. The guarded client must not use it.
+    // never see the loopback answer. The proxy here is configured on the
+    // builder, standing in for one read from `HTTPS_PROXY`; the guarded
+    // client must drop it like any other.
     let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
-    // SAFETY: nextest runs each test in its own process, so no other thread
-    // reads the environment while it is changed.
-    unsafe {
-        std::env::set_var("HTTPS_PROXY", &proxy_url);
-        std::env::set_var("https_proxy", &proxy_url);
-        std::env::remove_var("NO_PROXY");
-        std::env::remove_var("no_proxy");
-    }
-    let resolver = HttpJwksResolver::with_dns_resolver_for_test(
-        vec![WellKnownDwk::new(DWK_AGENT).unwrap()],
-        RequestTimeout::default(),
-        MaxResponseBytes::default(),
+    let client = build_client(
+        reqwest::Client::builder().proxy(reqwest::Proxy::all(&proxy_url).unwrap()),
+        RequestTimeout::new(std::time::Duration::from_secs(5)).unwrap(),
         Arc::new(StaticDnsResolver::new([SocketAddr::from(([127, 0, 0, 1], 443))])),
+        true,
     );
-    let err = resolver
-        .resolve("https://issuer.example")
+    let err = client
+        .get("https://issuer.example/.well-known/aauth-agent.json")
+        .send()
         .await
         .expect_err("a name resolving to loopback must be refused");
-    match err {
-        JwksError::Transport(msg) => assert!(msg.contains("not globally routable"), "{msg}"),
-        other => panic!("expected the DNS guard to refuse the fetch, got {other:?}"),
-    }
+    let message = request_error_message(&err);
+    assert!(message.contains("not globally routable"), "{message}");
 }
