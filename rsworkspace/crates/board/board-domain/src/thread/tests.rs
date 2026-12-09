@@ -60,6 +60,120 @@ fn reply(id: &str, after: &str) -> ThreadCommand {
     })
 }
 
+fn connector_metadata(origin: Option<ConnectorOrigin>) -> ConnectorImportMetadata {
+    ConnectorImportMetadata {
+        key: ConnectorKey {
+            value: "generic".into(),
+        }
+        .into(),
+        from: Default::default(),
+        origin: origin.map_or_else(Default::default, Into::into),
+        author: ConnectorActor::default().into(),
+        mentioned: Default::default(),
+        links: Vec::new(),
+    }
+}
+
+fn connector_root(origin: Option<ConnectorOrigin>) -> ThreadCommand {
+    let mut command = command(ThreadAction::ImportConnectorRoot {
+        channel: "dev/tools".into(),
+        content: content("external root"),
+        labels: Labels::new(),
+        metadata: connector_metadata(origin),
+        no_sync: false,
+    });
+    command.actor = "connector+generic:user:alice".into();
+    command.actor_is_workload = true;
+    command
+}
+
+fn connector_change(source_context: Option<String>) -> ThreadCommand {
+    let mut command = command(ThreadAction::ImportConnectorChange {
+        channel: "dev/tools".parse().unwrap(),
+        action: Box::new(ThreadAction::Edit {
+            id: "thr-1".into(),
+            if_revision: None,
+            content: content("edited externally"),
+        }),
+        from: Some(ConnectorKey {
+            value: "generic".into(),
+        }),
+        author: ConnectorActor::default(),
+        mentioned: BTreeMap::new(),
+        source_context,
+    });
+    command.actor = "connector+generic:system".into();
+    command.actor_is_workload = true;
+    command
+}
+
+fn imported_origin() -> ConnectorOrigin {
+    ConnectorOrigin {
+        channel: Some("generic:room".into()),
+        thread: "generic:room:discussion".into(),
+        message: "message/one".into(),
+        subthread: None,
+        context: Some("provider-version-1".into()),
+    }
+}
+
+#[test]
+fn connector_source_context_persists_and_requires_an_origin() {
+    let mut state = ThreadState::default();
+    execute(&mut state, &connector_root(Some(imported_origin()))).unwrap();
+
+    let events = state
+        .decide(&connector_change(Some("provider-version-2".into())))
+        .unwrap();
+    assert_eq!(
+        events[0]
+            .message
+            .as_option()
+            .and_then(|message| message.sync_import.as_option())
+            .and_then(|metadata| metadata.origin.as_option())
+            .and_then(|origin| origin.context.as_deref()),
+        Some("provider-version-2")
+    );
+    for event in &events {
+        state = std::mem::take(&mut state).evolve(event).unwrap();
+    }
+    assert_eq!(
+        state
+            .root()
+            .and_then(|message| message.sync_import.as_option())
+            .and_then(|metadata| metadata.origin.as_option())
+            .and_then(|origin| origin.context.as_deref()),
+        Some("provider-version-2")
+    );
+
+    let events = state.decide(&connector_change(None)).unwrap();
+    for event in &events {
+        state = std::mem::take(&mut state).evolve(event).unwrap();
+    }
+    assert_eq!(
+        state
+            .root()
+            .and_then(|message| message.sync_import.as_option())
+            .and_then(|metadata| metadata.origin.as_option())
+            .and_then(|origin| origin.context.as_deref()),
+        Some("provider-version-2")
+    );
+
+    for invalid in [String::new(), "a".repeat(301), "bad\0context".into()] {
+        assert_eq!(
+            state.decide(&connector_change(Some(invalid))),
+            Err(ThreadError::Invalid("connector source context"))
+        );
+    }
+
+    let mut without_origin = ThreadState::default();
+    execute(&mut without_origin, &connector_root(None)).unwrap();
+    assert_eq!(
+        without_origin.decide(&connector_change(Some("provider-version-2".into()))),
+        Err(ThreadError::Invalid("connector source context"))
+    );
+}
+
 #[test]
 fn mentions_are_distinct_and_email_addresses_are_excluded() {
     assert_eq!(

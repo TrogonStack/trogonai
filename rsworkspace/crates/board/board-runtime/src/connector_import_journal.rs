@@ -14,8 +14,8 @@ use crate::{
     thread_revision::is_revision_conflict,
 };
 
-struct ImportAttempt<'a> {
-    ids: ConnectorWriteIds<'a>,
+struct ImportAttempt {
+    ids: ConnectorWriteIds,
     claimed: Vec<ClaimedLocation>,
 }
 
@@ -40,7 +40,7 @@ impl Store {
         caller: &Caller,
         command: &ThreadCommand,
         expected: Option<StreamPosition>,
-        ids: ConnectorWriteIds<'_>,
+        ids: ConnectorWriteIds,
     ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
         Box::pin(self.append_connector_import_scoped(board, caller, command, expected, None, ids)).await
     }
@@ -52,7 +52,7 @@ impl Store {
         command: &ThreadCommand,
         expected: Option<StreamPosition>,
         intake: Option<&ConnectorIntake>,
-        ids: ConnectorWriteIds<'_>,
+        ids: ConnectorWriteIds,
     ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
         ensure!(
             command.actor_is_workload && caller.authored_message(&command.actor),
@@ -81,7 +81,7 @@ impl Store {
         command: &ThreadCommand,
         expected: Option<StreamPosition>,
         intake: Option<&ConnectorIntake>,
-        attempt: &mut ImportAttempt<'_>,
+        attempt: &mut ImportAttempt,
     ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
         for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
             let seen = self.observe_thread(board, &command.thread_id).await?;

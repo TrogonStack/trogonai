@@ -468,9 +468,12 @@ async fn redelivered_edits_reactions_and_deletes_do_not_append_twice() -> anyhow
     let root_message = resolved.unwrap().1;
     assert_eq!(
         store
-            .connector_source_revision(BOARD, &thread, &root_message)
+            .thread_state(BOARD, &thread)
             .await?
-            .as_deref(),
+            .message(&root_message)
+            .and_then(|message| message.sync_import.as_option())
+            .and_then(|metadata| metadata.origin.as_option())
+            .and_then(|origin| origin.context.as_deref()),
         Some(ROOT_TS)
     );
 

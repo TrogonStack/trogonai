@@ -125,7 +125,6 @@ impl Store {
         caller: &Caller,
         input: ConnectorPostInput<'_>,
         command_id: CommandId,
-        source_revision: Option<&str>,
     ) -> Result<WriteReceipt> {
         Box::pin(self.post_connector(
             board,
@@ -135,7 +134,6 @@ impl Store {
             None,
             ConnectorWriteIds {
                 command_id: Some(command_id),
-                source_revision,
             },
         ))
         .await
@@ -158,7 +156,6 @@ impl Store {
         thread: &str,
         input: ConnectorPostInput<'_>,
         command_id: CommandId,
-        source_revision: Option<&str>,
     ) -> Result<WriteReceipt> {
         Box::pin(self.post_connector(
             board,
@@ -168,7 +165,6 @@ impl Store {
             None,
             ConnectorWriteIds {
                 command_id: Some(command_id),
-                source_revision,
             },
         ))
         .await
@@ -181,7 +177,7 @@ impl Store {
         reply: Option<&str>,
         input: ConnectorPostInput<'_>,
         intake: Option<&ConnectorIntake>,
-        ids: ConnectorWriteIds<'_>,
+        ids: ConnectorWriteIds,
     ) -> Result<WriteReceipt> {
         if let Some(intake) = intake {
             self.refresh_connector_intake(board, caller, intake).await?;
@@ -411,7 +407,7 @@ impl Store {
             .await
         } else if let Some(intake) = intake {
             Box::pin(self.append_connector_import_scoped(board, caller, &command, None, Some(intake), ids)).await
-        } else if ids.command_id.is_none() && ids.source_revision.is_none() {
+        } else if ids.command_id.is_none() {
             Box::pin(self.append_connector_import(board, caller, &command, None)).await
         } else {
             Box::pin(self.append_connector_import_with_ids(board, caller, &command, None, ids)).await

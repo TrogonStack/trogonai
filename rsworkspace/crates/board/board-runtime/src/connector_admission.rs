@@ -83,6 +83,7 @@ impl Store {
             request,
             Some(intake),
             crate::connector_write::ConnectorWriteIds::default(),
+            None,
         ))
         .await
     }

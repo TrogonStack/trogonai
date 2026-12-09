@@ -468,7 +468,7 @@ impl Store {
         cmd: &ThreadCommand,
         expected: Option<trogon_decider_runtime::StreamPosition>,
         recorded_actor: Option<&str>,
-        ids: connector_write::ConnectorWriteIds<'_>,
+        ids: connector_write::ConnectorWriteIds,
     ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
         if matches!(
             &cmd.action,
@@ -494,7 +494,7 @@ impl Store {
         cmd: &ThreadCommand,
         expected: Option<trogon_decider_runtime::StreamPosition>,
         recorded_actor: Option<&str>,
-        ids: connector_write::ConnectorWriteIds<'_>,
+        ids: connector_write::ConnectorWriteIds,
     ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
         let adapter = self.aggregate(board, Family::Thread)?;
         let snapshots = self.snapshot(board);
@@ -505,9 +505,6 @@ impl Store {
         let mut headers = vec![("board", board)];
         if let Some(actor) = recorded_actor {
             headers.push(("actor", actor));
-        }
-        if let Some(source_revision) = ids.source_revision {
-            headers.push((constants::SOURCE_REVISION_HEADER, source_revision));
         }
         if let Some((watcher, _)) = cmd
             .idempotency_key

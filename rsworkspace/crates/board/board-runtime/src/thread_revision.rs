@@ -55,9 +55,19 @@ impl Store {
         board: &str,
         command: &ThreadCommand,
         seen: &ObservedThread,
-        ids: ConnectorWriteIds<'_>,
+        ids: ConnectorWriteIds,
     ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
         Box::pin(self.append_thread_recorded_with_ids(board, command, seen.position, Some(&command.actor), ids)).await
+    }
+
+    pub(crate) async fn commit_thread_at(
+        &self,
+        board: &str,
+        command: &ThreadCommand,
+        expected: Option<StreamPosition>,
+        ids: ConnectorWriteIds,
+    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+        Box::pin(self.append_thread_recorded_with_ids(board, command, expected, Some(&command.actor), ids)).await
     }
 }
 

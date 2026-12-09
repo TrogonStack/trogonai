@@ -132,6 +132,19 @@ Tenant-wide administration and background workers run against the local
 store. Configure the optional protocol compatibility mount on the gateway
 local to its board.
 
+## Connector location projection replay
+
+Connector location lookups use checkpoint `connector-checkpoint.v2.<board>`.
+The first start on this version replays the board's retained thread event
+stream from the beginning so channel and legacy Slack alias locations are
+indexed. Existing projection keys keep serving reads during the replay, and
+the replay is idempotent: recorded entries keep their original sequence and
+missing entries are added. No manual migration is required.
+
+Keep the shared connector projection keys. The old
+`connector-checkpoint.v1.<board>` checkpoint is no longer read and may be
+removed after verifying the new projection.
+
 ## Verify with an authenticated client
 
 In another shell from the repository root, set `BOARD_ENDPOINT` to the

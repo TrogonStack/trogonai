@@ -26,7 +26,7 @@ type Outcome = ExecutionResult<ThreadState, ThreadEvent>;
 struct ConnectorGuard<'a> {
     caller: &'a Caller,
     intake: Option<&'a ConnectorIntake>,
-    ids: ConnectorWriteIds<'a>,
+    ids: ConnectorWriteIds,
 }
 
 #[derive(Clone, Eq, PartialEq, Deserialize)]
@@ -95,7 +95,7 @@ impl Lookups {
         caller: &Caller,
         cmd: &ThreadCommand,
         intake: Option<&ConnectorIntake>,
-        ids: ConnectorWriteIds<'_>,
+        ids: ConnectorWriteIds,
     ) -> Result<Outcome> {
         Box::pin(Self::reply_guarded(
             store,

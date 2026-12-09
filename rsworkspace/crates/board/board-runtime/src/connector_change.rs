@@ -4,21 +4,18 @@ use anyhow::{Context, Result, ensure};
 use board_domain::{
     board::ChannelPath,
     emoji::Emoji,
-    thread::{
-        ConnectorActor, ConnectorLink, Content, ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState,
-    },
+    thread::{ConnectorActor, ConnectorLink, Content, ThreadAction, ThreadCommand, ThreadError, ThreadState},
 };
 
 use crate::{
-    Family, Store,
+    Store,
     access::{AccessError, Caller},
     connector_admission::ConnectorIntake,
     connector_import::rewrite_mentions,
     connector_write::ConnectorWriteIds,
-    constants::SOURCE_REVISION_HEADER,
     thread_revision::is_revision_conflict,
 };
-use trogon_decider_runtime::{CommandId, EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead};
+use trogon_decider_runtime::{CommandId, StreamPosition};
 
 pub enum ConnectorTargetInput<'a> {
     Message(&'a str),
@@ -55,6 +52,7 @@ pub enum ConnectorMutationInput {
 }
 
 pub struct ConnectorChangeInput<'a> {
+    pub source_context: Option<String>,
     pub key: &'a str,
     pub from: Option<&'a str>,
     pub author: &'a str,
@@ -236,7 +234,8 @@ impl Store {
         caller: &Caller,
         input: ConnectorChangeInput<'_>,
     ) -> Result<Option<String>> {
-        Box::pin(self.change_connector_message_scoped(board, caller, input, None, ConnectorWriteIds::default())).await
+        Box::pin(self.change_connector_message_scoped(board, caller, input, None, ConnectorWriteIds::default(), None))
+            .await
     }
 
     pub async fn change_connector_message_with_command_id(
@@ -245,7 +244,7 @@ impl Store {
         caller: &Caller,
         input: ConnectorChangeInput<'_>,
         command_id: CommandId,
-        source_revision: Option<&str>,
+        expected: Option<StreamPosition>,
     ) -> Result<Option<String>> {
         Box::pin(self.change_connector_message_scoped(
             board,
@@ -254,8 +253,8 @@ impl Store {
             None,
             ConnectorWriteIds {
                 command_id: Some(command_id),
-                source_revision,
             },
+            expected,
         ))
         .await
     }
@@ -266,9 +265,13 @@ impl Store {
         caller: &Caller,
         input: ConnectorChangeInput<'_>,
         intake: Option<&ConnectorIntake>,
-        ids: ConnectorWriteIds<'_>,
+        ids: ConnectorWriteIds,
+        expected: Option<StreamPosition>,
     ) -> Result<Option<String>> {
         let key = self.authorize_connector_owner(board, caller, input.key).await?;
+        if let Some(source_context) = input.source_context.as_deref() {
+            board_domain::thread::validate_connector_source_context(source_context)?;
+        }
         let namespace = format!("{}:", key.as_str());
         ensure!(
             input
@@ -370,7 +373,18 @@ impl Store {
                     mentioned = introduced;
                     let mut content = content.clone();
                     content.markdown = markdown;
-                    if original.markdown == content.markdown && original.blocks == content.blocks {
+                    let source_context_changed = input.source_context.as_deref().is_some_and(|context| {
+                        message
+                            .sync_import
+                            .as_option()
+                            .and_then(|metadata| metadata.origin.as_option())
+                            .and_then(|origin| origin.context.as_deref())
+                            != Some(context)
+                    });
+                    if original.markdown == content.markdown
+                        && original.blocks == content.blocks
+                        && !source_context_changed
+                    {
                         if let Some(intake) = intake {
                             self.refresh_connector_intake(board, caller, intake).await?;
                         }
@@ -439,6 +453,7 @@ impl Store {
                     }),
                     author: input.display.clone(),
                     mentioned,
+                    source_context: input.source_context.clone(),
                 },
             };
             self.authorize_connector(board, caller, &located.channel, key.as_str())
@@ -459,14 +474,15 @@ impl Store {
                 self.verify_connector_intake_command(board, caller, intake, &command)
                     .await?;
             }
-            match Box::pin(self.commit_thread_with_ids(board, &command, &seen, ids)).await {
+            match Box::pin(self.commit_thread_at(board, &command, expected.or(seen.position), ids)).await {
                 Ok(_) => {
                     if reconcile {
                         Box::pin(self.reconcile_task_work(board, &located.thread, &command.actor)).await?;
                     }
                     return Ok(Some(located.message));
                 }
-                Err(error) if is_revision_conflict(&error) => {}
+                Err(error) if is_revision_conflict(&error) && expected.is_none() => {}
+                Err(error) if is_revision_conflict(&error) => return Err(ThreadError::RevisionConflict.into()),
                 Err(error) if matches!(error.downcast_ref::<ThreadError>(), Some(ThreadError::NoChange)) => {
                     return Ok(Some(located.message));
                 }
@@ -474,34 +490,5 @@ impl Store {
             }
         }
         Err(ThreadError::RevisionConflict.into())
-    }
-
-    /// Latest source revision recorded for a connector message in its thread
-    /// history. Source revisions are opaque to Board; the source interprets
-    /// them when deciding whether a change is stale.
-    pub(crate) async fn connector_source_revision(
-        &self,
-        board: &str,
-        thread: &str,
-        message: &str,
-    ) -> Result<Option<String>> {
-        let adapter = self.aggregate(board, Family::Thread)?;
-        let history = adapter
-            .read_stream(ReadStreamRequest {
-                stream_id: thread,
-                from: ReadFrom::Beginning,
-            })
-            .await?;
-        for record in history.events.into_iter().rev() {
-            let Some(revision) = record.event.headers.get_str(SOURCE_REVISION_HEADER) else {
-                continue;
-            };
-            if let EventDecodeOutcome::Decoded(event) = record.decode::<ThreadEvent>()?
-                && event.message().is_some_and(|candidate| candidate.id == message)
-            {
-                return Ok(Some(revision.to_owned()));
-            }
-        }
-        Ok(None)
     }
 }

@@ -274,7 +274,7 @@ impl SlackExecutor {
                 thread: root.external_thread,
                 message: post.message_ts.clone(),
                 subthread: None,
-                context: None,
+                context: Some(post.source_revision.clone()),
             };
             let mut input = Self::import_input(&root.channel, &post.key, &author, display, content, origin);
             input.id = Some(context.delivery_id.as_str());
@@ -286,7 +286,6 @@ impl SlackExecutor {
                     &root.thread,
                     input,
                     context.command_id,
-                    Some(&post.source_revision),
                 )
                 .await
                 .map_err(Self::import_error)?;
@@ -297,19 +296,13 @@ impl SlackExecutor {
                 thread: Self::external_thread(&post.key, team, channel, &post.message_ts),
                 message: post.message_ts.clone(),
                 subthread: None,
-                context: None,
+                context: Some(post.source_revision.clone()),
             };
             let mut input = Self::import_input(&channel_path, &post.key, &author, display, content, origin);
             input.id = Some(context.delivery_id.as_str());
             context
                 .store
-                .import_connector_root_with_command_id(
-                    context.board,
-                    context.caller,
-                    input,
-                    context.command_id,
-                    Some(&post.source_revision),
-                )
+                .import_connector_root_with_command_id(context.board, context.caller, input, context.command_id)
                 .await
                 .map_err(Self::import_error)?;
         }
@@ -372,11 +365,13 @@ impl SlackExecutor {
                 ))),
             };
         };
-        let state = context
+        let observed = context
             .store
-            .thread_state(context.board, &thread)
+            .observe_thread(context.board, &thread)
             .await
             .map_err(GatewayCommandError::from_anyhow)?;
+        let position = observed.position;
+        let state = observed.state;
         let Some(current) = state.message(&message) else {
             return match change {
                 SlackChangeCommand::React { .. } => Ok(()),
@@ -401,18 +396,24 @@ impl SlackExecutor {
                     return Err(GatewayCommandError::AlreadyApplied);
                 }
                 let incoming = SlackTimestamp::parse(&source_revision);
-                let stored = context
-                    .store
-                    .connector_source_revision(context.board, &thread, &message)
-                    .await
-                    .map_err(GatewayCommandError::from_anyhow)?;
-                if let (Some(incoming), Some(stored)) =
-                    (incoming.as_ref(), stored.as_deref().and_then(SlackTimestamp::parse))
-                    && incoming <= &stored
+                let stored = current
+                    .sync_import
+                    .as_option()
+                    .and_then(|metadata| metadata.origin.as_option())
+                    .and_then(|origin| origin.context.as_deref())
+                    .and_then(SlackTimestamp::parse);
+                if let (Some(incoming), Some(stored)) = (incoming.as_ref(), stored.as_ref())
+                    && incoming <= stored
                 {
                     return Err(GatewayCommandError::AlreadyApplied);
                 }
+                let source_context = current
+                    .sync_import
+                    .as_option()
+                    .and_then(|metadata| metadata.origin.as_option())
+                    .map(|_| source_revision.clone());
                 let input = ConnectorChangeInput {
+                    source_context,
                     key: &key,
                     from: Some(&key),
                     author: &author,
@@ -437,7 +438,7 @@ impl SlackExecutor {
                         context.caller,
                         input,
                         context.command_id,
-                        Some(&source_revision),
+                        position,
                     )
                     .await
                     .map_err(Self::change_error)?;
@@ -447,6 +448,7 @@ impl SlackExecutor {
                     return Err(GatewayCommandError::AlreadyApplied);
                 }
                 let input = ConnectorChangeInput {
+                    source_context: None,
                     key: &key,
                     from: Some(&key),
                     author: &author,
@@ -464,7 +466,7 @@ impl SlackExecutor {
                         context.caller,
                         input,
                         context.command_id,
-                        None,
+                        position,
                     )
                     .await
                     .map_err(Self::change_error)?;
@@ -483,6 +485,7 @@ impl SlackExecutor {
                     return Err(GatewayCommandError::AlreadyApplied);
                 }
                 let input = ConnectorChangeInput {
+                    source_context: None,
                     key: &key,
                     from: Some(&key),
                     author: &author,
@@ -512,7 +515,7 @@ impl SlackExecutor {
                         context.caller,
                         input,
                         context.command_id,
-                        None,
+                        position,
                     )
                     .await
                     .map_err(Self::change_error)?;
