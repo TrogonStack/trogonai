@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use trogon_std::env::{ReadEnv as _, SystemEnv};
 use trogon_sandbox_wasm_machine::{ExecutionLocation, Machine};
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 pub(super) const WINDOW: Duration = Duration::from_secs(30);
 pub(super) const MAX_WINDOWS: usize = 24;
@@ -63,11 +63,7 @@ impl Window {
     }
 
     fn top(&self) -> Vec<PcCount> {
-        let mut counts = self
-            .counts
-            .iter()
-            .map(|(pc, count)| (*pc, *count))
-            .collect::<Vec<_>>();
+        let mut counts = self.counts.iter().map(|(pc, count)| (*pc, *count)).collect::<Vec<_>>();
         counts.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
         counts
             .into_iter()
@@ -167,11 +163,7 @@ impl PcHistogram {
         self.windows.last_mut()
     }
 
-    fn observe_at(
-        &mut self,
-        elapsed: Duration,
-        read: impl FnOnce() -> Result<ExecutionLocation, Box<dyn Error>>,
-    ) {
+    fn observe_at(&mut self, elapsed: Duration, read: impl FnOnce() -> Result<ExecutionLocation, Box<dyn Error>>) {
         if self.destination.is_none() || self.finished {
             return;
         }

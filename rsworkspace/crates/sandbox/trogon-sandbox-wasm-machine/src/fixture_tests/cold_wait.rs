@@ -6,8 +6,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde::Serialize;
-use trogon_std::env::{ReadEnv as _, SystemEnv};
 use trogon_sandbox_wasm_machine::{ExecutionLocation, MachineDisposition, MachineStep};
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 use super::TestResult;
 

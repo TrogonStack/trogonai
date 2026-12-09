@@ -4,8 +4,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use trogon_std::env::{ReadEnv as _, SystemEnv};
 use trogon_sandbox_wasm_machine::{ExceptionRetirementObservation, ExceptionRetirementStatus, Machine, MachineError};
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 use super::TestResult;
 
