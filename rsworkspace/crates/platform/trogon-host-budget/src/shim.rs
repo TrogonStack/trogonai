@@ -69,5 +69,5 @@ pub fn run(name: &str, socket: &Path, mask: libc::mode_t) -> anyhow::Result<i32>
         fit: true,
     };
     argv[0] = real.to_string_lossy().into_owned();
-    runtime.block_on(client::run_on(daemon, req, &argv, mask))
+    runtime.block_on(client::run_on(socket, daemon, req, &argv, mask))
 }

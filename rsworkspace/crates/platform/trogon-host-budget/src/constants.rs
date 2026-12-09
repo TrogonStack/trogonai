@@ -12,6 +12,14 @@ pub(crate) const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 #[cfg(target_os = "linux")]
 pub(crate) const SCOPE_EMPTY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// How often the daemon checks whether a reclaimed command has ended.
+#[cfg(target_os = "linux")]
+pub(crate) const ADOPTED_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// How long a client whose daemon went away waits for the next one to listen.
+pub(crate) const RECONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+pub(crate) const RECONNECT_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// The CPU a cold build asks for.
 pub(crate) const COLD_CPU: u32 = 8;
 

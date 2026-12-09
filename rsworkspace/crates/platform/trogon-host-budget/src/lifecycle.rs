@@ -64,7 +64,7 @@ fn systemd_scopes_work() -> bool {
 }
 
 /// A shell's view of how the command ended: its code, or 128 + the signal.
-fn exit_code(status: std::process::ExitStatus) -> i32 {
+pub(crate) fn exit_code(status: std::process::ExitStatus) -> i32 {
     status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
 }
 
@@ -135,11 +135,16 @@ pub fn scope_prefix(socket: &Path) -> String {
     format!("host-budget-{hash:016x}-")
 }
 
-/// Stops the commands a dead daemon left in scopes named `prefix*` and waits for them to
-/// be gone. Their clients failed when the daemon went away, so nobody waits for their
-/// result, and they would hold memory and Cargo's build lock that no lease accounts for.
+/// Elsewhere no command runs in a scope.
+#[cfg(not(target_os = "linux"))]
+pub async fn leftover_scopes(_: &str) -> std::collections::HashMap<String, std::path::PathBuf> {
+    Default::default()
+}
+
+/// The cgroups of the scopes named `prefix*`, by unit: at startup, the commands a
+/// previous daemon on this socket left running.
 #[cfg(target_os = "linux")]
-pub async fn stop_leftover_scopes(prefix: &str) {
+pub async fn leftover_scopes(prefix: &str) -> std::collections::HashMap<String, std::path::PathBuf> {
     let listed = tokio::process::Command::new("systemctl")
         .args(["--user", "show", "--property=ControlGroup", "--value", "--"])
         .arg(format!("{prefix}*.scope"))
@@ -149,26 +154,119 @@ pub async fn stop_leftover_scopes(prefix: &str) {
         .await;
     let Ok(listed) = listed else {
         tracing::warn!("cannot list leftover scopes: systemctl did not start");
-        return;
+        return Default::default();
     };
-    let cgroups: Vec<std::path::PathBuf> = String::from_utf8_lossy(&listed.stdout)
+    String::from_utf8_lossy(&listed.stdout)
         .lines()
-        .filter(|l| !l.is_empty())
-        .map(cgroup_dir)
-        .collect();
-    for cgroup in &cgroups {
+        .filter_map(|l| {
+            let unit = l.rsplit('/').next()?.strip_suffix(".scope")?;
+            Some((unit.to_owned(), cgroup_dir(l)))
+        })
+        .collect()
+}
+
+/// Stops the commands in `cgroups`, which nobody reclaimed, and waits for them to be
+/// gone. Nobody waits for their result, and they would hold memory and Cargo's build
+/// lock that no lease accounts for.
+#[cfg(target_os = "linux")]
+pub async fn stop_scopes(cgroups: &[std::path::PathBuf]) {
+    for cgroup in cgroups {
         tracing::info!(cgroup = %cgroup.display(), "stopping a command a previous daemon left running");
         // A scope that emptied after the listing has no `cgroup.kill` left to write.
         let _ = std::fs::write(cgroup.join("cgroup.kill"), "1");
     }
-    if let Err(left) = wait_gone(&cgroups).await {
+    if let Err(left) = wait_gone(cgroups).await {
         tracing::warn!(cgroup = %left.display(), "a previous daemon's command is still running");
     }
+}
+
+/// Serves a lease reclaimed after a restart: a previous daemon started its command in
+/// `cgroup`, and the launcher records the command's exit code in `exit_file`
+/// ([`crate::attachment::exec`]). Returns like [`run`].
+#[cfg(target_os = "linux")]
+pub async fn adopt(
+    lease: &mut Lease,
+    cgroup: &Path,
+    exit_file: &Path,
+    client: &mut Reader,
+) -> anyhow::Result<(i32, bool)> {
+    lease.in_cgroup(cgroup.to_owned());
+    // The launcher leads the command's process group, as under `run_cgroup`.
+    let leader = scope_leader(cgroup);
+    if let Some(pid) = leader {
+        lease.started(pid);
+    }
+    lease.retain_on_failure();
+    let mut connected = true;
+    while connected && !cgroup_gone(cgroup) {
+        tokio::select! {
+            () = tokio::time::sleep(constants::ADOPTED_POLL) => {}
+            signal = client_signal(client) => match signal {
+                Some(signal) => {
+                    if let Some(pid) = leader {
+                        crate::host::kill_group(pid, signal);
+                    }
+                }
+                None => {
+                    connected = false;
+                    kill_scope(cgroup, leader);
+                }
+            },
+        }
+    }
+    if wait_gone(&[cgroup.to_owned()]).await.is_err() {
+        anyhow::bail!(
+            "{} still populated after {:?}",
+            cgroup.display(),
+            constants::SCOPE_EMPTY_TIMEOUT
+        );
+    }
+    lease.confirm_absent();
+    let code = std::fs::read_to_string(exit_file)
+        .ok()
+        .and_then(|c| c.trim().parse().ok());
+    let _ = std::fs::remove_file(exit_file);
+    match code {
+        Some(code) => Ok((code, connected)),
+        None if !connected => Ok((0, false)),
+        None => anyhow::bail!("the command's launcher was killed before it recorded the exit code"),
+    }
+}
+
+/// Only cgroup isolation leaves commands to reclaim, and the daemon offers none elsewhere.
+#[cfg(not(target_os = "linux"))]
+pub async fn adopt(_: &mut Lease, _: &Path, _: &Path, _: &mut Reader) -> anyhow::Result<(i32, bool)> {
+    anyhow::bail!("reclaiming needs cgroup isolation")
+}
+
+/// Kills every process in `cgroup`. A failed write leaves the family running, so the
+/// root's group `pid` is killed instead: otherwise a long command would hold its lease
+/// with no client and no deadline.
+#[cfg(target_os = "linux")]
+fn kill_scope(cgroup: &Path, pid: Option<u32>) {
+    if std::fs::write(cgroup.join("cgroup.kill"), "1").is_err()
+        && !cgroup_gone(cgroup)
+        && let Some(pid) = pid
+    {
+        crate::host::kill_group(pid, libc::SIGKILL);
+    }
+}
+
+/// The process leading its own group in `cgroup`: the launcher of the scope's command.
+#[cfg(target_os = "linux")]
+fn scope_leader(cgroup: &Path) -> Option<u32> {
+    let procs = std::fs::read_to_string(cgroup.join("cgroup.procs")).ok()?;
+    procs.lines().filter_map(|l| l.parse::<u32>().ok()).find(|&pid| {
+        rustix::process::Pid::from_raw(pid as i32)
+            .and_then(|p| rustix::process::getpgid(Some(p)).ok())
+            .is_some_and(|group| group.as_raw_nonzero().get() as u32 == pid)
+    })
 }
 
 #[cfg(target_os = "linux")]
 async fn run_cgroup(lease: &mut Lease, endpoint: &Path, client: &mut Reader) -> anyhow::Result<(i32, bool)> {
     let unit = lease.scope_unit();
+    let exit_file = lease.exit_file(&unit).context("no directory for exit codes")?;
     let mut cmd = tokio::process::Command::new("systemd-run");
     cmd.args(["--user", "--scope", "--quiet", "--collect"])
         .arg(format!("--unit={unit}"));
@@ -182,6 +280,8 @@ async fn run_cgroup(lease: &mut Lease, endpoint: &Path, client: &mut Reader) -> 
         .arg(self_exe()?)
         .arg("--attach-stdio")
         .arg(endpoint)
+        .arg("--exit-file")
+        .arg(&exit_file)
         .process_group(0);
     let mut child = cmd.spawn().context("start systemd-run")?;
     let pid = child.id().context("missing child pid")?;
@@ -207,13 +307,7 @@ async fn run_cgroup(lease: &mut Lease, endpoint: &Path, client: &mut Reader) -> 
         tokio::time::sleep(Duration::from_millis(5)).await;
     };
     lease.in_cgroup(cgroup.clone());
-    // A failed write leaves the family running, so the root's group is killed instead:
-    // otherwise a long command would hold its lease with no client and no deadline.
-    let kill_all = || {
-        if std::fs::write(cgroup.join("cgroup.kill"), "1").is_err() && !cgroup_gone(&cgroup) {
-            crate::host::kill_group(pid, libc::SIGKILL);
-        }
-    };
+    let kill_all = || kill_scope(&cgroup, Some(pid));
 
     let mut connected = true;
     let status = loop {
@@ -238,6 +332,8 @@ async fn run_cgroup(lease: &mut Lease, endpoint: &Path, client: &mut Reader) -> 
         );
     }
     lease.confirm_absent();
+    // This daemon collected the code itself.
+    let _ = std::fs::remove_file(&exit_file);
     Ok((exit_code(status), connected))
 }
 

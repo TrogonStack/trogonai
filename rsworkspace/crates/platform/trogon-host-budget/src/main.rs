@@ -76,6 +76,11 @@ enum Cmd {
         log: Option<PathBuf>,
         #[arg(long, default_value_t = 500)]
         tick_ms: u64,
+        /// After a restart, how long the commands the previous daemon left running wait
+        /// for their clients to reclaim them before they are stopped. No new work starts
+        /// meanwhile.
+        #[arg(long, default_value_t = 5000)]
+        reclaim_grace_ms: u64,
     },
     /// Free a lease the daemon retained because it could not confirm cleanup.
     Release {
@@ -167,9 +172,15 @@ fn main() -> anyhow::Result<()> {
         #[cfg(target_os = "linux")]
         Some("--execution-id") => std::process::exit(sandbox_command_supervisor::run()),
         Some("--attach-stdio") => {
-            return attachment::exec(&PathBuf::from(
-                args.next().ok_or_else(|| anyhow::anyhow!("missing endpoint"))?,
-            ));
+            let endpoint = PathBuf::from(args.next().ok_or_else(|| anyhow::anyhow!("missing endpoint"))?);
+            let exit_file = match args.next() {
+                Some(flag) if flag == "--exit-file" => Some(PathBuf::from(
+                    args.next().ok_or_else(|| anyhow::anyhow!("missing exit file"))?,
+                )),
+                Some(other) => anyhow::bail!("unexpected argument {other:?}"),
+                None => None,
+            };
+            return attachment::exec(&endpoint, exit_file.as_deref());
         }
         _ => {}
     }
@@ -192,6 +203,7 @@ async fn cli(mask: libc::mode_t) -> anyhow::Result<()> {
             memory_high,
             log,
             tick_ms,
+            reclaim_grace_ms,
         } => {
             tracing_subscriber::fmt()
                 .with_writer(std::io::stderr)
@@ -218,6 +230,7 @@ async fn cli(mask: libc::mode_t) -> anyhow::Result<()> {
                 memory_high,
                 log,
                 tick: Duration::from_millis(tick_ms),
+                reclaim_grace: Duration::from_millis(reclaim_grace_ms),
             })
             .await
         }

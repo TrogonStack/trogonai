@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::io::Write as _;
-use std::os::unix::fs::FileTypeExt as _;
+use std::os::unix::fs::{DirBuilderExt as _, FileTypeExt as _, MetadataExt as _};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -34,6 +34,9 @@ pub struct Config {
     pub memory_high: bool,
     pub log: Option<PathBuf>,
     pub tick: Duration,
+    /// How long commands a previous daemon left running wait to be reclaimed
+    /// ([`ClientMsg::Reclaim`]) before they are stopped. No work starts meanwhile.
+    pub reclaim_grace: Duration,
 }
 
 #[derive(Default)]
@@ -70,7 +73,21 @@ struct State {
     scope_prefix: String,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     memory_high: bool,
+    /// Where cgroup commands' launchers record exit codes ([`crate::attachment::exec`]).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    exit_dir: Option<PathBuf>,
+    /// Set after a restart while commands a previous daemon left running may still be
+    /// reclaimed. Nothing new starts meanwhile.
+    grace: Option<Grace>,
     log: Option<std::fs::File>,
+}
+
+/// The grace period after a restart ([`Config::reclaim_grace`]).
+struct Grace {
+    /// The cgroups, by scope unit, of leftover commands no client has reclaimed yet.
+    leftovers: HashMap<String, PathBuf>,
+    /// Woken when the last leftover is reclaimed, which ends the grace period early.
+    all_reclaimed: Arc<tokio::sync::Notify>,
 }
 
 #[derive(Serialize)]
@@ -132,6 +149,10 @@ impl State {
     }
 
     fn pump(&mut self) {
+        // Reclaimed commands go first: they already run.
+        if self.grace.is_some() {
+            return;
+        }
         let t = now();
         let granted = self.ledger.pump(self.signal());
         for id in granted {
@@ -162,6 +183,18 @@ impl State {
 
     /// Leases `req` at once for process `pid`, which already runs ([`Ledger::hold`]).
     fn hold(&mut self, req: Request, pid: u32) -> Result<LeaseId, String> {
+        self.start(
+            req,
+            Track {
+                pid: Some(pid),
+                held: true,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// Leases `req` at once for work that already runs, tracked as `track`.
+    fn start(&mut self, req: Request, track: Track) -> Result<LeaseId, String> {
         let id = self.ledger.hold(req)?;
         if let Some(pool) = self.pool_of(id) {
             pool.lease_started();
@@ -170,14 +203,29 @@ impl State {
         self.track.insert(
             id,
             Track {
-                pid: Some(pid),
-                held: true,
                 queued_at: t,
                 granted_at: Some(t),
-                ..Default::default()
+                ..track
             },
         );
         Ok(id)
+    }
+
+    /// Takes back the lease of the command a previous daemon started in scope `unit`.
+    fn reclaim(&mut self, unit: &str, req: Request) -> Result<(LeaseId, PathBuf), String> {
+        let grace = self.grace.as_mut();
+        let cgroup = grace
+            .and_then(|g| g.leftovers.remove(unit))
+            .ok_or_else(|| format!("no command a previous daemon started runs in {unit}"))?;
+        let track = Track {
+            cgroup: Some(cgroup.clone()),
+            ..Default::default()
+        };
+        let id = self.start(req, track)?;
+        if let Some(grace) = self.grace.as_ref().filter(|g| g.leftovers.is_empty()) {
+            grace.all_reclaimed.notify_one();
+        }
+        Ok((id, cgroup))
     }
 
     /// Return the reservation after cleanup or a canceled acquisition.
@@ -296,6 +344,11 @@ impl Lease {
     pub(crate) fn scope_unit(&self) -> String {
         format!("{}{}-{}", lock(&self.state).scope_prefix, std::process::id(), self.id)
     }
+    /// Where the launcher of the command in scope `unit` records its exit code.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn exit_file(&self, unit: &str) -> Option<PathBuf> {
+        Some(exit_file(lock(&self.state).exit_dir.as_ref()?, unit))
+    }
     /// `memory.high` for this lease, when the daemon enforces declarations.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn memory_high_mb(&self) -> Option<u64> {
@@ -325,11 +378,21 @@ impl Drop for Lease {
     }
 }
 
+/// `<socket><suffix>`: the daemon's files sit beside its socket.
+fn beside(socket: &std::path::Path, suffix: &str) -> PathBuf {
+    let mut path = socket.as_os_str().to_owned();
+    path.push(suffix);
+    PathBuf::from(path)
+}
+
+/// Where the launcher of the command in scope `unit` records its exit code.
+fn exit_file(dir: &std::path::Path, unit: &str) -> PathBuf {
+    dir.join(format!("{unit}.exit"))
+}
+
 /// An exclusive lock on `<socket>.lock`, released when the file closes.
 fn lock_beside(socket: &std::path::Path) -> anyhow::Result<std::fs::File> {
-    let mut path = socket.as_os_str().to_owned();
-    path.push(".lock");
-    let path = PathBuf::from(path);
+    let path = beside(socket, ".lock");
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -361,12 +424,16 @@ pub async fn serve(cfg: Config) -> anyhow::Result<()> {
         std::fs::remove_file(&cfg.socket)?;
     }
     let scope_prefix = crate::lifecycle::scope_prefix(&cfg.socket);
-    // A dead daemon's commands still run in their scopes, and their clients have failed:
-    // stop them before admitting work they would compete with uncounted.
-    #[cfg(target_os = "linux")]
-    if cfg.isolation == Isolation::Cgroup {
-        crate::lifecycle::stop_leftover_scopes(&scope_prefix).await;
-    }
+    let cgroup = cfg.isolation == Isolation::Cgroup;
+    let exit_dir = cgroup.then(|| exit_dir(&cfg.socket)).transpose()?;
+    // A dead daemon's commands may still run in their scopes, their clients waiting to
+    // reclaim them: nothing new starts until they have, or the grace period ends.
+    let leftovers = if cgroup {
+        crate::lifecycle::leftover_scopes(&scope_prefix).await
+    } else {
+        HashMap::new()
+    };
+    let in_grace = !leftovers.is_empty();
     let listener = UnixListener::bind(&cfg.socket).with_context(|| format!("bind {}", cfg.socket.display()))?;
     let log = cfg
         .log
@@ -392,8 +459,16 @@ pub async fn serve(cfg: Config) -> anyhow::Result<()> {
         isolation: cfg.isolation,
         scope_prefix,
         memory_high: cfg.memory_high,
+        exit_dir,
+        grace: in_grace.then(|| Grace {
+            leftovers,
+            all_reclaimed: Arc::default(),
+        }),
         log,
     }));
+    if in_grace {
+        tokio::spawn(end_grace(state.clone(), cfg.reclaim_grace));
+    }
     tokio::spawn(tick(state.clone(), cfg.memory, cfg.pressure, cfg.tick));
 
     loop {
@@ -405,6 +480,57 @@ pub async fn serve(cfg: Config) -> anyhow::Result<()> {
             }
         });
     }
+}
+
+/// `<socket>.exits`, private to this user.
+fn exit_dir(socket: &std::path::Path) -> anyhow::Result<PathBuf> {
+    let path = beside(socket, ".exits");
+    match std::fs::DirBuilder::new().mode(0o700).create(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+            return Err(e).with_context(|| format!("create {}", path.display()));
+        }
+        _ => {}
+    }
+    // Another user's directory, or a link to one, could feed this daemon exit codes.
+    let meta = std::fs::symlink_metadata(&path)?;
+    anyhow::ensure!(
+        meta.is_dir() && meta.uid() == rustix::process::getuid().as_raw() && meta.mode() & 0o077 == 0,
+        "{} is not a directory private to this user",
+        path.display()
+    );
+    Ok(path)
+}
+
+/// Ends the grace period once every leftover command is reclaimed or `grace` passes:
+/// stops the commands nobody reclaimed, then lets queued work start.
+async fn end_grace(state: Shared, grace: Duration) {
+    let Some(all_reclaimed) = lock(&state).grace.as_ref().map(|g| g.all_reclaimed.clone()) else {
+        return;
+    };
+    tokio::select! {
+        () = tokio::time::sleep(grace) => {}
+        () = all_reclaimed.notified() => {}
+    }
+    // The grace period lasts until they are stopped, so nothing starts beside them, and
+    // a reclaim that comes now finds nothing to take.
+    let unclaimed = lock(&state)
+        .grace
+        .as_mut()
+        .map(|g| std::mem::take(&mut g.leftovers))
+        .unwrap_or_default();
+    #[cfg(target_os = "linux")]
+    {
+        let cgroups: Vec<PathBuf> = unclaimed.values().cloned().collect();
+        crate::lifecycle::stop_scopes(&cgroups).await;
+    }
+    let mut st = lock(&state);
+    if let Some(dir) = &st.exit_dir {
+        for unit in unclaimed.keys() {
+            let _ = std::fs::remove_file(exit_file(dir, unit));
+        }
+    }
+    st.grace = None;
+    st.pump();
 }
 
 /// Samples memory, pressure and lease use off the lock, then re-checks the queue: free
@@ -490,6 +616,7 @@ async fn handle(stream: UnixStream, state: Shared) -> anyhow::Result<()> {
             return protocol::send(&mut w, &reply).await;
         }
         Some(ClientMsg::Hold(req)) => return hold(req, peer.pid(), lines, w, state).await,
+        Some(ClientMsg::Reclaim { scope, request }) => return reclaim(scope, request, lines, w, state).await,
         Some(ClientMsg::Acquire(req)) => req,
         Some(other) => anyhow::bail!("expected acquire, status or release, got {other:?}"),
     };
@@ -534,12 +661,14 @@ async fn handle(stream: UnixStream, state: Shared) -> anyhow::Result<()> {
         }
     }
     let (cpu, jobserver) = lease.grant_terms();
+    let scope = (lease.isolation() == Isolation::Cgroup).then(|| lease.scope_unit());
     protocol::send(
         &mut w,
         &ServerMsg::Granted {
             lease: id,
             cpu,
             jobserver,
+            scope,
         },
     )
     .await?;
@@ -548,7 +677,17 @@ async fn handle(stream: UnixStream, state: Shared) -> anyhow::Result<()> {
         None => return Ok(()),
         other => anyhow::bail!("expected launch, got {other:?}"),
     };
-    let (code, connected) = match crate::lifecycle::run(&mut lease, &endpoint, &mut lines).await {
+    let result = crate::lifecycle::run(&mut lease, &endpoint, &mut lines).await;
+    report(lease, result, w).await
+}
+
+/// Gives the lease back and tells a client still there how its command ended.
+async fn report(
+    mut lease: Lease,
+    result: anyhow::Result<(i32, bool)>,
+    mut w: tokio::net::unix::OwnedWriteHalf,
+) -> anyhow::Result<()> {
+    let (code, connected) = match result {
         Ok(result) => result,
         Err(error) => {
             drop(lease);
@@ -567,6 +706,46 @@ async fn handle(stream: UnixStream, state: Shared) -> anyhow::Result<()> {
         protocol::send(&mut w, &ServerMsg::Exited { code }).await?;
     }
     Ok(())
+}
+
+/// Serves a [`ClientMsg::Reclaim`]: the client of a command a previous daemon started
+/// takes its lease back, and learns how the command ends as if nothing had happened.
+async fn reclaim(
+    scope: String,
+    req: Request,
+    mut lines: protocol::Reader,
+    mut w: tokio::net::unix::OwnedWriteHalf,
+    state: Shared,
+) -> anyhow::Result<()> {
+    let claimed = lock(&state).reclaim(&scope, req);
+    let (id, cgroup) = match claimed {
+        Ok(claimed) => claimed,
+        Err(reason) => return protocol::send(&mut w, &ServerMsg::Refused { reason }).await,
+    };
+    let mut lease = Lease {
+        id,
+        state,
+        can_release: true,
+        clean: false,
+    };
+    let (cpu, jobserver) = lease.grant_terms();
+    let exit_file = lease.exit_file(&scope);
+    protocol::send(
+        &mut w,
+        &ServerMsg::Granted {
+            lease: id,
+            cpu,
+            jobserver,
+            // Kept, so the client can reclaim it again after another restart.
+            scope: Some(scope),
+        },
+    )
+    .await?;
+    let result = match exit_file {
+        Some(exit_file) => crate::lifecycle::adopt(&mut lease, &cgroup, &exit_file, &mut lines).await,
+        None => Err(anyhow::anyhow!("no directory for exit codes")),
+    };
+    report(lease, result, w).await
 }
 
 /// Serves a [`ClientMsg::Hold`]: the connecting process `pid` holds the lease until it
@@ -600,6 +779,7 @@ async fn hold(
             lease: id,
             cpu,
             jobserver,
+            scope: None,
         },
     )
     .await?;
