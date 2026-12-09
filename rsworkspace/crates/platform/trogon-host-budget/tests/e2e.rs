@@ -54,11 +54,16 @@ impl Daemon {
         child
     }
 
-    /// Kills the daemon the way a crash would, then starts a new one on the same socket.
+    /// Kills the daemon the way a crash would.
     #[cfg(target_os = "linux")]
-    fn restart(&mut self, args: &[&str]) {
+    fn crash(&mut self) {
         self.child.kill().unwrap();
         self.child.wait().unwrap();
+    }
+
+    /// Starts a new daemon on the socket of one that crashed.
+    #[cfg(target_os = "linux")]
+    fn respawn(&mut self, args: &[&str]) {
         self.child = Self::spawn(&bin(), &self.dir, args);
     }
 
@@ -453,7 +458,7 @@ fn cgroup_lease_gets_memory_high_and_logs_its_peak() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_restarted_daemon_stops_the_commands_its_predecessor_left() {
+fn a_restarted_daemon_stops_the_commands_nobody_reclaims() {
     if isolation().is_some_and(|v| v != "cgroup") || !systemd_scopes_work() {
         return;
     }
@@ -461,21 +466,75 @@ fn a_restarted_daemon_stops_the_commands_its_predecessor_left() {
     let mut d = Daemon::start(&args);
     // Another daemon's command, on its own socket, must survive the restart.
     let other = Daemon::start(&args);
-    let mut orphan = d.run(&[], &["sleep", "300"]);
+    let dir = tempfile::tempdir().unwrap();
+    let started = dir.path().join("started");
+    let script = format!("touch {}; exec sleep 300", started.display());
+    let mut orphan = d.run(&[], &["sh", "-c", &script]);
     let mut bystander = other.run(&[], &["sleep", "300"]);
     let (cgroup, kept) = (lease_cgroup(&d), lease_cgroup(&other));
+    // Running, not just launched: a launcher that never got its stdio has nothing to run.
+    wait_until(Duration::from_secs(5), || started.exists());
 
-    d.restart(&args);
-    // The new daemon stopped the old command before it started listening.
-    assert!(!populated(&cgroup), "a dead daemon's command outlived the restart");
+    // The client dies with the daemon, so nobody takes its command back.
+    d.crash();
+    orphan.kill().unwrap();
+    orphan.wait().unwrap();
+    d.respawn(&[&args[..], &["--reclaim-grace-ms", "2000"]].concat());
+    assert!(
+        populated(&cgroup),
+        "stopped a command before its client could reclaim it"
+    );
+    wait_until(Duration::from_secs(10), || !populated(&cgroup));
     assert!(populated(&kept), "stopped another daemon's command");
     assert!(d.status()["leases"].as_array().unwrap().is_empty());
-    assert!(
-        !orphan.wait().unwrap().success(),
-        "the client of a lost daemon reported success"
-    );
     bystander.kill().unwrap();
     bystander.wait().unwrap();
+}
+
+/// A planned restart, such as an upgrade, must not fail the builds in flight: each
+/// client takes its command back from the new daemon and still learns how it ended.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_client_takes_its_command_back_from_a_restarted_daemon() {
+    if isolation().is_some_and(|v| v != "cgroup") || !systemd_scopes_work() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let go = dir.path().join("go");
+    let args = ["--lane", "all=slots", "--cpu", "2", "--isolation", "cgroup"];
+    let mut d = Daemon::start(&args);
+    let (one, two) = (dir.path().join("one"), dir.path().join("two"));
+    let wait_then_exit = format!(
+        "touch {}; while [ ! -e {} ]; do sleep 0.05; done; exit 7",
+        one.display(),
+        go.display()
+    );
+    let mut exits = d.run(&["--cpu", "1"], &["sh", "-c", &wait_then_exit]);
+    let trap = format!(
+        "trap 'exit 9' TERM; touch {}; while :; do sleep 0.05; done",
+        two.display()
+    );
+    let mut stopped = d.run(&["--cpu", "1"], &["sh", "-c", &trap]);
+    wait_until(Duration::from_secs(5), || one.exists() && two.exists());
+
+    d.crash();
+    // Long enough that only reclaiming both ends the grace period in time.
+    d.respawn(&[&args[..], &["--reclaim-grace-ms", "60000"]].concat());
+    wait_until(Duration::from_secs(10), || {
+        d.status()["leases"].as_array().unwrap().len() == 2
+    });
+    let mut after = d.run(&["--cpu", "1"], &["true"]);
+    std::fs::write(&go, "").unwrap();
+    assert_eq!(exits.wait().unwrap().code(), Some(7), "lost the command's exit code");
+    wait_until(Duration::from_secs(10), || after.try_wait().unwrap().is_some());
+    assert!(after.wait().unwrap().success());
+
+    // Signals still reach the command through the new daemon.
+    unsafe { libc::kill(stopped.id() as i32, libc::SIGTERM) };
+    assert_eq!(stopped.wait().unwrap().code(), Some(9));
+    wait_until(Duration::from_secs(5), || {
+        d.status()["leases"].as_array().unwrap().is_empty()
+    });
 }
 
 /// A process that already runs, such as a harness executing wasm in itself, holds a

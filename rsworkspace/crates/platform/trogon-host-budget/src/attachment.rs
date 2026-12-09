@@ -65,7 +65,11 @@ pub fn send(stream: UnixStream, spec: CommandSpec) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn exec(endpoint: &Path) -> anyhow::Result<()> {
+/// Runs the command `endpoint` hands over. With no `exit_file` the helper becomes the
+/// command. With one it stays the command's parent, waits for it and writes how it
+/// ended to `exit_file`: a daemon that restarts while the command runs cannot collect
+/// the code itself, so the next one reads it there ([`crate::lifecycle::adopt`]).
+pub fn exec(endpoint: &Path, exit_file: Option<&Path>) -> anyhow::Result<()> {
     let stream = UnixStream::connect(endpoint)?;
     let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(3))];
     let mut control = RecvAncillaryBuffer::new(&mut space);
@@ -123,5 +127,19 @@ pub fn exec(endpoint: &Path) -> anyhow::Result<()> {
         .stderr(Stdio::from(stderr));
     // This single-threaded helper is about to replace itself with the workload.
     unsafe { libc::umask(spec.mask) };
-    Err(command.exec()).with_context(|| format!("exec {program}"))
+    let Some(exit_file) = exit_file else {
+        return Err(command.exec()).with_context(|| format!("exec {program}"));
+    };
+    // The daemon signals the whole process group: the command acts on it and the
+    // helper waits on. A handler, unlike ignoring the signal, does not pass to the command.
+    for signal in [libc::SIGINT, libc::SIGTERM] {
+        // SAFETY: the handler does nothing, so it is async-signal-safe.
+        unsafe { libc::signal(signal, ignore_signal as *const () as libc::sighandler_t) };
+    }
+    let status = command.spawn().with_context(|| format!("start {program}"))?.wait()?;
+    let code = crate::lifecycle::exit_code(status);
+    std::fs::write(exit_file, code.to_string()).with_context(|| format!("write {}", exit_file.display()))?;
+    std::process::exit(code)
 }
+
+extern "C" fn ignore_signal(_: libc::c_int) {}

@@ -27,6 +27,12 @@ pub enum ClientMsg {
         signal: i32,
     },
     Status,
+    /// After a daemon restart: take back the lease whose command still runs in `scope`
+    /// (from [`ServerMsg::Granted`]) and report how it ends.
+    Reclaim {
+        scope: String,
+        request: Request,
+    },
     /// Give back a lease the daemon kept after it could not confirm cleanup.
     ForceRelease {
         lease: LeaseId,
@@ -46,6 +52,10 @@ pub enum ServerMsg {
         /// `CARGO_MAKEFLAGS` for the host jobserver, when the daemon runs one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         jobserver: Option<String>,
+        /// The systemd scope the command runs in (cgroup isolation), for
+        /// [`ClientMsg::Reclaim`] if the daemon restarts.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<String>,
     },
     Released,
     Refused {
