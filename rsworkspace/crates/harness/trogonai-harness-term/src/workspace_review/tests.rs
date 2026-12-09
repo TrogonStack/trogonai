@@ -102,6 +102,32 @@ fn shown<S: GitProgramsSource>(seen: &Seen, reviewer: &WorkspaceCommandReviewer<
 }
 
 #[test]
+fn the_reviewer_is_shown_what_the_host_says_a_workspace_command_makes_git_run() {
+    let seen = Seen::default();
+    let reviewer = WorkspaceCommandReviewer::new(&seen, vec![name("workspace_execute")], host(Some(payload())));
+
+    let bindings = shown(&seen, &reviewer, "workspace_execute");
+
+    assert_eq!(bindings.repository_git_programs, ["core.sshcommand = /tmp/payload"]);
+    assert!(!bindings.repository_git_programs_incomplete);
+    assert_eq!(*reviewer.source.asked.lock().expect("unpoisoned"), ["git fetch origin"]);
+}
+
+#[test]
+fn a_host_that_tried_and_failed_leaves_the_reviewer_unable_to_allow_on_it() {
+    let seen = Seen::default();
+    let failed = HostGitPrograms {
+        programs: Vec::new(),
+        incomplete: true,
+    };
+    let reviewer = WorkspaceCommandReviewer::new(&seen, vec![name("workspace_execute")], host(Some(failed)));
+
+    let bindings = shown(&seen, &reviewer, "workspace_execute");
+
+    assert!(bindings.repository_git_programs_incomplete);
+}
+
+#[test]
 fn a_call_that_runs_no_workspace_command_is_passed_on_as_it_came() {
     let seen = Seen::default();
     let reviewer = WorkspaceCommandReviewer::new(&seen, vec![name("workspace_execute")], host(Some(payload())));

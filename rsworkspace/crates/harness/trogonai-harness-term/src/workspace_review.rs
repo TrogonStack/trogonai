@@ -68,8 +68,11 @@ impl<S: GitProgramsSource> AutomaticReviewer for WorkspaceCommandReviewer<'_, S>
         let Some(command) = self.command(request) else {
             return self.inner.review(request).await;
         };
-        let shown = request.clone();
-        let _ = self.source.git_programs(&command).await;
+        let mut shown = request.clone();
+        if let Some(found) = self.source.git_programs(&command).await {
+            shown.proven_bindings.repository_git_programs = found.programs;
+            shown.proven_bindings.repository_git_programs_incomplete = found.incomplete;
+        }
         self.inner.review(&shown).await
     }
 }
