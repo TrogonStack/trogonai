@@ -21,6 +21,8 @@ mod cold_phase;
 use cold_phase::{ColdPhase, ColdPhaseJournal};
 #[cfg(feature = "exception-retirement-observation")]
 mod cold_exception;
+#[cfg(feature = "exception-retirement-observation")]
+mod cold_pc;
 mod cold_wait;
 use cold_wait::{ColdWait, ColdWaitJournal, WaitDriver, WaitEvidence};
 
@@ -329,7 +331,9 @@ fn first_party_wasmtime_cold_shell_persists_a_file() -> TestResult {
     let mut retry = Instant::now();
     #[cfg(feature = "exception-retirement-observation")]
     let mut exception_observation = cold_exception::FirstShellObservation::default();
-    phases.run(ColdPhase::FirstShell, || {
+    #[cfg(feature = "exception-retirement-observation")]
+    let mut pc_histogram = cold_pc::PcHistogram::from_environment()?;
+    let first_shell = phases.run(ColdPhase::FirstShell, || {
         waits.run(ColdWait::FirstShell, |evidence| {
             wait_for_uart_observed(
                 &mut guest,
@@ -346,6 +350,7 @@ fn first_party_wasmtime_cold_shell_persists_a_file() -> TestResult {
                     })();
                     #[cfg(feature = "exception-retirement-observation")]
                     {
+                        pc_histogram.observe(machine);
                         exception_observation.after_operation(machine, operation)
                     }
                     #[cfg(not(feature = "exception-retirement-observation"))]
@@ -355,7 +360,15 @@ fn first_party_wasmtime_cold_shell_persists_a_file() -> TestResult {
                 },
             )
         })
-    })?;
+    });
+    #[cfg(feature = "exception-retirement-observation")]
+    {
+        let finished = pc_histogram.finish();
+        first_shell?;
+        finished?;
+    }
+    #[cfg(not(feature = "exception-retirement-observation"))]
+    first_shell?;
     let checksum = "\n2747902096 16 /tmp/first-party-wasmtime-state\n";
     phases.run(ColdPhase::FileChecksum, || {
         waits.run(ColdWait::FileChecksum, |evidence| {
