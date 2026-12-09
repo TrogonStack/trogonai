@@ -11,7 +11,7 @@ use thiserror::Error;
 
 use crate::execution_replay::{ReplayFrame, plan_execution_replay_with};
 use crate::session_journal::SessionJournal;
-use trogonai_harness_agent::portable_journal::JournalError;
+use trogonai_harness_agent::portable_journal::{JournalError, JournalState};
 use trogonai_harness_host::http::HttpTransport;
 use trogonai_harness_host::journal::{JournalId, JournalStore};
 use trogonai_harness_host::{ProcessAttach, trace_log};
@@ -961,9 +961,7 @@ impl NativeSessionBackend {
         let id = JournalId::new(session_id.as_str()).map_err(|_| JournalError::Invalid)?;
         let journal = SessionJournal::default();
         let opened = journal.open(Arc::clone(store), id).await?;
-        let fresh =
-            opened.history().is_empty() && opened.open_turn().is_none() && opened.pending_inputs().next().is_none();
-        if !fresh {
+        if opened != JournalState::default() {
             return Err(JournalError::Invalid);
         }
         Ok(Some(journal))
