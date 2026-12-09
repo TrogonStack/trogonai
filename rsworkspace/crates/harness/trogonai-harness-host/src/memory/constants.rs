@@ -1,3 +1,5 @@
+use crate::private_state::LeafName;
+
 /// The one device an in-memory filesystem has.
 ///
 /// Not zero, so that a test asserting on a device number cannot pass against a
@@ -9,3 +11,6 @@ pub(super) const MEMORY_DEVICE: u64 = 1;
 /// A map can hold a cycle just as a disk can, and a double that spun on one
 /// would hang the test rather than fail it.
 pub(super) const MAX_LINK_HOPS: usize = 40;
+
+/// The lock file that serializes private-file mutations in one directory.
+pub(super) const MUTATION_LOCK: LeafName = LeafName::from_static(".trogonai-private-mutation.lock");

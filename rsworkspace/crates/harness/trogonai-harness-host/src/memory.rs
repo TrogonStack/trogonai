@@ -29,7 +29,7 @@ use futures_core::Stream;
 
 use trogonai_harness_types::{FileIdentity, FileKind};
 
-use crate::private_state::{DurableError, LeafName, PrivateStore};
+use crate::private_state::{DurableError, PrivateStore};
 use crate::terminal_session::{
     TerminalEvent, TerminalEvents, TerminalHandle, TerminalLaunch, TerminalSessionError, TerminalSessions,
     TerminalSignal, TerminalSize,
@@ -44,7 +44,7 @@ use crate::{
 };
 
 mod constants;
-use constants::{MAX_LINK_HOPS, MEMORY_DEVICE};
+use constants::{MAX_LINK_HOPS, MEMORY_DEVICE, MUTATION_LOCK};
 
 /// A timer that moves a [`FixedClock`] instead of waiting.
 ///
@@ -301,9 +301,6 @@ impl ChildIndex {
         }
     }
 }
-
-/// The lock file that serializes private-file mutations in one directory.
-const MUTATION_LOCK: LeafName = LeafName::from_static(".trogonai-private-mutation.lock");
 
 /// Everything the in-memory filesystem holds.
 #[derive(Debug, Default)]
