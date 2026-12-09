@@ -5,6 +5,7 @@
 //! reports every one of these refusals the same way: the record is not one the runtime
 //! wrote. A refusal a model never sees does not need a code a model matches on.
 
+use std::borrow::Cow;
 use std::fmt;
 
 use trogonai_harness_text::boundary::prefix_by_bytes;
@@ -19,7 +20,7 @@ use constants::SEPARATOR_BYTES;
 
 /// Why one queued turn stopped without finishing.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct CancellationReason(String);
+pub struct CancellationReason(Cow<'static, str>);
 
 impl CancellationReason {
     /// The reason, if it is one.
@@ -28,11 +29,26 @@ impl CancellationReason {
     #[must_use]
     pub fn new(raw: impl Into<String>) -> Option<Self> {
         let raw = raw.into();
-        if !raw.is_empty() && !raw.contains('\0') {
-            Some(Self(raw))
+        if is_reason(raw.as_bytes()) {
+            Some(Self(Cow::Owned(raw)))
         } else {
             None
         }
+    }
+
+    /// A reason fixed in the source, checked when the program is compiled.
+    ///
+    /// # Panics
+    ///
+    /// When `raw` would be refused by [`Self::new`]; in a `const` this stops
+    /// the build instead.
+    #[must_use]
+    pub const fn from_static(raw: &'static str) -> Self {
+        assert!(
+            is_reason(raw.as_bytes()),
+            "a fixed cancellation reason must be non-empty and carry no NUL"
+        );
+        Self(Cow::Borrowed(raw))
     }
 
     /// The reason as text.
@@ -69,6 +85,21 @@ impl CancellationReason {
             Self::new(format!("{code}: {safe_detail}"))
         }
     }
+}
+
+/// Whether `raw` is non-empty and carries no NUL.
+const fn is_reason(raw: &[u8]) -> bool {
+    if raw.is_empty() {
+        return false;
+    }
+    let mut index = 0;
+    while index < raw.len() {
+        if raw[index] == 0 {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
 
 impl fmt::Display for CancellationReason {

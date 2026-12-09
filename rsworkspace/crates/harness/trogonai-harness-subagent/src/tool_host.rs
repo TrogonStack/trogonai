@@ -154,6 +154,7 @@ pub fn encode_relationship_approval_intent(
     relationship: &RelationshipCommand,
     max_result_bytes: usize,
 ) -> String {
+    #[expect(clippy::expect_used, reason = "a struct of two strings always serializes")]
     let requested = serde_json::to_string(&RelationshipApprovalRequest {
         action: relationship.action.label(),
         approval_id: operation_id.as_str(),
@@ -286,6 +287,22 @@ struct ReceiptRequest {
     worktree: Option<Value>,
 }
 
+/// What a reached receipt asked for, as the JSON a model is shown.
+#[expect(
+    clippy::expect_used,
+    reason = "a struct of strings, integers and a JSON value always serializes"
+)]
+fn receipt_request_json(receipt: &crate::operation::OperationReceipt, worktree: Option<&WorktreeReport>) -> String {
+    serde_json::to_string(&ReceiptRequest {
+        outcome: receipt.code.label(),
+        generation: receipt.generation,
+        event_sequence: receipt.event_sequence,
+        next: receipt.code.guidance(),
+        worktree: worktree.map(WorktreeReport::render),
+    })
+    .expect("strings, integers and a JSON value always serialize")
+}
+
 /// [`encode_result`], with what became of an isolated child's worktree in a
 /// receipt's `requested` document.
 ///
@@ -305,14 +322,7 @@ pub fn encode_result_with_worktree(
             None,
             OutcomeReport::Reached {
                 status: OutcomeStatus::Reached(receipt.code),
-                requested: serde_json::to_string(&ReceiptRequest {
-                    outcome: receipt.code.label(),
-                    generation: receipt.generation,
-                    event_sequence: receipt.event_sequence,
-                    next: receipt.code.guidance(),
-                    worktree: worktree.map(WorktreeReport::render),
-                })
-                .expect("strings, integers and a JSON value always serialize"),
+                requested: receipt_request_json(receipt, worktree),
                 verbatim: false,
             },
         ),
@@ -695,8 +705,7 @@ pub async fn issue_locked_manager_operation_identity(
         return Ok(epoch);
     }
     let epoch = record.reserve_identity(invocation_id, source)?;
-    let issued = BoundOperationId::issued(invocation_id, source.into(), epoch).to_string();
-    let operation_id = OperationId::new(issued).expect("an operation id trogonai issued itself");
+    let operation_id = OperationId::issued(&BoundOperationId::issued(invocation_id, source.into(), epoch));
     if let Err(error) = store.save(&record).await {
         let indeterminate = matches!(
             error,

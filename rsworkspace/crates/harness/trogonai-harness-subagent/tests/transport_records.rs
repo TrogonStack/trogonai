@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 //! Canonical transport record bounds and identity checks.
 
 use trogonai_harness_subagent::{communication_store, control_store, create_store};

@@ -305,11 +305,11 @@ impl<'a> Store<'a> {
 }
 
 fn record_name() -> ManagedName {
-    ManagedName::new(RECORD_FILE).expect("the communication record's own file name")
+    const { ManagedName::from_static(RECORD_FILE) }
 }
 
 fn lock_name() -> ManagedName {
-    ManagedName::new(LOCK_FILE).expect("the communication lock's own file name")
+    const { ManagedName::from_static(LOCK_FILE) }
 }
 
 fn encode(ledger: &Ledger) -> Result<String, EncodeError> {

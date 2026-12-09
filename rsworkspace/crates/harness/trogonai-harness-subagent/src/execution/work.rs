@@ -130,10 +130,7 @@ pub fn fail_admission(record: &mut Record, index: usize, timestamp_ms: UnixMilli
         &work_item_id,
         Some(previous),
         QueueStatus::Failed,
-        Some(
-            CancellationReason::new(ADMISSION_FAILED_REASON)
-                .expect("the admission-failed reason fits within the bound"),
-        ),
+        Some(const { CancellationReason::from_static(ADMISSION_FAILED_REASON) }),
         timestamp_ms,
     )
 }
@@ -190,9 +187,7 @@ pub fn finish_work_with_failure_reason(
     }
 
     if outcome == WorkOutcome::Paused {
-        message.cancellation_reason = Some(
-            CancellationReason::new(RECOVERY_PAUSED_REASON).expect("the recovery-paused reason fits within the bound"),
-        );
+        message.cancellation_reason = Some(const { CancellationReason::from_static(RECOVERY_PAUSED_REASON) });
     }
     message.status = match outcome {
         WorkOutcome::Completed => QueueStatus::Completed,
@@ -313,8 +308,7 @@ pub fn recover_after_restart(
     committed_work_id: Option<&OperationId>,
     timestamp_ms: UnixMillis,
 ) -> Result<RestartRecovery, TransitionError> {
-    let reason = CancellationReason::new(RESTART_INTERRUPTED_REASON)
-        .expect("the restart-interrupted reason fits within the bound");
+    let reason = const { CancellationReason::from_static(RESTART_INTERRUPTED_REASON) };
     let mut result = RestartRecovery::default();
     let mut transitions = Vec::new();
     for message in &mut record.queue {

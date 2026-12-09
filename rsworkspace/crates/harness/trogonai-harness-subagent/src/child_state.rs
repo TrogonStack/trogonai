@@ -272,12 +272,12 @@ impl Registry {
         None
     }
 
-    /// Appends a new one-off child that is already running.
+    /// Appends a new one-off child that is already running, and answers its id.
     ///
     /// # Errors
     ///
     /// [`RegistryError`] when the registry cannot accept the child.
-    pub fn append_one_off(&mut self, child_id: &str, active: ActiveWork) -> Result<(), RegistryError> {
+    pub fn append_one_off(&mut self, child_id: &str, active: ActiveWork) -> Result<SessionId, RegistryError> {
         self.append_child(Child {
             id: validate_id(child_id)?,
             kind: Kind::OneOff,
@@ -291,7 +291,7 @@ impl Registry {
         })
     }
 
-    /// Appends a new persistent child that is already running.
+    /// Appends a new persistent child that is already running, and answers its id.
     ///
     /// # Errors
     ///
@@ -302,7 +302,7 @@ impl Registry {
         agent: &str,
         instructions: &str,
         active: ActiveWork,
-    ) -> Result<(), RegistryError> {
+    ) -> Result<SessionId, RegistryError> {
         if !valid_agent_name(agent) || !valid_instructions(instructions) {
             return Err(RegistryError::InvalidState);
         }
@@ -325,16 +325,17 @@ impl Registry {
         })
     }
 
-    fn append_child(&mut self, child: Child) -> Result<(), RegistryError> {
+    fn append_child(&mut self, child: Child) -> Result<SessionId, RegistryError> {
         if self.children.len() >= MAX_CHILDREN {
             return Err(RegistryError::CapacityExceeded);
         }
         if self.find_by_id(child.id.as_str()).is_some() {
             return Err(RegistryError::ChildAlreadyExists);
         }
+        let id = child.id.clone();
         self.children.push(child);
         self.generation = self.generation.saturating_add(1);
-        Ok(())
+        Ok(id)
     }
 
     /// Starts more work on an existing persistent child.
@@ -881,12 +882,12 @@ fn parse_permission_mode(raw: &str) -> Result<PermissionMode, RegistryCodecError
     }
 }
 
-fn write_json_string(out: &mut String, value: &str) {
+pub(crate) fn write_json_string(out: &mut String, value: &str) {
     let encoded = serde_json::Value::String(value.to_owned());
-    write!(out, "{encoded}").expect("a String never fails");
+    let _ = write!(out, "{encoded}");
 }
 
-fn write_optional_string(out: &mut String, value: Option<impl AsRef<str>>) {
+pub(crate) fn write_optional_string(out: &mut String, value: Option<impl AsRef<str>>) {
     match value {
         Some(text) => write_json_string(out, text.as_ref()),
         None => out.push_str("null"),
@@ -1069,11 +1070,11 @@ impl<'a> Store<'a> {
 }
 
 fn state_name() -> ManagedName {
-    ManagedName::new(STATE_FILE).expect("the children registry's own file name")
+    const { ManagedName::from_static(STATE_FILE) }
 }
 
 fn lock_name() -> ManagedName {
-    ManagedName::new(LOCK_FILE).expect("the children registry lock's own file name")
+    const { ManagedName::from_static(LOCK_FILE) }
 }
 
 #[cfg(test)]

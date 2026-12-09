@@ -264,7 +264,8 @@ impl Manager<'_> {
             .operation_id
             .as_ref()
             .ok_or_else(|| Failure::execute(FailureCode::OperationIdRequired))?;
-        let fingerprints = resolved_operation_fingerprints(command, context, target_id, None);
+        let fingerprints =
+            resolved_operation_fingerprints(command, context, target_id, None).map_err(Failure::execute)?;
         let payload = DeliveryContent::new(content)
             .map(DeliveryPayload::Message)
             .map_err(|_| Failure::execute(FailureCode::OperationConflict))?;
@@ -525,15 +526,15 @@ impl Manager<'_> {
                 .discover_relationship_lock_ids(target_id, parent)
                 .await
                 .map_err(Failure::execute)?;
+            let Some(root) = ancestry.last() else {
+                return Err(Failure::execute(FailureCode::StoreFailure));
+            };
             let indexed = self
                 .backend
                 .relationships(parent)
                 .ensure_child(&as_child(target_id), host)
                 .await
                 .map_err(execute_failure)?;
-            let root = ancestry
-                .last()
-                .expect("an ancestry walk that answered names at least the parent it started at");
             if indexed.changed && root != parent {
                 self.backend
                     .relationships(root)
@@ -593,7 +594,7 @@ impl Manager<'_> {
             RelationshipAction::Reparent => relationship
                 .parent_id
                 .clone()
-                .expect("a reparent names the parent it moves to, and validation refuses one that does not"),
+                .ok_or_else(|| Failure::execute(FailureCode::RelationshipMissingParent))?,
         };
         let bootstrap = if relationship.action == RelationshipAction::Attach {
             Some(
@@ -811,7 +812,9 @@ impl Manager<'_> {
 
         let current = store.load_optional().await.map_err(execute_failure)?;
 
-        let request_fingerprint = resolved_operation_fingerprints(command, context, &relationship.id, None).request;
+        let request_fingerprint = resolved_operation_fingerprints(command, context, &relationship.id, None)
+            .map_err(Failure::execute)?
+            .request;
         let identity = trusted_operation_identity(&operation_id, context)
             .ok_or_else(|| Failure::execute(FailureCode::InvalidOperationId))?;
         let answer = match existing_operation(current.as_ref(), &operation_id, request_fingerprint, None, identity) {
@@ -1280,7 +1283,10 @@ fn reduce(
     let Some(identity) = trusted_operation_identity(&operation_id, context) else {
         return Decision::Reject(FailureCode::InvalidOperationId);
     };
-    let fingerprints = resolved_operation_fingerprints(command, context, target_id, bootstrap);
+    let fingerprints = match resolved_operation_fingerprints(command, context, target_id, bootstrap) {
+        Ok(fingerprints) => fingerprints,
+        Err(code) => return Decision::Reject(code),
+    };
     match existing_operation(
         current,
         &operation_id,
@@ -1331,10 +1337,17 @@ fn reduce_milestone(
     context: &Context,
     operation_id: &OperationId,
 ) -> Decision {
-    if current.child_id != context.actor_id || current.parent_id.is_none() {
+    let Some(parent_id) = current
+        .parent_id
+        .as_ref()
+        .filter(|_| current.child_id == context.actor_id)
+    else {
         return Decision::Reject(FailureCode::InvalidMilestoneCaller);
-    }
-    let fingerprints = resolved_operation_fingerprints(command, context, &current.child_id, None);
+    };
+    let fingerprints = match resolved_operation_fingerprints(command, context, &current.child_id, None) {
+        Ok(fingerprints) => fingerprints,
+        Err(code) => return Decision::Reject(code),
+    };
     let Some(identity) = trusted_operation_identity(operation_id, context) else {
         return Decision::Reject(FailureCode::InvalidOperationId);
     };
@@ -1382,10 +1395,7 @@ fn reduce_milestone(
         }
         return Decision::Reject(FailureCode::InvalidState);
     }
-    let parent_id = current
-        .parent_id
-        .clone()
-        .expect("a caller with no parent was refused above");
+    let parent_id = parent_id.clone();
     finish_mutation(
         current.clone(),
         operation_id,
@@ -1555,7 +1565,7 @@ fn resolved_operation_fingerprints(
     context: &Context,
     target_id: &SessionId,
     bootstrap: Option<&Configuration>,
-) -> OperationFingerprints {
+) -> Result<OperationFingerprints, FailureCode> {
     let source_id = match command {
         Command::Create(create) => create.prompt.as_ref().map(|_| context.actor_id.as_str()),
         Command::Message(_) => Some(context.actor_id.as_str()),
@@ -1575,7 +1585,7 @@ fn resolved_operation_fingerprints(
                 relationship
                     .parent_id
                     .as_ref()
-                    .expect("a reparent names the parent it moves to, and validation refuses one that does not")
+                    .ok_or(FailureCode::RelationshipMissingParent)?
                     .as_str(),
             ),
         },
@@ -1593,7 +1603,7 @@ fn resolved_operation_fingerprints(
         Command::Relationship(relationship) if relationship.action == RelationshipAction::Attach => bootstrap,
         _ => None,
     };
-    OperationFingerprints {
+    Ok(OperationFingerprints {
         request: match command {
             Command::Relationship(_) => {
                 relationship_request_fingerprint(request_fingerprint, &context.relationship_authorization)
@@ -1605,7 +1615,7 @@ fn resolved_operation_fingerprints(
             request,
             bootstrap_configuration,
         }),
-    }
+    })
 }
 
 /// The digest a relationship request is recognized by, authority included.
@@ -1780,12 +1790,12 @@ fn reduce_relationship(
     let proposed_parent = match command.action {
         RelationshipAction::Attach => Some(command.parent_id.clone().unwrap_or_else(|| context.actor_id.clone())),
         RelationshipAction::Detach => None,
-        RelationshipAction::Reparent => Some(
-            command
-                .parent_id
-                .clone()
-                .expect("a reparent names the parent it moves to, and validation refuses one that does not"),
-        ),
+        RelationshipAction::Reparent => {
+            let Some(parent_id) = command.parent_id.clone() else {
+                return Decision::Reject(FailureCode::RelationshipMissingParent);
+            };
+            Some(parent_id)
+        }
     };
     match command.action {
         RelationshipAction::Attach if next.parent_id.is_some() => {
@@ -2101,8 +2111,7 @@ fn make_queued_message(
 
 /// Stops every turn a lifecycle command is allowed to stop.
 fn cancel_pending_messages(queue: &mut [QueuedMessage]) {
-    let reason = CancellationReason::new(LIFECYCLE_CANCELLATION_REASON)
-        .expect("what a lifecycle command writes against a stopped turn is bounded text");
+    let reason = const { CancellationReason::from_static(LIFECYCLE_CANCELLATION_REASON) };
     for message in queue {
         if !matches!(
             message.status,

@@ -2,6 +2,8 @@ use crate::relationship_index::RelationshipIndex;
 mod hardness_acceptance_tests;
 use std::sync::Arc;
 
+use trogonai_harness_types::SubagentId;
+
 use futures_executor::block_on;
 use trogonai_harness_contracts::PermissionMode;
 use trogonai_harness_host::memory::{FixedClock, FixedTimer};
