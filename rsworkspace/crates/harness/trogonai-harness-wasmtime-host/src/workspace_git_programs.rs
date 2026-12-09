@@ -12,7 +12,22 @@ use trogonai_harness_host::FileSystem;
 use trogonai_harness_permissions::classification::{Action, CommandAction};
 use trogonai_harness_permissions::command_effect::TargetOs;
 
-use crate::core::trogonstack::trogonai::workspace::RepositoryGitPrograms;
+use crate::core::trogonstack::trogonai::workspace::{RepositoryGitPrograms, WorkspaceError, WorkspaceInfo};
+
+/// What `command` would make git run in the workspace `info` names, where the
+/// host runs workspace commands.
+pub(crate) async fn in_workspace(
+    info: Result<Option<WorkspaceInfo>, WorkspaceError>,
+    command: String,
+) -> Result<RepositoryGitPrograms, WorkspaceError> {
+    let info = info?.ok_or(WorkspaceError::Unavailable)?;
+    Ok(repository_git_programs(
+        &command,
+        Path::new(&info.cwd),
+        &trogonai_harness_host_native::NativeFileSystem,
+    )
+    .await)
+}
 
 /// What `command`, run in `cwd`, would make git run, read through `files`.
 ///
