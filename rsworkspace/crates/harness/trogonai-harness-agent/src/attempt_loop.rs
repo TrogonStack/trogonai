@@ -412,6 +412,8 @@ pub struct AttemptLoopTurn<'a> {
     pub stable_prefix: &'a [Message],
     /// The session's own history, already fitted to the budget.
     pub durable_history: &'a [Message],
+    /// The session listing this turn relies on finding in that history, which a shed must keep.
+    pub listing_in_history: Option<&'a Message>,
     /// The prompt this turn is answering.
     pub current_user_message: &'a Message,
     /// The bytes behind the conversation's image attachments, already verified.
@@ -553,7 +555,7 @@ pub async fn run_attempt_loop(
     route.authority = Some(seams.credential.authority(turn.job.provider, route.model.clone()));
     let mut credentials = CredentialRefreshPolicy::default();
     let mut reopen_stream = false;
-    let mut overflow = ContextOverflowRetry::default();
+    let mut overflow = ContextOverflowRetry::keeping(turn.listing_in_history.cloned());
     let mut size_retry = RequestSizeRetry::default();
     // Which request of this step's one model call goes out next, so a retry
     // reads as the same call asked again rather than as a new one.

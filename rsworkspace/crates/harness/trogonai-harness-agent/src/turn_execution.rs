@@ -1227,6 +1227,7 @@ async fn run_step_loop(
                     overlay: &opened.overlay,
                     stable_prefix: &opening.stable_prefix,
                     durable_history: &opening.history_messages,
+                    listing_in_history: opening.listing_in_history.as_ref(),
                     current_user_message: &opening.current_user_message,
                     images: turn.images,
                     vision_tool_registered: turn.vision_tool_registered,

@@ -40,6 +40,9 @@ pub struct TurnOpening {
     pub stable_prefix: Vec<Message>,
     /// The conversation, fitted to what the model can be shown of it.
     pub history_messages: Vec<Message>,
+    /// The session listing as an earlier turn in `history_messages` sent it, when
+    /// this turn relies on that copy instead of sending its own.
+    pub listing_in_history: Option<Message>,
     /// What a resumed turn had already done, replayed after the prompt.
     pub within_turn_suffix: Vec<Message>,
     /// Surface-owned notes claimed by this opening, excluding restored history.
@@ -199,12 +202,19 @@ impl TurnOpening {
                 &mut within_turn_suffix,
             );
         }
-        let mut history_messages = Self::project_history(runtime, job, &capabilities, &stable_prefix, context);
-        // Every turn carries the listing itself, so history shed or compacted later
-        // in the turn cannot take it away; earlier turns' copies would only repeat it.
+        let history_messages = Self::project_history(runtime, job, &capabilities, &stable_prefix, context);
+        // The listing is the same every turn of a session: an earlier turn still in
+        // history already shows it, and history replays exactly what was sent so the
+        // provider's cached prefix still matches. A shed that drops it puts it back.
+        let mut listing_in_history = None;
         if let Some(note) = config.session_history_note.as_deref() {
-            history_messages.retain(|message| !is_guidance(message, note));
-            append_turn_guidance(note, &mut within_turn_suffix);
+            listing_in_history = history_messages
+                .iter()
+                .find(|message| is_guidance(message, note))
+                .cloned();
+            if listing_in_history.is_none() {
+                append_turn_guidance(note, &mut within_turn_suffix);
+            }
         }
         let project_notes = if let Some(notes) = &config.project_notes {
             let check = crate::project_notes::NotesCheck::start(notes.clone()).await;
@@ -231,6 +241,7 @@ impl TurnOpening {
         Ok(Self {
             stable_prefix,
             history_messages,
+            listing_in_history,
             within_turn_suffix,
             claimed_context_notes,
             local_grants: job.grants.clone(),
