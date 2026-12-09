@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 use std::any::Any;
 use std::io::Write;
 use std::path::PathBuf;

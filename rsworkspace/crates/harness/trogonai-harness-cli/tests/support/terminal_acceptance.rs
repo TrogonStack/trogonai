@@ -2,6 +2,7 @@
 //! exercises the subset of this toolkit its own scenarios need; unused-item
 //! warnings are therefore per-binary noise, not a sign of actual dead code.
 #![allow(dead_code)]
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};

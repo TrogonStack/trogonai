@@ -1,4 +1,5 @@
 //! Retained checkpoint depth journeys for native checkpoint publication.
+#![allow(clippy::panic, clippy::unwrap_used)]
 use super::*;
 use trogonai_harness_session::conversation_event::{
     ConversationAssistant, ConversationCheckpoint, ConversationEnvelope, ConversationEvent, ConversationInterruption,

@@ -3,6 +3,11 @@
 // Built for the CLI's own tests and, under the `test-support` feature, for
 // the interactive application's; each uses only part of it.
 #![cfg_attr(not(test), allow(dead_code))]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test fixtures fail the test that sets them up; no binary builds this module"
+)]
 
 mod constants;
 

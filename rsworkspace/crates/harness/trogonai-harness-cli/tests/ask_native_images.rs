@@ -1,4 +1,5 @@
 //! `trogonai-agent ask --image` must hand the picture to a vision model, not a text stand-in.
+#![allow(clippy::panic, clippy::unwrap_used)]
 
 use std::io::{Read, Write};
 use std::net::TcpListener;

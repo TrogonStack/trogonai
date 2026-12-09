@@ -1,5 +1,6 @@
 //! The Anthropic Messages protocol and the built-in `anthropic` provider,
 //! driven through the real binary against a loopback server.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::io::{Read, Write};
 use std::net::TcpListener;

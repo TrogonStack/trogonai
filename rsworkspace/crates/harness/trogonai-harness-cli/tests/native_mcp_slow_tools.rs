@@ -1,4 +1,5 @@
 //! Native deadlines retain their meaning and their configured scope.
+#![allow(clippy::panic, clippy::unwrap_used)]
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::{Command, Stdio};

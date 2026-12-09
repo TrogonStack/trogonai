@@ -1,6 +1,7 @@
 //! `trogonai-agent sessions` reads a person's own clock: the "updated" stamp is shown in
 //! the zone `TZ` names, with its abbreviation, while stored and JSON times stay
 //! in UTC.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

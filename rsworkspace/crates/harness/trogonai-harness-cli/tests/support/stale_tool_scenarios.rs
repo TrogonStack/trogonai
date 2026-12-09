@@ -1,5 +1,6 @@
 //! Scenarios shared by every entry point that must refuse to run an MCP tool
 //! under an advertisement the server has since changed.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
 

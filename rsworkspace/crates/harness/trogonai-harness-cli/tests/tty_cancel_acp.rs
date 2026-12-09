@@ -1,5 +1,6 @@
 //! Drives the real `trogonai-agent acp` binary: a `tty: true` shell run that
 //! is still running when its turn is cancelled does not outlive the cancel.
+#![allow(clippy::expect_used)]
 
 use std::time::{Duration, Instant};
 

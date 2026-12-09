@@ -1,4 +1,5 @@
 //! Request-only settings share safe configuration admission.
+#![allow(clippy::unwrap_used)]
 
 use serde_json::{Value, json};
 use std::process::{Command, Output};

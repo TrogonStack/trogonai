@@ -3,6 +3,7 @@
 //! tool is the host's alone, `_libtrogonai/wake` holds new context for the
 //! next turn, and with `wakeEveryMs` an idle session tells its client once
 //! when new context arrives.
+#![allow(clippy::expect_used, clippy::panic)]
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};

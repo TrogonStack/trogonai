@@ -1,6 +1,7 @@
 //! Drives the real `trogonai-agent acp` binary: a shell call that was running
 //! when its turn stopped is shown to the next request as a call that may have
 //! executed, whether a person cancelled the turn or the client went away.
+#![allow(clippy::expect_used)]
 
 use serde_json::json;
 

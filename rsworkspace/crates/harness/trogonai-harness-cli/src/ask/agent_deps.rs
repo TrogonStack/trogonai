@@ -558,6 +558,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
     /// history, the permission state and the conversation language. Panics if no session is
     /// open for writing, matching every
     /// caller here, which only reaches this after confirming one is.
+    #[expect(
+        clippy::expect_used,
+        reason = "every caller holds a writable session open, and a live session's context start never runs past its own history"
+    )]
     fn current_ask_state(&self, now_ms: UnixMillis) -> DurableSessionState {
         let mut state = self
             .writable
@@ -583,6 +587,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         F: FnOnce(NativeWritableSession) -> Fut,
         Fut: std::future::Future<Output = (NativeWritableSession, R)>,
     {
+        #[expect(
+            clippy::expect_used,
+            reason = "every caller holds a writable session open, and each use puts it back before the next"
+        )]
         let writable = self
             .writable
             .lock()
@@ -652,17 +660,11 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .append_history_entry(turn.clone());
-        if self
-            .writable
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_none()
-        {
-            return Ok(());
-        }
         {
             let mut writable_guard = self.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let writable = writable_guard.as_mut().expect("checked above");
+            let Some(writable) = writable_guard.as_mut() else {
+                return Ok(());
+            };
             if let NativeWritableSession::Conversation(session) = writable {
                 retain_external_root_user_turn(session, &turn);
             }
@@ -675,6 +677,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         )
         .then(trogonai_harness_host::CancelToken::new);
         let cancel = settlement.as_ref().unwrap_or(&self.cancel);
+        #[expect(
+            clippy::expect_used,
+            reason = "the writable session checked above stays open: `with_writable_session` always puts it back"
+        )]
         let degraded = self
             .writable
             .lock()
@@ -706,6 +712,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         let now_ms = UnixMillis::from_system_time(self.clock.now()).unwrap_or(UnixMillis::new(0));
         let (total_input_tokens, total_output_tokens) = {
             let writable_guard = self.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            #[expect(
+                clippy::expect_used,
+                reason = "the writable session checked above stays open: `with_writable_session` always puts it back"
+            )]
             let state = writable_guard.as_ref().expect("checked above").state();
             (state.total_input_tokens, state.total_output_tokens)
         };
@@ -942,13 +952,16 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         let Some(mut pending) = self.take_pending_tool_progress(call_id) else {
             return;
         };
+        const {
+            assert!(
+                ToolDeferral::ContextChanged.status_label().is_some(),
+                "ContextChanged always carries a status label"
+            );
+        }
         let context_deferred = outcome.kind == ToolOutcomeKind::Deferred
-            && outcome.summary.starts_with(&format!(
-                "{} ",
-                ToolDeferral::ContextChanged
-                    .status_label()
-                    .expect("ContextChanged always carries a status label")
-            ));
+            && ToolDeferral::ContextChanged
+                .status_label()
+                .is_some_and(|label| outcome.summary.starts_with(&format!("{label} ")));
         let legacy_deferred = outcome.kind == ToolOutcomeKind::Denied
             && outcome
                 .summary
@@ -1174,6 +1187,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> SurfaceContext for AskContext<'ct
 #[async_trait(?Send)]
 impl<'ctx, T: HttpTransport + Clone + 'static> TurnProviders for AskContext<'ctx, T> {
     fn serving(&self) -> Arc<dyn StreamProvider> {
+        #[expect(
+            clippy::expect_used,
+            reason = "queued prompts validate their provider credential before execution"
+        )]
         let credential = self
             .provider_credential()
             .expect("queued prompts validate their provider credential before execution");

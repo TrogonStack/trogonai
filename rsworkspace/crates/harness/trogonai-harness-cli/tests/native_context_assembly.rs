@@ -1,5 +1,6 @@
 //! Drives the real `trogonai-agent acp` binary against the scripted provider and reads the
 //! outbound chat-completions requests the provider captured.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;

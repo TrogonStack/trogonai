@@ -193,6 +193,10 @@ impl Build {
     }
 }
 
+#[expect(
+    clippy::panic,
+    reason = "only evaluated in a `const`, so an unknown compiled channel stops the build"
+)]
 const fn compiled_update_channel() -> Channel {
     match option_env!("TROGONAI_AGENT_UPDATE_CHANNEL") {
         None => Channel::Stable,
@@ -349,7 +353,7 @@ impl GatewayDefaults {
 }
 
 fn default_model() -> ModelId {
-    ModelId::new(DEFAULT_MODEL).expect("the built-in default model id is valid")
+    const { ModelId::from_static(DEFAULT_MODEL) }
 }
 
 /// Why the entry could not stand the machine up.
@@ -603,6 +607,10 @@ fn register_install_skill(
 }
 
 /// Registers `install_skill` over seams the caller already built.
+#[expect(
+    clippy::expect_used,
+    reason = "install_skill has a shipped name distinct from every other tool's"
+)]
 pub fn register_install_skill_with_seams(registry: &mut Registry, managed_skills_dir: PathBuf, seams: InstallSeams) {
     registry
         .register(Arc::new(InstallSkillTool::new(Some(managed_skills_dir), seams)))
@@ -728,6 +736,10 @@ impl ProfileSeams {
         transport: Arc<dyn OAuthTransport>,
         http: Arc<dyn HttpTransport>,
     ) -> Self {
+        #[expect(
+            clippy::expect_used,
+            reason = "a selected profile is validated before the entry opens a store on it"
+        )]
         let store = PrivateStore::new(handle.clone())
             .with_profile(&profile)
             .expect("a selected profile is validated");
@@ -1231,6 +1243,10 @@ impl EntryDeps {
             let _ = write_real_stderr(&format!("trogonai-agent: {error}\n"));
         }
         // A headless `trogonai-agent ask` run has nobody to ask, so it registers the tool the same unconditional way with nobody handed to `.asking(...)`: [`AskUserQuestionTool::call`] already answers [`trogonai_harness_agent::question_tool::NOT_AVAILABLE_SENTINEL`] for that case without touching the arguments.
+        #[expect(
+            clippy::expect_used,
+            reason = "ask_user_question has a shipped name distinct from every other tool's"
+        )]
         registry
             .register(Arc::new(AskUserQuestionTool::new()))
             .expect("ask_user_question has a distinct shipped name");
@@ -1263,6 +1279,10 @@ impl EntryDeps {
     ) -> Result<Config<'cfg, NativeHttpTransport>, trogonai_harness_config::LoadError> {
         let build = Build::current();
         let app_version = build.version.clone();
+        #[expect(
+            clippy::expect_used,
+            reason = "the working directory resolved at startup is never an empty workspace root"
+        )]
         let paths = self
             .machine
             .config_paths()
@@ -1660,6 +1680,10 @@ impl EntryDeps {
         current: &WorkspaceAccess,
         action: &Action,
     ) -> Result<CommandOutcome, CommandFailureError> {
+        #[expect(
+            clippy::expect_used,
+            reason = "the working directory resolved at startup is never an empty workspace root"
+        )]
         let paths = self
             .machine
             .config_paths()
@@ -1721,6 +1745,10 @@ impl EntryDeps {
         default_agent_step_limit: MaxAgentSteps,
         mcp_config_diagnostic: &ProfileConfigDiagnostic,
     ) -> doctor::Snapshot {
+        #[expect(
+            clippy::expect_used,
+            reason = "the working directory resolved at startup is never an empty workspace root"
+        )]
         let paths = self
             .machine
             .config_paths()
@@ -1728,6 +1756,10 @@ impl EntryDeps {
         let profile = self.profile.settings_store(&self.machine);
         let loader = SettingsLoader::new(&paths, self.machine.files.clone());
         let environment = self.machine.environment.as_ref();
+        #[expect(
+            clippy::expect_used,
+            reason = "the entry loaded these same settings moments earlier and stopped on a failure; only an edit in between can fail here"
+        )]
         let detailed = match profile.as_ref() {
             Some(profile) => {
                 let loader = loader.reading_profile(profile);
@@ -1764,6 +1796,10 @@ impl EntryDeps {
             SessionOpenMode::Writable,
         ))
         .unwrap_or_else(|_| SessionsRoot::absent(sessions_dir));
+        #[expect(
+            clippy::expect_used,
+            reason = "the working directory resolved at startup is an absolute path"
+        )]
         let workspace_root = SessionWorkspaceRoot::new(&self.machine.working_directory.to_string_lossy())
             .expect("the working directory resolved at startup is an absolute path");
         let store = trogonai_harness_session::store::SessionStore::new(
@@ -1861,6 +1897,10 @@ impl EntryDeps {
             SessionOpenMode::Writable,
         ))
         .unwrap_or_else(|_| SessionsRoot::absent(sessions_dir));
+        #[expect(
+            clippy::expect_used,
+            reason = "the run surface hands over a workspace root it already resolved to an absolute path"
+        )]
         let session_workspace_root = SessionWorkspaceRoot::new(&workspace_root.to_string_lossy())
             .expect("the workspace root the run surface resolved is an absolute path");
         trogonai_harness_session::store::SessionStore::new(sessions_root, session_workspace_root, migration_settings)
@@ -1893,6 +1933,10 @@ impl EntryDeps {
             SessionOpenMode::Writable,
         ))?;
         let sessions = sessions_root.require_writable()?.clone();
+        #[expect(
+            clippy::expect_used,
+            reason = "the run surface hands over a workspace root it already resolved to an absolute path"
+        )]
         let session_workspace_root = SessionWorkspaceRoot::new(&workspace_root.to_string_lossy())
             .expect("the workspace root the run surface resolved is an absolute path");
         let store = trogonai_harness_session::store::SessionStore::new(

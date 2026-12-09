@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! The `trogonai` command line: the non-interactive command surface, the headless
 //! `trogonai-agent ask` runner, and the entry point that dispatches the launcher, capture,
 //! control, and explicit `trogonai-agent tui` modes before the command surface runs.

@@ -1,5 +1,6 @@
 //! `trogonai-agent` has every command but the interactive one, and names the
 //! `trogonai-tui` binary that has it rather than failing some other way.
+#![allow(clippy::expect_used)]
 
 use std::process::{Command, Output};
 

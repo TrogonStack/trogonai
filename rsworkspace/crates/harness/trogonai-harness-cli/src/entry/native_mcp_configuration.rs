@@ -164,10 +164,7 @@ impl OnUse {
 
     /// The finished read's runtime, or `None` while it runs or when its result was discarded.
     pub fn take(&mut self) -> Option<Result<Option<McpRuntime>, String>> {
-        if !self.task.as_ref()?.join.is_finished() {
-            return None;
-        }
-        let task = self.task.take().expect("the completed task still owns its result");
+        let task = self.task.take_if(|task| task.join.is_finished())?;
         let result = match task.receive.try_recv() {
             Ok(result) => result.map_err(|error| error.to_string()).and_then(|configured| {
                 configured

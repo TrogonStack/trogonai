@@ -36,6 +36,11 @@
 //! `mise run harness:components` builds them. A build that finds none there still
 //! compiles, and has no file tools: it says so when a session asks for them.
 
+#![expect(
+    clippy::expect_used,
+    reason = "a build script stops the build by panicking with the step that failed"
+)]
+
 use std::io::{self, Write};
 
 #[path = "src/constants.rs"]

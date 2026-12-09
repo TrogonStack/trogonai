@@ -13,6 +13,7 @@
 //! that has not built them skips, saying so. Once they are built, the binary
 //! under test carries them too, and the tests of what it serves with nothing
 //! selected run; before, the test of a binary with no file tools runs instead.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

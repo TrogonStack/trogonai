@@ -303,8 +303,8 @@ impl SubagentHostBundle {
         invocation_id: &ToolCallId,
         progress: Option<&'call dyn ProgressSink>,
     ) -> ExecuteOptions<'call> {
-        let model = ModelId::new(ctx.model.clone())
-            .unwrap_or_else(|_| ModelId::new("anthropic/claude-sonnet-4").expect("fallback model name"));
+        let model =
+            ModelId::new(ctx.model.clone()).unwrap_or(const { ModelId::from_static("anthropic/claude-sonnet-4") });
         let catalog_ids = ctx.capability_resolver.catalog_ids();
         ExecuteOptions {
             caller_id,

@@ -223,7 +223,10 @@ impl Driver {
                 if let Some(variable) = environment_origin(descriptor, self.environment.as_ref()) {
                     entry["origin"] = Value::from("environment");
                     entry["variable"] = to_json(&variable);
-                    entry.as_object_mut().expect("an entry is an object").remove("file");
+                    // Assigning `variable` above already made the entry an object.
+                    if let Some(fields) = entry.as_object_mut() {
+                        fields.remove("file");
+                    }
                     if variable == "TROGONAI_AGENT_THEME" {
                         let raw = self.environment.var(variable).unwrap_or_default();
                         trogonai_harness_text::theme::validate_theme_name(&raw)

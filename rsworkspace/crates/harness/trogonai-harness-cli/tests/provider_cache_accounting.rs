@@ -1,4 +1,5 @@
 //! Provider-inclusive cache totals stay inclusive when a session settles billing.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::sync::Arc;
 

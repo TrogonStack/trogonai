@@ -6,6 +6,7 @@
 //! says it has finished.
 
 #![cfg(unix)]
+#![allow(clippy::panic, clippy::unwrap_used)]
 
 use std::collections::VecDeque;
 use std::io::{Read, Write};

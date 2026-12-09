@@ -236,6 +236,7 @@ fn start_job(
     let worker_host = host.clone();
     let join = spawn(Box::new(move || {
         let host = worker_host;
+        #[expect(clippy::expect_used, reason = "only this worker takes the inputs, and only once")]
         let ReloadInputs {
             previous,
             replacement,
@@ -326,6 +327,7 @@ fn start_job(
                 drop(guard);
                 (None, Some(RetryJob { inputs, host }))
             } else {
+                #[expect(clippy::expect_used, reason = "a worker that never started never took its inputs")]
                 let pending = guard.take().expect("a refused worker retains its inputs");
                 drop(guard);
                 if let Some(server) = delivery.complete(Outcome {
@@ -437,8 +439,8 @@ impl ReloadCoordinator {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         for job in &mut state.jobs {
-            if job.join.as_ref().is_some_and(JoinHandle::is_finished) {
-                let _ = job.join.take().expect("the completed worker retains its handle").join();
+            if let Some(join) = job.join.take_if(|join| join.is_finished()) {
+                let _ = join.join();
             }
         }
     }
@@ -513,20 +515,15 @@ impl ReloadCoordinator {
                 }
                 _ => {}
             }
-            if job.join.as_ref().is_some_and(JoinHandle::is_finished) {
-                let _ = job
-                    .join
-                    .take()
-                    .expect("the finished worker still has its handle")
-                    .join();
+            if let Some(join) = job.join.take_if(|join| join.is_finished()) {
+                let _ = join.join();
             }
         }
         state.jobs = remaining;
-        if state.pending.is_some() {
-            if current.is_none() && seams.has_whole_lease(owner) {
-                return Ok(None);
-            }
-            let candidate = state.pending.take().expect("pending was checked");
+        if state.pending.is_some() && current.is_none() && seams.has_whole_lease(owner) {
+            return Ok(None);
+        }
+        if let Some(candidate) = state.pending.take() {
             if current.is_none() && candidate.is_some() {
                 *current = Some(McpRuntime::new(trogonai_harness_mcp::elicitation::Capabilities {
                     form: true,

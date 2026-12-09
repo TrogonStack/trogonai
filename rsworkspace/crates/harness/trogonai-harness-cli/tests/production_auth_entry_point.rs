@@ -35,6 +35,7 @@
 //! real developer's `~/.trogonai-agent`. `TempHome` is a hand-rolled equivalent of
 //! `release_binary_pty.rs`'s own `TempHome`: no `tempfile` crate exists in
 //! this workspace.
+#![allow(clippy::expect_used, clippy::panic)]
 
 use std::io::Read as _;
 use std::os::unix::fs::PermissionsExt as _;

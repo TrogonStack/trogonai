@@ -1,4 +1,5 @@
 //! Independent native processes serialize profile edits across replacement.
+#![allow(clippy::unwrap_used)]
 use async_trait::async_trait;
 use futures_executor::block_on;
 use std::os::unix::fs::{PermissionsExt, symlink};
