@@ -138,7 +138,7 @@ through that connection:
   `UpgradeConnector` gives the same connection id a new `ConnectionRef`
   ([ADR#0092](./0092-third-party-connection-model.md), section 4), and the relay refuses a grant whose
   `configuration_digest` is no longer current. The Files worker resolves the
-  current `ConnectionRef` from the import's recorded connection id before
+  current `ConnectionRef` from the import's recorded `connection` before
   each fetch ([ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md), section 4) and, when it differs from the grant's,
   obtains a new grant for it first.
 
@@ -236,7 +236,7 @@ connection of the same release, in the same custody project, which the release
 explicitly supports. It serves release-asset storage redirects only. There is
 one anonymous connection per custody project, and Files picks it by resolving
 it from the credentialed connection's project when it follows a redirect; the
-import records only the credentialed connection's id. Files receives its own
+import records only the credentialed connection, by its resource name. Files receives its own
 FILE_IMPORT workload grants on that connection, under a permit that names it,
 and custody is never contacted for them. Its ceiling lists only the release's
 approved public storage hosts. It has no provider account, so its grants
