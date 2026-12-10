@@ -1,5 +1,6 @@
 use super::v1;
 use buffa::Message;
+use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventType};
 
 fn round_trip<M: Message + PartialEq + std::fmt::Debug>(message: M) {
     assert_eq!(M::decode_from_slice(&message.encode_to_vec()).unwrap(), message);
@@ -44,8 +45,6 @@ fn workflow_events_preserve_their_payloads() {
 
 #[test]
 fn task_plan_events_round_trip_through_their_codec() {
-    use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventType};
-
     let event = v1::TaskPlanEvent {
         event: Some(
             v1::TaskPlanRecorded {
