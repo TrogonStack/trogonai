@@ -3,6 +3,10 @@ use anyhow::Context;
 use reqwest::{RequestBuilder, StatusCode};
 use serde_json::{Value, json};
 
+/// The connector registers as Slack, so its copies carry Slack message timestamps.
+const ROOT_COPY: &str = "1730000000.000101";
+const REPLY_COPY: &str = "1730000000.000102";
+
 impl Fixture {
     fn thread_proof(&self, id: &str, action: &str) -> RequestBuilder {
         self.http
@@ -51,7 +55,7 @@ impl Fixture {
         };
         receipt(json!({"kind":"thread","message":root,"target":target,"targetKind":"channel","cause":"request"}))
             .await?;
-        for (id, message) in [(&root, "root"), (&reply, "reply")] {
+        for (id, message) in [(&root, ROOT_COPY), (&reply, REPLY_COPY)] {
             receipt(
                 json!({"kind":"message","message":id,"target":target,"external":{"thread":external,"message":message}}),
             )
@@ -77,7 +81,7 @@ async fn helper_linked_stops_at_the_first_recorded_location_before_user_visibili
     let send = async |first: &str| {
         fixture.http.post(format!("{}/helpers/linked",fixture.mount)).bearer_auth(&fixture.auth.0.observer)
             .header(AUTHORIZATION,format!("Bearer {}",fixture.auth.0.machine_credential()))
-            .json(&json!({"locations":[{"key":KEY,"thread":first,"message":"reply"},{"key":KEY,"thread":visible,"message":"reply"}]}))
+            .json(&json!({"locations":[{"key":KEY,"thread":first,"message":REPLY_COPY},{"key":KEY,"thread":visible,"message":REPLY_COPY}]}))
             .send().await
     };
     assert_eq!(
@@ -114,7 +118,7 @@ async fn helper_thread_proves_scoped_read_typing_and_both_native_identities() ->
     assert_eq!(proof["channel"], CHANNEL);
     assert_eq!(proof["targets"], json!([EXTERNAL]));
     assert_eq!(proof["external"][EXTERNAL], external);
-    assert_eq!(proof["copies"][EXTERNAL]["message"], "reply");
+    assert_eq!(proof["copies"][EXTERNAL]["message"], REPLY_COPY);
     let encoded = proof.to_string();
     assert!(!encoded.contains(&fixture.auth.0.owner));
     assert!(!encoded.contains(&fixture.auth.0.machine_credential()));
@@ -218,7 +222,7 @@ async fn helper_thread_and_linked_retain_tombstones_but_refuse_deleted_typing_an
             .await?
             .error_for_status()?;
     }
-    for (id, message) in [(&root, "root"), (&reply, "reply")] {
+    for (id, message) in [(&root, ROOT_COPY), (&reply, REPLY_COPY)] {
         let response = fixture.thread_proof(id, "read").send().await?;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.json::<Value>().await?["copies"][EXTERNAL]["message"], message);
@@ -235,7 +239,7 @@ async fn helper_thread_and_linked_retain_tombstones_but_refuse_deleted_typing_an
         assert_eq!(proof["thread"], root);
         assert_eq!(proof["message"], id.as_str());
     }
-    let response=fixture.linked_proof(json!([{"key":KEY,"thread":format!("{KEY}:absent"),"message":null},{"key":KEY,"thread":external,"message":"reply"}])).send().await?;
+    let response=fixture.linked_proof(json!([{"key":KEY,"thread":format!("{KEY}:absent"),"message":null},{"key":KEY,"thread":external,"message":REPLY_COPY}])).send().await?;
     assert_eq!(
         response.status(),
         StatusCode::OK,
@@ -254,7 +258,7 @@ async fn helper_thread_and_linked_retain_tombstones_but_refuse_deleted_typing_an
     );
     assert_eq!(
         fixture
-            .linked_proof(json!([{"key":KEY,"thread":external,"message":"root"}]))
+            .linked_proof(json!([{"key":KEY,"thread":external,"message":ROOT_COPY}]))
             .send()
             .await?
             .status(),
