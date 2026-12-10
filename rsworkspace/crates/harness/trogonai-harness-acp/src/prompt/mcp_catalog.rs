@@ -47,10 +47,10 @@ impl<Transport> SessionMcpCatalog<Transport> {
 
     /// The tools this turn offers from its first request, within the session's budget.
     ///
-    /// Nothing is advertised here; a catalog that cannot be read offers nothing.
-    pub(super) async fn upfront_tools(&self) -> Vec<trogonai_harness_mcp::runtime::SelectedTool> {
+    /// Nothing is advertised here; a catalog that cannot be read offers nothing and keeps search.
+    pub(super) async fn upfront_tools(&self) -> trogonai_harness_mcp::runtime::UpfrontTools {
         if self.cancelled(None) {
-            return Vec::new();
+            return trogonai_harness_mcp::runtime::UpfrontTools::default();
         }
         let budget = self.bound(Name::McpUpfrontSchemaBytes).effective_bytes;
         let bounds = SchemaBounds {

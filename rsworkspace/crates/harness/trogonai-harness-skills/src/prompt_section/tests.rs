@@ -73,6 +73,7 @@ fn a_bounded_description_is_measured_encoded_and_never_cuts_an_entity() {
     assert!(section.text.contains("<description>&lt;<context_limit"));
     assert!(!section.text.contains("&lt;&"));
     assert!(section.text.contains("observed_bytes=\"9\""));
+    assert!(!omits_skills(&section.text), "a cut description leaves no skill out");
 
     let notice = section.notice.expect("a truncated description is reported");
     assert!(notice.contains("source=command line"));
@@ -122,6 +123,7 @@ fn a_zero_budget_keeps_the_marker_and_drops_the_container() {
     assert!(section.text.contains("<context_limit name=\"skill_catalog_bytes\""));
     assert!(section.text.contains("omitted_count=\"2\""));
     assert!(!section.text.contains("<available_skills>"));
+    assert!(omits_skills(&section.text));
     assert!(
         section
             .notice

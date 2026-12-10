@@ -260,7 +260,7 @@ impl CallPermission for Allows {
 #[derive(Default)]
 pub(crate) struct Ran {
     calls: Mutex<Vec<String>>,
-    upfront: Vec<SelectedDynamicTool>,
+    upfront: crate::tool_contracts::UpfrontMcpTools,
 }
 
 impl Ran {
@@ -271,7 +271,7 @@ impl Ran {
 
 #[async_trait(?Send)]
 impl ToolExecutor for Ran {
-    async fn upfront_mcp_tools(&self) -> Vec<SelectedDynamicTool> {
+    async fn upfront_mcp_tools(&self) -> crate::tool_contracts::UpfrontMcpTools {
         self.upfront.clone()
     }
 
@@ -357,13 +357,13 @@ impl ToolExecutor for EchoesAdvertised {
 /// Handed to `body` rather than returned, because the seams borrow a
 /// judgement, a workspace and a project that only live for the call.
 pub(crate) fn with_permissive_tools<T>(cancel: &CancelToken, body: impl FnOnce(&ToolDispatchSeams<'_>) -> T) -> T {
-    with_permissive_tools_offering(cancel, Vec::new(), body)
+    with_permissive_tools_offering(cancel, crate::tool_contracts::UpfrontMcpTools::default(), body)
 }
 
 /// [`with_permissive_tools`], with an executor that offers `upfront` from a turn's first request.
 pub(crate) fn with_permissive_tools_offering<T>(
     cancel: &CancelToken,
-    upfront: Vec<SelectedDynamicTool>,
+    upfront: crate::tool_contracts::UpfrontMcpTools,
     body: impl FnOnce(&ToolDispatchSeams<'_>) -> T,
 ) -> T {
     let files = workspace();
