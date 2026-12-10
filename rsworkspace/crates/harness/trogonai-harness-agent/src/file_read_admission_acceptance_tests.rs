@@ -525,26 +525,46 @@ fn run_read(scenario: ReadScenario) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_relative_read_cannot_traverse_to_a_denied_external_file() {
     run_read(ReadScenario::Traversal);
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_workspace_symlink_cannot_read_a_denied_external_file() {
     run_read(ReadScenario::ExternalLink);
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn an_absolute_external_read_is_denied_before_opening_or_reading_bytes() {
     run_read(ReadScenario::AbsoluteExternal);
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn an_allowed_workspace_read_reaches_the_real_held_file() {
     run_read(ReadScenario::Workspace);
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn an_explicit_session_grant_permits_the_requested_external_read() {
     run_read(ReadScenario::GrantedExternal);
 }

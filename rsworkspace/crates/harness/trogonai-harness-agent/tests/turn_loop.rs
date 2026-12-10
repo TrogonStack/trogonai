@@ -153,6 +153,10 @@ fn harness(turns: Vec<TurnOutcome>, files: MemoryFileSystem) -> Harness {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_prompt_with_no_tool_calls_ends_in_one_turn() {
     let h = harness(vec![finished("hello there")], MemoryFileSystem::new());
     let report = block_on(h.agent.run(vec![Message::user("hi")], &h.context, |_| {})).expect("turn succeeds");
@@ -163,6 +167,10 @@ fn a_prompt_with_no_tool_calls_ends_in_one_turn() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_tool_call_runs_and_feeds_its_result_back() {
     let files = MemoryFileSystem::new().with_file("/work/a.txt", "file body");
     let h = harness(
@@ -200,6 +208,10 @@ fn a_tool_call_runs_and_feeds_its_result_back() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_denying_gate_stops_the_tool_but_not_the_turn() {
     struct DenyWrites;
 
@@ -253,6 +265,10 @@ fn a_denying_gate_stops_the_tool_but_not_the_turn() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn an_unresolved_ask_is_treated_as_denied() {
     struct AlwaysAsk;
 
@@ -306,6 +322,10 @@ fn an_unresolved_ask_is_treated_as_denied() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn an_unknown_tool_is_reported_to_the_model_with_the_available_names() {
     let h = harness(
         vec![
@@ -333,6 +353,10 @@ fn an_unknown_tool_is_reported_to_the_model_with_the_available_names() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn malformed_arguments_are_reported_rather_than_panicking() {
     let bad = ToolCall::local(
         ToolCallId::new("c1").expect("id"),
@@ -356,6 +380,10 @@ fn malformed_arguments_are_reported_rather_than_panicking() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn the_turn_budget_stops_a_model_that_never_finishes() {
     let looping: Vec<TurnOutcome> = (0..10)
         .map(|i| calling(vec![call(&format!("c{i}"), "list_files", serde_json::json!({}))]))
@@ -411,6 +439,10 @@ fn a_truncated_stream_is_an_error_not_an_empty_turn() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn events_report_the_whole_turn_in_order() {
     let files = MemoryFileSystem::new().with_file("/work/a.txt", "body");
     let h = harness(
@@ -445,6 +477,10 @@ fn events_report_the_whole_turn_in_order() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn only_available_tools_are_advertised_to_the_provider() {
     let h = harness(vec![finished("hi")], MemoryFileSystem::new());
     block_on(h.agent.run(vec![Message::user("hi")], &h.context, |_| {})).expect("turn succeeds");
@@ -462,6 +498,10 @@ fn only_available_tools_are_advertised_to_the_provider() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_provider_executed_call_replays_its_result_instead_of_running() {
     let files = MemoryFileSystem::new().with_file("/work/a.txt", "file body");
     let upstream = ToolCall::provider_executed(
@@ -519,6 +559,10 @@ fn a_provider_executed_call_replays_its_result_instead_of_running() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_turn_of_only_provider_executed_calls_ends_the_loop() {
     let h = harness(
         vec![calling(vec![ToolCall::provider_executed(
@@ -590,6 +634,10 @@ fn empty_tool_failure_reaches_the_next_provider_request_with_meaningful_text() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn the_public_agent_retains_the_inferred_action_even_when_shell_is_unavailable() {
     let original = call("shell-run", "shell", serde_json::json!({"command":"true"}));
     let provider = Arc::new(ScriptedProvider::new(vec![

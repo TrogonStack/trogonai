@@ -413,6 +413,10 @@ impl crate::runtime_deps::ToolExecutor for RegisteredExecutor<'_> {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_real_local_read_can_complete_without_assistant_prose() {
     let mut rig = Rig::new();
     rig.scope = Scope::interactive("/w");

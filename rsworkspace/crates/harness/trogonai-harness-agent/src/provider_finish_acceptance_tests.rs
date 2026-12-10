@@ -108,6 +108,10 @@ fn partial_content_filter_output_does_not_become_success_or_a_retry() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn content_filter_cannot_dispatch_a_local_call_from_its_failed_completion() {
     let mut rig = Rig::new();
     // Nothing runs: the tools only have to be there to be called.
@@ -198,6 +202,10 @@ fn recognized_other_without_calls_keeps_its_explicit_nonblank_answer_policy() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn recognized_other_with_calls_is_refused_without_dispatch_or_retry() {
     let mut rig = Rig::new();
     // Nothing runs: the tools only have to be there to be called.
@@ -320,6 +328,10 @@ fn an_empty_limited_provider_replay_keeps_the_explanation_in_durable_history() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_cut_off_local_call_is_resent_without_entering_history_or_running() {
     let mut rig = Rig::new();
     // Nothing runs: the tools only have to be there to be called.

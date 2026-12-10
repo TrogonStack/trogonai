@@ -5,6 +5,11 @@
 //! [`trogonai_harness_contracts::StreamProvider`] and a [`trogonai_harness_tooling::Dispatcher`], both
 //! injected, which is what lets it be tested against a scripted provider with no
 //! network and no filesystem.
+//!
+//! # Tests
+//!
+//! The tests that run a file tool load its component, so they are ignored until
+//! `mise run harness:components` has built them.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(

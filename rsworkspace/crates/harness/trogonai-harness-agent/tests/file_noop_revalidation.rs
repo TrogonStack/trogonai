@@ -140,6 +140,10 @@ fn assert_refused(result: &ToolExecutionResult, detail: &str) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_prepared_noop_does_not_report_success_after_the_file_content_changes() {
     let fixture = Fixture::new();
     let (call, pending) = fixture.prepare();
@@ -166,6 +170,10 @@ fn a_prepared_noop_does_not_report_success_after_the_file_content_changes() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_prepared_noop_does_not_report_success_after_the_file_is_removed() {
     let fixture = Fixture::new();
     let (call, pending) = fixture.prepare();
@@ -183,6 +191,10 @@ fn a_prepared_noop_does_not_report_success_after_the_file_is_removed() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_prepared_noop_rejects_a_replacement_file_even_with_identical_contents() {
     let fixture = Fixture::new();
     let (call, pending) = fixture.prepare();
@@ -206,6 +218,10 @@ fn a_prepared_noop_rejects_a_replacement_file_even_with_identical_contents() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_cancelled_noop_is_not_reported_as_successful() {
     let fixture = Fixture::new();
     let (call, pending) = fixture.prepare();
@@ -223,6 +239,10 @@ fn a_cancelled_noop_is_not_reported_as_successful() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_noop_cannot_disclose_success_for_different_call_arguments() {
     let fixture = Fixture::new();
     let (mut call, pending) = fixture.prepare();
@@ -240,6 +260,10 @@ fn a_noop_cannot_disclose_success_for_different_call_arguments() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_noop_cannot_disclose_success_for_a_different_tool() {
     let fixture = Fixture::new();
     let (mut call, pending) = fixture.prepare();
@@ -257,6 +281,10 @@ fn a_noop_cannot_disclose_success_for_a_different_tool() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_valid_noop_preserves_the_readonly_file_and_creates_no_staged_entries() {
     let mut fixture = Fixture::new();
     fixture.files = fixture.files.with_permissions(PATH, FilePermissions::from_mode(0o444));
