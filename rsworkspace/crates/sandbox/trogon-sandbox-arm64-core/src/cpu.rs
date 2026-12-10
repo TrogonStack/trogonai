@@ -5,6 +5,8 @@ mod execution;
 
 #[cfg(test)]
 mod undefined_tests;
+#[cfg(test)]
+mod simd_tests;
 
 #[cfg(test)]
 mod dispatch_tests;
