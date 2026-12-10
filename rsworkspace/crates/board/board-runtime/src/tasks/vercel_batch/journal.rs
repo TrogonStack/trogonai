@@ -288,7 +288,6 @@ impl Store {
             channel,
             request: decision.manifest.request,
             threads: decision.manifest.thread_ids,
-            quarantined_item_indexes: decision.manifest.quarantined_item_indexes,
         }))
     }
 

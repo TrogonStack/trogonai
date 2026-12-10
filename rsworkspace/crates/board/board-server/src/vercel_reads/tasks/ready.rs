@@ -189,8 +189,7 @@ impl Queue {
             else {
                 continue;
             };
-            if history.state.task_quarantine.is_set()
-                || root.is_deleted()
+            if root.is_deleted()
                 || state(&history) != Some("ready")
                 || task.workload_only() && !matches!(caller.access.principal, Principal::Workload(_))
             {
@@ -262,7 +261,6 @@ impl Queue {
                                 cause.downcast_ref::<ThreadError>(),
                                 Some(
                                     ThreadError::RevisionConflict
-                                        | ThreadError::HistoricalRootConflict { .. }
                                         | ThreadError::Locked
                                         | ThreadError::Deleted
                                         | ThreadError::NoThread

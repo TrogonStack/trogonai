@@ -57,8 +57,6 @@ pub struct VercelBatchReceipt {
     pub channel: ChannelPath,
     pub request: String,
     pub threads: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub quarantined_item_indexes: Vec<u32>,
 }
 
 fn receipt_subject(board: &str, actor: &str, id: Option<&str>) -> Result<String> {
@@ -118,7 +116,6 @@ impl Store {
             chunk_count: None,
             plan_digest: None,
             items: Vec::new(),
-            quarantined_item_indexes: Vec::new(),
             reservation_attempt_id: Some(attempt_id.clone()),
             channel: input.channel.as_str().to_owned(),
             request: input.request.clone(),

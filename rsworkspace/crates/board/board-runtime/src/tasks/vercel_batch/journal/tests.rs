@@ -275,7 +275,6 @@ fn reservation_attempt() -> TaskBatchReservationAttempt {
             chunk_count: None,
             plan_digest: Some(vec![0; 32]),
             items: Vec::new(),
-            quarantined_item_indexes: Vec::new(),
             request: "request".into(),
             channel: "dev/batch".into(),
             thread_ids: vec![
