@@ -25,8 +25,9 @@ impl StepBudget {
         let left = limit.saturating_sub(step);
         let phase = RunPhase::of(left as u128, limit as u128);
         let entered = RunPhase::tell(told, phase);
-        let wraps_up = self.on_limit == StepLimitPolicy::WrapUp;
-        // A wrapping-up turn spends its last step on the report, without tools.
+        // A wrapping-up turn spends its last step on the report, without tools,
+        // unless that is its only step: the first step always has its tools.
+        let wraps_up = self.on_limit == StepLimitPolicy::WrapUp && limit > 1;
         if !entered && phase != RunPhase::WindingDown {
             return None;
         }

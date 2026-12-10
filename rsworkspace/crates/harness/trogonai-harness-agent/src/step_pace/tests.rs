@@ -64,3 +64,12 @@ fn a_resumed_turn_is_told_where_it_stands() {
     assert_eq!(told, Some(RunPhase::Halfway));
     assert!(note.is_some_and(|note| note.contains("4 steps left,")));
 }
+
+#[test]
+fn a_one_step_wrapping_up_turn_works_its_step_with_tools() {
+    let budget = StepBudget::of(MaxAgentSteps::from_count(1)).wrapping_up();
+
+    let note = budget.step_guidance(&mut None, 0);
+
+    assert!(note.is_some_and(|note| note.starts_with("This turn has 1 step left, counting this one;")));
+}
