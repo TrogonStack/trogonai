@@ -3389,10 +3389,18 @@ fn native_tui_advertises_permitted_mcp_discovery_with_default_deny() {
     let request = provider.request(0);
     terminal.finish();
     let tools = request["tools"].as_array().expect("the actual provider sees tools");
+    // The one permitted tool fits the first request, so it is offered directly
+    // and nothing is left behind search for `capability_search` to find.
     assert!(
-        tools.iter().any(|tool| tool["function"]["name"] == "capability_search"),
-        "explicitly permitted MCP discovery must reach the actual provider: {tools:?}"
+        tools.iter().any(|tool| tool["function"]["name"] == "mcp_wire_echo_0"),
+        "the explicitly permitted MCP tool must reach the actual provider: {tools:?}"
     );
+    for hidden in ["capability_search", "mcp_select_tool"] {
+        assert!(
+            !tools.iter().any(|tool| tool["function"]["name"] == hidden),
+            "{hidden} is offered with no MCP tool deferred: {tools:?}"
+        );
+    }
 }
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
