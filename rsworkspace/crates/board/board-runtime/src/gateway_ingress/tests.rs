@@ -556,11 +556,13 @@ async fn list_leaves_out_resolved_and_expired_records_and_the_sweep_prunes_them(
 async fn dismiss_resolves_an_open_record_once() -> Result<()> {
     let (_broker, _js, store) = poison_store().await?;
     record(&store, "Ev01", Duration::from_secs(60)).await?;
+    let listed = store.list_gateway_poison(&manager(), &integration()).await?;
 
-    store
+    let dismissed = store
         .dismiss_gateway_poison(&manager(), &integration(), "Ev01", None)
         .await?;
 
+    assert_eq!(dismissed, listed[0].recorded_at_ms);
     assert!(store.list_gateway_poison(&manager(), &integration()).await?.is_empty());
     let records = store.gateway_poison_records(&integration()).await?;
     assert_eq!(

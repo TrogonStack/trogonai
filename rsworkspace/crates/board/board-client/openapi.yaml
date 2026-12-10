@@ -5958,6 +5958,15 @@ components:
         deliveryId:
           type: string
           title: delivery_id
+        recordedAtMs:
+          type:
+            - integer
+            - string
+          title: recorded_at_ms
+          format: int64
+          description: |-
+            The `recorded_at_ms` of the record that was dismissed, so a caller that
+             did not name one learns which record it acted on.
       title: DismissedGatewayPoisonRecord
       additionalProperties: false
     trogonai.board.v1.DuplicateDashboardViewRequest:

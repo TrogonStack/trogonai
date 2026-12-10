@@ -485,14 +485,15 @@ impl Store {
 
     /// Resolves an open poison record without replaying it. `recorded_at_ms`
     /// names the record the operator read; without it the current record of
-    /// the delivery is dismissed.
+    /// the delivery is dismissed. Returns the dismissed record's
+    /// `recorded_at_ms`.
     pub async fn dismiss_gateway_poison(
         &self,
         caller: &Caller,
         integration: &GatewayIntegration,
         delivery_id: &str,
         recorded_at_ms: Option<u64>,
-    ) -> Result<()> {
+    ) -> Result<u64> {
         self.authorize_gateway_poison_manager(caller)?;
         // The record's own recording time keeps a dismissal of a delivery
         // recorded again apart from the dismissal of its earlier record.
@@ -509,7 +510,7 @@ impl Store {
         let command = DismissGatewayPoison::new(integration.clone(), delivery_id, recorded_at_ms, clock_ms()?);
         let command_id = gateway_poison_action_command_id(integration, delivery_id, recorded_at_ms, "dismiss", 0);
         execute_gateway_poison!(self, &command, caller.actor(), command_id)
-            .map(drop)
+            .map(|_| recorded_at_ms)
             .map_err(Into::into)
     }
 

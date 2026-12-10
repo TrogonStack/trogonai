@@ -207,12 +207,14 @@ impl Gateway {
         let integration = integration_in(p.source, p.integration_id)?;
         let delivery_id = delivery_id_in(&p.delivery_id)?;
         let caller = self.caller(&ctx, "").await?;
-        self.store
+        let recorded_at_ms = self
+            .store
             .dismiss_gateway_poison(&caller, &integration, delivery_id, p.recorded_at_ms)
             .await
             .map_err(service_error)?;
         Response::ok(api::DismissedGatewayPoisonRecord {
             delivery_id: p.delivery_id,
+            recorded_at_ms,
             ..Default::default()
         })
     }

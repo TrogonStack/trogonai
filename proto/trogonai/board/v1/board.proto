@@ -1929,6 +1929,9 @@ message DismissGatewayPoisonRecordRequest {
 }
 message DismissedGatewayPoisonRecord {
   string delivery_id = 1;
+  // The `recorded_at_ms` of the record that was dismissed, so a caller that
+  // did not name one learns which record it acted on.
+  uint64 recorded_at_ms = 2;
 }
 message ReplayGatewayPoisonRecordRequest {
   string source = 1;

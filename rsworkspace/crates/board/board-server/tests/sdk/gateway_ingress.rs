@@ -288,6 +288,7 @@ async fn operators_list_dismiss_and_replay_gateway_poison_records() -> Result<()
         .await?
         .into_owned();
     assert_eq!(dismissed.delivery_id, "Ev01");
+    assert_eq!(dismissed.recorded_at_ms, first.recorded_at_ms);
     assert_eq!(
         owner
             .dismiss_gateway_poison_record(dismiss("Ev01", None))
