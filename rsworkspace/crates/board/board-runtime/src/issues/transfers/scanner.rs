@@ -48,17 +48,11 @@ impl Store {
                 if let Some(event) = LedgerEvent::decode(EventData::new(kind.as_str(), &record.payload))
                     .map_err(|err| InvalidDiscoveryRecordError(err.to_string()))?
                     .into_decoded()
+                    && let Some(IssueBookEventCase::TransferLocked(_)) = event.event.as_ref()
+                    && let Some(TransferEvent::Locked(lock)) =
+                        proto::decode_transfer(&event).map_err(|err| InvalidDiscoveryRecordError(err.to_string()))?
                 {
-                    match event.event.as_ref() {
-                        Some(IssueBookEventCase::TransferLocked(_)) => {
-                            if let Some(TransferEvent::Locked(lock)) = proto::decode_transfer(&event)
-                                .map_err(|err| InvalidDiscoveryRecordError(err.to_string()))?
-                            {
-                                self.start_transfer_process(&lock).await?;
-                            }
-                        }
-                        _ => {}
-                    }
+                    self.start_transfer_process(&lock).await?;
                 }
                 Ok(())
             }
