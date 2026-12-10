@@ -1,0 +1,32 @@
+{
+  "question": "On the same model and tasks, how do the native agent, pi and opencode compare on solved tasks and on tokens spent?",
+  "status": "complete, one attempt per task",
+  "started_at": "2026-12-09T10:50:05Z",
+  "finished_at": "2026-12-09T19:36:09Z",
+  "commit": "65ad6b8af2adea2ea5a81011ce065669bfe58670",
+  "suite": "the sixteen real-repo tasks at that commit, graded inside the agent's container; later commits grade in a separate verifier container and drop sqlglot-9330",
+  "model": "qwen3.6-35b-a3b, served by vLLM on one local GPU host behind OpenEnv's capture proxy",
+  "harnesses": {
+    "trogonai-agent": "0.0.1, the linux-aarch64 release archive built from the commit above",
+    "pi": "1.8.0",
+    "opencode": "1.19.6"
+  },
+  "harbor": "0.25.0",
+  "openenv": "0.15.0",
+  "bench": "realrepo/bench.py --attempts 1 --concurrency 4, every harness",
+  "agent_timeout_seconds": 2400,
+  "native_limits": {"context_window": 262144, "max_output_tokens": 65536},
+  "capture_level": "text",
+  "sandbox": "Docker on an arm64 host, 3 CPUs and 6 GiB per task, CPU limits not enforced",
+  "superseded": [
+    {
+      "trials": ["tomlkit-728 trogonai-agent attempt 1", "tomlkit-728 opencode attempt 1"],
+      "why": "killed with the first pass after the model server dropped its connection, before grading; rerun with --only tomlkit-728, and those reruns are the rows here"
+    }
+  ],
+  "caveats": [
+    "One attempt per task, so no gap here is beyond run-to-run noise.",
+    "Token counts come from each harness's own report through Harbor; two native trials timed out and report none, which is unknown, not zero.",
+    "The model server was shared by all four concurrent trials, so wall-clock time depends on which trials overlapped."
+  ]
+}

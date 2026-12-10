@@ -13,6 +13,11 @@ Usage::
 
 Tasks in ``generate.EXCLUDED`` are left out, so older runs that still
 include them are scored like current ones.
+
+When the rows carry token counts, as ``export.py`` writes them, it also
+reports tokens per solved task and compares arms on the same trials: pairs
+match by task and attempt, a pair where either side has no count is skipped,
+and the sign test is exact and two-sided with ties left out.
 """
 
 from __future__ import annotations
@@ -20,6 +25,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import json
+import math
 import statistics
 from pathlib import Path
 from typing import NamedTuple
@@ -36,6 +42,10 @@ T_975 = {
 
 # arm -> task -> one 0/1 outcome per trial
 Outcomes = dict[str, dict[str, list[float]]]
+
+
+# arm -> (task, attempt) -> (input tokens, output tokens, passed)
+Usage = dict[str, dict[tuple[str, int], tuple[int | None, int | None, bool]]]
 
 
 class Estimate(NamedTuple):
@@ -122,10 +132,92 @@ def report(outcomes: Outcomes, dropped: dict[str, int]) -> str:
     return "\n".join(lines)
 
 
+class Paired(NamedTuple):
+    pairs: int
+    median_ratio: float
+    fewer: int
+    more: int
+    ties: int
+    p: float
+
+
+def load_usage(lines: list[str], excluded: set[str]) -> Usage:
+    usage: Usage = {}
+    for line in lines:
+        row = json.loads(line)
+        if row["task"] in excluded or "input_tokens" not in row:
+            continue
+        passed = (row["reward"] or 0) >= 1
+        usage.setdefault(row["harness"], {})[(row["task"], row["attempt"])] = (
+            row["input_tokens"],
+            row["output_tokens"],
+            passed,
+        )
+    return usage
+
+
+def sign_test(wins: int, losses: int) -> float:
+    """Exact two-sided sign test p-value; ties are left out before calling."""
+    n = wins + losses
+    if n == 0:
+        return 1.0
+    tail = sum(math.comb(n, i) for i in range(min(wins, losses) + 1)) / 2**n
+    return min(1.0, 2 * tail)
+
+
+def paired_input(usage: Usage) -> dict[tuple[str, str], Paired]:
+    """Input tokens of every two arms on the trials both counted."""
+    result = {}
+    for a, b in itertools.combinations(sorted(usage), 2):
+        shared = sorted(
+            key
+            for key in usage[a].keys() & usage[b].keys()
+            if usage[a][key][0] is not None and usage[b][key][0] is not None
+        )
+        if not shared:
+            continue
+        x = [usage[a][key][0] for key in shared]
+        y = [usage[b][key][0] for key in shared]
+        fewer = sum(i < j for i, j in zip(x, y))
+        more = sum(i > j for i, j in zip(x, y))
+        result[(a, b)] = Paired(
+            len(shared),
+            statistics.median(i / j for i, j in zip(x, y)),
+            fewer,
+            more,
+            len(shared) - fewer - more,
+            sign_test(fewer, more),
+        )
+    return result
+
+
+def token_report(usage: Usage) -> str:
+    lines = ["arm  counted/trials  solved  input per solve  output per solve"]
+    for arm, trials in sorted(usage.items()):
+        counted = [t for t in trials.values() if t[0] is not None]
+        solved = sum(t[2] for t in counted)
+        per = (
+            "  ".join(f"{sum(t[i] for t in counted) / solved:,.0f}" for i in (0, 1))
+            if solved
+            else "-  -"
+        )
+        lines.append(f"{arm}  {len(counted)}/{len(trials)}  {solved}  {per}")
+    lines += ["", "input tokens a/b  median  a fewer  a more  ties  sign-test p  pairs"]
+    for (a, b), e in paired_input(usage).items():
+        lines.append(
+            f"{a} / {b}: {e.median_ratio:.2f}x  {e.fewer}  {e.more}  {e.ties}"
+            f"  {e.p:.3f}  {e.pairs}"
+        )
+    return "\n".join(lines)
+
+
 if __name__ == "__main__":
     from generate import EXCLUDED
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("results", type=Path, help="a bench.py results.jsonl")
     args = parser.parse_args()
-    print(report(*load(args.results.read_text().splitlines(), set(EXCLUDED))))
+    lines = args.results.read_text().splitlines()
+    print(report(*load(lines, set(EXCLUDED))))
+    if usage := load_usage(lines, set(EXCLUDED)):
+        print("\n" + token_report(usage))
