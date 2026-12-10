@@ -100,11 +100,39 @@ time for the same agent. Token use between identical runs varied by up to
 
 A run directory holds every trial's trajectory, logs and Harbor config, and
 the config carries the capture proxy's address and session key, so it stays
-out of the repository. `export.py <out> results/<name>` keeps one row per
-trial with the outcome and the token counts the harness reported, and
-refuses to write a row that looks like it carries an address, a local path
-or a key. `summarize.py` reads those rows too and adds tokens per solved task
-and a same-trial input-token comparison with an exact sign test.
+out of the repository. `export.py export <out> results/<name>` keeps one row
+per trial with the outcome and the token counts the harness reported, and
+writes nothing unless every row passes three checks:
+
+- Each field holds only what it should: a known harness, a task in this
+  suite, a count, a timestamp.
+- No line looks like an address, URL, email, local path, key or random
+  token, before or after undoing escapes and encodings.
+- No line holds a secret the run used: values its JSON files keep under a
+  key, URL, host, path or auth setting, every string in its configs,
+  addresses and URLs in any of its text files, the machine's user and host
+  names, or a private term. A term still counts when its case, separators or
+  encoding change, and an address still counts written as one number or in
+  hex.
+
+Every trial must have its `result.json` and `config.json`, or the export
+stops, since its secrets would be unknown. Run terms that this experiment
+already publishes, such as directory names or the model, do not count.
+Private terms go in `EXPORT_FORBIDDEN` or `--forbid-file`, never in the
+repository, and always count. Write `run.json` first, then export, so it is
+checked against the run's secrets too. Before pushing, run:
+
+```sh
+EXPORT_FORBIDDEN=... python realrepo/export.py check realrepo/results
+```
+
+The tests run the same check without private terms. It refuses anything in
+`results/` besides run directories holding `results.jsonl` and `run.json`, a
+`run.json` commit this repository lacks or whose hex spells text, characters
+outside plain ASCII in `run.json`, and any key or string there that fails the
+second or third check, alone or joined with the others.
+`summarize.py` reads those rows too and adds tokens per solved task and a
+same-trial input-token comparison with an exact sign test.
 
 Each `results/<name>/` directory holds the exported `results.jsonl` and a
 `run.json` with the settings that produced it: commit, model, harness
