@@ -53,3 +53,42 @@ fn rev64_reverses_elements_inside_each_doubleword() -> Result<(), Fault> {
     }
     Ok(())
 }
+
+#[test]
+fn dot_product_accumulates_four_products_per_lane() -> Result<(), Fault> {
+    let mut image = [0; 64];
+    image[56..60].copy_from_slice(b"ARM\x64");
+    let mut machine = Machine::boot(&image, 1)?;
+    machine.cpu.cpacr = 0x0030_0000;
+
+    machine.cpu.vectors[3] = u128::from_le_bytes([1, 2, 3, 4, 5, 6, 7, 8, 0xff, 0x7f, 0x80, 2, 1, 2, 3, 4]);
+    machine.cpu.vectors[2] = u128::from_le_bytes([10, 20, 30, 40, 1, 1, 1, 1, 2, 3, 4, 5, 1, 1, 1, 1]);
+
+    for (instruction, initial, expected) in [
+        (
+            0x2e82_9461, // udot.2s v1, v3, v2
+            u128::from_le_bytes([1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            u128::from_le_bytes([45, 1, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        ),
+        (
+            0x6e82_9461, // udot.4s v1, v3, v2
+            u128::from_le_bytes([1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0]),
+            u128::from_le_bytes([45, 1, 0, 0, 28, 0, 0, 0, 136, 5, 0, 0, 14, 0, 0, 0]),
+        ),
+        (
+            0x0e82_9461, // sdot.2s v1, v3, v2
+            0,
+            u128::from_le_bytes([44, 1, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        ),
+        (
+            0x4e82_9461, // sdot.4s v1, v3, v2
+            0,
+            u128::from_le_bytes([44, 1, 0, 0, 26, 0, 0, 0, 133, 0xff, 0xff, 0xff, 10, 0, 0, 0]),
+        ),
+    ] {
+        machine.cpu.vectors[1] = initial;
+        execute(&mut machine, instruction)?;
+        assert_eq!(machine.cpu.vectors[1], expected, "{instruction:#010x}");
+    }
+    Ok(())
+}
