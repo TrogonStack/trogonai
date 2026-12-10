@@ -2,15 +2,13 @@ use std::num::NonZeroU64;
 
 use anyhow::{Result, ensure};
 use async_nats::jetstream;
-use board_domain::schema_registry::{
-    LegacySchemaVersion, RegisterSchemaVersion, SchemaDecideError, SchemaVersions, v1::SchemaEvent,
-};
+use board_domain::schema_registry::{RegisterSchemaVersion, SchemaDecideError, SchemaVersions, v1::SchemaEvent};
 use board_domain::thread::{Block, ThreadAction};
 use serde_json::Value;
 use trogon_decider_nats::{StreamSubject, ensure_stream};
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
 
-use crate::legacy_journal::{Journal, JournalError, LegacyEvent, LegacyRecord, legacy_event};
+use crate::subject_journal::{Journal, JournalError};
 
 mod constants;
 
@@ -62,15 +60,6 @@ impl<'a> Reference<'a> {
     }
 }
 
-/// Versions registered before the decider runtime are JSON [`LegacySchemaVersion`] records.
-fn legacy(record: LegacyRecord<'_>) -> Result<LegacyEvent, String> {
-    legacy_event(
-        &LegacySchemaVersion::decode(record.payload)
-            .map_err(|error| error.to_string())?
-            .into_event(),
-    )
-}
-
 impl Schemas {
     pub async fn open(js: jetstream::Context) -> Result<Self> {
         let stream = ensure_stream(
@@ -83,7 +72,7 @@ impl Schemas {
         )
         .await?;
         Ok(Self {
-            journal: Journal::new(js, stream, STREAM, legacy),
+            journal: Journal::new(js, stream, STREAM),
         })
     }
 

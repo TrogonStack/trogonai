@@ -14,12 +14,12 @@ mod dependency_action;
 mod family_guard;
 #[cfg(test)]
 mod fixture_events;
-mod legacy_journal;
 mod on_empty;
 mod relationship_graph;
 mod relationship_scope;
 mod reservation;
 mod schedule_occurrence;
+mod subject_journal;
 pub use issues::artifacts;
 pub mod attachments;
 pub mod board_schemas;

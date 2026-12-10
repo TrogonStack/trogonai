@@ -6,7 +6,6 @@
 use thiserror::Error;
 
 mod command;
-mod legacy;
 mod proto;
 mod state;
 #[cfg(test)]
@@ -14,7 +13,6 @@ mod tests;
 mod values;
 
 pub use command::DeadLetterDelivery;
-pub use legacy::LegacyDeadLetter;
 pub use state::DeadLetters;
 pub use trogonai_proto::board::watchers::{DeadLetterEventCase, v1};
 pub use values::DeadLetter;
