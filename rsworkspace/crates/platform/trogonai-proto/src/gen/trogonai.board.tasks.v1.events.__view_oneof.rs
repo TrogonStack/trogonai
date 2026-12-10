@@ -55,6 +55,18 @@ pub mod task_graph_event {
         ),
     }
 }
+pub mod task_plan_event {
+    #[allow(unused_imports)]
+    use super::*;
+    #[derive(Clone, Debug)]
+    pub enum Event<'a> {
+        Recorded(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::TaskPlanRecordedView<'a>,
+            >,
+        ),
+    }
+}
 pub mod task_reactor_event {
     #[allow(unused_imports)]
     use super::*;

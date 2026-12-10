@@ -1,0 +1,141 @@
+//! The idempotency receipt of one task plan.
+//!
+//! A plan creates several task threads at once and pins their ids to the caller's idempotency
+//! key, so a retry with the same key creates the same threads instead of new ones. Each
+//! `(board, actor, key)` owns one stream, named by [`plan_id`] inside the board's `task_plan`
+//! subject scope. The first [`RecordTaskPlan`] to append `TaskPlanRecorded` wins; every later
+//! command for the same key reads that decision: the same request fingerprint gets the recorded
+//! thread ids back, and any other fingerprint is refused.
+
+use sha2::{Digest, Sha256};
+use trogon_decider::{Decider, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogonai_proto::board::tasks::{
+    state_v1::TaskPlanStateSnapshot,
+    v1::{__buffa::oneof::task_plan_event::Event, TaskPlanEvent, TaskPlanRecorded},
+};
+
+/// Names the stream that holds the receipt of `actor`'s plan `key` within a board.
+pub fn plan_id(actor: &str, key: &str) -> String {
+    let mut hash = Sha256::new();
+    for part in ["task-plan.v1", actor, key] {
+        hash.update((part.len() as u64).to_be_bytes());
+        hash.update(part.as_bytes());
+    }
+    hex::encode(hash.finalize())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum PlanError {
+    /// The key already records a plan with the same fingerprint. No event is emitted; callers use
+    /// the recorded thread ids. `Events` cannot be empty, so an idempotent replay is a typed outcome.
+    #[error("plan already recorded")]
+    AlreadyRecorded { threads: Vec<String> },
+    #[error("plan idempotency key reused for a different plan")]
+    KeyConflict,
+    #[error("invalid task plan receipt")]
+    Invalid,
+}
+
+/// The recorded receipt for one plan key, if any.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TaskPlanState(pub TaskPlanStateSnapshot);
+
+impl TaskPlanState {
+    pub fn recorded(&self) -> Option<&TaskPlanRecorded> {
+        self.0.recorded.as_option()
+    }
+}
+
+impl From<TaskPlanStateSnapshot> for TaskPlanState {
+    fn from(value: TaskPlanStateSnapshot) -> Self {
+        Self(value)
+    }
+}
+
+impl AsRef<TaskPlanStateSnapshot> for TaskPlanState {
+    fn as_ref(&self) -> &TaskPlanStateSnapshot {
+        &self.0
+    }
+}
+
+impl StateSnapshot for TaskPlanState {
+    type Payload = TaskPlanStateSnapshot;
+}
+
+impl Evolve<TaskPlanEvent> for TaskPlanState {
+    type Error = PlanError;
+
+    fn evolve(mut self, event: &TaskPlanEvent) -> Result<Self, PlanError> {
+        match event.event.as_ref().ok_or(PlanError::Invalid)? {
+            Event::Recorded(recorded) => {
+                if self.recorded().is_some() {
+                    return Err(PlanError::Invalid);
+                }
+                self.0.recorded = Some(recorded.as_ref().clone()).into();
+                Ok(self)
+            }
+        }
+    }
+}
+
+/// Records `receipt` as the plan for its actor and key, unless the key already holds one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordTaskPlan {
+    pub plan_id: String,
+    pub receipt: TaskPlanRecorded,
+}
+
+impl RecordTaskPlan {
+    pub fn new(receipt: TaskPlanRecorded) -> Self {
+        Self {
+            plan_id: plan_id(&receipt.actor, &receipt.key),
+            receipt,
+        }
+    }
+}
+
+impl Decider for RecordTaskPlan {
+    type StreamId = str;
+    type State = TaskPlanState;
+    type Event = TaskPlanEvent;
+    type DecideError = PlanError;
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+
+    fn stream_id(&self) -> &str {
+        &self.plan_id
+    }
+
+    fn decide(state: &TaskPlanState, command: &Self) -> Result<Decision<Self>, PlanError> {
+        let receipt = &command.receipt;
+        if command.plan_id != plan_id(&receipt.actor, &receipt.key) {
+            return Err(PlanError::Invalid);
+        }
+        if let Some(recorded) = state.recorded() {
+            if recorded.actor != receipt.actor || recorded.key != receipt.key {
+                return Err(PlanError::Invalid);
+            }
+            return Err(if recorded.fingerprint == receipt.fingerprint {
+                PlanError::AlreadyRecorded {
+                    threads: recorded.threads.clone(),
+                }
+            } else {
+                PlanError::KeyConflict
+            });
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        if receipt.actor.is_empty()
+            || receipt.key.trim().is_empty()
+            || receipt.fingerprint.len() != 32
+            || receipt.threads.is_empty()
+            || !receipt.threads.iter().all(|thread| seen.insert(thread.as_str()))
+        {
+            return Err(PlanError::Invalid);
+        }
+        Ok(Decision::event(TaskPlanEvent {
+            event: Some(receipt.clone().into()),
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests;

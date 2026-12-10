@@ -120,6 +120,7 @@ enum Family {
     TaskBatch,
     TaskClaim,
     TaskGraph,
+    TaskPlan,
     TaskReactor,
 }
 
@@ -178,7 +179,9 @@ impl StreamSubjectResolver<str> for Resolver {
             Family::TaskBatch => id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
             Family::Schedule => valid_id(id, "sch-"),
             Family::Issues => id == "issues",
-            Family::TaskClaim => id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+            Family::TaskClaim | Family::TaskPlan => {
+                id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            }
             Family::Reservation => valid_id(id, "res-"),
             Family::IssueTransfer => board_domain::issue_book::TransferId::parse(id).is_ok(),
             Family::IssueForm => board_domain::issue_form::valid_id(id),
@@ -368,6 +371,7 @@ impl Store {
             Family::IssueOwner => "issue_owner",
             Family::TaskClaim => "task_claim",
             Family::TaskGraph => "task_graph",
+            Family::TaskPlan => "task_plan",
             Family::TaskReactor => "task_reactor",
         };
         let scope = if matches!(family, Family::Artifacts | Family::Thread) {
@@ -391,6 +395,7 @@ impl Store {
         match family {
             Family::TaskReactor => self.snapshot(&format!("{board}.task_reactor")),
             Family::TaskGraph => self.snapshot(&format!("{board}.task_graph")),
+            Family::TaskPlan => self.snapshot(&format!("{board}.task_plan")),
             Family::IssueForm => self.snapshot(&format!("{board}.issue_form")),
             _ => self.snapshot(board),
         }
