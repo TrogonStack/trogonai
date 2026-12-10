@@ -1,0 +1,20 @@
+diff --git a/tomlkit/items.py b/tomlkit/items.py
+index 26fe2c066f84555361e6713037775b80e27f1eb7..aaf8db7fe465b01992b0930418a25f559ec7a506 100644
+--- a/tomlkit/items.py
++++ b/tomlkit/items.py
+@@ -1487,7 +1487,14 @@ class Array(Item, _CustomList):  # type: ignore[type-arg]
+ 
+     def as_string(self) -> str:
+         if not self._multiline or not self._value:
+-            return f"[{''.join(v.as_string() for v in self._iter_items())}]"
++            rendered = list(self._iter_items())
++            inner = "".join(v.as_string() for v in rendered)
++            if rendered and isinstance(rendered[-1], Comment):
++                # A trailing comment (e.g. from add_line(comment=...)) carries
++                # no newline, so keep the closing bracket off the comment line
++                # to produce parseable output (GH #580).
++                inner += "\n" + self.trivia.indent
++            return f"[{inner}]"
+ 
+         s = "[\n"
+         s += "".join(

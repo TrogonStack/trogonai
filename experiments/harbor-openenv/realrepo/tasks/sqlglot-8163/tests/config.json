@@ -1,0 +1,28 @@
+{
+ "repo": "tobymao/sqlglot",
+ "pr": 8163,
+ "issue": 8080,
+ "base": "d138cae03d21656d66e512ab489a0cf9441d4b0a",
+ "merge": "bf3410543fd15e983138311577b58455e41f9551",
+ "srcdir": "",
+ "pytest": [
+  "tests/dialects/test_sqlite.py"
+ ],
+ "fail_to_pass": [
+  "tests.dialects.test_sqlite.TestSQLite::test_sqlite"
+ ],
+ "pass_to_pass": [
+  "tests.dialects.test_sqlite.TestSQLite::test_analyze",
+  "tests.dialects.test_sqlite.TestSQLite::test_create_trigger",
+  "tests.dialects.test_sqlite.TestSQLite::test_datediff",
+  "tests.dialects.test_sqlite.TestSQLite::test_ddl",
+  "tests.dialects.test_sqlite.TestSQLite::test_generated_columns",
+  "tests.dialects.test_sqlite.TestSQLite::test_hexadecimal_literal",
+  "tests.dialects.test_sqlite.TestSQLite::test_json_arrow_precedence",
+  "tests.dialects.test_sqlite.TestSQLite::test_longvarchar_dtype",
+  "tests.dialects.test_sqlite.TestSQLite::test_strftime",
+  "tests.dialects.test_sqlite.TestSQLite::test_trunc",
+  "tests.dialects.test_sqlite.TestSQLite::test_warnings",
+  "tests.dialects.test_sqlite.TestSQLite::test_window_null_treatment"
+ ]
+}

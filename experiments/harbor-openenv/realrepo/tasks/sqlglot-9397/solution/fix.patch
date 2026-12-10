@@ -1,0 +1,81 @@
+diff --git a/sqlglot/parser.py b/sqlglot/parser.py
+index 1caf702732221ae959585a55f233b8369947f8cc..10fd0ae1f5ae15de459a1b103054b76aabb655be 100644
+--- a/sqlglot/parser.py
++++ b/sqlglot/parser.py
+@@ -4892,6 +4892,18 @@ class Parser:
+ 
+         return self._parse_wrapped_csv(_parse_column_as_identifier, optional=True)
+ 
++    def _parse_array_join_expression(
++        self, alias_tokens: t.Collection[TokenType] | None
++    ) -> exp.Expr | None:
++        this = self._parse_assignment()
++        if this is None:
++            self.raise_error("Expected expression in ARRAY JOIN")
++
++        alias = self._parse_table_alias(alias_tokens)
++        if alias:
++            return self.expression(exp.Alias(this=this, alias=alias.this), comments=alias.comments)
++        return this
++
+     def _parse_join(
+         self,
+         skip_join_token: bool = False,
+@@ -4926,13 +4938,16 @@ class Parser:
+         if not skip_join_token and not join and not outer_apply and not cross_apply:
+             return None
+ 
+-        kwargs: dict[str, t.Any] = {
+-            "this": self._parse_table(parse_bracket=parse_bracket, alias_tokens=alias_tokens)
+-        }
+-        if kind and kind.token_type == TokenType.ARRAY and self._match(TokenType.COMMA):
+-            kwargs["expressions"] = self._parse_csv(
+-                lambda: self._parse_table(parse_bracket=parse_bracket, alias_tokens=alias_tokens)
+-            )
++        if kind and kind.token_type == TokenType.ARRAY:
++            expressions = self._parse_csv(lambda: self._parse_array_join_expression(alias_tokens))
++            kwargs: dict[str, t.Any] = {
++                "this": seq_get(expressions, 0),
++                "expressions": expressions[1:],
++            }
++        else:
++            kwargs = {
++                "this": self._parse_table(parse_bracket=parse_bracket, alias_tokens=alias_tokens)
++            }
+ 
+         if method:
+             kwargs["method"] = method.text.upper()
+diff --git a/sqlglot/parsers/clickhouse.py b/sqlglot/parsers/clickhouse.py
+index 142a429c1c138135c89e2911e4215acef877d834..0e71d70c3c2c838c97044129a980a55b0857fee2 100644
+--- a/sqlglot/parsers/clickhouse.py
++++ b/sqlglot/parsers/clickhouse.py
+@@ -725,6 +725,9 @@ class ClickHouseParser(parser.Parser):
+         side = self._prev if self._match_set(self.JOIN_SIDES) else None
+         kind = self._prev if self._match_set(self.JOIN_KINDS) else None
+ 
++        if kind and kind.token_type == TokenType.ARRAY:
++            return method, side or kind_pre, kind
++
+         return method, side or kind, kind_pre or kind
+ 
+     def _parse_join(
+@@ -736,16 +739,9 @@ class ClickHouseParser(parser.Parser):
+         join = super()._parse_join(
+             skip_join_token=skip_join_token, parse_bracket=True, alias_tokens=alias_tokens
+         )
+-        if join:
+-            if join.method == "GLOBAL":
+-                join.set("method", None)
+-                join.set("global_", "GLOBAL")
+-
+-            # tbl ARRAY JOIN arr <-- this should be a `Column` reference, not a `Table`
+-            # https://clickhouse.com/docs/en/sql-reference/statements/select/array-join
+-            if join.kind == "ARRAY":
+-                for table in join.find_all(exp.Table):
+-                    table.replace(table.to_column())
++        if join and join.method == "GLOBAL":
++            join.set("method", None)
++            join.set("global_", "GLOBAL")
+ 
+         return join
+ 
