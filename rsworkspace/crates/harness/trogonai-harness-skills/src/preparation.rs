@@ -61,12 +61,28 @@ pub fn prepare_identity(
         }
     };
 
-    match resolution {
-        SkillResolution::Found(selected) => Ok(CallPreparation::Selected(PreparedSkill {
+    match (resolution, name, location) {
+        (SkillResolution::Found(selected), _, _) => Ok(CallPreparation::Selected(PreparedSkill {
             skill: selected.clone(),
             diagnostics: catalog.diagnostics.to_vec(),
         })),
-        SkillResolution::NotFound => Ok(CallPreparation::Failure(refusal_output(
+        (SkillResolution::AmbiguousName, Some(value), _) => Ok(CallPreparation::Failure(refusal_output(
+            catalog,
+            ambiguous_skill(catalog.skills, value, refusal_budget(catalog, max_tool_result_bytes)),
+            max_tool_result_bytes,
+        ))),
+        (SkillResolution::NameLocationMismatch, Some(value), Some(path)) => {
+            Ok(CallPreparation::Failure(refusal_output(
+                catalog,
+                skill_location_mismatch(
+                    value,
+                    &path.to_string_lossy(),
+                    refusal_budget(catalog, max_tool_result_bytes),
+                ),
+                max_tool_result_bytes,
+            )))
+        }
+        (_, name, location) => Ok(CallPreparation::Failure(refusal_output(
             catalog,
             match (name, location) {
                 (_, Some(path)) => exact_skill_not_found(
@@ -77,26 +93,6 @@ pub fn prepare_identity(
                 (Some(value), None) => missing_skill(value, refusal_budget(catalog, max_tool_result_bytes)),
                 (None, None) => missing_skill("", refusal_budget(catalog, max_tool_result_bytes)),
             },
-            max_tool_result_bytes,
-        ))),
-        SkillResolution::AmbiguousName => Ok(CallPreparation::Failure(refusal_output(
-            catalog,
-            ambiguous_skill(
-                catalog.skills,
-                name.expect("ambiguous resolution requires a name"),
-                refusal_budget(catalog, max_tool_result_bytes),
-            ),
-            max_tool_result_bytes,
-        ))),
-        SkillResolution::NameLocationMismatch => Ok(CallPreparation::Failure(refusal_output(
-            catalog,
-            skill_location_mismatch(
-                name.expect("mismatch resolution requires a name"),
-                &location
-                    .expect("mismatch resolution requires a location")
-                    .to_string_lossy(),
-                refusal_budget(catalog, max_tool_result_bytes),
-            ),
             max_tool_result_bytes,
         ))),
     }

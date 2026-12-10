@@ -10,8 +10,6 @@ use std::fmt::Write as _;
 use trogonai_harness_config::context_limits::Resolved;
 use trogonai_harness_text::ModelScalar;
 
-use crate::WRITE_CANNOT_FAIL;
-
 /// The marker saying a chunk request began past what the file limit allows.
 ///
 /// The offset is quoted back because the request named one, and a model that
@@ -25,16 +23,15 @@ pub fn skill_chunk_blocked_marker(
     offset: usize,
 ) -> String {
     let mut out = String::from("<context_limit name=\"skill_chunk_bytes\" action=\"blocked\" skill=\"");
-    write!(out, "{}", ModelScalar::encode(skill_name)).expect(WRITE_CANNOT_FAIL);
+    let _ = write!(out, "{}", ModelScalar::encode(skill_name));
     out.push_str("\" resource=\"");
-    write!(out, "{}", ModelScalar::encode(resource)).expect(WRITE_CANNOT_FAIL);
-    write!(
+    let _ = write!(out, "{}", ModelScalar::encode(resource));
+    let _ = write!(
         out,
         "\" observed_bytes=\"{observed_bytes}\" effective_bytes=\"{}\" source=\"{}\" offset=\"{offset}\" override=\"--context-limit skill_chunk_bytes=BYTES|off\" />",
         limit.effective_bytes(),
         limit.source.label(),
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     out
 }
 
@@ -45,14 +42,13 @@ pub fn skill_chunk_blocked_marker(
 /// is no chunk after it.
 pub fn write_skill_file_blocked_marker(out: &mut String, resource: &str, observed_bytes: usize, limit: Resolved) {
     out.push_str("<context_limit name=\"skill_file_bytes\" action=\"blocked_remainder\" observed_bytes=\"");
-    write!(
+    let _ = write!(
         out,
         "{observed_bytes}\" effective_bytes=\"{}\" source=\"{}\" resource=\"",
         limit.effective_bytes(),
         limit.source.label(),
-    )
-    .expect(WRITE_CANNOT_FAIL);
-    write!(out, "{}", ModelScalar::encode(resource)).expect(WRITE_CANNOT_FAIL);
+    );
+    let _ = write!(out, "{}", ModelScalar::encode(resource));
     out.push_str("\" override=\"--context-limit skill_file_bytes=BYTES|off\" />");
 }
 
@@ -68,13 +64,12 @@ pub fn skill_file_blocked_marker(resource: &str, observed_bytes: usize, limit: R
 #[must_use]
 pub fn skill_file_blocked_notice(skill_name: &str, resource: &str, observed_bytes: usize, limit: Resolved) -> String {
     let mut out = resource_notice_opening(skill_name, resource);
-    write!(
+    let _ = write!(
         out,
         "\" remainder blocked: observed={observed_bytes} bytes effective={} bytes source={}; override with --context-limit skill_file_bytes=BYTES|off",
         limit.effective_bytes(),
         limit.source.label(),
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     out
 }
 
@@ -92,13 +87,12 @@ pub fn skill_chunk_notice(
     next_offset: usize,
 ) -> String {
     let mut out = resource_notice_opening(skill_name, resource);
-    write!(
+    let _ = write!(
         out,
         "\" truncated: observed={observed_bytes} bytes effective={} bytes source={}; continue with offset={next_offset} or override with --context-limit skill_chunk_bytes=BYTES|off",
         limit.effective_bytes(),
         limit.source.label(),
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     out
 }
 
@@ -109,9 +103,9 @@ pub fn skill_chunk_notice(
 /// escape sequence would be read by it rather than shown.
 fn resource_notice_opening(skill_name: &str, resource: &str) -> String {
     let mut out = String::from("[context] skill resource \"");
-    write!(out, "{}", ModelScalar::encode(skill_name)).expect(WRITE_CANNOT_FAIL);
+    let _ = write!(out, "{}", ModelScalar::encode(skill_name));
     out.push('/');
-    write!(out, "{}", ModelScalar::encode(resource)).expect(WRITE_CANNOT_FAIL);
+    let _ = write!(out, "{}", ModelScalar::encode(resource));
     out
 }
 
