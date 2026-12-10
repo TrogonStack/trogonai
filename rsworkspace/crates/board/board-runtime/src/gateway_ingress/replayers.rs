@@ -44,7 +44,10 @@ pub(crate) trait GatewayDeliveryReplay: Send + Sync {
 /// runtimes may consume one integration, so each keeps its own entry and a
 /// replay goes through the first one still running.
 #[derive(Clone, Default)]
-pub(crate) struct GatewayReplayers(Arc<RwLock<BTreeMap<GatewayIntegration, Vec<Weak<dyn GatewayDeliveryReplay>>>>>);
+pub(crate) struct GatewayReplayers(Arc<RwLock<BTreeMap<GatewayIntegration, ReplayerEntries>>>);
+
+/// The entries registered for one integration, oldest first.
+type ReplayerEntries = Vec<Weak<dyn GatewayDeliveryReplay>>;
 
 impl GatewayReplayers {
     pub(super) fn register(&self, integration: GatewayIntegration, replayer: &Arc<dyn GatewayDeliveryReplay>) {

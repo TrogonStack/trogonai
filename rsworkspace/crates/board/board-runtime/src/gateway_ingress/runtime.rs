@@ -13,12 +13,12 @@ use futures_util::StreamExt;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+use super::replayers::{GatewayDeliveryReplay, GatewayIntegrationNotConsumedError, GatewayReplayOperator};
 use super::{
     GatewayCommandError, GatewayCommandExecutor, GatewayDelivery, GatewayDeliveryId, GatewayFailure,
     GatewayFailureKind, GatewayIdentityResolver, GatewayIngressConfig, GatewayPoisonReplayOutcome,
     GatewayStreamBinding, GatewayTranslator, gateway_command_id, gateway_replay_command_id,
 };
-use super::replayers::{GatewayDeliveryReplay, GatewayIntegrationNotConsumedError, GatewayReplayOperator};
 use crate::Store;
 use crate::access::{AccessError, Caller};
 
@@ -187,7 +187,13 @@ where
                     &delivery,
                     Some(operator),
                     |index| {
-                        gateway_replay_command_id(integration, &delivery.delivery_id, record.recorded_at_ms, attempt, index)
+                        gateway_replay_command_id(
+                            integration,
+                            &delivery.delivery_id,
+                            record.recorded_at_ms,
+                            attempt,
+                            index,
+                        )
                     },
                 )
                 .await

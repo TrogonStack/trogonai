@@ -558,7 +558,7 @@ impl ReplayFixture {
     }
 
     fn client(&self, credential: &str) -> Result<board_client::BoardClient> {
-        Ok(board_client::connect(&self.endpoint, Protocol::Connect, Some(credential), None)?)
+        board_client::connect(&self.endpoint, Protocol::Connect, Some(credential), None)
     }
 
     async fn records(&self) -> Result<Vec<api::GatewayPoisonRecord>> {

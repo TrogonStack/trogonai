@@ -569,7 +569,9 @@ impl Store {
             .gateway_replayers
             .get(integration)
             .ok_or_else(|| GatewayIntegrationNotConsumedError(integration.clone()))?;
-        replayer.replay(operator, integration, delivery_id, recorded_at_ms).await
+        replayer
+            .replay(operator, integration, delivery_id, recorded_at_ms)
+            .await
     }
 
     /// Deletes the event that recorded a poison delivery after snapshotting
