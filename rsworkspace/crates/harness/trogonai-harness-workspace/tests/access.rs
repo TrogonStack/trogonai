@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! Directories joining, leaving, and going missing from a session's scope.
 
 use std::path::{Path, PathBuf};

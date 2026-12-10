@@ -120,11 +120,11 @@ impl RepositoryLimits {
 impl Default for RepositoryLimits {
     fn default() -> Self {
         Self::new(
-            NonZeroUsize::new(65_536).unwrap(),
-            NonZeroU64::new(160 * 1024 * 1024).unwrap(),
-            NonZeroUsize::new(100_000).unwrap(),
-            NonZeroUsize::new(2048).unwrap(),
-            NonZeroUsize::new(64 * 1024 * 1024).unwrap(),
+            const { NonZeroUsize::new(65_536).unwrap() },
+            const { NonZeroU64::new(160 * 1024 * 1024).unwrap() },
+            const { NonZeroUsize::new(100_000).unwrap() },
+            const { NonZeroUsize::new(2048).unwrap() },
+            const { NonZeroUsize::new(64 * 1024 * 1024).unwrap() },
         )
     }
 }
@@ -171,8 +171,8 @@ impl DiscoveryLimits {
 impl Default for DiscoveryLimits {
     fn default() -> Self {
         Self::new(
-            DirectoryEntryLimit::new(NonZeroUsize::new(4096).unwrap()),
-            NonZeroUsize::new(65_536).unwrap(),
+            DirectoryEntryLimit::new(const { NonZeroUsize::new(4096).unwrap() }),
+            const { NonZeroUsize::new(65_536).unwrap() },
         )
     }
 }
