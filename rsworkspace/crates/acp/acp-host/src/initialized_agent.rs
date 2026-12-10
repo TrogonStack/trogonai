@@ -13,7 +13,7 @@ use agent_client_protocol::v1::schema::{
     ResumeSessionRequest, ResumeSessionResponse, SessionOptionsRequest, SessionOptionsResponse, SessionStatusRequest,
     SessionStatusResponse, SetProviderRequest, SetProviderResponse, SetSessionConfigOptionRequest,
     SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse, SetSessionTitleRequest,
-    SetSessionTitleResponse, UnarchiveSessionRequest, UnarchiveSessionResponse,
+    SetSessionTitleResponse, StopReason, UnarchiveSessionRequest, UnarchiveSessionResponse,
 };
 use std::future::Future;
 use std::sync::Arc;
@@ -233,8 +233,27 @@ impl<A: AgentHandler + Send + Sync> AgentHandler for InitializedAgent<A> {
         self.forward(self.inner.load_session(args)).await
     }
 
+    /// A turn running when a hold is placed is cancelled. The child still
+    /// ends it, so its session settles; a turn the child ends as cancelled
+    /// is answered with the hold's error, one it finished anyway with its
+    /// real answer.
     async fn prompt(&self, args: PromptRequest) -> Result<PromptResponse> {
-        self.forward(self.inner.prompt(args)).await
+        let session_id = args.session_id.clone();
+        let turn = self.forward(self.inner.prompt(args));
+        tokio::pin!(turn);
+        let held = tokio::select! {
+            biased;
+            result = &mut turn => return result,
+            held = self.claim.hold().placed() => held,
+        };
+        warn!(session_id = %session_id, error = %held, "cancelling a running turn for a hold");
+        if let Err(error) = self.inner.cancel(CancelNotification::new(session_id)).await {
+            warn!(error = %error, "could not cancel a turn for a hold");
+        }
+        match turn.await? {
+            response if response.stop_reason == StopReason::Cancelled => Err(held),
+            response => Ok(response),
+        }
     }
 
     async fn cancel(&self, args: CancelNotification) -> Result<()> {

@@ -16,6 +16,7 @@ mod client_claim;
 mod client_handshake;
 mod config;
 mod constants;
+mod hold;
 mod initialized_agent;
 mod outage_tolerant_nats;
 mod restart_policy;

@@ -1,3 +1,4 @@
+use crate::hold::Hold;
 use acp_nats_agent::ClientGate;
 use agent_client_protocol::v1::schema::InitializeRequest;
 use agent_client_protocol::{Error, ErrorCode};
@@ -43,15 +44,30 @@ use std::sync::Mutex;
 /// header (no `clientInfo`, or an older bridge) is let through on everything
 /// but `initialize`. Keeping clients apart for real takes NATS permissions on
 /// the prefix.
+///
+/// A placed [`Hold`] refuses every client, the claiming one included.
 #[derive(Debug, Default)]
 pub struct ClientClaim {
     claimed_by: Mutex<Option<ClientName>>,
+    hold: Hold,
 }
 
 /// The `clientInfo.name` a client sent, or `None` if it sent no `clientInfo`.
 type ClientName = Option<String>;
 
 impl ClientClaim {
+    /// A claim that also refuses everyone while `hold` is placed.
+    pub fn held_by(hold: Hold) -> Self {
+        Self {
+            claimed_by: Mutex::default(),
+            hold,
+        }
+    }
+
+    pub fn hold(&self) -> &Hold {
+        &self.hold
+    }
+
     /// Refuses this `initialize` if a different client holds the claim. It
     /// claims nothing: call [`Self::claim`] once the agent has answered it.
     pub fn admit(&self, request: &InitializeRequest) -> Result<(), Error> {
@@ -93,9 +109,11 @@ fn name_of(request: &InitializeRequest) -> Option<&str> {
 }
 
 /// Every request is checked against the claim by the client its header names;
-/// one with no header names no one and is served. None of them claims.
+/// one with no header names no one and is served. None of them claims. A
+/// placed hold refuses all of them.
 impl ClientGate for ClientClaim {
     fn admit(&self, client: Option<&str>) -> Result<(), Error> {
+        self.hold.check()?;
         match client {
             Some(_) => self.check(client),
             None => Ok(()),
