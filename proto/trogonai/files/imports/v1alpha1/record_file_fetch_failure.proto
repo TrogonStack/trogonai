@@ -1,0 +1,16 @@
+edition = "2024";
+
+package trogonai.files.imports.v1alpha1;
+
+import "trogonai/files/imports/v1alpha1/fetch_failure_reason.proto";
+import "trogonai/files/types/v1alpha1/file_import_id.proto";
+
+// Records a terminal fetch failure for an attempt. Accepted only from the
+// Files worker's service principal. ATTEMPT_ABANDONED is reserved for
+// AbandonFileImportAttempt.
+message RecordFileFetchFailure {
+  trogonai.files.types.v1alpha1.FileImportId file_import_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint32 attempt = 2 [features.field_presence = LEGACY_REQUIRED];
+  FetchFailureReason reason = 3 [features.field_presence = LEGACY_REQUIRED];
+  string detail = 4;
+}

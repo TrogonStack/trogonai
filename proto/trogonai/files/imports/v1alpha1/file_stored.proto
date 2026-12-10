@@ -1,0 +1,19 @@
+edition = "2024";
+
+package trogonai.files.imports.v1alpha1;
+
+import "google/protobuf/timestamp.proto";
+import "trogonai/files/types/v1alpha1/claim_check.proto";
+import "trogonai/files/types/v1alpha1/file_import_id.proto";
+
+// Terminal success for the named attempt.
+message FileStored {
+  trogonai.files.types.v1alpha1.FileImportId file_import_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint32 attempt = 2 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.files.types.v1alpha1.ClaimCheck claim_check = 3 [features.field_presence = LEGACY_REQUIRED];
+  // Stored size in bytes, measured over the fetched bytes.
+  uint64 size = 4 [features.field_presence = LEGACY_REQUIRED];
+  // Media type sniffed from the fetched bytes, when one was recognized.
+  string media_type = 5;
+  google.protobuf.Timestamp stored_at = 6 [features.field_presence = LEGACY_REQUIRED];
+}

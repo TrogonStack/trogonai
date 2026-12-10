@@ -12437,6 +12437,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-files-domain"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "chrono",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon-decider",
+ "trogon-decider-runtime",
+ "trogonai-proto",
+ "uuid",
+]
+
+[[package]]
 name = "trogon-gateway"
 version = "0.1.0"
 dependencies = [

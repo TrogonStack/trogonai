@@ -75,6 +75,7 @@ trogon-decider-sim = { path = "crates/decider/trogon-decider-sim" }
 trogon-decider-test = { path = "cli/trogon-decider-test" }
 trogon-decider-runtime = { path = "crates/decider/trogon-decider-runtime" }
 trogon-decider-wasm-runtime = { path = "crates/decider/trogon-decider-wasm-runtime" }
+trogon-files-domain = { path = "crates/files/trogon-files-domain" }
 trogon-identity-types = { path = "crates/platform/trogon-identity-types" }
 trogon-jwks-publisher = { path = "crates/platform/trogon-jwks-publisher" }
 trogon-semconv = { path = "crates/platform/trogon-semconv" }

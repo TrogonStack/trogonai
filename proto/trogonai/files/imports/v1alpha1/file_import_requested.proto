@@ -1,0 +1,27 @@
+edition = "2024";
+
+package trogonai.files.imports.v1alpha1;
+
+import "trogonai/connections/resources/v1alpha1/names.proto";
+import "trogonai/files/types/v1alpha1/declared_file.proto";
+import "trogonai/files/types/v1alpha1/file_import_id.proto";
+import "trogonai/files/types/v1alpha1/provider_file_ref.proto";
+import "trogonai/files/types/v1alpha1/provider_location.proto";
+import "trogonai/files/types/v1alpha1/requester_ref.proto";
+
+// The import exists and attempt 1 is open. Genesis of a FileImport stream.
+message FileImportRequested {
+  trogonai.files.types.v1alpha1.FileImportId file_import_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.files.types.v1alpha1.ProviderFileRef provider_ref = 2 [features.field_presence = LEGACY_REQUIRED];
+  // Optional location hint for the fetcher; never authority.
+  trogonai.files.types.v1alpha1.ProviderLocation location_hint = 3;
+  trogonai.files.types.v1alpha1.DeclaredFile declared = 4 [features.field_presence = LEGACY_REQUIRED];
+  // The credentialed connection the import fetches under, named by its
+  // custody project and id. Only the name is recorded: the worker resolves
+  // the current ConnectionRef at fetch time, because its configuration digest
+  // and connector release change on a connector upgrade.
+  trogonai.connections.resources.v1alpha1.ConnectionResourceName connection = 5 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.files.types.v1alpha1.RequesterRef requester_ref = 6 [features.field_presence = LEGACY_REQUIRED];
+  // The size cap in force when the import was requested.
+  uint64 max_bytes = 7 [features.field_presence = LEGACY_REQUIRED];
+}

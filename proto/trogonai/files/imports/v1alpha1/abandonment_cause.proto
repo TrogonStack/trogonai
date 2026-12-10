@@ -1,0 +1,14 @@
+edition = "2024";
+
+package trogonai.files.imports.v1alpha1;
+
+// Why the sweeper may close an open attempt (ADR#0108, section 6).
+enum AbandonmentCause {
+  ABANDONMENT_CAUSE_UNSPECIFIED = 0;
+  // A started attempt whose attempt_deadline is before the sweeper's
+  // observed_at.
+  ABANDONMENT_CAUSE_DEADLINE_PASSED = 1;
+  // An attempt that was never started and whose opening event ran out of
+  // deliveries.
+  ABANDONMENT_CAUSE_DELIVERIES_EXHAUSTED = 2;
+}
