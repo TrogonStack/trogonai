@@ -13,12 +13,8 @@ use trogon_decider_nats::TROGON_EVENT_TYPE;
 use trogon_decider_runtime::{CommandExecution, Headers};
 use trogonai_proto::board::tasks::v1::{self, __buffa::oneof::task_claim_event::Event};
 
-use super::{ClaimNext, Reservation, TaskQueue, clock_ms, load};
+use super::{ClaimNext, TaskQueue, clock_ms};
 use crate::{Family, board_id, thread_revision::is_revision_conflict};
-
-#[derive(Debug, thiserror::Error)]
-#[error("legacy claim winner has no matching thread grant")]
-pub struct LegacyClaimCorruptError;
 
 /// Outcome of a claim retention pass.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -77,7 +73,6 @@ fn grant(req: &ClaimNext, pin: &v1::ClaimPinned, can_write_locked: bool, actor_i
 
 pub(super) enum Opening {
     Existing,
-    WinnerOnly,
     FirstPin(v1::ClaimPinned),
 }
 
@@ -172,14 +167,7 @@ impl TaskQueue<'_> {
         for id in ids {
             let history = self.claim_history(board, &id).await?;
             let settled = match &history.state {
-                TaskClaimState::Won { request, .. } => {
-                    history.last_time_ms.is_some_and(|at| at <= cutoff_ms)
-                        && self
-                            .needs
-                            .get(super::reservation_key(board, &request.actor, &request.key))
-                            .await?
-                            .is_none()
-                }
+                TaskClaimState::Won { .. } => history.last_time_ms.is_some_and(|at| at <= cutoff_ms),
                 _ => false,
             };
             if !settled {
@@ -205,14 +193,11 @@ impl TaskQueue<'_> {
         &self,
         board: &str,
         id: &str,
-        key: &str,
         req: &ClaimNext,
         manage: bool,
         workload: bool,
     ) -> Result<Option<Opening>> {
-        if !matches!(self.claim_state(board, id).await?.0, TaskClaimState::Empty)
-            || self.needs.get(key).await?.is_some()
-        {
+        if !matches!(self.claim_state(board, id).await?.0, TaskClaimState::Empty) {
             return Ok(Some(Opening::Existing));
         }
         self.tick(board).await?;
@@ -227,76 +212,36 @@ impl TaskQueue<'_> {
         })))
     }
 
-    pub(super) async fn open_claim(
-        &self,
-        board: &str,
-        id: &str,
-        key: &str,
-        req: &ClaimNext,
-        mode: Opening,
-    ) -> Result<bool> {
-        let (revision, legacy) = load::<Reservation>(&self.needs, key).await?;
-        let recover_winner_only = matches!(mode, Opening::WinnerOnly);
-        let mut command = OpenTaskClaim {
+    pub(super) async fn open_claim(&self, board: &str, id: &str, req: &ClaimNext, mode: Opening) -> Result<bool> {
+        let command = OpenTaskClaim {
             subject_id: id.into(),
             request: opening(req),
             candidate: match mode {
                 Opening::FirstPin(pin) => Some(pin),
-                _ => None,
+                Opening::Existing => None,
             },
-            won: false,
         };
-        if let Some(record) = &legacy {
-            ensure!(&record.request == req, ClaimError::KeyConflict);
-            if let Some(candidate) = &record.candidate {
-                let pin = v1::ClaimPinned {
-                    attempt: 1,
-                    thread: candidate.thread.clone(),
-                    root_revision: candidate.revision,
-                    now_ms: clock_ms()?,
-                };
-                let thread = self.store.thread_state(board, &pin.thread).await?;
-                let expected = grant(req, &pin, false, false).fingerprint()?;
-                command.won = thread
-                    .receipt(&req.actor, &format!("board.claim-next.{}", req.idempotency_key))
-                    .is_some_and(|r| r.fingerprint.as_slice() == expected);
-                command.candidate = Some(pin);
-            }
-            ensure!(!record.won || command.won, LegacyClaimCorruptError);
-        }
-        ensure!(
-            !recover_winner_only || command.won,
-            board_domain::task::TaskError::InvalidDuration
-        );
         let adapter = self.store.aggregate(board, Family::TaskClaim)?;
         match CommandExecution::new(&adapter, &command)
             .with_headers(Headers::from_entries([("board", board)])?)
             .execute()
             .await
         {
-            Ok(_) => (),
+            Ok(_) => Ok(true),
             Err(error) => {
                 let error = anyhow::Error::from(error);
-                if !matches!(
+                if matches!(
                     error.chain().find_map(|cause| cause.downcast_ref::<ClaimError>()),
                     Some(ClaimError::AlreadyApplied)
                 ) {
-                    if is_revision_conflict(&error) {
-                        return Ok(false);
-                    }
-                    return Err(error);
+                    Ok(true)
+                } else if is_revision_conflict(&error) {
+                    Ok(false)
+                } else {
+                    Err(error)
                 }
             }
         }
-        if legacy.is_some()
-            && let Err(error) = self.needs.delete_expect_revision(key, Some(revision)).await
-        {
-            let (_, remaining) = load::<Reservation>(&self.needs, key).await?;
-            if remaining.is_some() {
-                return Err(error.into());
-            }
-        }
-        Ok(true)
     }
 
     pub(super) async fn advance_claim(&self, board: &str, id: &str, transition: impl Into<Event>) -> Result<()> {
