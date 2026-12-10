@@ -870,6 +870,31 @@ impl Machine {
         Ok(())
     }
 
+    pub(crate) fn rev64_vector(&mut self, _op: u32) -> Result<(), Fault> {
+        let lane_bits = 8 << ((_op >> 22) & 3);
+        if lane_bits == 64 {
+            return Err(Fault::Instruction {
+                pc: self.cpu.pc,
+                op: _op,
+            });
+        }
+        self.cpu.require_simd()?;
+        let vector_bits = if _op & (1 << 30) == 0 { 64 } else { 128 };
+        let lanes_per_doubleword = 64 / lane_bits;
+        let mask = (1u128 << lane_bits) - 1;
+        let source = self.cpu.vectors[((_op >> 5) & 31) as usize];
+        let mut result = 0;
+        for doubleword in (0..vector_bits).step_by(64) {
+            for lane in 0..lanes_per_doubleword {
+                let source_offset = doubleword + (lanes_per_doubleword - 1 - lane) * lane_bits;
+                let value = (source >> source_offset) & mask;
+                result |= value << (doubleword + lane * lane_bits);
+            }
+        }
+        self.cpu.vectors[(_op & 31) as usize] = result;
+        Ok(())
+    }
+
     pub(crate) fn shift_vector(&mut self, op: u32) -> Result<(), Fault> {
         let lane_bits = 8 << ((op >> 22) & 3);
         let vector_bits = if op & (1 << 30) == 0 { 64 } else { 128 };
