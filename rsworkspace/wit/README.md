@@ -122,6 +122,14 @@ The native agent (`ask`, `acp`, and the TUI) reads the same layout from
 startup and refuses to start when the directory is missing or a part cannot
 be read.
 
+The native agent also reads two optional layers that replace parts for some
+models only ([ADR#0103](../../docs/adr/0103-model-differences-live-in-profiles-and-guidance-stays-shared-unless-measured.md)):
+`families/<family>/<part>.md`, where the family is `anthropic`, `openai`,
+`gemini`, `grok`, `zai` or `unknown`, and `models/<model id>/<part>.md`,
+where a model id with slashes is a nested path. A model's own parts win over
+its family's, and its family's over the directory's own. Each turn runs under
+the parts for the model it is sent to.
+
 The definition can also travel inside the component instead of coming from
 the host. `trogonai-definitions-builtin.wasm` exports `definitions` and serves
 the shipped text, and `mise run harness:components` composes it into the core

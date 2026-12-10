@@ -168,3 +168,11 @@ fn a_model_alone_ignores_what_its_route_would_say() {
         ModelFamily::OpenAi
     );
 }
+
+#[test]
+fn every_family_has_a_distinct_name() {
+    let mut names: Vec<&str> = ModelFamily::ALL.into_iter().map(ModelFamily::name).collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), ModelFamily::ALL.len());
+}

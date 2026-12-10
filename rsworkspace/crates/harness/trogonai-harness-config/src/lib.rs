@@ -83,7 +83,8 @@ pub use project_mcp::{
     load_project_mcp_choices, load_project_mcp_choices_from_store,
 };
 pub use prompt::{
-    PromptPolicy, RESPONSE_LANGUAGE_CONTROL, RESPONSE_LANGUAGE_CORRECTION_CONTROL, RESPONSE_LANGUAGE_FAILURE_NOTICE,
+    PromptPolicy, PromptScope, RESPONSE_LANGUAGE_CONTROL, RESPONSE_LANGUAGE_CORRECTION_CONTROL,
+    RESPONSE_LANGUAGE_FAILURE_NOTICE, ResolvedPrompt,
 };
 pub use provider_prompt::{
     ProviderPrompt, build_provider_prompt, build_provider_prompt_for_compaction_window,

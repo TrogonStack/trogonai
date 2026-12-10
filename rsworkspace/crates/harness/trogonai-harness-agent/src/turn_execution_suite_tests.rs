@@ -371,7 +371,7 @@ fn a_recorded_turn_names_the_definition_its_instructions_came_from() {
     let screen = Screen::default();
     let catalog = Catalog::new();
     let surface = Surface;
-    let definition = trogonai_harness_config::PromptPolicy::new("system").digest();
+    let definition = trogonai_harness_config::PromptPolicy::new("system").shared().digest();
     let mut config = a_config();
     config.preamble.definition = Some(definition);
     config.cancel.cancel();

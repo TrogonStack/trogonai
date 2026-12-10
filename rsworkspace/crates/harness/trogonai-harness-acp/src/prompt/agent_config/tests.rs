@@ -201,5 +201,33 @@ fn the_preamble_names_the_definition_its_prompt_came_from() {
 
     let config = build_agent_config(&handles, sections(), None);
 
-    assert_eq!(config.preamble.definition, Some(handles.cfg.prompt_policy.digest()));
+    assert_eq!(
+        config.preamble.definition,
+        Some(handles.cfg.prompt_policy.shared().digest())
+    );
+}
+
+#[test]
+fn a_turn_runs_under_its_models_own_prompt_parts() {
+    use trogonai_harness_config::prompt::{PromptPolicy, PromptScope};
+
+    let mut cfg = crate::fixture::launch_config();
+    // The fixture session runs on gpt-4.
+    let model = trogonai_harness_types::ModelId::new("gpt-4").expect("valid model id");
+    cfg.prompt_policy = PromptPolicy::new("shared prompt").with_variant(
+        PromptScope::Model(model),
+        PromptPolicy::new("this model's prompt").with_turn_guidance("this model's guidance"),
+    );
+    let mut state = crate::server::ServerState::new(cfg, Box::new(Collected::default()), crate::fixture::server_host());
+    state.active_session = Some(active_session());
+    let handles = state.prompt_handles().expect("a session to run in");
+
+    let config = build_agent_config(&handles, sections(), None);
+
+    assert_eq!("this model's prompt", config.preamble.system_prompt);
+    assert_eq!("this model's guidance", config.preamble.turn_guidance);
+    assert_ne!(
+        config.preamble.definition,
+        Some(handles.cfg.prompt_policy.shared().digest())
+    );
 }
