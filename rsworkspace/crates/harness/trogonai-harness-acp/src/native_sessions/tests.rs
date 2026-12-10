@@ -16,9 +16,10 @@ use trogonai_harness_mcp::features::tools::Limits;
 use trogonai_harness_mcp::server_runtime::connect::BareProtocolDiagnostic;
 use trogonai_harness_mcp::server_runtime::published_tools::NoReservedToolNames;
 use trogonai_harness_session::event_log::EventIdentifier;
-use trogonai_harness_session::log::{Boundary, CrashPoints, InterruptedError};
+use trogonai_harness_session::log::{Boundary, CrashPoints, InterruptedError, SessionOpenError};
 use trogonai_harness_session::migration::MigrationSettings;
 use trogonai_harness_session::reply_usage::ReplyUsage;
+use trogonai_harness_session::resume::WritableResumeError;
 use trogonai_harness_types::ImageAttachment;
 use trogonai_harness_types::Profile;
 use trogonai_harness_types::ProviderUsage;
@@ -2408,9 +2409,6 @@ fn a_loaded_session_shows_the_open_turn_as_its_journal_holds_it() {
 
 #[test]
 fn only_a_session_stored_nowhere_here_is_rebuilt_from_its_journal() {
-    use trogonai_harness_session::log::SessionOpenError;
-    use trogonai_harness_session::resume::WritableResumeError;
-
     let missing = ExternalPromptError::Resume(WritableResumeError::Open(SessionOpenError::NotFound));
     // Answered as not found, but the session may still be on disk.
     let unrecognized = ExternalPromptError::Resume(WritableResumeError::TargetChanged);

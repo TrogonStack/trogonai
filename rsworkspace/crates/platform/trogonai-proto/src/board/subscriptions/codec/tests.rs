@@ -18,7 +18,7 @@ fn every_event_case_round_trips_with_public_kind_and_protobuf_type() {
             <v1::ThreadSubscribed as buffa::MessageName>::FULL_NAME,
         ),
         (
-            SubscriptionEventCase::Unsubscribed(Box::new(v1::ThreadUnsubscribed::default())),
+            SubscriptionEventCase::Unsubscribed(Box::default()),
             "subscription.unsubscribed",
             <v1::ThreadUnsubscribed as buffa::MessageName>::FULL_NAME,
         ),

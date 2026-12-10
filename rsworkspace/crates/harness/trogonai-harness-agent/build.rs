@@ -10,19 +10,10 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::{env, fs};
 
-/// The artifacts `trogonai_harness_tool_roles::test_components` loads.
-const ARTIFACTS: [&str; 10] = [
-    "trogonai-workspace-read-tool.wasm",
-    "trogonai-list-files-tool.wasm",
-    "trogonai-grep-tool.wasm",
-    "trogonai-glob-tool.wasm",
-    "trogonai-write-tool.wasm",
-    "trogonai-edit-tool.wasm",
-    "trogonai-create-folder-tool.wasm",
-    "trogonai-delete-tool.wasm",
-    "trogonai-rename-tool.wasm",
-    "trogonai-copy-tool.wasm",
-];
+use constants::ARTIFACTS;
+
+#[path = "build/constants.rs"]
+mod constants;
 
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
@@ -30,6 +21,10 @@ const ARTIFACTS: [&str; 10] = [
         std_env_access,
         reason = "A build script reads the environment Cargo hands it; there is no injected environment to read through."
     )
+)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "A build script runs on the host, which has a file system even when the crate targets wasm32."
 )]
 fn main() -> io::Result<()> {
     let directory = env::var_os("TROGONAI_HARNESS_COMPONENTS_DIR").map_or_else(

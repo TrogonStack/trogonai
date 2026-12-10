@@ -15,6 +15,7 @@ use crate::surface::parse::{LaunchModifiers, WriteFn};
 use crate::surface::test_config::TestConfigDeps;
 use std::path::PathBuf;
 use trogonai_harness_config::context_limits::{Limit, LimitOverride, Name as ContextLimitName};
+use trogonai_harness_config::{DEFAULT_HEADLESS_STEPS, MaxAgentSteps};
 
 /// A [`WriteFn`] that appends every write to a shared buffer, and a
 /// handle to read it back.
@@ -167,7 +168,6 @@ fn workflow_config_does_not_carry_placeholder_gateway_tools() {
 
 #[test]
 fn a_headless_run_whose_launch_sets_no_step_cap_gets_the_headless_one() {
-    use trogonai_harness_config::{DEFAULT_HEADLESS_STEPS, MaxAgentSteps};
     let deps = TestConfigDeps::new();
     let resolver = deps.credential_resolver();
     let mut surface_cfg = deps.config(&resolver);

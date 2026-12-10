@@ -9,12 +9,12 @@ import { enumDesc, fileDesc } from "@bufbuild/protobuf/codegenv2";
  * Describes the file trogonai/platform/key_custody/v1alpha1/capability.proto.
  */
 export const file_trogonai_platform_key_custody_v1alpha1_capability: GenFile = /*@__PURE__*/
-  fileDesc("Cjd0cm9nb25haS9wbGF0Zm9ybS9rZXlfY3VzdG9keS92MWFscGhhMS9jYXBhYmlsaXR5LnByb3RvEiZ0cm9nb25haS5wbGF0Zm9ybS5rZXlfY3VzdG9keS52MWFscGhhMSpVCg1LZXlDYXBhYmlsaXR5Eh4KGktFWV9DQVBBQklMSVRZX1VOU1BFQ0lGSUVEEAASJAogS0VZX0NBUEFCSUxJVFlfRU5WRUxPUEVfV1JBUFBJTkcQAWIIZWRpdGlvbnNw6Qc");
+  fileDesc("Cjd0cm9nb25haS9wbGF0Zm9ybS9rZXlfY3VzdG9keS92MWFscGhhMS9jYXBhYmlsaXR5LnByb3RvEiZ0cm9nb25haS5wbGF0Zm9ybS5rZXlfY3VzdG9keS52MWFscGhhMSp1Cg1LZXlDYXBhYmlsaXR5Eh4KGktFWV9DQVBBQklMSVRZX1VOU1BFQ0lGSUVEEAASJAogS0VZX0NBUEFCSUxJVFlfRU5WRUxPUEVfV1JBUFBJTkcQARIeChpLRVlfQ0FQQUJJTElUWV9KV1NfU0lHTklORxACYghlZGl0aW9uc3DpBw");
 
 /**
  * A typed capability a bound key must support. The baseline is envelope
- * wrapping; a later need adds a typed optional capability rather than widening
- * the baseline into a provider-shaped interface (ADR#0030). Unspecified and
+ * wrapping; JWS signing is a typed optional capability rather than a widening
+ * of the baseline into a provider-shaped interface (ADR#0030). Unspecified and
  * unknown values are invalid.
  *
  * @generated from enum trogonai.platform.key_custody.v1alpha1.KeyCapability
@@ -29,6 +29,11 @@ export enum KeyCapability {
    * @generated from enum value: KEY_CAPABILITY_ENVELOPE_WRAPPING = 1;
    */
   ENVELOPE_WRAPPING = 1,
+
+  /**
+   * @generated from enum value: KEY_CAPABILITY_JWS_SIGNING = 2;
+   */
+  JWS_SIGNING = 2,
 }
 
 /**

@@ -321,7 +321,11 @@ async fn built_core_completes_a_provider_prompt_with_usage() -> anyhow::Result<(
                 "system prefix source {prefix:?} is missing from {messages:?}"
             );
         }
-        assert_eq!(messages.last(), Some(&ProviderMessage::user("complete")));
+        let last = messages
+            .last()
+            .and_then(ProviderMessage::content)
+            .map(support::runtime_note::without_note);
+        assert_eq!(last, Some("complete"));
     }
     assert_eq!(
         state.total_input_tokens, 7,
@@ -990,7 +994,7 @@ async fn persistent_shell_approval_built_core_refuses_an_unavailable_shell_befor
             _ => None,
         })
         .expect("the model receives the exact unavailable shell result");
-    let unavailable: serde_json::Value = serde_json::from_str(refusal.0)
+    let unavailable: serde_json::Value = serde_json::from_str(support::runtime_note::without_note(refusal.0))
         .unwrap_or_else(|error| panic!("the shell refusal must be structured JSON: {error}; {refusal:?}"));
     assert_eq!(unavailable["error"]["tool"], "shell", "{refusal:?}");
     assert_eq!(unavailable["error"]["code"], "unavailable", "{refusal:?}");
@@ -2613,7 +2617,8 @@ fn image_conversation(request: &ProviderRequest) -> Vec<trogonai_harness_types::
         .filter(|m| m.role() != trogonai_harness_types::Role::System)
         .cloned()
         .map(|mut message| {
-            if let trogonai_harness_types::Message::User { images, .. } = &mut message {
+            if let trogonai_harness_types::Message::User { content, images } = &mut message {
+                *content = support::runtime_note::without_note(content).to_owned();
                 for image in images {
                     image.snapshot_path = Some(format!(
                         "images/{}",
