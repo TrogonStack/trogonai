@@ -1308,19 +1308,27 @@ fn the_browser_flow_still_needs_an_authorization_endpoint() {
 
 /// Prints one grant and remembers the command it was asked to run.
 struct GrantProgram {
-    reply: ProcessOutput,
+    /// What the program printed, or nothing when its run was cancelled.
+    reply: Option<ProcessOutput>,
     seen: std::sync::Mutex<Vec<Command>>,
 }
 
 impl GrantProgram {
     fn printing(status: ExitStatus, stdout: &str) -> Arc<Self> {
         Arc::new(Self {
-            reply: ProcessOutput {
+            reply: Some(ProcessOutput {
                 status,
                 stdout: stdout.as_bytes().to_vec(),
                 stderr: Vec::new(),
                 completeness: OutputCompleteness::Complete,
-            },
+            }),
+            seen: std::sync::Mutex::default(),
+        })
+    }
+
+    fn cancelled() -> Arc<Self> {
+        Arc::new(Self {
+            reply: None,
             seen: std::sync::Mutex::default(),
         })
     }
@@ -1334,7 +1342,7 @@ impl GrantProgram {
 impl ProcessSpawn for GrantProgram {
     async fn run(&self, command: Command) -> Result<ProcessOutput, ProcessError> {
         self.seen.lock().expect("a test lock").push(command);
-        Ok(self.reply.clone())
+        self.reply.clone().ok_or(ProcessError::Cancelled)
     }
 }
 
@@ -1448,4 +1456,46 @@ fn a_secret_method_with_no_client_is_refused_before_anything_is_sent() {
         Err(AuthorizationError::ClientSecretMissing)
     );
     assert!(form.body().expose().is_empty());
+}
+
+#[test]
+fn a_cancelled_grant_command_is_reported_as_cancelled() {
+    let http = workload_transport(None);
+
+    assert_eq!(
+        run_workload_command(&http, Some(GrantProgram::cancelled())).err(),
+        Some(AuthorizationError::Cancelled)
+    );
+    assert_eq!(http.sent().len(), 2, "no token request was made");
+}
+
+#[test]
+fn a_workload_token_keeps_held_scopes_and_adds_the_demanded_ones() {
+    let http = workload_transport(Some(ScriptedReply::json(
+        r#"{"access_token":"access-wag","token_type":"Bearer","expires_in":300}"#,
+    )));
+    let challenge = Challenge {
+        scope: Some("write".to_owned()),
+        insufficient_scope: true,
+        ..Challenge::default()
+    };
+    let config = ClientConfig {
+        scopes: vec!["read".to_owned()],
+        ..config()
+    };
+    let options = AuthorizationOptions {
+        previous_scope: Some("read admin"),
+        ..options(&challenge, &config)
+    };
+    let cancel = CancelToken::default();
+
+    let AuthorizationResult::Credentials(issued) =
+        block_on(authorizer(&http).authorize_workload(&options, &FixedGrant, &cancel)).expect("the exchange")
+    else {
+        panic!("the exchange produced a credential");
+    };
+
+    let body = body_text(http.sent().last().expect("a token request"));
+    assert!(body.contains("scope=read%20admin%20write"), "{body}");
+    assert_eq!(issued.scope, "read admin write");
 }

@@ -8,7 +8,7 @@
 //! the next refusal is answered with a fresh grant.
 
 use async_trait::async_trait;
-use trogonai_harness_host::{CancelToken, Command, ProcessSpawn};
+use trogonai_harness_host::{CancelToken, Command, ProcessError, ProcessSpawn};
 use trogonai_harness_types::Credential;
 
 use super::constants::{GRANT_COMMAND_TIMEOUT, JWT_BEARER_GRANT, WAG_AUDIENCE_VARIABLE};
@@ -16,6 +16,7 @@ use super::{
     AuthorizationError, AuthorizationOptions, Authorizer, Discovered, Discovery, Form, Method, Payload, Redirects,
     access_token, discover, optional_text_or, read_token_response, still_wanted, token_expires_at,
 };
+use crate::auth_metadata::requested_scope;
 use crate::credentials::{AuthorizationResult, Credentials};
 use crate::streamable_http::now_ms;
 
@@ -57,7 +58,13 @@ impl WorkloadGrantSource for CommandGrantSource<'_> {
             .spawn
             .run_cancellable(command, cancel)
             .await
-            .map_err(|_| unavailable("the grant command could not be run"))?;
+            .map_err(|error| match error {
+                ProcessError::Cancelled => AuthorizationError::Cancelled,
+                ProcessError::Timeout(_) => unavailable("the grant command timed out"),
+                ProcessError::NotFound(_) | ProcessError::SpawnFailed(_) => {
+                    unavailable("the grant command could not be run")
+                }
+            })?;
         if !output.status.is_success() {
             return Err(unavailable("the grant command failed"));
         }
@@ -121,13 +128,17 @@ impl Authorizer {
 
         let assertion = source.grant(&metadata.issuer, cancel).await?;
         still_wanted(cancel)?;
-        // Ask only for what was configured or demanded; a platform that
-        // asserts scopes, or a server with a default, settles the rest.
-        let scope = if options.config.scopes.is_empty() {
-            options.challenge.scope.clone()
-        } else {
-            Some(options.config.scopes.join(" "))
-        };
+        // Keep what was held and widen it by what was demanded or configured,
+        // as the browser flow does. The server's advertised scopes are not
+        // added: a platform that asserts scopes, or a server with a default,
+        // settles the rest. No refresh token is wanted.
+        let scope = requested_scope(
+            &options.config.scopes,
+            options.challenge.scope.as_deref(),
+            &[],
+            options.previous_scope,
+            false,
+        )?;
         let mut form = Form::new();
         form.append_text("grant_type", JWT_BEARER_GRANT);
         form.append("assertion", assertion.expose().as_bytes());
@@ -146,6 +157,7 @@ impl Authorizer {
                 Redirects::Returned,
             )
             .await?;
+        still_wanted(cancel)?;
         let (object, token_type) = read_token_response(&response)?;
         Ok(AuthorizationResult::Credentials(Box::new(Credentials {
             endpoint,

@@ -247,7 +247,13 @@ impl ServerHealthFacts<'_> {
                 .aggregate_retry_attempt(self.catalogs.restart_attempts),
             retry_in_ms: health::retry_delay(self.catalogs.metadata.aggregate_next_retry(), captured_at_ms),
             last_successful_discovery_ms: self.catalogs.last_successful_discovery_ms,
-            failure: health_failure_for_state(&self.config, connection, authentication, self.identity.configured_name),
+            failure: health_failure_for_state(
+                self.config.required,
+                self.config.workload_grant,
+                connection,
+                authentication,
+                self.identity.configured_name,
+            ),
         }
     }
 }
@@ -295,7 +301,13 @@ pub fn snapshot_before_discovery_publication(
         retry_attempt: 0,
         retry_in_ms: None,
         last_successful_discovery_ms: None,
-        failure: health_failure_for_state(&config, connection, authentication, configured_name),
+        failure: health_failure_for_state(
+            config.required,
+            config.workload_grant,
+            connection,
+            authentication,
+            configured_name,
+        ),
     }
 }
 

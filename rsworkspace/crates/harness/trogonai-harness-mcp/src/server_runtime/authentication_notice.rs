@@ -7,7 +7,7 @@ use crate::server_runtime::catalog::ServerState;
 use crate::server_runtime::health_snapshot::server_health_facts;
 use crate::server_runtime::published_tools::is_identifier_byte;
 use crate::server_runtime::server::McpServer;
-use crate::server_runtime::server_health::WORKLOAD_GRANT_REFUSED;
+use crate::server_runtime::server_health::constants::WORKLOAD_GRANT_REFUSED;
 
 /// The caller that can perform a remedy advertised beside an unavailable server.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
