@@ -7,5 +7,6 @@ workspace_crate(
         "broker_args": {"tags": ["requires-network"]},
         "broker_service": {"tags": ["requires-network"]},
         "nats_stores": {"tags": ["requires-network"]},
+        "workload_grant": {"tags": ["requires-network"]},
     },
 )

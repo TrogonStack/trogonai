@@ -33,11 +33,14 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 tracing = { workspace = true }
+trogon-key-management = { workspace = true }
 trogon-sandbox-contract = { workspace = true }
 trogon-sandbox-observability = { workspace = true }
 trogon-sandbox-protocol = { workspace = true }
+trogon-wag-issuer = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+trogon-key-management = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "process", "io-util", "net"] }
 trogon-nats = { workspace = true, features = ["test-support"] }

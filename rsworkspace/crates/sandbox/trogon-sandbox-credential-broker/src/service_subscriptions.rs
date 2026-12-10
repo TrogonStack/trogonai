@@ -15,6 +15,7 @@ enum Verb {
     Issue,
     Revoke,
     Rotate,
+    Grant,
 }
 
 /// The broker service's live subscriptions, ready to be served.
@@ -24,6 +25,7 @@ pub struct ServiceSubscriptions {
     issue: Subscriber,
     revoke: Subscriber,
     rotate: Subscriber,
+    grant: Subscriber,
 }
 
 impl ServiceSubscriptions {
@@ -33,6 +35,7 @@ impl ServiceSubscriptions {
         issue: Subscriber,
         revoke: Subscriber,
         rotate: Subscriber,
+        grant: Subscriber,
     ) -> Self {
         Self {
             service,
@@ -40,6 +43,7 @@ impl ServiceSubscriptions {
             issue,
             revoke,
             rotate,
+            grant,
         }
     }
 
@@ -51,10 +55,11 @@ impl ServiceSubscriptions {
             issue,
             revoke,
             rotate,
+            grant,
         } = self;
         let mut requests = select(
             select(issue.map(|m| (Verb::Issue, m)), revoke.map(|m| (Verb::Revoke, m))),
-            rotate.map(|m| (Verb::Rotate, m)),
+            select(rotate.map(|m| (Verb::Rotate, m)), grant.map(|m| (Verb::Grant, m))),
         );
         let mut handlers = JoinSet::new();
         tokio::pin!(shutdown);
@@ -90,6 +95,7 @@ impl ServiceSubscriptions {
             Verb::Issue => service.issue(subject, &message.payload).await?,
             Verb::Revoke => service.revoke(&message.payload).await?,
             Verb::Rotate => service.rotate(subject, &message.payload).await?,
+            Verb::Grant => service.grant(subject, &message.payload).await?,
         };
         client.publish(reply, Bytes::from(payload)).await?;
         Ok(())

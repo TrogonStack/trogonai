@@ -7,6 +7,8 @@ pub enum ServiceError {
     UnexpectedSubject,
     #[error("the subject names no tenant")]
     MissingTenant,
+    #[error("the subject names no agent")]
+    MissingAgent,
     #[error("the subject names an unknown credential provider")]
     Provider(#[from] CredentialProviderError),
     #[error("the subject names an invalid tenant")]

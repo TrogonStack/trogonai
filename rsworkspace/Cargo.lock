@@ -13188,10 +13188,12 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "trogon-key-management",
  "trogon-nats",
  "trogon-sandbox-contract",
  "trogon-sandbox-observability",
  "trogon-sandbox-protocol",
+ "trogon-wag-issuer",
  "uuid",
 ]
 

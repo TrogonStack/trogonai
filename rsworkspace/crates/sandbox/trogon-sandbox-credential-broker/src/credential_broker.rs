@@ -6,13 +6,14 @@ use tracing::{info, warn};
 use trogon_sandbox_contract::{
     CredentialAck, CredentialAuditEvent, CredentialError, CredentialId, CredentialIssueRequest,
     CredentialIssueResponse, CredentialProvider, CredentialRevokeRequest, CredentialRotateRequest, CredentialScope,
-    LeaseRecord, ShortLivedToken, TenantId, TokenId,
+    LeaseRecord, ShortLivedToken, TenantId, TokenId, WorkloadGrantRequest, WorkloadGrantResponse,
 };
 
 use crate::{
     AuditLogger, BrokerSetupError, CommittedPolicyStore, CredentialMaterial, CredentialStore, CredentialStoreError,
     CredentialSummary, FenceMode, FenceRefusalError, GitCredential, GitCredentialBinding, JetStreamAuditLogger,
-    KmsProvider, NatsKvCommittedPolicies, NatsKvCredentialStore, NatsKvTokenStore, TokenStore, check_fence,
+    KmsProvider, NatsKvCommittedPolicies, NatsKvCredentialStore, NatsKvTokenStore, TokenStore, WorkloadGrants,
+    check_fence,
 };
 
 fn backend(error: impl std::fmt::Display) -> CredentialError {
@@ -28,6 +29,7 @@ pub struct CredentialBroker {
     pub audit: Arc<dyn AuditLogger>,
     policies: Option<Arc<dyn CommittedPolicyStore>>,
     fence_mode: FenceMode,
+    grants: WorkloadGrants,
 }
 
 impl CredentialBroker {
@@ -42,6 +44,7 @@ impl CredentialBroker {
             audit,
             policies: None,
             fence_mode: FenceMode::default(),
+            grants: WorkloadGrants::default(),
         }
     }
 
@@ -71,6 +74,35 @@ impl CredentialBroker {
     pub fn with_fence_mode(mut self, mode: FenceMode) -> Self {
         self.fence_mode = mode;
         self
+    }
+
+    /// Signs Workload Authorization Grants with `grants`. Without it every grant request is refused.
+    pub fn with_grants(mut self, grants: WorkloadGrants) -> Self {
+        self.grants = grants;
+        self
+    }
+
+    /// Signs a grant for `agent` of `tenant`. The caller must have authenticated the agent; see
+    /// [`BrokerService::grant`](crate::BrokerService::grant).
+    pub async fn grant(
+        &self,
+        tenant: &TenantId,
+        agent: &str,
+        request: &WorkloadGrantRequest,
+    ) -> Result<WorkloadGrantResponse, CredentialError> {
+        let now = SystemTime::now();
+        let (subject, response) = self.grants.issue(tenant, agent, request, now).await?;
+        info!(%tenant, %subject, resource = %request.resource, "signed workload authorization grant");
+        self.audit(CredentialAuditEvent::GrantIssued {
+            tenant: tenant.clone(),
+            subject,
+            resource: request.resource.clone(),
+            audience: request.audience.clone(),
+            expires_at: response.expires_at,
+            at: now,
+        })
+        .await;
+        Ok(response)
     }
 
     pub async fn issue(
