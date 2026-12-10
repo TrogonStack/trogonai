@@ -40,10 +40,15 @@ provider location in two integrations cannot collide. The binding aggregate's
 stream id is a deterministic hash of the integration and location, and its
 events are written through `CommandExecution` like every other Board fact.
 
-Only a caller with current Board management authority can bind or unbind a
-location. The gateway never learns a board id and never writes this mapping.
-This keeps provider routing under the tenant's control while leaving the
-gateway a dumb ingress.
+Only a caller with current Board management authority can bind, unbind, or
+list the locations bound to a board. Unbinding names the board, and a location
+bound to another board is refused rather than silently moved. Binding an
+already bound location to the same board and unbinding an unbound location
+both succeed without writing an event; the decider and the stream-unchanged
+precondition make the change idempotent, so an operator can bind, unbind, and
+bind again at once. The gateway never learns a board id and never writes this
+mapping. This keeps provider routing under the tenant's control while leaving
+the gateway a dumb ingress.
 
 ### 2. A source translator produces commands; a generic runtime owns delivery
 
@@ -100,7 +105,8 @@ position was never noted falls back to reading the history.
 
 Each record expires a fixed time after it is recorded. The default is 30 days,
 and each tenant stream binding can set its own value. Expiry is decider state,
-not a store side effect, in line with ADR#0029: an expired record stops being
+not a store side effect, in line with
+[ADR#0029](0029-decider-retention-and-truncation-watermark.md): an expired record stops being
 listed at once, and a prune writes one expiry event per expired record. Board
 prunes on a schedule, once an hour for each binding, and also prunes in the
 same decision whenever it records, dismisses, or settles a replay. One
@@ -120,14 +126,15 @@ in state. Such a record also kept no delivery, so it cannot be replayed. To
 act on one, dismiss it and recover the delivery from the gateway stream
 directly.
 
-Operators have three actions, exposed on the store next to binding and
-unbinding:
+Operators have three actions, exposed next to binding and unbinding (see
+section 4 for the operator surface):
 
 - List returns the open records: not dismissed, not replayed, not expired.
 - Dismiss marks an open record resolved without running it.
 - Replay runs the kept delivery through the same translator, binding
   resolution, connector identity, and executor as live traffic. Each attempt
-  uses command ids derived from the record and its attempt number, so it never
+  uses command ids derived from the record, the time it was written, and its
+  attempt number, so it never
   collides with the original delivery's ids, and a replay interrupted before it
   settles reuses the same ids when it runs again. A successful attempt resolves
   the record. A failed attempt keeps the record open and replaces its reason
@@ -139,16 +146,61 @@ unbinding:
   settle.
 
 The ids of the record, dismiss, and replay-outcome commands include the time
-the record was written. A delivery recorded again after its earlier record
-expired is a new record, so its actions are not mistaken for repeats of the
-earlier record's actions.
+the record was written, and the dismiss and replay-outcome events carry that
+time too. A delivery recorded again after its earlier record expired is a new
+record, so its actions are not mistaken for repeats of the earlier record's
+actions, and an action that names the earlier record is refused as not
+recorded instead of resolving the newer one. An operator may pass the time a
+listed record was written to make sure the action lands on that record, and a
+dismissal reports the time of the record it resolved.
+Events written before actions named their record carry zero and still apply
+to the open record.
+
+A replay needs the event that recorded the delivery. If that event is no
+longer in `BOARD_EVENTS`, for example because the stream's own retention
+removed it while a snapshot still holds the record, replay fails with a
+distinct "recorded event missing" error rather than calling the record
+unreplayable. The operator then dismisses it and recovers the delivery from
+the gateway stream directly.
 
 All three need the tenant management role held directly by the caller, the
 same role a binding change needs. Replay also needs Board management on every
 board the delivery writes to, checked before any command runs. A denied
 replay records nothing.
 
-### 4. Ordering is handled per source, not by shared keyed sequencing
+### 4. Operators manage ingress through Board RPCs
+
+The Board service exposes the binding and poison actions as RPCs, and the
+`board gateway` CLI command calls them:
+
+| RPC | HTTP | Scope |
+| --- | --- | --- |
+| `BindGatewayLocation` | `POST /v1/boards/{board_id}/gateway-bindings:bind` | board |
+| `UnbindGatewayLocation` | `POST /v1/boards/{board_id}/gateway-bindings:unbind` | board |
+| `ListGatewayBindings` | `GET /v1/boards/{board_id}/gateway-bindings` | board |
+| `ListGatewayPoisonRecords` | `GET /v1/gateway-integrations/{source}/{integration_id}/poison-records` | tenant |
+| `DismissGatewayPoisonRecord` | `POST .../poison-records/{delivery_id}:dismiss` | tenant |
+| `ReplayGatewayPoisonRecord` | `POST .../poison-records/{delivery_id}:replay` | tenant |
+
+A location is typed on the wire as either a Slack team and channel or a
+GitHub repository id, and every request names the integration it belongs to.
+The RPCs reuse the store's authorization: board management for the binding
+calls, and the directly held tenant management role for the poison calls,
+with replay also resolving the operator on every board the delivery writes to
+and checking board management there, the same way a binding change does, so
+a grant held through a group counts.
+
+Replay runs inside the Board process that consumes the integration. A running
+gateway ingress registers its replayer for each integration it consumes, and
+the registration ends when the ingress stops. While another running ingress
+still consumes the integration, replay goes through that one. A replay
+request for an integration that no running ingress consumes fails with a
+failed-precondition status and records nothing. Errors map to statuses by
+meaning: a missing binding or record is not found, a record that is resolved,
+expired, unreplayable, or whose recorded event is gone is a failed
+precondition, and a concurrent replay that lost the race is aborted.
+
+### 5. Ordering is handled per source, not by shared keyed sequencing
 
 The runtime does not sequence deliveries by provider location. Every imported
 message carries a source version: the Slack message timestamp, or the GitHub
@@ -167,7 +219,7 @@ arrives before its root retries until the root exists. If the root never
 arrives within the retry budget, the reply becomes a poison record that an
 operator can replay once the root is present.
 
-### 5. The TypeScript inbound path retires with the source implementations
+### 6. The TypeScript inbound path retires with the source implementations
 
 Once the Slack and GitHub translators cover provider posts, edits, deletions,
 reactions, labels, links, and Slack reply imports, Board removes the
@@ -182,7 +234,7 @@ Board-to-provider delivery and compatibility reads, not inbound provider
 admission. Modules shared with outbound delivery are not removed merely
 because an inbound caller went away.
 
-### 4. Business facts go through deciders; job bookkeeping does not
+### 7. Business facts go through deciders; job bookkeeping does not
 
 Every Board business fact goes through a decider, including connector
 delivery receipts such as the copy of a Board reply posted to Slack. A
@@ -215,8 +267,6 @@ records keep their decider from section 2 because operators audit them.
 
 - Should a future migration tool support replaying a retained gateway stream
   into a newly created durable, with an explicit operator confirmation?
-- Should list, dismiss, and replay also get an RPC surface? Today they are
-  store operations, like binding and unbinding.
 
 ## References
 

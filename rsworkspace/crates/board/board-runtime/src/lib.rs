@@ -253,6 +253,7 @@ pub struct Store {
     fail_deletion_catch_up: bool,
     deletions: std::sync::Arc<issues::deletion::DeletionProjection>,
     board_stores: Option<std::sync::Arc<board_stores::BoardStores>>,
+    gateway_replayers: gateway_ingress::GatewayReplayers,
     lookup_buckets: std::sync::Arc<tokio::sync::OnceCell<lookup::LookupBuckets>>,
     attachment_blobs: std::sync::Arc<tokio::sync::OnceCell<jetstream::object_store::ObjectStore>>,
     attachment_refs: std::sync::Arc<tokio::sync::OnceCell<kv::Store>>,
@@ -303,6 +304,7 @@ impl Store {
             #[cfg(feature = "test-support")]
             fail_deletion_catch_up: false,
             board_stores: None,
+            gateway_replayers: Default::default(),
             lookup_buckets: Default::default(),
             attachment_blobs: Default::default(),
             attachment_refs: Default::default(),

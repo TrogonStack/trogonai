@@ -3993,6 +3993,11 @@ pub struct GatewayPoisonDismissedView<'a> {
     pub delivery_id: &'a str,
     /// Field 2: `dismissed_at_ms`
     pub dismissed_at_ms: u64,
+    /// The `recorded_at_ms` of the record it resolves. Zero on dismissals
+    /// written before actions named their record.
+    ///
+    /// Field 3: `recorded_at_ms`
+    pub recorded_at_ms: u64,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -4060,6 +4065,13 @@ impl<'a> ::buffa::MessageView<'a> for GatewayPoisonDismissedView<'a> {
                 view.dismissed_at_ms = ::buffa::types::decode_uint64(&mut cur)?;
                 view.__buffa_required_seen_0 |= 2u64;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.recorded_at_ms = ::buffa::types::decode_uint64(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -4088,6 +4100,7 @@ impl<'a> ::buffa::MessageView<'a> for GatewayPoisonDismissedView<'a> {
         ::core::result::Result::Ok(super::super::GatewayPoisonDismissed {
             delivery_id: self.delivery_id.to_string(),
             dismissed_at_ms: self.dismissed_at_ms,
+            recorded_at_ms: self.recorded_at_ms,
             ..::core::default::Default::default()
         })
     }
@@ -4100,6 +4113,10 @@ impl<'a> ::buffa::ViewEncode<'a> for GatewayPoisonDismissedView<'a> {
         let mut size = 0u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.delivery_id) as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.dismissed_at_ms) as u64;
+        if self.recorded_at_ms != 0u64 {
+            size
+                += 1u64 + ::buffa::types::uint64_encoded_len(self.recorded_at_ms) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -4112,6 +4129,9 @@ impl<'a> ::buffa::ViewEncode<'a> for GatewayPoisonDismissedView<'a> {
         use ::buffa::Enumeration as _;
         ::buffa::types::put_string_field(1u32, &self.delivery_id, buf);
         ::buffa::types::put_uint64_field(2u32, self.dismissed_at_ms, buf);
+        if self.recorded_at_ms != 0u64 {
+            ::buffa::types::put_uint64_field(3u32, self.recorded_at_ms, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -4140,6 +4160,13 @@ impl<'__a> ::serde::Serialize for GatewayPoisonDismissedView<'__a> {
                 .serialize_entry(
                     "dismissedAtMs",
                     &::buffa::json_helpers::ProtoJson(&self.dismissed_at_ms),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.recorded_at_ms) {
+            __map
+                .serialize_entry(
+                    "recordedAtMs",
+                    &::buffa::json_helpers::ProtoJson(&self.recorded_at_ms),
                 )?;
         }
         __map.end()
@@ -4247,6 +4274,14 @@ impl GatewayPoisonDismissedOwnedView {
     pub fn dismissed_at_ms(&self) -> u64 {
         self.0.reborrow().dismissed_at_ms
     }
+    /// The `recorded_at_ms` of the record it resolves. Zero on dismissals
+    /// written before actions named their record.
+    ///
+    /// Field 3: `recorded_at_ms`
+    #[must_use]
+    pub fn recorded_at_ms(&self) -> u64 {
+        self.0.reborrow().recorded_at_ms
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<GatewayPoisonDismissedView<'static>>>
 for GatewayPoisonDismissedOwnedView {
@@ -4287,6 +4322,11 @@ pub struct GatewayPoisonReplayedView<'a> {
     pub attempt: u64,
     /// Field 3: `replayed_at_ms`
     pub replayed_at_ms: u64,
+    /// The `recorded_at_ms` of the record it resolves. Zero on replays written
+    /// before actions named their record.
+    ///
+    /// Field 4: `recorded_at_ms`
+    pub recorded_at_ms: u64,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -4370,6 +4410,13 @@ impl<'a> ::buffa::MessageView<'a> for GatewayPoisonReplayedView<'a> {
                 view.replayed_at_ms = ::buffa::types::decode_uint64(&mut cur)?;
                 view.__buffa_required_seen_0 |= 4u64;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.recorded_at_ms = ::buffa::types::decode_uint64(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -4399,6 +4446,7 @@ impl<'a> ::buffa::MessageView<'a> for GatewayPoisonReplayedView<'a> {
             delivery_id: self.delivery_id.to_string(),
             attempt: self.attempt,
             replayed_at_ms: self.replayed_at_ms,
+            recorded_at_ms: self.recorded_at_ms,
             ..::core::default::Default::default()
         })
     }
@@ -4412,6 +4460,10 @@ impl<'a> ::buffa::ViewEncode<'a> for GatewayPoisonReplayedView<'a> {
         size += 1u64 + ::buffa::types::string_encoded_len(&self.delivery_id) as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.attempt) as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.replayed_at_ms) as u64;
+        if self.recorded_at_ms != 0u64 {
+            size
+                += 1u64 + ::buffa::types::uint64_encoded_len(self.recorded_at_ms) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -4425,6 +4477,9 @@ impl<'a> ::buffa::ViewEncode<'a> for GatewayPoisonReplayedView<'a> {
         ::buffa::types::put_string_field(1u32, &self.delivery_id, buf);
         ::buffa::types::put_uint64_field(2u32, self.attempt, buf);
         ::buffa::types::put_uint64_field(3u32, self.replayed_at_ms, buf);
+        if self.recorded_at_ms != 0u64 {
+            ::buffa::types::put_uint64_field(4u32, self.recorded_at_ms, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -4460,6 +4515,13 @@ impl<'__a> ::serde::Serialize for GatewayPoisonReplayedView<'__a> {
                 .serialize_entry(
                     "replayedAtMs",
                     &::buffa::json_helpers::ProtoJson(&self.replayed_at_ms),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.recorded_at_ms) {
+            __map
+                .serialize_entry(
+                    "recordedAtMs",
+                    &::buffa::json_helpers::ProtoJson(&self.recorded_at_ms),
                 )?;
         }
         __map.end()
@@ -4572,6 +4634,14 @@ impl GatewayPoisonReplayedOwnedView {
     pub fn replayed_at_ms(&self) -> u64 {
         self.0.reborrow().replayed_at_ms
     }
+    /// The `recorded_at_ms` of the record it resolves. Zero on replays written
+    /// before actions named their record.
+    ///
+    /// Field 4: `recorded_at_ms`
+    #[must_use]
+    pub fn recorded_at_ms(&self) -> u64 {
+        self.0.reborrow().recorded_at_ms
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<GatewayPoisonReplayedView<'static>>>
 for GatewayPoisonReplayedOwnedView {
@@ -4613,6 +4683,11 @@ pub struct GatewayPoisonReplayFailedView<'a> {
     pub attempt: u64,
     /// Field 3: `reason`
     pub reason: &'a str,
+    /// The `recorded_at_ms` of the record it belongs to. Zero on replays
+    /// written before actions named their record.
+    ///
+    /// Field 4: `recorded_at_ms`
+    pub recorded_at_ms: u64,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -4696,6 +4771,13 @@ impl<'a> ::buffa::MessageView<'a> for GatewayPoisonReplayFailedView<'a> {
                 view.reason = ::buffa::types::borrow_str(&mut cur)?;
                 view.__buffa_required_seen_0 |= 4u64;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.recorded_at_ms = ::buffa::types::decode_uint64(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -4725,6 +4807,7 @@ impl<'a> ::buffa::MessageView<'a> for GatewayPoisonReplayFailedView<'a> {
             delivery_id: self.delivery_id.to_string(),
             attempt: self.attempt,
             reason: self.reason.to_string(),
+            recorded_at_ms: self.recorded_at_ms,
             ..::core::default::Default::default()
         })
     }
@@ -4738,6 +4821,10 @@ impl<'a> ::buffa::ViewEncode<'a> for GatewayPoisonReplayFailedView<'a> {
         size += 1u64 + ::buffa::types::string_encoded_len(&self.delivery_id) as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.attempt) as u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.reason) as u64;
+        if self.recorded_at_ms != 0u64 {
+            size
+                += 1u64 + ::buffa::types::uint64_encoded_len(self.recorded_at_ms) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -4751,6 +4838,9 @@ impl<'a> ::buffa::ViewEncode<'a> for GatewayPoisonReplayFailedView<'a> {
         ::buffa::types::put_string_field(1u32, &self.delivery_id, buf);
         ::buffa::types::put_uint64_field(2u32, self.attempt, buf);
         ::buffa::types::put_string_field(3u32, &self.reason, buf);
+        if self.recorded_at_ms != 0u64 {
+            ::buffa::types::put_uint64_field(4u32, self.recorded_at_ms, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -4783,6 +4873,13 @@ impl<'__a> ::serde::Serialize for GatewayPoisonReplayFailedView<'__a> {
         }
         {
             __map.serialize_entry("reason", self.reason)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.recorded_at_ms) {
+            __map
+                .serialize_entry(
+                    "recordedAtMs",
+                    &::buffa::json_helpers::ProtoJson(&self.recorded_at_ms),
+                )?;
         }
         __map.end()
     }
@@ -4893,6 +4990,14 @@ impl GatewayPoisonReplayFailedOwnedView {
     #[must_use]
     pub fn reason(&self) -> &'_ str {
         self.0.reborrow().reason
+    }
+    /// The `recorded_at_ms` of the record it belongs to. Zero on replays
+    /// written before actions named their record.
+    ///
+    /// Field 4: `recorded_at_ms`
+    #[must_use]
+    pub fn recorded_at_ms(&self) -> u64 {
+        self.0.reborrow().recorded_at_ms
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<GatewayPoisonReplayFailedView<'static>>>

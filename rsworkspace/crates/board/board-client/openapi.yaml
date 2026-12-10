@@ -428,6 +428,99 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/trogonai.board.v1.WaitResponse'
+  /v1/boards/{boardId}/gateway-bindings:
+    get:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: ListGatewayBindings
+      operationId: trogonai.board.v1.BoardService.ListGatewayBindings
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.GatewayLocationBindings'
+  /v1/boards/{boardId}/gateway-bindings:bind:
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: BindGatewayLocation
+      operationId: trogonai.board.v1.BoardService.BindGatewayLocation
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                integration:
+                  title: integration
+                  $ref: '#/components/schemas/trogonai.board.v1.GatewayIntegration'
+                location:
+                  title: location
+                  $ref: '#/components/schemas/trogonai.board.v1.GatewayLocation'
+              title: BindGatewayLocationRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.GatewayLocationBinding'
+  /v1/boards/{boardId}/gateway-bindings:unbind:
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: UnbindGatewayLocation
+      operationId: trogonai.board.v1.BoardService.UnbindGatewayLocation
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                integration:
+                  title: integration
+                  $ref: '#/components/schemas/trogonai.board.v1.GatewayIntegration'
+                location:
+                  title: location
+                  $ref: '#/components/schemas/trogonai.board.v1.GatewayLocation'
+              title: UnbindGatewayLocationRequest
+              additionalProperties: false
+              description: |-
+                UnbindGatewayLocationRequest releases a location bound to `board_id`. A
+                 location bound to another board is refused.
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.UnboundGatewayLocation'
   /v1/boards/{boardId}/handles:narrow:
     post:
       tags:
@@ -4234,6 +4327,136 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/trogonai.board.v1.DeletedIssueView'
+  /v1/gateway-integrations/{source}/{integrationId}/poison-records:
+    get:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: ListGatewayPoisonRecords
+      operationId: trogonai.board.v1.BoardService.ListGatewayPoisonRecords
+      parameters:
+        - name: source
+          in: path
+          required: true
+          schema:
+            type: string
+            title: source
+        - name: integrationId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: integration_id
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.GatewayPoisonRecords'
+  /v1/gateway-integrations/{source}/{integrationId}/poison-records/{deliveryId}:dismiss:
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: DismissGatewayPoisonRecord
+      operationId: trogonai.board.v1.BoardService.DismissGatewayPoisonRecord
+      parameters:
+        - name: source
+          in: path
+          required: true
+          schema:
+            type: string
+            title: source
+        - name: integrationId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: integration_id
+        - name: deliveryId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: delivery_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                recordedAtMs:
+                  type:
+                    - integer
+                    - string
+                    - "null"
+                  title: recorded_at_ms
+                  format: int64
+                  description: |-
+                    The record's `recorded_at_ms` as listed. When set, a delivery recorded
+                     again since it was listed is refused instead of acting on the newer
+                     record. When unset, the current record is used.
+              title: DismissGatewayPoisonRecordRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.DismissedGatewayPoisonRecord'
+  /v1/gateway-integrations/{source}/{integrationId}/poison-records/{deliveryId}:replay:
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: ReplayGatewayPoisonRecord
+      operationId: trogonai.board.v1.BoardService.ReplayGatewayPoisonRecord
+      parameters:
+        - name: source
+          in: path
+          required: true
+          schema:
+            type: string
+            title: source
+        - name: integrationId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: integration_id
+        - name: deliveryId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: delivery_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                recordedAtMs:
+                  type:
+                    - integer
+                    - string
+                    - "null"
+                  title: recorded_at_ms
+                  format: int64
+                  description: |-
+                    The record's `recorded_at_ms` as listed. When set, a delivery recorded
+                     again since it was listed is refused instead of acting on the newer
+                     record. When unset, the current record is used.
+              title: ReplayGatewayPoisonRecordRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.ReplayedGatewayPoisonRecord'
   /v1/issue-definitions:
     get:
       tags:
@@ -4628,6 +4851,20 @@ components:
             - "null"
           title: idempotency_key
       title: AssignIssueRequest
+      additionalProperties: false
+    trogonai.board.v1.BindGatewayLocationRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        integration:
+          title: integration
+          $ref: '#/components/schemas/trogonai.board.v1.GatewayIntegration'
+        location:
+          title: location
+          $ref: '#/components/schemas/trogonai.board.v1.GatewayLocation'
+      title: BindGatewayLocationRequest
       additionalProperties: false
     trogonai.board.v1.Block:
       type: object
@@ -5690,6 +5927,48 @@ components:
           title: next_page_token
       title: DiscoveredIssuePage
       additionalProperties: false
+    trogonai.board.v1.DismissGatewayPoisonRecordRequest:
+      type: object
+      properties:
+        source:
+          type: string
+          title: source
+        integrationId:
+          type: string
+          title: integration_id
+        deliveryId:
+          type: string
+          title: delivery_id
+        recordedAtMs:
+          type:
+            - integer
+            - string
+            - "null"
+          title: recorded_at_ms
+          format: int64
+          description: |-
+            The record's `recorded_at_ms` as listed. When set, a delivery recorded
+             again since it was listed is refused instead of acting on the newer
+             record. When unset, the current record is used.
+      title: DismissGatewayPoisonRecordRequest
+      additionalProperties: false
+    trogonai.board.v1.DismissedGatewayPoisonRecord:
+      type: object
+      properties:
+        deliveryId:
+          type: string
+          title: delivery_id
+        recordedAtMs:
+          type:
+            - integer
+            - string
+          title: recorded_at_ms
+          format: int64
+          description: |-
+            The `recorded_at_ms` of the record that was dismissed, so a caller that
+             did not name one learns which record it acted on.
+      title: DismissedGatewayPoisonRecord
+      additionalProperties: false
     trogonai.board.v1.DuplicateDashboardViewRequest:
       type: object
       properties:
@@ -5935,6 +6214,140 @@ components:
           type: string
           title: value
       title: LabelsEntry
+      additionalProperties: false
+    trogonai.board.v1.GatewayGitHubRepository:
+      type: object
+      properties:
+        repositoryId:
+          type:
+            - integer
+            - string
+          title: repository_id
+          format: int64
+      title: GatewayGitHubRepository
+      additionalProperties: false
+    trogonai.board.v1.GatewayIntegration:
+      type: object
+      properties:
+        source:
+          type: string
+          title: source
+        integrationId:
+          type: string
+          title: integration_id
+      title: GatewayIntegration
+      additionalProperties: false
+      description: |-
+        GatewayIntegration names one configured gateway source integration, such
+         as a Slack app or GitHub App installation consumed by this tenant.
+    trogonai.board.v1.GatewayLocation:
+      type: object
+      oneOf:
+        - type: object
+          properties:
+            githubRepository:
+              title: github_repository
+              $ref: '#/components/schemas/trogonai.board.v1.GatewayGitHubRepository'
+          title: github_repository
+          required:
+            - githubRepository
+        - type: object
+          properties:
+            slackChannel:
+              title: slack_channel
+              $ref: '#/components/schemas/trogonai.board.v1.GatewaySlackChannel'
+          title: slack_channel
+          required:
+            - slackChannel
+      title: GatewayLocation
+      unevaluatedProperties: false
+      description: GatewayLocation is the provider-owned place a gateway delivery comes from.
+    trogonai.board.v1.GatewayLocationBinding:
+      type: object
+      properties:
+        integration:
+          title: integration
+          $ref: '#/components/schemas/trogonai.board.v1.GatewayIntegration'
+        location:
+          title: location
+          $ref: '#/components/schemas/trogonai.board.v1.GatewayLocation'
+        boardId:
+          type: string
+          title: board_id
+      title: GatewayLocationBinding
+      additionalProperties: false
+    trogonai.board.v1.GatewayLocationBindings:
+      type: object
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.GatewayLocationBinding'
+          title: entries
+      title: GatewayLocationBindings
+      additionalProperties: false
+    trogonai.board.v1.GatewayPoisonRecord:
+      type: object
+      properties:
+        deliveryId:
+          type: string
+          title: delivery_id
+        subject:
+          type: string
+          title: subject
+        reason:
+          type: string
+          title: reason
+        payloadSha256:
+          type: string
+          title: payload_sha256
+        recordedAtMs:
+          type:
+            - integer
+            - string
+          title: recorded_at_ms
+          format: int64
+          description: |-
+            Zero on records written before retention existed. Pass it back on
+             dismiss or replay to act on exactly this record.
+        expiresAtMs:
+          type:
+            - integer
+            - string
+          title: expires_at_ms
+          format: int64
+        replayAttempts:
+          type:
+            - integer
+            - string
+          title: replay_attempts
+          format: int64
+        replayable:
+          type: boolean
+          title: replayable
+          description: Whether the record keeps enough of the delivery to replay it.
+      title: GatewayPoisonRecord
+      additionalProperties: false
+    trogonai.board.v1.GatewayPoisonRecords:
+      type: object
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.GatewayPoisonRecord'
+          title: entries
+      title: GatewayPoisonRecords
+      additionalProperties: false
+    trogonai.board.v1.GatewaySlackChannel:
+      type: object
+      properties:
+        teamId:
+          type: string
+          title: team_id
+        channelId:
+          type: string
+          title: channel_id
+      title: GatewaySlackChannel
       additionalProperties: false
     trogonai.board.v1.GetArtifactMediaRequest:
       type: object
@@ -6247,7 +6660,7 @@ components:
           required:
             - workload
       title: Grantee
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1.HierarchyIssue:
       type: object
       properties:
@@ -6759,7 +7172,7 @@ components:
           required:
             - text
       title: IssueField
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1.IssueFilter:
       type: object
       properties:
@@ -6886,7 +7299,7 @@ components:
           required:
             - uploads
       title: IssueFormAnswer
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1.IssueFormArtifactRef:
       type: object
       properties:
@@ -6995,7 +7408,7 @@ components:
           required:
             - question
       title: IssueFormElement
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1.IssueFormMultiSelect:
       type: object
       properties:
@@ -7651,6 +8064,11 @@ components:
             - string
           title: revision
           format: int64
+        quarantinedEdges:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.QuarantinedIssueTransferEdge'
+          title: quarantined_edges
       title: IssueTransfer
       additionalProperties: false
     trogonai.board.v1.IssueView:
@@ -7912,6 +8330,25 @@ components:
           type: integer
           title: page_size
       title: ListArtifactVersionsRequest
+      additionalProperties: false
+    trogonai.board.v1.ListGatewayBindingsRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+      title: ListGatewayBindingsRequest
+      additionalProperties: false
+    trogonai.board.v1.ListGatewayPoisonRecordsRequest:
+      type: object
+      properties:
+        source:
+          type: string
+          title: source
+        integrationId:
+          type: string
+          title: integration_id
+      title: ListGatewayPoisonRecordsRequest
       additionalProperties: false
     trogonai.board.v1.ListIssueArtifactsRequest:
       type: object
@@ -8518,7 +8955,7 @@ components:
           required:
             - tenantFieldId
       title: MultiSelectSwimlane
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1.MutateBoardRequest:
       type: object
       allOf:
@@ -8634,6 +9071,17 @@ components:
           format: int64
       title: NarrowHandleResponse
       additionalProperties: false
+    trogonai.board.v1.PendingAuthorizationChange:
+      type: object
+      properties:
+        changeId:
+          type:
+            - integer
+            - string
+          title: change_id
+          format: int64
+      title: PendingAuthorizationChange
+      additionalProperties: false
     trogonai.board.v1.Permission:
       type: string
       title: Permission
@@ -8664,7 +9112,7 @@ components:
           required:
             - threadId
       title: PlanNeed
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1.PlanTask:
       type: object
       properties:
@@ -8790,6 +9238,28 @@ components:
             - "null"
           title: idempotency_key
       title: ProposeIssueSuggestionRequest
+      additionalProperties: false
+    trogonai.board.v1.QuarantinedIssueTransferEdge:
+      type: object
+      properties:
+        edgeKind:
+          type: string
+          title: edge_kind
+        fromId:
+          type: string
+          title: from_id
+        toId:
+          type: string
+          title: to_id
+        reason:
+          type: string
+          title: reason
+        conflictingPath:
+          type: array
+          items:
+            type: string
+          title: conflicting_path
+      title: QuarantinedIssueTransferEdge
       additionalProperties: false
     trogonai.board.v1.ReadEventsRequest:
       type: object
@@ -8939,6 +9409,48 @@ components:
             - "null"
           title: before
       title: ReorderChild
+      additionalProperties: false
+    trogonai.board.v1.ReplayGatewayPoisonRecordRequest:
+      type: object
+      properties:
+        source:
+          type: string
+          title: source
+        integrationId:
+          type: string
+          title: integration_id
+        deliveryId:
+          type: string
+          title: delivery_id
+        recordedAtMs:
+          type:
+            - integer
+            - string
+            - "null"
+          title: recorded_at_ms
+          format: int64
+          description: |-
+            The record's `recorded_at_ms` as listed. When set, a delivery recorded
+             again since it was listed is refused instead of acting on the newer
+             record. When unset, the current record is used.
+      title: ReplayGatewayPoisonRecordRequest
+      additionalProperties: false
+    trogonai.board.v1.ReplayedGatewayPoisonRecord:
+      type: object
+      properties:
+        deliveryId:
+          type: string
+          title: delivery_id
+        succeeded:
+          type: boolean
+          title: succeeded
+          description: |-
+            True when the replay resolved the record. A failed attempt keeps the
+             record open and `reason` says why.
+        reason:
+          type: string
+          title: reason
+      title: ReplayedGatewayPoisonRecord
       additionalProperties: false
     trogonai.board.v1.Reply:
       type: object
@@ -9365,7 +9877,7 @@ components:
           required:
             - unbind
       title: SetConnectorSource
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1.SetConnectorSync:
       type: object
       properties:
@@ -9541,7 +10053,7 @@ components:
           required:
             - setType
       title: SuggestionAction
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1.TailRequest:
       type: object
       properties:
@@ -9878,6 +10390,38 @@ components:
             - "null"
           title: idempotency_key
       title: TransferIssueRequest
+      additionalProperties: false
+    trogonai.board.v1.UnbindGatewayLocationRequest:
+      type: object
+      properties:
+        boardId:
+          type: string
+          title: board_id
+        integration:
+          title: integration
+          $ref: '#/components/schemas/trogonai.board.v1.GatewayIntegration'
+        location:
+          title: location
+          $ref: '#/components/schemas/trogonai.board.v1.GatewayLocation'
+      title: UnbindGatewayLocationRequest
+      additionalProperties: false
+      description: |-
+        UnbindGatewayLocationRequest releases a location bound to `board_id`. A
+         location bound to another board is refused.
+    trogonai.board.v1.UnboundGatewayLocation:
+      type: object
+      properties:
+        integration:
+          title: integration
+          $ref: '#/components/schemas/trogonai.board.v1.GatewayIntegration'
+        location:
+          title: location
+          $ref: '#/components/schemas/trogonai.board.v1.GatewayLocation'
+        wasBound:
+          type: boolean
+          title: was_bound
+          description: False when the location was not bound.
+      title: UnboundGatewayLocation
       additionalProperties: false
     trogonai.board.v1.UpdateIssueArtifactRequest:
       type: object

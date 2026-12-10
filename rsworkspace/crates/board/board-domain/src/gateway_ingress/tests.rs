@@ -183,31 +183,34 @@ fn recorded(delivery_id: &str, recorded_at_ms: u64) -> GatewayIngressEvent {
     poison_recorded_event(&record_command(delivery_id, recorded_at_ms))
 }
 
-fn dismissed(delivery_id: &str, dismissed_at_ms: u64) -> GatewayIngressEvent {
+fn dismissed(delivery_id: &str, recorded_at_ms: u64, dismissed_at_ms: u64) -> GatewayIngressEvent {
     ingress_event(GatewayIngressEventCase::PoisonDismissed(Box::new(
         v1::GatewayPoisonDismissed {
             delivery_id: delivery_id.into(),
             dismissed_at_ms,
+            recorded_at_ms,
         },
     )))
 }
 
-fn replayed(delivery_id: &str, attempt: u64, replayed_at_ms: u64) -> GatewayIngressEvent {
+fn replayed(delivery_id: &str, recorded_at_ms: u64, attempt: u64, replayed_at_ms: u64) -> GatewayIngressEvent {
     ingress_event(GatewayIngressEventCase::PoisonReplayed(Box::new(
         v1::GatewayPoisonReplayed {
             delivery_id: delivery_id.into(),
             attempt,
             replayed_at_ms,
+            recorded_at_ms,
         },
     )))
 }
 
-fn replay_failed(delivery_id: &str, attempt: u64, reason: &str) -> GatewayIngressEvent {
+fn replay_failed(delivery_id: &str, recorded_at_ms: u64, attempt: u64, reason: &str) -> GatewayIngressEvent {
     ingress_event(GatewayIngressEventCase::PoisonReplayFailed(Box::new(
         v1::GatewayPoisonReplayFailed {
             delivery_id: delivery_id.into(),
             attempt,
             reason: reason.into(),
+            recorded_at_ms,
         },
     )))
 }
@@ -264,11 +267,11 @@ fn poison_keeps_only_the_stream_sequence_for_an_oversized_body() {
 
 #[test]
 fn dismiss_resolves_an_open_record_once() {
-    let dismiss = DismissGatewayPoison::new(integration(), "Ev01", 2_000);
+    let dismiss = DismissGatewayPoison::new(integration(), "Ev01", 1_000, 2_000);
     let then = TestCase::<DismissGatewayPoison>::new()
         .given([recorded("Ev01", 1_000)])
         .when(dismiss.clone())
-        .then([dismissed("Ev01", 2_000)]);
+        .then([dismissed("Ev01", 1_000, 2_000)]);
     let record = then.resulting_state().record("Ev01").unwrap();
 
     assert!(poison_record_resolved(record));
@@ -279,17 +282,17 @@ fn dismiss_resolves_an_open_record_once() {
         .then_error(GatewayIngressError::AlreadyResolved);
     TestCase::<DismissGatewayPoison>::new()
         .given([recorded("Ev01", 1_000)])
-        .when(DismissGatewayPoison::new(integration(), "Ev02", 2_000))
+        .when(DismissGatewayPoison::new(integration(), "Ev02", 1_000, 2_000))
         .then_error(GatewayIngressError::NotRecorded);
 }
 
 #[test]
 fn a_failed_replay_keeps_the_record_open_with_the_new_failure() {
-    let failure = ReplayGatewayPoison::new(integration(), "Ev01", 1, failed("board is gone"), 2_000);
+    let failure = ReplayGatewayPoison::new(integration(), "Ev01", 1_000, 1, failed("board is gone"), 2_000);
     let then = TestCase::<ReplayGatewayPoison>::new()
         .given([recorded("Ev01", 1_000)])
         .when(failure.clone())
-        .then([replay_failed("Ev01", 1, "board is gone")]);
+        .then([replay_failed("Ev01", 1_000, 1, "board is gone")]);
     let record = then.resulting_state().record("Ev01").unwrap();
 
     assert!(!poison_record_resolved(record));
@@ -305,11 +308,12 @@ fn a_failed_replay_keeps_the_record_open_with_the_new_failure() {
         .when(ReplayGatewayPoison::new(
             integration(),
             "Ev01",
+            1_000,
             2,
             GatewayPoisonReplayOutcome::Succeeded,
             3_000,
         ))
-        .then([replayed("Ev01", 2, 3_000)]);
+        .then([replayed("Ev01", 1_000, 2, 3_000)]);
     let record = then.resulting_state().record("Ev01").unwrap();
     assert_eq!(
         record.resolution.as_known(),
@@ -329,6 +333,7 @@ fn a_record_without_a_kept_delivery_cannot_be_replayed() {
         .when(ReplayGatewayPoison::new(
             integration(),
             "Ev01",
+            1_000,
             1,
             GatewayPoisonReplayOutcome::Succeeded,
             2_000,
@@ -343,7 +348,7 @@ fn expired_records_stop_being_listed_and_are_pruned() {
 
     TestCase::<DismissGatewayPoison>::new()
         .given(history.clone())
-        .when(DismissGatewayPoison::new(integration(), "Ev01", now))
+        .when(DismissGatewayPoison::new(integration(), "Ev01", 1_000, now))
         .then_error(GatewayIngressError::Expired);
 
     let then = TestCase::<ExpireGatewayPoison>::new()
@@ -457,12 +462,12 @@ fn an_action_on_a_large_backlog_prunes_only_a_capped_batch() {
 
     let then = TestCase::<DismissGatewayPoison>::new()
         .given(history)
-        .when(DismissGatewayPoison::new(integration(), "Ev01", now))
+        .when(DismissGatewayPoison::new(integration(), "Ev01", 20 * DAY_MS, now))
         .then(
             ids[..MAX_GATEWAY_POISON_EXPIRIES_PER_DECISION]
                 .iter()
                 .map(|id| expired(id))
-                .chain([dismissed("Ev01", now)])
+                .chain([dismissed("Ev01", 20 * DAY_MS, now)])
                 .collect::<Vec<_>>(),
         );
     assert_eq!(then.then_events().len(), MAX_GATEWAY_POISON_EXPIRIES_PER_DECISION + 1);
@@ -516,4 +521,54 @@ fn locating_an_earlier_record_of_a_delivery_is_refused() {
         .given([recorded("Ev01", 1_000), expired("Ev01"), recorded("Ev01", later)])
         .when(LocateGatewayPoison::new(integration(), "Ev01", 1_000, 42))
         .then_error(GatewayIngressError::NotRecorded);
+}
+
+#[test]
+fn dismiss_and_replay_refuse_an_earlier_record_of_the_delivery() {
+    let later = 2_000 + RETENTION_MS;
+    let history = [recorded("Ev01", 1_000), expired("Ev01"), recorded("Ev01", later)];
+
+    TestCase::<DismissGatewayPoison>::new()
+        .given(history.clone())
+        .when(DismissGatewayPoison::new(integration(), "Ev01", 1_000, later + 1))
+        .then_error(GatewayIngressError::NotRecorded);
+    TestCase::<ReplayGatewayPoison>::new()
+        .given(history.clone())
+        .when(ReplayGatewayPoison::new(
+            integration(),
+            "Ev01",
+            1_000,
+            1,
+            GatewayPoisonReplayOutcome::Succeeded,
+            later + 1,
+        ))
+        .then_error(GatewayIngressError::NotRecorded);
+    TestCase::<DismissGatewayPoison>::new()
+        .given(history)
+        .when(DismissGatewayPoison::new(integration(), "Ev01", later, later + 1))
+        .then([dismissed("Ev01", later, later + 1)]);
+}
+
+#[test]
+fn an_action_event_for_another_record_does_not_apply() {
+    let state = GatewayIngressState::default().evolve(&recorded("Ev01", 1_000)).unwrap();
+
+    assert_eq!(
+        state.clone().evolve(&dismissed("Ev01", 999, 2_000)).unwrap_err(),
+        GatewayIngressError::InvalidEvent
+    );
+    assert_eq!(
+        state.clone().evolve(&replayed("Ev01", 999, 1, 2_000)).unwrap_err(),
+        GatewayIngressError::InvalidEvent
+    );
+    assert_eq!(
+        state
+            .clone()
+            .evolve(&replay_failed("Ev01", 999, 1, "again"))
+            .unwrap_err(),
+        GatewayIngressError::InvalidEvent
+    );
+    // Events written before actions named their record still apply.
+    let resolved = state.evolve(&dismissed("Ev01", 0, 2_000)).unwrap();
+    assert!(poison_record_resolved(resolved.record("Ev01").unwrap()));
 }

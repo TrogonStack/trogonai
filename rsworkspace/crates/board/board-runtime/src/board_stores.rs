@@ -51,6 +51,13 @@ impl Store {
             .await
     }
 
+    /// The tenant's own store, whichever board a request was scoped to.
+    /// Tenant-owned streams, such as gateway ingress bindings and poison
+    /// records, always live here.
+    pub(crate) fn tenant_store(&self) -> &Store {
+        self.board_stores.as_ref().map_or(self, |routes| &routes.local)
+    }
+
     /// Selects the store for a request and retains its routes for cross-board commands.
     pub async fn scoped_to_board(&self, board: &str) -> Result<Cow<'_, Store>> {
         if self.board_stores.is_none() {

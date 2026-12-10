@@ -16,12 +16,15 @@ use trogon_nats::{DottedNatsToken, NatsToken};
 mod binding_store;
 mod constants;
 pub mod github;
+mod replayers;
 mod runtime;
 pub mod slack;
 #[cfg(test)]
 mod tests;
 
 pub use board_domain::gateway_ingress::{DEFAULT_GATEWAY_POISON_RETENTION, GatewayPoisonReplayOutcome};
+pub(crate) use replayers::GatewayReplayers;
+pub use replayers::{GatewayIntegrationNotConsumedError, GatewayReplayOperator};
 pub use runtime::{GatewayIngress, GatewayIngressHandle, GatewayPoisonReplayer};
 
 /// One gateway stream a Board tenant consumes.
@@ -301,7 +304,7 @@ pub trait GatewayIdentityResolver: Send + Sync {
     ) -> Result<Option<crate::access::Caller>, GatewayFailure>;
 }
 
-use constants::{BINDING_NAMESPACE, COMMAND_NAMESPACE, MIN_POISON_RETENTION, POISON_NAMESPACE, REPLAY_NAMESPACE};
+use constants::{COMMAND_NAMESPACE, MIN_POISON_RETENTION, POISON_NAMESPACE, REPLAY_NAMESPACE};
 
 fn append_key(key: &mut Vec<u8>, value: &[u8]) {
     key.extend_from_slice(&(value.len() as u64).to_be_bytes());
@@ -311,20 +314,6 @@ fn append_key(key: &mut Vec<u8>, value: &[u8]) {
 fn integration_key(key: &mut Vec<u8>, integration: &GatewayIntegration) {
     append_key(key, integration.source().as_bytes());
     append_key(key, integration.integration_id().as_bytes());
-}
-
-fn location_key(key: &mut Vec<u8>, location: &ProviderLocation) {
-    match location {
-        ProviderLocation::SlackChannel { team_id, channel_id } => {
-            append_key(key, b"slack");
-            append_key(key, team_id.as_bytes());
-            append_key(key, channel_id.as_bytes());
-        }
-        ProviderLocation::GitHubRepository { repository_id } => {
-            append_key(key, b"github");
-            append_key(key, &repository_id.to_be_bytes());
-        }
-    }
 }
 
 /// Deterministic command id for one translated command in a delivery.
@@ -338,21 +327,6 @@ pub fn gateway_command_id(
     append_key(&mut key, delivery_id.as_str().as_bytes());
     key.extend_from_slice(&(command_index as u64).to_be_bytes());
     CommandId::derive(&COMMAND_NAMESPACE, &key)
-}
-
-/// Deterministic id for a binding management command.
-pub fn gateway_binding_command_id(
-    integration: &GatewayIntegration,
-    location: &ProviderLocation,
-    action: &str,
-    board: &str,
-) -> CommandId {
-    let mut key = Vec::new();
-    integration_key(&mut key, integration);
-    location_key(&mut key, location);
-    append_key(&mut key, action.as_bytes());
-    append_key(&mut key, board.as_bytes());
-    CommandId::derive(&BINDING_NAMESPACE, &key)
 }
 
 /// Deterministic id for a poison record command. `recorded_at_ms` tells a
@@ -372,16 +346,20 @@ pub fn gateway_poison_command_id(
 
 /// Deterministic command id for one translated command of one poison replay
 /// attempt. A retried attempt reuses its ids, so commands it already applied
-/// are not applied twice.
+/// are not applied twice. `recorded_at_ms` names the record, so replaying a
+/// delivery recorded again after its earlier record expired does not reuse
+/// the ids of the earlier record's attempts.
 pub fn gateway_replay_command_id(
     integration: &GatewayIntegration,
     delivery_id: &GatewayDeliveryId,
+    recorded_at_ms: u64,
     attempt: u64,
     command_index: usize,
 ) -> CommandId {
     let mut key = Vec::new();
     integration_key(&mut key, integration);
     append_key(&mut key, delivery_id.as_str().as_bytes());
+    key.extend_from_slice(&recorded_at_ms.to_be_bytes());
     key.extend_from_slice(&attempt.to_be_bytes());
     key.extend_from_slice(&(command_index as u64).to_be_bytes());
     CommandId::derive(&REPLAY_NAMESPACE, &key)

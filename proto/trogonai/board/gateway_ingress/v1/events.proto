@@ -92,6 +92,9 @@ message GatewayPoisonRecorded {
 message GatewayPoisonDismissed {
   string delivery_id = 1 [features.field_presence = LEGACY_REQUIRED];
   uint64 dismissed_at_ms = 2 [features.field_presence = LEGACY_REQUIRED];
+  // The `recorded_at_ms` of the record it resolves. Zero on dismissals
+  // written before actions named their record.
+  uint64 recorded_at_ms = 3 [features.field_presence = IMPLICIT];
 }
 
 // GatewayPoisonReplayed resolves a record whose replay attempt settled.
@@ -99,6 +102,9 @@ message GatewayPoisonReplayed {
   string delivery_id = 1 [features.field_presence = LEGACY_REQUIRED];
   uint64 attempt = 2 [features.field_presence = LEGACY_REQUIRED];
   uint64 replayed_at_ms = 3 [features.field_presence = LEGACY_REQUIRED];
+  // The `recorded_at_ms` of the record it resolves. Zero on replays written
+  // before actions named their record.
+  uint64 recorded_at_ms = 4 [features.field_presence = IMPLICIT];
 }
 
 // GatewayPoisonReplayFailed keeps a record open after a failed replay
@@ -107,6 +113,9 @@ message GatewayPoisonReplayFailed {
   string delivery_id = 1 [features.field_presence = LEGACY_REQUIRED];
   uint64 attempt = 2 [features.field_presence = LEGACY_REQUIRED];
   string reason = 3 [features.field_presence = LEGACY_REQUIRED];
+  // The `recorded_at_ms` of the record it belongs to. Zero on replays
+  // written before actions named their record.
+  uint64 recorded_at_ms = 4 [features.field_presence = IMPLICIT];
 }
 
 // GatewayPoisonExpired prunes a record once its retention has elapsed.

@@ -13,6 +13,7 @@ use futures_util::StreamExt;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+use super::replayers::{GatewayDeliveryReplay, GatewayIntegrationNotConsumedError, GatewayReplayOperator};
 use super::{
     GatewayCommandError, GatewayCommandExecutor, GatewayDelivery, GatewayDeliveryId, GatewayFailure,
     GatewayFailureKind, GatewayIdentityResolver, GatewayIngressConfig, GatewayPoisonReplayOutcome,
@@ -67,6 +68,13 @@ where
         for binding in &self.config.bindings {
             drop(open_consumer(&self.store, binding).await?);
         }
+        let replayer: Arc<dyn GatewayDeliveryReplay> = Arc::new(self.replayer());
+        for binding in &self.config.bindings {
+            self.store
+                .tenant_store()
+                .gateway_replayers
+                .register(binding.integration.clone(), &replayer);
+        }
         let (shutdown, receiver) = watch::channel(false);
         let mut tasks = Vec::new();
         for binding in self.config.bindings.clone() {
@@ -85,7 +93,29 @@ where
                 sweep_poison(sweep_store, sweep_integration, sweep_shutdown).await;
             }));
         }
-        Ok(GatewayIngressHandle { shutdown, tasks })
+        Ok(GatewayIngressHandle {
+            shutdown,
+            tasks,
+            _replayer: replayer,
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl<T, X, I> GatewayDeliveryReplay for GatewayPoisonReplayer<T, X, I>
+where
+    T: GatewayTranslator + 'static,
+    X: GatewayCommandExecutor<T::Command> + 'static,
+    I: GatewayIdentityResolver + 'static,
+{
+    async fn replay(
+        &self,
+        operator: &dyn GatewayReplayOperator,
+        integration: &GatewayIntegration,
+        delivery_id: &str,
+        recorded_at_ms: Option<u64>,
+    ) -> Result<GatewayPoisonReplayOutcome> {
+        GatewayPoisonReplayer::replay(self, operator, integration, delivery_id, recorded_at_ms).await
     }
 }
 
@@ -122,22 +152,29 @@ where
     /// open with the new failure as its reason. A delivery that can no longer
     /// be read back, or that names a location with no Board binding, is a
     /// failed attempt too, so the record stays open for a later replay. The
-    /// caller needs the tenant management role and Board management on every
-    /// Board the delivery writes to; a denied replay records nothing.
+    /// operator needs the tenant management role and Board management on
+    /// every Board the delivery writes to, resolved on that Board; a denied
+    /// replay records nothing.
+    /// `recorded_at_ms`, when given, names the record the operator read, so a
+    /// delivery recorded again since then is not replayed in its place.
     pub async fn replay(
         &self,
-        caller: &Caller,
+        operator: &dyn GatewayReplayOperator,
         integration: &GatewayIntegration,
         delivery_id: &str,
+        recorded_at_ms: Option<u64>,
     ) -> Result<GatewayPoisonReplayOutcome> {
-        self.store.authorize_gateway_poison_manager(caller)?;
+        self.store.authorize_gateway_poison_manager(operator.tenant_caller())?;
         let binding = self
             .config
             .bindings
             .iter()
             .find(|binding| &binding.integration == integration)
-            .context("gateway integration is not consumed by this runtime")?;
-        let (record, kept) = self.store.gateway_poison_for_replay(integration, delivery_id).await?;
+            .ok_or_else(|| GatewayIntegrationNotConsumedError(integration.clone()))?;
+        let (record, kept) = self
+            .store
+            .gateway_poison_for_replay(integration, delivery_id, recorded_at_ms)
+            .await?;
         let attempt = record.replay_attempts + 1;
         let processed = match self.kept_delivery(binding, &record, kept).await? {
             Ok(delivery) => {
@@ -148,8 +185,16 @@ where
                     &self.executor,
                     &self.identity,
                     &delivery,
-                    Some(caller),
-                    |index| gateway_replay_command_id(integration, &delivery.delivery_id, attempt, index),
+                    Some(operator),
+                    |index| {
+                        gateway_replay_command_id(
+                            integration,
+                            &delivery.delivery_id,
+                            record.recorded_at_ms,
+                            attempt,
+                            index,
+                        )
+                    },
                 )
                 .await
             }
@@ -163,7 +208,7 @@ where
             },
         };
         self.store
-            .settle_gateway_poison_replay(caller, integration, &record, attempt, outcome.clone())
+            .settle_gateway_poison_replay(operator.tenant_caller(), integration, &record, attempt, outcome.clone())
             .await?;
         Ok(outcome)
     }
@@ -236,6 +281,7 @@ where
 pub struct GatewayIngressHandle {
     shutdown: watch::Sender<bool>,
     tasks: Vec<JoinHandle<()>>,
+    _replayer: Arc<dyn GatewayDeliveryReplay>,
 }
 
 impl GatewayIngressHandle {
@@ -579,8 +625,8 @@ impl From<GatewayFailure> for DeliveryError {
 }
 
 /// Translates one delivery and executes its commands. With an `operator`,
-/// every target Board is authorized for that operator before any command
-/// runs.
+/// every target Board is authorized for the operator's caller on that Board
+/// before any command runs.
 #[allow(clippy::too_many_arguments)]
 async fn translate_and_execute<T, X, I>(
     store: &Store,
@@ -589,7 +635,7 @@ async fn translate_and_execute<T, X, I>(
     executor: &Arc<X>,
     identity: &Arc<I>,
     delivery: &GatewayDelivery,
-    operator: Option<&Caller>,
+    operator: Option<&dyn GatewayReplayOperator>,
     command_id: impl Fn(usize) -> trogon_decider_runtime::CommandId,
 ) -> Result<(), DeliveryError>
 where
@@ -626,7 +672,12 @@ where
             .map(|(_, board, _)| board.as_str())
             .collect::<std::collections::BTreeSet<_>>();
         for board in boards {
-            match store.authorize_gateway_board_manager(board, operator).await {
+            let caller = match operator.board_caller(board).await {
+                Ok(Some(caller)) => caller,
+                Ok(None) => return Err(DeliveryError::Denied(AccessError::Denied.into())),
+                Err(error) => return Err(GatewayFailure::retry(error).into()),
+            };
+            match store.authorize_gateway_board_manager(board, &caller).await {
                 Ok(()) => {}
                 Err(error) if error.downcast_ref::<AccessError>().is_some() => {
                     return Err(DeliveryError::Denied(error));
