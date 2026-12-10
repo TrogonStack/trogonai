@@ -8,8 +8,8 @@ use board_domain::gateway_ingress::{
 };
 use trogon_decider::Evolve;
 use trogon_decider_nats::{
-    JetStreamStore, PublishStreamError, SnapshotStoreError, StreamStoreError, StreamSubject, StreamSubjectResolver,
-    SubjectScope, SubjectScopeError, SubjectState, read_snapshot, subject_current_position,
+    JetStreamStore, SnapshotStoreError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
+    SubjectScopeError, SubjectState, read_snapshot, subject_current_position,
 };
 use trogon_decider_runtime::{
     CommandError, CommandExecution, ConflictRetryLimit, DiscardAndReplaySnapshotFailure, EventDecodeOutcome,
@@ -17,7 +17,7 @@ use trogon_decider_runtime::{
 };
 
 use crate::access::{AccessError, Caller};
-use crate::gateway_ingress::{gateway_binding_command_id, gateway_poison_command_id};
+use crate::gateway_ingress::{gateway_binding_command_id, gateway_poison_command_id, is_duplicate_event_id};
 use crate::snapshot::PAGE;
 use crate::{Store, board_id};
 use board_domain::gateway_ingress::GATEWAY_INGRESS_SUBJECT_SCOPE;
@@ -290,13 +290,4 @@ impl Store {
         let state = self.gateway_poison_state_for(&stream_id).await?;
         Ok(state.0.poison_records)
     }
-}
-
-fn is_duplicate_event_id(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        matches!(
-            cause.downcast_ref::<PublishStreamError>(),
-            Some(PublishStreamError::DuplicateEventId)
-        )
-    })
 }

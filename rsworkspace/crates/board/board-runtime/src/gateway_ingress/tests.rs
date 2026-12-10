@@ -362,3 +362,47 @@ fn command_ids_are_stable_and_domain_separated() {
         gateway_command_id(&integration, &delivery, 1)
     );
 }
+
+#[tokio::test]
+async fn start_rejects_a_durable_consumer_that_allows_parallel_deliveries() -> Result<()> {
+    let broker = Server::start().await;
+    let js = broker.jetstream().await;
+    let stream = js
+        .get_or_create_stream(async_nats::jetstream::stream::Config {
+            name: "SLACK_support".into(),
+            subjects: vec!["slack-support.>".into()],
+            ..Default::default()
+        })
+        .await?;
+    let binding = binding_config();
+    stream
+        .create_consumer(pull::Config {
+            durable_name: Some(binding.consumer_name.clone()),
+            filter_subject: binding.subject_filter(),
+            ack_policy: async_nats::jetstream::consumer::AckPolicy::Explicit,
+            max_ack_pending: 5,
+            ..Default::default()
+        })
+        .await
+        .map_err(|error| anyhow!(error.to_string()))?;
+    let store = crate::Store::open(js.clone()).await?;
+    let started = GatewayIngress::new(
+        store,
+        GatewayIngressConfig {
+            bindings: vec![binding],
+        },
+        TestTranslator {
+            mode: TranslationMode::Command,
+        },
+        TestExecutor::default(),
+        TestIdentity { caller: manager() },
+    )
+    .start()
+    .await;
+    let error = match started {
+        Ok(_) => return Err(anyhow!("a consumer with parallel deliveries must be rejected")),
+        Err(error) => error,
+    };
+    assert!(error.to_string().contains("exactly one pending delivery"), "{error}");
+    Ok(())
+}

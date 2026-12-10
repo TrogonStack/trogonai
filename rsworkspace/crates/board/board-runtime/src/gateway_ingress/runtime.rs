@@ -125,6 +125,11 @@ async fn open_consumer(store: &Store, binding: &GatewayStreamBinding) -> Result<
         "gateway consumer '{}' has a different ack policy or subject filter",
         binding.consumer_name
     );
+    anyhow::ensure!(
+        current.max_ack_pending == 1,
+        "gateway consumer '{}' must allow exactly one pending delivery to keep deliveries in order",
+        binding.consumer_name
+    );
     Ok(consumer)
 }
 
