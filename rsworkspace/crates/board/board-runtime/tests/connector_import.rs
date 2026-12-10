@@ -392,6 +392,7 @@ use board_runtime::connector_change::{
 
 fn change(change: ConnectorMutationInput) -> ConnectorChangeInput<'static> {
     ConnectorChangeInput {
+        source_context: None,
         key: KEY,
         from: Some(KEY),
         author: "generic:system",

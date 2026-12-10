@@ -1,6 +1,7 @@
 pub mod artifacts;
 mod codec;
 pub mod forms;
+pub mod gateway_ingress;
 pub mod handles;
 pub mod pull_watchers;
 pub mod reactors;

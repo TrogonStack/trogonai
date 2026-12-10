@@ -75,6 +75,8 @@ async fn apply(
     }
     let target = target(&changed.message, &changed.origin)?;
     let request = ConnectorChangeInput {
+        source_context: None,
+
         key,
         from: from.as_deref(),
         author: &author,

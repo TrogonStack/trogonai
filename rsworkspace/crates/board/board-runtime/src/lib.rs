@@ -20,8 +20,6 @@ mod relationship_graph;
 mod relationship_scope;
 mod reservation;
 mod schedule_occurrence;
-mod slack_import;
-mod slack_request;
 pub use issues::artifacts;
 pub mod attachments;
 pub mod board_schemas;
@@ -37,8 +35,10 @@ pub mod connector_import;
 mod connector_import_journal;
 mod connector_intake;
 mod connector_lookup;
+mod connector_write;
 pub mod feed;
 mod fences;
+pub mod gateway_ingress;
 pub mod handles;
 pub mod issue_relationships;
 pub mod issues;
@@ -53,7 +53,6 @@ mod requests;
 pub mod schedules;
 pub mod schema;
 pub mod slack_delivery;
-pub mod slack_inbound;
 mod snapshot;
 mod state_cache;
 pub mod tasks;
@@ -255,7 +254,6 @@ pub struct Store {
     attachment_refs: std::sync::Arc<tokio::sync::OnceCell<kv::Store>>,
     pull_watchers: std::sync::Arc<tokio::sync::OnceCell<pull_watchers::PullWatchers>>,
     slack_copies: std::sync::Arc<tokio::sync::OnceCell<kv::Store>>,
-    slack_inbound: std::sync::Arc<tokio::sync::OnceCell<Option<kv::Store>>>,
     pub handles: handles::Handles,
     js: jetstream::Context,
     stream: jetstream::stream::Stream,
@@ -305,7 +303,6 @@ impl Store {
             attachment_refs: Default::default(),
             pull_watchers: Default::default(),
             slack_copies: Default::default(),
-            slack_inbound: Default::default(),
             access_cache: ensure_bucket(
                 &js,
                 kv::Config {
@@ -450,6 +447,24 @@ impl Store {
         expected: Option<trogon_decider_runtime::StreamPosition>,
         recorded_actor: Option<&str>,
     ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+        self.append_thread_recorded_with_ids(
+            board,
+            cmd,
+            expected,
+            recorded_actor,
+            connector_write::ConnectorWriteIds::default(),
+        )
+        .await
+    }
+
+    pub(crate) async fn append_thread_recorded_with_ids(
+        &self,
+        board: &str,
+        cmd: &ThreadCommand,
+        expected: Option<trogon_decider_runtime::StreamPosition>,
+        recorded_actor: Option<&str>,
+        ids: connector_write::ConnectorWriteIds,
+    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
         if matches!(
             &cmd.action,
             board_domain::thread::ThreadAction::Post { .. }
@@ -464,7 +479,8 @@ impl Store {
                 Box::pin(self.reserve_native_root(board, &cmd.thread_id, cmd.fingerprint()?)).await?;
             }
         }
-        self.execute_thread_command(board, cmd, expected, recorded_actor).await
+        self.execute_thread_command(board, cmd, expected, recorded_actor, ids)
+            .await
     }
 
     async fn execute_thread_command(
@@ -473,10 +489,14 @@ impl Store {
         cmd: &ThreadCommand,
         expected: Option<trogon_decider_runtime::StreamPosition>,
         recorded_actor: Option<&str>,
+        ids: connector_write::ConnectorWriteIds,
     ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
         let adapter = self.aggregate(board, Family::Thread)?;
         let snapshots = self.snapshot(board);
         let mut execution = snapshots.command(&adapter, cmd).with_expected_revision(expected);
+        if let Some(command_id) = ids.command_id {
+            execution = execution.with_command_id(command_id);
+        }
         let mut headers = vec![("board", board)];
         if let Some(actor) = recorded_actor {
             headers.push(("actor", actor));

@@ -30,8 +30,8 @@ grade = load("realrepo_grade", TEMPLATE / "tests" / "grade.py")
 generate = load("realrepo_generate", REALREPO / "generate.py")
 
 
-def test_suite_has_the_fifteen_clean_tasks() -> None:
-    assert len(TASKS) == 15
+def test_suite_has_the_fifty_six_clean_tasks() -> None:
+    assert len(TASKS) == 56
     assert {p.name for p in TASKS}.isdisjoint(generate.EXCLUDED)
 
 
@@ -179,3 +179,13 @@ def test_adopt_changes_keeps_only_package_source(tmp_path: Path, srcdir: str) ->
     assert (base / pkg / "tests" / "test_core.py").read_text() == "t"
     assert not (base / "conftest.py").exists()
     assert not (base / "pytest").exists()
+
+
+def test_adopt_changes_decides_before_writing(tmp_path: Path) -> None:
+    base = tree(tmp_path / "base", {"lib/__init__.py": "", "lib/core.py": "bug"})
+    agent = tree(tmp_path / "agent", {"lib/core.py": "fixed"})
+
+    changes = grade.adopt_changes(agent, base, "")
+
+    assert changes == {"adopted": ["lib/__init__.py", "lib/core.py"], "ignored": []}
+    assert (base / "lib" / "core.py").read_text() == "fixed"

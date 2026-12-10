@@ -11,8 +11,6 @@ use trogon_decider_runtime::{ConflictRetryLimit, ExecutionResult};
 
 use crate::{Family, Store};
 
-pub use crate::slack_request::{SlackRootImport, SlackTextEdit};
-
 mod constants;
 pub(crate) use constants::WORKFLOW_REPOSITORY_HEADER;
 

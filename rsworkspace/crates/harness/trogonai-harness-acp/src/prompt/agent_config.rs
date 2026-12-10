@@ -51,7 +51,8 @@ pub fn build_agent_config<Transport>(
         GatewayTarget::new(handles.cfg.gateway_chat_url.clone(), handles.cfg.gateway_retry_count),
         handles.session.cancel_token.clone(),
     );
-    let mut system_prompt = handles.cfg.prompt_policy.system_prompt().to_owned();
+    let prompt_policy = handles.cfg.prompt_policy.for_route(&settings.provider, &settings.model);
+    let mut system_prompt = prompt_policy.system_prompt().to_owned();
     if !sections.host_instructions.is_empty() {
         if system_prompt.is_empty() {
             system_prompt = sections.host_instructions.clone();
@@ -66,8 +67,8 @@ pub fn build_agent_config<Transport>(
         custom_tool_guidance: sections.custom_tool_guidance,
         skills_section: sections.skills_prompt_section,
         explicit_skills_section: sections.explicit_skills_prompt_section,
-        turn_guidance: handles.cfg.prompt_policy.turn_guidance().to_owned(),
-        definition: Some(handles.cfg.prompt_policy.digest()),
+        turn_guidance: prompt_policy.turn_guidance().to_owned(),
+        definition: Some(prompt_policy.digest()),
     };
     config.advertised_tools_json = sections.gateway_tools_json;
     config.steps = StepBudget::of(settings.agent_step_limit);

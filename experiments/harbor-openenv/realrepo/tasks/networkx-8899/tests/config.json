@@ -1,0 +1,26 @@
+{
+ "repo": "networkx/networkx",
+ "pr": 8899,
+ "issue": 8898,
+ "base": "675034adb14a790336121e4e0f9d8097b880ec41",
+ "merge": "31ab6fd7e1e149e887282b83a91752c486d071b6",
+ "srcdir": "",
+ "pytest": [
+  "networkx/algorithms/link_analysis/tests/test_hits.py"
+ ],
+ "fail_to_pass": [
+  "networkx.algorithms.link_analysis.tests.test_hits.TestHITS::test_hits_numpy_normalized_false_finite"
+ ],
+ "pass_to_pass": [
+  "networkx.algorithms.link_analysis.tests.test_hits.TestHITS::test_empty",
+  "networkx.algorithms.link_analysis.tests.test_hits.TestHITS::test_hits[_hits_python]",
+  "networkx.algorithms.link_analysis.tests.test_hits.TestHITS::test_hits[_hits_svd]",
+  "networkx.algorithms.link_analysis.tests.test_hits.TestHITS::test_hits[hits]",
+  "networkx.algorithms.link_analysis.tests.test_hits.TestHITS::test_hits[hits_alg1]",
+  "networkx.algorithms.link_analysis.tests.test_hits.TestHITS::test_hits_gh6289_star_graph[_hits_python]",
+  "networkx.algorithms.link_analysis.tests.test_hits.TestHITS::test_hits_gh6289_star_graph[hits]",
+  "networkx.algorithms.link_analysis.tests.test_hits.TestHITS::test_hits_invalid_method",
+  "networkx.algorithms.link_analysis.tests.test_hits.TestHITS::test_hits_not_convergent",
+  "networkx.algorithms.link_analysis.tests.test_hits.TestHITS::test_hits_numpy"
+ ]
+}

@@ -15,8 +15,8 @@ use trogonai_harness_contracts::provider::{
 use trogonai_harness_contracts::tool::{ToolRisk, ToolSpec};
 use trogonai_harness_gateway::{
     AnthropicMessagesOptions, AnthropicVersion, CacheTtl, ConfiguredAuth, ConfiguredModelMetadata, ConfiguredProtocol,
-    ConfiguredProviderSpec, ConfiguredStreamProvider, ConfiguredStreamTiming, ThinkingBinding, ThinkingMode, bundle,
-    project_configured_replay,
+    ConfiguredProviderSpec, ConfiguredStreamProvider, ConfiguredStreamTiming, RefusalFallback, ThinkingBinding,
+    ThinkingMode, bundle, project_configured_replay,
 };
 use trogonai_harness_host::Timer;
 use trogonai_harness_host::http::{HttpError, HttpRequest, HttpResponse, HttpTransport};
@@ -535,6 +535,91 @@ fn a_call_that_streams_no_arguments_has_an_empty_object() {
     let completion = run(&spec(), &script, request(opening())).outcome.expect("settles");
 
     assert_eq!(completion.tool_calls[0].arguments_json, "{}");
+}
+
+fn falling_back_spec() -> ConfiguredProviderSpec {
+    let mut spec = spec();
+    spec.model_metadata[0].refusal_fallback = RefusalFallback::ServerDefault;
+    spec
+}
+
+#[test]
+fn only_a_model_set_to_fall_back_asks_the_api_to_answer_a_refusal_on_another_model() {
+    let script = Script::default()
+        .answering(200, text_turn_wire("done"))
+        .answering(200, text_turn_wire("done"));
+    run(&spec(), &script, request(opening())).outcome.expect("settles");
+    run(&falling_back_spec(), &script, request(opening()))
+        .outcome
+        .expect("settles");
+
+    let (sent, bodies) = (script.sent(), script.bodies());
+    assert_eq!(
+        header(&sent[0], "anthropic-beta"),
+        Some("thinking-binding-controls-2026-08-01")
+    );
+    assert!(bodies[0].get("fallbacks").is_none());
+    assert_eq!(
+        header(&sent[1], "anthropic-beta"),
+        Some("thinking-binding-controls-2026-08-01,server-side-fallback-2026-07-01")
+    );
+    assert_eq!(bodies[1]["fallbacks"], "default");
+}
+
+/// The requested model thinks, starts answering and calling a tool, then
+/// declines; another model takes over and finishes with its own call.
+fn taken_over_turn_wire() -> String {
+    let blocks = [
+        json!({"type": "thinking", "thinking": "Declined model thinking.", "signature": "sig-declined"}),
+        json!({"type": "text", "text": "Reading "}),
+        json!({"type": "tool_use", "id": "toolu_00", "name": "read_file", "input": {}}),
+        json!({"type": "fallback", "from": {"model": MODEL}, "to": {"model": "claude-opus-5"}}),
+        json!({"type": "thinking", "thinking": "Fallback thinking.", "signature": "sig-fallback"}),
+        json!({"type": "text", "text": "it now."}),
+        json!({"type": "tool_use", "id": "toolu_01", "name": "read_file", "input": {}}),
+    ];
+    let mut events = vec![message_start()];
+    for (index, block) in blocks.into_iter().enumerate() {
+        let call = block["type"] == "tool_use" && block["id"] == "toolu_01";
+        events.push(json!({"type": "content_block_start", "index": index, "content_block": block}));
+        if call {
+            events.push(json!({"type": "content_block_delta", "index": index,
+                               "delta": {"type": "input_json_delta", "partial_json": "{\"path\":\"app.toml\"}"}}));
+        }
+        events.push(json!({"type": "content_block_stop", "index": index}));
+    }
+    events.extend(stop("tool_use"));
+    sse(&events)
+}
+
+#[test]
+fn a_turn_another_model_took_over_settles_on_its_answer_and_sends_back_only_what_it_saw() {
+    let spec = falling_back_spec();
+    let script = Script::default()
+        .answering(200, taken_over_turn_wire())
+        .answering(200, text_turn_wire("debug is on"));
+    let first = run(&spec, &script, request(opening()))
+        .outcome
+        .expect("the fallback model's answer settles the turn");
+
+    assert_eq!(first.finish_reason, Some(FinishReason::ToolCalls));
+    assert_eq!(first.content.as_deref(), Some("Reading it now."));
+    let calls: Vec<&str> = first.tool_calls.iter().map(|call| call.id.as_str()).collect();
+    assert_eq!(calls, ["toolu_01"], "the declined model's call is never run");
+
+    let mut history = after_tool_turn(&spec, &first);
+    history.push(Message::user("and then summarise it"));
+    run(&spec, &script, request(history)).outcome.expect("second turn");
+    assert_eq!(
+        script.bodies()[1]["messages"][1],
+        json!({"role": "assistant", "content": [
+            {"type": "text", "text": "Reading "},
+            {"type": "fallback", "from": {"model": MODEL}, "to": {"model": "claude-opus-5"}},
+            {"type": "thinking", "thinking": "Fallback thinking.", "signature": "sig-fallback"},
+            {"type": "text", "text": "it now."},
+            {"type": "tool_use", "id": "toolu_01", "name": "read_file", "input": {"path": "app.toml"}},
+        ]})
+    );
 }
 
 #[test]

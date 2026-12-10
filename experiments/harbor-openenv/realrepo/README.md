@@ -1,13 +1,16 @@
 # Real-repo bug-fix tasks
 
-Fifteen Harbor tasks built from bug fixes merged upstream between August and
+Fifty-six Harbor tasks built from bug fixes merged upstream between August and
 December 2026 in sqlglot, networkx, tomlkit, more-itertools and click. The
 agent gets the issue text and the tree from just before the fix. A task
 passes only when the tests from the fix's PR pass, graded SWE-bench style.
 
-The suite comes from an earlier benchmark rig that compared the native agent
-with pi and opencode on the same tasks. This directory carries those tasks
-over unchanged, so Harbor runs score the same work.
+Fifteen come from an earlier benchmark rig that compared the native agent with
+pi and opencode on the same tasks, carried over unchanged. The other
+forty-one were mined the same way: merged PRs that close an issue, add tests
+and change at most three source files and about sixty lines, with sqlglot
+capped at twenty-five candidates so one repository does not dominate. Their
+test ids were recorded in each task's own image.
 
 ## Layout
 
@@ -45,16 +48,24 @@ tasks were killed for memory, and the score did not change above 3.
 
 ## Excluded tasks
 
-Three of the original eighteen are left out because their hidden test checks
-a detail the issue never states, and every agent failed them:
+Every task that the native agent, opencode and pi all failed was checked
+against its issue. Twelve are left out because their hidden test checks a
+detail the issue never states; `generate.py`'s `EXCLUDED` gives the reason
+for each. Three examples:
 
-- `more-itertools-1383`: the test expects a `deque` back.
-- `networkx-8936`: the test matches an exact error message.
 - `sqlglot-9330`: the fix also parenthesizes a comparison chained on the left
   (`(x = 1) = TRUE`), which the issue never mentions. Across three agents and
   three attempts with no network, 8 of 9 fixes did what the issue asked and
   failed only that check. Earlier passes came from runs that could fetch the
   upstream fix.
+- `sqlglot-9287`: the test wants `JULIANDAY(a, 'start of day')`; the issue
+  suggests `JULIANDAY(DATE(a))`, which every agent wrote.
+- `tomlkit-552`: the test expects the opposite key order for tables in arrays
+  from the one the issue asks for.
+
+Six other tasks that every agent failed in one screening pass stay in: their
+tests check what the issue asks for (for example, `sqlglot-9421` expects the
+month-end date the issue names, and the agents returned a different one).
 
 ## Running
 
@@ -81,7 +92,7 @@ time for the same agent. Token use between identical runs varied by up to
 
 ## Regenerating
 
-`generate.py` rewrites `tasks/` from the original rig's task directories
+`generate.py` rewrites `tasks/` from the rig's task directories
 (`meta.json`, `prompt.txt`, `hidden/`, `fix/`) and the shared files in
 `template/`. It fetches each base commit from GitHub to write `hidden/` and
 `fix/` as patches:

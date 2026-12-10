@@ -1,0 +1,15 @@
+{
+  "type": "event_callback",
+  "team_id": "T0123",
+  "api_app_id": "A0123",
+  "event": {
+    "type": "app_mention",
+    "channel": "C0123",
+    "user": "U0123",
+    "ts": "1730000000.000100",
+    "text": "<@U9999> hello",
+    "event_ts": "1730000000.000100"
+  },
+  "event_id": "Ev0129",
+  "event_time": 1730000000
+}

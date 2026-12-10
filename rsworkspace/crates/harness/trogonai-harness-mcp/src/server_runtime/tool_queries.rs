@@ -46,6 +46,7 @@ use crate::server_runtime::lookup::{Reach, lookup_tool};
 use crate::server_runtime::selected_schema::{self, Limits as SchemaLimits};
 use crate::server_runtime::server::McpServer;
 use crate::server_runtime::tool_binding::binding_for_snapshot;
+use crate::server_runtime::tool_rendering::model_schema::without_restated_titles;
 use crate::server_runtime::tool_rendering::{
     ContextBound, SearchSelection, render_search_notice_with_schemas, render_search_result_with_schemas,
 };
@@ -608,7 +609,8 @@ fn directory_tool(tool: &McpTool, detail: SearchDetail) -> DirectoryTool {
         name: tool.prefixed_name.clone(),
         server: tool.server_name.clone(),
         description: tool.description.clone(),
-        input_schema_json: (detail == SearchDetail::Schema).then(|| tool.input_schema_json.clone()),
+        input_schema_json: (detail == SearchDetail::Schema)
+            .then(|| without_restated_titles(&tool.input_schema_json).into_owned()),
     }
 }
 

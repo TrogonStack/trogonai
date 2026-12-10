@@ -33,27 +33,10 @@ pub struct ConnectorAdmission {
     board: String,
     owner: Principal,
     key: ConnectorKey,
-    source: ExternalChannel,
-    external_thread: String,
     channel: ChannelPath,
 }
 
 impl ConnectorAdmission {
-    pub(crate) fn board(&self) -> &str {
-        &self.board
-    }
-    pub(crate) fn owner(&self) -> &Principal {
-        &self.owner
-    }
-    pub(crate) fn key(&self) -> &ConnectorKey {
-        &self.key
-    }
-    pub(crate) fn source(&self) -> &ExternalChannel {
-        &self.source
-    }
-    pub(crate) fn external_thread(&self) -> &str {
-        &self.external_thread
-    }
     pub fn channel(&self) -> &ChannelPath {
         &self.channel
     }
@@ -221,14 +204,14 @@ impl Store {
             AccessError::Denied
         );
         let connector_key = ConnectorKey::try_from(key.to_owned())?;
-        let source = ExternalChannel::new(&connector_key, external_channel.to_owned())?;
+        ExternalChannel::new(&connector_key, external_channel.to_owned())?;
         ExternalChannel::new(&connector_key, external_thread.to_owned())?;
         let claimed = self
             .connector_claimed_thread(board, caller, key, external_thread)
             .await?;
         let thread = match &claimed {
             Some(thread) => thread.clone(),
-            None => crate::slack_import::root_id(caller, external_thread)?,
+            None => crate::connector_identity::root_id(caller, external_thread)?,
         };
         let aggregate = self.aggregate(board, Family::Thread)?;
         let physical = aggregate
@@ -241,8 +224,6 @@ impl Store {
             board: board.into(),
             owner: caller.access.principal.clone(),
             key: connector_key.clone(),
-            source: source.clone(),
-            external_thread: external_thread.into(),
             channel,
         };
         if physical.current_position.is_none() {

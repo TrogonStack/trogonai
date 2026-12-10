@@ -252,9 +252,10 @@ pub struct RuntimeConfig {
     pub recovery_pause: Option<CancelToken>,
     /// Whether calls are put to a reviewing model before they run.
     pub review_enabled: bool,
-    /// Whether a final answer that ends tool work goes back to the model for a
-    /// check against the request, for a run nobody is watching.
-    pub finish_review: bool,
+    /// What a final answer that ends tool work goes back to the model with,
+    /// for a check against the request in a run nobody is watching; `None`
+    /// sends nothing back.
+    pub finish_review: Option<String>,
     /// The notes the agent keeps for later sessions, when it keeps any: each
     /// turn is shown them and asked to update them before a turn that changed
     /// files ends.
@@ -298,7 +299,7 @@ impl RuntimeConfig {
             cancel,
             recovery_pause: None,
             review_enabled: false,
-            finish_review: false,
+            finish_review: None,
             project_notes: None,
             session_history_note: None,
             notes_review: None,

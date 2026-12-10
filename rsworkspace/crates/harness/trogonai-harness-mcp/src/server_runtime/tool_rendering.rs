@@ -18,6 +18,7 @@ use crate::server_runtime::bounded_scalar::bounded_encoded_scalar;
 use crate::server_runtime::catalog::McpTool;
 
 mod constants;
+pub(crate) mod model_schema;
 use constants::TEXT_SERIALIZE_CANNOT_FAIL;
 
 /// A byte bound in force, and the name of whoever set it.
@@ -241,7 +242,7 @@ pub fn tool_schema_json_with_limit_marker(
     out.push_str(",\"description\":");
     push_json_string(&mut out, &merged);
     out.push_str(",\"inputSchema\":");
-    out.push_str(&tool.input_schema_json);
+    out.push_str(&model_schema::without_restated_titles(&tool.input_schema_json));
     out.push('}');
     out
 }

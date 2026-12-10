@@ -114,6 +114,9 @@ enum Block {
         name: String,
         arguments: String,
     },
+    /// Where another model took over after the requested one declined, as
+    /// the API sent it.
+    Fallback(Value),
     /// A block type this route does not know. Its deltas are skipped.
     Unknown,
 }
@@ -365,6 +368,21 @@ impl AnthropicReducer {
                     arguments: String::new(),
                 }
             }
+            Some("fallback") => {
+                // The model that declined leaves its thinking and calls behind.
+                // The one taking over never saw them, nothing runs them, and the
+                // API refuses them when they are sent back.
+                for slot in &mut self.slots {
+                    if matches!(
+                        slot.block,
+                        Block::Thinking { .. } | Block::Redacted(_) | Block::ToolUse { .. }
+                    ) {
+                        slot.block = Block::Unknown;
+                    }
+                }
+                self.grow_replay(start.to_string().len())?;
+                Block::Fallback(start.clone())
+            }
             _ => Block::Unknown,
         };
         self.slots.push(Slot {
@@ -535,6 +553,7 @@ impl AnthropicReducer {
         let mut saved = Vec::new();
         for slot in slots {
             match slot.block {
+                Block::Fallback(block) => saved.push(block),
                 Block::Text(text) => {
                     if !text.is_empty() {
                         content.push_str(&text);

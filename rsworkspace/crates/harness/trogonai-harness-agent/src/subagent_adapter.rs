@@ -781,7 +781,7 @@ pub async fn run_with_permission_dispatch(
         cancel: context.cancel().clone(),
         recovery_pause: None,
         review_enabled: false,
-        finish_review: false,
+        finish_review: None,
         project_notes: None,
         session_history_note: None,
         notes_review: None,

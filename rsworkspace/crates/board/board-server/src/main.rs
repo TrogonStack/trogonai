@@ -123,6 +123,15 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
     let store = store_routes::configure(store, &env).await.inspect_err(|error| {
         tracing::error!(%error, "Board peer configuration failed during gateway startup");
     })?;
+    let gateway_ingress = board_server::gateway_ingress::config_from_env(&env)?;
+    let slack_config = board_server::gateway_ingress::slack_config_from_env(&env)?;
+    board_server::gateway_ingress::validate_slack_config(&gateway_ingress, &slack_config)?;
+    if !gateway_ingress.is_empty() {
+        tracing::info!(
+            bindings = gateway_ingress.bindings.len(),
+            "gateway ingress bindings loaded"
+        );
+    }
     let queue = TaskQueue::open(&store).await?;
     let reactors = board_server::reactors::Reactors::open_with_env(&store, &env).await?;
     let gateway = Arc::new(Gateway {
@@ -130,9 +139,17 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
         auth: Arc::new(authority),
     });
     let _micro = gateway.micro(&nc).await?;
+    let gateway_ingress_handles =
+        board_server::gateway_ingress::start_sources(gateway.clone(), gateway_ingress, slack_config).await?;
+    if !gateway_ingress_handles.is_empty() {
+        tracing::info!(
+            sources = gateway_ingress_handles.len(),
+            "gateway ingress sources started"
+        );
+    }
     let wake_config = WakeConfig::read(&env)?;
     let compat_board = env.var("BOARD_VERCEL_COMPAT_BOARD");
-    let (router, wakes) = match (compat_board.clone(), env.var("BOARD_VERCEL_COMPAT_URL")) {
+    let (router, wakes) = match (compat_board, env.var("BOARD_VERCEL_COMPAT_URL")) {
         (Ok(board), Ok(url)) => {
             let team = match env.var("BOARD_VERCEL_COMPAT_TEAM") {
                 Ok(team) => Some(team),
@@ -230,25 +247,21 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
             }
         }
     };
-    let slack_worker = async {
-        let Ok(board) = compat_board else {
-            return std::future::pending().await;
-        };
-        let mut clock = tokio::time::interval(Duration::from_secs(1));
-        clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            clock.tick().await;
-            if let Err(error) = gateway.tick_slack_replies(&board).await {
-                tracing::warn!(%error, "Slack reply import will retry");
+    let gateway_ingress_worker = async {
+        let waits = gateway_ingress_handles.into_iter().map(|mut handle| async move {
+            if let Err(error) = handle.wait().await {
+                tracing::warn!(%error, "gateway ingress stopped");
             }
-        }
+        });
+        futures_util::future::join_all(waits).await;
+        std::future::pending::<()>().await
     };
     tokio::select! {
         result=axum::serve(listener,router).with_graceful_shutdown(trogon_std::signal::shutdown_signal())=>result?,
         ()=worker=>{},
         ()=transfer_worker=>{},
         ()=wake_worker=>{},
-        ()=slack_worker=>{},
+        ()=gateway_ingress_worker=>{},
     }
     Ok(())
 }

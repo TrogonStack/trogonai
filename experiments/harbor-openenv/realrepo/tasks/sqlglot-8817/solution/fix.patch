@@ -1,0 +1,77 @@
+diff --git a/sqlglot/generators/duckdb.py b/sqlglot/generators/duckdb.py
+index 8a9c0be957c349cdf9a92751a3c588897b2d9c66..b58f76f4cdae335ef9c8f145ec8bd9e8bb81659b 100644
+--- a/sqlglot/generators/duckdb.py
++++ b/sqlglot/generators/duckdb.py
+@@ -4604,10 +4604,8 @@ class DuckDBGenerator(generator.Generator):
+         else:
+             result = self.func("DATE_TRUNC", unit, date)
+ 
+-        if (
+-            expression.args.get("input_type_preserved")
+-            and date.is_type(*exp.DataType.TEMPORAL_TYPES)
+-            and not (is_date_unit(unit) and date.is_type(exp.DType.DATE))
++        if expression.args.get("input_type_preserved") and date.is_type(
++            *exp.DataType.TEMPORAL_TYPES
+         ):
+             return self.sql(exp.Cast(this=result, to=date.type))
+ 
+@@ -4664,9 +4662,7 @@ class DuckDBGenerator(generator.Generator):
+                 result = self.func("DATE_TRUNC", unit, date_time)
+                 return self.sql(exp.Cast(this=result, to=timestamp.type))
+ 
+-            if timestamp.is_type(*exp.DataType.TEMPORAL_TYPES) and not (
+-                date_unit and timestamp.is_type(exp.DType.DATE)
+-            ):
++            if timestamp.is_type(*exp.DataType.TEMPORAL_TYPES):
+                 return self.sql(exp.Cast(this=result, to=timestamp.type))
+ 
+         return result
+diff --git a/sqlglot/parsers/snowflake.py b/sqlglot/parsers/snowflake.py
+index 79ba468ae21ad1d5ae70afcf409459d3a3827ca2..dcb159737b9a2ae22ab2648b557e3899960d89a5 100644
+--- a/sqlglot/parsers/snowflake.py
++++ b/sqlglot/parsers/snowflake.py
+@@ -15,7 +15,7 @@ from sqlglot.dialects.dialect import (
+     date_trunc_to_time,
+     map_date_part,
+ )
+-from sqlglot.helper import is_date_unit, is_int, seq_get
++from sqlglot.helper import is_int, seq_get
+ from sqlglot.tokens import TokenType
+ from sqlglot.trie import new_trie
+ 
+@@ -219,12 +219,14 @@ def _build_regexp_like(args: list) -> exp.RegexpLike:
+ 
+ def _date_trunc_to_time(args: list) -> exp.DateTrunc | exp.TimestampTrunc:
+     trunc = date_trunc_to_time(args)
+-    unit = map_date_part(trunc.args["unit"])
+-    trunc.set("unit", unit)
+-    is_time_input = trunc.this.is_type(exp.DType.TIME, exp.DType.TIMETZ)
+-    if (isinstance(trunc, exp.TimestampTrunc) and is_date_unit(unit) or is_time_input) or (
+-        isinstance(trunc, exp.DateTrunc) and not is_date_unit(unit)
+-    ):
++    trunc.set("unit", map_date_part(trunc.args["unit"]))
++    trunc.set("input_type_preserved", True)
++    return trunc
++
++
++def _build_trunc(args: list, dialect: Dialect) -> exp.DateTrunc | exp.Trunc | exp.Anonymous:
++    trunc = build_trunc(args, dialect, date_trunc_requires_part=False, fractions_supported=True)
++    if isinstance(trunc, exp.DateTrunc):
+         trunc.set("input_type_preserved", True)
+     return trunc
+ 
+@@ -639,12 +641,8 @@ class SnowflakeParser(parser.Parser):
+         "TIMESTAMP_FROM_PARTS": _build_timestamp_from_parts,
+         "TIMESTAMPNTZFROMPARTS": _build_timestamp_from_parts,
+         "TIMESTAMP_NTZ_FROM_PARTS": _build_timestamp_from_parts,
+-        "TRUNC": lambda args, dialect: build_trunc(
+-            args, dialect, date_trunc_requires_part=False, fractions_supported=True
+-        ),
+-        "TRUNCATE": lambda args, dialect: build_trunc(
+-            args, dialect, date_trunc_requires_part=False, fractions_supported=True
+-        ),
++        "TRUNC": _build_trunc,
++        "TRUNCATE": _build_trunc,
+         "TRY_DECRYPT": lambda args: exp.Decrypt(
+             this=seq_get(args, 0),
+             passphrase=seq_get(args, 1),

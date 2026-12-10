@@ -11,8 +11,8 @@ pub use constants::REPLAY_FIELD;
 
 /// Writes the replay document for one settled assistant turn.
 ///
-/// `blocks` are `thinking`, `redacted_thinking`, `text` and `tool_use`
-/// reference blocks in wire order. A turn that produced no thinking saves an
+/// `blocks` are `thinking`, `redacted_thinking`, `text`, `fallback` and
+/// `tool_use` reference blocks in wire order. A turn that produced no thinking saves an
 /// empty document: there is nothing to send back, but the record that nothing
 /// was lost keeps later turns' thinking sendable.
 #[must_use]

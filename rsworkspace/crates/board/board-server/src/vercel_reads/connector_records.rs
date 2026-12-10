@@ -1,19 +1,25 @@
 mod changes;
+mod find;
+mod inbox_proof;
 mod input;
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
-use axum::Json;
+use axum::{
+    Json,
+    body::Bytes,
+    extract::{State, rejection::BytesRejection},
+};
 use board_domain::{board::ConnectorSyncGrant, thread::ThreadError};
 use board_runtime::{
     access::Caller, connector_admission::ConnectorIntake, connector_import::ConnectorPostInput,
     pull_watchers::InboxLease,
 };
-use http::StatusCode;
+use http::{HeaderMap, StatusCode};
 use serde_json::Value;
 
 use super::{
-    ReadError, Reads,
+    ReadError, Reads, authenticate_scoped,
     constants::{
         CONNECTOR_RECORDS_FORBIDDEN as FORBIDDEN, CONNECTOR_RECORDS_INVALID as INVALID,
         CONNECTOR_RECORDS_UNSUPPORTED as UNSUPPORTED,
@@ -21,6 +27,27 @@ use super::{
     writes,
 };
 use input::ImportInput;
+
+pub(super) use find::find;
+
+pub(super) async fn connector(reads: &Reads, headers: HeaderMap) -> Result<Caller, ReadError> {
+    let (caller, scope) = authenticate_scoped(reads, headers).await?;
+    if scope.is_some() {
+        return Err(FORBIDDEN);
+    }
+    Ok(caller)
+}
+
+pub(super) fn timestamp(value: &str) -> bool {
+    value.split_once('.').is_some_and(|(seconds, fraction)| {
+        (1..=16).contains(&seconds.len())
+            && fraction.len() == 6
+            && seconds
+                .bytes()
+                .chain(fraction.bytes())
+                .all(|byte| byte.is_ascii_digit())
+    })
+}
 
 fn input_key(body: &Value) -> Option<&str> {
     body.get("from").and_then(Value::as_str).or_else(|| {
@@ -32,68 +59,22 @@ fn input_key(body: &Value) -> Option<&str> {
     })
 }
 
-pub(super) async fn dispatch_key(reads: &Reads, caller: &Caller, body: &Value) -> Result<Option<String>, ReadError> {
-    let Some(key) = input_key(body).filter(|key| ConnectorSyncGrant::valid_key(key)) else {
-        return Ok(None);
-    };
-    let queue = reads
-        .gateway
-        .store
-        .pull_watchers()
-        .await
-        .map_err(|_| ReadError::UNAVAILABLE)?;
-    let snapshot = queue
-        .snapshot(&reads.board, &caller.access.principal)
-        .await
-        .map_err(|_| ReadError::UNAVAILABLE)?;
-    let registered = snapshot
-        .registration()
-        .and_then(|registration| registration.sync().iter().find(|entry| entry.key == key));
-    let legacy_retry = if registered.is_some_and(|entry| entry.platform == "slack")
-        && body.get("op").and_then(Value::as_str) == Some("post")
-        && body.get("origin").is_none_or(Value::is_null)
-        && let Some(id) = body.get("id").and_then(Value::as_str)
-    {
-        reads
-            .gateway
-            .store
-            .find_legacy_connector_post(&reads.board, caller, key, id)
-            .await
-            .map_err(import_error)?
-            .is_some()
-    } else {
-        false
-    };
-    Ok(match registered {
-        Some(entry)
-            if entry.platform != "slack"
-                || body.get("from").is_some_and(Value::is_null)
-                || matches!(
-                    body.get("op").and_then(Value::as_str),
-                    Some("delete" | "react" | "labels" | "links")
-                )
-                || !super::slack_input::legacy_shape(body)
-                || (body.get("op").and_then(Value::as_str) == Some("post")
-                    && body.get("origin").is_none_or(Value::is_null)
-                    && !legacy_retry) =>
-        {
-            Some(key.into())
-        }
-        None if body.get("op").and_then(Value::as_str) == Some("post")
-            && body.get("source").is_none()
-            && !body
-                .get("origin")
-                .and_then(|origin| origin.get("thread"))
-                .and_then(Value::as_str)
-                .is_some_and(|thread| super::slack_input::external_thread(thread).is_some()) =>
-        {
-            Some(key.into())
-        }
-        _ => None,
-    })
+pub(super) async fn handle(
+    State(reads): State<Arc<Reads>>,
+    headers: HeaderMap,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Json<Value>, ReadError> {
+    let proof = inbox_proof::parse(&headers)?;
+    let caller = connector(&reads, headers.clone()).await?;
+    let body = body.map_err(|_| INVALID)?;
+    let value = serde_json::from_slice::<Value>(&body).map_err(|_| INVALID)?;
+    let key = input_key(&value)
+        .filter(|key| ConnectorSyncGrant::valid_key(key))
+        .ok_or(INVALID)?;
+    import(&reads, &caller, key, &body, proof).await
 }
 
-pub(super) async fn import(
+async fn import(
     reads: &Reads,
     caller: &Caller,
     key: &str,
@@ -178,6 +159,12 @@ async fn post(
     }) {
         return Err(INVALID);
     }
+    if let Some(origin) = &origin
+        && let Some(synthetic) = origin.message().strip_prefix("root:")
+        && intake.is_none_or(|intake| intake.event().id != synthetic)
+    {
+        return Err(INVALID);
+    }
     let store = &reads.gateway.store;
     let (thread, channel) = match input.re.as_deref() {
         Some(reference) => {
@@ -194,7 +181,15 @@ async fn post(
             }
             (Some(thread), channel)
         }
-        None => (None, input.channel.ok_or(INVALID)?),
+        None => {
+            let channel = match (input.channel, intake) {
+                (Some(channel), Some(intake)) if &channel != intake.channel() => return Err(FORBIDDEN),
+                (Some(channel), _) => channel,
+                (None, Some(intake)) => intake.channel().clone(),
+                (None, None) => return Err(INVALID),
+            };
+            (None, channel)
+        }
     };
     let (author, display) = input.author.actor()?;
     let mentioned = input

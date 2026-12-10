@@ -138,6 +138,8 @@ pub enum ThreadAction {
         from: Option<ConnectorKey>,
         author: ConnectorActor,
         mentioned: BTreeMap<String, ConnectorActor>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_context: Option<String>,
     },
     ConnectorLinks {
         id: String,
@@ -1324,6 +1326,13 @@ fn validate_content(content: &Content) -> Result<(), ThreadError> {
     Ok(())
 }
 
+pub fn validate_connector_source_context(value: &str) -> Result<(), ThreadError> {
+    if value.is_empty() || value.encode_utf16().count() > 300 || value.contains('\0') {
+        return Err(ThreadError::Invalid("connector source context"));
+    }
+    Ok(())
+}
+
 fn task_status_as_str(task: &Task) -> &'static str {
     match task.status().state.as_ref() {
         Some(TaskStatusCase::Created(_)) => "created",
@@ -1489,6 +1498,7 @@ impl ThreadState {
             from,
             author,
             mentioned,
+            source_context,
         } = &cmd.action
         {
             if self.channel.as_deref() != Some(channel.as_str())
@@ -1505,6 +1515,9 @@ impl ThreadState {
             {
                 return Err(ThreadError::Invalid("connector change"));
             }
+            if let Some(source_context) = source_context {
+                validate_connector_source_context(source_context)?;
+            }
             let mut inner = cmd.clone();
             inner.action = action.as_ref().clone();
             let mut events = self.decide(&inner)?;
@@ -1512,6 +1525,15 @@ impl ThreadState {
                 event.sync_from = from.clone().into();
                 event.connector_actor = author.clone().into();
                 if let Some(message) = event.message.as_option_mut() {
+                    if let Some(source_context) = source_context {
+                        let metadata =
+                            sync_import_mut(message).ok_or(ThreadError::Invalid("connector source context"))?;
+                        let origin = metadata
+                            .origin
+                            .as_option_mut()
+                            .ok_or(ThreadError::Invalid("connector source context"))?;
+                        origin.context = Some(source_context.clone());
+                    }
                     if let Some(metadata) = sync_import_mut(message) {
                         if let Some(saved) = metadata.mentioned.as_option_mut() {
                             saved.extend(mentioned.clone());
