@@ -42,7 +42,7 @@ message ViewPin {
   uint64 incarnation = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
-// ViewCatalog is a complete catalog, used for snapshots and the one-time import.
+// ViewCatalog is a complete catalog, used for snapshots.
 message ViewCatalog {
   uint64 sequence = 1 [features.field_presence = LEGACY_REQUIRED];
   repeated SavedView views = 2;

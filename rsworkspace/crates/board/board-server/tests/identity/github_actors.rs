@@ -297,9 +297,9 @@ pub(super) async fn assert_historical_reaction_removals(
             .await?;
         assert_eq!(thread["message"]["reactions"]["eyes"], expected);
     }
-    let legacy_actor = reactors[0].1;
-    without_metadata(legacy_actor, "wave", false).await?;
-    without_metadata(legacy_actor, "wave", true).await?;
+    let profileless_actor = reactors[0].1;
+    without_metadata(profileless_actor, "wave", false).await?;
+    without_metadata(profileless_actor, "wave", true).await?;
 
     let replay: Value = client
         .get(&events)
@@ -329,8 +329,8 @@ pub(super) async fn assert_historical_reaction_removals(
         [
             ("reaction.added", "eyes", ACTOR, ACTOR),
             ("reaction.removed", "eyes", ACTOR, ACTOR),
-            ("reaction.added", "wave", legacy_actor, legacy_actor),
-            ("reaction.removed", "wave", legacy_actor, legacy_actor),
+            ("reaction.added", "wave", profileless_actor, profileless_actor),
+            ("reaction.removed", "wave", profileless_actor, profileless_actor),
         ],
     );
     Ok(())

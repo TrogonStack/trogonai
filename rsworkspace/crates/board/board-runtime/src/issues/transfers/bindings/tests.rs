@@ -13,21 +13,6 @@ fn home(board: &str) -> Binding {
     })
 }
 
-#[test]
-fn deployed_home_json_binds_only_the_board() {
-    let bytes = include_bytes!("fixtures/legacy-home.json");
-    let decoded = Binding::decode(EventData::new("issue.home", bytes))
-        .unwrap()
-        .into_decoded()
-        .unwrap();
-    let state = Bound::default().evolve(&decoded).unwrap();
-    assert!(matches!(
-        state.compare(&home("brd-01jd0000000000000000000050")),
-        Err(BindingError::AlreadyBound)
-    ));
-    assert!(matches!(state.compare(&home("elsewhere")), Err(BindingError::Conflict)));
-}
-
 #[tokio::test]
 async fn divergent_home_bindings_race_on_the_issue_home_subject() -> Result<()> {
     let server = Server::start().await;
@@ -122,27 +107,4 @@ async fn owner_revision_is_monotonic_across_concurrent_writes_and_retries() -> R
         before.sequence
     );
     Ok(())
-}
-
-#[test]
-fn deployed_json_owner_orders_new_commands_by_receipt_revision() {
-    let prior = Binding::decode(EventData::new(
-        "issue.owner",
-        include_bytes!("fixtures/legacy-owner.json"),
-    ))
-    .unwrap()
-    .into_decoded()
-    .unwrap();
-    let Binding::Owner(transfer) = &prior else {
-        panic!("expected owner");
-    };
-    let state = Bound::default().evolve(&prior).unwrap();
-    assert!(matches!(state.compare(&prior), Err(BindingError::AlreadyBound)));
-    let mut newer = transfer.clone();
-    newer.receipt = v1::TransferReceipt {
-        revision: transfer.receipt.revision + 1,
-        ..(*transfer.receipt).clone()
-    }
-    .into();
-    assert!(state.compare(&Binding::Owner(newer)).is_ok());
 }

@@ -12,12 +12,6 @@ pub(crate) const REQUESTS_SCOPE: &str = "trogonai.board.v1.events.tenant.request
 pub(crate) const VIEWS_SCOPE: &str = "trogonai.board.v1.events.tenant.views";
 /// Each direct attachment upload is one subject under this scope, keyed by its board and attachment id.
 pub(crate) const UPLOADS_SCOPE: &str = "trogonai.board.v1.events.tenant.uploads";
-/// Retired buckets that held state before their event streams. Read only for backfill.
-pub(crate) const LEGACY_FORMS_BUCKET: &str = "board-issue-forms";
-pub(crate) const LEGACY_SUBSCRIPTIONS_BUCKET: &str = "board-subscriptions";
-pub(crate) const LEGACY_REQUESTS_BUCKET: &str = "board-requests";
-pub(crate) const LEGACY_VIEWS_BUCKET: &str = "board-issue-views";
-pub(crate) const LEGACY_UPLOADS_BUCKET: &str = "board-attachment-uploads";
 /// Longest keyed stream aggregate key, in bytes.
 pub(crate) const KEYED_STREAM_KEY_LIMIT: usize = 256;
 

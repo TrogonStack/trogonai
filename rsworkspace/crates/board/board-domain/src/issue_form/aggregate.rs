@@ -12,10 +12,6 @@ use trogon_decider_runtime::{
 };
 use trogonai_proto::board::forms::{IssueFormEventCase, IssueFormStateSnapshotPayloadError, state_v1, v1};
 
-pub use constants::FORM_ALREADY_IMPORTED;
-
-mod constants;
-
 /// Current form state rebuilt from one form's event stream.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IssueFormState {
@@ -87,50 +83,9 @@ impl Evolve<v1::IssueFormEvent> for IssueFormState {
                 self.archive_current();
                 self.revision = deleted.revision;
             }
-            IssueFormEventCase::Imported(imported) => {
-                if self.revision != 0 {
-                    return Err(IssueError::Invalid("imported form over existing history"));
-                }
-                self = import_state(imported)?;
-            }
         }
         Ok(self)
     }
-}
-
-fn import_state(imported: &v1::IssueFormImported) -> Result<IssueFormState, IssueError> {
-    let channel = channel_from_proto(imported.channel.as_option())?;
-    let form = imported.form.as_option().map(IssueForm::try_from).transpose()?;
-    let archived = imported
-        .archived
-        .iter()
-        .map(|form| IssueForm::try_from(form).map(|form| (form.revision, form)))
-        .collect::<Result<BTreeMap<_, _>, _>>()?;
-    let state = IssueFormState {
-        revision: imported.revision,
-        channel: Some(channel),
-        form,
-        archived,
-    };
-    check_import(&state)?;
-    Ok(state)
-}
-
-fn check_import(state: &IssueFormState) -> Result<(), IssueError> {
-    let bound = |form: &IssueForm| state.channel.as_ref() == Some(&form.channel);
-    if state.revision == 0
-        || state
-            .form
-            .as_ref()
-            .is_some_and(|form| form.revision != state.revision || !bound(form))
-        || state
-            .archived
-            .values()
-            .any(|form| form.revision == 0 || form.revision >= state.revision || !bound(form))
-    {
-        return Err(IssueError::Invalid("imported form"));
-    }
-    Ok(())
 }
 
 /// Creates or edits a form. `expected` is the revision the caller last read.
@@ -196,59 +151,6 @@ impl Decider for DeleteIssueForm {
         }
         Ok(Decision::event(event(IssueFormEventCase::Deleted(Box::new(
             v1::IssueFormDeleted { revision },
-        )))))
-    }
-}
-
-/// Seeds an empty form stream once from a legacy stored record.
-#[derive(Clone, Debug)]
-pub struct ImportIssueForm {
-    pub id: String,
-    pub revision: u64,
-    pub channel: ChannelPath,
-    pub form: Option<IssueForm>,
-    pub archived: Vec<IssueForm>,
-}
-
-impl Decider for ImportIssueForm {
-    type StreamId = str;
-    type State = IssueFormState;
-    type Event = v1::IssueFormEvent;
-    type DecideError = IssueError;
-    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-
-    fn stream_id(&self) -> &str {
-        &self.id
-    }
-
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if state.revision != 0 {
-            return Err(IssueError::Invalid(FORM_ALREADY_IMPORTED));
-        }
-        let imported = IssueFormState {
-            revision: command.revision,
-            channel: Some(command.channel.clone()),
-            form: command.form.clone(),
-            archived: command
-                .archived
-                .iter()
-                .map(|form| (form.revision, form.clone()))
-                .collect(),
-        };
-        if command.form.as_ref().is_some_and(|form| form.id != command.id)
-            || command.archived.iter().any(|form| form.id != command.id)
-            || imported.archived.len() != command.archived.len()
-        {
-            return Err(IssueError::Invalid("imported form"));
-        }
-        check_import(&imported)?;
-        Ok(Decision::event(event(IssueFormEventCase::Imported(Box::new(
-            v1::IssueFormImported {
-                revision: command.revision,
-                channel: MessageField::some(channel_to_proto(&command.channel)),
-                form: command.form.as_ref().map(v1::IssueForm::from).into(),
-                archived: command.archived.iter().map(v1::IssueForm::from).collect(),
-            },
         )))))
     }
 }

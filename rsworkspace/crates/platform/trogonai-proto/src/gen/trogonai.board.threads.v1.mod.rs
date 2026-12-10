@@ -111,7 +111,6 @@ pub mod __buffa {
         reg.register_json_any(super::__TRANSFER_FENCE_ACQUIRED_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_FENCE_RELEASED_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_FENCE_DECLINED_JSON_ANY);
-        reg.register_json_any(super::__TASK_QUARANTINED_JSON_ANY);
         reg.register_json_any(super::__THREAD_CHANGE_JSON_ANY);
         reg.register_json_any(super::__TASK_READY_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_CLAIMED_EVENT_JSON_ANY);
@@ -438,10 +437,6 @@ pub use self::__buffa::view::TransferFenceReleasedOwnedView;
 pub use self::__buffa::view::TransferFenceDeclinedView;
 #[doc(inline)]
 pub use self::__buffa::view::TransferFenceDeclinedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskQuarantinedView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskQuarantinedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::ThreadChangeView;
 #[doc(inline)]

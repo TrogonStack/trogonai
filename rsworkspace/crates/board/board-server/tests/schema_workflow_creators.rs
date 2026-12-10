@@ -265,16 +265,16 @@ async fn assert_workflow_creator(configured: bool) -> anyhow::Result<()> {
             &fixture.board,
             SUBJECT,
             board_runtime::board_schemas::NewSchema {
-                name: "legacy-workflow".into(),
+                name: "unattributed-workflow".into(),
                 version: 1,
                 description: None,
                 schema: json!({"type":"object"}),
             },
         )
         .await?;
-    let legacy: Value = fixture
+    let unattributed: Value = fixture
         .http
-        .get(format!("{schemas}/legacy-workflow@1"))
+        .get(format!("{schemas}/unattributed-workflow@1"))
         .bearer_auth(&fixture.auth.owner)
         .send()
         .await?
@@ -282,13 +282,13 @@ async fn assert_workflow_creator(configured: bool) -> anyhow::Result<()> {
         .json()
         .await?;
     assert_eq!(
-        legacy["schema"]["by"], SUBJECT,
-        "legacy unknown creators must not acquire a project or workflow identity"
+        unattributed["schema"]["by"], SUBJECT,
+        "unknown creators must not acquire a project or workflow identity"
     );
     let stored = fixture
         .store
         .board_schemas
-        .get(&fixture.board, "legacy-workflow@1")
+        .get(&fixture.board, "unattributed-workflow@1")
         .await?;
     assert!(stored.registered_principal.is_none());
     assert!(stored.registered_profile.is_none());

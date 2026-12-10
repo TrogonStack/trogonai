@@ -55,12 +55,12 @@ module.exports = async function repositoryViews(page) {
   assert.deepEqual(saved.presentation.hiddenColumns,["ISSUE_STATUS_DUPLICATE"]);
   assert.equal(saved.presentation.showLabels,false);
   const path="/views/shared/"+saved.viewId;
-  const legacy = await request(path,"PUT",{name:saved.name,layout:saved.layout,query:saved.query,ifRevision:saved.revision});
-  assert.equal(legacy.ok(),true);
-  const invalid = await request(path,"PUT",{name:saved.name,layout:saved.layout,ifRevision:(await legacy.json()).revision,
+  const withoutPresentation = await request(path,"PUT",{name:saved.name,layout:saved.layout,query:saved.query,ifRevision:saved.revision});
+  assert.equal(withoutPresentation.ok(),true);
+  const invalid = await request(path,"PUT",{name:saved.name,layout:saved.layout,ifRevision:(await withoutPresentation.json()).revision,
     presentation:{hiddenColumns:["ISSUE_STATUS_TODO","ISSUE_STATUS_TODO"]}});
   assert.equal(invalid.status(),400);
-  assert.deepEqual((await legacy.json()).presentation,saved.presentation);
+  assert.deepEqual((await withoutPresentation.json()).presentation,saved.presentation);
   const grouped = await request("/views/shared/grouped","PUT",{name:"Release targets",layout:"board",query:"Rview",
     presentation:{multiSelectSwimlane:{tenantFieldId:"release-targets"}}});
   assert.equal(grouped.status(),200);
@@ -140,7 +140,7 @@ module.exports = async function repositoryViews(page) {
     assert.equal(await reader.locator("#selection").textContent(),"1 selected");
     await lane("Mobile").getByRole("checkbox").uncheck();
     assert.equal(await lane("Browser").getByRole("checkbox").isChecked(),false);
-    assert.equal((await request(path,"PUT",{name:"changed",query:"",layout:"list",ifRevision:(await legacy.json()).revision},process.env.BOARD_TEST_READER)).status(),403);
+    assert.equal((await request(path,"PUT",{name:"changed",query:"",layout:"list",ifRevision:(await withoutPresentation.json()).revision},process.env.BOARD_TEST_READER)).status(),403);
   } finally {
     await reader.close();
   }

@@ -793,7 +793,7 @@ pub const __VIEW_PIN_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::t
     from_json: ::buffa::type_registry::any_from_json::<ViewPin>,
     is_wkt: false,
 };
-/// ViewCatalog is a complete catalog, used for snapshots and the one-time import.
+/// ViewCatalog is a complete catalog, used for snapshots.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]

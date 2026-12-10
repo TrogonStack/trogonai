@@ -12,8 +12,8 @@ use std::{
 use anyhow::{Result, ensure};
 use async_nats::jetstream::{Context as JetStream, stream};
 use board_domain::schema_registry::{
-    BoardSchemaDecideError, BoardSchemaRegistry, LegacyBoardSchema, MAX_BOARD_SCHEMAS, RegisterBoardSchema,
-    RegisteredBoardSchema, v1::BoardSchemaEvent,
+    BoardSchemaDecideError, BoardSchemaRegistry, MAX_BOARD_SCHEMAS, RegisterBoardSchema, RegisteredBoardSchema,
+    v1::BoardSchemaEvent,
 };
 use board_domain::{board::Principal, thread::ActorProfile};
 use serde::{Deserialize, Serialize};
@@ -22,7 +22,7 @@ use tokio::sync::OnceCell;
 use trogon_decider_nats::{StreamSubject, ensure_stream};
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
 
-use crate::legacy_journal::{Journal, JournalError, LegacyEvent, LegacyRecord, legacy_event};
+use crate::subject_journal::{Journal, JournalError};
 
 mod constants;
 use constants::{
@@ -115,15 +115,6 @@ impl From<RegisteredBoardSchema> for DataSchema {
     }
 }
 
-/// Registrations recorded before the decider runtime are JSON [`LegacyBoardSchema`] records.
-fn legacy(record: LegacyRecord<'_>) -> Result<LegacyEvent, String> {
-    legacy_event(
-        &LegacyBoardSchema::decode(record.payload)
-            .map_err(|error| error.to_string())?
-            .into_event(),
-    )
-}
-
 impl BoardSchemas {
     pub(crate) fn new(js: JetStream) -> Self {
         Self {
@@ -144,7 +135,7 @@ impl BoardSchemas {
                     },
                 )
                 .await?;
-                anyhow::Ok(Journal::new(self.js.clone(), stream, STREAM, legacy))
+                anyhow::Ok(Journal::new(self.js.clone(), stream, STREAM))
             })
             .await
     }

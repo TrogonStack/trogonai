@@ -363,32 +363,3 @@ fn stored_events_round_trip_through_protobuf() {
     }
     assert_eq!(replayed, state);
 }
-
-#[test]
-fn legacy_json_entries_replay_without_changing_serialized_fields() {
-    let records = [
-        r#"{"Registered":{"owner":{"person":"ada"},"activation":4,"watch":{"review":"tail"},"sync":[{"key":"slack","platform":"slack"}],"sync_activation":4,"hash":"h"}}"#,
-        r#"{"Scanned":{"through":12,"matches":[{"id":"legacy","source":{"position":11,"watcher":"review","thread":"thread"},"attempts":0,"lease":null,"retry_at_ms":null}]}}"#,
-        r#"{"Changed":[{"Set":{"id":"legacy","source":{"position":11,"watcher":"review","thread":"thread"},"attempts":1,"lease":{"key":"legacy-lease","until_ms":300000},"retry_at_ms":null}}]}"#,
-        r#"{"WakeReserved":{"next_ms":5000}}"#,
-        r#"{"InboxReceived":[{"id":"e1","key":"slack","channel":"slack:c","thread":"slack:t","event":{"channel":"slack:c"},"raw_json":null,"received_at_ms":3}]}"#,
-        r#"{"InboxChanged":[{"Set":{"event":{"id":"e1","key":"slack","channel":"slack:c","thread":"slack:t","event":{"channel":"slack:c"},"raw_json":null,"received_at_ms":3},"position":0,"attempts":1,"lease":{"key":"inbox-lease","until_ms":9},"retry_at_ms":null}}]}"#,
-    ];
-    let mut state = PullWatcherState::default();
-    for record in records {
-        let entry = LegacyEntry::decode(record.as_bytes()).unwrap();
-        assert_eq!(serde_json::to_string(&entry).unwrap(), record);
-        state = state.evolve(&entry.into_event()).unwrap();
-    }
-    assert_eq!(state.after(), 12);
-    assert_eq!(state.wake_after_ms(), 5000);
-    assert_eq!(state.registration().unwrap().hash, "h");
-    let item = state.pending("legacy").unwrap();
-    assert_eq!(item.source.position, 11);
-    assert_eq!(item.attempts, 1);
-    assert_eq!(item.lease.as_ref().unwrap().key, "legacy-lease");
-    assert_eq!(state.inbox_pending("slack", "e1").unwrap().attempts, 1);
-    let removed = LegacyEntry::decode(br#"{"Changed":[{"Remove":"legacy"}]}"#).unwrap();
-    state = state.evolve(&removed.into_event()).unwrap();
-    assert!(state.pending("legacy").is_none());
-}

@@ -20,9 +20,6 @@ pub enum SubscriptionError {
     /// The subscriber is not subscribed. Callers treat this as a successful no-op.
     #[error("not subscribed")]
     NotSubscribed,
-    /// The stream already has history, so a legacy record is never imported over it.
-    #[error("subscription history already exists")]
-    AlreadyImported,
     #[error("invalid {0}")]
     Invalid(&'static str),
 }
@@ -31,7 +28,6 @@ pub enum SubscriptionError {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SubscriptionState {
     position: Option<u64>,
-    initialized: bool,
 }
 
 impl SubscriptionState {
@@ -39,18 +35,12 @@ impl SubscriptionState {
     pub fn position(&self) -> Option<u64> {
         self.position
     }
-
-    /// True once the subscription stream recorded any event.
-    pub fn initialized(&self) -> bool {
-        self.initialized
-    }
 }
 
 impl Evolve<v1::SubscriptionEvent> for SubscriptionState {
     type Error = SubscriptionError;
 
     fn evolve(mut self, event: &v1::SubscriptionEvent) -> Result<Self, Self::Error> {
-        self.initialized = true;
         match event
             .event
             .as_ref()
@@ -72,13 +62,11 @@ impl Evolve<v1::SubscriptionEvent> for SubscriptionState {
     }
 }
 
-/// Subscribes with notifications starting after `position`. `imported` marks a subscription
-/// copied from a legacy record, which only lands on an empty stream.
+/// Subscribes with notifications starting after `position`.
 #[derive(Clone, Debug)]
 pub struct Subscribe {
     pub subscription: String,
     pub position: u64,
-    pub imported: bool,
 }
 
 impl Decider for Subscribe {
@@ -93,16 +81,12 @@ impl Decider for Subscribe {
     }
 
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if command.imported && state.initialized {
-            return Err(SubscriptionError::AlreadyImported);
-        }
         if state.position.is_some() {
             return Err(SubscriptionError::AlreadySubscribed);
         }
         Ok(Decision::event(v1::SubscriptionEvent {
             event: Some(SubscriptionEventCase::Subscribed(Box::new(v1::ThreadSubscribed {
                 position: command.position,
-                imported: command.imported,
             }))),
         }))
     }
@@ -159,7 +143,6 @@ impl SnapshotPayloadEncode for SubscriptionState {
     fn encode(&self) -> Result<Vec<u8>, Self::Error> {
         <state_v1::SubscriptionStateSnapshot as SnapshotPayloadEncode>::encode(&state_v1::SubscriptionStateSnapshot {
             position: self.position,
-            initialized: self.initialized,
         })
     }
 }
@@ -171,7 +154,6 @@ impl SnapshotPayloadDecode for SubscriptionState {
         let snapshot = <state_v1::SubscriptionStateSnapshot as SnapshotPayloadDecode>::decode(payload)?;
         Ok(Self {
             position: snapshot.position,
-            initialized: snapshot.initialized,
         })
     }
 }

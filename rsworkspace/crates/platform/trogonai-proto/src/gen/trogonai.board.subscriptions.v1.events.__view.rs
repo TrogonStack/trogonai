@@ -386,14 +386,11 @@ impl ::serde::Serialize for SubscriptionEventOwnedView {
     }
 }
 /// ThreadSubscribed records that notifications start after the board stream
-/// position. Imported marks a subscription copied once from the legacy stored
-/// record.
+/// position.
 #[derive(Clone, Debug, Default)]
 pub struct ThreadSubscribedView<'a> {
     /// Field 1: `position`
     pub position: u64,
-    /// Field 2: `imported`
-    pub imported: bool,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
     #[doc(hidden)]
@@ -407,14 +404,6 @@ Distinguishes a field that was absent from one explicitly encoded with its defau
     #[inline]
     pub const fn has_position(&self) -> bool {
         self.__buffa_required_seen_0 & 1u64 != 0
-    }
-    /**Whether required field `imported` was present on the wire.
-
-Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
-    #[must_use]
-    #[inline]
-    pub const fn has_imported(&self) -> bool {
-        self.__buffa_required_seen_0 & 2u64 != 0
     }
 }
 impl<'a> ::buffa::MessageView<'a> for ThreadSubscribedView<'a> {
@@ -455,14 +444,6 @@ impl<'a> ::buffa::MessageView<'a> for ThreadSubscribedView<'a> {
                 view.position = ::buffa::types::decode_uint64(&mut cur)?;
                 view.__buffa_required_seen_0 |= 1u64;
             }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                view.imported = ::buffa::types::decode_bool(&mut cur)?;
-                view.__buffa_required_seen_0 |= 2u64;
-            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -484,7 +465,6 @@ impl<'a> ::buffa::MessageView<'a> for ThreadSubscribedView<'a> {
         let _ = __buffa_src;
         ::core::result::Result::Ok(super::super::ThreadSubscribed {
             position: self.position,
-            imported: self.imported,
             ..::core::default::Default::default()
         })
     }
@@ -496,7 +476,6 @@ impl<'a> ::buffa::ViewEncode<'a> for ThreadSubscribedView<'a> {
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.position) as u64;
-        size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -508,7 +487,6 @@ impl<'a> ::buffa::ViewEncode<'a> for ThreadSubscribedView<'a> {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         ::buffa::types::put_uint64_field(1u32, self.position, buf);
-        ::buffa::types::put_bool_field(2u32, self.imported, buf);
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -535,9 +513,6 @@ impl<'__a> ::serde::Serialize for ThreadSubscribedView<'__a> {
                     "position",
                     &::buffa::json_helpers::ProtoJson(&self.position),
                 )?;
-        }
-        {
-            __map.serialize_entry("imported", &self.imported)?;
         }
         __map.end()
     }
@@ -636,11 +611,6 @@ impl ThreadSubscribedOwnedView {
     #[must_use]
     pub fn position(&self) -> u64 {
         self.0.reborrow().position
-    }
-    /// Field 2: `imported`
-    #[must_use]
-    pub fn imported(&self) -> bool {
-        self.0.reborrow().imported
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<ThreadSubscribedView<'static>>>

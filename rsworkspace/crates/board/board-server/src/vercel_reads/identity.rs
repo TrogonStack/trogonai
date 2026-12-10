@@ -331,7 +331,7 @@ async fn actor_directory_for(
         let workload = if is_own {
             Some(own_workload)
         } else {
-            found.is_workload.or_else(|| legacy_workload(&state, &found.id))
+            found.is_workload.or_else(|| granted_workload_kind(&state, &found.id))
         };
         let projected = (found.connector.is_none() || workload == Some(true))
             .then(|| configured_actor(reads, &found.id, workload, details))
@@ -442,7 +442,7 @@ pub(super) async fn refresh_message_authors<'a>(
     Ok(())
 }
 
-fn legacy_workload(state: &Board, actor: &str) -> Option<bool> {
+fn granted_workload_kind(state: &Board, actor: &str) -> Option<bool> {
     let (principal, _) = author_parts(actor);
     let mut kinds = state
         .grantees()

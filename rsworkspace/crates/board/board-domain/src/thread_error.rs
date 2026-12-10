@@ -5,8 +5,6 @@ use thiserror::Error;
 pub enum ThreadError {
     #[error("a workload identity is required for this handoff")]
     WorkloadRequired,
-    #[error("task quarantined by historical conflict on prerequisite {prerequisite}")]
-    HistoricalRootConflict { prerequisite: String },
     #[error("thread is fenced for issue transfer")]
     TransferFenced,
     #[error("thread is enrolled in the worker queue")]

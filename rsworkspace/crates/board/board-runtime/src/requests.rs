@@ -1,32 +1,13 @@
-use crate::{Store, access::Caller, constants::LEGACY_REQUESTS_BUCKET, legacy_bucket, thread_history::ThreadHistory};
+use crate::{Store, access::Caller, thread_history::ThreadHistory};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
     request_binding::{BindRequest, RequestBinding, RequestBindingError, RequestBindingState},
     thread::{ThreadAction, ThreadCommand, ThreadError, ThreadState, VERCEL_POST_KEY_PREFIX},
 };
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
 use trogonai_proto::board::requests::v1;
-
-/// Legacy KV record shape, decoded only to import it into the request stream.
-#[derive(Deserialize)]
-struct LegacyBinding {
-    thread: String,
-    reply: Option<String>,
-    fingerprint: [u8; 32],
-}
-
-impl From<LegacyBinding> for RequestBinding {
-    fn from(legacy: LegacyBinding) -> Self {
-        Self {
-            thread: legacy.thread,
-            reply: legacy.reply,
-            fingerprint: legacy.fingerprint,
-        }
-    }
-}
 
 struct Binding(RequestBinding);
 
@@ -101,28 +82,13 @@ impl Store {
         }
     }
 
-    /// Reads the binding for one request slot, importing its legacy stored record once.
     async fn request_binding(&self, slot: &str) -> Result<Option<RequestBinding>> {
-        let state = self
+        Ok(self
             .requests
             .state::<RequestBindingState, v1::RequestEvent>(slot)
-            .await?;
-        if let Some(binding) = state.binding() {
-            return Ok(Some(binding.clone()));
-        }
-        let Some(kv) = legacy_bucket::open(self.requests.js(), LEGACY_REQUESTS_BUCKET).await? else {
-            return Ok(None);
-        };
-        let Some(bytes) = kv.get(slot).await? else {
-            return Ok(None);
-        };
-        let legacy: LegacyBinding = serde_json::from_slice(&bytes)?;
-        let command = BindRequest {
-            key: slot.to_owned(),
-            binding: legacy.into(),
-            imported: true,
-        };
-        Box::pin(self.bind_slot(&command)).await.map(Some)
+            .await?
+            .binding()
+            .cloned())
     }
 
     /// Binds a slot, or returns the binding that already won it. Bindings are never removed.
@@ -232,7 +198,6 @@ impl Store {
         let bind = BindRequest {
             key: slot,
             binding: Binding::from_command(&candidate)?,
-            imported: false,
         };
         let winner = Box::pin(self.bind_slot(&bind)).await?;
         if winner == bind.binding {

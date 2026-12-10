@@ -8,7 +8,6 @@ use trogon_audit::{AuditStream, ensure_audit_stream};
 
 use board_domain::{
     board::{AccessContext, BoardAction, Permission, Principal},
-    reactor,
     schedule::{ScheduleSpec, ScheduleStatus, ScheduleTarget},
     thread::{Content, Labels, ThreadAction},
     watcher::{Target, Watcher},
@@ -32,7 +31,6 @@ const SCH: &str = "sch-01jd0000000000000000000002";
 const DLQ_STREAM: &str = "BOARD_WATCHER_DLQ";
 const DLQ_SUBJECT: &str = "trogonai.board.v1.watchers.dlq.hook";
 const REACTOR_STREAM: &str = "BOARD_REACTORS";
-const REACTOR_SCOPE: &str = "trogonai.board.v1.reactors";
 const SNAPSHOT_BUCKET: &str = "board-snapshots";
 
 fn caller() -> Caller {
@@ -299,25 +297,6 @@ async fn lose_delivery_cursors(js: &async_nats::jetstream::Context) {
     }
 }
 
-/// The last failed delivery the watcher reactor recorded on the board.
-async fn last_failed_delivery(js: &async_nats::jetstream::Context) -> reactor::v1::StepFailed {
-    let record = js
-        .get_stream(REACTOR_STREAM)
-        .await
-        .unwrap()
-        .get_last_raw_message_by_subject(&format!("{REACTOR_SCOPE}.{BOARD}.watchers"))
-        .await
-        .unwrap();
-    let event_type = record.headers.get(TROGON_EVENT_TYPE).unwrap().as_str().to_owned();
-    match reactor::v1::ReactorEvent::decode(EventData::new(&event_type, &record.payload)).unwrap() {
-        EventDecodeOutcome::Decoded(reactor::v1::ReactorEvent {
-            event: Some(reactor::ReactorEventCase::Failed(failed)),
-            ..
-        }) => *failed,
-        other => panic!("unexpected reactor record: {other:?}"),
-    }
-}
-
 #[tokio::test]
 async fn failed_webhook_persists_retry_and_dead_letters_after_restart() {
     let (server, store, who) = setup().await;
@@ -387,37 +366,6 @@ async fn dead_letters_stay_unique_beyond_the_duplicate_window() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(step_hook(&watchers, &who, 0).await, DeliveryOutcome::DeadLettered);
     assert_eq!(dead_letter_count(&server).await, 1);
-}
-
-#[tokio::test]
-async fn legacy_dead_letters_keep_their_delivery_unique() {
-    let (server, store, who) = setup().await;
-    let policy = refused_hook(&store, &who).await;
-    let watchers = Watchers::with_egress(&store, policy).await.unwrap();
-    assert_eq!(step_hook(&watchers, &who, 1).await, DeliveryOutcome::Retry);
-    let js = server.jetstream().await;
-    let failed = last_failed_delivery(&js).await;
-    let key = format!("{BOARD}.{}", failed.lane);
-    let cursor = failed.step.as_str();
-    // The JSON record and message id the watcher published before dead letters became events.
-    let mut headers = async_nats::HeaderMap::new();
-    headers.insert("Nats-Msg-Id", format!("{key}.{cursor}").as_str());
-    let legacy = serde_json::json!({"board": BOARD, "watcher": "hook", "cursor": cursor, "attempts": 2});
-    js.publish_with_headers(DLQ_SUBJECT, headers, serde_json::to_vec(&legacy).unwrap().into())
-        .await
-        .unwrap()
-        .await
-        .unwrap();
-    assert_eq!(step_hook(&watchers, &who, 1).await, DeliveryOutcome::DeadLettered);
-    assert_eq!(dead_letter_count(&server).await, 1);
-    let record = js
-        .get_stream(DLQ_STREAM)
-        .await
-        .unwrap()
-        .get_last_raw_message_by_subject(DLQ_SUBJECT)
-        .await
-        .unwrap();
-    assert!(record.headers.get(TROGON_EVENT_TYPE).is_none());
 }
 
 #[tokio::test]

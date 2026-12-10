@@ -190,7 +190,7 @@ async fn a_keyless_reply_interrupted_after_reserving_imports_once_on_retry() -> 
     // The interrupted attempt claimed the external message before it failed.
     let message = location_identity(&connector, Location::Message(EXTERNAL_THREAD, EXTERNAL_REPLY))?;
     let claimed = store
-        .reservation_holder(BOARD, &message, || async { Ok(None) })
+        .reservation_holder(BOARD, &message)
         .await?
         .expect("the interrupted attempt reserved before it failed");
     assert_eq!(copies_of(&store, &root, EXTERNAL_REPLY).await?, 0);
@@ -240,7 +240,6 @@ async fn a_root_refused_for_a_taken_message_gives_back_the_thread_it_reserved() 
             BOARD,
             &location_identity(&connector, Location::Message(thread, message))?,
             "thr-01jd0000000000000000000001/msg-01jd0000000000000000000001",
-            || async { Ok(None) },
         )
         .await?;
     assert!(matches!(blocker, Reserved::Acquired));
@@ -256,11 +255,7 @@ async fn a_root_refused_for_a_taken_message_gives_back_the_thread_it_reserved() 
     ));
     assert_eq!(
         store
-            .reservation_holder(
-                BOARD,
-                &location_identity(&connector, Location::Thread(thread))?,
-                || async { Ok(None) }
-            )
+            .reservation_holder(BOARD, &location_identity(&connector, Location::Thread(thread))?)
             .await?,
         None,
         "the refused import gave back the external thread it reserved first"
@@ -270,7 +265,7 @@ async fn a_root_refused_for_a_taken_message_gives_back_the_thread_it_reserved() 
 
 async fn holder(store: &Store, connector: &Caller, location: Location<'_>) -> Result<Option<String>> {
     store
-        .reservation_holder(BOARD, &location_identity(connector, location)?, || async { Ok(None) })
+        .reservation_holder(BOARD, &location_identity(connector, location)?)
         .await
 }
 
@@ -344,7 +339,6 @@ async fn a_reply_refused_after_a_revision_conflict_gives_back_the_location_it_re
             BOARD,
             &location_identity(&connector, location)?,
             "thr-01jd0000000000000000000002/msg-01jd0000000000000000000002",
-            || async { Ok(None) },
         )
         .await?;
     assert!(
@@ -402,9 +396,7 @@ async fn a_reply_refused_by_its_own_landed_retry_keeps_the_location() -> Result<
 }
 
 async fn message_id_holder(store: &Store, id: &str) -> Result<Option<String>> {
-    store
-        .reservation_holder(BOARD, &message_identity(id)?, || async { Ok(None) })
-        .await
+    store.reservation_holder(BOARD, &message_identity(id)?).await
 }
 
 fn native_reply(id: &str) -> ThreadAction {

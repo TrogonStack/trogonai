@@ -90,16 +90,6 @@ fn every_event_case_round_trips_with_public_kind_and_protobuf_type() {
             "issue_form.deleted",
             <v1::IssueFormDeleted as buffa::MessageName>::FULL_NAME,
         ),
-        (
-            IssueFormEventCase::Imported(Box::new(v1::IssueFormImported {
-                revision: 2,
-                channel: MessageField::some(channel()),
-                form: MessageField::some(form(2)),
-                archived: vec![form(1)],
-            })),
-            "issue_form.imported",
-            <v1::IssueFormImported as buffa::MessageName>::FULL_NAME,
-        ),
     ];
     for (case, kind, full_name) in cases {
         let event = v1::IssueFormEvent { event: Some(case) };

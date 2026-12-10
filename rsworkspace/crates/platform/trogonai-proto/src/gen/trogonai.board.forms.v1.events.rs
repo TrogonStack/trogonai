@@ -59,14 +59,6 @@ impl ::buffa::Message for IssueFormEvent {
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
-                __buffa::oneof::issue_form_event::Event::Imported(x) => {
-                    let __slot = __cache.reserve();
-                    let inner = x.compute_size(__cache);
-                    __cache.set(__slot, inner);
-                    size
-                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
-                            + inner as u64;
-                }
             }
         }
         ::buffa::saturate_size(size)
@@ -91,14 +83,6 @@ impl ::buffa::Message for IssueFormEvent {
                 __buffa::oneof::issue_form_event::Event::Deleted(x) => {
                     ::buffa::types::put_len_delimited_header(
                         2u32,
-                        u64::from(__cache.consume_next()),
-                        buf,
-                    );
-                    x.write_to(__cache, buf);
-                }
-                __buffa::oneof::issue_form_event::Event::Imported(x) => {
-                    ::buffa::types::put_len_delimited_header(
-                        3u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -153,26 +137,6 @@ impl ::buffa::Message for IssueFormEvent {
                     ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
                     self.event = ::core::option::Option::Some(
                         __buffa::oneof::issue_form_event::Event::Deleted(
-                            ::buffa::alloc::boxed::Box::new(val),
-                        ),
-                    );
-                }
-            }
-            3u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                if let ::core::option::Option::Some(
-                    __buffa::oneof::issue_form_event::Event::Imported(ref mut existing),
-                ) = self.event
-                {
-                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
-                } else {
-                    let mut val = ::core::default::Default::default();
-                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
-                    self.event = ::core::option::Option::Some(
-                        __buffa::oneof::issue_form_event::Event::Imported(
                             ::buffa::alloc::boxed::Box::new(val),
                         ),
                     );
@@ -254,30 +218,6 @@ impl<'de> ::serde::Deserialize<'de> for IssueFormEvent {
                                 }
                                 __oneof_event = Some(
                                     __buffa::oneof::issue_form_event::Event::Deleted(
-                                        ::buffa::alloc::boxed::Box::new(v),
-                                    ),
-                                );
-                            }
-                        }
-                        "imported" => {
-                            let v: ::core::option::Option<IssueFormImported> = map
-                                .next_value_seed(
-                                    ::buffa::json_helpers::NullableDeserializeSeed(
-                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            IssueFormImported,
-                                        >::new(),
-                                    ),
-                                )?;
-                            if let Some(v) = v {
-                                if __oneof_event.is_some() {
-                                    return Err(
-                                        ::serde::de::Error::custom(
-                                            "multiple oneof fields set for 'event'",
-                                        ),
-                                    );
-                                }
-                                __oneof_event = Some(
-                                    __buffa::oneof::issue_form_event::Event::Imported(
                                         ::buffa::alloc::boxed::Box::new(v),
                                     ),
                                 );
@@ -542,216 +482,5 @@ pub const __ISSUE_FORM_DELETED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = 
     type_url: "type.googleapis.com/trogonai.board.forms.v1.IssueFormDeleted",
     to_json: ::buffa::type_registry::any_to_json::<IssueFormDeleted>,
     from_json: ::buffa::type_registry::any_from_json::<IssueFormDeleted>,
-    is_wkt: false,
-};
-/// IssueFormImported seeds an empty form stream once from its legacy stored record.
-/// An absent form means the legacy record was already deleted.
-#[derive(Clone, PartialEq, Default)]
-#[derive(::serde::Serialize, ::serde::Deserialize)]
-#[serde(default)]
-pub struct IssueFormImported {
-    /// Field 1: `revision`
-    #[serde(rename = "revision", with = "::buffa::json_helpers::uint64")]
-    pub revision: u64,
-    /// Field 2: `channel`
-    #[serde(rename = "channel")]
-    pub channel: ::buffa::MessageField<
-        super::super::board::v1::ChannelPath,
-        ::buffa::Inline<super::super::board::v1::ChannelPath>,
-    >,
-    /// Field 3: `form`
-    #[serde(
-        rename = "form",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
-    )]
-    pub form: ::buffa::MessageField<IssueForm, ::buffa::Inline<IssueForm>>,
-    /// Field 4: `archived`
-    #[serde(
-        rename = "archived",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
-        deserialize_with = "::buffa::json_helpers::null_as_default"
-    )]
-    pub archived: ::buffa::alloc::vec::Vec<IssueForm>,
-}
-impl ::core::fmt::Debug for IssueFormImported {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("IssueFormImported")
-            .field("revision", &self.revision)
-            .field("channel", &self.channel)
-            .field("form", &self.form)
-            .field("archived", &self.archived)
-            .finish()
-    }
-}
-impl IssueFormImported {
-    /// Protobuf type URL for this message, for use with `Any::pack` and
-    /// `Any::unpack_if`.
-    ///
-    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
-    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.forms.v1.IssueFormImported";
-}
-::buffa::impl_default_instance!(IssueFormImported);
-impl ::buffa::MessageName for IssueFormImported {
-    const PACKAGE: &'static str = "trogonai.board.forms.v1";
-    const NAME: &'static str = "IssueFormImported";
-    const FULL_NAME: &'static str = "trogonai.board.forms.v1.IssueFormImported";
-    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.forms.v1.IssueFormImported";
-}
-impl ::buffa::Message for IssueFormImported {
-    /// Returns the total encoded size in bytes.
-    ///
-    /// Accumulates in `u64` (which cannot overflow for in-memory
-    /// data) and saturates to `u32` at return, so a message whose
-    /// encoded size exceeds the 2 GiB protobuf limit yields a value
-    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
-    /// points reject, never a silently wrapped size.
-    #[allow(clippy::let_and_return)]
-    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
-        #[allow(unused_imports)]
-        use ::buffa::Enumeration as _;
-        let mut size = 0u64;
-        size += 1u64 + ::buffa::types::uint64_encoded_len(self.revision) as u64;
-        if self.channel.is_set() {
-            let __slot = __cache.reserve();
-            let inner_size = self.channel.compute_size(__cache);
-            __cache.set(__slot, inner_size);
-            size
-                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
-                    + inner_size as u64;
-        }
-        if self.form.is_set() {
-            let __slot = __cache.reserve();
-            let inner_size = self.form.compute_size(__cache);
-            __cache.set(__slot, inner_size);
-            size
-                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
-                    + inner_size as u64;
-        }
-        for v in &self.archived {
-            let __slot = __cache.reserve();
-            let inner_size = v.compute_size(__cache);
-            __cache.set(__slot, inner_size);
-            size
-                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
-                    + inner_size as u64;
-        }
-        ::buffa::saturate_size(size)
-    }
-    fn write_to(
-        &self,
-        __cache: &mut ::buffa::SizeCache,
-        buf: &mut impl ::buffa::EncodeSink,
-    ) {
-        #[allow(unused_imports)]
-        use ::buffa::Enumeration as _;
-        ::buffa::types::put_uint64_field(1u32, self.revision, buf);
-        if self.channel.is_set() {
-            ::buffa::types::put_len_delimited_header(
-                2u32,
-                u64::from(__cache.consume_next()),
-                buf,
-            );
-            self.channel.write_to(__cache, buf);
-        }
-        if self.form.is_set() {
-            ::buffa::types::put_len_delimited_header(
-                3u32,
-                u64::from(__cache.consume_next()),
-                buf,
-            );
-            self.form.write_to(__cache, buf);
-        }
-        for v in &self.archived {
-            ::buffa::types::put_len_delimited_header(
-                4u32,
-                u64::from(__cache.consume_next()),
-                buf,
-            );
-            v.write_to(__cache, buf);
-        }
-    }
-    fn merge_field(
-        &mut self,
-        tag: ::buffa::encoding::Tag,
-        buf: &mut impl ::buffa::bytes::Buf,
-        ctx: ::buffa::DecodeContext<'_>,
-    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
-        #[allow(unused_imports)]
-        use ::buffa::bytes::Buf as _;
-        #[allow(unused_imports)]
-        use ::buffa::Enumeration as _;
-        match tag.field_number() {
-            1u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                self.revision = ::buffa::types::decode_uint64(buf)?;
-            }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::Message::merge_length_delimited(
-                    self.channel.get_or_insert_default(),
-                    buf,
-                    ctx,
-                )?;
-            }
-            3u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::Message::merge_length_delimited(
-                    self.form.get_or_insert_default(),
-                    buf,
-                    ctx,
-                )?;
-            }
-            4u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                let mut elem = ::core::default::Default::default();
-                ctx.register_element_memory(
-                    ::buffa::__private::element_footprint(&elem),
-                )?;
-                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
-                self.archived.push(elem);
-            }
-            _ => {
-                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
-            }
-        }
-        ::core::result::Result::Ok(())
-    }
-    fn clear(&mut self) {
-        self.revision = 0u64;
-        self.channel = ::buffa::MessageField::none();
-        self.form = ::buffa::MessageField::none();
-        self.archived.clear();
-    }
-}
-impl ::buffa::json_helpers::ProtoElemJson for IssueFormImported {
-    fn serialize_proto_json<S: ::serde::Serializer>(
-        v: &Self,
-        s: S,
-    ) -> ::core::result::Result<S::Ok, S::Error> {
-        ::serde::Serialize::serialize(v, s)
-    }
-    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
-        d: D,
-    ) -> ::core::result::Result<Self, D::Error> {
-        <Self as ::serde::Deserialize>::deserialize(d)
-    }
-}
-#[doc(hidden)]
-pub const __ISSUE_FORM_IMPORTED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
-    type_url: "type.googleapis.com/trogonai.board.forms.v1.IssueFormImported",
-    to_json: ::buffa::type_registry::any_to_json::<IssueFormImported>,
-    from_json: ::buffa::type_registry::any_from_json::<IssueFormImported>,
     is_wkt: false,
 };

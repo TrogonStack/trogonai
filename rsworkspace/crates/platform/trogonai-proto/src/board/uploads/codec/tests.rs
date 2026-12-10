@@ -22,7 +22,6 @@ fn started() -> v1::UploadStarted {
         }),
         proof: vec![7; 32],
         expires_at: 1_800,
-        imported: true,
     }
 }
 

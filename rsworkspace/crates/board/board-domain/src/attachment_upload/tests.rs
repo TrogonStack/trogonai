@@ -31,13 +31,6 @@ fn select(object_key: &str) -> UploadCommand {
     })
 }
 
-fn import(stage: UploadStage) -> UploadCommand {
-    command(UploadAction::Import {
-        ticket: ticket(),
-        stage,
-    })
-}
-
 fn finish(object_key: &str) -> UploadCommand {
     command(UploadAction::Finish {
         object_key: object_key.into(),
@@ -49,9 +42,9 @@ fn a_fresh_ticket_starts_the_upload() {
     TestCase::<UploadCommand>::new()
         .given_no_history()
         .when(command(UploadAction::Start(ticket())))
-        .then([started(&ticket(), false)]);
+        .then([started(&ticket())]);
     TestCase::<UploadCommand>::new()
-        .given([started(&ticket(), false)])
+        .given([started(&ticket())])
         .when(command(UploadAction::Start(ticket())))
         .then_error(UploadError::AlreadyStarted);
 }
@@ -59,11 +52,11 @@ fn a_fresh_ticket_starts_the_upload() {
 #[test]
 fn only_the_first_payload_is_selected() {
     TestCase::<UploadCommand>::new()
-        .given([started(&ticket(), false)])
+        .given([started(&ticket())])
         .when(select(OBJECT))
         .then([selected(OBJECT)]);
     TestCase::<UploadCommand>::new()
-        .given([started(&ticket(), false), selected(OBJECT)])
+        .given([started(&ticket()), selected(OBJECT)])
         .when(select("brd/direct/att/two"))
         .then_error(UploadError::AlreadyUploaded);
 }
@@ -79,46 +72,26 @@ fn an_unknown_ticket_admits_no_payload() {
 #[test]
 fn finishing_publishes_only_the_selected_object_once() {
     TestCase::<UploadCommand>::new()
-        .given([started(&ticket(), false)])
+        .given([started(&ticket())])
         .when(finish(OBJECT))
         .then_error(UploadError::NotUploaded);
     TestCase::<UploadCommand>::new()
-        .given([started(&ticket(), false), selected(OBJECT)])
+        .given([started(&ticket()), selected(OBJECT)])
         .when(finish(OBJECT))
         .then([finished(OBJECT)]);
     TestCase::<UploadCommand>::new()
-        .given([started(&ticket(), false), selected(OBJECT)])
+        .given([started(&ticket()), selected(OBJECT)])
         .when(finish("brd/direct/att/two"))
         .then_error(UploadError::OtherObject);
     TestCase::<UploadCommand>::new()
-        .given([started(&ticket(), false), selected(OBJECT), finished(OBJECT)])
+        .given([started(&ticket()), selected(OBJECT), finished(OBJECT)])
         .when(finish(OBJECT))
         .then_error(UploadError::AlreadyFinished);
 }
 
 #[test]
-fn an_import_replays_the_legacy_stage_once() {
-    TestCase::<UploadCommand>::new()
-        .given_no_history()
-        .when(import(UploadStage::Pending))
-        .then([started(&ticket(), true)]);
-    TestCase::<UploadCommand>::new()
-        .given_no_history()
-        .when(import(UploadStage::Uploaded(OBJECT.into())))
-        .then([started(&ticket(), true), selected(OBJECT)]);
-    TestCase::<UploadCommand>::new()
-        .given_no_history()
-        .when(import(UploadStage::Finished(OBJECT.into())))
-        .then([started(&ticket(), true), selected(OBJECT), finished(OBJECT)]);
-    TestCase::<UploadCommand>::new()
-        .given([started(&ticket(), false)])
-        .when(import(UploadStage::Pending))
-        .then_error(UploadError::AlreadyStarted);
-}
-
-#[test]
 fn every_stage_survives_a_snapshot() {
-    let history = [started(&ticket(), false), selected(OBJECT), finished(OBJECT)];
+    let history = [started(&ticket()), selected(OBJECT), finished(OBJECT)];
     let stages = [
         None,
         Some(UploadStage::Pending),
@@ -135,40 +108,4 @@ fn every_stage_survives_a_snapshot() {
         let decoded = <UploadState as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded)).unwrap();
         assert_eq!(decoded, state);
     }
-}
-
-#[test]
-fn an_imported_upload_catches_up_with_its_legacy_stage() {
-    TestCase::<UploadCommand>::new()
-        .given([started(&ticket(), true)])
-        .when(import(UploadStage::Finished(OBJECT.into())))
-        .then([selected(OBJECT), finished(OBJECT)]);
-    TestCase::<UploadCommand>::new()
-        .given([started(&ticket(), true), selected(OBJECT)])
-        .when(import(UploadStage::Finished(OBJECT.into())))
-        .then([finished(OBJECT)]);
-    TestCase::<UploadCommand>::new()
-        .given([started(&ticket(), true), selected(OBJECT)])
-        .when(import(UploadStage::Uploaded(OBJECT.into())))
-        .then_error(UploadError::AlreadyStarted);
-    TestCase::<UploadCommand>::new()
-        .given([started(&ticket(), true), selected(OBJECT)])
-        .when(import(UploadStage::Finished("brd/direct/att/two".into())))
-        .then_error(UploadError::OtherObject);
-    TestCase::<UploadCommand>::new()
-        .given([started(&ticket(), false)])
-        .when(import(UploadStage::Finished(OBJECT.into())))
-        .then_error(UploadError::AlreadyStarted);
-}
-
-#[test]
-fn an_imported_upload_survives_a_snapshot() {
-    let state = [started(&ticket(), true), selected(OBJECT)]
-        .iter()
-        .try_fold(UploadState::default(), |state, event| state.evolve(event))
-        .unwrap();
-    assert!(state.imported());
-    let encoded = SnapshotPayloadEncode::encode(&state).unwrap();
-    let decoded = <UploadState as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded)).unwrap();
-    assert_eq!(decoded, state);
 }
