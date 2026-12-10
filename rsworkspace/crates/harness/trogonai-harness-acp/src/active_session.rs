@@ -521,10 +521,7 @@ impl ActiveSessionState {
 
     /// Admits prompts knowing the operations this stored session already ran.
     fn remembering_operations(mut self) -> Self {
-        let kept = self
-            .log
-            .try_lock()
-            .and_then(|log| kept_checkpoint(&self, log.as_ref()));
+        let kept = self.log.try_lock().and_then(|log| kept_checkpoint(&self, log.as_ref()));
         self.execution_policy = self.policy_remembering(kept);
         self
     }

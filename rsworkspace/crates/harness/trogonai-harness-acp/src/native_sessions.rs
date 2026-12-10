@@ -717,9 +717,7 @@ impl NativeSessionBackend {
                 }
             }
             // Not kept here, but its journal holds it: another host ran it.
-            (Err(error), Some(journal))
-                if stored_nothing(&error) && !journal::holds_no_session(&journal.held) =>
-            {
+            (Err(error), Some(journal)) if stored_nothing(&error) && !journal::holds_no_session(&journal.held) => {
                 match session_from_journal(&host, &store, &facts, &session_id, &journal.held).await {
                     Ok(writable) => (writable, Some(journal)),
                     Err(error) => return journal_restore_failed(state, msg, &session_id, &error),
