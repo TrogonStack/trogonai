@@ -1,0 +1,29 @@
+edition = "2024";
+
+package trogonai.files.imports.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/files/imports/v1alpha1/file_fetch_failed.proto";
+import "trogonai/files/imports/v1alpha1/file_import_attempt_started.proto";
+import "trogonai/files/imports/v1alpha1/file_import_connection_changed.proto";
+import "trogonai/files/imports/v1alpha1/file_import_requested.proto";
+import "trogonai/files/imports/v1alpha1/file_import_retried.proto";
+import "trogonai/files/imports/v1alpha1/file_import_shared.proto";
+import "trogonai/files/imports/v1alpha1/file_stored.proto";
+
+// Every event of a FileImport stream. Every outcome event names the attempt
+// it belongs to, so a reader can ignore a stale outcome. FileExpunged belongs
+// to a later phase.
+message FileImportEvent {
+  oneof event {
+    option (buf.validate.oneof).required = true;
+
+    FileImportRequested file_import_requested = 1;
+    FileImportShared file_import_shared = 2;
+    FileImportConnectionChanged file_import_connection_changed = 3;
+    FileImportAttemptStarted file_import_attempt_started = 4;
+    FileStored file_stored = 5;
+    FileFetchFailed file_fetch_failed = 6;
+    FileImportRetried file_import_retried = 7;
+  }
+}

@@ -1,0 +1,26 @@
+edition = "2024";
+
+package trogonai.files.imports.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/connections/resources/v1alpha1/names.proto";
+import "trogonai/files/types/v1alpha1/file_import_id.proto";
+import "trogonai/files/types/v1alpha1/requester_ref.proto";
+
+// Opens the next attempt after a failure. Accepted only from Board's service
+// principal, for a requester already in the requester set.
+message RetryFileImport {
+  trogonai.files.types.v1alpha1.FileImportId file_import_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.files.types.v1alpha1.RequesterRef requester_ref = 2 [features.field_presence = LEGACY_REQUIRED];
+  // The attempt the caller last saw fail. Files opens attempt
+  // failed_attempt + 1 only while the latest attempt is failed_attempt and it
+  // failed; any other state answers success with no events, so a replayed
+  // retry stays idempotent after the duplicate window closes.
+  uint32 failed_attempt = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint32.gt = 0
+  ];
+  // Optional replacement connection, honored only when the latest attempt
+  // failed with CONNECTION_UNAVAILABLE.
+  trogonai.connections.resources.v1alpha1.ConnectionResourceName connection = 4;
+}

@@ -1,0 +1,31 @@
+edition = "2024";
+
+package trogonai.files.imports.v1alpha1;
+
+// Why one attempt failed (ADR#0108, section 4). Whether a user retry can
+// plausibly succeed is recorded beside the reason in FileFetchFailed.
+enum FetchFailureReason {
+  FETCH_FAILURE_REASON_UNSPECIFIED = 0;
+  // Provider 404 or a deleted file. Not retryable by default.
+  FETCH_FAILURE_REASON_NOT_FOUND = 1;
+  // 401 or 403, or a Slack HTML sign-in page. Not retryable by default.
+  FETCH_FAILURE_REASON_ACCESS_DENIED = 2;
+  // Declared or received size over max_bytes. Not retryable by default.
+  FETCH_FAILURE_REASON_TOO_LARGE = 3;
+  // A ref variant or host this deployment cannot fetch. Not retryable by
+  // default.
+  FETCH_FAILURE_REASON_UNSUPPORTED_SOURCE = 4;
+  // Relay, local or provider digests disagree. Retryable by default.
+  FETCH_FAILURE_REASON_INTEGRITY_MISMATCH = 5;
+  // No permitted connection, reconnect required, grant refused, or grant
+  // account differs from the ref's. Retryable by default, and the only reason
+  // that lets a later request replace the import's connection.
+  FETCH_FAILURE_REASON_CONNECTION_UNAVAILABLE = 6;
+  // The relay found the credential in the response. Not retryable by default.
+  FETCH_FAILURE_REASON_CREDENTIAL_ECHO = 7;
+  // The sweeper closed an attempt with no recorded result. Retryable by
+  // default.
+  FETCH_FAILURE_REASON_ATTEMPT_ABANDONED = 8;
+  // 5xx, timeouts, or retry budget exhausted. Retryable by default.
+  FETCH_FAILURE_REASON_PROVIDER_UNAVAILABLE = 9;
+}

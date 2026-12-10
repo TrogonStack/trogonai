@@ -1,0 +1,21 @@
+edition = "2024";
+
+package trogonai.files.imports.v1alpha1;
+
+import "google/protobuf/timestamp.proto";
+import "trogonai/files/imports/v1alpha1/fetch_failure_reason.proto";
+import "trogonai/files/types/v1alpha1/file_import_id.proto";
+
+// Terminal failure for the named attempt.
+message FileFetchFailed {
+  trogonai.files.types.v1alpha1.FileImportId file_import_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint32 attempt = 2 [features.field_presence = LEGACY_REQUIRED];
+  FetchFailureReason reason = 3 [features.field_presence = LEGACY_REQUIRED];
+  // Whether a user retry can plausibly succeed. It never causes an automatic
+  // retry.
+  bool retryable = 4 [features.field_presence = LEGACY_REQUIRED];
+  // Operator-facing detail. Never carries file content or credentials.
+  string detail = 5;
+  // The sweeper's clock reading, set only for an abandonment.
+  google.protobuf.Timestamp observed_at = 6;
+}

@@ -16,6 +16,7 @@
     feature = "schedules",
     feature = "decider",
     feature = "peers",
+    feature = "files",
     feature = "grpc-nats-micro",
     feature = "policy",
     feature = "model-access",
@@ -30,7 +31,8 @@ mod r#gen;
     feature = "board",
     feature = "tenants",
     feature = "schedules",
-    feature = "peers"
+    feature = "peers",
+    feature = "files"
 ))]
 mod codec;
 
@@ -72,6 +74,9 @@ pub mod decider;
 #[cfg(feature = "peers")]
 pub mod peers;
 
+#[cfg(feature = "files")]
+pub mod files;
+
 #[cfg(feature = "schedules")]
 pub use crate::r#gen::trogon::content;
 
@@ -104,13 +109,13 @@ pub use crate::r#gen::trogonai::secrets;
 #[cfg(feature = "evaluation")]
 pub mod evaluation;
 
-#[cfg(any(feature = "policy", feature = "model-access"))]
+#[cfg(any(feature = "policy", feature = "model-access", feature = "files"))]
 pub use crate::r#gen::trogonai::connections;
 
 #[cfg(feature = "credential-broker")]
 pub use crate::r#gen::trogonai::tools;
 
-#[cfg(any(feature = "policy", feature = "model-access"))]
+#[cfg(any(feature = "policy", feature = "model-access", feature = "files"))]
 pub use crate::r#gen::trogonai::projects;
 
 #[cfg(any(feature = "policy", feature = "model-access", feature = "evaluation"))]

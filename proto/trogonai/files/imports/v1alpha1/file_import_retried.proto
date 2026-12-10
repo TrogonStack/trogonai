@@ -1,0 +1,13 @@
+edition = "2024";
+
+package trogonai.files.imports.v1alpha1;
+
+import "trogonai/files/types/v1alpha1/file_import_id.proto";
+import "trogonai/files/types/v1alpha1/requester_ref.proto";
+
+// A new attempt opens after a failure. attempt names the attempt it opens.
+message FileImportRetried {
+  trogonai.files.types.v1alpha1.FileImportId file_import_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.files.types.v1alpha1.RequesterRef requester_ref = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint32 attempt = 3 [features.field_presence = LEGACY_REQUIRED];
+}

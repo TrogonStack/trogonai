@@ -1,0 +1,160 @@
+use trogon_decider::testing::TestCase;
+
+use super::*;
+use crate::commands::domain::{FetchFailureReason, GitHubReleaseAssetRef};
+use crate::commands::tests::{
+    connection_changed, failed, file_import_id, import_file, requested, retried, shared, started, stored, tenant,
+};
+
+#[test]
+fn first_request_opens_the_import() {
+    TestCase::<ImportFile>::new()
+        .given_no_history()
+        .when(import_file("board:thread-1", "connection-a"))
+        .then([requested("board:thread-1", "connection-a")]);
+}
+
+#[test]
+fn same_provider_file_maps_to_the_same_import() {
+    let first = import_file("board:thread-1", "connection-a");
+    let second = import_file("board:thread-2", "connection-b");
+    assert_eq!(first.file_import_id(), second.file_import_id());
+}
+
+#[test]
+fn another_tenant_gets_another_import() {
+    let other = ImportFile::new(
+        &TenantAccount::new("tenant-b").unwrap(),
+        crate::commands::tests::provider_ref(),
+        None,
+        crate::commands::tests::declared(),
+        crate::commands::tests::connection("connection-a"),
+        crate::commands::tests::requester("board:thread-1"),
+    );
+    assert_ne!(other.file_import_id(), &file_import_id());
+    assert_eq!(tenant().as_str(), "tenant-a");
+}
+
+#[test]
+fn later_requester_joins_the_requester_set() {
+    TestCase::<ImportFile>::new()
+        .given([requested("board:thread-1", "connection-a")])
+        .when(import_file("board:thread-2", "connection-a"))
+        .then([shared("board:thread-2")]);
+}
+
+#[test]
+fn later_requester_joins_a_stored_import_without_another_download() {
+    TestCase::<ImportFile>::new()
+        .given([requested("board:thread-1", "connection-a"), started(1), stored(1)])
+        .when(import_file("board:thread-2", "connection-b"))
+        .then([shared("board:thread-2")]);
+}
+
+#[test]
+fn repeated_request_is_no_change() {
+    TestCase::<ImportFile>::new()
+        .given([requested("board:thread-1", "connection-a"), shared("board:thread-2")])
+        .when(import_file("board:thread-2", "connection-a"))
+        .then_error(ImportFileError::NoChange {
+            file_import_id: file_import_id(),
+        });
+}
+
+#[test]
+fn connection_changes_only_after_a_connection_failure() {
+    TestCase::<ImportFile>::new()
+        .given([
+            requested("board:thread-1", "connection-a"),
+            failed(1, FetchFailureReason::ConnectionUnavailable),
+        ])
+        .when(import_file("board:thread-2", "connection-b"))
+        .then([
+            shared("board:thread-2"),
+            connection_changed("board:thread-2", "connection-b"),
+        ]);
+}
+
+#[test]
+fn known_requester_replaces_a_failed_connection() {
+    TestCase::<ImportFile>::new()
+        .given([
+            requested("board:thread-1", "connection-a"),
+            failed(1, FetchFailureReason::ConnectionUnavailable),
+        ])
+        .when(import_file("board:thread-1", "connection-b"))
+        .then([connection_changed("board:thread-1", "connection-b")]);
+}
+
+#[test]
+fn other_failures_keep_the_recorded_connection() {
+    TestCase::<ImportFile>::new()
+        .given([
+            requested("board:thread-1", "connection-a"),
+            failed(1, FetchFailureReason::ProviderUnavailable),
+        ])
+        .when(import_file("board:thread-1", "connection-b"))
+        .then_error(ImportFileError::NoChange {
+            file_import_id: file_import_id(),
+        });
+}
+
+#[test]
+fn open_attempt_keeps_the_recorded_connection() {
+    TestCase::<ImportFile>::new()
+        .given([
+            requested("board:thread-1", "connection-a"),
+            failed(1, FetchFailureReason::ConnectionUnavailable),
+            retried("board:thread-1", 2),
+        ])
+        .when(import_file("board:thread-1", "connection-b"))
+        .then_error(ImportFileError::NoChange {
+            file_import_id: file_import_id(),
+        });
+}
+
+#[test]
+fn same_connection_after_a_connection_failure_is_no_change() {
+    TestCase::<ImportFile>::new()
+        .given([
+            requested("board:thread-1", "connection-a"),
+            failed(1, FetchFailureReason::ConnectionUnavailable),
+        ])
+        .when(import_file("board:thread-1", "connection-a"))
+        .then_error(ImportFileError::NoChange {
+            file_import_id: file_import_id(),
+        });
+}
+
+#[test]
+fn recorded_import_for_another_provider_file_is_refused() {
+    let github =
+        ProviderFileRef::GitHubReleaseAsset(GitHubReleaseAssetRef::new(1, 2, 3, "owner", "repo", None).unwrap());
+    let mut event = requested("board:thread-1", "connection-a");
+    if let Some(trogonai_proto::files::imports::FileImportEventCase::FileImportRequested(requested)) = &mut event.event
+    {
+        requested.provider_ref = github.to_proto().into();
+    }
+    TestCase::<ImportFile>::new()
+        .given([event])
+        .when(import_file("board:thread-1", "connection-a"))
+        .then_error(ImportFileError::ProviderRefMismatch {
+            file_import_id: file_import_id(),
+        });
+}
+
+#[test]
+fn only_no_change_counts_as_success() {
+    assert!(
+        ImportFileError::NoChange {
+            file_import_id: file_import_id()
+        }
+        .is_no_change()
+    );
+    assert!(
+        !ImportFileError::ProviderRefMismatch {
+            file_import_id: file_import_id()
+        }
+        .is_no_change()
+    );
+}
