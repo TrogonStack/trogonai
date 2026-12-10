@@ -19,6 +19,13 @@
 //! append they guarded can no longer happen. A transport failure releases nothing: the append may
 //! have landed.
 //!
+//! Another write for the same owner can rely on a key the first write acquired, and the reservation
+//! subject cannot fence that write's later Thread append. So a releasable key is claimed with
+//! [`Store::claim`]: the first write reserves it with a fingerprint only it knows, and a second
+//! write for the same owner shares the key before it appends, which drops that fingerprint. The
+//! first write releases with its fingerprint, so its release either lands before the share, and
+//! the second write reserves the key again, or finds the key shared and leaves it held.
+//!
 //! Backfill: history written before reservations existed has no reservation events. On a
 //! reservation miss the rebuildable lookup index is consulted once, and what it holds is converted
 //! into a reservation for the owner it names before the caller's own claim is decided. After that
@@ -26,14 +33,18 @@
 
 use std::future::Future;
 
-use anyhow::{Result, anyhow};
-use board_domain::reservation::{ReleaseCommand, ReservationCommand, ReservationError, ReservationState};
+use anyhow::{Context, Result, anyhow};
+use board_domain::reservation::{
+    ReleaseCommand, ReservationCommand, ReservationError, ReservationState, ShareReservation,
+};
 use sha2::{Digest, Sha256};
-use trogon_decider_runtime::{CommandExecution, Headers};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, Headers};
 use trogonai_proto::board::reservations::v1::ReservationEvent;
 
 use crate::{Family, Store, thread_revision::is_revision_conflict};
 
+#[cfg(test)]
+pub(crate) mod claim_pause_test_hook;
 mod constants;
 mod transfer;
 
@@ -55,17 +66,31 @@ impl Reserved {
     }
 }
 
-/// A key one write newly reserved, which it gives back if that write is refused before its append.
+/// A key one write reserved with a fingerprint only it knows, so it can give the key back while no
+/// other write for the same owner relies on it.
 #[derive(Debug)]
-pub(crate) struct Acquired {
+pub(crate) struct Exclusive {
     identity: String,
     owner: String,
+    fingerprint: [u8; 32],
 }
 
-impl Acquired {
-    pub(crate) fn new(identity: String, owner: String) -> Self {
-        Self { identity, owner }
+impl Exclusive {
+    /// Whether this claim guards `identity` for `owner`, so a retry of the same write reuses it.
+    pub(crate) fn guards(&self, identity: &str, owner: &str) -> bool {
+        self.identity == identity && self.owner == owner
     }
+}
+
+/// Outcome of [`Store::claim`].
+#[derive(Debug)]
+pub(crate) enum Claimed {
+    /// This write reserved the key and alone may give it back.
+    Exclusive(Exclusive),
+    /// The owner already held the key: this write's earlier claim, or one shared with other writes.
+    Held,
+    /// Another owner holds the key.
+    Taken,
 }
 
 /// Names the subject that guards one unique `identity` within a board.
@@ -194,26 +219,108 @@ impl Store {
         }
     }
 
-    /// Gives back keys an attempt acquired when a later step refused it before its Thread append.
+    /// Claims `identity` for `owner` so the claim can be given back with [`Self::release_exclusive`].
     ///
-    /// Best effort: a release that does not land leaves the key with its owner, whose retry of the
-    /// same logical write reclaims it, which is the behavior without a release.
-    pub(crate) async fn release_acquired<'a>(
+    /// `prior` is the claim an earlier attempt of the same write acquired, if any: its fingerprint is
+    /// reused, so the retry finds the key held instead of sharing it with itself. A key the owner
+    /// holds under another fingerprint is shared before this write relies on it.
+    pub(crate) async fn claim<F, Fut>(
         &self,
         board: &str,
-        acquired: impl IntoIterator<Item = &'a Acquired, IntoIter: DoubleEndedIterator>,
-    ) {
-        for entry in acquired.into_iter().rev() {
-            let _released = self.release(board, &entry.identity, &entry.owner).await;
+        identity: &str,
+        owner: &str,
+        prior: Option<&Exclusive>,
+        legacy: F,
+    ) -> Result<Claimed>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<Option<String>>>,
+    {
+        let fingerprint = match prior {
+            Some(prior) => prior.fingerprint,
+            None => {
+                let mut fingerprint = [0; 32];
+                getrandom::fill(&mut fingerprint).context("reservation entropy unavailable")?;
+                fingerprint
+            }
+        };
+        // `None` means another write for the same owner holds the key under its own fingerprint.
+        let classify = |outcome: Reserved| match outcome {
+            Reserved::Acquired => Some(Claimed::Exclusive(Exclusive {
+                identity: identity.to_owned(),
+                owner: owner.to_owned(),
+                fingerprint,
+            })),
+            Reserved::Held => Some(Claimed::Held),
+            Reserved::Taken { owner: holder } if holder != owner => Some(Claimed::Taken),
+            Reserved::Taken { .. } => None,
+        };
+        let mut outcome = self
+            .reserve_fingerprinted(board, identity, owner, Some(fingerprint), legacy)
+            .await?;
+        for _ in 0..constants::ATTEMPTS {
+            if let Some(claimed) = classify(outcome) {
+                return Ok(claimed);
+            }
+            #[cfg(test)]
+            claim_pause_test_hook::wait(identity).await;
+            match self.share(board, identity, owner).await? {
+                Some(shared) => return Ok(shared),
+                // The other write released the key first, so this one reserves it again.
+                None => {
+                    #[cfg(test)]
+                    claim_pause_test_hook::wait(identity).await;
+                    outcome = self
+                        .reserve_fingerprinted(board, identity, owner, Some(fingerprint), || async { Ok(None) })
+                        .await?;
+                }
+            }
+        }
+        // The last reservation is classified too: a key it acquired must be returned so the write
+        // can release it.
+        if let Some(claimed) = classify(outcome) {
+            return Ok(claimed);
+        }
+        Err(anyhow!("reservation kept changing under concurrent claims"))
+    }
+
+    /// Shares a key `owner` holds under another fingerprint. `None` means nobody holds it any more.
+    async fn share(&self, board: &str, identity: &str, owner: &str) -> Result<Option<Claimed>> {
+        let adapter = self.aggregate(board, Family::Reservation)?;
+        let key = reservation_id(identity);
+        match CommandExecution::new(&adapter, &ShareReservation { key: &key, owner })
+            .with_headers(Headers::from_entries([("board", board)])?)
+            .with_conflict_retry(ConflictRetryLimit::try_new(constants::SHARE_CONFLICT_RETRIES)?)
+            .execute()
+            .await
+        {
+            Ok(_) | Err(CommandError::Decide(ReservationError::AlreadyHeld)) => Ok(Some(Claimed::Held)),
+            Err(CommandError::Decide(ReservationError::AlreadyReserved { .. })) => Ok(Some(Claimed::Taken)),
+            Err(CommandError::Decide(ReservationError::NotHeld)) => Ok(None),
+            Err(error) => Err(error.into()),
         }
     }
 
-    /// Releases `identity` when `owner` holds it. Another holder, or none, leaves it untouched.
-    pub(crate) async fn release(&self, board: &str, identity: &str, owner: &str) -> Result<()> {
+    /// Gives back a key this write claimed alone. A key another write now shares stays held.
+    pub(crate) async fn release_exclusive(&self, board: &str, claim: &Exclusive) -> Result<()> {
+        self.release(board, &claim.identity, &claim.owner, Some(claim.fingerprint))
+            .await
+    }
+
+    /// Releases `identity` when `owner` holds it. Another holder, or none, leaves it untouched, and so
+    /// does a `fingerprint` the key no longer carries.
+    pub(crate) async fn release(
+        &self,
+        board: &str,
+        identity: &str,
+        owner: &str,
+        fingerprint: Option<[u8; 32]>,
+    ) -> Result<()> {
         let adapter = self.aggregate(board, Family::Reservation)?;
         let command = ReleaseCommand {
             key: reservation_id(identity),
             owner: owner.to_owned(),
+            fingerprint,
         };
         for _ in 0..constants::ATTEMPTS {
             match CommandExecution::new(&adapter, &command)
@@ -225,7 +332,11 @@ impl Store {
                 Err(error) => {
                     let error = anyhow::Error::from(error);
                     match decided(&error) {
-                        Some(ReservationError::NotHeld | ReservationError::AlreadyReserved { .. }) => return Ok(()),
+                        Some(
+                            ReservationError::NotHeld
+                            | ReservationError::Shared
+                            | ReservationError::AlreadyReserved { .. },
+                        ) => return Ok(()),
                         _ if is_revision_conflict(&error) => {}
                         _ => return Err(error),
                     }

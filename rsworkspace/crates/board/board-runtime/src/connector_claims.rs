@@ -13,7 +13,7 @@ use crate::{
     caller::{AccessError, Caller},
     connector_authorization::owner,
     lookup_index::connector_locations::{Location, locations},
-    reservation::{Acquired, Reserved},
+    reservation::{Claimed, Exclusive},
     thread_revision::is_revision_conflict,
 };
 
@@ -29,27 +29,40 @@ fn location_owner(location: Location<'_>, root: &str, message: &str) -> String {
 /// for that append can be released. A revision conflict qualifies too: the pinned append was
 /// rejected, so nothing was written. Transport and storage errors do not qualify.
 ///
-/// The whole chain is searched, since the decider runtime wraps a refusal it decides at append time.
-/// `AlreadyApplied` never qualifies: it reports that this same write already landed.
+/// Every Thread decider refusal qualifies, such as a native message deleted while the write was
+/// retrying. The whole chain is searched, since the decider runtime wraps a refusal it decides at
+/// append time. `AlreadyApplied` and `NoChange` never qualify: they report that the write's effect
+/// is already recorded.
 pub(crate) fn refused_before_write(error: &anyhow::Error) -> bool {
     is_revision_conflict(error)
         || error.chain().any(|cause| {
             matches!(
                 cause.downcast_ref::<ConnectorDeliveryError>(),
-                Some(ConnectorDeliveryError::AlreadySynced)
-            ) || matches!(cause.downcast_ref::<AccessError>(), Some(AccessError::Denied))
-                || matches!(
-                    cause.downcast_ref::<ThreadError>(),
-                    Some(ThreadError::MessageExists | ThreadError::ReplyConflict | ThreadError::KeyConflict)
+                Some(
+                    ConnectorDeliveryError::AlreadySynced
+                        | ConnectorDeliveryError::NotTarget
+                        | ConnectorDeliveryError::Invalid
+                        | ConnectorDeliveryError::Conflict
                 )
+            ) || matches!(cause.downcast_ref::<AccessError>(), Some(AccessError::Denied))
+                || cause.downcast_ref::<ThreadError>().is_some_and(|refusal| {
+                    !matches!(refusal, ThreadError::AlreadyApplied { .. } | ThreadError::NoChange)
+                })
         })
 }
 
-/// A connector location one write newly reserved, kept until the write settles so the write can give
-/// it back when its Thread append never lands.
-pub(crate) struct ClaimedLocation {
+/// The keys one connector write claimed alone across all of its attempts, kept until the write
+/// settles so it can give them back when its Thread append never lands.
+#[derive(Default)]
+pub(crate) struct ConnectorClaims {
+    locations: Vec<ClaimedLocation>,
+    message_id: Option<Exclusive>,
+}
+
+/// A connector location one write claimed alone.
+struct ClaimedLocation {
     location: OwnedLocation,
-    acquired: Acquired,
+    claim: Exclusive,
 }
 
 enum OwnedLocation {
@@ -173,9 +186,9 @@ impl Store {
     /// group-message alias is not reserved: it always shares its external thread with the `Thread`
     /// location of the same event, which already pins the one root.
     ///
-    /// Appends the locations this call newly reserved to `claimed`, which the write keeps across its
-    /// revision-conflict retries: a later attempt by the same owner finds them held and acquires
-    /// nothing new. The write hands `claimed` to [`Self::settle_connector_claims`] once it ends, which
+    /// Records the locations this call claimed alone in `claims`, which the write keeps across its
+    /// revision-conflict retries: a later attempt by the same owner reuses those claims and acquires
+    /// nothing new. The write hands `claims` to [`Self::settle_connector_claims`] once it ends, which
     /// gives them back when the Thread append they guarded never happened.
     pub(crate) async fn reserve_connector_locations(
         &self,
@@ -183,19 +196,19 @@ impl Store {
         caller: &Caller,
         key: &ConnectorKey,
         events: &[ThreadEvent],
-        claimed: &mut Vec<ClaimedLocation>,
+        claims: &mut ConnectorClaims,
     ) -> Result<()> {
         owner(caller)?;
         let actor = caller.actor();
         for event in events {
-            let claims = locations(event);
-            if claims.is_empty() {
+            let wanted = locations(event);
+            if wanted.is_empty() {
                 continue;
             }
             Box::pin(self.catch_up_connector_locations(board)).await?;
             ensure!(caller.authored_message(&event.actor), AccessError::Denied);
             let message = event.message().context("connector event lacks its message")?;
-            for location in claims {
+            for location in wanted {
                 let target: ConnectorTarget = location.thread().to_owned().try_into()?;
                 ensure!(target.key() == key.as_str(), AccessError::Denied);
                 if matches!(location, Location::GroupMessage(..) | Location::ChannelMessage(..)) {
@@ -215,57 +228,91 @@ impl Store {
                     self.validate_unclaimed_connector_thread(board, caller, thread, &event.thread_id)
                         .await?;
                 }
-                match self.reserve(board, &identity, &owner, legacy).await? {
-                    Reserved::Acquired => claimed.push(ClaimedLocation {
+                let prior = claims
+                    .locations
+                    .iter()
+                    .map(|claimed| &claimed.claim)
+                    .find(|claim| claim.guards(&identity, &owner));
+                match self.claim(board, &identity, &owner, prior, legacy).await? {
+                    Claimed::Exclusive(claim) => claims.locations.push(ClaimedLocation {
                         location: OwnedLocation::new(location),
-                        acquired: Acquired::new(identity, owner),
+                        claim,
                     }),
-                    Reserved::Held => {}
-                    Reserved::Taken { .. } => return Err(ConnectorDeliveryError::AlreadySynced.into()),
+                    Claimed::Held => {}
+                    Claimed::Taken => return Err(ConnectorDeliveryError::AlreadySynced.into()),
                 }
             }
         }
         Ok(())
     }
 
-    /// Settles the locations a connector write reserved across all of its attempts.
+    /// Claims the explicit message id a connector import appends into `thread`, failing with
+    /// `MessageExists` when another thread holds it. The claim joins `claims`, so the id goes back
+    /// with the locations when the import is refused before its append.
+    pub(crate) async fn reserve_connector_message_id(
+        &self,
+        board: &str,
+        thread: &str,
+        id: &str,
+        claims: &mut ConnectorClaims,
+    ) -> Result<()> {
+        match self
+            .claim_message_id(board, thread, id, claims.message_id.as_ref())
+            .await?
+        {
+            Claimed::Exclusive(claim) => claims.message_id = Some(claim),
+            Claimed::Held => {}
+            Claimed::Taken => return Err(ThreadError::MessageExists.into()),
+        }
+        Ok(())
+    }
+
+    /// Settles the keys a connector write claimed alone across all of its attempts.
     ///
     /// When the write was refused before its Thread append, including when it ran out of attempts on
-    /// revision conflicts, the locations go back so another root can claim them. An outcome that may
-    /// have written, such as a transport failure, keeps them: the append may have landed.
+    /// revision conflicts, the keys go back so another root or thread can claim them. An outcome that
+    /// may have written, such as a transport failure, keeps them: the append may have landed.
     ///
-    /// A location the location index already attributes to a landed Thread event stays reserved too.
-    /// Owners are derived from the logical write, so a concurrent retry of the same write finds this
-    /// write's reservation held, lands, and moves the Thread under this one, which is then refused.
+    /// A key another write for the same owner shared before its own append stays reserved, since that
+    /// write may still land. When every write sharing it is refused, the key stays with its owner,
+    /// which is the behavior without a release. A location the location index already attributes to
+    /// a landed Thread event stays reserved too.
     pub(crate) async fn settle_connector_claims<T>(
         &self,
         board: &str,
         caller: &Caller,
-        claimed: &[ClaimedLocation],
+        claims: &ConnectorClaims,
         outcome: &Result<T>,
     ) {
-        if let Err(error) = outcome
-            && !claimed.is_empty()
-            && refused_before_write(error)
-        {
-            Box::pin(self.release_unlanded_locations(board, caller, claimed)).await;
+        let Err(error) = outcome else {
+            return;
+        };
+        if !refused_before_write(error) {
+            return;
+        }
+        if let Some(claim) = &claims.message_id {
+            let _ = self.release_exclusive(board, claim).await;
+        }
+        if !claims.locations.is_empty() {
+            Box::pin(self.release_unlanded_locations(board, caller, &claims.locations)).await;
         }
     }
 
-    /// Best effort, like [`Self::release_acquired`]: when the index cannot be read, every location
-    /// stays with its owner, which is the behavior without a release.
+    /// Best effort: when the index cannot be read, every location stays with its owner, which is the
+    /// behavior without a release.
     async fn release_unlanded_locations(&self, board: &str, caller: &Caller, claimed: &[ClaimedLocation]) {
         if Box::pin(self.catch_up_connector_locations(board)).await.is_err() {
             return;
         }
         let actor = caller.actor();
-        let mut unlanded = Vec::with_capacity(claimed.len());
-        for claim in claimed {
-            if let Ok(None) = self.connector_location(board, &actor, claim.location.location()).await {
-                unlanded.push(&claim.acquired);
+        for claimed in claimed.iter().rev() {
+            if let Ok(None) = self
+                .connector_location(board, &actor, claimed.location.location())
+                .await
+            {
+                let _ = self.release_exclusive(board, &claimed.claim).await;
             }
         }
-        self.release_acquired(board, unlanded).await;
     }
 
     async fn validate_unclaimed_connector_thread(
