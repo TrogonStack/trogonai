@@ -379,7 +379,10 @@ pub fn select_recent_context(
                 None,
             ),
         };
+        let skills =
+            trogonai_harness_types::context_note::named_skill_text(&execution.context_notes).unwrap_or_default();
         let mut base = text_tokens(user)
+            .saturating_add(text_tokens(skills))
             .saturating_add(text_tokens(reply))
             .saturating_add(replay_tokens(replay, options.provider))
             .saturating_add(8);
