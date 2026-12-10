@@ -91,6 +91,7 @@ use crate::workspace_binding::{self, Binding};
 use trogonai_harness_gateway::capabilities::CapabilityResolver as _;
 
 mod constants;
+mod journal;
 use constants::{HELD_COMMIT_WAIT, TRACE_SCOPE};
 
 /// What every MCP server a session names is connected with.
@@ -392,9 +393,9 @@ struct SessionActivation {
     /// The workspace the client's `cwd` staged, installed only once the
     /// previous session has been released.
     workspace: Option<Binding>,
-    /// The journal this activation's session keeps, already opened (new
-    /// sessions with a configured store) or `None`.
-    journal: Option<SessionJournal>,
+    /// The journal this activation's session keeps, already opened, with what
+    /// it held when opened, or `None` when no journal is configured.
+    journal: Option<OpenedJournal>,
 }
 
 impl NotificationSink for SharedWriter {
@@ -491,7 +492,7 @@ impl NativeSessionBackend {
 
         // Opened before anything is activated, so a journal that cannot open
         // leaves the previous session active and nothing of this one behind.
-        let journal = match self.open_journal(&session_id).await {
+        let journal = match self.open_journal(&host, &session_id).await {
             Ok(journal) => journal,
             Err(error) => {
                 trace_log!(
@@ -673,6 +674,18 @@ impl NativeSessionBackend {
         let Ok(session_id) = SessionId::new(requested_id.clone()) else {
             return LoadFailure::InvalidSessionId.write(state, msg);
         };
+        let journal = match self.open_session_journal(&host, &session_id).await {
+            Ok(journal) => journal,
+            Err(error) => {
+                trace_log!(
+                    host.tracer,
+                    TRACE_SCOPE,
+                    "session journal unavailable session={} err={error}",
+                    session_id.as_str()
+                );
+                return internal(state, msg, "Failed to open the session journal");
+            }
+        };
         let resume = ResumeOptions {
             allow_large_legacy: false,
             seed_preferences: Some(DurableSessionPreferences {
@@ -686,19 +699,39 @@ impl NativeSessionBackend {
             keep_recorded_workspace: false,
         };
         let wait = held_commit_wait(&host);
-        let mut writable = match resume_for_external_prompt(
+        let resumed = resume_for_external_prompt(
             &store,
-            &ResumeTarget::Id(session_id),
+            &ResumeTarget::Id(session_id.clone()),
             &resume,
             self.images.as_ref(),
             &wait,
             &host.session_host(),
         )
-        .await
-        {
-            Ok(writable) => NativeWritableSession::from_conversation(writable),
-            Err(error) => return handle_load_failure(state, msg, &error),
+        .await;
+        let (mut writable, journal) = match (resumed, journal) {
+            (Ok(writable), journal) => {
+                let mut writable = NativeWritableSession::from_conversation(writable);
+                match reconcile_journal(&host, &mut writable, journal).await {
+                    Ok(journal) => (writable, journal),
+                    Err(error) => return journal_restore_failed(state, msg, &session_id, &error),
+                }
+            }
+            // Not kept here, but its journal holds it: another host ran it.
+            (Err(error), Some(journal)) if stored_nothing(&error) && !journal::holds_no_session(&journal.held) => {
+                match session_from_journal(&host, &store, &facts, &session_id, &journal.held).await {
+                    Ok(writable) => (writable, Some(journal)),
+                    Err(error) => return journal_restore_failed(state, msg, &session_id, &error),
+                }
+            }
+            (Err(error), _) => return handle_load_failure(state, msg, &error),
         };
+        // The journal is the authority on the open turn: a local checkpoint
+        // is shown only for a session it does not keep.
+        let checkpoint = journal
+            .as_ref()
+            .and_then(|opened| opened.held.open_turn())
+            .map(|open| open.resume_checkpoint())
+            .or_else(|| writable.state().recovery_checkpoint.clone());
 
         let session_id = writable.state().id.clone();
         let effective_model = if facts.process_model_override {
@@ -724,8 +757,6 @@ impl NativeSessionBackend {
                 &session_dir(store.root().display_root(), &session_id).to_string_lossy(),
             )
             .await;
-
-        let checkpoint = writable.state().recovery_checkpoint.clone();
 
         // Read before the active session is released, so an unreadable
         // prompt fails this restore without replacing a different active
@@ -761,7 +792,7 @@ impl NativeSessionBackend {
             client_system_prompt,
             tool_identity_record,
             workspace,
-            journal: None,
+            journal,
         };
         if self.activate_session(state, store, &facts, activation).await.is_err() {
             return internal(state, msg, "Failed to save active session");
@@ -835,12 +866,21 @@ impl NativeSessionBackend {
         if kind.replays_history() {
             sources = send_active_history_updates(state, &session_id)?;
         }
-        let checkpoint = active
-            .log
-            .lock()
+        // A journaled session keeps its open turn only in the journal.
+        let open_turn = active
+            .journal
+            .state()
             .await
-            .as_ref()
-            .and_then(|writable| writable.state().recovery_checkpoint.clone());
+            .and_then(|held| held.open_turn().map(|open| open.resume_checkpoint()));
+        let checkpoint = match open_turn {
+            Some(open) => Some(open),
+            None => active
+                .log
+                .lock()
+                .await
+                .as_ref()
+                .and_then(|writable| writable.state().recovery_checkpoint.clone()),
+        };
         send_pending_recovery_update(state, &session_id, checkpoint.as_ref(), &mut sources)?;
         send_active_session_info_update(state).await?;
         finish_version_two_restore(state, &session_id, kind)?;
@@ -954,17 +994,39 @@ impl NativeSessionBackend {
     ///
     /// A new session's journal has nothing in it yet; one that does belongs
     /// to something else and is refused.
-    async fn open_journal(&self, session_id: &SessionId) -> Result<Option<SessionJournal>, JournalError> {
+    async fn open_journal(
+        &self,
+        host: &ServerHost,
+        session_id: &SessionId,
+    ) -> Result<Option<OpenedJournal>, JournalError> {
+        let Some(opened) = self.open_session_journal(host, session_id).await? else {
+            return Ok(None);
+        };
+        if opened.held != JournalState::default() {
+            return Err(JournalError::Invalid);
+        }
+        Ok(Some(opened))
+    }
+
+    /// Opens the configured journal for `session_id` with what it holds, or
+    /// `None` when no journal is configured.
+    async fn open_session_journal(
+        &self,
+        host: &ServerHost,
+        session_id: &SessionId,
+    ) -> Result<Option<OpenedJournal>, JournalError> {
         let Some(store) = &self.journal else {
             return Ok(None);
         };
         let id = JournalId::new(session_id.as_str()).map_err(|_| JournalError::Invalid)?;
         let journal = SessionJournal::default();
-        let opened = journal.open(Arc::clone(store), id).await?;
-        if opened != JournalState::default() {
-            return Err(JournalError::Invalid);
-        }
-        Ok(Some(journal))
+        let held = journal.open(Arc::clone(store), id).await?;
+        journal.scope_inputs(
+            generate_session_id(host.clock.as_ref(), host.entropy.as_ref())
+                .as_str()
+                .to_owned(),
+        );
+        Ok(Some(OpenedJournal { journal, held }))
     }
 
     /// `activateSession`: lets the previous session go and installs this one.
@@ -1026,8 +1088,13 @@ impl NativeSessionBackend {
             .map(crate::prompt_hooks::PromptHooks::new);
         *active.client_system_prompt.borrow_mut() = activation.client_system_prompt;
         *active.tool_identity_record.borrow_mut() = activation.tool_identity_record;
-        if let Some(journal) = activation.journal {
-            active.journal = journal;
+        if let Some(opened) = activation.journal {
+            // A journaled session keeps its open turn only in the journal.
+            if let Some(open) = opened.held.open_turn() {
+                active.remember_open_turn(open.resume_checkpoint());
+            }
+            active.journal = opened.journal;
+            active.restore_journal_progress(&opened.held);
         }
         active.mcp.install(activation.mcp).await;
         state.active_session = Some(active.clone());
@@ -1134,6 +1201,21 @@ async fn migrate_legacy_background<Transport>(state: &mut ServerState<Transport>
     }
 }
 
+/// Whether `error` says nothing is stored under the session's name.
+///
+/// Narrower than [`LoadFailure::NotFound`], which also answers errors it does
+/// not recognize: only a session this host never kept may be rebuilt from its
+/// journal, or a second local record would start beside the first.
+fn stored_nothing(error: &ExternalPromptError) -> bool {
+    matches!(
+        error,
+        ExternalPromptError::Resume(
+            WritableResumeError::Open(SessionOpenError::NotFound)
+                | WritableResumeError::Resume(SessionResumeError::Open(SessionOpenError::NotFound)),
+        )
+    )
+}
+
 /// What `handleLoadFailure` tells the client, by the error it was handed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LoadFailure {
@@ -1205,6 +1287,130 @@ impl LoadFailure {
             Self::NotFound => invalid_params(state, msg, "Session not found"),
         }
     }
+}
+
+/// Why a loaded session could not be joined to its journal.
+#[derive(Debug, Error)]
+enum JournalRestoreError {
+    /// The journal and the local record disagree.
+    #[error("the journal disagrees with the saved session: {0}")]
+    Disagrees(JournalError),
+    /// The local record could not be started or brought up to the journal.
+    #[error("the saved session could not be brought up to its journal: {0}")]
+    Local(String),
+}
+
+/// A session's journal, and what it held when opened.
+struct OpenedJournal {
+    journal: SessionJournal,
+    held: JournalState,
+}
+
+/// Joins a loaded session to its journal, writing back the turns the local
+/// record is missing. `None` when no journal is configured or the session
+/// was never journaled.
+///
+/// # Errors
+///
+/// Fails when the two records disagree or the local one cannot be written;
+/// see [`journal`] for the rule.
+async fn reconcile_journal(
+    host: &ServerHost,
+    writable: &mut NativeWritableSession,
+    opened: Option<OpenedJournal>,
+) -> Result<Option<OpenedJournal>, JournalRestoreError> {
+    let Some(opened) = opened else {
+        return Ok(None);
+    };
+    match journal::standing(&opened.held, writable.state()).map_err(JournalRestoreError::Disagrees)? {
+        journal::Standing::NeverJournaled => {
+            trace_log!(
+                host.tracer,
+                TRACE_SCOPE,
+                "session journal empty, session stays unjournaled session={}",
+                writable.state().id.as_str()
+            );
+            Ok(None)
+        }
+        journal::Standing::Current => Ok(Some(opened)),
+        journal::Standing::LocalBehind => {
+            write_back_journal(host, writable, &opened.held).await?;
+            Ok(Some(opened))
+        }
+    }
+}
+
+/// Starts a local record for `session_id` from its journal, for a session
+/// another host ran.
+///
+/// # Errors
+///
+/// Fails when the local record cannot be started or written.
+async fn session_from_journal(
+    host: &ServerHost,
+    store: &SessionStore,
+    facts: &ConnectionFacts,
+    session_id: &SessionId,
+    journaled: &JournalState,
+) -> Result<NativeWritableSession, JournalRestoreError> {
+    let mut fresh = fresh_acp_state(host, store.workspace_root().clone(), facts)
+        .ok_or_else(|| JournalRestoreError::Local("no clock reading".to_owned()))?;
+    fresh.id = session_id.clone();
+    let initial =
+        journal::record_from_journal(fresh, journaled).ok_or(JournalRestoreError::Disagrees(JournalError::Invalid))?;
+    let started = start_writable_session(
+        store,
+        initial,
+        &host.log_options,
+        held_commit_wait(host),
+        &host.session_host(),
+    )
+    .await
+    .map_err(|error| JournalRestoreError::Local(error.to_string()))?;
+    Ok(NativeWritableSession::from_event_log(started))
+}
+
+/// Replaces the local record's history with the journal's.
+async fn write_back_journal(
+    host: &ServerHost,
+    writable: &mut NativeWritableSession,
+    journaled: &JournalState,
+) -> Result<(), JournalRestoreError> {
+    let mut record = journal::record_from_journal(writable.state().clone(), journaled)
+        .ok_or(JournalRestoreError::Disagrees(JournalError::Invalid))?;
+    if let Some(now) = now(host) {
+        record.updated_at = now;
+    }
+    writable
+        .commit_state_replacement(
+            record,
+            trogonai_harness_session::event_log::ReplacementReason::Recovery,
+            FailedTailDisposition::RetryExpectedTail,
+            &host.log_options,
+            &host.session_host(),
+        )
+        .await
+        .map_err(|error| JournalRestoreError::Local(error.to_string()))?;
+    Ok(())
+}
+
+fn journal_restore_failed<Transport>(
+    state: &mut ServerState<Transport>,
+    msg: &Message,
+    session_id: &SessionId,
+    error: &JournalRestoreError,
+) -> Result<(), SessionBackendError> {
+    trace_log!(
+        state.host.tracer,
+        TRACE_SCOPE,
+        "session operation=load outcome=failed session={} error={error}",
+        session_id.as_str()
+    );
+    let message = match error {
+        JournalRestoreError::Disagrees(_) => "Session journal disagrees with the saved session",
+        JournalRestoreError::Local(_) => "Session could not be restored from its journal",
+    };
+    internal(state, msg, message)
 }
 
 /// `handleLoadFailure`.
