@@ -2236,25 +2236,7 @@ fn another_host_restores_a_turn_stopped_mid_tool_with_its_call_answered_as_inter
     finish_turn(&first_host, "first");
     // The agent stopped after the journal kept the call's intent and before
     // the call answered.
-    {
-        let active = first_host.active_session.as_ref().expect("an active session");
-        let journal = active.journal.clone();
-        block_on(journal.begin("2", &json!({ "prompt": [{ "type": "text", "text": "mid tool" }] })))
-            .expect("the prompt is accepted");
-        let turn_id = block_on(journal.state()).expect("journal state").turn_id();
-        let mut checkpoint = match crashed_turn("mid tool") {
-            trogonai_harness_session::event_log::Event::RecoveryCheckpointSet(set) => set.checkpoint,
-            _ => unreachable!("a checkpoint event"),
-        };
-        checkpoint.turn_id = turn_id;
-        block_on(journal.progress(checkpoint, &[])).expect("progress is kept");
-        let call = ToolCall::local(
-            ToolCallId::new("call-1").expect("a call id"),
-            ToolName::new("bash").expect("a tool name"),
-            "{}".to_owned(),
-        );
-        block_on(journal.intent(&[call])).expect("intent is kept");
-    }
+    leave_turn_open_mid_tool(&first_host, |_| {});
     drop(first_host);
 
     let sink = Collected::default();
@@ -2312,4 +2294,128 @@ fn a_prompt_after_load_is_journaled_apart_from_the_same_request_id_on_an_earlier
 
     // A later connection numbers its requests from one again.
     assert_eq!(begin(&state, "second"), Ok(()));
+}
+
+/// Leaves a turn open in the active session's journal, stopped after the
+/// journal kept a call's intent and before the call answered. `adjust` edits
+/// the checkpoint the journal keeps for it.
+fn leave_turn_open_mid_tool(state: &ServerState<OfflineTransport>, adjust: impl FnOnce(&mut RecoveryCheckpoint)) {
+    let active = state.active_session.as_ref().expect("an active session");
+    let journal = active.journal.clone();
+    block_on(journal.begin("2", &json!({ "prompt": [{ "type": "text", "text": "mid tool" }] })))
+        .expect("the prompt is accepted");
+    let turn_id = block_on(journal.state()).expect("journal state").turn_id();
+    let mut checkpoint = match crashed_turn("mid tool") {
+        trogonai_harness_session::event_log::Event::RecoveryCheckpointSet(set) => set.checkpoint,
+        _ => unreachable!("a checkpoint event"),
+    };
+    checkpoint.turn_id = turn_id;
+    adjust(&mut checkpoint);
+    block_on(journal.progress(checkpoint, &[])).expect("progress is kept");
+    let call = ToolCall::local(
+        ToolCallId::new("call-1").expect("a call id"),
+        ToolName::new("bash").expect("a tool name"),
+        "{}".to_owned(),
+    );
+    block_on(journal.intent(&[call])).expect("intent is kept");
+}
+
+/// The frames the client received after the first `from`.
+fn frames_after(sink: &Collected, from: usize) -> String {
+    sink.frames()[from..].join("\n")
+}
+
+#[test]
+fn another_host_remembers_the_operation_the_journal_holds_open() {
+    let operation = trogonai_harness_types::OperationId::new("op-1").expect("an operation id");
+    let fingerprint = trogonai_harness_types::ContentHash::of(b"mid tool");
+    let sink = Collected::default();
+    let mut first_host = initialized_state(sink.clone(), Some(home()));
+    let store = journal_store(&first_host);
+    let session_id = new_session_with(
+        &backend().with_journal(store.clone()),
+        &mut first_host,
+        &sink,
+        1,
+        json!({}),
+    );
+    leave_turn_open_mid_tool(&first_host, |checkpoint| {
+        checkpoint.user.operations.push(trogonai_harness_types::TurnOperation {
+            id: operation.clone(),
+            fingerprint,
+            answer: None,
+        });
+    });
+    drop(first_host);
+
+    let sink = Collected::default();
+    let mut second_host = initialized_state(sink.clone(), Some(home()));
+    load(&backend().with_journal(store), &mut second_host, &sink, 1, &session_id);
+
+    let active = second_host.active_session.as_ref().expect("the loaded session");
+    // A retry of the open turn's prompt resumes it rather than running it again.
+    assert_eq!(
+        block_on(trogonai_harness_contracts::ExecutionPolicy::admit(
+            &*active.execution_policy,
+            &operation,
+            fingerprint,
+        )),
+        Ok(trogonai_harness_contracts::ExecutionAdmission::Resume)
+    );
+}
+
+#[test]
+fn reloading_the_active_session_shows_the_turn_its_journal_holds_open() {
+    let sink = Collected::default();
+    let mut state = initialized_state(sink.clone(), Some(home()));
+    let backend = backend().with_journal(journal_store(&state));
+    let session_id = new_session_with(&backend, &mut state, &sink, 1, json!({}));
+    finish_turn(&state, "first");
+    leave_turn_open_mid_tool(&state, |_| {});
+    let before = sink.frames().len();
+
+    let reply_2 = load(&backend, &mut state, &sink, 2, &session_id);
+
+    assert!(reply_2["result"].is_object());
+    let replayed = frames_after(&sink, before);
+    assert!(replayed.contains("mid tool"), "the open turn is shown: {replayed}");
+}
+
+#[test]
+fn a_loaded_session_shows_the_open_turn_as_its_journal_holds_it() {
+    let sink = Collected::default();
+    let mut state = initialized_state(sink.clone(), Some(home()));
+    let backend = backend().with_journal(journal_store(&state));
+    let session_id = new_session_with(&backend, &mut state, &sink, 1, json!({}));
+    finish_turn(&state, "first");
+    // The local record kept the turn's start; the journal kept it further on.
+    commit_on_active_log(&state, crashed_turn("mid tool"));
+    leave_turn_open_mid_tool(&state, |checkpoint| {
+        checkpoint.assistant_source = DurableBytes::new(b"progress only the journal kept".to_vec());
+    });
+    block_on(state.release_active_session()).expect("the session releases");
+    let before = sink.frames().len();
+
+    let reply_2 = load(&backend, &mut state, &sink, 2, &session_id);
+
+    assert!(reply_2["result"].is_object());
+    let replayed = frames_after(&sink, before);
+    assert!(
+        replayed.contains("progress only the journal kept"),
+        "the journal's open turn is shown: {replayed}"
+    );
+}
+
+#[test]
+fn only_a_session_stored_nowhere_here_is_rebuilt_from_its_journal() {
+    use trogonai_harness_session::log::SessionOpenError;
+    use trogonai_harness_session::resume::WritableResumeError;
+
+    let missing = ExternalPromptError::Resume(WritableResumeError::Open(SessionOpenError::NotFound));
+    // Answered as not found, but the session may still be on disk.
+    let unrecognized = ExternalPromptError::Resume(WritableResumeError::TargetChanged);
+
+    assert!(stored_nothing(&missing));
+    assert!(matches!(LoadFailure::of(&unrecognized), LoadFailure::NotFound));
+    assert!(!stored_nothing(&unrecognized));
 }

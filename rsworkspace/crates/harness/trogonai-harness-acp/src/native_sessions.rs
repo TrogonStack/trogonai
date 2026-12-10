@@ -393,9 +393,9 @@ struct SessionActivation {
     /// The workspace the client's `cwd` staged, installed only once the
     /// previous session has been released.
     workspace: Option<Binding>,
-    /// The journal this activation's session keeps, already opened (new
-    /// sessions with a configured store) or `None`.
-    journal: Option<SessionJournal>,
+    /// The journal this activation's session keeps, already opened, with what
+    /// it held when opened, or `None` when no journal is configured.
+    journal: Option<OpenedJournal>,
 }
 
 impl NotificationSink for SharedWriter {
@@ -718,8 +718,7 @@ impl NativeSessionBackend {
             }
             // Not kept here, but its journal holds it: another host ran it.
             (Err(error), Some(journal))
-                if matches!(LoadFailure::of(&error), LoadFailure::NotFound)
-                    && !journal::holds_no_session(&journal.held) =>
+                if stored_nothing(&error) && !journal::holds_no_session(&journal.held) =>
             {
                 match session_from_journal(&host, &store, &facts, &session_id, &journal.held).await {
                     Ok(writable) => (writable, Some(journal)),
@@ -728,7 +727,13 @@ impl NativeSessionBackend {
             }
             (Err(error), _) => return handle_load_failure(state, msg, &error),
         };
-        let (journal, journal_state) = journal.map(|opened| (opened.journal, opened.held)).unzip();
+        // The journal is the authority on the open turn: a local checkpoint
+        // is shown only for a session it does not keep.
+        let checkpoint = journal
+            .as_ref()
+            .and_then(|opened| opened.held.open_turn())
+            .map(|open| open.resume_checkpoint())
+            .or_else(|| writable.state().recovery_checkpoint.clone());
 
         let session_id = writable.state().id.clone();
         let effective_model = if facts.process_model_override {
@@ -754,14 +759,6 @@ impl NativeSessionBackend {
                 &session_dir(store.root().display_root(), &session_id).to_string_lossy(),
             )
             .await;
-
-        // A journaled session keeps its open turn in the journal.
-        let checkpoint = writable.state().recovery_checkpoint.clone().or_else(|| {
-            journal_state
-                .as_ref()
-                .and_then(|journaled| journaled.open_turn())
-                .map(|open| open.resume_checkpoint())
-        });
 
         // Read before the active session is released, so an unreadable
         // prompt fails this restore without replacing a different active
@@ -801,9 +798,6 @@ impl NativeSessionBackend {
         };
         if self.activate_session(state, store, &facts, activation).await.is_err() {
             return internal(state, msg, "Failed to save active session");
-        }
-        if let (Some(active), Some(journaled)) = (&state.active_session, &journal_state) {
-            active.restore_journal_progress(journaled);
         }
         crate::server::restore_saved_provider(state, saved_provider).await;
         // Restoring can leave the session on another model than it recorded.
@@ -874,12 +868,21 @@ impl NativeSessionBackend {
         if kind.replays_history() {
             sources = send_active_history_updates(state, &session_id)?;
         }
-        let checkpoint = active
-            .log
-            .lock()
+        // A journaled session keeps its open turn only in the journal.
+        let open_turn = active
+            .journal
+            .state()
             .await
-            .as_ref()
-            .and_then(|writable| writable.state().recovery_checkpoint.clone());
+            .and_then(|held| held.open_turn().map(|open| open.resume_checkpoint()));
+        let checkpoint = match open_turn {
+            Some(open) => Some(open),
+            None => active
+                .log
+                .lock()
+                .await
+                .as_ref()
+                .and_then(|writable| writable.state().recovery_checkpoint.clone()),
+        };
         send_pending_recovery_update(state, &session_id, checkpoint.as_ref(), &mut sources)?;
         send_active_session_info_update(state).await?;
         finish_version_two_restore(state, &session_id, kind)?;
@@ -997,14 +1000,14 @@ impl NativeSessionBackend {
         &self,
         host: &ServerHost,
         session_id: &SessionId,
-    ) -> Result<Option<SessionJournal>, JournalError> {
+    ) -> Result<Option<OpenedJournal>, JournalError> {
         let Some(opened) = self.open_session_journal(host, session_id).await? else {
             return Ok(None);
         };
         if opened.held != JournalState::default() {
             return Err(JournalError::Invalid);
         }
-        Ok(Some(opened.journal))
+        Ok(Some(opened))
     }
 
     /// Opens the configured journal for `session_id` with what it holds, or
@@ -1087,8 +1090,13 @@ impl NativeSessionBackend {
             .map(crate::prompt_hooks::PromptHooks::new);
         *active.client_system_prompt.borrow_mut() = activation.client_system_prompt;
         *active.tool_identity_record.borrow_mut() = activation.tool_identity_record;
-        if let Some(journal) = activation.journal {
-            active.journal = journal;
+        if let Some(opened) = activation.journal {
+            // A journaled session keeps its open turn only in the journal.
+            if let Some(open) = opened.held.open_turn() {
+                active.remember_open_turn(open.resume_checkpoint());
+            }
+            active.journal = opened.journal;
+            active.restore_journal_progress(&opened.held);
         }
         active.mcp.install(activation.mcp).await;
         state.active_session = Some(active.clone());
@@ -1193,6 +1201,21 @@ async fn migrate_legacy_background<Transport>(state: &mut ServerState<Transport>
             error
         );
     }
+}
+
+/// Whether `error` says nothing is stored under the session's name.
+///
+/// Narrower than [`LoadFailure::NotFound`], which also answers errors it does
+/// not recognize: only a session this host never kept may be rebuilt from its
+/// journal, or a second local record would start beside the first.
+fn stored_nothing(error: &ExternalPromptError) -> bool {
+    matches!(
+        error,
+        ExternalPromptError::Resume(
+            WritableResumeError::Open(SessionOpenError::NotFound)
+                | WritableResumeError::Resume(SessionResumeError::Open(SessionOpenError::NotFound)),
+        )
+    )
 }
 
 /// What `handleLoadFailure` tells the client, by the error it was handed.
