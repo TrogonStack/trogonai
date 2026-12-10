@@ -1,4 +1,5 @@
 //! Explicit skill references preserve UTF-8 while scanning ASCII syntax.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::path::PathBuf;
 

@@ -1,4 +1,5 @@
 //! Selected resources stay bound to the primary skill identity after reading.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

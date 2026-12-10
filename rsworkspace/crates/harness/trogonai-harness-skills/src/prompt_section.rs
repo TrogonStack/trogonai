@@ -13,7 +13,6 @@ use trogonai_harness_config::context_limits::{Limits, Name, Resolved};
 use trogonai_harness_text::boundary::prefix_by_bytes;
 use trogonai_harness_text::{ModelScalar, decode_model_text};
 
-use crate::WRITE_CANNOT_FAIL;
 use crate::contract::MAX_NAME_BYTES;
 use crate::skill::Skill;
 
@@ -175,20 +174,19 @@ impl Entry {
 
         let mut text = String::new();
         text.push_str(ENTRY_OPEN);
-        write!(text, "{}", ModelScalar::encode(skill.name().as_str())).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(text, "{}", ModelScalar::encode(skill.name().as_str()));
         text.push_str(NAME_CLOSE);
         text.push_str(&description.text);
         if description.was_cut() {
-            write!(
+            let _ = write!(
                 text,
                 "{LIMIT_MARKER_OPEN} name=\"skill_description_bytes\" action=\"truncated\" observed_bytes=\"{}\" effective_bytes=\"{effective}\" source=\"{}\" override=\"--context-limit skill_description_bytes=BYTES|off\" />",
                 description.observed_bytes,
                 description_limit.source.label(),
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
         }
         text.push_str(DESCRIPTION_CLOSE);
-        write!(text, "{}", ModelScalar::encode(&skill.path().to_string_lossy())).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(text, "{}", ModelScalar::encode(&skill.path().to_string_lossy()));
         text.push_str(ENTRY_CLOSE);
 
         Self {
@@ -222,19 +220,18 @@ fn build_notice(
         }
         notice.push_str("[context] skill description \"");
         notice.push_str(&bounded_skill_name(skill));
-        writeln!(
+        let _ = writeln!(
             notice,
             "\" truncated: observed={} bytes effective={description_effective} bytes source={}; override with --context-limit skill_description_bytes=BYTES|off",
             entry.description_observed_bytes,
             description_limit.source.label(),
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
     }
 
     let omitted = &skills[retained_count..];
     if !omitted.is_empty() {
         let shown_count = omitted.len().min(CATALOG_NOTICE_NAME_COUNT);
-        write!(notice, "[context] skill catalog omitted {} entries (", omitted.len()).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(notice, "[context] skill catalog omitted {} entries (", omitted.len());
         for (relative_index, skill) in omitted[..shown_count].iter().enumerate() {
             if relative_index > 0 {
                 notice.push_str(", ");
@@ -245,15 +242,14 @@ fn build_notice(
             if shown_count > 0 {
                 notice.push_str(", ");
             }
-            write!(notice, "+{} more", omitted.len() - shown_count).expect(WRITE_CANNOT_FAIL);
+            let _ = write!(notice, "+{} more", omitted.len() - shown_count);
         }
-        writeln!(
+        let _ = writeln!(
             notice,
             "): observed={observed_catalog_bytes} bytes effective={} bytes source={}; override with --context-limit skill_catalog_bytes=BYTES|off",
             catalog_limit.effective_bytes(),
             catalog_limit.source.label(),
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
     }
 
     (!notice.is_empty()).then_some(notice)

@@ -1,7 +1,9 @@
 //! What the runtime knows about locally configured MCP servers before anything connects.
 
+use crate::json::to_json;
+
 mod constants;
-use constants::{TERMINAL_SAFE_NO_CEILING, WRITE_CANNOT_FAIL};
+use constants::TERMINAL_SAFE_NO_CEILING;
 
 use serde::Serialize;
 use std::fmt::Write as _;
@@ -23,41 +25,39 @@ pub struct McpLocalSnapshot<'a> {
 impl<'a> McpLocalSnapshot<'a> {
     /// The lines a status or doctor command appends after its own prefix.
     pub fn write_text(&self, out: &mut String, prefix: &str) {
-        writeln!(out, "[{prefix}] mcp_connection_check=not_checked").expect(WRITE_CANNOT_FAIL);
-        writeln!(
+        let _ = writeln!(out, "[{prefix}] mcp_connection_check=not_checked");
+        let _ = writeln!(
             out,
             "[{prefix}] mcp_servers={} mcp_configuration_issues={}",
             self.servers.len(),
             self.configuration_issues.len()
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
 
         for server in self.servers {
-            write!(out, "[{prefix}] mcp_server=").expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, "[{prefix}] mcp_server=");
             write_terminal_safe(out, &server.configured_name);
             let admission = server
                 .workspace_admission
                 .map(WorkspaceAdmission::label)
                 .unwrap_or("not_applicable");
-            writeln!(
+            let _ = writeln!(
                 out,
                 " source={} scope={} admission={} transport={} connection=not_checked authentication=not_checked",
                 server.source.label(),
                 server.scope.label(),
                 admission,
                 server.transport.label(),
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
         }
 
         for issue in self.configuration_issues {
-            write!(out, "[{prefix}] mcp_configuration_issue=").expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, "[{prefix}] mcp_configuration_issue=");
             write_terminal_safe(out, &issue.message);
             out.push('\n');
         }
 
         if let Some(error_name) = self.inspection_error {
-            writeln!(out, "[{prefix}] mcp_inspection_error={error_name}").expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "[{prefix}] mcp_inspection_error={error_name}");
         }
     }
 
@@ -86,7 +86,7 @@ impl<'a> McpLocalSnapshot<'a> {
                 .collect(),
             inspection_error: self.inspection_error,
         };
-        out.push_str(&serde_json::to_string(&document).expect("a local MCP document is always serializable"));
+        out.push_str(&to_json(&document));
     }
 }
 
