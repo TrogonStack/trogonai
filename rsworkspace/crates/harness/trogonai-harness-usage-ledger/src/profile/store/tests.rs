@@ -732,3 +732,8 @@ fn a_ledger_holds_only_so_many_records() {
     assert!(checked_record_count(MAX_RECORDS, 0).is_ok());
     assert!(checked_record_count(MAX_RECORDS, 1).is_err());
 }
+
+/// The profile directory's name, which the runtime chose, and which is therefore a name.
+fn profile_name() -> LeafName {
+    LeafName::new(Profile::DIR_NAME).expect("a name trogonai chose itself is a leaf name")
+}

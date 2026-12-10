@@ -1,5 +1,3 @@
-use trogonai_harness_interaction::input_approval_runtime::request_active_surface_frame;
-
 use super::*;
 
 #[test]
@@ -8,8 +6,8 @@ fn approval_requests_map_to_coalesced_modal_render_work() {
 
     {
         let mut approval = ApprovalRenderRequests::new(&mut requests);
-        request_active_surface_frame(&mut approval);
-        request_active_surface_frame(&mut approval);
+        approval.request_approval_frame();
+        approval.request_approval_frame();
     }
 
     assert!(requests.has_reason(Reason::Modal));

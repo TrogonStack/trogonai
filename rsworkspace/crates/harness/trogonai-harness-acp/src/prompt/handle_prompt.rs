@@ -499,13 +499,18 @@ impl<Transport: HttpTransport + Clone + 'static> ToolExecutor for SharedTurn<Tra
         }))
     }
 
-    async fn upfront_mcp_tools(&self) -> Vec<trogonai_harness_agent::tool_contracts::SelectedDynamicTool> {
+    async fn upfront_mcp_tools(&self) -> trogonai_harness_agent::tool_contracts::UpfrontMcpTools {
         let Some((catalog, advertisement)) = self.admitted_mcp_catalog() else {
-            return Vec::new();
+            return trogonai_harness_agent::tool_contracts::UpfrontMcpTools::default();
         };
-        let mut offered = Vec::new();
-        for tool in catalog.upfront_tools().await {
+        let upfront = catalog.upfront_tools().await;
+        let mut offered = trogonai_harness_agent::tool_contracts::UpfrontMcpTools {
+            tools: Vec::new(),
+            complete: upfront.complete,
+        };
+        for tool in upfront.tools {
             let Ok(name) = ToolName::new(tool.name.as_str()) else {
+                offered.complete = false;
                 continue;
             };
             let payload = trogonai_harness_mcp::runtime::SchemaPayload {
@@ -514,11 +519,15 @@ impl<Transport: HttpTransport + Clone + 'static> ToolExecutor for SharedTurn<Tra
                 binding: tool.mcp_binding,
             };
             if let Ok(true) = advertisement.record_resolved(&name, &payload) {
-                offered.push(trogonai_harness_agent::tool_contracts::SelectedDynamicTool {
-                    name: tool.name,
-                    schema_json: payload.model_output,
-                    mcp_binding: payload.binding,
-                });
+                offered
+                    .tools
+                    .push(trogonai_harness_agent::tool_contracts::SelectedDynamicTool {
+                        name: tool.name,
+                        schema_json: payload.model_output,
+                        mcp_binding: payload.binding,
+                    });
+            } else {
+                offered.complete = false;
             }
         }
         offered

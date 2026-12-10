@@ -67,18 +67,20 @@ fn owner(revision: u64, destination: &str) -> Binding {
         id: ROOT.into(),
         number: 1,
     };
-    let mut transfer = v1::Transfer::default();
-    transfer.receipt = v1::TransferReceipt {
-        revision,
-        source: location.clone().into(),
-        destination: v1::IssueLocation {
-            board: destination.into(),
-            ..location
+    let transfer = v1::Transfer {
+        receipt: v1::TransferReceipt {
+            revision,
+            source: location.clone().into(),
+            destination: v1::IssueLocation {
+                board: destination.into(),
+                ..location
+            }
+            .into(),
+            ..Default::default()
         }
         .into(),
         ..Default::default()
-    }
-    .into();
+    };
     Binding::Owner(Box::new(transfer))
 }
 

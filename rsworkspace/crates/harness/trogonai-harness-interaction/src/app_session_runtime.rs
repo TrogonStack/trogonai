@@ -5,7 +5,6 @@
 //! [`SessionPickerRuntime::complete`].
 
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 use trogonai_harness_config::{
@@ -26,20 +25,16 @@ use trogonai_harness_session::{
     ResumeFailure, ResumeOptions, ResumeTarget, SESSION_LIST_MAX_LIMIT, SessionListScope, SessionStore, SessionSummary,
     list_resumable_search_page, set_indexed_title,
 };
-use trogonai_harness_tooling::command_output::Stream;
-use trogonai_harness_tooling::command_replay::{Capture, ReplaySpoolStore};
+use trogonai_harness_tooling::command_replay::Capture;
 use trogonai_harness_types::ProviderId;
 use trogonai_harness_types::{
-    CancelledCommandPresentation, FinishedPrompt, FinishedTool, HistoryTurn, MenuStep, ModelId, ReasoningEffort,
-    SessionId, ToolLifecycleId, ToolOutcomeKind, UnixMillis, Window, WorkId,
+    CancelledCommandPresentation, FinishedPrompt, HistoryTurn, MenuStep, ModelId, ReasoningEffort, SessionId,
+    ToolLifecycleId, UnixMillis, Window, WorkId,
 };
-use trogonai_harness_upgrade::revision::is_valid_revision;
-use trogonai_harness_upgrade::update_notes;
-use trogonai_harness_upgrade::version::normalize_version;
 
 use crate::input_completion_runtime::{SessionPicker as SessionPickerBehavior, sync_session_picker_window_start};
 
-use crate::constants::{DEFAULT_CANCELLED_COMMAND_REPLAY_INLINE_LIMIT, DEFAULT_RESUME_PAGE_LIMIT};
+use crate::constants::DEFAULT_RESUME_PAGE_LIMIT;
 use crate::constants::{SESSION_PICKER_CACHE_TTL, SESSION_PICKER_QUERY_CAP};
 
 /// How background tasks are treated while changing the active session.
@@ -127,49 +122,6 @@ pub enum HistoryAppendMode {
     VisualEpoch,
     /// Preserve a rendered turn in live history after a definite persistence refusal.
     FinishedPrompt,
-}
-
-/// Facts needed to describe an upgrade resume notice.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UpgradeNotice {
-    /// The version label the installed build carries.
-    pub version: String,
-    /// Which channel the installed build came from.
-    pub channel: trogonai_harness_types::Channel,
-    /// The revision that was running before the upgrade, when known.
-    pub previous_revision: String,
-    /// The revision that was installed.
-    pub revision: String,
-}
-
-/// Writes the upgrade resume notice body, including an optional notes link.
-///
-/// # Errors
-///
-/// Returns [`std::fmt::Error`] when the destination hyperlink cannot be rendered.
-pub fn write_upgrade_notice_body(upgrade: &UpgradeNotice, out: &mut impl std::fmt::Write) -> std::fmt::Result {
-    out.write_str("trogonai-agent has been updated to ")?;
-    if upgrade.channel == trogonai_harness_types::Channel::Dev && is_valid_revision(&upgrade.revision) {
-        let short_len = upgrade.revision.len().min(12);
-        write!(
-            out,
-            "dev {} (v{})",
-            &upgrade.revision[..short_len],
-            normalize_version(&upgrade.version)
-        )?;
-    } else {
-        write!(out, "v{}", normalize_version(&upgrade.version))?;
-    }
-    if let Some(destination) = update_notes::destination(
-        upgrade.channel,
-        &upgrade.version,
-        &upgrade.previous_revision,
-        &upgrade.revision,
-    ) {
-        out.write_char(' ')?;
-        destination.write_hyperlink_label(out).map_err(|_| std::fmt::Error)?;
-    }
-    Ok(())
 }
 
 /// A cached resume view staged for publication.
@@ -260,12 +212,6 @@ impl ResumeHandoffState {
             session_id: session_id.clone(),
         }
     }
-}
-
-/// Whether handoff evaluation produced a session safe to resume.
-#[must_use]
-pub const fn should_create_resume_handoff(state: &ResumeHandoffState) -> bool {
-    matches!(state, ResumeHandoffState::Ready { .. })
 }
 
 /// An owned instruction for the next process to resume one session.
@@ -593,85 +539,6 @@ pub struct CancelledCommandRuntime {
 }
 
 impl CancelledCommandRuntime {
-    async fn discard_pending(&mut self) {
-        if let Some(mut pending) = self.pending.take() {
-            pending.capture.discard().await;
-        }
-    }
-
-    async fn ensure_pending(
-        &mut self,
-        lifecycle_id: &ToolLifecycleId,
-        spool: Option<Arc<dyn ReplaySpoolStore>>,
-    ) -> &mut PendingCancelledCommand {
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|pending| pending.lifecycle_id != *lifecycle_id)
-        {
-            self.discard_pending().await;
-        }
-        self.pending.get_or_insert_with(|| PendingCancelledCommand {
-            lifecycle_id: lifecycle_id.clone(),
-            capture: Capture::new(DEFAULT_CANCELLED_COMMAND_REPLAY_INLINE_LIMIT, spool),
-            cancelled: false,
-            completed: false,
-            command_artifact_handle: None,
-        })
-    }
-
-    /// Records command output only after the presentation callback accepted it.
-    pub async fn record_applied_output(
-        &mut self,
-        lifecycle_id: &ToolLifecycleId,
-        stream: Stream,
-        bytes: &[u8],
-        spool: Option<Arc<dyn ReplaySpoolStore>>,
-    ) {
-        self.ensure_pending(lifecycle_id, spool)
-            .await
-            .capture
-            .append_accepted(stream, bytes)
-            .await;
-    }
-
-    /// Records a terminal command event, discarding ordinary or non-command
-    /// candidates immediately.
-    pub async fn record_terminal(&mut self, terminal: &FinishedTool, captured_command: bool) {
-        if !captured_command
-            || !matches!(
-                terminal.outcome.kind,
-                ToolOutcomeKind::Cancelled | ToolOutcomeKind::Unknown
-            )
-        {
-            if self
-                .pending
-                .as_ref()
-                .is_some_and(|pending| pending.lifecycle_id == terminal.id)
-            {
-                self.discard_pending().await;
-            }
-            return;
-        }
-
-        let pending = self.ensure_pending(&terminal.id, None).await;
-        pending.cancelled = true;
-        pending.command_artifact_handle = terminal.command_artifact_handle.clone();
-    }
-
-    /// Seals output after the command-output stream reports completion.
-    pub async fn record_output_complete(&mut self, lifecycle_id: &ToolLifecycleId) {
-        let Some(pending) = self
-            .pending
-            .as_mut()
-            .filter(|pending| pending.lifecycle_id == *lifecycle_id)
-        else {
-            return;
-        };
-        pending.capture.seal().await;
-        pending.completed = true;
-    }
-
     /// Enriches the matching interrupted command turn with durable replay data.
     pub async fn enrich_interrupted_turn(&mut self, mut turn: HistoryTurn) -> HistoryTurn {
         let Some(mut pending) = self.pending.take() else {
@@ -700,11 +567,6 @@ impl CancelledCommandRuntime {
         }
         pending.capture.release_retained().await;
         turn
-    }
-
-    /// Deletes any replay candidate still owned by the application runtime.
-    pub async fn clear(&mut self) {
-        self.discard_pending().await;
     }
 }
 

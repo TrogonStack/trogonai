@@ -24,7 +24,7 @@ use trogonai_harness_mcp::legacy_url_registry::RuntimeStatus;
 use trogonai_harness_mcp::runtime::{
     Access, CallMeta, CallOptions, DefinitionSnapshot, DirectorySearch, DirectoryServer, DirectoryTool,
     DynamicToolCaller, FeatureCallOptions, FeatureRequest, FeatureResult, InputResponder, RuntimeError, SearchResult,
-    SelectedTool, ToolSchemaResult, ValidationResult,
+    ToolSchemaResult, UpfrontTools, ValidationResult,
 };
 use trogonai_harness_mcp::server_runtime::authentication_notice::{GuidancePolicy, GuidanceSurface};
 use trogonai_harness_mcp::server_runtime::feature_call::LegacyUrlAsk;
@@ -511,13 +511,13 @@ pub async fn mcp_directory_servers<Transport>(
 }
 
 /// The tools a turn offers from its first request, selected, within `budget`
-/// bytes of schema; none when no runtime is attached.
+/// bytes of schema; none, and search kept, when no runtime is attached.
 pub async fn mcp_upfront_tools<Transport>(
     ctx: &AcpContext<Transport>,
     budget: usize,
     bounds: SchemaBounds<'_>,
-) -> Result<Vec<SelectedTool>, RuntimeError> {
-    with_acp_query!(ctx, Access::Unrestricted, else Ok(Vec::new()), |watched, query| {
+) -> Result<UpfrontTools, RuntimeError> {
+    with_acp_query!(ctx, Access::Unrestricted, else Ok(UpfrontTools::default()), |watched, query| {
         upfront_tools(watched, budget, bounds, query)
     })
     .map_err(query_failed)

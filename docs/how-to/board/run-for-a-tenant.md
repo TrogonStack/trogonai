@@ -44,6 +44,7 @@ Set these variables using the service environment or credential manager.
 | `BOARD_AUDIT_PROJECT` | Enables watcher egress decision records in the platform audit stream |
 | `BOARD_GATEWAY_INGRESS_BINDINGS` | JSON array of gateway streams this tenant consumes; unset disables gateway ingress |
 | `BOARD_GATEWAY_SLACK_TEAMS` | JSON array of Slack source settings, one per Slack team; required when a Slack binding is enabled |
+| `BOARD_TASK_CLAIM_RETENTION_SECS` | Optional age in seconds after which won task claims are purged; unset keeps every claim |
 
 From the repository root, build and run with the managed Rust toolchain and
 `buf`. To use a prebuilt Board protobuf descriptor instead, set
@@ -97,8 +98,10 @@ or `botId`, or both, so Board can drop its own bot echoes before translation.
 The connector source binding for a Slack channel uses the team-qualified
 external channel `K:T:C`, where `K` is `connectorKey`, `T` is `teamId`, and
 `C` is the Slack channel id. For the example above, that value is
-`slack-support:T0123:C0123`. Existing legacy bindings keyed `K:C` remain
-readable for imported roots.
+`slack-support:T0123:C0123`. Imported Slack roots use the external thread
+`K:T:C:ts`, where `ts` is the root message timestamp. Board does not
+accept the older `K:C` channel or `K:C:ts` thread form, so a binding
+without the team id does not route Slack events.
 
 Before upgrading from the TypeScript connector's Slack reply path, drain the
 legacy queue by following

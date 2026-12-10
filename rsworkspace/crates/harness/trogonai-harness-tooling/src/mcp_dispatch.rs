@@ -20,7 +20,7 @@ use crate::mcp_dispatch_args::{
 };
 
 mod constants;
-pub use constants::{MCP_SEARCH_TOOLS, MCP_SELECT_TOOL};
+pub use constants::{CAPABILITY_SEARCH, MCP_SEARCH_TOOLS, MCP_SELECT_TOOL};
 
 /// Searches the dynamic MCP tool catalogue.
 ///
