@@ -66,8 +66,8 @@ use trogonai_harness_workspace::root::WorkspaceRoot;
 
 use crate::active_session::ActiveSessionState;
 use crate::jsonrpc::{
-    AsyncByteSource, ByteSource, CapabilityRejection, ErrorData, FrameSink, LineRead, Message, ModelCapability, Reader, RequestId,
-    RpcError, Writer, error_code, parse_message,
+    AsyncByteSource, ByteSource, CapabilityRejection, ErrorData, FrameSink, LineRead, Message, ModelCapability, Reader,
+    RequestId, RpcError, Writer, error_code, parse_message,
 };
 use crate::kernel_checkpoint::{self, KernelCheckpointError};
 use crate::legacy_url::PendingLegacyUrls;

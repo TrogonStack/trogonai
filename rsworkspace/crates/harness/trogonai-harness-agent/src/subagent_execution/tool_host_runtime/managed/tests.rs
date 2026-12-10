@@ -856,6 +856,10 @@ fn offered_to_a_run(
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_read_only_run_offers_its_child_only_what_plan_mode_admits() {
     let registry = shipped_tools_of_every_risk();
     let (offered, admitted) = offered_to_a_run(
@@ -878,6 +882,10 @@ fn a_read_only_run_offers_its_child_only_what_plan_mode_admits() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_run_that_names_no_access_offers_what_a_child_always_got() {
     let registry = shipped_tools_of_every_risk();
     let (offered, admitted) = offered_to_a_run(
@@ -910,6 +918,10 @@ fn a_run_that_names_no_access_offers_what_a_child_always_got() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_read_only_run_never_offers_a_tool_its_parent_was_denied() {
     let registry = shipped_tools_of_every_risk();
     let denied =

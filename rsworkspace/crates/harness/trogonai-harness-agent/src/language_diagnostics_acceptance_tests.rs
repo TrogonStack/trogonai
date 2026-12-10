@@ -147,6 +147,10 @@ fn system_texts(messages: &[Message]) -> Vec<&str> {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn an_edit_that_breaks_the_build_reports_the_new_error_after_the_step() {
     let services = ScriptedLanguageServices::new().answering(report(vec![error("bad thing", 1)], 0, 0));
 
@@ -168,6 +172,10 @@ fn an_edit_that_breaks_the_build_reports_the_new_error_after_the_step() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn diagnostics_follow_every_tool_result_of_the_step() {
     let services = ScriptedLanguageServices::new().answering(report(vec![error("bad thing", 1)], 0, 0));
 
@@ -186,6 +194,10 @@ fn diagnostics_follow_every_tool_result_of_the_step() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_fix_reports_the_error_as_resolved() {
     let services = ScriptedLanguageServices::new()
         .answering(report(vec![error("bad thing", 1)], 0, 0))
@@ -202,6 +214,10 @@ fn a_fix_reports_the_error_as_resolved() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_step_without_writes_asks_nothing_and_appends_nothing() {
     let services = ScriptedLanguageServices::new();
 
@@ -213,6 +229,10 @@ fn a_step_without_writes_asks_nothing_and_appends_nothing() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn nothing_new_appends_nothing() {
     let services = ScriptedLanguageServices::new().answering(report(Vec::new(), 2, 0));
 
@@ -223,6 +243,10 @@ fn nothing_new_appends_nothing() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_file_nobody_answered_for_is_named() {
     let services = ScriptedLanguageServices::new().answering(DiagnosticsReport {
         files: Vec::new(),
@@ -240,6 +264,10 @@ fn a_file_nobody_answered_for_is_named() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_created_file_is_reported_as_created_and_a_modified_one_with_its_previous_text() {
     let services = ScriptedLanguageServices::new();
 

@@ -578,41 +578,73 @@ fn run_file_task(scenario: Scenario) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_file_task_discovers_reads_edits_and_reads_back_the_allowed_target() {
     run_file_task(Scenario::Allowed);
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn an_invalid_file_edit_reaches_the_next_request_without_changing_the_target() {
     run_file_task(Scenario::InvalidEdit);
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_stale_exact_edit_preserves_newer_contents_and_reports_the_failed_change() {
     run_file_task(Scenario::StaleRead);
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn an_outside_root_edit_is_denied_without_changing_either_file() {
     run_file_task(Scenario::OutsideRoot);
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn an_absolute_outside_root_edit_is_denied_without_changing_either_file() {
     run_file_task(Scenario::AbsoluteOutsideRoot);
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn traversal_below_an_allowed_directory_cannot_edit_outside_the_root() {
     run_file_task(Scenario::NestedTraversal);
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_workspace_symlink_cannot_redirect_an_edit_to_an_external_file() {
     run_file_task(Scenario::SymlinkEscape);
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_permitted_same_root_traversal_edit_reaches_and_verifies_the_real_target() {
     run_file_task(Scenario::SameRootTraversal);
 }
@@ -830,21 +862,37 @@ fn run_create_task(scenario: CreateScenario) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_write_creates_a_new_file_and_missing_parents_inside_the_permitted_root() {
     run_create_task(CreateScenario::Allowed);
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn an_absolute_outside_write_cannot_create_a_file_or_its_missing_parents() {
     run_create_task(CreateScenario::AbsoluteOutside);
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn traversal_below_an_allowed_directory_cannot_create_outside_the_root() {
     run_create_task(CreateScenario::TraversalOutside);
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn an_external_ancestor_symlink_cannot_redirect_a_new_file_creation() {
     run_create_task(CreateScenario::AncestorSymlink);
 }
@@ -980,6 +1028,10 @@ fn malformed_edit_result(arguments: &'static str) -> String {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_malformed_file_edit_reports_why_it_was_refused_without_context_delivery() {
     for (arguments, reason) in [
         (
