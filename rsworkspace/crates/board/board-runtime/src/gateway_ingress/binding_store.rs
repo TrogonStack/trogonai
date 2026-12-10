@@ -1,8 +1,8 @@
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream;
-use async_nats::jetstream::consumer::{DeliverPolicy, pull};
 use board_domain::board::Permission;
-use futures_util::StreamExt;
+use futures_util::TryStreamExt;
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use board_domain::gateway_ingress::{
@@ -15,13 +15,13 @@ use board_domain::gateway_ingress::{
 use trogon_decider::{EventData, EventDecode, Evolve};
 use trogon_decider_nats::{
     JetStreamStore, SnapshotStoreError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
-    SubjectScopeError, SubjectState, TROGON_EVENT_TYPE, read_snapshot, subject_current_position,
+    SubjectScopeError, SubjectState, TROGON_EVENT_TYPE, read_snapshot, snapshot_key, subject_current_position,
 };
 use trogon_decider_runtime::{
     CommandError, CommandExecution, ConflictRetryLimit, DiscardAndReplaySnapshotFailure, EventDecodeOutcome,
     FrequencySnapshot, Headers, ReadFrom, ReadStreamRequest, Snapshots, StreamRead, TokioSnapshotTaskScheduler,
 };
-use trogonai_proto::board::gateway_ingress::{GatewayBindingEventCase, GatewayIngressEventCase, state_v1, v1};
+use trogonai_proto::board::gateway_ingress::{GatewayIngressEventCase, state_v1, v1};
 
 use crate::access::{AccessError, Caller};
 use crate::clock::clock_ms;
@@ -168,6 +168,13 @@ impl Store {
     }
 
     async fn gateway_binding_state_for(&self, stream_id: &str) -> Result<GatewayBindingState> {
+        self.gateway_binding_state_outcome(stream_id).await?
+    }
+
+    /// Folds a binding stream from its snapshot. The outer error is a storage
+    /// failure worth retrying; the inner one says the stream's events no
+    /// longer decode into a binding.
+    async fn gateway_binding_state_outcome(&self, stream_id: &str) -> Result<Result<GatewayBindingState>> {
         let store = self.gateway_binding_store()?;
         let snapshot = match read_snapshot::<GatewayBindingState, _>(&self.tenant_store().snapshots, stream_id).await {
             Ok(snapshot) => snapshot,
@@ -180,11 +187,17 @@ impl Store {
         };
         let events = store.read_stream(ReadStreamRequest { stream_id, from }).await?;
         for record in events.events {
-            if let EventDecodeOutcome::Decoded(event) = record.decode::<GatewayBindingEvent>()? {
-                state = state.evolve(&event)?;
-            }
+            let event = match record.decode::<GatewayBindingEvent>() {
+                Ok(EventDecodeOutcome::Decoded(event)) => event,
+                Ok(_) => continue,
+                Err(error) => return Ok(Err(error.into())),
+            };
+            state = match state.evolve(&event) {
+                Ok(state) => state,
+                Err(error) => return Ok(Err(error.into())),
+            };
         }
-        Ok(state)
+        Ok(Ok(state))
     }
 
     pub(super) async fn gateway_poison_state_for(&self, stream_id: &str) -> Result<GatewayIngressState> {
@@ -311,60 +324,65 @@ impl Store {
 
     /// Lists the provider locations bound to `board`, under the caller's
     /// current Board management authority, ordered by integration and
-    /// location.
+    /// location. Each binding stream is read through its snapshot and events,
+    /// the way a delivery resolves its binding, so the listing agrees with
+    /// what ingress routes. A binding stream that no longer decodes is logged
+    /// and left out rather than failing the whole listing.
     pub async fn list_gateway_bindings(&self, caller: &Caller, board: &str) -> Result<Vec<GatewayBinding>> {
         self.authorize_gateway_binding_manager(board, caller).await?;
-        let prefix = SubjectScope::new(GATEWAY_INGRESS_SUBJECT_SCOPE)?.as_prefix().to_owned();
-        // A binding stream's last event says whether its location is bound
-        // now and to which board.
-        let consumer = self
-            .tenant_store()
-            .stream
-            .create_consumer(pull::OrderedConfig {
-                deliver_policy: DeliverPolicy::LastPerSubject,
-                filter_subject: format!("{prefix}*"),
-                ..Default::default()
-            })
-            .await?;
-        let pending = consumer.cached_info().num_pending;
-        let mut messages = consumer.messages().await?;
         let mut bindings = Vec::new();
-        for _ in 0..pending {
-            let message = messages.next().await.context("gateway binding consumer ended")??;
-            let Some(stream_id) = message.subject.as_str().strip_prefix(&prefix) else {
-                continue;
+        for stream_id in self.gateway_binding_stream_ids().await? {
+            let state = match self.gateway_binding_state_outcome(&stream_id).await? {
+                Ok(state) => state,
+                Err(error) => {
+                    tracing::warn!(%stream_id, error = %error, "skipping a gateway binding stream that does not decode");
+                    continue;
+                }
             };
-            if !board_domain::gateway_ingress::valid_binding_stream_id(stream_id) {
+            let binding = match state.binding() {
+                Ok(Some(binding)) if binding.board_id() == board => binding,
+                Ok(_) => continue,
+                Err(error) => {
+                    tracing::warn!(%stream_id, error = %error, "skipping a gateway binding stream that does not decode");
+                    continue;
+                }
+            };
+            if gateway_binding_stream_id(binding.integration(), binding.location()) != stream_id {
+                tracing::warn!(%stream_id, "skipping a gateway binding stream that names another location");
                 continue;
             }
-            let Some(event_type) = message
-                .headers
-                .as_ref()
-                .and_then(|headers| headers.get(TROGON_EVENT_TYPE))
-            else {
-                continue;
-            };
-            let decoded =
-                GatewayBindingEvent::decode(EventData::new(event_type.as_str(), &message.payload))?.into_decoded();
-            if let Some(GatewayBindingEventCase::LocationBound(bound)) = decoded.and_then(|event| event.event)
-                && bound.board_id == board
-            {
-                let integration = bound
-                    .integration
-                    .as_option()
-                    .ok_or(GatewayIngressError::InvalidEvent)
-                    .and_then(GatewayIntegration::try_from)?;
-                let location = bound
-                    .location
-                    .as_option()
-                    .ok_or(GatewayIngressError::InvalidEvent)
-                    .and_then(ProviderLocation::try_from)?;
-                bindings.push(GatewayBinding::new(integration, location, bound.board_id.clone())?);
-            }
+            bindings.push(binding);
         }
         bindings
             .sort_by(|left, right| (left.integration(), left.location()).cmp(&(right.integration(), right.location())));
         Ok(bindings)
+    }
+
+    /// The ids of every binding stream that has events or a snapshot. Both
+    /// reads are finite listings of names, never payloads, so a binding is
+    /// found even after retention truncated its events behind a snapshot.
+    async fn gateway_binding_stream_ids(&self) -> Result<BTreeSet<String>> {
+        let tenant = self.tenant_store();
+        let prefix = SubjectScope::new(GATEWAY_INGRESS_SUBJECT_SCOPE)?.as_prefix().to_owned();
+        let mut ids = BTreeSet::new();
+        let mut subjects = tenant.stream.info_with_subjects(format!("{prefix}*")).await?;
+        while let Some((subject, _)) = subjects.try_next().await? {
+            if let Some(stream_id) = subject.strip_prefix(&prefix)
+                && board_domain::gateway_ingress::valid_binding_stream_id(stream_id)
+            {
+                ids.insert(stream_id.to_owned());
+            }
+        }
+        let key_prefix = snapshot_key::<GatewayBindingState>("")?;
+        let mut keys = tenant.snapshots.keys().await?;
+        while let Some(key) = keys.try_next().await? {
+            if let Some(stream_id) = key.strip_prefix(&key_prefix)
+                && board_domain::gateway_ingress::valid_binding_stream_id(stream_id)
+            {
+                ids.insert(stream_id.to_owned());
+            }
+        }
+        Ok(ids)
     }
 
     /// Poison records belong to an integration, not a Board, so managing them
@@ -579,6 +597,31 @@ impl Store {
         )
         .await?;
         stream.delete_message(sequence).await?;
+        Ok(())
+    }
+
+    /// Snapshots a binding stream at the store's last event and purges the
+    /// stream's events, the way retention truncates them once a snapshot
+    /// covers them.
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn purge_gateway_binding_events_for_test(
+        &self,
+        integration: &GatewayIntegration,
+        location: &ProviderLocation,
+    ) -> Result<()> {
+        let stream_id = gateway_binding_stream_id(integration, location);
+        let state = self.gateway_binding_state_for(&stream_id).await?;
+        let tenant = self.tenant_store();
+        let mut stream = tenant.stream.clone();
+        let last = std::num::NonZeroU64::new(stream.info().await?.state.last_sequence).context("empty event store")?;
+        trogon_decider_nats::write_snapshot(
+            &tenant.snapshots,
+            &stream_id,
+            trogon_decider_runtime::Snapshot::new(trogon_decider_runtime::StreamPosition::new(last), state),
+        )
+        .await?;
+        let prefix = SubjectScope::new(GATEWAY_INGRESS_SUBJECT_SCOPE)?.as_prefix().to_owned();
+        stream.purge().filter(format!("{prefix}{stream_id}")).await?;
         Ok(())
     }
 

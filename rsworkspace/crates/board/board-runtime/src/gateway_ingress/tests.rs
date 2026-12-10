@@ -873,6 +873,66 @@ async fn bindings_are_listed_per_board_and_follow_unbind_and_rebind() -> Result<
     Ok(())
 }
 
+fn binding_subject(stream_id: &str) -> String {
+    let scope = trogon_decider_nats::SubjectScope::new(board_domain::gateway_ingress::GATEWAY_INGRESS_SUBJECT_SCOPE)
+        .unwrap();
+    format!("{}{stream_id}", scope.as_prefix())
+}
+
+#[tokio::test]
+async fn a_binding_whose_events_retention_purged_behind_a_snapshot_is_still_listed() -> Result<()> {
+    let broker = Server::start().await;
+    let js = broker.jetstream().await;
+    let store = crate::Store::open(js.clone()).await?;
+    create_board(&store, BOARD).await?;
+    store
+        .bind_gateway_location(&manager(), integration(), location(), BOARD)
+        .await?;
+    store
+        .purge_gateway_binding_events_for_test(&integration(), &location())
+        .await?;
+
+    let listed = store.list_gateway_bindings(&manager(), BOARD).await?;
+
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].location(), &location());
+    assert_eq!(store.gateway_binding(&integration(), &location()).await?, listed.first().cloned());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_binding_stream_that_does_not_decode_is_left_out_of_the_listing() -> Result<()> {
+    let broker = Server::start().await;
+    let js = broker.jetstream().await;
+    let store = crate::Store::open(js.clone()).await?;
+    create_board(&store, BOARD).await?;
+    store
+        .bind_gateway_location(&manager(), integration(), location(), BOARD)
+        .await?;
+    let bound = board_domain::gateway_ingress::gateway_binding_stream_id(&integration(), &location());
+    let events = js.get_stream("BOARD_EVENTS").await?;
+    let kept = events.get_last_raw_message_by_subject(&binding_subject(&bound)).await?;
+    let elsewhere = ProviderLocation::slack_channel("T01", "C09")?;
+    let broken = board_domain::gateway_ingress::gateway_binding_stream_id(&integration(), &elsewhere);
+    let event_type = kept
+        .headers
+        .get(trogon_decider_nats::TROGON_EVENT_TYPE)
+        .unwrap()
+        .clone();
+    let mut headers = async_nats::HeaderMap::new();
+    headers.insert(trogon_decider_nats::TROGON_EVENT_TYPE, event_type);
+    headers.insert(async_nats::header::NATS_MESSAGE_ID, uuid::Uuid::now_v7().to_string().as_str());
+    js.publish_with_headers(binding_subject(&broken), headers, "not a binding event".into())
+        .await?
+        .await?;
+
+    let listed = store.list_gateway_bindings(&manager(), BOARD).await?;
+
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].location(), &location());
+    Ok(())
+}
+
 #[tokio::test]
 async fn binding_operations_are_denied_without_board_management_authority() -> Result<()> {
     let broker = Server::start().await;
