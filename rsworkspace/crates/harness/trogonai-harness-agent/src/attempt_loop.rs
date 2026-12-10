@@ -451,6 +451,9 @@ pub enum AttemptLoopEnd {
     Refused(Box<RefusedAttempt>),
     /// The turn is over, however it ended.
     Over,
+    /// A recovery request was due, but the turn's replies had already used its
+    /// token budget, so it was not sent.
+    TokenBudgetSpent,
     /// Steering cut the reply short, and the turn goes on with what it said.
     Steered {
         /// What the reply had said before it was cut short.
@@ -563,6 +566,11 @@ pub async fn run_attempt_loop(
 
     loop {
         if std::mem::take(&mut reopen_stream) {
+            // A reply earlier in this step may have used the rest of the
+            // budget; another request would spend past it.
+            if !turn.config.turn_tokens.allows_more(seams.state.reply_tokens_spent) {
+                return Ok(AttemptLoopEnd::TokenBudgetSpent);
+            }
             seams.stream.begin_recovery_attempt();
         }
 
@@ -910,6 +918,12 @@ pub async fn run_attempt_loop(
                 .checked_add(1)
                 .ok_or(crate::runtime_deps::UsagePersistenceError::Unavailable)?;
             *seams.completed_reply_count = count;
+            let usage = settled.completion.usage;
+            seams.state.reply_tokens_spent = seams
+                .state
+                .reply_tokens_spent
+                .saturating_add(usage.input_tokens.unwrap_or(0))
+                .saturating_add(usage.output_tokens.unwrap_or(0));
             if let Some(tally) = seams.usage {
                 tally
                     .report_reply_usage(
@@ -919,7 +933,7 @@ pub async fn run_attempt_loop(
                             reply: NonZeroU64::new(count)
                                 .ok_or(crate::runtime_deps::UsagePersistenceError::Unavailable)?,
                         },
-                        settled.completion.usage,
+                        usage,
                     )
                     .await?;
                 if let Some(provider) = settled.completion.served_provider.clone() {

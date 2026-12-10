@@ -78,6 +78,16 @@ impl<'a> ExhaustedTurn<'a> {
         }
     }
 
+    /// The ending of a turn whose replies used every token its budget allows,
+    /// told with `notice`.
+    #[must_use]
+    pub const fn token_limit(notice: &'a str) -> Self {
+        Self {
+            notice,
+            trace_outcome: PromptOutcome::TokenLimit,
+        }
+    }
+
     /// The ending of a turn that spent every step `budget` allows.
     #[must_use]
     pub fn step_limit(budget: &'a StepBudget) -> Self {

@@ -1667,6 +1667,7 @@ fn hosted_startup_state(runtime: &Runtime) -> StartupState {
         permission_rules_unreadable: false,
         agent_step_limit: trogonai_harness_config::MaxAgentSteps::default(),
         subagent_step_limit: trogonai_harness_config::DEFAULT_SUBAGENT_STEPS,
+        turn_tokens: Default::default(),
         running_subagent_limit: Default::default(),
         subagent_worktrees: true,
         project_notes: false,

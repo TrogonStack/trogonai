@@ -954,6 +954,7 @@ const fn provider_failure_of(outcome: PromptOutcome) -> Option<crate::jsonrpc::P
         | PromptOutcome::RecoveryPaused
         | PromptOutcome::RequiredVisionCallMissing
         | PromptOutcome::StepLimit
+        | PromptOutcome::TokenLimit
         | PromptOutcome::ReportDue
         | PromptOutcome::TerminalValidationRetry
         | PromptOutcome::SteeringHandoff

@@ -546,6 +546,7 @@ fn base_state(default_agent_step_limit: MaxAgentSteps) -> StartupState {
         permission_rules_unreadable: false,
         agent_step_limit: default_agent_step_limit,
         subagent_step_limit: Default::default(),
+        turn_tokens: Default::default(),
         running_subagent_limit: Default::default(),
         subagent_worktrees: true,
         project_notes: false,

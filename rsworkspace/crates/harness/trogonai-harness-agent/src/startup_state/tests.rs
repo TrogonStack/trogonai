@@ -887,6 +887,7 @@ fn default_state_for_test() -> StartupState {
         permission_rules_unreadable: false,
         agent_step_limit: trogonai_harness_config::steps::MaxAgentSteps::Unbounded,
         subagent_step_limit: trogonai_harness_config::steps::MaxAgentSteps::Unbounded,
+        turn_tokens: Default::default(),
         running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
         subagent_worktrees: true,
         project_notes: false,

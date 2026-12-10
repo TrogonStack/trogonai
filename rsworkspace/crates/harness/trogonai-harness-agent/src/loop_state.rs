@@ -572,6 +572,9 @@ pub struct TurnLoopState {
     pub run_time_told: Option<crate::run_clock::RunPhase>,
     /// The phase of the turn's step limit the model was last told about.
     pub steps_told: Option<crate::run_clock::RunPhase>,
+    /// The input and output tokens of every reply this turn accepted, which
+    /// its token budget is checked against before each step.
+    pub reply_tokens_spent: u64,
 }
 
 /// A request body limit learned from a provider's size rejection, scoped to
@@ -695,6 +698,7 @@ impl TurnLoopState {
             request_byte_limit: None,
             run_time_told: None,
             steps_told: None,
+            reply_tokens_spent: 0,
         })
     }
 

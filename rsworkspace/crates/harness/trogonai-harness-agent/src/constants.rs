@@ -614,6 +614,13 @@ pub const WORKSPACE_MAX_TIMEOUT: Duration = Duration::from_millis(30_000);
 /// What a person is told when a turn used up every step it was allowed.
 pub const DEFAULT_STEP_LIMIT_NOTICE: &str = "Agent step limit reached; continue with a follow-up prompt if needed.";
 
+/// What a person is told when a turn's replies used every token its budget
+/// allows, given that budget.
+#[must_use]
+pub fn token_limit_notice(budget: u64) -> String {
+    format!("Stopped: this turn used its token budget ({budget} tokens).")
+}
+
 /// What a step-limited model is told on the step it spends summarizing.
 ///
 /// It says outright that the limit outranks the task, because a model left to

@@ -72,6 +72,7 @@ pub fn build_agent_config<Transport>(
     };
     config.advertised_tools_json = sections.gateway_tools_json;
     config.steps = StepBudget::of(settings.agent_step_limit);
+    config.turn_tokens = settings.turn_tokens;
     config.settings.result_limit = settings.max_tool_result_bytes;
     config.settings.fast_mode = settings.fast_mode;
     config.settings.service_tier = settings.service_tier.effective();

@@ -40,6 +40,7 @@ pub mod sound;
 pub mod stable_prompt;
 pub mod startup_status;
 pub mod steps;
+pub mod turn_tokens;
 
 pub mod workspace_directories;
 
@@ -129,4 +130,5 @@ pub use sound::SoundLevel;
 pub use stable_prompt::{StablePromptSections, append_stable_prompt_context};
 pub use startup_status::{StartupStatusReader, StartupStatusSettings};
 pub use steps::{DEFAULT_HEADLESS_STEPS, DEFAULT_SUBAGENT_STEPS, MaxAgentSteps};
+pub use turn_tokens::MaxTurnTokens;
 pub use workspace_directories::{CommandError, CommandFailure, CommandFailureError, WorkspaceDirectories};

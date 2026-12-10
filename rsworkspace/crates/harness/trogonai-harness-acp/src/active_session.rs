@@ -186,6 +186,8 @@ pub struct SessionSettings {
     pub agent_step_limit: MaxAgentSteps,
     /// The cap on one turn of a child session, beside the session's own.
     pub subagent_step_limit: MaxAgentSteps,
+    /// How many tokens the replies of one turn may use, a child's as well.
+    pub turn_tokens: trogonai_harness_config::MaxTurnTokens,
     /// How much of a tool's result the model may be shown.
     pub max_tool_result_bytes: OutputLimit,
     /// Whether this session asks for the model's quicker speed.

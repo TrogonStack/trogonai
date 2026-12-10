@@ -1479,6 +1479,7 @@ pub(crate) fn session_settings(
         account_id: connection.account_id.clone(),
         agent_step_limit: connection.agent_step_limit,
         subagent_step_limit: connection.subagent_step_limit,
+        turn_tokens: connection.turn_tokens,
         max_tool_result_bytes: connection.max_tool_result_bytes,
         fast_mode,
         provider_routing: connection.provider_routing.clone(),

@@ -776,6 +776,7 @@ pub async fn run_with_permission_dispatch(
         // telling that model what it got done instead of failing with nothing
         // to show.
         steps: StepBudget::of(context.config().agent_step_limit).wrapping_up(),
+        turn_tokens: context.config().turn_tokens,
         tool_progress: crate::runtime_config::ToolProgressPolicy::default(),
         settings: settled_settings,
         cancel: context.cancel().clone(),

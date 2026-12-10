@@ -114,6 +114,8 @@ pub struct Settings {
     /// whatever caps the run that delegated to it. Unset means
     /// [`crate::steps::DEFAULT_SUBAGENT_STEPS`]; `0` means no cap.
     pub max_subagent_steps: Option<MaxAgentSteps>,
+    /// How many tokens the model replies of one turn may use; `0` means no cap.
+    pub max_turn_tokens: Option<crate::MaxTurnTokens>,
     /// How many children of one root session may run a turn at once. Unset
     /// means [`crate::DEFAULT_RUNNING_SUBAGENTS`]; `0` means no cap.
     pub max_running_subagents: Option<crate::MaxRunningSubagents>,
@@ -300,6 +302,7 @@ impl Settings {
             yolo_acknowledged,
             max_agent_steps,
             max_subagent_steps,
+            max_turn_tokens,
             max_running_subagents,
             subagent_worktrees,
             project_notes,
@@ -350,6 +353,7 @@ impl Settings {
         self.yolo_acknowledged = yolo_acknowledged.or(self.yolo_acknowledged);
         self.max_agent_steps = max_agent_steps.or(self.max_agent_steps);
         self.max_subagent_steps = max_subagent_steps.or(self.max_subagent_steps);
+        self.max_turn_tokens = max_turn_tokens.or(self.max_turn_tokens);
         self.max_running_subagents = max_running_subagents.or(self.max_running_subagents);
         self.subagent_worktrees = subagent_worktrees.or(self.subagent_worktrees);
         self.project_notes = project_notes.or(self.project_notes);
