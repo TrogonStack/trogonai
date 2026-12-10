@@ -54,3 +54,4 @@ tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+trogon-decider = { workspace = true, features = ["test-support"] }
