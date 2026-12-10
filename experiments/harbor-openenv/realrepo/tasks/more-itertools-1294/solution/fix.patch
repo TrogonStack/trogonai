@@ -1,0 +1,34 @@
+diff --git a/docs/versions.rst b/docs/versions.rst
+index fc6f6861c1fede34dbac0419fcf168d77a71c96d..3be96e59e8f76767ae78344e542e129603da7d76 100644
+--- a/docs/versions.rst
++++ b/docs/versions.rst
+@@ -9,6 +9,7 @@ Unreleased
+ ----------
+ 
+ * Changes to existing functions:
++    * :func:`running_min`, :func:`running_max`, :func:`running_mean`, and :func:`running_statistics` now consistently validate *maxlen* as an integer and support the index protocol.
+     * :func:`numeric_range` now preserves its original values and length when reversed, including floating-point ranges and ranges near datetime limits.
+     * :func:`constrained_batches` now raises ``ValueError`` for a nonpositive *max_count*.
+     * :func:`running_min`, :func:`running_max`, :func:`running_mean`, and :func:`running_statistics` now consistently validate *maxlen* as an integer and support the index protocol.
+diff --git a/more_itertools/more.py b/more_itertools/more.py
+index 6d43f7b2aca2a3462bf0f75033a22fec7e205311..3726d417dac9a042b6196856cb09d52a5e49d4ba 100755
+--- a/more_itertools/more.py
++++ b/more_itertools/more.py
+@@ -3093,7 +3093,7 @@ class seekable:
+     """
+ 
+     def __init__(self, iterable, maxlen=None):
+-        self._source = iter(iterable)
++        self._source = peekable(iterable) if maxlen == 0 else iter(iterable)
+         if maxlen is None:
+             self._cache = []
+         else:
+@@ -3125,6 +3125,8 @@ class seekable:
+         return True
+ 
+     def peek(self, default=_marker):
++        if getattr(self._cache, 'maxlen', None) == 0:
++            return self._source.peek(default)
+         try:
+             peeked = next(self)
+         except StopIteration:

@@ -1,0 +1,36 @@
+diff --git a/docs/versions.rst b/docs/versions.rst
+index 4b0efe7e636552252d21b3d909df8c4beece0bcc..b837f1bb39156240d80f4ac8acc8a6edcc4879d5 100644
+--- a/docs/versions.rst
++++ b/docs/versions.rst
+@@ -9,6 +9,7 @@ Unreleased
+ ----------
+ 
+ * Changes to existing functions:
++    * :func:`numeric_range` now preserves its original values and length when reversed, including floating-point ranges and ranges near datetime limits.
+     * :func:`constrained_batches` now raises ``ValueError`` for a nonpositive *max_count*.
+     * :func:`iter_index` was fixed to accept negative *start* and *stop* with general iterables (thanks to gaoflow)
+     * :func:`split_before`, :func:`split_after`, and :func:`split_when` no longer yield an empty list for an empty *iterable* when *maxsplit* is ``0``
+diff --git a/more_itertools/more.py b/more_itertools/more.py
+index 83131cb9185c0a5afb725f6c725fcb45c1258588..4594409b902cdc992a05750bad373648d5ec1ff0 100755
+--- a/more_itertools/more.py
++++ b/more_itertools/more.py
+@@ -2458,15 +2458,10 @@ class numeric_range(Sequence):
+         )
+ 
+     def __reversed__(self):
+-        # Empty iterator
+-        try:
+-            start = self._get_by_index(-1)
+-        except IndexError:
+-            return iter([])
+-
+-        return iter(
+-            numeric_range(start, self._start - self._step, -self._step)
+-        )
++        start = self._start
++        step = self._step
++        for i in reversed(range(self._len)):
++            yield start + i * step
+ 
+     def count(self, value):
+         return int(value in self)

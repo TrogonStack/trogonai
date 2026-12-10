@@ -1,0 +1,16 @@
+diff --git a/sqlglot/jsonpath.py b/sqlglot/jsonpath.py
+index 2ff98c0b07d8c612fcf893921d165ac177aee91e..fd5a1818c5eb844b746397037121e83671e5677a 100644
+--- a/sqlglot/jsonpath.py
++++ b/sqlglot/jsonpath.py
+@@ -113,7 +113,10 @@ def parse(path: str, dialect: DialectType = None) -> exp.JSONPath:
+             number += token.text
+ 
+         if number:
+-            return int(number)
++            try:
++                return int(number)
++            except ValueError:
++                raise ParseError(_error(f"Invalid integer index: {number}"))
+ 
+         return False
+ 

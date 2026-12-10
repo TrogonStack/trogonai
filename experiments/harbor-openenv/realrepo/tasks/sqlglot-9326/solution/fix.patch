@@ -1,0 +1,24 @@
+diff --git a/sqlglot/dialects/databricks.py b/sqlglot/dialects/databricks.py
+index 5623c3fe4d105736b961bffd94cca97208f3917c..7f67f961f77ebc49ff87d689133fe8dbb1be96eb 100644
+--- a/sqlglot/dialects/databricks.py
++++ b/sqlglot/dialects/databricks.py
+@@ -33,6 +33,7 @@ class Databricks(Spark):
+     class Tokenizer(Spark.Tokenizer):
+         KEYWORDS = {
+             **Spark.Tokenizer.KEYWORDS,
++            "?::": TokenType.QDCOLON,
+             "MATCH_RECOGNIZE": TokenType.MATCH_RECOGNIZE,
+             "OPTIMIZE": TokenType.OPTIMIZE,
+             "STREAM": TokenType.STREAM,
+diff --git a/sqlglot/tokens.py b/sqlglot/tokens.py
+index df5e09de223fbdfbcba96ad6b63c2876e1b1f4dc..354167bc167186d459463df8a498c83e3fccf82a 100644
+--- a/sqlglot/tokens.py
++++ b/sqlglot/tokens.py
+@@ -243,7 +243,6 @@ class Tokenizer(_TokenizerBase):
+         "&>": TokenType.AMP_GT,
+         "==": TokenType.EQ,
+         "::": TokenType.DCOLON,
+-        "?::": TokenType.QDCOLON,
+         "||": TokenType.DPIPE,
+         "|>": TokenType.PIPE_GT,
+         ">=": TokenType.GTE,
