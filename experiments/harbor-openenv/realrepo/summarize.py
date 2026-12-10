@@ -63,16 +63,16 @@ def load(lines: list[str], excluded: set[str]) -> tuple[Outcomes, dict[str, int]
     return outcomes, dropped
 
 
-def estimate(values: list[float], bound: float) -> Estimate:
-    """Mean of per-task ``values`` with a 95% t interval clipped to ±``bound``."""
+def estimate(values: list[float], floor: float) -> Estimate:
+    """Mean of per-task ``values`` with a 95% t interval clipped to [``floor``, 1]."""
     mean = statistics.fmean(values)
     se = statistics.stdev(values) / len(values) ** 0.5
     margin = T_975.get(len(values) - 1, 1.96) * se
     return Estimate(
         mean,
         se,
-        max(mean - margin, -bound),
-        min(mean + margin, bound),
+        max(mean - margin, floor),
+        min(mean + margin, 1.0),
         len(values),
     )
 
@@ -83,7 +83,7 @@ def rates(tasks: dict[str, list[float]], names: list[str]) -> list[float]:
 
 def arms(outcomes: Outcomes) -> dict[str, Estimate]:
     return {
-        arm: estimate(rates(tasks, sorted(tasks)), bound=1.0)
+        arm: estimate(rates(tasks, sorted(tasks)), floor=0.0)
         for arm, tasks in sorted(outcomes.items())
         if len(tasks) > 1
     }
@@ -99,7 +99,7 @@ def pairs(outcomes: Outcomes) -> dict[tuple[str, str], Estimate]:
                 x - y
                 for x, y in zip(rates(outcomes[a], shared), rates(outcomes[b], shared))
             ]
-            result[(a, b)] = estimate(gaps, bound=1.0)
+            result[(a, b)] = estimate(gaps, floor=-1.0)
     return result
 
 

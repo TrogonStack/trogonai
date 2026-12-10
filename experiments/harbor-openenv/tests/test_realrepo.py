@@ -211,6 +211,15 @@ def test_summarize_load_drops_excluded_tasks_and_fails_crashed_trials() -> None:
     assert dropped == {excluded: 1}
 
 
+def test_summarize_pass_rate_interval_stays_within_zero_and_one() -> None:
+    tasks = [f"t{i}" for i in range(6)]
+    outcomes, _ = summarize.load(
+        rows("rare", {t: [1.0 if i == 0 else 0.0] for i, t in enumerate(tasks)}),
+        set(),
+    )
+    assert summarize.arms(outcomes)["rare"].low == 0.0
+
+
 def test_summarize_pairs_arms_on_shared_tasks() -> None:
     tasks = [f"t{i}" for i in range(6)]
     outcomes, _ = summarize.load(
