@@ -66,7 +66,7 @@ fn the_budget_reserves_the_output_capacity_it_knows_about() {
         (Some(128_000), Some(32_000), 24_000),
         (Some(256_000), Some(64_000), 48_000),
         (Some(1_000_000), Some(128_000), 218_000),
-        (Some(512_000), None, 128_000),
+        (Some(512_000), None, 119_808),
         (None, Some(32_000), DEFAULT_HISTORY_CONTEXT_BUDGET_TOKENS),
         (Some(32_000), Some(32_000), 7_000),
         (Some(32_000), Some(64_000), 7_000),
@@ -258,7 +258,10 @@ fn usable_input_tokens_reserve_output_capacity() {
         usable_input_tokens(&capabilities(Some(500_000), Some(500_000))),
         Some(500_000 - 32_768)
     );
-    assert_eq!(usable_input_tokens(&capabilities(Some(256_000), None)), Some(256_000));
+    assert_eq!(
+        usable_input_tokens(&capabilities(Some(256_000), None)),
+        Some(256_000 - 32_000)
+    );
     assert_eq!(usable_input_tokens(&Capabilities::default()), None);
 }
 
@@ -665,7 +668,7 @@ fn compaction_v2_triggers_automatic_work_at_eighty_percent() {
 
 #[test]
 fn retained_context_budgets_preserve_an_oversized_newest_exchange() {
-    let caps = capabilities(Some(100_000), None);
+    let caps = capabilities(Some(101_000), Some(1_000));
     assert_eq!(recent_context_target(&caps, 0), 5_000);
     let ordinary = plan_compaction(CompactionPlanInput {
         trigger: CompactionTrigger::Automatic,

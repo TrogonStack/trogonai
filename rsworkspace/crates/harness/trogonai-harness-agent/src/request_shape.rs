@@ -26,7 +26,7 @@ pub fn requires_resolved_request_capabilities(
         || (fast_mode && !available.features().fast_mode)
 }
 
-use crate::constants::{FULL_WINDOW_OUTPUT_DIVISOR, FULL_WINDOW_OUTPUT_TOKENS};
+use crate::constants::{BOUNDED_OUTPUT_DIVISOR, BOUNDED_OUTPUT_TOKENS};
 
 /// How many tokens one model call asks the model to write, and therefore how
 /// many it reserves out of the context window.
@@ -35,33 +35,39 @@ use crate::constants::{FULL_WINDOW_OUTPUT_DIVISOR, FULL_WINDOW_OUTPUT_TOKENS};
 /// request sends is exactly the room its prompt left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputBudget {
-    /// Nothing is asked for and nothing is reserved: the catalog named no
-    /// output limit, or the window is too small to bound one.
+    /// Nothing is asked for and nothing is reserved: the window is too small
+    /// to bound a reply.
     Unset,
     /// The catalog's own limit, which already leaves room in the window.
     Advertised(NonZeroU32),
-    /// The catalog's limit filled the window, so it describes the model's
-    /// ceiling rather than a limit. Omitting it lets some providers stop a
-    /// reply after a few thousand tokens, and sending it leaves no room for
-    /// input, so a bounded share of the window is asked for instead.
-    FullWindowBounded(NonZeroU32),
+    /// A bounded share of the window, asked for when the catalog named no
+    /// limit (as for a self-hosted route) or a limit that fills the whole
+    /// window, which describes the model's ceiling rather than a limit.
+    /// Omitting a cap lets some providers stop a reply after a few thousand
+    /// tokens and lets others' reasoning models write until the turn times out;
+    /// sending a full-window one leaves no room for input.
+    Bounded(NonZeroU32),
 }
 
 impl OutputBudget {
     /// The budget `capabilities` allow.
     #[must_use]
     pub fn of(capabilities: &Capabilities) -> Self {
-        let Some(advertised) = capabilities.max_output_tokens() else {
-            return Self::Unset;
-        };
-        let Some(window) = capabilities.context_window() else {
-            return Self::Advertised(advertised);
-        };
-        if advertised < window {
-            return Self::Advertised(advertised);
+        let window = capabilities.context_window();
+        match (capabilities.max_output_tokens(), window) {
+            (Some(advertised), Some(window)) if advertised >= window => Self::bounded(Some(window)),
+            (Some(advertised), _) => Self::Advertised(advertised),
+            (None, window) => Self::bounded(window),
         }
-        NonZeroU32::new(FULL_WINDOW_OUTPUT_TOKENS.min(window.get() / FULL_WINDOW_OUTPUT_DIVISOR))
-            .map_or(Self::Unset, Self::FullWindowBounded)
+    }
+
+    /// At most [`BOUNDED_OUTPUT_TOKENS`], and at most a fixed share of
+    /// `window` when it is known; unset when that share rounds to nothing.
+    fn bounded(window: Option<NonZeroU32>) -> Self {
+        let tokens = window.map_or(BOUNDED_OUTPUT_TOKENS, |window| {
+            BOUNDED_OUTPUT_TOKENS.min(window.get() / BOUNDED_OUTPUT_DIVISOR)
+        });
+        NonZeroU32::new(tokens).map_or(Self::Unset, Self::Bounded)
     }
 
     /// The cap a request sends, when it sends one.
@@ -69,7 +75,7 @@ impl OutputBudget {
     pub const fn requested(self) -> Option<NonZeroU32> {
         match self {
             Self::Unset => None,
-            Self::Advertised(tokens) | Self::FullWindowBounded(tokens) => Some(tokens),
+            Self::Advertised(tokens) | Self::Bounded(tokens) => Some(tokens),
         }
     }
 
@@ -81,17 +87,6 @@ impl OutputBudget {
             None => 0,
         }
     }
-}
-
-/// A bounded output cap for the turn's single retry of an empty limited reply.
-#[must_use]
-pub fn empty_length_retry_output_tokens(capabilities: &Capabilities) -> Option<NonZeroU32> {
-    let bounded = capabilities
-        .context_window()
-        .map_or(FULL_WINDOW_OUTPUT_TOKENS, |window| {
-            FULL_WINDOW_OUTPUT_TOKENS.min(window.get() / FULL_WINDOW_OUTPUT_DIVISOR)
-        });
-    NonZeroU32::new(bounded)
 }
 
 /// The effort override belongs to one resend, never the following tool step.

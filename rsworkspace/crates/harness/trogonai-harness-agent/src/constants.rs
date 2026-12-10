@@ -586,11 +586,11 @@ pub(crate) const DEFAULT_MAX_REQUEST_IMAGES: usize = 100;
 /// Planning allowance for the note that replaces each withheld image.
 pub(crate) const NOTICE_RESERVE_BYTES: usize = 320;
 
-/// A full-window catalog limit is bounded to at most this many tokens.
-pub(crate) const FULL_WINDOW_OUTPUT_TOKENS: u32 = 32_768;
+/// A reply the catalog does not usefully limit asks for at most this many tokens.
+pub(crate) const BOUNDED_OUTPUT_TOKENS: u32 = 32_768;
 
-/// A full-window catalog limit is bounded to at most this share of the window.
-pub(crate) const FULL_WINDOW_OUTPUT_DIVISOR: u32 = 8;
+/// A reply the catalog does not usefully limit asks for at most this share of the window.
+pub(crate) const BOUNDED_OUTPUT_DIVISOR: u32 = 8;
 
 /// How long the wait goes before it looks at the stop flag again.
 ///

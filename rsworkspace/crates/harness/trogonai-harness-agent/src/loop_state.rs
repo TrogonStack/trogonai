@@ -540,8 +540,6 @@ pub struct TurnLoopState {
     pub finish_review: FinishReview,
     /// Whether this turn has kept the agent's notes up to date, when it keeps any.
     pub project_notes: Option<crate::project_notes::NotesCheck>,
-    /// The output cap selected by this turn's one empty length-limited retry.
-    pub empty_length_retry_output_tokens: Option<std::num::NonZeroU32>,
     /// The request-local effort of the single resend of a cut-short reply.
     pub length_resend: crate::request_shape::LengthResend,
     /// Which step the turn is on, counting from one.
@@ -668,7 +666,6 @@ impl TurnLoopState {
             silent_asks: SilentAsks::new(),
             finish_review: FinishReview::new(),
             project_notes,
-            empty_length_retry_output_tokens: None,
             length_resend: crate::request_shape::LengthResend::default(),
             current_step_index: 0,
             last_step_context: turn_context,
