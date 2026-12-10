@@ -986,3 +986,23 @@ async fn the_store_replays_through_the_running_ingress_of_the_integration() -> R
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_replay_goes_through_a_runtime_still_running_after_another_stops() -> Result<()> {
+    let (_broker, _js, store) = poison_store().await?;
+    record(&store, "Ev01", Duration::from_secs(60)).await?;
+    let first = TestExecutor::default();
+    let first_calls = first.state.clone();
+    let first_handle = ingress(&store, first).start().await?;
+    let second_handle = ingress(&store, TestExecutor::default()).start().await?;
+
+    drop(second_handle);
+    let outcome = store
+        .replay_gateway_poison(&manager(), &integration(), "Ev01", None)
+        .await?;
+
+    assert_eq!(outcome, GatewayPoisonReplayOutcome::Succeeded);
+    assert_eq!(first_calls.lock().unwrap().calls.len(), 1);
+    drop(first_handle);
+    Ok(())
+}

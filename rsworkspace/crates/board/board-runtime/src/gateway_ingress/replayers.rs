@@ -25,23 +25,33 @@ pub(crate) trait GatewayDeliveryReplay: Send + Sync {
 
 /// The replayers of the ingress runtimes running against one tenant store,
 /// by the integration each consumes. Entries are weak: a runtime's replayer
-/// stops answering once its `GatewayIngressHandle` is dropped.
+/// stops answering once its `GatewayIngressHandle` is dropped. Several
+/// runtimes may consume one integration, so each keeps its own entry and a
+/// replay goes through the first one still running.
 #[derive(Clone, Default)]
-pub(crate) struct GatewayReplayers(Arc<RwLock<BTreeMap<GatewayIntegration, Weak<dyn GatewayDeliveryReplay>>>>);
+pub(crate) struct GatewayReplayers(Arc<RwLock<BTreeMap<GatewayIntegration, Vec<Weak<dyn GatewayDeliveryReplay>>>>>);
 
 impl GatewayReplayers {
     pub(super) fn register(&self, integration: GatewayIntegration, replayer: &Arc<dyn GatewayDeliveryReplay>) {
         let mut replayers = self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        replayers.retain(|_, replayer| replayer.strong_count() > 0);
-        replayers.insert(integration, Arc::downgrade(replayer));
+        replayers.retain(|_, entries| {
+            entries.retain(|entry| entry.strong_count() > 0);
+            !entries.is_empty()
+        });
+        let entries = replayers.entry(integration).or_default();
+        let replayer = Arc::downgrade(replayer);
+        if !entries.iter().any(|entry| entry.ptr_eq(&replayer)) {
+            entries.push(replayer);
+        }
     }
 
     pub(crate) fn get(&self, integration: &GatewayIntegration) -> Option<Arc<dyn GatewayDeliveryReplay>> {
         self.0
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(integration)
-            .and_then(Weak::upgrade)
+            .get(integration)?
+            .iter()
+            .find_map(Weak::upgrade)
     }
 }
 
