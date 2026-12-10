@@ -287,7 +287,8 @@ deadlines against those values only.
   emits `FileImportAttemptStarted` with the attempt's deadline, `started_at`
   plus the delivery budget (section 6). For an attempt already started it
   answers success with no events and keeps the recorded deadline. For a closed
-  attempt it is refused.
+  attempt it is refused, and the worker acknowledges the delivery without
+  fetching, so a start that arrives after an abandonment never spends a fetch.
 - `RecordFileStored` names an attempt and a claim check. The claim check's
   `storage_ref` must lie under `imports/{file_import_id}/{attempt}/` for this
   import and the named attempt (section 7); any other `storage_ref` is refused,
@@ -334,15 +335,37 @@ answered from a projection, so its answer never comes from a replica or view
 behind the stream. It returns the latest attempt with its status (`PENDING`, `STORED`, or `FAILED` with its
 reason and `retryable`) and, when stored, the claim check.
 
+`GetFileImport` serves Board only. Files' own components read state without
+it: the Files worker and the Files sweepers, orphan and abandonment alike,
+read the import's stream directly through the same `StreamRead::read_stream`,
+at the stream's current position, under read-only access to the Files stream
+that tenant provisioning grants to the worker's and the sweeper's service
+principals. They decide from the replayed events themselves, never from a
+requester-scoped answer, because they act on an attempt, not on behalf of a
+requester, and hold no `requester_ref` to present. Board never reads import
+state this way: its wake-up consumer (section 9) only learns when to ask, and
+the answer always comes from `GetFileImport`.
+
 ### 6. Transient retries stay in the worker; the decider's answer, not the transport, settles a delivery
 
-A Files worker consumes `FileImportRequested` and `FileImportRetried` from the
-Files stream on its own durable consumer, at most 4 in flight per tenant
-(section 7). For each delivery it:
+A Files worker reads the Files stream on its own durable consumer and acts on
+`FileImportRequested` and `FileImportRetried`. JetStream cannot select those
+two types for it: `trogon-decider-nats` stores every event on its stream's
+subject and puts the event type in the `Trogon-Event-Type` header
+(`stream_store.rs`), so a subject filter can narrow the consumer to the Files
+stream's subjects, never to an event type. The worker filters in process: it
+reads the header and acknowledges any other type at once, before decoding the
+payload. The consumer's `max_ack_pending` therefore counts every unacknowledged
+message, ignored types included, not only fetches. It is set to the fetch cap,
+4 per tenant (section 7), which keeps the cap a hard upper bound on concurrent
+fetches; an ignored event holds a slot only until its immediate
+acknowledgement, so it can briefly lower the number of fetches in flight but
+never raise it. Raising the fetch cap raises `max_ack_pending` to the same
+value, never above it. For each delivery of an opening event the worker:
 
-1. Reads the import's current state and stops, acknowledging the message, if
-   the attempt the message opened is no longer open. A closed attempt never
-   spends a fetch under a grant.
+1. Reads the import's current state with `read_stream` (section 5) and stops,
+   acknowledging the message, if the attempt the message opened is no longer
+   open. A closed attempt never spends a fetch under a grant.
 2. Sends `StartFileImportAttempt` with its own clock reading as `started_at`,
    which starts the attempt's deadline on its first delivery and leaves it
    unchanged on later ones.
@@ -388,31 +411,34 @@ told apart by the `ErrorInfo.domain` of the `google.rpc.Status`
   acknowledged and redelivered, so a host fault is never mistaken for a
   settled refusal.
 
-After a module refusal the worker never deletes the object
-  it wrote after a refusal. A refusal is decided against a state the worker did
-  not see, and deleting on it would race the sweeper's reading of the same
-  stream; the orphan sweeper removes the object once the stream proves no
-  `FileStored` can name it (section 7).
+After a module refusal the worker never deletes the object it wrote. A refusal
+is decided against a state the worker did not see, and deleting on it would
+race the sweeper's reading of the same stream; the orphan sweeper removes the
+object once the stream proves no `FileStored` can name it (section 7).
 
 If even the last delivery cannot write its record, the consumer may never
 deliver the message again (as [ADR#0044](./0044-inbound-media-fetch-out-of-band.md) notes for an exhausted consumer), and
 the attempt would stay open, with `RetryFileImport` a no-op. A Files sweeper
-closes such an attempt with `AbandonFileImportAttempt`:
+closes such an attempt with `AbandonFileImportAttempt`, under one of the two
+causes below. It supplies its own clock reading as the command's
+`observed_at`, since the decider has no clock of its own (section 5), and it
+reads import state with `read_stream` (section 5).
 
-The sweeper supplies its own clock reading as the command's `observed_at`,
-since the decider has no clock of its own (section 5).
+Both causes measure against the same delivery budget, the longest a message
+can keep being delivered after its first delivery:
+
+`delivery_budget = sum(backoff) + max_deliver x ack_wait + margin`
 
 - **A started attempt past its deadline** (`DEADLINE_PASSED`). The deadline is
   set by `FileImportAttemptStarted`, so it counts from the first delivery that
   held a fetch slot, never from when the attempt opened: an attempt queued
   behind the per-tenant concurrency cap has no deadline yet and is never
-  abandoned for waiting. The deadline is the consumer's whole delivery budget
-  from that point, plus a margin:
+  abandoned for waiting. The deadline is the delivery budget from that point:
 
-  `deadline = started_at + sum(backoff) + max_deliver x ack_wait + margin`
+  `deadline = started_at + delivery_budget`
 
-  where `backoff` is the worker's list of nak delays, one per redelivery, each
-  a cap that `Retry-After` never exceeds, and `ack_wait` is the consumer's
+  In the budget, `backoff` is the worker's list of nak delays, one per
+  redelivery, each a cap that `Retry-After` never exceeds, and `ack_wait` is the consumer's
   fixed acknowledgement wait, at least the longest fetch plus the object write
   and the outcome record, so that every delivery can finish before it is
   redelivered. A delivery that ends by timing out instead of a nak is
@@ -420,26 +446,68 @@ since the decider has no clock of its own (section 5).
   covers. In version 1, with `max_deliver` 5, nak delays of 10, 30, 60 and 120
   seconds, an `ack_wait` of 60 seconds (the finite profile's 30 second
   operation, a whole-object write of at most 8 MiB and the record) and a
-  60 second margin, the deadline is 220 + 5 x 60 + 60 = 580 seconds after
-  `started_at`. A larger fetch under [ADR#0110](./0110-bounded-download-relay-transport-profile.md) raises `ack_wait`, and the deadline
-  with it. The sweeper finds such attempts by a periodic scan of started, open
-  attempts.
-- **An attempt that was never started** (`DELIVERIES_EXHAUSTED`), when the
-  worker consumer's max-deliveries advisory names the event that opened it:
-  the worker could not reach the decider on any delivery. The advisory is
-  published on core NATS, at
+  60 second margin, the budget is 220 + 5 x 60 + 60 = 580 seconds, and the
+  deadline 580 seconds after `started_at`. A larger fetch under [ADR#0110](./0110-bounded-download-relay-transport-profile.md)
+  raises `ack_wait`, and the budget and deadline with it. The sweeper finds
+  such attempts by the periodic scan below.
+- **An attempt that was never started** (`DELIVERIES_EXHAUSTED`): the worker
+  could not reach the decider on any delivery of the event that opened it, so
+  `StartFileImportAttempt` never landed. Two paths detect it. The advisory is
+  the fast path, and the scan is the backstop that cannot be lost.
+
+  The fast path: the worker consumer's max-deliveries advisory names the
+  opening event. The advisory is published on core NATS, at
   `$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.{stream}.{consumer}`, and a
   core message with no subscriber is lost, so a Files advisory stream in the
   tenant account captures that subject for the worker's consumer. The
   sweeper reads the advisory stream on its own durable consumer, looks up the
   event at the advisory's stream sequence, and acknowledges the advisory only
   after `AbandonFileImportAttempt` is accepted or refused by the module. The
-  periodic scan also reports unstarted open attempts older than an
-  operational threshold as an alert; it does not fail them, because waiting
-  in the queue is not failure.
+  advisory can still be lost, for example when the advisory stream has no
+  leader at the moment it is published, or was provisioned after the worker
+  consumer, so it is never the only path.
 
-The attempt then fails as `ATTEMPT_ABANDONED`, Board marks the attachment
-unavailable, and a user can retry.
+  The backstop: the periodic scan below compares, for each open attempt that
+  was never started, the stream sequence of the event that opened it with the
+  worker consumer's `delivered.stream_seq`, read from the consumer's info.
+  That value is the highest stream sequence the consumer has delivered for
+  the first time, and the consumer delivers every Files event, since it has
+  no type filter, so a value at or past the opening event's sequence proves
+  that the event was delivered at least once. The first time the scan sees
+  the sequence passed, it records its own clock reading as the attempt's
+  first-passed time, together with the consumer's creation timestamp, in a
+  per-tenant key-value bucket keyed `{file_import_id}.{attempt}`, with a
+  create-if-absent write, so the earliest observation stands and a restart of
+  the sweeper never moves it later. Once a scan at clock reading T finds the
+  attempt still open and unstarted, the same consumer still in place (same
+  creation timestamp), its `delivered.stream_seq` still at or past the
+  opening sequence, and T at or after the first-passed time plus
+  `delivery_budget`, it sends `AbandonFileImportAttempt` with
+  `DELIVERIES_EXHAUSTED` and T as `observed_at`. An entry is deleted, with an
+  expected-revision delete of the revision the scan read, once its attempt is
+  closed. If the consumer was recreated, the entry is replaced by a fresh
+  observation of the new consumer, because the event may be delivered again.
+
+  The backstop is safe. The first delivery happened before the scan read the
+  consumer's info, so every delivery the consumer will ever make of that
+  event ends within `delivery_budget` of the recorded first-passed time; an
+  attempt still unstarted after it was never started by any delivery and
+  never will be. A slow or late `StartFileImportAttempt` against the
+  abandoned attempt is refused, because the attempt is closed, and the worker
+  then acknowledges without fetching (section 5). The two commands decide
+  under `StreamUnchanged`, so only one of them can append: if the start lands
+  first, the abandonment is refused, and the started attempt is left to its
+  deadline. An event still
+  waiting in the queue, behind the per-tenant concurrency cap or a backlog,
+  has a stream sequence past `delivered.stream_seq`, has not been delivered
+  yet, and is never abandoned, however long it waits; the scan only reports
+  unstarted attempts older than an operational threshold as an alert,
+  because waiting in the queue is not failure.
+
+The periodic scan reads the Files stream's attempt events in order to find
+open attempts, started or not, and confirms each candidate with `read_stream`
+before it acts. Under either cause the attempt fails as `ATTEMPT_ABANDONED`,
+Board marks the attachment unavailable, and a user can retry.
 
 Abandonment is safe against a worker that is merely slow. The decider accepts
 one result per attempt, so a `RecordFileStored` arriving after the abandonment
@@ -448,8 +516,12 @@ new attempt with new object names. The margin keeps abandonment rare for a
 worker still inside its budget.
 
 Readers never wait on absence alone: Board shows a pending attachment as
-pending, and a user retry, the next delivery or the abandonment sweep moves it
-forward.
+pending, and Files moves it to an outcome. The next delivery records one, and
+when no delivery can, the abandonment sweep closes the attempt, through either
+the deadline or the unstarted backstop, neither of which depends on a message
+that can be lost. A user retry does not move a pending attachment: Board's
+`RetryAttachment` accepts only an `UNAVAILABLE` one (section 9), so a user can
+retry only after the attempt fails.
 
 ### 7. Bytes live in a sealed tenant object store, under a name unique to each delivery
 
@@ -513,8 +585,9 @@ Limits:
 - A declared size over the cap fails as `TOO_LARGE` without a fetch. A missing
   or false declared size is still caught by the relay's response cap.
 - At most 4 concurrent fetches per tenant, enforced by the worker consumer's
-  maximum of acknowledgements pending; further attempts wait in the stream
-  unstarted (section 6).
+  maximum of acknowledgements pending, which counts every unacknowledged
+  Files event and not only fetches (section 6); further attempts wait in the
+  stream unstarted.
 - A per-tenant storage quota is deferred (section 13).
 
 `StorageLocator` is opaque, so an S3 backend remains possible later without a
@@ -588,22 +661,43 @@ it if the key is absent, and otherwise replaces it only with a
 compare-and-swap on the revision it read, and only when F is greater than the
 stored floor; a conflict is read again and decided again. A step whose floor
 is at or below the stored one writes nothing and goes straight to its query,
-so a stale step can never lower a floor. An entry is deleted only after Board
-holds the attachment `AVAILABLE`, and only with an expected-revision delete;
-a revision mismatch leaves the entry for the next query.
+so a stale step can never lower a floor.
+
+An entry is deleted in exactly three cases, each time with an
+expected-revision delete of the revision the deleting step read. A revision
+mismatch means another step wrote the entry in between; the step reads it
+again and decides again, and a mismatch never deletes.
+
+- Board holds the attachment `AVAILABLE`.
+- Board deleted the attachment, or the message, thread or board that holds
+  it. The process manager reacts to that deletion with a step of its own,
+  lists the index keys the deletion covers by key filter
+  (`*.{board}.{message}.{attachment}`, `*.{board}.{message}.*`, or
+  `*.{board}.>`), and deletes each one.
+- A settle came back ignored because the attachment, its message or its board
+  no longer exists (below). This catches an entry that a stale step wrote
+  again after the deletion step had already run.
+
+An entry for an `UNAVAILABLE` attachment is otherwise kept on purpose, for as
+long as the attachment exists, because it is what lets a later `STORED`
+outcome from another attachment's retry of the same import link this one. It
+costs one small key per unavailable provider attachment, bounded by the
+attachments themselves.
 
 Settling an entry from a decisive answer sends Board's `LinkAttachmentFile`
 for `STORED` or `MarkAttachmentUnavailable` with the reason for `FAILED`, both
 carrying the answer's latest attempt. Board's reply tells three cases apart:
 applied, already held (the attachment is already settled that way from that
-attempt), and ignored, a refusal in Board's module domain for a settle its
-guard below rejects. Then:
+attempt), and ignored, a refusal in Board's module domain. An ignored reply
+names its cause: stale, for a settle its guard below rejects, or gone, when
+the attachment, its message or its board no longer exists. Then:
 
 - a `STORED` settle that Board applied or already held deletes the entry;
 - a `FAILED` settle that Board applied or already held raises the entry's
   floor to that attempt and keeps the entry, so a later `STORED` from another
   attachment's retry of the same import still links this attachment;
-- an ignored settle changes nothing in the index.
+- a settle ignored as gone deletes the entry;
+- a settle ignored as stale changes nothing in the index.
 
 1. For each provider attachment Board records, the step writes the
    attachment's index entry with floor 0, then sends `ImportFile` to Files
@@ -616,21 +710,47 @@ guard below rejects. Then:
    Board attachment and the ref, so a redelivered step never imports twice.
    The step then calls `GetFileImport` and settles the entry from a decisive
    answer. It is marked done only after that query and settle.
-2. A user's `RetryAttachment` on an attachment that settled `UNAVAILABLE` from
-   attempt N returns it to `PENDING` with floor N, and the step writes the
-   attachment's index entry with floor N. Only then does it send Files'
-   `RetryFileImport` with the attachment's `requester_ref`, the floor N and
-   the `connection` Board resolves for the ref's provider account now, so a
-   retry after `CONNECTION_UNAVAILABLE` can move to a replacement connection
-   (section 5). It then calls `GetFileImport`, settles from a decisive answer,
-   and is marked done only after that query and settle. A second attachment B
-   retrying after attachment A's retry already stored the file sends a
-   `RetryFileImport` that appends nothing, and its query answers `STORED`. If
-   A's retry failed again instead, B's query answers that newer failure, which
-   is above B's floor, and B settles `UNAVAILABLE` from it.
+2. A user's `RetryAttachment` is accepted only for an attachment that settled
+   `UNAVAILABLE`; from attempt N it returns the attachment to `PENDING` with
+   floor N. Attempt N may be stale by then: another attachment's retry of the
+   same import may have opened and failed a later attempt that this
+   attachment has not settled from yet. A `RetryFileImport` with floor N would
+   then append nothing, and the step's query would settle the attachment
+   straight back to `UNAVAILABLE` from that later failure, spending the
+   user's retry without a new attempt. So before it records its command, the
+   step calls `GetFileImport` and chooses the floor it retries from:
+   - `FAILED` with a latest attempt M above N: the floor becomes M;
+   - `FAILED` at N: the floor stays N;
+   - `STORED`: no retry is needed, and the step settles from that answer;
+   - `PENDING`, an attempt above N already open: no retry is needed, and the
+     entry is written with floor N to wait for that attempt's outcome.
+
+   The step records the chosen floor with its command, so a resumed step sends
+   the same one. It writes the attachment's index entry with that floor, and
+   only then sends Files' `RetryFileImport` with the attachment's
+   `requester_ref`, that floor and the `connection` Board resolves for the
+   ref's provider account now, so a retry after `CONNECTION_UNAVAILABLE` can
+   move to a replacement connection (section 5). Board's own guard keeps floor
+   N, and every outcome the retry can produce is above the chosen floor, so
+   above N. The step then calls `GetFileImport` again, settles from a
+   decisive answer, and is marked done only after that query and settle.
+
+   A second attachment B that retries after attachment A's retry already
+   stored the file finds `STORED` in its first query, sends no
+   `RetryFileImport`, and links. If A's retry failed again instead, at
+   attempt M above B's floor N, B's first query finds that failure and B
+   retries from floor M, so its retry opens attempt M+1 instead of settling
+   straight back from M. If another retry opens M+1 between B's query and its
+   command, B's `RetryFileImport` appends nothing and B settles from M+1,
+   which is still a new attempt made after B asked.
 3. A wake-up runs on every Files outcome event. The process manager consumes
-   `FileStored` and `FileFetchFailed` from the Files stream on its own durable
-   consumer, filtered to those two event types. For an event of import X it
+   the Files stream on its own durable consumer and acts on `FileStored` and
+   `FileFetchFailed` only. As for the worker (section 6), JetStream cannot
+   filter on the event type, which lives in the `Trogon-Event-Type` header, so
+   the process manager filters in process and acknowledges every other type
+   at once. Its `max_ack_pending` counts those ignored events too, so it is
+   sized for the Files stream's whole event rate, not for outcomes alone. For
+   an outcome event of import X it
    lists the index entries under X's prefix and, for each entry, calls
    `GetFileImport(X)` with that entry's own `requester_ref`, then settles the
    entry from a decisive answer. It never settles from the event payload. An
@@ -650,11 +770,32 @@ position (section 5). An outcome appended before that query reads the stream
 is in the answer. An outcome appended after it was appended after the entry
 was written, and its event reaches the durable wake-up consumer, which lists
 the entry and is redelivered until every decisive entry is settled. An entry
-whose wake-up still missed it, an index listing that lagged a write or a step
-that crashed between its entry write and its command, is settled by the next
-reconcile, which needs no event at all. The reconcile is what makes the index
-self-healing: an entry waits only while the import has no decisive outcome for
-it, and each pass asks again.
+whose wake-up missed it because the index listing lagged a write is settled by
+the next reconcile, which needs no event at all: an entry waits only while the
+import has no decisive outcome for it, and each pass asks again.
+
+The reconcile cannot settle a step that crashed between writing its entry and
+sending its command, because no query answer for that entry is decisive. In
+step 1, Files never admitted the `requester_ref`, so `GetFileImport` refuses
+it (section 5). In step 2, the import stays `FAILED` at the entry's floor,
+which decides nothing. Only resuming the reactor step recovers it. The step
+was recorded on the attachment's lane before its command, so it runs again in
+one of two ways, as the existing Board reactors do
+(`rsworkspace/crates/board/board-runtime/src/reactors.rs`). Its trigger, the
+Board event that recorded the attachment or accepted `RetryAttachment`, is
+acknowledged only after the step is marked done, so a redelivery of that
+trigger runs the step, which finds the recorded command pending and resumes
+it under its recorded attempt. A runner whose trigger is not redelivered
+takes the step over once the recorded attempt's lease lapses, by naming that
+attempt in `replaces` (`IssueCommand` in
+`rsworkspace/crates/board/board-domain/src/reactor/command.rs`). The
+reconcile starts such a takeover: for an entry whose query is refused as
+unadmitted, or answers `FAILED` at the entry's floor, while the attachment's
+lane still holds a pending step, it runs that step, which resumes the
+recorded command and, once the lease has lapsed, takes it over. An
+`UNAVAILABLE` attachment whose lane holds nothing pending is the normal
+`FAILED` at the floor case and is left alone. Every step command is
+idempotent, so a resumed or taken-over step lands its command once.
 
 No stale outcome settles an attachment. Board guards that on its own: an
 attachment records the attempt it last settled from, and in every state Board
@@ -667,7 +808,7 @@ hide a stored outcome: a floor or a recorded attempt is an attempt that
 failed, a retry opens only after a failure, and `FileStored` ends the import's
 attempts, so no attempt at or below either can be stored. The index cannot
 undo the guard either: a stale step cannot lower a floor, and an entry
-disappears only once its attachment is `AVAILABLE`.
+disappears only once its attachment is `AVAILABLE` or no longer exists.
 
 The index is a cache of the reactor streams. It can be rebuilt from them, and
 every rebuilt entry is resolved with one `GetFileImport` call, exactly as the
@@ -738,8 +879,10 @@ the fetch moves to Files and the credential stays in custody, behind the relay.
 It keeps three things from [ADR#0044](./0044-inbound-media-fetch-out-of-band.md):
 
 - the rule that a terminal failure is recorded before the acknowledgement;
-- the readiness model: a reader treats "not yet known" as pending, bounded by
-  its own deadline or a user action, never as failure;
+- the readiness model: a reader treats "not yet known" as pending, never as
+  failure. Files bounds how long an attempt stays pending through the
+  abandonment sweep (section 6), and a user action applies only once the
+  attempt has failed;
 - the Slack quirks: Slack's sign-in page answers a token without `files:read`
   with HTML, which is `ACCESS_DENIED`, and credentials are dropped at a
   cross-host redirect.
@@ -777,13 +920,16 @@ seals whole objects.
    finite profile.
 7. Files worker for Slack files: state read, attempt start, the grant's
    provider-account check, grant use, relay fetch, sealed write, per-delivery object names, the decider-answer settling
-   rule, the concurrency cap, the orphan sweeper, the abandonment sweeper and
-   the advisory stream it reads.
+   rule, the in-process event type filter, the concurrency cap, read-only
+   stream access for the worker and sweeper principals, the orphan sweeper,
+   and the abandonment sweeper with the advisory stream it reads and the
+   unstarted-attempt backstop and its observation bucket.
 8. Board: translators record provider refs, attachment source and availability,
    the uploader moved into the attachment record, the `AttachmentImports`
-   process manager with its index, wake-up consumer and reconcile,
-   `LinkAttachmentFile` and `MarkAttachmentUnavailable` with their
-   applied, already-held and ignored replies, and `RetryAttachment`.
+   process manager with its index, index garbage collection, wake-up
+   consumer and reconcile, `LinkAttachmentFile` and
+   `MarkAttachmentUnavailable` with their applied, already-held and ignored
+   (stale or gone) replies, and `RetryAttachment` with its floor query.
 9. Reads: `IssueFileDownload`, tenant ticket keys, the download origin with
    nonce consumption, Board read path and UI states.
 10. GitHub release assets, with the anonymous connection for their storage
