@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::secret::secret_binding_wire::SecretBindingWire;
 use crate::{
-    CredentialRequest, Extract, ExtractNoMatch, InjectHosts, InjectScope, MaskDuplicates, ResponseHeaderStrip,
-    SecretBindingError, SecretBindingParts, SecretMode, SecretName, SecretTarget,
+    CredentialRequest, CredentialScope, DomainPattern, Extract, ExtractNoMatch, InjectHosts, InjectScope,
+    MaskDuplicates, ResponseHeaderStrip, SecretBindingError, SecretBindingParts, SecretMode, SecretName, SecretTarget,
 };
 
 /// One credential the broker holds and the sandbox must never see in the clear.
@@ -12,7 +12,8 @@ use crate::{
 /// accepts only a coherent set of fields. A `deny` binding takes no extract rule, no response header stripping, and no
 /// path or method scope, because nothing is ever injected. An environment variable target takes only a regex or jwt
 /// extract rule. A no-match policy needs an extract rule to apply to. Construction and deserialization both enforce
-/// these rules.
+/// these rules. A masked binding sourced from an API-key scope sends the key only to hosts that scope names, so every
+/// inject host must fall inside the scope's host pattern.
 ///
 /// The scope fields serialize flat next to the others, and every defaulted field is omitted from the wire.
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
@@ -51,6 +52,24 @@ impl SecretBinding {
         }
         if !parts.on_extract_no_match.is_default() && parts.extract.is_none() {
             return Err(SecretBindingError::NoMatchPolicyWithoutExtract(name.clone()));
+        }
+        if parts.mode == SecretMode::Mask
+            && let CredentialScope::ApiKey { host } = &parts.source.scope
+        {
+            let allowed = DomainPattern::new(host)
+                .map_err(|_| SecretBindingError::ApiKeyHostInvalid(name.clone(), host.clone()))?;
+            if let Some(outside) = parts
+                .inject_hosts
+                .hosts()
+                .iter()
+                .find(|inject| !inject.is_covered_by(&allowed))
+            {
+                return Err(SecretBindingError::InjectHostOutsideApiKeyHost(
+                    name.clone(),
+                    String::from(outside.clone()),
+                    host.clone(),
+                ));
+            }
         }
         Ok(Self {
             name: parts.name,

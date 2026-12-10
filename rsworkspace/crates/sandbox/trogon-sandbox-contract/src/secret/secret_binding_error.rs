@@ -13,4 +13,8 @@ pub enum SecretBindingError {
     StripOnDeny(SecretName),
     #[error("secret binding '{0}' has mode deny, which takes no path_prefix or methods")]
     ScopeOnDeny(SecretName),
+    #[error("secret binding '{0}' names the API-key host '{1}', which is not a valid host pattern")]
+    ApiKeyHostInvalid(SecretName, String),
+    #[error("secret binding '{0}' injects at '{1}', which is outside its API-key host '{2}'")]
+    InjectHostOutsideApiKeyHost(SecretName, String, String),
 }
