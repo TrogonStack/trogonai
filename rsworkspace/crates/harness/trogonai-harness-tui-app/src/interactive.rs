@@ -7518,6 +7518,7 @@ impl NativeAppRuntimeComposition<'_> {
             state: live_authority
                 .and_then(|authority| authority.permission_state.as_deref())
                 .or(Some(&session_permissions)),
+            answered_now: None,
             review: &review,
             sandbox_default: HostSandboxDefault::None,
             mode,

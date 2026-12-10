@@ -29,6 +29,14 @@ pub(super) const SUBSECTION_PROGRAM_KEYS: &[&str] = &[
     "diff.command",
     "diff.textconv",
     "merge.driver",
+    "difftool.cmd",
+    "difftool.path",
+    "mergetool.cmd",
+    "mergetool.path",
+    "browser.cmd",
+    "browser.path",
+    "man.cmd",
+    "man.path",
 ];
 
 /// Keys that pull in further config this reader does not follow, so the

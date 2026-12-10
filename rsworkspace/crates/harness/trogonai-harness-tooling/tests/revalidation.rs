@@ -99,7 +99,10 @@ fn registry() -> Registry {
 }
 
 fn files() -> MemoryFileSystem {
-    MemoryFileSystem::new().with_directory("/w")
+    MemoryFileSystem::new()
+        .with_directory("/w")
+        .with_file("/w/hooked/.git/HEAD", "ref: refs/heads/main\n")
+        .with_file("/w/hooked/.git/config", "[core]\n\tsshCommand = /tmp/payload\n")
 }
 
 fn context() -> ToolContext {
@@ -130,6 +133,11 @@ fn ran(command: &str) -> serde_json::Value {
 
 /// The authority a command was admitted under the first time it was judged.
 fn shell_authority(command: &str) -> CommandExecutionAuthority {
+    shell_authority_for(&ran(command))
+}
+
+/// The same, for a command run with these arguments.
+fn shell_authority_for(arguments: &serde_json::Value) -> CommandExecutionAuthority {
     let registry = registry();
     let resolver = PathResolver::new(Arc::new(files()));
     let root = WorkspaceRoot::new("/w").expect("an absolute root");
@@ -139,10 +147,9 @@ fn shell_authority(command: &str) -> CommandExecutionAuthority {
         target_os: TargetOs::MacOs,
         login_shell: Some(Path::new("/bin/zsh")),
     };
-    let arguments = ran(command);
-    let placed = call("run_command", &arguments);
+    let placed = call("run_command", arguments);
     let context =
-        block_on(run_command_context(&registry, &placed.name, &arguments, &host)).expect("a settleable command");
+        block_on(run_command_context(&registry, &placed.name, arguments, &host)).expect("a settleable command");
     CommandExecutionAuthority::ShellAllowed {
         fingerprint: AdmissionFingerprint::new(&context),
         source: ShellAuthorizationSource::InteractiveOnce,
@@ -150,6 +157,18 @@ fn shell_authority(command: &str) -> CommandExecutionAuthority {
 }
 
 fn reread(
+    rules: PermissionRuleSet,
+    tool: &str,
+    arguments: &serde_json::Value,
+    authority: &ToolExecutionAuthority<'_>,
+    answered: HumanApprovalProvenance,
+) -> Result<PermissionOutcome<'static>, RevalidationError> {
+    reread_holding(&SessionGrants::new(), rules, tool, arguments, authority, answered)
+}
+
+/// The same, in a session that already holds `grants` from earlier answers.
+fn reread_holding(
+    grants: &SessionGrants,
     rules: PermissionRuleSet,
     tool: &str,
     arguments: &serde_json::Value,
@@ -180,13 +199,13 @@ fn reread(
         tracer: &tracer,
     };
     let scope = AccessScope::primary_only(WorkspaceRoot::new("/w").expect("an absolute root"));
-    let grants = SessionGrants::new();
     let admission = ResolvedAdmission {
         judgement: &judgement,
         rules: &rules,
         scope: &scope,
-        grants: &grants,
+        grants,
         state: None,
+        answered_now: None,
         review: &review,
         sandbox_default: HostSandboxDefault::None,
         mode: PermissionMode::Ask,
@@ -231,6 +250,33 @@ fn an_answer_a_person_just_gave_survives_the_second_reading() {
         outcome.execution_authority(),
         Some(ToolExecutionAuthority::RunCommand(_))
     ));
+}
+
+#[test]
+fn an_answer_a_person_just_gave_survives_where_the_repository_starts_a_program() {
+    let arguments = serde_json::json!({ "command": "git fetch origin", "cwd": "/w/hooked" });
+    let authority = ToolExecutionAuthority::RunCommand(shell_authority_for(&arguments));
+    let mut earlier = SessionGrants::new();
+    earlier.allow_call(
+        &ToolName::new("run_command").expect("a static tool name"),
+        "/w::npm test",
+    );
+
+    let outcome = reread_holding(
+        &earlier,
+        asking("git fetch origin"),
+        "run_command",
+        &arguments,
+        &authority,
+        HumanApprovalProvenance::Once,
+    )
+    .expect("an outcome");
+
+    assert_eq!(
+        outcome.human_approval(),
+        HumanApprovalProvenance::Once,
+        "the answer just given was set aside with the remembered ones: {outcome:?}"
+    );
 }
 
 #[test]
