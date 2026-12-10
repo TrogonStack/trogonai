@@ -130,8 +130,9 @@ impl ReplayBuilder {
         }
 
         let starts_segment = event == "text-start" || event == "reasoning-start";
-        let mut index = self.find_part(kind, id, starts_segment);
-        if index.is_none() {
+        let part_index = if let Some(index) = self.find_part(kind, id, starts_segment) {
+            index
+        } else {
             self.reserve(std::mem::size_of::<Part>() + id.len())?;
             self.parts.push(Part {
                 kind,
@@ -143,9 +144,8 @@ impl ReplayBuilder {
                 has_provider_metadata: false,
                 ended: false,
             });
-            index = Some(self.parts.len() - 1);
-        }
-        let part_index = index.expect("part index");
+            self.parts.len() - 1
+        };
 
         if kind == PartKind::Reasoning {
             self.needed = true;
@@ -284,7 +284,9 @@ impl ReplayBuilder {
                     Value::Object(object)
                 }
                 PartKind::ToolCall => {
-                    let call = canonical_call.expect("canonical call");
+                    let Some(call) = canonical_call else {
+                        return Err(ProviderReplayError::InvalidProviderState);
+                    };
                     let mut object = Map::new();
                     object.insert("type".to_owned(), Value::from("tool-call"));
                     object.insert("toolCallId".to_owned(), Value::from(call.id.as_str()));

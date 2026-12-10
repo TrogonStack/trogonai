@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! A configured provider is told which agent is asking and, when it asks for
 //! one, which conversation a turn belongs to.
 

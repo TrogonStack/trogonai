@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! Optional Grok metadata must not erase authoritative subscription models.
 
 use async_trait::async_trait;

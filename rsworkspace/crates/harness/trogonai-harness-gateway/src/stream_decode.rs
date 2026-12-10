@@ -347,10 +347,7 @@ impl ChatStreamState {
 fn failed_turn(error: &ChatStreamError, usage: ProviderUsage) -> Option<ProviderCompletion> {
     let (finish_reason, cause, detail) = match error {
         ChatStreamError::Protocol(ChatCompletionsProtocolError::Reducer(
-            ReducerError::InconsistentFinishReason
-            | ReducerError::InvalidToolCallId
-            | ReducerError::InvalidToolName
-            | ReducerError::InvalidToolArguments,
+            ReducerError::InconsistentFinishReason | ReducerError::InvalidToolCallId | ReducerError::InvalidToolName,
         ))
         | ChatStreamError::AnthropicProtocol(AnthropicMessagesProtocolError::Stream(
             AnthropicReducerError::InconsistentFinishReason
@@ -441,17 +438,9 @@ pub(crate) fn decode_with(
             if let Some(event) = state.pending.pop_front() {
                 return Some((event, state));
             }
-            if state.finished {
-                return None;
-            }
             let read_deadline = state.read_deadline();
-            let next = bounded(
-                &state.timing,
-                &state.cancel,
-                read_deadline,
-                state.body.as_mut().expect("unfinished stream owns its body").next(),
-            )
-            .await;
+            let body = state.body.as_mut()?;
+            let next = bounded(&state.timing, &state.cancel, read_deadline, body.next()).await;
             match next {
                 Ok(Some(Ok(chunk))) => {
                     if let Err(error) = state.push(&chunk) {

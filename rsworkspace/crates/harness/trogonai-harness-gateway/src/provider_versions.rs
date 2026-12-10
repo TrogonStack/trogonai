@@ -15,7 +15,7 @@ use trogonai_harness_host::{Tracer, trace_log};
 
 mod constants;
 pub use constants::REFRESH_INTERVAL;
-use constants::{CACHE_DIR, MAX_CACHE_BYTES, TRACE_SCOPE, WRITE_CANNOT_FAIL};
+use constants::{CACHE_DIR, MAX_CACHE_BYTES, TRACE_SCOPE};
 #[cfg(test)]
 use trogonai_harness_types::Profile;
 use trogonai_harness_upgrade::Version;
@@ -153,10 +153,10 @@ struct CacheRecord {
     checked_at_ms: i64,
 }
 
-fn cache_file(provider: Provider) -> &'static str {
+fn cache_file(provider: Provider) -> LeafName {
     match provider {
-        Provider::Codex => "codex.json",
-        Provider::Grok => "grok.json",
+        Provider::Codex => const { LeafName::from_static("codex.json") },
+        Provider::Grok => const { LeafName::from_static("grok.json") },
     }
 }
 
@@ -165,13 +165,12 @@ async fn cache_dir(home: &PrivateStore) -> Result<Option<PrivateStore>, DurableE
     let Some(profile) = home.existing_child(&profile).await? else {
         return Ok(None);
     };
-    let versions = LeafName::new(CACHE_DIR).expect("static leaf");
-    profile.existing_child(&versions).await
+    profile.existing_child(&CACHE_DIR).await
 }
 
 async fn cache_dir_or_create(home: &PrivateStore) -> Result<PrivateStore, DurableError> {
     let profile = home.child(&home.profile_directory()).await?;
-    profile.child(&LeafName::new(CACHE_DIR).expect("static leaf")).await
+    profile.child(&CACHE_DIR).await
 }
 
 async fn load_cached(
@@ -218,7 +217,7 @@ pub(crate) async fn read_cached(
     dir: &PrivateStore,
     provider: Provider,
 ) -> Result<CachedEntry, InvalidProviderVersionCacheError> {
-    let name = LeafName::new(cache_file(provider)).expect("static leaf");
+    let name = cache_file(provider);
     let Some(file) = dir
         .handle()
         .open_child_file(&name)
@@ -254,15 +253,13 @@ pub(crate) async fn write_cached(
     entry: &CachedEntry,
 ) -> Result<(), DurableError> {
     let mut text = String::new();
-    writeln!(
+    let _ = writeln!(
         text,
         "{{\"version\":\"{}\",\"checked_at_ms\":{}}}",
         entry.version.as_str(),
         entry.checked_at_ms
-    )
-    .expect(WRITE_CANNOT_FAIL);
-    let name = LeafName::new(cache_file(provider)).expect("static leaf");
-    dir.replace(&name, text.as_bytes()).await
+    );
+    dir.replace(&cache_file(provider), text.as_bytes()).await
 }
 
 #[cfg(test)]

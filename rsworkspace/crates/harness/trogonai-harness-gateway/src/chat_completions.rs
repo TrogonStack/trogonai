@@ -442,6 +442,10 @@ impl ConfiguredProviderBundle {
         let Some(metadata) = self.spec.model(model) else {
             return Capabilities::default();
         };
+        #[expect(
+            clippy::expect_used,
+            reason = "a configured provider definition is refused at load when a model id it declares is not a valid model id"
+        )]
         let entry = self.catalog_entry(metadata).expect("validated configured metadata");
         Capabilities::default().merge(Some(&entry.gateway_metadata()))
     }
@@ -560,6 +564,10 @@ pub fn project_configured_replay(
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a configured provider definition is refused at load when its id is not a valid provider id, and the registry here binds that same id"
+)]
 fn bound_identity(spec: &ConfiguredProviderSpec) -> ProviderId {
     struct Registry<'a>(&'a ConfiguredProviderSpec);
     impl ConfiguredProviderRegistry for Registry<'_> {

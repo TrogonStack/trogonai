@@ -133,7 +133,7 @@ pub fn write_responses_body(
         body.insert("max_output_tokens".to_owned(), Value::from(limit));
     }
 
-    Ok(serde_json::to_string(&Value::Object(body)).expect("a json value serializes"))
+    Ok(Value::Object(body).to_string())
 }
 
 #[cfg(test)]

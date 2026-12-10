@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 //! Replays `tests/parity/request_body.json` through the port.
 //!
 //! The builders that take a deadline, a cancel flag, or verified image bytes

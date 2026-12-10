@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! The boundary where a gateway's error body becomes text the runtime can show.
 //!
 //! No allocator plumbing and no I/O, so this compiles for

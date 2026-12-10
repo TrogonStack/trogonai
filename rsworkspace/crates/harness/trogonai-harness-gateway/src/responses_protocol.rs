@@ -155,7 +155,7 @@ pub fn build_subscription_billing(
     let qualified = format!("{}/{}", provider_label(&provider), model);
     Some(Billing {
         created_at: GatewayTimestamp::from_millis(created_at_ms),
-        model: ModelId::new(&qualified).unwrap_or_else(|_| ModelId::new("unknown/unknown").expect("fallback model id")),
+        model: ModelId::new(&qualified).unwrap_or(const { ModelId::from_static("unknown/unknown") }),
         total_cost: 0.0,
         input_tokens,
         output_tokens,

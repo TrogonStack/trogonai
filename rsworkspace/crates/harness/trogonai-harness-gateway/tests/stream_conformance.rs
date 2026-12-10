@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic)]
 //! Cross-implementation conformance for the configured stream protocols.
 //!
 //! The SSE fixtures under `tests/fixtures/conformance` are synthetic streams

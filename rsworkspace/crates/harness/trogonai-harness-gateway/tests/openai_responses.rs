@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic)]
 //! The OpenAI Responses protocol, driven through a configured provider the
 //! way a turn drives it: real encoder, real stream reducer, scripted HTTP.
 

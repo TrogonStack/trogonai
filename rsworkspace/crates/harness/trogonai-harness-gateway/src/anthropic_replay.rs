@@ -24,7 +24,12 @@ pub(crate) fn write_replay(blocks: Vec<Value>, ids: &[String]) -> String {
         )
     });
     let kept: &[Value] = if thinks { &blocks } else { &[] };
-    serde_json::to_string(&SavedReplay { blocks: kept, ids }).expect("a replay document serializes")
+    #[expect(
+        clippy::expect_used,
+        reason = "JSON values and strings under string keys always serialize as JSON"
+    )]
+    let encoded = serde_json::to_string(&SavedReplay { blocks: kept, ids }).expect("a replay document serializes");
+    encoded
 }
 
 /// The saved document: the blocks under this route's key and the call ids beside them, under keys

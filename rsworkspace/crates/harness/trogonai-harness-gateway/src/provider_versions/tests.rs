@@ -96,7 +96,7 @@ fn the_cache_is_created_from_a_fresh_home() {
     };
     block_on(save_cached(&store, Provider::Grok, &entry)).expect("saved");
     let profile = block_on(store.child(&LeafName::new(Profile::DIR_NAME).expect("leaf"))).expect("profile");
-    let cache = block_on(profile.child(&LeafName::new(CACHE_DIR).expect("leaf"))).expect("cache");
+    let cache = block_on(profile.child(&CACHE_DIR)).expect("cache");
     let cached = block_on(read_cached(&cache, Provider::Grok)).expect("cached");
     assert_eq!(cached.version.as_str(), "1.0.13");
 }
@@ -112,6 +112,7 @@ fn directories_symlinks_and_second_links_are_not_read_as_cache_files() {
                 Mode::PRIVATE_FILE,
             );
             let name = cache_file(provider);
+            let name = name.as_str();
             match kind {
                 "directory" => {
                     dir.put_dir(name, Mode::PRIVATE_DIR);
