@@ -1,6 +1,10 @@
 /// The beta that lets a request ask for unverifiable thinking to be dropped.
 pub const THINKING_BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
 
+/// The beta that lets a request name a model to answer what a safety
+/// classifier declined.
+pub const SERVER_SIDE_FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
+
 /// What a request asks for when the model's metadata names no output cap.
 ///
 /// The API requires `max_tokens`. This is large enough for a long streamed

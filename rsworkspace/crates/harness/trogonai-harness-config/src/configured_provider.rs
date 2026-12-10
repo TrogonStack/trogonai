@@ -12,7 +12,7 @@ use trogonai_harness_gateway::chat_completions_protocol::{
     SystemMessages as WireSystemMessages, ToolChoiceMode as Wire,
 };
 use trogonai_harness_gateway::{
-    AnthropicVersion, CacheTtl, SessionHeader, ThinkingBinding, ThinkingMode, UnknownOutcome,
+    AnthropicVersion, CacheTtl, RefusalFallback, SessionHeader, ThinkingBinding, ThinkingMode, UnknownOutcome,
 };
 use trogonai_harness_types::provider::ConfiguredProviderRegistry;
 use trogonai_harness_types::{EffortName, ModelId};
@@ -226,6 +226,9 @@ pub struct ModelMetadata {
     pub reasoning_efforts: Vec<EffortName>,
     /// How the model is asked to think.
     pub thinking: ThinkingMode,
+    /// Whether a request the model's safety classifier declines is answered
+    /// by another model. Off unless the definition turns it on.
+    pub refusal_fallback: RefusalFallback,
 }
 
 /// One named provider connection.
@@ -302,6 +305,7 @@ fn builtins() -> &'static [Definition] {
             supports_vision: Some(true),
             reasoning_efforts: efforts.clone(),
             thinking: ThinkingMode::Adaptive,
+            refusal_fallback: RefusalFallback::Off,
         };
         vec![
             Definition {
@@ -353,6 +357,7 @@ fn builtins() -> &'static [Definition] {
                     supports_vision: Some(false),
                     reasoning_efforts: Vec::new(),
                     thinking: ThinkingMode::default(),
+                    refusal_fallback: RefusalFallback::Off,
                 }],
                 default_model: Some(OPENROUTER_FREE_MODEL.to_owned()),
                 // Adaptive pacing learns the free tier's limit from its refusals.
@@ -483,6 +488,7 @@ impl Definition {
                         .map(|effort| effort.as_str().to_owned())
                         .collect(),
                     thinking: metadata.thinking,
+                    refusal_fallback: metadata.refusal_fallback,
                 })
                 .collect(),
         }
@@ -642,6 +648,7 @@ impl Registry {
                 .filter_map(|effort| EffortName::new(effort).ok())
                 .collect(),
             thinking: described.thinking,
+            refusal_fallback: described.refusal_fallback,
         };
         // A built-in provider becomes a held copy, which `get` prefers.
         if !self.definitions.iter().any(|declared| declared.id == provider) {
@@ -889,9 +896,9 @@ impl ProtocolKind {
     /// declared as seeing would be sent turns it is refused.
     const fn foreign_metadata(self) -> &'static [&'static str] {
         match self {
-            Self::ChatCompletions => &["reasoning_efforts", "thinking"],
+            Self::ChatCompletions => &["reasoning_efforts", "thinking", "refusal_fallback"],
             Self::AnthropicMessages => &[],
-            Self::Responses => &["thinking", "supports_vision"],
+            Self::Responses => &["thinking", "supports_vision", "refusal_fallback"],
         }
     }
 }
@@ -990,6 +997,7 @@ fn parse_metadata(value: &Value, kind: ProtocolKind) -> Result<Vec<ModelMetadata
                 "supports_vision",
                 "reasoning_efforts",
                 "thinking",
+                "refusal_fallback",
             ],
         )?;
         let metadata_object = metadata.as_object().ok_or(ParseError::InvalidObject)?;
@@ -1025,6 +1033,12 @@ fn parse_metadata(value: &Value, kind: ProtocolKind) -> Result<Vec<ModelMetadata
             Some(Some("omitted")) => ThinkingMode::Omitted,
             Some(_) => return Err(ParseError::InvalidModelMetadata),
         };
+        // `default` lets the API pick the model for each refusal's category.
+        let refusal_fallback = match metadata_object.get("refusal_fallback").map(Value::as_str) {
+            None | Some(Some("off")) => RefusalFallback::Off,
+            Some(Some("default")) => RefusalFallback::ServerDefault,
+            Some(_) => return Err(ParseError::InvalidModelMetadata),
+        };
         let context_window = positive_limit(metadata_object.get("context_window"))?;
         let max_output_tokens = positive_limit(metadata_object.get("max_output_tokens"))?;
         if let (Some(output), Some(context)) = (max_output_tokens, context_window)
@@ -1043,6 +1057,7 @@ fn parse_metadata(value: &Value, kind: ProtocolKind) -> Result<Vec<ModelMetadata
             display_name: None,
             reasoning_efforts,
             thinking,
+            refusal_fallback,
         });
     }
     Ok(models)

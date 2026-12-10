@@ -521,7 +521,7 @@ fn an_anthropic_provider_defaults_to_the_current_version_and_dropped_thinking() 
 #[test]
 fn an_anthropic_provider_takes_its_own_version_binding_and_model_settings() {
     let json = anthropic_provider_json(
-        r#","anthropic_version":"2023-06-01","thinking_binding":"off","cache_ttl":"1h","model_metadata":{"claude-opus-5-5":{"reasoning_efforts":["low","high"],"thinking":"omitted"}}"#,
+        r#","anthropic_version":"2023-06-01","thinking_binding":"off","cache_ttl":"1h","model_metadata":{"claude-opus-5-5":{"reasoning_efforts":["low","high"],"thinking":"omitted","refusal_fallback":"default"}}"#,
     );
     let registry = Registry::parse_json(&json).expect("valid provider");
     let claude = registry.get("claude").expect("claude");
@@ -543,6 +543,11 @@ fn an_anthropic_provider_takes_its_own_version_binding_and_model_settings() {
         ]
     );
     assert_eq!(model.thinking, ThinkingMode::Omitted);
+    assert_eq!(model.refusal_fallback, RefusalFallback::ServerDefault);
+    assert_eq!(
+        claude.provider_spec().model_metadata[0].refusal_fallback,
+        RefusalFallback::ServerDefault
+    );
 }
 
 #[test]
@@ -554,6 +559,14 @@ fn the_anthropic_provider_exists_without_being_declared() {
     assert_eq!(builtin.auth, Auth::ApiKeyHeader("ANTHROPIC_API_KEY".to_owned()));
     assert_eq!(builtin.default_model.as_deref(), Some("claude-opus-5-5"));
     assert!(builtin.model("claude-opus-5-5").is_some());
+    // Nobody using the built-in provider has agreed to be answered by
+    // another model.
+    assert!(
+        builtin
+            .model_metadata
+            .iter()
+            .all(|model| model.refusal_fallback == RefusalFallback::Off)
+    );
     assert!(registry.binding_identity("anthropic").is_some());
     assert_eq!(
         registry
@@ -576,6 +589,7 @@ fn described(id: &str, context_window: u32) -> trogonai_harness_gateway::Configu
         display_name: Some("Described".to_owned()),
         reasoning_efforts: vec!["high".to_owned(), "not an effort".to_owned()],
         thinking: ThinkingMode::Adaptive,
+        refusal_fallback: trogonai_harness_gateway::RefusalFallback::Off,
     }
 }
 
@@ -866,6 +880,14 @@ fn a_setting_of_the_other_protocol_is_refused_like_any_unknown_field() {
             (
                 local_provider_json(r#""model_metadata":{"m":{"thinking":"adaptive"}}"#),
                 ParseError::UnknownField,
+            ),
+            (
+                local_provider_json(r#""model_metadata":{"m":{"refusal_fallback":"default"}}"#),
+                ParseError::UnknownField,
+            ),
+            (
+                anthropic_provider_json(r#","model_metadata":{"m":{"refusal_fallback":"always"}}"#),
+                ParseError::InvalidModelMetadata,
             ),
             (
                 r#"{"local":{"protocol":"openai-chat-completions","base_url":"https://example.com/v1","auth":{"type":"x-api-key","env":"KEY"}}}"#.to_owned(),
