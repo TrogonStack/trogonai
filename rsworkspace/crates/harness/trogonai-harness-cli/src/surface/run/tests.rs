@@ -738,6 +738,7 @@ fn startup_state_stub() -> trogonai_harness_agent::startup_state::StartupState {
         subagent_step_limit: Default::default(),
         turn_tokens: Default::default(),
         running_subagent_limit: Default::default(),
+        session_tokens: Default::default(),
         subagent_worktrees: true,
         project_notes: false,
         session_history: false,

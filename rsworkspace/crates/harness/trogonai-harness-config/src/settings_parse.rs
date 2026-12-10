@@ -297,6 +297,14 @@ impl SettingsReader {
                 crate::MaxRunningSubagents::from_count,
             )?);
         }
+        if let Some(count) = integer_at(root, "max_session_tokens")? {
+            settings.max_session_tokens = Some(read_count_cap(
+                "max_session_tokens",
+                count,
+                "a number of tokens",
+                crate::MaxSessionTokens::from_count,
+            )?);
+        }
         if let Some(value) = bool_at(root, "subagent_worktrees")? {
             settings.subagent_worktrees = Some(value);
         }

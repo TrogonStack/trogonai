@@ -777,6 +777,8 @@ pub async fn run_with_permission_dispatch(
         // to show.
         steps: StepBudget::of(context.config().agent_step_limit).wrapping_up(),
         turn_tokens: context.config().turn_tokens,
+        // A child's spend is not counted against its parent session's ceiling.
+        session_tokens: trogonai_harness_config::MaxSessionTokens::Unbounded,
         tool_progress: crate::runtime_config::ToolProgressPolicy::default(),
         settings: settled_settings,
         cancel: context.cancel().clone(),
@@ -998,6 +1000,8 @@ pub async fn run_with_permission_dispatch(
         progress: None,
         semantic: None,
         usage: Some(&context),
+        // A child's calls are counted in its own work record, not the parent session's tally.
+        session_spent: None,
         rejected: None,
         failed: None,
         full_detail: None,

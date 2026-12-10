@@ -77,6 +77,8 @@ pub struct StartupState {
     pub turn_tokens: trogonai_harness_config::MaxTurnTokens,
     /// How many children of one root session may run a turn at once.
     pub running_subagent_limit: trogonai_harness_config::MaxRunningSubagents,
+    /// How many tokens one session may spend across all its turns.
+    pub session_tokens: trogonai_harness_config::MaxSessionTokens,
     /// Whether a child may ask for a git worktree of its own.
     pub subagent_worktrees: bool,
     /// Whether the agent keeps notes for its later sessions in the project.
@@ -605,6 +607,7 @@ pub fn load_libtrogonai_startup_state(
         subagent_step_limit: trogonai_harness_config::DEFAULT_SUBAGENT_STEPS,
         turn_tokens: trogonai_harness_config::MaxTurnTokens::Unbounded,
         running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
+        session_tokens: trogonai_harness_config::MaxSessionTokens::Unbounded,
         subagent_worktrees: true,
         project_notes: false,
         session_history: false,
@@ -898,6 +901,7 @@ async fn load_startup_state_from_owned_workspace(
         subagent_step_limit: preferences.subagent_step_limit,
         turn_tokens: preferences.turn_tokens,
         running_subagent_limit: preferences.running_subagent_limit,
+        session_tokens: preferences.session_tokens,
         subagent_worktrees: preferences.subagent_worktrees,
         project_notes: preferences.project_notes,
         session_history: preferences.session_history,
@@ -951,6 +955,9 @@ pub struct ResolvedPreferences {
     /// How many children of one root may run a turn at once,
     /// [`trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS`] when nobody set one.
     pub running_subagent_limit: trogonai_harness_config::MaxRunningSubagents,
+    /// How many tokens one session may spend, after the process override;
+    /// no ceiling when nobody set one.
+    pub session_tokens: trogonai_harness_config::MaxSessionTokens,
     /// Whether a child may ask for a worktree of its own, offered when nobody said.
     pub subagent_worktrees: bool,
     /// Whether the agent keeps project notes, off when nobody said.
@@ -1014,6 +1021,7 @@ pub fn resolve_preferences(
             .unwrap_or(trogonai_harness_config::DEFAULT_SUBAGENT_STEPS),
         turn_tokens: load_turn_tokens(environment, settings.max_turn_tokens),
         running_subagent_limit: settings.max_running_subagents.unwrap_or_default(),
+        session_tokens: load_session_tokens(environment, settings.max_session_tokens),
         subagent_worktrees: settings.subagent_worktrees.unwrap_or(true),
         project_notes: settings.project_notes.unwrap_or(false),
         session_history: settings.session_history.unwrap_or(false),
@@ -1057,6 +1065,7 @@ impl ResolvedPreferences {
             "max_subagent_steps" => serde_json::to_value(self.subagent_step_limit.count()).ok()?,
             "max_turn_tokens" => serde_json::to_value(self.turn_tokens.count()).ok()?,
             "max_running_subagents" => serde_json::to_value(self.running_subagent_limit.count()).ok()?,
+            "max_session_tokens" => serde_json::to_value(self.session_tokens.count()).ok()?,
             "subagent_worktrees" => serde_json::to_value(self.subagent_worktrees).ok()?,
             "project_notes" => serde_json::to_value(self.project_notes).ok()?,
             "session_history" => serde_json::to_value(self.session_history).ok()?,
@@ -1112,6 +1121,18 @@ fn load_turn_tokens(
     trogonai_harness_config::MaxTurnTokens::resolve(
         configured,
         trogonai_harness_config::MaxTurnTokens::Unbounded,
+        raw.as_deref(),
+    )
+}
+
+fn load_session_tokens(
+    environment: &dyn Environment,
+    configured: Option<trogonai_harness_config::MaxSessionTokens>,
+) -> trogonai_harness_config::MaxSessionTokens {
+    let raw = environment.var("TROGONAI_AGENT_MAX_SESSION_TOKENS");
+    trogonai_harness_config::MaxSessionTokens::resolve(
+        configured,
+        trogonai_harness_config::MaxSessionTokens::Unbounded,
         raw.as_deref(),
     )
 }
@@ -1172,6 +1193,9 @@ pub fn apply_run_settings(
     }
     if let Some(value) = settings.max_running_subagents {
         state.running_subagent_limit = value;
+    }
+    if let Some(value) = settings.max_session_tokens {
+        state.session_tokens = load_session_tokens(environment, Some(value));
     }
     if let Some(value) = settings.subagent_worktrees {
         state.subagent_worktrees = value;

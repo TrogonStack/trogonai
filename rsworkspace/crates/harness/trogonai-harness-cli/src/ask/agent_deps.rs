@@ -1527,6 +1527,7 @@ impl<T: HttpTransport + Clone + 'static> trogonai_harness_agent::parallel_execut
         let mut total = self.turn_usage.get();
         total.observe((*usage).into());
         self.turn_usage.set(total);
+        self.tokens_spent().add((*usage).into());
     }
 }
 
@@ -1613,12 +1614,13 @@ impl<'ctx, T: HttpTransport + Clone + 'static> UsageTally for AskContext<'ctx, T
     }
 
     async fn report_usage(&self, usage: ReportedUsage) {
-        let mut turn_usage = self.turn_usage.get();
-        turn_usage.observe(trogonai_harness_types::ProviderUsage {
+        let reported = trogonai_harness_types::ProviderUsage {
             input_tokens: usage.input,
             output_tokens: usage.output,
             ..trogonai_harness_types::ProviderUsage::default()
-        });
+        };
+        let mut turn_usage = self.turn_usage.get();
+        turn_usage.observe(reported);
         self.turn_usage.set(turn_usage);
         if let Some(input) = usage.input {
             self.total_input_tokens.set(input);
@@ -1652,6 +1654,18 @@ impl<T: HttpTransport + Clone + 'static> AskContext<'_, T> {
             &self.tracer,
             &self.deps.cancel,
         )
+    }
+
+    /// What the session has spent, seeded on first use from the reply usage
+    /// the session already persisted, so a resumed session goes on from what
+    /// it spent before.
+    pub(crate) fn tokens_spent(&self) -> &trogonai_harness_agent::session_spend::SessionTokens {
+        self.tokens_spent.get_or_init(|| {
+            let writable = self.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            writable.as_ref().map_or_else(Default::default, |writable| {
+                trogonai_harness_agent::session_spend::SessionTokens::from_persisted(&writable.state().reply_usage)
+            })
+        })
     }
 }
 
@@ -2185,6 +2199,7 @@ pub(crate) async fn process_queued_prompt_default<T: HttpTransport + Clone + 'st
         progress: None,
         semantic: semantic.as_deref(),
         usage: Some(ctx),
+        session_spent: Some(ctx.tokens_spent()),
         rejected: Some(ctx),
         failed: Some(ctx),
         full_detail: Some(ctx),

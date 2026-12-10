@@ -621,6 +621,15 @@ pub fn token_limit_notice(budget: u64) -> String {
     format!("Stopped: this turn used its token budget ({budget} tokens).")
 }
 
+/// What a person is told when the session's replies and tools had spent every
+/// token its ceiling allows, given what it spent and the ceiling.
+#[must_use]
+pub fn session_token_limit_notice(spent: u64, ceiling: u64) -> String {
+    format!(
+        "Stopped: this session reached its token ceiling (spent {spent} of {ceiling} tokens). Raise max_session_tokens or start a new session."
+    )
+}
+
 /// What a step-limited model is told on the step it spends summarizing.
 ///
 /// It says outright that the limit outranks the task, because a model left to

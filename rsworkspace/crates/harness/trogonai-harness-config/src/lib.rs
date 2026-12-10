@@ -130,5 +130,5 @@ pub use sound::SoundLevel;
 pub use stable_prompt::{StablePromptSections, append_stable_prompt_context};
 pub use startup_status::{StartupStatusReader, StartupStatusSettings};
 pub use steps::{DEFAULT_HEADLESS_STEPS, DEFAULT_SUBAGENT_STEPS, MaxAgentSteps};
-pub use turn_tokens::MaxTurnTokens;
+pub use turn_tokens::{MaxSessionTokens, MaxTurnTokens};
 pub use workspace_directories::{CommandError, CommandFailure, CommandFailureError, WorkspaceDirectories};

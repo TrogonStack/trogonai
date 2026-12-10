@@ -58,3 +58,22 @@ fn an_override_for_this_run_outranks_what_was_configured() {
         up_to(500)
     );
 }
+
+#[test]
+fn a_session_ceiling_is_read_and_checked_the_way_a_turn_budget_is() {
+    assert_eq!(MaxSessionTokens::from_count(0), MaxSessionTokens::Unbounded);
+    assert_eq!(
+        MaxSessionTokens::parse(" 1500\n"),
+        Some(MaxSessionTokens::from_count(1500))
+    );
+    assert!(MaxSessionTokens::from_count(1500).allows_more(1499));
+    assert!(!MaxSessionTokens::from_count(1500).allows_more(1500));
+    assert_eq!(
+        MaxSessionTokens::resolve(
+            Some(MaxSessionTokens::from_count(3)),
+            MaxSessionTokens::Unbounded,
+            Some("7000")
+        ),
+        MaxSessionTokens::from_count(7000)
+    );
+}

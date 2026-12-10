@@ -120,6 +120,7 @@ pub mod script_run;
 pub mod search_worker;
 pub mod session_events;
 pub mod session_history;
+pub mod session_spend;
 pub mod skill_call_preparation;
 pub mod snapshot_ownership;
 pub mod startup_skills;
