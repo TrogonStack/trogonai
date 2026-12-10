@@ -1,23 +1,17 @@
-use crate::issues::admission::history::RootOwner;
-use std::collections::BTreeSet;
-
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::stream::RawMessageErrorKind;
 use board_domain::reservation::ClaimAction;
 use board_domain::thread::{ThreadError, ThreadState};
 use board_domain::{board::ChannelPath, thread::ThreadEvent};
 use buffa::Message;
-use trogon_decider::{Decider, Decision, EventEncode, EventType, Events, WritePrecondition};
+use trogon_decider::{EventEncode, EventType};
 use trogon_decider_nats::{CheckpointSequence, ProjectionCheckpointStore, TROGON_EVENT_TYPE};
-use trogon_decider_runtime::{CommandExecution, Headers};
 use trogonai_proto::board::threads::v1::{TaskBatchManifest, TaskBatchReservationAttempt};
 
 use super::{VercelBatchReceipt, admission::Cancellation, manifest::decode_manifest};
-use crate::{Store, board_id, lookup_index::Checkpoint, tasks::TaskQueue, thread_id};
+use crate::{Store, board_id, lookup_index::Checkpoint, tasks::TaskQueue};
 
-use super::constants::{
-    ACCEPTED, CHUNK, CREATED, READY, RESERVATIONS_CANCELLED, RESERVATIONS_STARTED, STAGED_THREAD_EVENT,
-};
+use super::constants::{ACCEPTED, CHUNK, CREATED, READY, RESERVATIONS_CANCELLED, RESERVATIONS_STARTED};
 
 pub(super) struct BatchDecision {
     pub(super) manifest: TaskBatchManifest,
@@ -25,39 +19,6 @@ pub(super) struct BatchDecision {
     sequence: u64,
     complete: bool,
     ready: usize,
-}
-
-struct ApplyLegacyBatchPrefix<'a> {
-    batch: &'a str,
-    index: usize,
-    thread: &'a str,
-    events: &'a [ThreadEvent],
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("legacy batch {batch} item {index} conflicts with the stored thread prefix")]
-struct LegacyBatchPrefixConflictError {
-    batch: String,
-    index: usize,
-}
-
-impl Decider for ApplyLegacyBatchPrefix<'_> {
-    type State = ThreadState;
-    type StreamId = str;
-    type Event = ThreadEvent;
-    type DecideError = ThreadError;
-    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::NoStream;
-    fn stream_id(&self) -> &str {
-        self.thread
-    }
-    fn decide(state: &ThreadState, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if state.root().is_some() {
-            return Err(ThreadError::ThreadExists);
-        }
-        Ok(Decision::events(
-            Events::from_vec(command.events.to_vec()).ok_or(ThreadError::NoChange)?,
-        ))
-    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -69,7 +30,6 @@ fn is_permanent_batch_failure(error: &anyhow::Error) -> bool {
         || error.chain().any(|cause| {
             cause.is::<InvalidBatchJournalError>()
                 || cause.is::<super::admission::BatchDecodeError>()
-                || cause.is::<LegacyBatchPrefixConflictError>()
                 || cause.is::<crate::InvalidRequestError>()
                 || matches!(
                     cause.downcast_ref::<super::admission::BatchAdmissionError>(),
@@ -172,7 +132,7 @@ impl Store {
             InvalidBatchJournalError("incomplete task batch journal")
         );
         let manifest =
-            decode_manifest(kind, &record.payload).context(InvalidBatchJournalError("invalid batch event payload"))?;
+            decode_manifest(&record.payload).context(InvalidBatchJournalError("invalid batch event payload"))?;
         let mut ready = 0;
         let mut sequence = record.sequence;
         while sequence < last_sequence {
@@ -211,7 +171,7 @@ impl Store {
     }
 
     pub(super) async fn finish_batch(&self, board: &str, subject: &str) -> Result<Option<VercelBatchReceipt>> {
-        let Some(mut decision) = self.batch_decision(subject).await? else {
+        let Some(decision) = self.batch_decision(subject).await? else {
             return Ok(None);
         };
         let channel: ChannelPath = decision
@@ -226,161 +186,103 @@ impl Store {
                 }
                 anyhow::Ok(())
             };
-            if !decision.manifest.items.is_empty() || decision.manifest.chunk_count.is_some() {
-                let mut fragments = Vec::new();
-                if decision.manifest.chunk_count.is_some() {
-                    let mut next = 1;
-                    while next < decision.sequence {
-                        let prior = self.stream().get_first_raw_message_by_subject(subject, next).await?;
-                        next = prior.sequence + 1;
-                        if prior
-                            .headers
-                            .get(TROGON_EVENT_TYPE)
-                            .is_some_and(|v| v.as_str() == CHUNK)
-                        {
-                            let chunk =
-                                trogonai_proto::board::threads::v1::BatchItemPlanChunkRecorded::decode_from_slice(
-                                    &prior.payload,
-                                )
-                                .context(InvalidBatchJournalError("invalid batch event payload"))?;
-                            if Some(&chunk.attempt_id) == decision.manifest.reservation_attempt_id.as_ref() {
-                                ensure!(
-                                    chunk.index as usize == fragments.len(),
-                                    InvalidBatchJournalError("out of order batch item plan")
-                                );
-                                fragments.push(chunk.plan_fragment);
-                            }
-                        }
-                    }
-                }
-                let plan = super::admission::resolve_plan(&decision.manifest, &fragments)?;
-                ensure_channel.await?;
-                let hash = subject
-                    .rsplit_once('.')
-                    .context(InvalidBatchJournalError("invalid batch subject"))?
-                    .1;
-                let progress = crate::state_cache::StateCache::default();
-                for (index, item) in plan.items.iter().enumerate().skip(decision.ready) {
-                    ensure!(
-                        decision.manifest.thread_ids.get(index) == Some(&item.thread_id),
-                        InvalidBatchJournalError("batch item identity mismatch")
-                    );
-                    let key = format!("board.task-batch.{hash}.{}", item.request_key);
-                    let cmd = super::item_command(item, &decision.manifest.channel, Some(key.clone()));
-                    if let Err(error) = Box::pin(self.execute_thread_command(
-                        board,
-                        &cmd,
-                        None,
-                        Some(&item.actor),
-                        crate::connector_write::ConnectorWriteIds::default(),
-                    ))
-                    .await
+            ensure!(
+                !decision.manifest.items.is_empty() || decision.manifest.chunk_count.is_some(),
+                InvalidBatchJournalError("accepted batch lacks its item plan")
+            );
+            let mut fragments = Vec::new();
+            if decision.manifest.chunk_count.is_some() {
+                let mut next = 1;
+                while next < decision.sequence {
+                    let prior = self.stream().get_first_raw_message_by_subject(subject, next).await?;
+                    next = prior.sequence + 1;
+                    if prior
+                        .headers
+                        .get(TROGON_EVENT_TYPE)
+                        .is_some_and(|v| v.as_str() == CHUNK)
                     {
-                        if self.deletions.deleted(board, &item.thread_id).await? {
-                            if self
-                                .batch_decision(subject)
-                                .await?
-                                .is_some_and(|d| d.complete || d.ready > index)
-                            {
-                                continue;
-                            }
-                            // A deletion fence hides aggregate state, including the original command receipt.
-                            let creation = ThreadState::default().decide(&cmd)?;
+                        let chunk = trogonai_proto::board::threads::v1::BatchItemPlanChunkRecorded::decode_from_slice(
+                            &prior.payload,
+                        )
+                        .context(InvalidBatchJournalError("invalid batch event payload"))?;
+                        if Some(&chunk.attempt_id) == decision.manifest.reservation_attempt_id.as_ref() {
                             ensure!(
-                                self.matches_thread_prefix(board, &item.thread_id, &creation).await?,
-                                ThreadError::Deleted
+                                chunk.index as usize == fragments.len(),
+                                InvalidBatchJournalError("out of order batch item plan")
                             );
-                        } else {
-                            let state = self.thread_state(board, &item.thread_id).await?;
-                            if !state
-                                .receipt(&item.actor, &key)
-                                .is_some_and(|r| cmd.fingerprint().is_ok_and(|fp| fp.as_slice() == r.fingerprint))
-                            {
-                                return Err(error);
-                            }
+                            fragments.push(chunk.plan_fragment);
                         }
                     }
-                    self.ready_batch_thread(
-                        board,
-                        subject,
-                        trogonai_proto::board::threads::v1::BatchThreadReady {
-                            index: index.try_into()?,
-                            thread: item.thread_id.clone(),
-                        },
-                        &progress,
-                    )
-                    .await?;
-                    #[cfg(all(test, feature = "test-support"))]
-                    ensure!(
-                        !super::test_hook::CRASH_AFTER_READY
-                            .try_with(|k| *k == index + 1)
-                            .unwrap_or(false),
-                        "interrupted after batch thread ready"
-                    );
-                }
-                self.finalize_batch_claims(board, subject, &decision, &[]).await?;
-                self.complete_batch_manifest(board, subject, decision.manifest.clone())
-                    .await?;
-            } else {
-                let events = self.batch_thread_events(subject, &decision).await?;
-                ensure_channel.await?;
-                let mut conflicts = Vec::new();
-                for (index, thread) in decision.manifest.thread_ids.iter().enumerate() {
-                    if decision.manifest.reservation_attempt_id.is_none()
-                        && let Some((winner, conflict)) = self
-                            .historical_root_decision(board, subject, index, thread, decision.sequence)
-                            .await?
-                    {
-                        if winner != Some(RootOwner::Batch) {
-                            decision.manifest.quarantined_item_indexes.push(index.try_into()?);
-                            if winner == Some(RootOwner::Issue) {
-                                self.materialize_historical_issue(board, thread).await?;
-                            }
-                        }
-                        conflicts.push((winner, conflict));
-                    }
-                    self.backfill_batch_root(board, thread).await?;
-                }
-                let mut lost_roots = decision.manifest.quarantined_item_indexes.clone();
-                let mut prefix_conflict = None;
-                self.quarantine_batch_dependents(board, subject, &mut decision.manifest, &events)
-                    .await?;
-                for group in events.chunk_by(|a, b| a.thread_id == b.thread_id) {
-                    let index = decision
-                        .manifest
-                        .thread_ids
-                        .iter()
-                        .position(|id| id == &group[0].thread_id)
-                        .context(InvalidBatchJournalError("staged thread missing from manifest"))?;
-                    let item_index = u32::try_from(index)?;
-                    if decision.manifest.quarantined_item_indexes.contains(&item_index) {
-                        continue;
-                    }
-                    if let Err(error) = self
-                        .create_batch_thread(board, subject, index, &decision.actor, group)
-                        .await
-                    {
-                        if !error.is::<LegacyBatchPrefixConflictError>() {
-                            return Err(error);
-                        }
-                        lost_roots.push(item_index);
-                        decision.manifest.quarantined_item_indexes.push(item_index);
-                        self.quarantine_batch_dependents(board, subject, &mut decision.manifest, &events)
-                            .await?;
-                        prefix_conflict = Some(error);
-                    }
-                }
-                self.finalize_batch_claims(board, subject, &decision, &lost_roots)
-                    .await?;
-                self.complete_batch_manifest(board, subject, decision.manifest.clone())
-                    .await?;
-                if let Some(error) = prefix_conflict {
-                    return Err(error);
-                }
-                for (winner, conflict) in conflicts {
-                    tracing::error!(board, ?winner, %conflict, "Quarantined historical root conflict");
                 }
             }
+            let plan = super::admission::resolve_plan(&decision.manifest, &fragments)?;
+            ensure_channel.await?;
+            let hash = subject
+                .rsplit_once('.')
+                .context(InvalidBatchJournalError("invalid batch subject"))?
+                .1;
+            let progress = crate::state_cache::StateCache::default();
+            for (index, item) in plan.items.iter().enumerate().skip(decision.ready) {
+                ensure!(
+                    decision.manifest.thread_ids.get(index) == Some(&item.thread_id),
+                    InvalidBatchJournalError("batch item identity mismatch")
+                );
+                let key = format!("board.task-batch.{hash}.{}", item.request_key);
+                let cmd = super::item_command(item, &decision.manifest.channel, Some(key.clone()));
+                if let Err(error) = Box::pin(self.execute_thread_command(
+                    board,
+                    &cmd,
+                    None,
+                    Some(&item.actor),
+                    crate::connector_write::ConnectorWriteIds::default(),
+                ))
+                .await
+                {
+                    if self.deletions.deleted(board, &item.thread_id).await? {
+                        if self
+                            .batch_decision(subject)
+                            .await?
+                            .is_some_and(|d| d.complete || d.ready > index)
+                        {
+                            continue;
+                        }
+                        // A deletion fence hides aggregate state, including the original command receipt.
+                        let creation = ThreadState::default().decide(&cmd)?;
+                        ensure!(
+                            self.matches_thread_prefix(board, &item.thread_id, &creation).await?,
+                            ThreadError::Deleted
+                        );
+                    } else {
+                        let state = self.thread_state(board, &item.thread_id).await?;
+                        if !state
+                            .receipt(&item.actor, &key)
+                            .is_some_and(|r| cmd.fingerprint().is_ok_and(|fp| fp.as_slice() == r.fingerprint))
+                        {
+                            return Err(error);
+                        }
+                    }
+                }
+                self.ready_batch_thread(
+                    board,
+                    subject,
+                    trogonai_proto::board::threads::v1::BatchThreadReady {
+                        index: index.try_into()?,
+                        thread: item.thread_id.clone(),
+                    },
+                    &progress,
+                )
+                .await?;
+                #[cfg(all(test, feature = "test-support"))]
+                ensure!(
+                    !super::test_hook::CRASH_AFTER_READY
+                        .try_with(|k| *k == index + 1)
+                        .unwrap_or(false),
+                    "interrupted after batch thread ready"
+                );
+            }
+            self.finalize_batch_claims(board, subject, &decision).await?;
+            self.complete_batch_manifest(board, subject, decision.manifest.clone())
+                .await?;
         }
         Ok(Some(VercelBatchReceipt {
             channel,
@@ -390,13 +292,7 @@ impl Store {
         }))
     }
 
-    async fn finalize_batch_claims(
-        &self,
-        board: &str,
-        subject: &str,
-        decision: &BatchDecision,
-        lost_roots: &[u32],
-    ) -> Result<()> {
+    async fn finalize_batch_claims(&self, board: &str, subject: &str, decision: &BatchDecision) -> Result<()> {
         let mut next = 1;
         let mut pending = None;
         while next < decision.sequence {
@@ -413,130 +309,13 @@ impl Store {
             }
             next = record.sequence + 1;
         }
-        if let Some(attempt) = pending {
-            ensure!(
-                super::admission::same_attempt(&attempt.manifest, &decision.manifest),
-                InvalidBatchJournalError("accepted batch manifest differs from admission")
-            );
-            self.batch_claims(board, subject, &attempt, ClaimAction::Finalize)
-                .await?;
-        } else {
-            let batch = format!("{subject}/accepted/{}", decision.sequence);
-            for (index, thread) in decision.manifest.thread_ids.iter().enumerate() {
-                if lost_roots.contains(&u32::try_from(index)?) {
-                    continue;
-                }
-                for (identity, owner) in [
-                    (
-                        crate::reservation::thread_identity(thread)?,
-                        format!("{board}/{thread}"),
-                    ),
-                    (crate::reservation::message_identity(thread)?, thread.clone()),
-                ] {
-                    self.transfer_claim(board, &identity, &owner, &batch, ClaimAction::Finalize)
-                        .await?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    async fn batch_thread_events(&self, subject: &str, decision: &BatchDecision) -> Result<Vec<ThreadEvent>> {
-        let mut next = 1;
-        let mut events = Vec::new();
-        let mut threads = BTreeSet::new();
-        let mut previous = None;
-        while next < decision.sequence {
-            let record = self.stream().get_first_raw_message_by_subject(subject, next).await?;
-            if record.sequence == decision.sequence {
-                break;
-            }
-            if record
-                .headers
-                .get(TROGON_EVENT_TYPE)
-                .is_some_and(|kind| matches!(kind.as_str(), RESERVATIONS_STARTED | RESERVATIONS_CANCELLED))
-            {
-                next = record.sequence + 1;
-                continue;
-            }
-            ensure!(
-                record.sequence < decision.sequence
-                    && record
-                        .headers
-                        .get(TROGON_EVENT_TYPE)
-                        .is_some_and(|v| v.as_str() == STAGED_THREAD_EVENT),
-                InvalidBatchJournalError("invalid staged task event")
-            );
-            let event = ThreadEvent::decode_from_slice(&record.payload)
-                .context(InvalidBatchJournalError("invalid batch event payload"))?;
-            thread_id(&event.thread_id)?;
-            ensure!(
-                event.actor == decision.actor && event.channel == decision.manifest.channel,
-                InvalidBatchJournalError("staged task scope mismatch")
-            );
-            if previous.as_ref() != Some(&event.thread_id) {
-                ensure!(
-                    threads.insert(event.thread_id.clone()),
-                    InvalidBatchJournalError("noncontiguous staged task")
-                );
-                previous = Some(event.thread_id.clone());
-            }
-            next = record.sequence + 1;
-            events.push(event);
-        }
+        let attempt = pending.context(InvalidBatchJournalError("accepted batch lacks its reservation attempt"))?;
         ensure!(
-            !threads.is_empty()
-                && threads.len() == decision.manifest.thread_ids.len()
-                && decision.manifest.thread_ids.iter().all(|id| threads.remove(id)),
-            InvalidBatchJournalError("task batch manifest and staged events disagree")
+            super::admission::same_attempt(&attempt.manifest, &decision.manifest),
+            InvalidBatchJournalError("accepted batch manifest differs from admission")
         );
-        Ok(events)
-    }
-
-    async fn create_batch_thread(
-        &self,
-        board: &str,
-        batch: &str,
-        index: usize,
-        actor: &str,
-        group: &[ThreadEvent],
-    ) -> Result<()> {
-        let thread = &group
-            .first()
-            .context(InvalidBatchJournalError("empty staged task"))?
-            .thread_id;
-        if self.deletions.deleted(board, thread).await? {
-            ensure!(
-                self.matches_thread_prefix(board, thread, group).await?,
-                ThreadError::Deleted
-            );
-            return Ok(());
-        }
-        let command = ApplyLegacyBatchPrefix {
-            batch,
-            index,
-            thread,
-            events: group,
-        };
-        let adapter = self.aggregate(board, crate::Family::Thread)?;
-        if let Err(error) = CommandExecution::new(&adapter, &command)
-            .with_headers(Headers::from_entries([("actor", actor)])?)
-            .execute()
-            .await
-        {
-            if self.observe_thread(board, thread).await?.position.is_none() {
-                return Err(error.into());
-            }
-        } else {
-            return Ok(());
-        }
-        ensure!(
-            self.matches_thread_prefix(board, thread, group).await?,
-            LegacyBatchPrefixConflictError {
-                batch: command.batch.into(),
-                index: command.index
-            }
-        );
+        self.batch_claims(board, subject, &attempt, ClaimAction::Finalize)
+            .await?;
         Ok(())
     }
 

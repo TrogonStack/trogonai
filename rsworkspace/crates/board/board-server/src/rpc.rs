@@ -71,9 +71,6 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
             };
             return ConnectError::new(code, e.to_string());
         }
-        if let Some(error) = cause.downcast_ref::<board_runtime::issues::HistoricalRootConflictError>() {
-            return ConnectError::new(ErrorCode::FailedPrecondition, error.to_string());
-        }
         if let Some(error @ board_runtime::issues::RootError::Taken) =
             cause.downcast_ref::<board_runtime::issues::RootError>()
         {

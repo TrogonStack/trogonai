@@ -5,7 +5,7 @@ use trogon_decider_runtime::{CommandError, ConflictRetryLimit};
 pub(super) use trogonai_proto::issues::state_v1::issue_root_attempt_entry::Phase;
 use trogonai_proto::issues::{LedgerEvent, v1};
 pub(super) mod constants;
-pub(crate) mod history;
+mod reservations;
 use super::{Book, STREAM};
 use crate::{
     Family, Store,
@@ -100,9 +100,6 @@ impl Store {
 
     async fn claim_issue_root(&self, board: &str, attempt: &v1::IssueRootAttempt, action: ClaimAction) -> Result<()> {
         let root = &attempt.root;
-        if action == ClaimAction::Acquire {
-            self.backfill_batch_root(board, root).await?;
-        }
         let holder = format!("{board}/issue/{root}/{}", attempt.attempt_id);
         for (key, owner) in [
             (thread_identity(root)?, format!("{board}/{root}")),

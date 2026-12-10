@@ -1,6 +1,6 @@
 use crate::lookup_index::{Lookups, component, posted, sequence};
 pub(crate) mod admission;
-pub use admission::{RootError, history::HistoricalRootConflictError};
+pub use admission::RootError;
 pub mod artifacts;
 pub mod catalog;
 pub mod cloning;
@@ -1442,9 +1442,6 @@ impl Store {
         issue: &Issue,
         admission_holds_root: bool,
     ) -> Result<()> {
-        if let Some(conflict) = self.historical_issue_conflict(board, &issue.id).await? {
-            return Err(conflict.into());
-        }
         let home_number = transfers::binding(&self.stream, board, &issue.id)
             .await?
             .map_or(issue.number, |t| t.home_number);
