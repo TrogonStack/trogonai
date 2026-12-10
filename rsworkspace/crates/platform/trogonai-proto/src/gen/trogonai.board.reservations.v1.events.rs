@@ -77,6 +77,14 @@ impl ::buffa::Message for ReservationEvent {
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
+                __buffa::oneof::reservation_event::Event::Shared(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
             }
         }
         ::buffa::saturate_size(size)
@@ -117,6 +125,14 @@ impl ::buffa::Message for ReservationEvent {
                 __buffa::oneof::reservation_event::Event::TransferClaimSettled(x) => {
                     ::buffa::types::put_len_delimited_header(
                         3u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::reservation_event::Event::Shared(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        5u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -215,6 +231,26 @@ impl ::buffa::Message for ReservationEvent {
                     ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
                     self.event = ::core::option::Option::Some(
                         __buffa::oneof::reservation_event::Event::TransferClaimSettled(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::reservation_event::Event::Shared(ref mut existing),
+                ) = self.event
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.event = ::core::option::Option::Some(
+                        __buffa::oneof::reservation_event::Event::Shared(
                             ::buffa::alloc::boxed::Box::new(val),
                         ),
                     );
@@ -344,6 +380,30 @@ impl<'de> ::serde::Deserialize<'de> for ReservationEvent {
                                 }
                                 __oneof_event = Some(
                                     __buffa::oneof::reservation_event::Event::TransferClaimSettled(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
+                        "shared" => {
+                            let v: ::core::option::Option<Shared> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            Shared,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_event.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'event'",
+                                        ),
+                                    );
+                                }
+                                __oneof_event = Some(
+                                    __buffa::oneof::reservation_event::Event::Shared(
                                         ::buffa::alloc::boxed::Box::new(v),
                                     ),
                                 );
@@ -630,6 +690,110 @@ pub const __RELEASED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::t
     type_url: "type.googleapis.com/trogonai.board.reservations.v1.Released",
     to_json: ::buffa::type_registry::any_to_json::<Released>,
     from_json: ::buffa::type_registry::any_from_json::<Released>,
+    is_wkt: false,
+};
+/// Shared records that a second write for the same owner relies on the
+/// reservation key. The fingerprint the first write reserved with no longer
+/// lets that write give the key back on its own, so the key stays with its
+/// owner until a write for it lands.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct Shared {
+    /// Field 1: `owner`
+    #[serde(rename = "owner", with = "::buffa::json_helpers::proto_string")]
+    pub owner: ::buffa::alloc::string::String,
+}
+impl ::core::fmt::Debug for Shared {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("Shared").field("owner", &self.owner).finish()
+    }
+}
+impl Shared {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.reservations.v1.Shared";
+}
+::buffa::impl_default_instance!(Shared);
+impl ::buffa::MessageName for Shared {
+    const PACKAGE: &'static str = "trogonai.board.reservations.v1";
+    const NAME: &'static str = "Shared";
+    const FULL_NAME: &'static str = "trogonai.board.reservations.v1.Shared";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.reservations.v1.Shared";
+}
+impl ::buffa::Message for Shared {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.owner) as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.owner, buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.owner, buf)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.owner.clear();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for Shared {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __SHARED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.reservations.v1.Shared",
+    to_json: ::buffa::type_registry::any_to_json::<Shared>,
+    from_json: ::buffa::type_registry::any_from_json::<Shared>,
     is_wkt: false,
 };
 #[derive(Clone, PartialEq, Default)]

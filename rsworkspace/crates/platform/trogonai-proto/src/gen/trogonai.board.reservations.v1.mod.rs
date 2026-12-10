@@ -35,6 +35,7 @@ pub mod __buffa {
         reg.register_json_any(super::__RESERVATION_EVENT_JSON_ANY);
         reg.register_json_any(super::__RESERVED_JSON_ANY);
         reg.register_json_any(super::__RELEASED_JSON_ANY);
+        reg.register_json_any(super::__SHARED_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_CLAIM_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_CLAIM_ACQUIRED_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_CLAIM_SETTLED_JSON_ANY);
@@ -52,6 +53,10 @@ pub use self::__buffa::view::ReservedOwnedView;
 pub use self::__buffa::view::ReleasedView;
 #[doc(inline)]
 pub use self::__buffa::view::ReleasedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::SharedView;
+#[doc(inline)]
+pub use self::__buffa::view::SharedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::TransferClaimView;
 #[doc(inline)]

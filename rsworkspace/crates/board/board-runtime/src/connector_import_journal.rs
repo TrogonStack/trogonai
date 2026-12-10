@@ -9,14 +9,14 @@ use crate::{
     Store,
     access::{AccessError, Caller},
     connector_admission::ConnectorIntake,
-    connector_claims::ClaimedLocation,
+    connector_claims::ConnectorClaims,
     connector_write::ConnectorWriteIds,
     thread_revision::is_revision_conflict,
 };
 
 struct ImportAttempt {
     ids: ConnectorWriteIds,
-    claimed: Vec<ClaimedLocation>,
+    claims: ConnectorClaims,
 }
 
 #[cfg(test)]
@@ -60,20 +60,21 @@ impl Store {
         );
         let mut attempt = ImportAttempt {
             ids,
-            claimed: Vec::new(),
+            claims: ConnectorClaims::default(),
         };
         let outcome =
             Box::pin(self.append_connector_import_attempts(board, caller, command, expected, intake, &mut attempt))
                 .await;
-        Box::pin(self.settle_connector_claims(board, caller, &attempt.claimed, &outcome)).await;
+        Box::pin(self.settle_connector_claims(board, caller, &attempt.claims, &outcome)).await;
         outcome
     }
 
-    /// Retries the import on revision conflicts, collecting in `claimed` every location it newly
-    /// reserved in any attempt.
+    /// Retries the import on revision conflicts, collecting in `claims` every location and message id
+    /// it claimed alone in any attempt.
     ///
-    /// The message id reservation is not collected: its owner is the whole thread, not this write,
-    /// so another write into the same thread can rely on it and releasing it is never safe here.
+    /// The message id's owner is the whole thread, not this write, so another write into the same
+    /// thread can rely on it. That write shares the id before its own append, which keeps it from
+    /// going back when this import is refused.
     async fn append_connector_import_attempts(
         &self,
         board: &str,
@@ -121,11 +122,11 @@ impl Store {
                 self.verify_connector_intake_command(board, caller, intake, command)
                     .await?;
             }
-            Box::pin(self.reserve_connector_locations(board, caller, &key, &events, &mut attempt.claimed)).await?;
+            Box::pin(self.reserve_connector_locations(board, caller, &key, &events, &mut attempt.claims)).await?;
             if let ThreadAction::ImportConnectorReply { id, .. } = &command.action {
                 // Another thread holding the id refuses the append, and the locations go back when
                 // the import settles.
-                self.reserve_message_id(board, &command.thread_id, id, Some(command.fingerprint()?))
+                self.reserve_connector_message_id(board, &command.thread_id, id, &mut attempt.claims)
                     .await?;
             }
             #[cfg(test)]

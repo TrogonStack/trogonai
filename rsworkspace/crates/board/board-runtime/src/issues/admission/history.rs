@@ -35,7 +35,7 @@ pub struct HistoricalRootConflictError {
 
 use crate::{
     Store,
-    reservation::{Reserved, message_identity, thread_identity},
+    reservation::{Claimed, Exclusive, Reserved, message_identity, thread_identity},
 };
 use anyhow::ensure;
 use anyhow::{Context, Result};
@@ -157,6 +157,22 @@ impl Store {
             ThreadError::MessageExists
         );
         Ok(())
+    }
+
+    /// Claims an explicit message id for `thread` so the claim can be given back, reusing `prior`
+    /// when an earlier attempt of the same write acquired it. History that predates reservations is
+    /// read from the message index once.
+    pub(crate) async fn claim_message_id(
+        &self,
+        board: &str,
+        thread: &str,
+        id: &str,
+        prior: Option<&Exclusive>,
+    ) -> Result<Claimed> {
+        self.backfill_batch_root(board, id).await?;
+        let identity = message_identity(id)?;
+        let legacy = || self.legacy_message_owner(board, id);
+        self.claim(board, &identity, thread, prior, legacy).await
     }
 
     #[cfg(all(test, feature = "test-support"))]

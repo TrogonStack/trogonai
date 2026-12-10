@@ -124,15 +124,15 @@ async fn only_the_holder_releases_and_the_key_is_then_free() {
         store.reserve(BOARD, "key", LEFT, none).await.unwrap(),
         Reserved::Acquired
     );
-    store.release(BOARD, "key", RIGHT).await.unwrap();
+    store.release(BOARD, "key", RIGHT, None).await.unwrap();
     assert_eq!(
         store.reservation_holder(BOARD, "key", none).await.unwrap().as_deref(),
         Some(LEFT)
     );
 
-    store.release(BOARD, "key", LEFT).await.unwrap();
+    store.release(BOARD, "key", LEFT, None).await.unwrap();
     assert_eq!(store.reservation_holder(BOARD, "key", none).await.unwrap(), None);
-    store.release(BOARD, "key", LEFT).await.unwrap();
+    store.release(BOARD, "key", LEFT, None).await.unwrap();
     assert_eq!(
         store.reserve(BOARD, "key", RIGHT, none).await.unwrap(),
         Reserved::Acquired

@@ -120,12 +120,16 @@ impl Fixture {
             },
         ))
         .await?;
+        self.attach_target(root, TARGET).await
+    }
+
+    async fn attach_target(&self, root: &str, target: &str) -> Result<()> {
         Box::pin(self.store.record_connector_receipt(
             BOARD,
             &self.connector,
             ConnectorReceiptInput::Thread {
                 message: root.into(),
-                target: TARGET.into(),
+                target: target.into(),
                 target_kind: ConnectorTargetKind::Channel,
                 cause: ConnectorSyncCause::Config,
             },
@@ -134,13 +138,39 @@ impl Fixture {
         Ok(())
     }
 
+    async fn reply(&self, root: &str, native: &str) -> Result<()> {
+        Box::pin(self.store.write_message(
+            BOARD,
+            &self.manager,
+            root,
+            None,
+            ThreadAction::Reply {
+                id: native.into(),
+                after: None,
+                reply_to: None,
+                no_sync: None,
+                content: Content {
+                    markdown: "native reply".into(),
+                    ..Default::default()
+                },
+                labels: Default::default(),
+            },
+        ))
+        .await?;
+        Ok(())
+    }
+
     async fn deliver(&self, root: &str, thread: &str, message: &str) -> Result<()> {
+        self.deliver_to(root, TARGET, thread, message).await
+    }
+
+    async fn deliver_to(&self, root: &str, target: &str, thread: &str, message: &str) -> Result<()> {
         Box::pin(self.store.record_connector_receipt(
             BOARD,
             &self.connector,
             ConnectorReceiptInput::Message {
                 message: root.into(),
-                target: TARGET.into(),
+                target: target.into(),
                 external: ConnectorCopyInput {
                     thread: thread.into(),
                     message: message.into(),
@@ -258,5 +288,68 @@ async fn a_receipt_refused_after_a_landed_copy_keeps_the_locations_that_copy_rel
     assert!(already_synced(
         fixture.deliver(other, shared_thread, "copy-other").await
     ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleting_a_message_releases_its_unlanded_receipt_locations() -> Result<()> {
+    let fixture = Fixture::start().await?;
+    let root = "thr-01jd0000000000000000000022";
+    let external = "delivery:destination:deleted";
+    fixture.attached_root(root).await?;
+    let native = "msg-01jd0000000000000000000022";
+    fixture.reply(root, native).await?;
+    let pause = commit_pause_test_hook::arm(root);
+    let (receipt, deleted) = tokio::join!(fixture.deliver(native, external, "copy"), async {
+        pause.reached.notified().await;
+        let result = Box::pin(fixture.store.write_message(
+            BOARD,
+            &fixture.manager,
+            root,
+            None,
+            ThreadAction::Delete {
+                id: native.into(),
+                if_revision: None,
+            },
+        ))
+        .await;
+        pause.resume.notify_one();
+        result
+    });
+    deleted?;
+    let error = receipt.unwrap_err();
+    assert!(
+        error
+            .chain()
+            .any(|cause| matches!(cause.downcast_ref::<ThreadError>(), Some(ThreadError::NoMessage))),
+        "{error:#}"
+    );
+    assert_eq!(fixture.holder(Location::Thread(external)).await?, None);
+    assert_eq!(fixture.holder(Location::Message(external, "copy")).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_pending_receipt_keeps_its_shared_reservation() -> Result<()> {
+    let fixture = Fixture::start().await?;
+    let root = "thr-01jd0000000000000000000023";
+    let external = "delivery:destination:pending";
+    fixture.attached_root(root).await?;
+    let other_target = "delivery:secondary";
+    fixture.attach_target(root, other_target).await?;
+    let native = "msg-01jd0000000000000000000023";
+    fixture.reply(root, native).await?;
+    let first = commit_pause_test_hook::arm(root);
+    let mut a = Box::pin(fixture.deliver(root, external, "copy"));
+    tokio::select! { () = first.reached.notified() => {}, result = &mut a => panic!("unexpected receipt {result:?}") }
+    fixture.deliver(root, "delivery:destination:winner", "winner").await?;
+    let second = commit_pause_test_hook::arm(root);
+    let mut b = Box::pin(fixture.deliver_to(native, other_target, external, "reply-copy"));
+    tokio::select! { () = second.reached.notified() => {}, result = &mut b => panic!("unexpected receipt {result:?}") }
+    first.resume.notify_one();
+    assert!(refused_copy(a.await));
+    assert_eq!(fixture.holder(Location::Thread(external)).await?.as_deref(), Some(root));
+    second.resume.notify_one();
+    b.await?;
     Ok(())
 }
