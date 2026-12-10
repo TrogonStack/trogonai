@@ -86,11 +86,6 @@ impl IssueProjection for DuplicateProjection {
     const KEY: &str = "tenant.issue_duplicates.v2";
     type Payload = state_v1::DuplicateLinksSnapshot;
 
-    fn restore_legacy(state: serde_json::Value) -> Result<Self> {
-        let legacy: Self = serde_json::from_value(state)?;
-        Self::restore(legacy.snapshot())
-    }
-
     fn restore(payload: Self::Payload) -> Result<Self> {
         let links = restore_links(payload.links)?;
         validate_acyclic(&links)?;
@@ -267,6 +262,3 @@ impl Store {
         Err(IssueError::RevisionConflict.into())
     }
 }
-
-#[cfg(all(test, feature = "test-support"))]
-mod tests;

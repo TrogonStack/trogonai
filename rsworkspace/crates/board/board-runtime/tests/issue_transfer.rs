@@ -739,8 +739,8 @@ async fn old_departure_without_a_plan_retires_source_content() -> Result<()> {
     Ok(())
 }
 
-#[path = "issue_transfer/legacy_deletion.rs"]
-mod legacy_deletion_tests;
+#[path = "issue_transfer/deletion_catch_up.rs"]
+mod deletion_catch_up_tests;
 
 #[cfg(feature = "test-support")]
 #[path = "issue_transfer/pending_task_deletion_tests.rs"]

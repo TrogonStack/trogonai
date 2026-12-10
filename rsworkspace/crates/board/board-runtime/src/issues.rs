@@ -1501,47 +1501,12 @@ pub(crate) fn issue_root_command(issue: &Issue, home_number: u64) -> ThreadComma
     }
 }
 
-pub(super) trait StoredIssueRecord: buffa::Message + Default {
-    fn read_record(bytes: &[u8]) -> Result<Self>;
-}
-
-impl StoredIssueRecord for trogonai_proto::issues::v1::Transfer {
-    fn read_record(bytes: &[u8]) -> Result<Self> {
-        if bytes.first() == Some(&b'{') {
-            return Ok(trogonai_proto::issues::decode_legacy_owner(bytes)?);
-        }
-        Ok(<Self as buffa::Message>::decode_from_slice(bytes)?)
-    }
-}
-
-impl StoredIssueRecord for trogonai_proto::issues::v1::DeletedIssue {
-    fn read_record(bytes: &[u8]) -> Result<Self> {
-        if bytes.first() == Some(&b'{') {
-            return Ok(trogonai_proto::issues::decode_legacy_tombstone(bytes)?);
-        }
-        Ok(<Self as buffa::Message>::decode_from_slice(bytes)?)
-    }
-}
-
-impl StoredIssueRecord for trogonai_proto::issues::v1::IssueLocation {
-    fn read_record(bytes: &[u8]) -> Result<Self> {
-        if bytes.first() == Some(&b'"') {
-            let board = serde_json::from_slice(bytes)?;
-            return Ok(Self {
-                board,
-                ..Default::default()
-            });
-        }
-        Ok(<Self as buffa::Message>::decode_from_slice(bytes)?)
-    }
-}
-
-pub(super) async fn last_proto<T: StoredIssueRecord>(
+pub(super) async fn last_proto<T: buffa::Message + Default>(
     stream: &async_nats::jetstream::stream::Stream,
     subject: String,
 ) -> Result<Option<T>> {
     match stream.get_last_raw_message_by_subject(&subject).await {
-        Ok(msg) => Ok(Some(T::read_record(&msg.payload)?)),
+        Ok(msg) => Ok(Some(T::decode_from_slice(&msg.payload)?)),
         Err(e) if e.kind() == async_nats::jetstream::stream::RawMessageErrorKind::NoMessageFound => Ok(None),
         Err(e) => Err(e.into()),
     }
