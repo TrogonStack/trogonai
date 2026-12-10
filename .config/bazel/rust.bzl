@@ -138,6 +138,12 @@ def _files(entries):
     patterns = [entry for entry in entries if entry not in labels]
     return labels + (native.glob(patterns) if patterns else [])
 
+# The board and harness tests drive whole agents on one thread, deeper than the
+# 2 MiB default of a spawned thread once `bazel coverage` instruments them, which
+# enlarges every frame. They aborted with a stack overflow; the Cargo jobs already
+# give the release binary tests this stack through RUST_MIN_STACK (ci-cargo.yml).
+_TEST_ENV = {"RUST_MIN_STACK": "67108864"}
+
 def _env(env):
     return {key: value.replace("{package}", native.package_name()) for key, value in env.items()}
 
@@ -245,7 +251,7 @@ def workspace_crate(
     compile_data = _files(compile_data)
     data = _files(data)
     unit_test_data = _files(unit_test_data)
-    test_env = _env(env)
+    test_env = _TEST_ENV | _env(env)
     rustc_env = _env(rustc_env)
 
     # crate_aliases may return a select, which only `|` can merge into.

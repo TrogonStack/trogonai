@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "run-controlled-experiments": {
+      "commit": "81c3d2155d6af715a21238f4613b8a5590755dad",
+      "computedHash": "dfe8ae40cd18ca8443eaf1a010284faa69c455e309d1e494407569d932c3c034",
+      "skillPath": "plugins/trogonstack-engineering/skills/run-controlled-experiments/SKILL.md",
+      "source": "TrogonStack/agentskills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

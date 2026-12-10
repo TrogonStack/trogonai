@@ -87,8 +87,12 @@ pub fn start(issuer_name: &str) -> TlsPeer {
                     "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
                     BODY.len()
                 );
-                if tls.write_all(response.as_bytes()).is_ok() && tls.write_all(BODY).is_ok() && tls.flush().is_ok() {
-                    counter.fetch_add(1, Ordering::SeqCst);
+                // Counted before the bytes leave: the client can read the response and
+                // check the count while this thread is still between the flush and an
+                // increment placed after it.
+                counter.fetch_add(1, Ordering::SeqCst);
+                if tls.write_all(response.as_bytes()).is_err() || tls.write_all(BODY).is_err() || tls.flush().is_err() {
+                    counter.fetch_sub(1, Ordering::SeqCst);
                 }
                 tls.conn.send_close_notify();
                 let _ = tls.flush();

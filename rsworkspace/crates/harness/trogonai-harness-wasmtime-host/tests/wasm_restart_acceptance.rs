@@ -322,7 +322,10 @@ fn user_count(state: &DurableSessionState, text: &str) -> usize {
         .history
         .turns()
         .iter()
-        .filter(|t| t.user().is_some_and(|u| u.text == text))
+        .filter(|t| {
+            t.user()
+                .is_some_and(|u| support::runtime_note::without_note(&u.text) == text)
+        })
         .count()
 }
 
@@ -380,7 +383,7 @@ async fn duplicate_approval_and_prompt_retries_publish_one_disk_mutation_across_
         resumed.requests.lock().unwrap()[0]
             .messages
             .iter()
-            .filter(|m| matches!(m, trogonai_harness_types::Message::User { content, .. } if content == PROMPT))
+            .filter(|m| matches!(m, trogonai_harness_types::Message::User { content, .. } if support::runtime_note::without_note(content) == PROMPT))
             .count(),
         1
     );
