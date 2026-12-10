@@ -31,7 +31,7 @@ impl EarlierSessions {
 /// An earlier session does not change while this one runs, so they are read
 /// once and kept on the session for every later turn.
 pub async fn read_earlier_sessions<Transport>(handles: &PromptHandles<Transport>) {
-    if !(searched(handles) || notes_reviewed(handles)) || handles.session.earlier_sessions.borrow().is_some() {
+    if handles.session.earlier_sessions.borrow().is_some() || !wanted(handles) {
         return;
     }
     let Some(store) = handles.session.store.as_ref() else {
@@ -80,6 +80,18 @@ pub fn reviewed<Transport>(handles: &PromptHandles<Transport>) -> Option<Arc<[Pr
         .map(|earlier| Arc::clone(&earlier.transcripts))
 }
 
+/// Whether this prompt needs the earlier sessions: to search them, or to check
+/// the notes against them before a new session's first turn.
+///
+/// A session that already has turns is never reviewed, and reading every
+/// earlier session costs seconds in a project with many of them.
+fn wanted<Transport>(handles: &PromptHandles<Transport>) -> bool {
+    if handles.session.runtime.borrow().history_len() > 0 {
+        return searched(handles);
+    }
+    searched(handles) || notes_reviewed(handles)
+}
+
 fn notes_reviewed<Transport>(handles: &PromptHandles<Transport>) -> bool {
     let connection = handles.connection.borrow();
     connection.notes_review && connection.project_notes && handles.workspace_root.is_some()
@@ -89,3 +101,6 @@ fn searched<Transport>(handles: &PromptHandles<Transport>) -> bool {
     let connection = handles.connection.borrow();
     connection.session_history && connection.host_tools_manifest.is_none()
 }
+
+#[cfg(test)]
+mod tests;
