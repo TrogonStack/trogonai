@@ -134,11 +134,12 @@ def report(outcomes: Outcomes, dropped: dict[str, int]) -> str:
 
 class Paired(NamedTuple):
     pairs: int
-    median_ratio: float
+    median_ratio: float | None  # over the pairs whose b side is above zero
     fewer: int
     more: int
     ties: int
     p: float
+    ratios: int
 
 
 def load_usage(lines: list[str], excluded: set[str]) -> Usage:
@@ -180,33 +181,49 @@ def paired_input(usage: Usage) -> dict[tuple[str, str], Paired]:
         y = [usage[b][key][0] for key in shared]
         fewer = sum(i < j for i, j in zip(x, y))
         more = sum(i > j for i, j in zip(x, y))
+        # A zero count still pairs and signs; it only has no ratio.
+        ratios = [i / j for i, j in zip(x, y) if j > 0]
         result[(a, b)] = Paired(
             len(shared),
-            statistics.median(i / j for i, j in zip(x, y)),
+            statistics.median(ratios) if ratios else None,
             fewer,
             more,
             len(shared) - fewer - more,
             sign_test(fewer, more),
+            len(ratios),
         )
     return result
 
 
+def _per_solve(trials: list[tuple[int | None, int | None, bool]], i: int) -> str:
+    """Tokens per solved trial over the trials that report count ``i``, with
+    the solves that make the denominator; unknown counts are left out, not 0."""
+    counted = [t for t in trials if t[i] is not None]
+    solved = sum(t[2] for t in counted)
+    if not solved:
+        return f"-  ({len(counted)} counted, 0 solved)"
+    total = sum(t[i] for t in counted)
+    return f"{total / solved:,.0f}  ({len(counted)} counted, {solved} solved)"
+
+
 def token_report(usage: Usage) -> str:
-    lines = ["arm  counted/trials  solved  input per solve  output per solve"]
+    lines = ["arm  solved/trials  input per solve  output per solve"]
     for arm, trials in sorted(usage.items()):
-        counted = [t for t in trials.values() if t[0] is not None]
-        solved = sum(t[2] for t in counted)
-        per = (
-            "  ".join(f"{sum(t[i] for t in counted) / solved:,.0f}" for i in (0, 1))
-            if solved
-            else "-  -"
-        )
-        lines.append(f"{arm}  {len(counted)}/{len(trials)}  {solved}  {per}")
-    lines += ["", "input tokens a/b  median  a fewer  a more  ties  sign-test p  pairs"]
-    for (a, b), e in paired_input(usage).items():
+        values = list(trials.values())
+        solved = sum(t[2] for t in values)
         lines.append(
-            f"{a} / {b}: {e.median_ratio:.2f}x  {e.fewer}  {e.more}  {e.ties}"
-            f"  {e.p:.3f}  {e.pairs}"
+            f"{arm}  {solved}/{len(values)}"
+            f"  {_per_solve(values, 0)}  {_per_solve(values, 1)}"
+        )
+    lines += [
+        "",
+        "input tokens a/b  median  a fewer  a more  ties  sign-test p  pairs  ratios",
+    ]
+    for (a, b), e in paired_input(usage).items():
+        median = "-" if e.median_ratio is None else f"{e.median_ratio:.2f}x"
+        lines.append(
+            f"{a} / {b}: {median}  {e.fewer}  {e.more}  {e.ties}"
+            f"  {e.p:.3f}  {e.pairs}  {e.ratios}"
         )
     return "\n".join(lines)
 
