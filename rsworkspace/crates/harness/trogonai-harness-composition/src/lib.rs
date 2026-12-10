@@ -15,7 +15,6 @@ pub mod app_callbacks;
 pub mod app_mcp_composition;
 pub mod app_mcp_menu_runtime;
 pub mod app_pending_submission_runtime;
-pub mod app_permission_runtime;
 pub mod app_session_runtime;
 pub mod app_skills_composition;
 pub mod app_submission_composition;

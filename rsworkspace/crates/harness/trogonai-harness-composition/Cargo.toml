@@ -10,7 +10,6 @@ repository = "https://github.com/TrogonStack/trogonai"
 [dependencies]
 async-trait = { workspace = true }
 futures-executor = { workspace = true }
-futures-util = { workspace = true }
 trogonai-harness-agent = { workspace = true }
 trogonai-harness-auth = { workspace = true }
 trogonai-harness-config = { workspace = true }
