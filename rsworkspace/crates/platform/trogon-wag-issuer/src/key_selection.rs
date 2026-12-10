@@ -15,15 +15,18 @@ pub(crate) struct KeySelection<'a> {
 /// Chooses from the provider's versions, oldest first.
 ///
 /// A version signs once it has been published for [`PUBLISH_LEAD`], so every
-/// verifier's cached key set already holds it; the first version signs at
-/// once, since nothing can have cached its absence. A version that stopped
+/// verifier's cached key set already holds it; version 1 signs at once,
+/// since nothing can have cached its absence. The waiver follows the version
+/// number, not the list position: once version 1 is trimmed, the oldest held
+/// version may still be in its lead. A version that stopped
 /// signing stays published for [`RETAIN_AFTER_RETIREMENT`], and every newer
 /// version is published while it waits its turn. Over the cap, the oldest
 /// retired versions go first, then the furthest-out waiting ones.
 pub(crate) fn select_keys(versions: &[VerificationKey], now: SystemTime) -> Option<KeySelection<'_>> {
     let activation = |index: usize| {
-        let created = versions[index].created_at();
-        if index == 0 {
+        let key = &versions[index];
+        let created = key.created_at();
+        if key.version().get() == 1 {
             Some(created)
         } else {
             created.checked_add(PUBLISH_LEAD)

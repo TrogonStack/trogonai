@@ -73,3 +73,16 @@ fn the_cap_keeps_the_signing_version_and_drops_the_oldest_first() {
 fn nothing_to_choose_from_is_no_selection() {
     assert!(select_keys(&[], at(0)).is_none());
 }
+
+#[test]
+fn the_lead_waiver_belongs_to_version_one_not_the_oldest_held_version() {
+    // Version 1 trimmed while version 2 is still in its lead.
+    let held = vec![VerificationKey::new(
+        KeyVersion::new(2).unwrap(),
+        JwsAlgorithm::Es256,
+        vec![2],
+        at(0),
+    )];
+    assert_eq!(select_keys(&held, at(1)), None);
+    assert_eq!(select_keys(&held, at(24)).unwrap().signing.version().get(), 2);
+}

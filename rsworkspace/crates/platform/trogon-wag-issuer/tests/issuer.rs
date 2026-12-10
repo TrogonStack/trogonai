@@ -273,3 +273,14 @@ async fn a_key_set_custody_cannot_read_is_unavailable_and_never_cached() {
     let (status, cache, _) = get(&router(Arc::new(missing)), "/jwks.json").await;
     assert_eq!((status, cache.as_str()), (503, "no-store"));
 }
+
+#[tokio::test]
+async fn the_reported_expiry_is_the_grants_exp_even_mid_second() {
+    let fixture = fixture();
+    let agent = agent("acme");
+    let now = start() + Duration::from_millis(900);
+    let grant = fixture.issuer.issue(&request(&agent), now).await.unwrap();
+    let (_, claims) = verify(&fixture, grant.expose(), now).await;
+    let exp = claims["exp"].as_u64().unwrap();
+    assert_eq!(grant.expires_at(), SystemTime::UNIX_EPOCH + Duration::from_secs(exp));
+}
