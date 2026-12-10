@@ -43,6 +43,8 @@ use trogonai_proto::board::reservations::v1::ReservationEvent;
 
 use crate::{Family, Store, thread_revision::is_revision_conflict};
 
+#[cfg(test)]
+pub(crate) mod claim_pause_test_hook;
 mod constants;
 mod transfer;
 
@@ -242,31 +244,42 @@ impl Store {
                 fingerprint
             }
         };
+        // `None` means another write for the same owner holds the key under its own fingerprint.
+        let classify = |outcome: Reserved| match outcome {
+            Reserved::Acquired => Some(Claimed::Exclusive(Exclusive {
+                identity: identity.to_owned(),
+                owner: owner.to_owned(),
+                fingerprint,
+            })),
+            Reserved::Held => Some(Claimed::Held),
+            Reserved::Taken { owner: holder } if holder != owner => Some(Claimed::Taken),
+            Reserved::Taken { .. } => None,
+        };
         let mut outcome = self
             .reserve_fingerprinted(board, identity, owner, Some(fingerprint), legacy)
             .await?;
         for _ in 0..constants::ATTEMPTS {
-            match outcome {
-                Reserved::Acquired => {
-                    return Ok(Claimed::Exclusive(Exclusive {
-                        identity: identity.to_owned(),
-                        owner: owner.to_owned(),
-                        fingerprint,
-                    }));
-                }
-                Reserved::Held => return Ok(Claimed::Held),
-                Reserved::Taken { owner: holder } if holder != owner => return Ok(Claimed::Taken),
-                Reserved::Taken { .. } => {}
+            if let Some(claimed) = classify(outcome) {
+                return Ok(claimed);
             }
+            #[cfg(test)]
+            claim_pause_test_hook::wait(identity).await;
             match self.share(board, identity, owner).await? {
                 Some(shared) => return Ok(shared),
                 // The other write released the key first, so this one reserves it again.
                 None => {
+                    #[cfg(test)]
+                    claim_pause_test_hook::wait(identity).await;
                     outcome = self
                         .reserve_fingerprinted(board, identity, owner, Some(fingerprint), || async { Ok(None) })
                         .await?;
                 }
             }
+        }
+        // The last reservation is classified too: a key it acquired must be returned so the write
+        // can release it.
+        if let Some(claimed) = classify(outcome) {
+            return Ok(claimed);
         }
         Err(anyhow!("reservation kept changing under concurrent claims"))
     }

@@ -7,7 +7,7 @@ use board_domain::{
     thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadError},
 };
 
-use super::{Reserved, message_identity, reservation_id};
+use super::{Claimed, Reserved, claim_pause_test_hook, constants, message_identity, reservation_id};
 use crate::{Store, test_support::Server};
 use futures_util::StreamExt;
 use tokio::sync::Barrier;
@@ -407,5 +407,54 @@ async fn cancelling_a_transfer_excludes_its_late_claim_even_after_another_owner_
             .await?,
         Reserved::Held
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_claim_that_reserves_on_its_last_attempt_is_returned_for_release() -> Result<()> {
+    let (_server, store) = started().await;
+    let identity = "last-attempt";
+    let other_write = Some([7; 32]);
+    assert_eq!(
+        store
+            .reserve_fingerprinted(BOARD, identity, LEFT, other_write, none)
+            .await?,
+        Reserved::Acquired
+    );
+    let pause = claim_pause_test_hook::arm(identity);
+    let mut claim = Box::pin(store.claim(BOARD, identity, LEFT, None, none));
+    for attempt in 1..=constants::ATTEMPTS {
+        // The other write gives the key back before the share, so the share finds nobody.
+        tokio::select! {
+            () = pause.reached.notified() => {}
+            claimed = &mut claim => panic!("claim ended before attempt {attempt}: {claimed:?}"),
+        }
+        store.release(BOARD, identity, LEFT, other_write).await?;
+        pause.resume.notify_one();
+        // The other write takes the key again before every reservation but the last one.
+        tokio::select! {
+            () = pause.reached.notified() => {}
+            claimed = &mut claim => panic!("claim ended before attempt {attempt}: {claimed:?}"),
+        }
+        if attempt < constants::ATTEMPTS {
+            assert_eq!(
+                store
+                    .reserve_fingerprinted(BOARD, identity, LEFT, other_write, none)
+                    .await?,
+                Reserved::Acquired
+            );
+        }
+        pause.resume.notify_one();
+    }
+    let Claimed::Exclusive(claimed) = claim.await? else {
+        panic!("the last reservation acquired the key alone");
+    };
+    drop(pause);
+    assert_eq!(
+        store.reservation_holder(BOARD, identity, none).await?.as_deref(),
+        Some(LEFT)
+    );
+    store.release_exclusive(BOARD, &claimed).await?;
+    assert_eq!(store.reservation_holder(BOARD, identity, none).await?, None);
     Ok(())
 }
