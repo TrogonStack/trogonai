@@ -312,7 +312,9 @@ async fn import_teamless_root(
             no_sync: false,
         },
     };
-    store.append_thread(BOARD, &command, None).await?;
+    store
+        .append_thread_recorded(BOARD, &command, None, Some(&command.actor))
+        .await?;
     Ok(thread)
 }
 
