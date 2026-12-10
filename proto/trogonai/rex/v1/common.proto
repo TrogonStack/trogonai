@@ -1,0 +1,214 @@
+edition = "2024";
+
+package trogonai.rex.v1;
+
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+// RequestContext is the assertion and correlation block carried by every
+// request. The delivered subject supplies routing and identity; these fields
+// are only checked against that authoritative view.
+message RequestContext {
+  string host_id = 1;
+  string state_epoch = 2;
+  string request_id = 3;
+}
+
+// ProjectionFreshness names the exact event position a projection read
+// reflects, so a caller can stitch the reply to the event stream.
+message ProjectionFreshness {
+  string state_epoch = 1;
+  uint64 host_revision = 2;
+  google.protobuf.Timestamp observed_at = 3;
+  bool resyncing = 4;
+}
+
+// Principal is the subject-derived caller identity, never a body assertion.
+message Principal {
+  string kind = 1;
+  string id = 2;
+}
+
+enum BlockPlacement {
+  BLOCK_PLACEMENT_UNSPECIFIED = 0;
+  PLACED = 1;
+  DETACHED = 2;
+}
+
+enum ScreenFormat {
+  SCREEN_FORMAT_UNSPECIFIED = 0;
+  TEXT = 1;
+  HTML = 2;
+  VT = 3;
+}
+
+enum SplitDirection {
+  SPLIT_DIRECTION_UNSPECIFIED = 0;
+  HORIZONTAL = 1;
+  VERTICAL = 2;
+}
+
+enum SplitSide {
+  SPLIT_SIDE_UNSPECIFIED = 0;
+  BEFORE = 1;
+  AFTER = 2;
+}
+
+enum KeyAction {
+  KEY_ACTION_UNSPECIFIED = 0;
+  PRESS_RELEASE = 1;
+  PRESS = 2;
+  RELEASE = 3;
+  REPEAT = 4;
+}
+
+enum ProjectionState {
+  PROJECTION_STATE_UNSPECIFIED = 0;
+  REBUILDING = 1;
+  LIVE = 2;
+  RESYNCING = 3;
+}
+
+message ProcessIdentity {
+  uint64 pid = 1;
+  string name = 2;
+}
+
+message ChildExit {
+  int32 exit_code = 1;
+  string error = 2;
+}
+
+message BlockSpec {
+  string flavor = 1;
+  string display_name = 2;
+  google.protobuf.Struct options = 3;
+}
+
+message SplitSpec {
+  SplitDirection direction = 1;
+  LayoutNode before = 2;
+  LayoutNode after = 3;
+  double ratio = 4;
+}
+
+message LayoutNode {
+  oneof node {
+    BlockSpec block = 1;
+    SplitSpec split = 2;
+  }
+}
+
+message InitialWindow {
+  string display_name = 1;
+  LayoutNode layout = 2;
+}
+
+message SessionSummary {
+  string session_id = 1;
+  string display_name = 2;
+}
+
+message WindowSummary {
+  string window_id = 1;
+  string display_name = 2;
+  string focused_block_id = 3;
+  repeated string block_ids = 4;
+  bool active = 5;
+}
+
+message BlockSummary {
+  string block_id = 1;
+  string session_id = 2;
+  string window_id = 3;
+  string display_name = 4;
+  string creator_name = 5;
+  string flavor = 6;
+  string host_id = 7;
+  string owner_client_id = 8;
+  BlockPlacement placement = 9;
+}
+
+message ProgramStatusRecord {
+  string record_id = 1;
+  bool root = 2;
+  string state = 3;
+  string kind = 4;
+  string app = 5;
+  string effective_app = 6;
+  string title = 7;
+  string msg = 8;
+  uint32 progress = 9;
+  ProcessIdentity owner = 10;
+  google.protobuf.Timestamp updated_at = 11;
+}
+
+message ProgramStatusKey {
+  string record_id = 1;
+  bool root = 2;
+}
+
+message SessionView {
+  string session_id = 1;
+  string display_name = 2;
+  uint64 revision = 3;
+  string active_window_id = 4;
+  repeated WindowView windows = 5;
+}
+
+message WindowView {
+  string window_id = 1;
+  string display_name = 2;
+  string focused_block_id = 3;
+  string zoomed_block_id = 4;
+  string tiled_zoomed_block_id = 5;
+  repeated LayerView layers = 6;
+}
+
+message LayerView {
+  string layer_id = 1;
+  string kind = 2;
+  repeated double bounds = 3;
+  LayoutState layout = 4;
+  repeated BlockSummary blocks = 5;
+  string state = 6;
+}
+
+message LayoutState {
+  repeated double rect = 1;
+  oneof node {
+    string block_id = 2;
+    SplitView split = 3;
+  }
+}
+
+message SplitView {
+  string split_id = 1;
+  SplitDirection direction = 2;
+  double ratio = 3;
+  LayoutState before = 4;
+  LayoutState after = 5;
+}
+
+message HostSnapshot {
+  string host_id = 1;
+  string rex_instance_id = 2;
+  string rex_version = 3;
+  uint32 api_revision = 4;
+  repeated SessionSnapshot sessions = 5;
+}
+
+message SessionSnapshot {
+  string session_id = 1;
+  string display_name = 2;
+  uint64 session_revision = 3;
+  SessionView view = 4;
+  repeated BlockState blocks = 5;
+}
+
+message BlockState {
+  BlockSummary block = 1;
+  string cwd = 2;
+  ChildExit last_exit = 3;
+  repeated ProgramStatusRecord program_status = 4;
+}

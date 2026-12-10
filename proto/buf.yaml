@@ -28,6 +28,14 @@ lint:
   # which is what gives a generated client the types it needs to read an error
   # without being told out of band which ones to expect.
   ignore_only:
+    # The Rex adapter contract publishes its enum spellings (PLACED, TEXT,
+    # PRESS) and the RexAdapter service name as part of its wire contract.
+    ENUM_VALUE_PREFIX:
+      - trogonai/rex/v1/common.proto
+      - trogonai/rex/v1/events.proto
+      - trogonai/rex/v1/requests.proto
+    SERVICE_SUFFIX:
+      - trogonai/rex/v1/rex_adapter_service.proto
     # Preserve the public Board RPC message names and shared resource responses.
     RPC_REQUEST_STANDARD_NAME:
       - trogonai/board/v1/board.proto

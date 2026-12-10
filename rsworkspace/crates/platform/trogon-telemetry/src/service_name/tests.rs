@@ -33,6 +33,7 @@ fn as_str_returns_expected_values() {
     );
     assert_eq!(ServiceName::ChannelDownloaderSlack.as_str(), "channel-downloader-slack");
     assert_eq!(ServiceName::TrogonEgressProxy.as_str(), "trogon-egress-proxy");
+    assert_eq!(ServiceName::RexNats.as_str(), "rex-nats");
 }
 
 #[test]
@@ -59,4 +60,5 @@ fn display_delegates_to_as_str() {
         format!("{}", ServiceName::ChannelBridgeTelegram),
         "channel-bridge-telegram"
     );
+    assert_eq!(format!("{}", ServiceName::RexNats), "rex-nats");
 }

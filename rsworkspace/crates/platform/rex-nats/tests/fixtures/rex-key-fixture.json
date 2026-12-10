@@ -1,0 +1,864 @@
+{
+  "rex_version": "1.0.1",
+  "version": "1.0.1",
+  "api_revision": 31,
+  "captured_at": "2026-12-09T11:20:47Z",
+  "platform": "darwin_arm64",
+  "version_response": {
+    "rex_version": "1.0.1",
+    "platform": "darwin_arm64",
+    "commit": "fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0",
+    "built_at": "2026-12-03T16:21:45Z",
+    "dirty": false,
+    "api_revision": 31
+  },
+  "server_status": {
+    "pid": 1000,
+    "instance_id": "00000000-0000-4000-8000-0000000000b1",
+    "host_id": "00000000-0000-4000-8000-0000000000a1",
+    "started_at": "2026-12-08T21:33:47.331353Z",
+    "api_revision": 31,
+    "config_generation": 1,
+    "config_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "listener": {
+      "transport": "unix",
+      "admission": "peer_credentials"
+    }
+  },
+  "method": "block.event",
+  "transport": {
+    "cli": "rex api call -s <session_id> block.event <request>",
+    "request_shape": "{session_id, block_id, event: {type: key, payload: KeyEvent}}",
+    "response_shape": "{}",
+    "ordering": "Serialized with client.key on one Rex connection; the response means the block received the event, not that it finished handling it."
+  },
+  "capture": {
+    "session_id": "session:00000000-0000-7000-8000-000000000001",
+    "block_id": "block:00000000-0000-7000-8000-000000000002",
+    "method": "stty raw -echo; dd bs=64 count=1 of=<capture-file>; od -An -tx1 -v <capture-file>",
+    "controls": [
+      {
+        "input_hex": "0d",
+        "source": "com.superlogical.terminal.write",
+        "observed_bytes_hex": "0d"
+      },
+      {
+        "input_hex": "0a",
+        "source": "com.superlogical.terminal.write",
+        "observed_bytes_hex": "0a"
+      }
+    ],
+    "terminal_modes": {
+      "cursor_keys": false,
+      "keypad_keys": false,
+      "backarrow_key_mode": false,
+      "alt_esc_prefix": true,
+      "alt_sends_escape": false
+    },
+    "key_mode_context": "No client key mode was active. block.event bypasses Lua bindings and client key modes.",
+    "cleanup": {
+      "destroyed": true,
+      "method": "rex kill session:00000000-0000-7000-8000-000000000001",
+      "remaining_pre_existing_sessions": [
+        "session:00000000-0000-7000-8000-000000000003",
+        "session:00000000-0000-7000-8000-000000000004"
+      ]
+    }
+  },
+  "keys": [
+    {
+      "id": "enter",
+      "name": "Enter",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "enter",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "0d",
+        "escaped": "\r",
+        "length": 1
+      }
+    },
+    {
+      "id": "ctrl-c",
+      "name": "Ctrl-C",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "key_c",
+            "mods": "ctrl",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 99,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "03",
+        "escaped": "\u0003",
+        "length": 1
+      }
+    },
+    {
+      "id": "ctrl-d",
+      "name": "Ctrl-D",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "key_d",
+            "mods": "ctrl",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 100,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "04",
+        "escaped": "\u0004",
+        "length": 1
+      }
+    },
+    {
+      "id": "escape",
+      "name": "Escape",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "escape",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b",
+        "escaped": "\u001b",
+        "length": 1
+      }
+    },
+    {
+      "id": "tab",
+      "name": "Tab",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "tab",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 9,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "09",
+        "escaped": "\t",
+        "length": 1
+      }
+    },
+    {
+      "id": "backspace",
+      "name": "Backspace",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "backspace",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "7f",
+        "escaped": "\u007f",
+        "length": 1
+      }
+    },
+    {
+      "id": "arrow-up",
+      "name": "ArrowUp",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "arrow_up",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b5b41",
+        "escaped": "\u001b[A",
+        "length": 3
+      }
+    },
+    {
+      "id": "arrow-down",
+      "name": "ArrowDown",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "arrow_down",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b5b42",
+        "escaped": "\u001b[B",
+        "length": 3
+      }
+    },
+    {
+      "id": "arrow-left",
+      "name": "ArrowLeft",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "arrow_left",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b5b44",
+        "escaped": "\u001b[D",
+        "length": 3
+      }
+    },
+    {
+      "id": "arrow-right",
+      "name": "ArrowRight",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "arrow_right",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b5b43",
+        "escaped": "\u001b[C",
+        "length": 3
+      }
+    },
+    {
+      "id": "home",
+      "name": "Home",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "home",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b5b48",
+        "escaped": "\u001b[H",
+        "length": 3
+      }
+    },
+    {
+      "id": "end",
+      "name": "End",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "end",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b5b46",
+        "escaped": "\u001b[F",
+        "length": 3
+      }
+    },
+    {
+      "id": "page-up",
+      "name": "PageUp",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "page_up",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b5b357e",
+        "escaped": "\u001b[5~",
+        "length": 4
+      }
+    },
+    {
+      "id": "page-down",
+      "name": "PageDown",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "page_down",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b5b367e",
+        "escaped": "\u001b[6~",
+        "length": 4
+      }
+    },
+    {
+      "id": "f1",
+      "name": "F1",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "f1",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b4f50",
+        "escaped": "\u001bOP",
+        "length": 3
+      }
+    },
+    {
+      "id": "f2",
+      "name": "F2",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "f2",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b4f51",
+        "escaped": "\u001bOQ",
+        "length": 3
+      }
+    },
+    {
+      "id": "f3",
+      "name": "F3",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "f3",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b4f52",
+        "escaped": "\u001bOR",
+        "length": 3
+      }
+    },
+    {
+      "id": "f4",
+      "name": "F4",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "f4",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b4f53",
+        "escaped": "\u001bOS",
+        "length": 3
+      }
+    },
+    {
+      "id": "f5",
+      "name": "F5",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "f5",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b5b31357e",
+        "escaped": "\u001b[15~",
+        "length": 5
+      }
+    },
+    {
+      "id": "f6",
+      "name": "F6",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "f6",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b5b31377e",
+        "escaped": "\u001b[17~",
+        "length": 5
+      }
+    },
+    {
+      "id": "f7",
+      "name": "F7",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "f7",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b5b31387e",
+        "escaped": "\u001b[18~",
+        "length": 5
+      }
+    },
+    {
+      "id": "f8",
+      "name": "F8",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "f8",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b5b31397e",
+        "escaped": "\u001b[19~",
+        "length": 5
+      }
+    },
+    {
+      "id": "f9",
+      "name": "F9",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "f9",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b5b32307e",
+        "escaped": "\u001b[20~",
+        "length": 5
+      }
+    },
+    {
+      "id": "f10",
+      "name": "F10",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "f10",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b5b32317e",
+        "escaped": "\u001b[21~",
+        "length": 5
+      }
+    },
+    {
+      "id": "f11",
+      "name": "F11",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "f11",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b5b32337e",
+        "escaped": "\u001b[23~",
+        "length": 5
+      }
+    },
+    {
+      "id": "f12",
+      "name": "F12",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "f12",
+            "mods": "",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 0,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b5b32347e",
+        "escaped": "\u001b[24~",
+        "length": 5
+      }
+    },
+    {
+      "id": "alt-a",
+      "name": "Alt-A",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "key_a",
+            "mods": "alt",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 97,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b61",
+        "escaped": "\u001ba",
+        "length": 2
+      }
+    },
+    {
+      "id": "shift-tab",
+      "name": "Shift-Tab",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "tab",
+            "mods": "shift",
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": 9,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "1b5b5a",
+        "escaped": "\u001b[Z",
+        "length": 3
+      }
+    }
+  ],
+  "validation_probes": [
+    {
+      "id": "unknown-key",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "not_a_real_key"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "",
+        "escaped": "",
+        "length": 0
+      },
+      "result": "accepted with no output"
+    },
+    {
+      "id": "empty-payload",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {}
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "",
+        "escaped": "",
+        "length": 0
+      },
+      "result": "accepted with no output"
+    },
+    {
+      "id": "alt-a-consumed-text",
+      "request": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "block_id": "block:00000000-0000-7000-8000-000000000002",
+        "event": {
+          "type": "key",
+          "payload": {
+            "key": "key_a",
+            "mods": "alt",
+            "consumed_mods": "alt",
+            "text": "å",
+            "unshifted_codepoint": 97,
+            "composing": false,
+            "action": "press"
+          }
+        }
+      },
+      "response": {},
+      "observed_bytes": {
+        "hex": "c3a5",
+        "escaped": "å",
+        "length": 2
+      },
+      "result": "Option as text, not an Escape-prefixed Alt key"
+    }
+  ]
+}

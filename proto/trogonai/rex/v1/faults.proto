@@ -1,0 +1,252 @@
+edition = "2024";
+
+package trogonai.rex.v1;
+
+import "trogon/error/v1alpha1/options.proto";
+
+// Typed error templates for the ADR 0016 error channel.
+//
+// These messages are schema-only. What travels is one complete
+// google.rpc.Status whose ErrorInfo uses the declared reason and the
+// trogonai.rex.v1 domain. They exist so the reason vocabulary is part of the
+// contract rather than prose in an implementation.
+
+message PrincipalMissingError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "PRINCIPAL_MISSING"
+    message: "The request subject carried no principal tokens."
+    code: UNAUTHENTICATED
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message PrincipalInvalidError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "PRINCIPAL_INVALID"
+    message: "The request subject's principal tokens are malformed."
+    code: UNAUTHENTICATED
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message MethodNotAllowedError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "METHOD_NOT_ALLOWED"
+    message: "This principal is not authorized for the requested method and target."
+    code: PERMISSION_DENIED
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message InputNotAllowedError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "INPUT_NOT_ALLOWED"
+    message: "Input is not authorized for this block."
+    code: PERMISSION_DENIED
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message HostNotFoundError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "HOST_NOT_FOUND"
+    message: "This adapter does not serve the addressed host."
+    code: NOT_FOUND
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message TargetMismatchError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "TARGET_MISMATCH"
+    message: "The subject target and payload target differ."
+    code: INVALID_ARGUMENT
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message SessionNotFoundError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "SESSION_NOT_FOUND"
+    message: "The addressed session is unknown."
+    code: NOT_FOUND
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message WindowNotFoundError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "WINDOW_NOT_FOUND"
+    message: "The addressed window is unknown."
+    code: NOT_FOUND
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message BlockNotFoundError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "BLOCK_NOT_FOUND"
+    message: "The addressed block is unknown."
+    code: NOT_FOUND
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message BlobNotFoundError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "BLOB_NOT_FOUND"
+    message: "The screen continuation blob is unknown or expired."
+    code: NOT_FOUND
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message RequestMalformedError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "REQUEST_MALFORMED"
+    message: "The request payload is malformed or its layout is invalid."
+    code: INVALID_ARGUMENT
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message RexBadRequestError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "REX_BAD_REQUEST"
+    message: "Rex rejected the mapped request as a bad request."
+    code: INVALID_ARGUMENT
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message RexNotFoundError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "REX_NOT_FOUND"
+    message: "Rex reported the addressed resource as absent."
+    code: NOT_FOUND
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message RexConflictError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "REX_CONFLICT"
+    message: "Rex reported a conflicting state transition."
+    code: ABORTED
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message RexMethodUnsupportedError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "REX_METHOD_UNSUPPORTED"
+    message: "The connected Rex build does not support this method."
+    code: UNIMPLEMENTED
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message RexLimitReachedError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "REX_LIMIT_REACHED"
+    message: "Rex or the adapter rejected the request at a configured limit."
+    code: RESOURCE_EXHAUSTED
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message RexUnavailableError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "REX_UNAVAILABLE"
+    message: "Rex is temporarily unavailable."
+    code: UNAVAILABLE
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message RexClientUnavailableError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "REX_CLIENT_UNAVAILABLE"
+    message: "The Rex client needed for this operation is unavailable."
+    code: UNAVAILABLE
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message RexRefusedError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "REX_REFUSED"
+    message: "Rex refused the operation."
+    code: PERMISSION_DENIED
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message AdapterResyncingError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "ADAPTER_RESYNCING"
+    message: "The adapter is rebuilding state and cannot serve this request yet."
+    code: UNAVAILABLE
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message RexTimeoutError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "REX_TIMEOUT"
+    message: "The Rex call exceeded its deadline; its effect may be unknown."
+    code: DEADLINE_EXCEEDED
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message SnapshotExpiredError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "SNAPSHOT_EXPIRED"
+    message: "The pinned snapshot expired; start a new snapshot."
+    code: FAILED_PRECONDITION
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message StateEpochMismatchError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "STATE_EPOCH_MISMATCH"
+    message: "The state epoch changed during the operation; restart the snapshot."
+    code: FAILED_PRECONDITION
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message HostInternalError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.rex.v1"
+    reason: "HOST_INTERNAL"
+    message: "The adapter broke one of its own invariants."
+    code: INTERNAL
+    visibility: VISIBILITY_PUBLIC
+  };
+}

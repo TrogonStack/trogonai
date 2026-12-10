@@ -1,0 +1,1566 @@
+asyncapi: 3.0.0
+id: urn:trogonai:rex:nats:v1
+
+# Payload $refs resolve to the schema components below. Each component's
+# x-protobuf-message and x-protobuf-source name the authoritative Protobuf
+# message and source file. Package and message names must match the rex-nats
+# crate's .proto files; adjust these references when those names are finalized.
+
+info:
+  title: Rex terminal server NATS binding
+  version: 1.0.0
+  description: |
+    Binds the first-party RexAdapter Protobuf service to NATS for one Rex
+    terminal server. The application sends requests on the documented request
+    channels and receives normalized events and live signals on the event and
+    signal channels.
+
+    The subject contract version is v1. The NATS micro service version is
+    1.0.0. The Rex API revision is negotiated with the server and reported by
+    GetHostStatus. The Protobuf schema package is trogonai.rex.v1. These
+    versions are independent.
+
+    host_alias is an operator-configured, token-safe routing alias. Rex's
+    server.status.host_id is carried in payloads and GetHostStatus, never in a
+    subject. The principal is derived from the kind and id subject tokens.
+
+    Requests and replies use Core NATS request/reply. Replies go only to the
+    caller-generated _INBOX.rex.{kind}.{id}.{random} address and are never
+    captured by a stream. REX_EVENTS captures only
+    rex.v1.host.*.events.> with JetStream Limits retention and is provisioned
+    by the operator. Signals are Core-only hints, not a correctness path.
+
+    Standard NATS micro discovery uses $SRV.PING.RexAdapter and
+    $SRV.INFO.RexAdapter. Discovery metadata carries no screen, input, or
+    credential data and is outside this application payload contract.
+
+    SendInput, SendKeys, and ReadScreen require an explicit grant for the
+    principal on the target block or an authorized session scope. NATS subject
+    permissions and the adapter method-and-target authorizer both enforce the
+    grant. Screen contents, input text, keystrokes, and terminal write payloads
+    never enter streams, logs, traces, or error details.
+
+    Payload references below are Protobuf source references, not a second
+    hand-maintained schema. The package and message names must match the
+    rex-nats crate's .proto files. If the crate uses different file names, update
+    the file portion of each $ref without changing the message contract.
+
+defaultContentType: application/protobuf
+
+servers:
+  tenantAccount:
+    host: '{NATS_URL}'
+    protocol: nats
+    protocolVersion: '2.14'
+    description: |
+      Tenant NATS account with TLS and operator-mode admission. Each adapter,
+      operator, dashboard, and agent is authenticated as its own principal.
+    variables:
+      NATS_URL:
+        default: nats://127.0.0.1:4222
+        description: Operator-supplied NATS connection URL.
+    bindings:
+      nats: {}
+
+x-nats-version: v1
+x-nats-service:
+  name: RexAdapter
+  version: 1.0.0
+  protobufPackage: trogonai.rex.v1
+  queueGroup: q
+  discovery:
+    ping: $SRV.PING.RexAdapter
+    info: $SRV.INFO.RexAdapter
+x-nats-stream:
+  name: REX_EVENTS
+  subjects:
+    - rex.v1.host.*.events.>
+  retention: limits
+  storage: file
+  replicas: 3
+  maxAge: 168h
+  maxBytes: 10737418240
+  maxMsgSize: 1048576
+  discard: old
+  duplicateWindow: 2m
+  provisioning: operator
+  acknowledgement: required-before-projection
+x-nats-headers:
+  contentType: application/protobuf
+  request:
+    - Content-Type
+    - traceparent
+    - tracestate
+    - baggage
+  reply:
+    - Content-Type
+    - Nats-Service-Error-Code
+    - Nats-Service-Error
+    - traceparent
+    - tracestate
+    - baggage
+  event:
+    - Content-Type
+    - Nats-Msg-Id
+    - traceparent
+    - tracestate
+    - baggage
+  errorBody: google.rpc.Status
+  errorInfoDomain: trogonai.rex.v1
+  claimCheck:
+    screen:
+      blobId: ReadScreenResponse.blob_id and ReadScreenRequest.blob_id
+      offset: ReadScreenRequest.offset
+      maxBytes: ReadScreenRequest.max_bytes
+      lifetime: Rex blob lifetime
+    snapshot:
+      snapshotId: GetStateSnapshotResponse.snapshot_id and GetStateSnapshotRequest.snapshot_id
+      part: GetStateSnapshotRequest.part
+      lifetime: 60s
+
+channels:
+  replyInbox:
+    address: _INBOX.rex.{kind}.{id}.{random}
+    description: |
+      Caller-generated Core NATS reply inbox. The adapter verifies that this
+      address belongs to the principal derived from the request subject.
+    parameters:
+      kind:
+        $ref: '#/components/parameters/principalKind'
+      id:
+        $ref: '#/components/parameters/principalId'
+      random:
+        $ref: '#/components/parameters/inboxRandom'
+    messages:
+      ListSessionsResponse:
+        $ref: '#/components/messages/ListSessionsResponse'
+      OpenSessionResponse:
+        $ref: '#/components/messages/OpenSessionResponse'
+      GetHostStatusResponse:
+        $ref: '#/components/messages/GetHostStatusResponse'
+      GetStateSnapshotResponse:
+        $ref: '#/components/messages/GetStateSnapshotResponse'
+      ListWindowsResponse:
+        $ref: '#/components/messages/ListWindowsResponse'
+      ListBlocksResponse:
+        $ref: '#/components/messages/ListBlocksResponse'
+      OpenWindowResponse:
+        $ref: '#/components/messages/OpenWindowResponse'
+      OpenPaneResponse:
+        $ref: '#/components/messages/OpenPaneResponse'
+      CloseSessionResponse:
+        $ref: '#/components/messages/CloseSessionResponse'
+      RenameSessionResponse:
+        $ref: '#/components/messages/RenameSessionResponse'
+      CloseWindowResponse:
+        $ref: '#/components/messages/CloseWindowResponse'
+      RenameWindowResponse:
+        $ref: '#/components/messages/RenameWindowResponse'
+      CloseBlockResponse:
+        $ref: '#/components/messages/CloseBlockResponse'
+      ReadScreenResponse:
+        $ref: '#/components/messages/ReadScreenResponse'
+      SendInputResponse:
+        $ref: '#/components/messages/SendInputResponse'
+      SendKeysResponse:
+        $ref: '#/components/messages/SendKeysResponse'
+      RenameBlockResponse:
+        $ref: '#/components/messages/RenameBlockResponse'
+      GetProgramStatusResponse:
+        $ref: '#/components/messages/GetProgramStatusResponse'
+      ServiceError:
+        $ref: '#/components/messages/ServiceError'
+
+  hostListSessions:
+    address: rex.v1.host.{host_alias}.requests.{kind}.{id}.RexAdapter.ListSessions
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      kind:
+        $ref: '#/components/parameters/principalKind'
+      id:
+        $ref: '#/components/parameters/principalId'
+    x-nats-delivery: core-request-reply
+    messages:
+      ListSessionsRequest:
+        $ref: '#/components/messages/ListSessionsRequest'
+
+  hostOpenSession:
+    address: rex.v1.host.{host_alias}.requests.{kind}.{id}.RexAdapter.OpenSession
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      kind:
+        $ref: '#/components/parameters/principalKind'
+      id:
+        $ref: '#/components/parameters/principalId'
+    x-nats-delivery: core-request-reply
+    messages:
+      OpenSessionRequest:
+        $ref: '#/components/messages/OpenSessionRequest'
+
+  hostGetHostStatus:
+    address: rex.v1.host.{host_alias}.requests.{kind}.{id}.RexAdapter.GetHostStatus
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      kind:
+        $ref: '#/components/parameters/principalKind'
+      id:
+        $ref: '#/components/parameters/principalId'
+    x-nats-delivery: core-request-reply
+    messages:
+      GetHostStatusRequest:
+        $ref: '#/components/messages/GetHostStatusRequest'
+
+  hostGetStateSnapshot:
+    address: rex.v1.host.{host_alias}.requests.{kind}.{id}.RexAdapter.GetStateSnapshot
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      kind:
+        $ref: '#/components/parameters/principalKind'
+      id:
+        $ref: '#/components/parameters/principalId'
+    x-nats-delivery: core-request-reply
+    messages:
+      GetStateSnapshotRequest:
+        $ref: '#/components/messages/GetStateSnapshotRequest'
+
+  sessionGetStateSnapshot:
+    address: rex.v1.host.{host_alias}.requests.{kind}.{id}.session.{session_key}.RexAdapter.GetStateSnapshot
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      kind:
+        $ref: '#/components/parameters/principalKind'
+      id:
+        $ref: '#/components/parameters/principalId'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+    x-nats-delivery: core-request-reply
+    messages:
+      GetStateSnapshotRequest:
+        $ref: '#/components/messages/GetStateSnapshotRequest'
+
+  sessionListWindows:
+    address: rex.v1.host.{host_alias}.requests.{kind}.{id}.session.{session_key}.RexAdapter.ListWindows
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      kind:
+        $ref: '#/components/parameters/principalKind'
+      id:
+        $ref: '#/components/parameters/principalId'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+    x-nats-delivery: core-request-reply
+    messages:
+      ListWindowsRequest:
+        $ref: '#/components/messages/ListWindowsRequest'
+
+  sessionListBlocks:
+    address: rex.v1.host.{host_alias}.requests.{kind}.{id}.session.{session_key}.RexAdapter.ListBlocks
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      kind:
+        $ref: '#/components/parameters/principalKind'
+      id:
+        $ref: '#/components/parameters/principalId'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+    x-nats-delivery: core-request-reply
+    messages:
+      ListBlocksRequest:
+        $ref: '#/components/messages/ListBlocksRequest'
+
+  sessionOpenWindow:
+    address: rex.v1.host.{host_alias}.requests.{kind}.{id}.session.{session_key}.RexAdapter.OpenWindow
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      kind:
+        $ref: '#/components/parameters/principalKind'
+      id:
+        $ref: '#/components/parameters/principalId'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+    x-nats-delivery: core-request-reply
+    messages:
+      OpenWindowRequest:
+        $ref: '#/components/messages/OpenWindowRequest'
+
+  sessionOpenPane:
+    address: rex.v1.host.{host_alias}.requests.{kind}.{id}.session.{session_key}.RexAdapter.OpenPane
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      kind:
+        $ref: '#/components/parameters/principalKind'
+      id:
+        $ref: '#/components/parameters/principalId'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+    x-nats-delivery: core-request-reply
+    messages:
+      OpenPaneRequest:
+        $ref: '#/components/messages/OpenPaneRequest'
+
+  sessionCloseSession:
+    address: rex.v1.host.{host_alias}.requests.{kind}.{id}.session.{session_key}.RexAdapter.CloseSession
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      kind:
+        $ref: '#/components/parameters/principalKind'
+      id:
+        $ref: '#/components/parameters/principalId'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+    x-nats-delivery: core-request-reply
+    messages:
+      CloseSessionRequest:
+        $ref: '#/components/messages/CloseSessionRequest'
+
+  sessionRenameSession:
+    address: rex.v1.host.{host_alias}.requests.{kind}.{id}.session.{session_key}.RexAdapter.RenameSession
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      kind:
+        $ref: '#/components/parameters/principalKind'
+      id:
+        $ref: '#/components/parameters/principalId'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+    x-nats-delivery: core-request-reply
+    messages:
+      RenameSessionRequest:
+        $ref: '#/components/messages/RenameSessionRequest'
+
+  windowCloseWindow:
+    address: rex.v1.host.{host_alias}.requests.{kind}.{id}.window.{window_key}.RexAdapter.CloseWindow
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      kind:
+        $ref: '#/components/parameters/principalKind'
+      id:
+        $ref: '#/components/parameters/principalId'
+      window_key:
+        $ref: '#/components/parameters/windowKey'
+    x-nats-delivery: core-request-reply
+    messages:
+      CloseWindowRequest:
+        $ref: '#/components/messages/CloseWindowRequest'
+
+  windowRenameWindow:
+    address: rex.v1.host.{host_alias}.requests.{kind}.{id}.window.{window_key}.RexAdapter.RenameWindow
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      kind:
+        $ref: '#/components/parameters/principalKind'
+      id:
+        $ref: '#/components/parameters/principalId'
+      window_key:
+        $ref: '#/components/parameters/windowKey'
+    x-nats-delivery: core-request-reply
+    messages:
+      RenameWindowRequest:
+        $ref: '#/components/messages/RenameWindowRequest'
+
+  blockCloseBlock:
+    address: rex.v1.host.{host_alias}.requests.{kind}.{id}.block.{block_key}.RexAdapter.CloseBlock
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      kind:
+        $ref: '#/components/parameters/principalKind'
+      id:
+        $ref: '#/components/parameters/principalId'
+      block_key:
+        $ref: '#/components/parameters/blockKey'
+    x-nats-delivery: core-request-reply
+    messages:
+      CloseBlockRequest:
+        $ref: '#/components/messages/CloseBlockRequest'
+
+  blockReadScreen:
+    address: rex.v1.host.{host_alias}.requests.{kind}.{id}.block.{block_key}.RexAdapter.ReadScreen
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      kind:
+        $ref: '#/components/parameters/principalKind'
+      id:
+        $ref: '#/components/parameters/principalId'
+      block_key:
+        $ref: '#/components/parameters/blockKey'
+    x-nats-delivery: core-request-reply
+    x-nats-access: explicit-target-grant
+    messages:
+      ReadScreenRequest:
+        $ref: '#/components/messages/ReadScreenRequest'
+
+  blockSendInput:
+    address: rex.v1.host.{host_alias}.requests.{kind}.{id}.block.{block_key}.RexAdapter.SendInput
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      kind:
+        $ref: '#/components/parameters/principalKind'
+      id:
+        $ref: '#/components/parameters/principalId'
+      block_key:
+        $ref: '#/components/parameters/blockKey'
+    x-nats-delivery: core-request-reply
+    x-nats-access: explicit-target-grant
+    messages:
+      SendInputRequest:
+        $ref: '#/components/messages/SendInputRequest'
+
+  blockSendKeys:
+    address: rex.v1.host.{host_alias}.requests.{kind}.{id}.block.{block_key}.RexAdapter.SendKeys
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      kind:
+        $ref: '#/components/parameters/principalKind'
+      id:
+        $ref: '#/components/parameters/principalId'
+      block_key:
+        $ref: '#/components/parameters/blockKey'
+    x-nats-delivery: core-request-reply
+    x-nats-access: explicit-target-grant
+    messages:
+      SendKeysRequest:
+        $ref: '#/components/messages/SendKeysRequest'
+
+  blockRenameBlock:
+    address: rex.v1.host.{host_alias}.requests.{kind}.{id}.block.{block_key}.RexAdapter.RenameBlock
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      kind:
+        $ref: '#/components/parameters/principalKind'
+      id:
+        $ref: '#/components/parameters/principalId'
+      block_key:
+        $ref: '#/components/parameters/blockKey'
+    x-nats-delivery: core-request-reply
+    messages:
+      RenameBlockRequest:
+        $ref: '#/components/messages/RenameBlockRequest'
+
+  blockGetProgramStatus:
+    address: rex.v1.host.{host_alias}.requests.{kind}.{id}.block.{block_key}.RexAdapter.GetProgramStatus
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      kind:
+        $ref: '#/components/parameters/principalKind'
+      id:
+        $ref: '#/components/parameters/principalId'
+      block_key:
+        $ref: '#/components/parameters/blockKey'
+    x-nats-delivery: core-request-reply
+    messages:
+      GetProgramStatusRequest:
+        $ref: '#/components/messages/GetProgramStatusRequest'
+
+  adapterStarted:
+    address: rex.v1.host.{host_alias}.events.adapter.started
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+    x-nats-delivery: jetstream
+    x-nats-stream: REX_EVENTS
+    x-nats-event-type: started
+    messages:
+      EventEnvelope:
+        $ref: '#/components/messages/EventEnvelope'
+
+  adapterStateReset:
+    address: rex.v1.host.{host_alias}.events.adapter.state_reset
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+    x-nats-delivery: jetstream
+    x-nats-stream: REX_EVENTS
+    x-nats-event-type: state_reset
+    messages:
+      EventEnvelope:
+        $ref: '#/components/messages/EventEnvelope'
+
+  adapterStopping:
+    address: rex.v1.host.{host_alias}.events.adapter.stopping
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+    x-nats-delivery: jetstream
+    x-nats-stream: REX_EVENTS
+    x-nats-event-type: stopping
+    messages:
+      EventEnvelope:
+        $ref: '#/components/messages/EventEnvelope'
+
+  sessionCreated:
+    address: rex.v1.host.{host_alias}.events.session.{session_key}.created
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+    x-nats-delivery: jetstream
+    x-nats-stream: REX_EVENTS
+    x-nats-event-type: session.created
+    messages:
+      EventEnvelope:
+        $ref: '#/components/messages/EventEnvelope'
+
+  sessionDestroyed:
+    address: rex.v1.host.{host_alias}.events.session.{session_key}.destroyed
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+    x-nats-delivery: jetstream
+    x-nats-stream: REX_EVENTS
+    x-nats-event-type: session.destroyed
+    messages:
+      EventEnvelope:
+        $ref: '#/components/messages/EventEnvelope'
+
+  sessionRenamed:
+    address: rex.v1.host.{host_alias}.events.session.{session_key}.renamed
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+    x-nats-delivery: jetstream
+    x-nats-stream: REX_EVENTS
+    x-nats-event-type: session.renamed
+    messages:
+      EventEnvelope:
+        $ref: '#/components/messages/EventEnvelope'
+
+  sessionViewChanged:
+    address: rex.v1.host.{host_alias}.events.session.{session_key}.view_changed
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+    x-nats-delivery: jetstream
+    x-nats-stream: REX_EVENTS
+    x-nats-event-type: session.view_changed
+    messages:
+      EventEnvelope:
+        $ref: '#/components/messages/EventEnvelope'
+
+  sessionResyncRequired:
+    address: rex.v1.host.{host_alias}.events.session.{session_key}.resync_required
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+    x-nats-delivery: jetstream
+    x-nats-stream: REX_EVENTS
+    x-nats-event-type: session.resync_required
+    messages:
+      EventEnvelope:
+        $ref: '#/components/messages/EventEnvelope'
+
+  windowCreated:
+    address: rex.v1.host.{host_alias}.events.session.{session_key}.window.{window_key}.created
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+      window_key:
+        $ref: '#/components/parameters/windowKey'
+    x-nats-delivery: jetstream
+    x-nats-stream: REX_EVENTS
+    x-nats-event-type: window.created
+    messages:
+      EventEnvelope:
+        $ref: '#/components/messages/EventEnvelope'
+
+  windowClosed:
+    address: rex.v1.host.{host_alias}.events.session.{session_key}.window.{window_key}.closed
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+      window_key:
+        $ref: '#/components/parameters/windowKey'
+    x-nats-delivery: jetstream
+    x-nats-stream: REX_EVENTS
+    x-nats-event-type: window.closed
+    messages:
+      EventEnvelope:
+        $ref: '#/components/messages/EventEnvelope'
+
+  windowRenamed:
+    address: rex.v1.host.{host_alias}.events.session.{session_key}.window.{window_key}.renamed
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+      window_key:
+        $ref: '#/components/parameters/windowKey'
+    x-nats-delivery: jetstream
+    x-nats-stream: REX_EVENTS
+    x-nats-event-type: window.renamed
+    messages:
+      EventEnvelope:
+        $ref: '#/components/messages/EventEnvelope'
+
+  windowActiveChanged:
+    address: rex.v1.host.{host_alias}.events.session.{session_key}.window.{window_key}.active_changed
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+      window_key:
+        $ref: '#/components/parameters/windowKey'
+    x-nats-delivery: jetstream
+    x-nats-stream: REX_EVENTS
+    x-nats-event-type: window.active_changed
+    messages:
+      EventEnvelope:
+        $ref: '#/components/messages/EventEnvelope'
+
+  blockCreated:
+    address: rex.v1.host.{host_alias}.events.session.{session_key}.block.{block_key}.created
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+      block_key:
+        $ref: '#/components/parameters/blockKey'
+    x-nats-delivery: jetstream
+    x-nats-stream: REX_EVENTS
+    x-nats-event-type: block.created
+    messages:
+      EventEnvelope:
+        $ref: '#/components/messages/EventEnvelope'
+
+  blockClosed:
+    address: rex.v1.host.{host_alias}.events.session.{session_key}.block.{block_key}.closed
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+      block_key:
+        $ref: '#/components/parameters/blockKey'
+    x-nats-delivery: jetstream
+    x-nats-stream: REX_EVENTS
+    x-nats-event-type: block.closed
+    messages:
+      EventEnvelope:
+        $ref: '#/components/messages/EventEnvelope'
+
+  blockRenamed:
+    address: rex.v1.host.{host_alias}.events.session.{session_key}.block.{block_key}.renamed
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+      block_key:
+        $ref: '#/components/parameters/blockKey'
+    x-nats-delivery: jetstream
+    x-nats-stream: REX_EVENTS
+    x-nats-event-type: block.renamed
+    messages:
+      EventEnvelope:
+        $ref: '#/components/messages/EventEnvelope'
+
+  blockCwdChanged:
+    address: rex.v1.host.{host_alias}.events.session.{session_key}.block.{block_key}.cwd_changed
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+      block_key:
+        $ref: '#/components/parameters/blockKey'
+    x-nats-delivery: jetstream
+    x-nats-stream: REX_EVENTS
+    x-nats-event-type: block.cwd_changed
+    messages:
+      EventEnvelope:
+        $ref: '#/components/messages/EventEnvelope'
+
+  blockChildExited:
+    address: rex.v1.host.{host_alias}.events.session.{session_key}.block.{block_key}.child_exited
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+      block_key:
+        $ref: '#/components/parameters/blockKey'
+    x-nats-delivery: jetstream
+    x-nats-stream: REX_EVENTS
+    x-nats-event-type: block.child_exited
+    messages:
+      EventEnvelope:
+        $ref: '#/components/messages/EventEnvelope'
+
+  programStatusChanged:
+    address: rex.v1.host.{host_alias}.events.session.{session_key}.block.{block_key}.program_status.changed
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+      block_key:
+        $ref: '#/components/parameters/blockKey'
+    x-nats-delivery: jetstream
+    x-nats-stream: REX_EVENTS
+    x-nats-event-type: program_status.changed
+    messages:
+      EventEnvelope:
+        $ref: '#/components/messages/EventEnvelope'
+
+  programStatusRemoved:
+    address: rex.v1.host.{host_alias}.events.session.{session_key}.block.{block_key}.program_status.removed
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+      session_key:
+        $ref: '#/components/parameters/sessionKey'
+      block_key:
+        $ref: '#/components/parameters/blockKey'
+    x-nats-delivery: jetstream
+    x-nats-stream: REX_EVENTS
+    x-nats-event-type: program_status.removed
+    messages:
+      EventEnvelope:
+        $ref: '#/components/messages/EventEnvelope'
+
+  heartbeat:
+    address: rex.v1.host.{host_alias}.signals.heartbeat
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+    x-nats-delivery: core-signal
+    messages:
+      Heartbeat:
+        $ref: '#/components/messages/Heartbeat'
+
+  screenInvalidated:
+    address: rex.v1.host.{host_alias}.signals.screen_invalidated
+    parameters:
+      host_alias:
+        $ref: '#/components/parameters/hostAlias'
+    x-nats-delivery: core-signal
+    messages:
+      ScreenInvalidated:
+        $ref: '#/components/messages/ScreenInvalidated'
+
+operations:
+  receiveListSessions:
+    action: receive
+    channel:
+      $ref: '#/channels/hostListSessions'
+    summary: List sessions and the projection freshness of the answer.
+    bindings:
+      nats:
+        queue: q
+        bindingVersion: 0.1.0
+    reply:
+      channel:
+        $ref: '#/channels/replyInbox'
+      messages:
+        - $ref: '#/components/messages/ListSessionsResponse'
+        - $ref: '#/components/messages/ServiceError'
+
+  receiveOpenSession:
+    action: receive
+    channel:
+      $ref: '#/channels/hostOpenSession'
+    summary: Create a session with an idempotency key namespaced by principal.
+    bindings:
+      nats:
+        queue: q
+        bindingVersion: 0.1.0
+    reply:
+      channel:
+        $ref: '#/channels/replyInbox'
+      messages:
+        - $ref: '#/components/messages/OpenSessionResponse'
+        - $ref: '#/components/messages/ServiceError'
+
+  receiveGetHostStatus:
+    action: receive
+    channel:
+      $ref: '#/channels/hostGetHostStatus'
+    summary: Return Rex and adapter identity, API revision, and projection state.
+    bindings:
+      nats:
+        queue: q
+        bindingVersion: 0.1.0
+    reply:
+      channel:
+        $ref: '#/channels/replyInbox'
+      messages:
+        - $ref: '#/components/messages/GetHostStatusResponse'
+        - $ref: '#/components/messages/ServiceError'
+
+  receiveHostGetStateSnapshot:
+    action: receive
+    channel:
+      $ref: '#/channels/hostGetStateSnapshot'
+    summary: Return one page of an immutable host snapshot.
+    bindings:
+      nats:
+        queue: q
+        bindingVersion: 0.1.0
+    reply:
+      channel:
+        $ref: '#/channels/replyInbox'
+      messages:
+        - $ref: '#/components/messages/GetStateSnapshotResponse'
+        - $ref: '#/components/messages/ServiceError'
+
+  receiveSessionGetStateSnapshot:
+    action: receive
+    channel:
+      $ref: '#/channels/sessionGetStateSnapshot'
+    summary: Return one page of an immutable snapshot for the subject session.
+    bindings:
+      nats:
+        queue: q
+        bindingVersion: 0.1.0
+    reply:
+      channel:
+        $ref: '#/channels/replyInbox'
+      messages:
+        - $ref: '#/components/messages/GetStateSnapshotResponse'
+        - $ref: '#/components/messages/ServiceError'
+
+  receiveListWindows:
+    action: receive
+    channel:
+      $ref: '#/channels/sessionListWindows'
+    summary: List ordered windows and focus for the subject session.
+    bindings:
+      nats:
+        queue: q
+        bindingVersion: 0.1.0
+    reply:
+      channel:
+        $ref: '#/channels/replyInbox'
+      messages:
+        - $ref: '#/components/messages/ListWindowsResponse'
+        - $ref: '#/components/messages/ServiceError'
+
+  receiveListBlocks:
+    action: receive
+    channel:
+      $ref: '#/channels/sessionListBlocks'
+    summary: List placed and detached blocks for the subject session.
+    bindings:
+      nats:
+        queue: q
+        bindingVersion: 0.1.0
+    reply:
+      channel:
+        $ref: '#/channels/replyInbox'
+      messages:
+        - $ref: '#/components/messages/ListBlocksResponse'
+        - $ref: '#/components/messages/ServiceError'
+
+  receiveOpenWindow:
+    action: receive
+    channel:
+      $ref: '#/channels/sessionOpenWindow'
+    summary: Open a Rex window, which is the caller-facing tab operation.
+    bindings:
+      nats:
+        queue: q
+        bindingVersion: 0.1.0
+    reply:
+      channel:
+        $ref: '#/channels/replyInbox'
+      messages:
+        - $ref: '#/components/messages/OpenWindowResponse'
+        - $ref: '#/components/messages/ServiceError'
+
+  receiveOpenPane:
+    action: receive
+    channel:
+      $ref: '#/channels/sessionOpenPane'
+    summary: Create one or more blocks in a split in the subject session.
+    bindings:
+      nats:
+        queue: q
+        bindingVersion: 0.1.0
+    reply:
+      channel:
+        $ref: '#/channels/replyInbox'
+      messages:
+        - $ref: '#/components/messages/OpenPaneResponse'
+        - $ref: '#/components/messages/ServiceError'
+
+  receiveCloseSession:
+    action: receive
+    channel:
+      $ref: '#/channels/sessionCloseSession'
+    summary: Close the subject session without an automatic retry.
+    bindings:
+      nats:
+        queue: q
+        bindingVersion: 0.1.0
+    reply:
+      channel:
+        $ref: '#/channels/replyInbox'
+      messages:
+        - $ref: '#/components/messages/CloseSessionResponse'
+        - $ref: '#/components/messages/ServiceError'
+
+  receiveRenameSession:
+    action: receive
+    channel:
+      $ref: '#/channels/sessionRenameSession'
+    summary: Rename the subject session with an optional expected revision.
+    bindings:
+      nats:
+        queue: q
+        bindingVersion: 0.1.0
+    reply:
+      channel:
+        $ref: '#/channels/replyInbox'
+      messages:
+        - $ref: '#/components/messages/RenameSessionResponse'
+        - $ref: '#/components/messages/ServiceError'
+
+  receiveCloseWindow:
+    action: receive
+    channel:
+      $ref: '#/channels/windowCloseWindow'
+    summary: Close the subject window without an automatic retry.
+    bindings:
+      nats:
+        queue: q
+        bindingVersion: 0.1.0
+    reply:
+      channel:
+        $ref: '#/channels/replyInbox'
+      messages:
+        - $ref: '#/components/messages/CloseWindowResponse'
+        - $ref: '#/components/messages/ServiceError'
+
+  receiveRenameWindow:
+    action: receive
+    channel:
+      $ref: '#/channels/windowRenameWindow'
+    summary: Rename the subject window with an optional expected revision.
+    bindings:
+      nats:
+        queue: q
+        bindingVersion: 0.1.0
+    reply:
+      channel:
+        $ref: '#/channels/replyInbox'
+      messages:
+        - $ref: '#/components/messages/RenameWindowResponse'
+        - $ref: '#/components/messages/ServiceError'
+
+  receiveCloseBlock:
+    action: receive
+    channel:
+      $ref: '#/channels/blockCloseBlock'
+    summary: Close the subject block without an automatic retry.
+    bindings:
+      nats:
+        queue: q
+        bindingVersion: 0.1.0
+    reply:
+      channel:
+        $ref: '#/channels/replyInbox'
+      messages:
+        - $ref: '#/components/messages/CloseBlockResponse'
+        - $ref: '#/components/messages/ServiceError'
+
+  receiveReadScreen:
+    action: receive
+    channel:
+      $ref: '#/channels/blockReadScreen'
+    summary: Read an authorized screen page or continue a Rex blob read.
+    bindings:
+      nats:
+        queue: q
+        bindingVersion: 0.1.0
+    reply:
+      channel:
+        $ref: '#/channels/replyInbox'
+      messages:
+        - $ref: '#/components/messages/ReadScreenResponse'
+        - $ref: '#/components/messages/ServiceError'
+
+  receiveSendInput:
+    action: receive
+    channel:
+      $ref: '#/channels/blockSendInput'
+    summary: Queue literal input on the subject block, never replayed or retried.
+    bindings:
+      nats:
+        queue: q
+        bindingVersion: 0.1.0
+    reply:
+      channel:
+        $ref: '#/channels/replyInbox'
+      messages:
+        - $ref: '#/components/messages/SendInputResponse'
+        - $ref: '#/components/messages/ServiceError'
+
+  receiveSendKeys:
+    action: receive
+    channel:
+      $ref: '#/channels/blockSendKeys'
+    summary: Send key events on the subject block, never replayed or retried.
+    bindings:
+      nats:
+        queue: q
+        bindingVersion: 0.1.0
+    reply:
+      channel:
+        $ref: '#/channels/replyInbox'
+      messages:
+        - $ref: '#/components/messages/SendKeysResponse'
+        - $ref: '#/components/messages/ServiceError'
+
+  receiveRenameBlock:
+    action: receive
+    channel:
+      $ref: '#/channels/blockRenameBlock'
+    summary: Rename the subject block with an optional expected revision.
+    bindings:
+      nats:
+        queue: q
+        bindingVersion: 0.1.0
+    reply:
+      channel:
+        $ref: '#/channels/replyInbox'
+      messages:
+        - $ref: '#/components/messages/RenameBlockResponse'
+        - $ref: '#/components/messages/ServiceError'
+
+  receiveGetProgramStatus:
+    action: receive
+    channel:
+      $ref: '#/channels/blockGetProgramStatus'
+    summary: Read current OSC 7501 program-status records for the subject block.
+    bindings:
+      nats:
+        queue: q
+        bindingVersion: 0.1.0
+    reply:
+      channel:
+        $ref: '#/channels/replyInbox'
+      messages:
+        - $ref: '#/components/messages/GetProgramStatusResponse'
+        - $ref: '#/components/messages/ServiceError'
+
+  publishAdapterStarted:
+    action: send
+    channel:
+      $ref: '#/channels/adapterStarted'
+    summary: Marks the new state epoch ready after baseline events are stored.
+
+  publishAdapterStateReset:
+    action: send
+    channel:
+      $ref: '#/channels/adapterStateReset'
+    summary: Requires consumers to discard the old projection and take a snapshot.
+
+  publishAdapterStopping:
+    action: send
+    channel:
+      $ref: '#/channels/adapterStopping'
+    summary: Best-effort graceful shutdown notice.
+
+  publishSessionCreated:
+    action: send
+    channel:
+      $ref: '#/channels/sessionCreated'
+    summary: Adds a session to the durable projection.
+
+  publishSessionDestroyed:
+    action: send
+    channel:
+      $ref: '#/channels/sessionDestroyed'
+    summary: Removes a session, its windows, and its blocks.
+
+  publishSessionRenamed:
+    action: send
+    channel:
+      $ref: '#/channels/sessionRenamed'
+    summary: Updates a session display name.
+
+  publishSessionViewChanged:
+    action: send
+    channel:
+      $ref: '#/channels/sessionViewChanged'
+    summary: Replaces a session structural view at a newer session revision.
+
+  publishSessionResyncRequired:
+    action: send
+    channel:
+      $ref: '#/channels/sessionResyncRequired'
+    summary: Requires a session-scoped snapshot when a full view is too large.
+
+  publishWindowCreated:
+    action: send
+    channel:
+      $ref: '#/channels/windowCreated'
+    summary: Adds a window to the durable projection.
+
+  publishWindowClosed:
+    action: send
+    channel:
+      $ref: '#/channels/windowClosed'
+    summary: Removes a window and its blocks.
+
+  publishWindowRenamed:
+    action: send
+    channel:
+      $ref: '#/channels/windowRenamed'
+    summary: Updates a window display name.
+
+  publishWindowActiveChanged:
+    action: send
+    channel:
+      $ref: '#/channels/windowActiveChanged'
+    summary: Updates the active window for a session.
+
+  publishBlockCreated:
+    action: send
+    channel:
+      $ref: '#/channels/blockCreated'
+    summary: Adds a block with identity, flavor, label, placement, and host.
+
+  publishBlockClosed:
+    action: send
+    channel:
+      $ref: '#/channels/blockClosed'
+    summary: Removes a block.
+
+  publishBlockRenamed:
+    action: send
+    channel:
+      $ref: '#/channels/blockRenamed'
+    summary: Updates a block display name.
+
+  publishBlockCwdChanged:
+    action: send
+    channel:
+      $ref: '#/channels/blockCwdChanged'
+    summary: Updates a block current working directory and reporting process.
+
+  publishBlockChildExited:
+    action: send
+    channel:
+      $ref: '#/channels/blockChildExited'
+    summary: Records the terminal program exit, not a particular shell command.
+
+  publishProgramStatusChanged:
+    action: send
+    channel:
+      $ref: '#/channels/programStatusChanged'
+    summary: Replaces one OSC 7501 record.
+
+  publishProgramStatusRemoved:
+    action: send
+    channel:
+      $ref: '#/channels/programStatusRemoved'
+    summary: Removes the listed OSC 7501 records.
+
+  publishHeartbeat:
+    action: send
+    channel:
+      $ref: '#/channels/heartbeat'
+    summary: Liveness hint with adapter instance, epoch, revision, and timestamp.
+
+  publishScreenInvalidated:
+    action: send
+    channel:
+      $ref: '#/channels/screenInvalidated'
+    summary: Optional redraw hint with session and block ids, never screen content.
+
+components:
+  schemas:
+    ListSessionsRequest:
+      x-protobuf-message: trogonai.rex.v1.ListSessionsRequest
+      x-protobuf-source: ./requests.proto
+    ListSessionsResponse:
+      x-protobuf-message: trogonai.rex.v1.ListSessionsResponse
+      x-protobuf-source: ./responses.proto
+    OpenSessionRequest:
+      x-protobuf-message: trogonai.rex.v1.OpenSessionRequest
+      x-protobuf-source: ./requests.proto
+    OpenSessionResponse:
+      x-protobuf-message: trogonai.rex.v1.OpenSessionResponse
+      x-protobuf-source: ./responses.proto
+    GetHostStatusRequest:
+      x-protobuf-message: trogonai.rex.v1.GetHostStatusRequest
+      x-protobuf-source: ./requests.proto
+    GetHostStatusResponse:
+      x-protobuf-message: trogonai.rex.v1.GetHostStatusResponse
+      x-protobuf-source: ./responses.proto
+    GetStateSnapshotRequest:
+      x-protobuf-message: trogonai.rex.v1.GetStateSnapshotRequest
+      x-protobuf-source: ./requests.proto
+    GetStateSnapshotResponse:
+      x-protobuf-message: trogonai.rex.v1.GetStateSnapshotResponse
+      x-protobuf-source: ./responses.proto
+    ListWindowsRequest:
+      x-protobuf-message: trogonai.rex.v1.ListWindowsRequest
+      x-protobuf-source: ./requests.proto
+    ListWindowsResponse:
+      x-protobuf-message: trogonai.rex.v1.ListWindowsResponse
+      x-protobuf-source: ./responses.proto
+    ListBlocksRequest:
+      x-protobuf-message: trogonai.rex.v1.ListBlocksRequest
+      x-protobuf-source: ./requests.proto
+    ListBlocksResponse:
+      x-protobuf-message: trogonai.rex.v1.ListBlocksResponse
+      x-protobuf-source: ./responses.proto
+    OpenWindowRequest:
+      x-protobuf-message: trogonai.rex.v1.OpenWindowRequest
+      x-protobuf-source: ./requests.proto
+    OpenWindowResponse:
+      x-protobuf-message: trogonai.rex.v1.OpenWindowResponse
+      x-protobuf-source: ./responses.proto
+    OpenPaneRequest:
+      x-protobuf-message: trogonai.rex.v1.OpenPaneRequest
+      x-protobuf-source: ./requests.proto
+    OpenPaneResponse:
+      x-protobuf-message: trogonai.rex.v1.OpenPaneResponse
+      x-protobuf-source: ./responses.proto
+    CloseSessionRequest:
+      x-protobuf-message: trogonai.rex.v1.CloseSessionRequest
+      x-protobuf-source: ./requests.proto
+    CloseSessionResponse:
+      x-protobuf-message: trogonai.rex.v1.CloseSessionResponse
+      x-protobuf-source: ./responses.proto
+    RenameSessionRequest:
+      x-protobuf-message: trogonai.rex.v1.RenameSessionRequest
+      x-protobuf-source: ./requests.proto
+    RenameSessionResponse:
+      x-protobuf-message: trogonai.rex.v1.RenameSessionResponse
+      x-protobuf-source: ./responses.proto
+    CloseWindowRequest:
+      x-protobuf-message: trogonai.rex.v1.CloseWindowRequest
+      x-protobuf-source: ./requests.proto
+    CloseWindowResponse:
+      x-protobuf-message: trogonai.rex.v1.CloseWindowResponse
+      x-protobuf-source: ./responses.proto
+    RenameWindowRequest:
+      x-protobuf-message: trogonai.rex.v1.RenameWindowRequest
+      x-protobuf-source: ./requests.proto
+    RenameWindowResponse:
+      x-protobuf-message: trogonai.rex.v1.RenameWindowResponse
+      x-protobuf-source: ./responses.proto
+    CloseBlockRequest:
+      x-protobuf-message: trogonai.rex.v1.CloseBlockRequest
+      x-protobuf-source: ./requests.proto
+    CloseBlockResponse:
+      x-protobuf-message: trogonai.rex.v1.CloseBlockResponse
+      x-protobuf-source: ./responses.proto
+    ReadScreenRequest:
+      x-protobuf-message: trogonai.rex.v1.ReadScreenRequest
+      x-protobuf-source: ./requests.proto
+    ReadScreenResponse:
+      x-protobuf-message: trogonai.rex.v1.ReadScreenResponse
+      x-protobuf-source: ./responses.proto
+    SendInputRequest:
+      x-protobuf-message: trogonai.rex.v1.SendInputRequest
+      x-protobuf-source: ./requests.proto
+    SendInputResponse:
+      x-protobuf-message: trogonai.rex.v1.SendInputResponse
+      x-protobuf-source: ./responses.proto
+    SendKeysRequest:
+      x-protobuf-message: trogonai.rex.v1.SendKeysRequest
+      x-protobuf-source: ./requests.proto
+      description: >-
+        Typed key presses. Each KeyStroke selects one NamedKey or one
+        unshifted US-layout character, with explicit modifiers; raw Rex key
+        names and composed text are not accepted.
+    SendKeysResponse:
+      x-protobuf-message: trogonai.rex.v1.SendKeysResponse
+      x-protobuf-source: ./responses.proto
+    RenameBlockRequest:
+      x-protobuf-message: trogonai.rex.v1.RenameBlockRequest
+      x-protobuf-source: ./requests.proto
+    RenameBlockResponse:
+      x-protobuf-message: trogonai.rex.v1.RenameBlockResponse
+      x-protobuf-source: ./responses.proto
+    GetProgramStatusRequest:
+      x-protobuf-message: trogonai.rex.v1.GetProgramStatusRequest
+      x-protobuf-source: ./requests.proto
+    GetProgramStatusResponse:
+      x-protobuf-message: trogonai.rex.v1.GetProgramStatusResponse
+      x-protobuf-source: ./responses.proto
+    EventEnvelope:
+      x-protobuf-message: trogonai.rex.v1.EventEnvelope
+      x-protobuf-source: ./events.proto
+    Heartbeat:
+      x-protobuf-message: trogonai.rex.v1.Heartbeat
+      x-protobuf-source: ./events.proto
+    ScreenInvalidated:
+      x-protobuf-message: trogonai.rex.v1.ScreenInvalidated
+      x-protobuf-source: ./events.proto
+    ServiceError:
+      x-protobuf-message: google.rpc.Status
+      x-protobuf-source: google/rpc/status.proto
+  parameters:
+    hostAlias:
+      description: Operator-configured token-safe alias for this Rex host.
+      examples:
+        - host-a
+    principalKind:
+      description: Caller principal kind.
+      enum:
+        - person
+        - agent
+        - service
+    principalId:
+      description: SubjectPrincipalId form of the caller principal id.
+      examples:
+        - build-agent
+    sessionKey:
+      description: UUID portion of the Rex session:<uuid> id.
+      examples:
+        - 8f4c6d4e-2d0f-4b0d-9a1b-6e4df3ef6d01
+    windowKey:
+      description: UUID portion of the Rex window:<uuid> id.
+      examples:
+        - 3173db30-c5f2-4c89-b344-d9a4fd7db621
+    blockKey:
+      description: UUID portion of the Rex block:<uuid> id.
+      examples:
+        - 018f4f2e-6e7a-7f20-a5a1-9db7f0d1b2c3
+    inboxRandom:
+      description: Client-generated random suffix for one reply inbox.
+
+  messages:
+    ListSessionsRequest:
+      name: ListSessionsRequest
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/ListSessionsRequest'
+    ListSessionsResponse:
+      name: ListSessionsResponse
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/ListSessionsResponse'
+    OpenSessionRequest:
+      name: OpenSessionRequest
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/OpenSessionRequest'
+    OpenSessionResponse:
+      name: OpenSessionResponse
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/OpenSessionResponse'
+    GetHostStatusRequest:
+      name: GetHostStatusRequest
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/GetHostStatusRequest'
+    GetHostStatusResponse:
+      name: GetHostStatusResponse
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/GetHostStatusResponse'
+    GetStateSnapshotRequest:
+      name: GetStateSnapshotRequest
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/GetStateSnapshotRequest'
+    GetStateSnapshotResponse:
+      name: GetStateSnapshotResponse
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/GetStateSnapshotResponse'
+    ListWindowsRequest:
+      name: ListWindowsRequest
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/ListWindowsRequest'
+    ListWindowsResponse:
+      name: ListWindowsResponse
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/ListWindowsResponse'
+    ListBlocksRequest:
+      name: ListBlocksRequest
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/ListBlocksRequest'
+    ListBlocksResponse:
+      name: ListBlocksResponse
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/ListBlocksResponse'
+    OpenWindowRequest:
+      name: OpenWindowRequest
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/OpenWindowRequest'
+    OpenWindowResponse:
+      name: OpenWindowResponse
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/OpenWindowResponse'
+    OpenPaneRequest:
+      name: OpenPaneRequest
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/OpenPaneRequest'
+    OpenPaneResponse:
+      name: OpenPaneResponse
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/OpenPaneResponse'
+    CloseSessionRequest:
+      name: CloseSessionRequest
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/CloseSessionRequest'
+    CloseSessionResponse:
+      name: CloseSessionResponse
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/CloseSessionResponse'
+    RenameSessionRequest:
+      name: RenameSessionRequest
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/RenameSessionRequest'
+    RenameSessionResponse:
+      name: RenameSessionResponse
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/RenameSessionResponse'
+    CloseWindowRequest:
+      name: CloseWindowRequest
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/CloseWindowRequest'
+    CloseWindowResponse:
+      name: CloseWindowResponse
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/CloseWindowResponse'
+    RenameWindowRequest:
+      name: RenameWindowRequest
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/RenameWindowRequest'
+    RenameWindowResponse:
+      name: RenameWindowResponse
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/RenameWindowResponse'
+    CloseBlockRequest:
+      name: CloseBlockRequest
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/CloseBlockRequest'
+    CloseBlockResponse:
+      name: CloseBlockResponse
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/CloseBlockResponse'
+    ReadScreenRequest:
+      name: ReadScreenRequest
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/ReadScreenRequest'
+    ReadScreenResponse:
+      name: ReadScreenResponse
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/ReadScreenResponse'
+    SendInputRequest:
+      name: SendInputRequest
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/SendInputRequest'
+    SendInputResponse:
+      name: SendInputResponse
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/SendInputResponse'
+    SendKeysRequest:
+      name: SendKeysRequest
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/SendKeysRequest'
+    SendKeysResponse:
+      name: SendKeysResponse
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/SendKeysResponse'
+    RenameBlockRequest:
+      name: RenameBlockRequest
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/RenameBlockRequest'
+    RenameBlockResponse:
+      name: RenameBlockResponse
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/RenameBlockResponse'
+    GetProgramStatusRequest:
+      name: GetProgramStatusRequest
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/GetProgramStatusRequest'
+    GetProgramStatusResponse:
+      name: GetProgramStatusResponse
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/GetProgramStatusResponse'
+    EventEnvelope:
+      name: EventEnvelope
+      title: Self-contained normalized Rex event
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/EventEnvelope'
+    Heartbeat:
+      name: Heartbeat
+      title: Live adapter liveness signal
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/Heartbeat'
+    ScreenInvalidated:
+      name: ScreenInvalidated
+      title: Live screen redraw hint without screen content
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/ScreenInvalidated'
+    ServiceError:
+      name: ServiceError
+      title: ADR#0016 service error body
+      contentType: application/protobuf
+      payload:
+        $ref: '#/components/schemas/ServiceError'

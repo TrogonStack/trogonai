@@ -58,6 +58,7 @@ mcp-nats-server = { path = "crates/mcp/mcp-nats-server" }
 mcp-nats-stdio = { path = "crates/mcp/mcp-nats-stdio" }
 jsonrpc-nats = { path = "crates/platform/jsonrpc-nats" }
 trogon-nats = { path = "crates/platform/trogon-nats" }
+rex-nats = { path = "crates/platform/rex-nats" }
 trogon-aauth-sdk = { path = "crates/aauth/trogon-aauth-sdk" }
 trogon-aauth-verify = { path = "crates/aauth/trogon-aauth-verify" }
 trogon-audit = { path = "crates/platform/trogon-audit" }
