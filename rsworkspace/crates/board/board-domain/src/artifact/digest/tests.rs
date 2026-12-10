@@ -14,7 +14,7 @@ fn content(kind: ArtifactKind, name: &str, body: &str) -> v1::NewArtifact {
 }
 
 #[test]
-fn create_fingerprint_matches_legacy_json_for_every_kind() {
+fn create_fingerprint_matches_its_canonical_json_for_every_kind() {
     let cases = [
         (
             ArtifactKind::Generic,
@@ -41,7 +41,7 @@ fn create_fingerprint_matches_legacy_json_for_every_kind() {
 }
 
 #[test]
-fn edit_fingerprints_match_legacy_json() {
+fn edit_fingerprints_match_their_canonical_json() {
     let cases = [
         (
             ArtifactRequest::WithMedia {
@@ -96,26 +96,6 @@ fn edit_fingerprints_match_legacy_json() {
 }
 
 #[test]
-fn outputs_digest_matches_legacy_json() {
-    let outputs = [
-        content(ArtifactKind::Generic, "Notes", "Body"),
-        content(ArtifactKind::Link, "Docs", "https://example.com"),
-        content(ArtifactKind::Plan, "Plan", "Steps"),
-        content(ArtifactKind::EmbeddedHtml, "Page", "<p>x</p>"),
-    ];
-
-    assert_eq!(
-        outputs_digest(&outputs).unwrap(),
-        sha(concat!(
-            r#"[{"kind":"generic","name":"Notes","body":"Body"},"#,
-            r#"{"kind":"link","name":"Docs","body":"https://example.com"},"#,
-            r#"{"kind":"plan","name":"Plan","body":"Steps"},"#,
-            r#"{"kind":"embedded_html","name":"Page","body":"<p>x</p>"}]"#
-        ))
-    );
-}
-
-#[test]
 fn differing_inputs_produce_differing_digests() {
     let generic = ArtifactRequest::Create(content(ArtifactKind::Generic, "Notes", "Body"));
     let plan = ArtifactRequest::Create(content(ArtifactKind::Plan, "Notes", "Body"));
@@ -128,13 +108,5 @@ fn differing_inputs_produce_differing_digests() {
     assert_ne!(
         request_fingerprint(&generic).unwrap(),
         request_fingerprint(&renamed).unwrap()
-    );
-    assert_ne!(
-        outputs_digest(&[content(ArtifactKind::Generic, "Notes", "Body")]).unwrap(),
-        outputs_digest(&[content(ArtifactKind::Plan, "Notes", "Body")]).unwrap()
-    );
-    assert_ne!(
-        outputs_digest(&[content(ArtifactKind::Generic, "Notes", "Body")]).unwrap(),
-        outputs_digest(&[content(ArtifactKind::Generic, "Notes", "Other")]).unwrap()
     );
 }

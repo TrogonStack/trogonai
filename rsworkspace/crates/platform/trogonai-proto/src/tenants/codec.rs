@@ -16,8 +16,6 @@ pub struct TenantDefinitionsStateSnapshotPayloadError(#[source] buffa::DecodeErr
 pub enum TenantDefinitionsDecodeError {
     #[error(transparent)]
     Protobuf(#[from] buffa::DecodeError),
-    #[error(transparent)]
-    LegacyJson(#[from] serde_json::Error),
 }
 
 pub type TenantDefinitionsEventPayloadError = EventPayloadError<TenantDefinitionsDecodeError>;
@@ -51,11 +49,6 @@ impl EventDecode for v1::TenantDefinitionsEvent {
     type Error = TenantDefinitionsEventPayloadError;
 
     fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        if let Some(legacy) = super::legacy_json::decode(event.event_type, event.payload)
-            .map_err(|error| TenantDefinitionsEventPayloadError::Decode(error.into()))?
-        {
-            return Ok(EventDecodeOutcome::Decoded(legacy));
-        }
         let Some(event) = decode_event_case::<v1::DefinitionChanged, TenantDefinitionsEventCase>(&event)
             .or_else(|| decode_event_case::<v1::StarterInitialized, TenantDefinitionsEventCase>(&event))
         else {
