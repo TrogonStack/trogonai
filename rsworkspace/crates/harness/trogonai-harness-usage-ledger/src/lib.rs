@@ -6,14 +6,6 @@
 //! them back for `/usage`. Compaction summaries, session titles and a tool's
 //! own model calls are not recorded.
 
-#![cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        acyclic_modules,
-        reason = "generation records and decodes what the report and the session ledger also describe, and both of those call back into its record codec and lookup outcomes, so the coupling runs both ways by design"
-    )
-)]
-
 mod constants;
 use constants::WRITE_CANNOT_FAIL;
 
@@ -21,4 +13,3 @@ pub mod generation;
 pub mod local;
 pub mod profile;
 pub mod report;
-pub mod session;
