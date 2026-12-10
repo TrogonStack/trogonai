@@ -117,6 +117,21 @@ pub mod gateway_ingress_event {
         PoisonRecorded(
             ::buffa::alloc::boxed::Box<super::super::super::GatewayPoisonRecorded>,
         ),
+        PoisonDismissed(
+            ::buffa::alloc::boxed::Box<super::super::super::GatewayPoisonDismissed>,
+        ),
+        PoisonReplayed(
+            ::buffa::alloc::boxed::Box<super::super::super::GatewayPoisonReplayed>,
+        ),
+        PoisonReplayFailed(
+            ::buffa::alloc::boxed::Box<super::super::super::GatewayPoisonReplayFailed>,
+        ),
+        PoisonExpired(
+            ::buffa::alloc::boxed::Box<super::super::super::GatewayPoisonExpired>,
+        ),
+        PoisonLocated(
+            ::buffa::alloc::boxed::Box<super::super::super::GatewayPoisonLocated>,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::GatewayPoisonRecorded> for Event {
@@ -130,6 +145,61 @@ pub mod gateway_ingress_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::GatewayPoisonDismissed> for Event {
+        fn from(v: super::super::super::GatewayPoisonDismissed) -> Self {
+            Self::PoisonDismissed(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::GatewayPoisonDismissed>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::GatewayPoisonDismissed) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::GatewayPoisonReplayed> for Event {
+        fn from(v: super::super::super::GatewayPoisonReplayed) -> Self {
+            Self::PoisonReplayed(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::GatewayPoisonReplayed>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::GatewayPoisonReplayed) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::GatewayPoisonReplayFailed> for Event {
+        fn from(v: super::super::super::GatewayPoisonReplayFailed) -> Self {
+            Self::PoisonReplayFailed(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::GatewayPoisonReplayFailed>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::GatewayPoisonReplayFailed) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::GatewayPoisonExpired> for Event {
+        fn from(v: super::super::super::GatewayPoisonExpired) -> Self {
+            Self::PoisonExpired(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::GatewayPoisonExpired>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::GatewayPoisonExpired) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::GatewayPoisonLocated> for Event {
+        fn from(v: super::super::super::GatewayPoisonLocated) -> Self {
+            Self::PoisonLocated(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::GatewayPoisonLocated>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::GatewayPoisonLocated) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -140,6 +210,21 @@ pub mod gateway_ingress_event {
             match self {
                 Self::PoisonRecorded(v) => {
                     map.serialize_entry("poisonRecorded", &**v)?;
+                }
+                Self::PoisonDismissed(v) => {
+                    map.serialize_entry("poisonDismissed", &**v)?;
+                }
+                Self::PoisonReplayed(v) => {
+                    map.serialize_entry("poisonReplayed", &**v)?;
+                }
+                Self::PoisonReplayFailed(v) => {
+                    map.serialize_entry("poisonReplayFailed", &**v)?;
+                }
+                Self::PoisonExpired(v) => {
+                    map.serialize_entry("poisonExpired", &**v)?;
+                }
+                Self::PoisonLocated(v) => {
+                    map.serialize_entry("poisonLocated", &**v)?;
                 }
             }
             map.end()

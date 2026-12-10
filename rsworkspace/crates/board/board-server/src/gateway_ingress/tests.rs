@@ -37,7 +37,31 @@ fn binding_json_uses_gateway_names_and_defaults() {
     assert_eq!(binding.ack_wait, Duration::from_secs(30));
     assert_eq!(binding.max_deliver, 5);
     assert_eq!(binding.nak_delay, Duration::from_secs(2));
+    assert_eq!(binding.poison_retention, Duration::from_secs(30 * 24 * 60 * 60));
     assert_eq!(binding.subject_filter(), "slack-support.>");
+}
+
+#[test]
+fn binding_json_sets_poison_retention_in_days() {
+    let binding = |days: &str| {
+        config_from_json(&format!(
+            r#"[{{
+                "source":"slack",
+                "integrationId":"support",
+                "streamName":"SLACK_support",
+                "subjectPrefix":"slack-support",
+                "connectorWorkloadId":"board-slack-support",
+                "poisonRetentionDays":{days}
+            }}]"#
+        ))
+    };
+
+    assert_eq!(
+        binding("7").unwrap().bindings[0].poison_retention,
+        Duration::from_secs(7 * 24 * 60 * 60)
+    );
+    assert!(binding("0").is_err());
+    assert!(binding("18446744073709551615").is_err());
 }
 
 #[test]

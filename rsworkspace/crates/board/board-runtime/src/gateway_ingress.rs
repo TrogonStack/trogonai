@@ -21,7 +21,8 @@ pub mod slack;
 #[cfg(test)]
 mod tests;
 
-pub use runtime::{GatewayIngress, GatewayIngressHandle};
+pub use board_domain::gateway_ingress::{DEFAULT_GATEWAY_POISON_RETENTION, GatewayPoisonReplayOutcome};
+pub use runtime::{GatewayIngress, GatewayIngressHandle, GatewayPoisonReplayer};
 
 /// One gateway stream a Board tenant consumes.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -36,6 +37,9 @@ pub struct GatewayStreamBinding {
     pub nak_delay: Duration,
     /// Optional header used when a source does not publish `Nats-Msg-Id`.
     pub delivery_id_header: Option<String>,
+    /// How long a poison record stays listed and replayable before it is
+    /// pruned. Defaults to [`DEFAULT_GATEWAY_POISON_RETENTION`].
+    pub poison_retention: Duration,
 }
 
 impl GatewayStreamBinding {
@@ -59,6 +63,9 @@ impl GatewayStreamBinding {
         }
         if self.nak_delay < Duration::from_millis(100) {
             return Err(GatewayIngressConfigError::InvalidNakDelay);
+        }
+        if self.poison_retention < MIN_POISON_RETENTION {
+            return Err(GatewayIngressConfigError::InvalidPoisonRetention);
         }
         if let Some(header) = &self.delivery_id_header
             && (header.is_empty() || header.len() > 128 || header.chars().any(char::is_control))
@@ -120,6 +127,8 @@ pub enum GatewayIngressConfigError {
     InvalidNakDelay,
     #[error("invalid gateway delivery id header")]
     InvalidDeliveryHeader,
+    #[error("gateway poison retention must be at least one day")]
+    InvalidPoisonRetention,
     #[error("duplicate gateway integration binding")]
     DuplicateIntegration,
     #[error("duplicate gateway stream binding")]
@@ -292,7 +301,7 @@ pub trait GatewayIdentityResolver: Send + Sync {
     ) -> Result<Option<crate::access::Caller>, GatewayFailure>;
 }
 
-use constants::{BINDING_NAMESPACE, COMMAND_NAMESPACE, POISON_NAMESPACE};
+use constants::{BINDING_NAMESPACE, COMMAND_NAMESPACE, MIN_POISON_RETENTION, POISON_NAMESPACE, REPLAY_NAMESPACE};
 
 fn append_key(key: &mut Vec<u8>, value: &[u8]) {
     key.extend_from_slice(&(value.len() as u64).to_be_bytes());
@@ -346,11 +355,55 @@ pub fn gateway_binding_command_id(
     CommandId::derive(&BINDING_NAMESPACE, &key)
 }
 
-/// Deterministic id for a poison record command.
-pub fn gateway_poison_command_id(integration: &GatewayIntegration, delivery_id: &str) -> CommandId {
+/// Deterministic id for a poison record command. `recorded_at_ms` tells a
+/// delivery recorded again, after its earlier record expired, apart from a
+/// repeat of the earlier recording.
+pub fn gateway_poison_command_id(
+    integration: &GatewayIntegration,
+    delivery_id: &str,
+    recorded_at_ms: u64,
+) -> CommandId {
     let mut key = Vec::new();
     integration_key(&mut key, integration);
     append_key(&mut key, delivery_id.as_bytes());
+    key.extend_from_slice(&recorded_at_ms.to_be_bytes());
+    CommandId::derive(&POISON_NAMESPACE, &key)
+}
+
+/// Deterministic command id for one translated command of one poison replay
+/// attempt. A retried attempt reuses its ids, so commands it already applied
+/// are not applied twice.
+pub fn gateway_replay_command_id(
+    integration: &GatewayIntegration,
+    delivery_id: &GatewayDeliveryId,
+    attempt: u64,
+    command_index: usize,
+) -> CommandId {
+    let mut key = Vec::new();
+    integration_key(&mut key, integration);
+    append_key(&mut key, delivery_id.as_str().as_bytes());
+    key.extend_from_slice(&attempt.to_be_bytes());
+    key.extend_from_slice(&(command_index as u64).to_be_bytes());
+    CommandId::derive(&REPLAY_NAMESPACE, &key)
+}
+
+/// Deterministic id for an action on one poison record. `recorded_at_ms`
+/// names the record, so an action on a delivery recorded again after its
+/// earlier record expired is not mistaken for a repeat of an action on that
+/// earlier record.
+pub fn gateway_poison_action_command_id(
+    integration: &GatewayIntegration,
+    delivery_id: &str,
+    recorded_at_ms: u64,
+    action: &str,
+    attempt: u64,
+) -> CommandId {
+    let mut key = Vec::new();
+    integration_key(&mut key, integration);
+    append_key(&mut key, delivery_id.as_bytes());
+    key.extend_from_slice(&recorded_at_ms.to_be_bytes());
+    append_key(&mut key, action.as_bytes());
+    key.extend_from_slice(&attempt.to_be_bytes());
     CommandId::derive(&POISON_NAMESPACE, &key)
 }
 

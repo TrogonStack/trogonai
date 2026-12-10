@@ -47,17 +47,79 @@ message GatewayLocationUnbound {
 }
 
 // GatewayIngressEvent is the persisted stream of one integration's rejected
-// deliveries.
+// deliveries and their operator resolution.
 message GatewayIngressEvent {
   oneof event {
     GatewayPoisonRecorded poison_recorded = 1;
+    GatewayPoisonDismissed poison_dismissed = 2;
+    GatewayPoisonReplayed poison_replayed = 3;
+    GatewayPoisonReplayFailed poison_replay_failed = 4;
+    GatewayPoisonExpired poison_expired = 5;
+    GatewayPoisonLocated poison_located = 6;
   }
 }
 
+// GatewayDeliveryHeader is one header of the original gateway delivery.
+message GatewayDeliveryHeader {
+  string name = 1 [features.field_presence = LEGACY_REQUIRED];
+  string value = 2 [features.field_presence = IMPLICIT];
+}
+
+// GatewayPoisonRecorded keeps enough of the original delivery to replay it.
+// Records written before replay support carry only identity, subject, reason,
+// and digest; they can be listed and dismissed but not replayed.
 message GatewayPoisonRecorded {
   ProviderIntegration integration = 1 [features.field_presence = LEGACY_REQUIRED];
   string delivery_id = 2 [features.field_presence = LEGACY_REQUIRED];
   string subject = 3 [features.field_presence = LEGACY_REQUIRED];
   string reason = 4 [features.field_presence = LEGACY_REQUIRED];
   string payload_sha256 = 5 [features.field_presence = LEGACY_REQUIRED];
+  // Zero on records written before retention existed.
+  uint64 recorded_at_ms = 6 [features.field_presence = IMPLICIT];
+  // Zero on records written before retention existed.
+  uint64 expires_at_ms = 7 [features.field_presence = IMPLICIT];
+  // Gateway stream sequence of the original delivery.
+  uint64 stream_sequence = 8 [features.field_presence = IMPLICIT];
+  repeated GatewayDeliveryHeader headers = 9;
+  bytes payload = 10 [features.field_presence = IMPLICIT];
+  // Whether `payload` holds the original body. False when the body was too
+  // large to keep, in which case replay reads it back from the gateway stream
+  // by `stream_sequence` and checks it against `payload_sha256`.
+  bool payload_retained = 11 [features.field_presence = IMPLICIT];
+}
+
+// GatewayPoisonDismissed resolves a record without replaying it.
+message GatewayPoisonDismissed {
+  string delivery_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 dismissed_at_ms = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// GatewayPoisonReplayed resolves a record whose replay attempt settled.
+message GatewayPoisonReplayed {
+  string delivery_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 attempt = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 replayed_at_ms = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// GatewayPoisonReplayFailed keeps a record open after a failed replay
+// attempt and replaces its reason with the new failure.
+message GatewayPoisonReplayFailed {
+  string delivery_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 attempt = 2 [features.field_presence = LEGACY_REQUIRED];
+  string reason = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// GatewayPoisonExpired prunes a record once its retention has elapsed.
+message GatewayPoisonExpired {
+  string delivery_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// GatewayPoisonLocated notes the store position of the event that recorded a
+// delivery, so a replay can read that one event instead of the whole stream.
+// `recorded_at_ms` names the record it belongs to, so a position noted for an
+// earlier record of the same delivery is never applied to a later one.
+message GatewayPoisonLocated {
+  string delivery_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 recorded_at_ms = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 event_sequence = 3 [features.field_presence = LEGACY_REQUIRED];
 }

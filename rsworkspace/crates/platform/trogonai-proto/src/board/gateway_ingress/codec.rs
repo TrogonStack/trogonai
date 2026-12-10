@@ -43,6 +43,11 @@ pub const fn gateway_binding_event_kind(event: &GatewayBindingEventCase) -> &'st
 pub const fn gateway_ingress_event_kind(event: &GatewayIngressEventCase) -> &'static str {
     match event {
         GatewayIngressEventCase::PoisonRecorded(_) => "gateway.poison_recorded",
+        GatewayIngressEventCase::PoisonDismissed(_) => "gateway.poison_dismissed",
+        GatewayIngressEventCase::PoisonReplayed(_) => "gateway.poison_replayed",
+        GatewayIngressEventCase::PoisonReplayFailed(_) => "gateway.poison_replay_failed",
+        GatewayIngressEventCase::PoisonExpired(_) => "gateway.poison_expired",
+        GatewayIngressEventCase::PoisonLocated(_) => "gateway.poison_located",
     }
 }
 
@@ -93,6 +98,11 @@ impl EventEncode for v1::GatewayIngressEvent {
     fn encode(&self) -> Result<Vec<u8>, Self::Error> {
         match self.event.as_ref() {
             Some(GatewayIngressEventCase::PoisonRecorded(inner)) => Ok(inner.encode_to_vec()),
+            Some(GatewayIngressEventCase::PoisonDismissed(inner)) => Ok(inner.encode_to_vec()),
+            Some(GatewayIngressEventCase::PoisonReplayed(inner)) => Ok(inner.encode_to_vec()),
+            Some(GatewayIngressEventCase::PoisonReplayFailed(inner)) => Ok(inner.encode_to_vec()),
+            Some(GatewayIngressEventCase::PoisonExpired(inner)) => Ok(inner.encode_to_vec()),
+            Some(GatewayIngressEventCase::PoisonLocated(inner)) => Ok(inner.encode_to_vec()),
             None => Err(GatewayIngressEventPayloadError::MissingEvent),
         }
     }
@@ -102,7 +112,13 @@ impl EventDecode for v1::GatewayIngressEvent {
     type Error = GatewayIngressEventPayloadError;
 
     fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        let Some(event) = decode_event_case::<v1::GatewayPoisonRecorded, GatewayIngressEventCase>(&event) else {
+        let Some(event) = decode_event_case::<v1::GatewayPoisonRecorded, GatewayIngressEventCase>(&event)
+            .or_else(|| decode_event_case::<v1::GatewayPoisonDismissed, GatewayIngressEventCase>(&event))
+            .or_else(|| decode_event_case::<v1::GatewayPoisonReplayed, GatewayIngressEventCase>(&event))
+            .or_else(|| decode_event_case::<v1::GatewayPoisonReplayFailed, GatewayIngressEventCase>(&event))
+            .or_else(|| decode_event_case::<v1::GatewayPoisonExpired, GatewayIngressEventCase>(&event))
+            .or_else(|| decode_event_case::<v1::GatewayPoisonLocated, GatewayIngressEventCase>(&event))
+        else {
             return Ok(EventDecodeOutcome::Skipped);
         };
         event
@@ -117,6 +133,11 @@ impl EventType for v1::GatewayIngressEvent {
     fn event_type(&self) -> Result<&'static str, Self::Error> {
         match self.event.as_ref() {
             Some(GatewayIngressEventCase::PoisonRecorded(_)) => Ok(event_type::<v1::GatewayPoisonRecorded>()),
+            Some(GatewayIngressEventCase::PoisonDismissed(_)) => Ok(event_type::<v1::GatewayPoisonDismissed>()),
+            Some(GatewayIngressEventCase::PoisonReplayed(_)) => Ok(event_type::<v1::GatewayPoisonReplayed>()),
+            Some(GatewayIngressEventCase::PoisonReplayFailed(_)) => Ok(event_type::<v1::GatewayPoisonReplayFailed>()),
+            Some(GatewayIngressEventCase::PoisonExpired(_)) => Ok(event_type::<v1::GatewayPoisonExpired>()),
+            Some(GatewayIngressEventCase::PoisonLocated(_)) => Ok(event_type::<v1::GatewayPoisonLocated>()),
             None => Err(GatewayIngressEventPayloadError::MissingEvent),
         }
     }

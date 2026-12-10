@@ -532,6 +532,7 @@ async fn start_ingress(
                 max_deliver,
                 nak_delay: Duration::from_millis(100),
                 delivery_id_header: Some("X-GitHub-Delivery".into()),
+                poison_retention: board_runtime::gateway_ingress::DEFAULT_GATEWAY_POISON_RETENTION,
             }],
         },
         GitHubTranslator,
