@@ -151,7 +151,9 @@ impl<'a> TaskQueue<'a> {
     }
 
     pub async fn tick(&self, board: &str) -> Result<()> {
-        self.store.reconcile_issue_deletions(board).await?;
+        if let Err(error) = self.store.reconcile_issue_deletions(board).await {
+            tracing::warn!(board, reason = %error, "issue deletion reconciliation will retry");
+        }
         if let Err(error) = self.store.recover_issue_roots(board).await {
             if !error.is::<trogonai_proto::issues::IssueBookEventPayloadError>() {
                 return Err(error);
