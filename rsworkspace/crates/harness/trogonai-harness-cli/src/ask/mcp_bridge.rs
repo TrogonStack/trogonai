@@ -44,7 +44,7 @@ use trogonai_harness_mcp::legacy_url_registry::{
 use trogonai_harness_mcp::runtime::{
     Access, CallMeta, CallOptions, DefinitionSnapshot, DirectorySearch, DirectoryServer, DirectoryTool,
     DynamicToolAdmission, DynamicToolCaller, DynamicToolCatalog, DynamicToolDirectory, FeatureCallOptions,
-    FeatureRequest, FeatureResult, InputResponder, RuntimeError, SearchResult, SelectedTool, ToolSchemaResult,
+    FeatureRequest, FeatureResult, InputResponder, RuntimeError, SearchResult, ToolSchemaResult, UpfrontTools,
     ValidationResult,
 };
 use trogonai_harness_mcp::server_runtime::authentication_notice::GuidancePolicy;
@@ -1605,7 +1605,7 @@ async fn directory_servers_headless(
 /// Reading the catalog connects the servers held back until wanted, so their tools are known
 /// before the first request rather than after the first search. A catalog that cannot be read
 /// offers nothing, and the model searches as it did before.
-pub(crate) async fn upfront_mcp_tools_headless(seams: &HeadlessMcpCallSeams) -> Vec<SelectedTool> {
+pub(crate) async fn upfront_mcp_tools_headless(seams: &HeadlessMcpCallSeams) -> UpfrontTools {
     let limits = &seams.context_limits;
     let budget = limits.get(LimitName::McpUpfrontSchemaBytes).effective_bytes();
     let bounds = SchemaBounds {
@@ -1618,14 +1618,14 @@ pub(crate) async fn upfront_mcp_tools_headless(seams: &HeadlessMcpCallSeams) -> 
             source: limits.get(LimitName::McpSelectedSchemaBytes).source.label(),
         },
     };
-    let answer: Result<Vec<SelectedTool>, AskMcpError<QueryError>> = async {
+    let answer: Result<UpfrontTools, AskMcpError<QueryError>> = async {
         with_headless_query!(seams, Access::Unrestricted, |watched, query| upfront_tools(
             watched, budget, bounds, query
         ))
     }
     .await;
     let offered = answer.unwrap_or_default();
-    for tool in &offered {
+    for tool in &offered.tools {
         seams
             .selected_dynamic_mcp_tools
             .record_advertised(&tool.name, tool.mcp_binding);

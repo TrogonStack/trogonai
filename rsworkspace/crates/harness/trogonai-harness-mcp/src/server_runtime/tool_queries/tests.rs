@@ -987,13 +987,14 @@ fn upfront(
     harness: &Harness,
     revoked: &dyn RevokedTools,
     budget: usize,
-) -> Vec<String> {
+) -> (Vec<String>, bool) {
     with_query(harness, revoked, |query| {
-        block_on(upfront_tools(watched, budget, schema_bounds(2048, 64 * 1024), query))
-            .expect("the caller was admitted")
-            .into_iter()
-            .map(|tool| tool.name)
-            .collect()
+        let offered = block_on(upfront_tools(watched, budget, schema_bounds(2048, 64 * 1024), query))
+            .expect("the caller was admitted");
+        (
+            offered.tools.into_iter().map(|tool| tool.name).collect(),
+            offered.complete,
+        )
     })
 }
 
@@ -1028,9 +1029,10 @@ fn servers_that_fit_the_budget_are_offered_whole_and_the_rest_stay_behind_search
         named_server(&child, "mail", vec![tool("send", &long)]),
     ];
 
-    let offered = upfront(&mut watched, &harness, &NothingRevoked, 6 * 1024);
+    let (offered, complete) = upfront(&mut watched, &harness, &NothingRevoked, 6 * 1024);
 
     assert_eq!(offered, ["docs__search", "docs__read", "mail__send"]);
+    assert!(!complete, "the server over budget is still behind search");
 }
 
 #[test]
@@ -1043,9 +1045,10 @@ fn a_revoked_tool_is_neither_offered_nor_counted() {
         vec![tool("read", "read a page"), tool("purge", &"x".repeat(4096))],
     )];
 
-    let offered = upfront(&mut watched, &harness, &Revoking("docs__purge"), 1024);
+    let (offered, complete) = upfront(&mut watched, &harness, &Revoking("docs__purge"), 1024);
 
     assert_eq!(offered, ["docs__read"]);
+    assert!(complete, "search could not find the revoked tool either");
 }
 
 #[test]
@@ -1054,5 +1057,32 @@ fn a_budget_of_nothing_offers_nothing() {
     let child = ScriptedChild::new();
     let mut watched = vec![named_server(&child, "docs", vec![tool("read", "read a page")])];
 
-    assert!(upfront(&mut watched, &harness, &NothingRevoked, 0).is_empty());
+    assert_eq!(upfront(&mut watched, &harness, &NothingRevoked, 0), (Vec::new(), false));
+}
+
+#[test]
+fn a_server_still_connecting_keeps_the_answer_incomplete() {
+    let harness = Harness::new();
+    let child = ScriptedChild::new();
+    let mut connecting = named_server(&child, "mail", vec![tool("send", "send a mail")]);
+    connecting.server.connecting = true;
+    let mut watched = vec![
+        named_server(&child, "docs", vec![tool("read", "read a page")]),
+        connecting,
+    ];
+
+    assert_eq!(
+        upfront(&mut watched, &harness, &NothingRevoked, 6 * 1024),
+        (vec!["docs__read".to_owned()], false)
+    );
+}
+
+#[test]
+fn no_servers_is_a_complete_answer() {
+    let harness = Harness::new();
+
+    assert_eq!(
+        upfront(&mut [], &harness, &NothingRevoked, 6 * 1024),
+        (Vec::new(), true)
+    );
 }
