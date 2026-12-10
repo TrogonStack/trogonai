@@ -1,5 +1,5 @@
+use trogon_decider::Evolve;
 use trogon_decider::testing::TestCase;
-use trogon_decider::{Decider, Decision, Evolve};
 use trogonai_proto::board::gateway_ingress::{GatewayBindingEventCase, GatewayIngressEventCase};
 
 use super::*;
@@ -16,10 +16,27 @@ fn github_location() -> ProviderLocation {
     ProviderLocation::github_repository(42).unwrap()
 }
 
-fn events<C: Decider>(decision: Decision<C>) -> trogon_decider::Events<C::Event> {
-    match decision {
-        Decision::Events(events) => events,
-        _ => panic!("expected events"),
+fn bound(location: &ProviderLocation, board_id: &str) -> GatewayBindingEvent {
+    GatewayBindingEvent {
+        event: Some(GatewayBindingEventCase::LocationBound(Box::new(
+            v1::GatewayLocationBound {
+                integration: v1::ProviderIntegration::from(&integration()).into(),
+                location: v1::ProviderLocation::from(location).into(),
+                board_id: board_id.to_owned(),
+            },
+        ))),
+    }
+}
+
+fn unbound(location: &ProviderLocation, board_id: &str) -> GatewayBindingEvent {
+    GatewayBindingEvent {
+        event: Some(GatewayBindingEventCase::LocationUnbound(Box::new(
+            v1::GatewayLocationUnbound {
+                integration: v1::ProviderIntegration::from(&integration()).into(),
+                location: v1::ProviderLocation::from(location).into(),
+                board_id: board_id.to_owned(),
+            },
+        ))),
     }
 }
 
@@ -49,55 +66,47 @@ fn stream_ids_are_stable_and_separate_integrations_and_locations() {
 
 #[test]
 fn binding_decide_binds_once_unbinds_and_rebinds() {
-    let integration = integration();
     let location = slack_location();
-    let bind = BindGatewayLocation::new(integration.clone(), location.clone(), "brd-one");
+    let bind = || BindGatewayLocation::new(integration(), location.clone(), "brd-one");
 
-    let state = GatewayBindingState::default();
-    let decision = BindGatewayLocation::decide(&state, &bind).unwrap();
-    let decided = events(decision);
-    assert!(matches!(
-        &decided.first().event,
-        Some(GatewayBindingEventCase::LocationBound(_))
-    ));
-    let mut state = state.evolve(decided.first()).unwrap();
-    assert_eq!(state.binding().unwrap().unwrap().board_id(), "brd-one");
-    assert!(matches!(
-        BindGatewayLocation::decide(&state, &bind),
-        Err(GatewayIngressError::AlreadyBound)
-    ));
+    let first = TestCase::new()
+        .given_no_history()
+        .when(bind())
+        .then([bound(&location, "brd-one")]);
+    assert_eq!(
+        first.resulting_state().binding().unwrap().unwrap().board_id(),
+        "brd-one"
+    );
 
-    let unbind = UnbindGatewayLocation::new(integration.clone(), location.clone(), "brd-one");
-    let event = events(UnbindGatewayLocation::decide(&state, &unbind).unwrap())
-        .into_vec()
-        .remove(0);
-    state = state.evolve(&event).unwrap();
-    assert!(state.binding().unwrap().is_none());
+    TestCase::new()
+        .given([bound(&location, "brd-one")])
+        .when(bind())
+        .then_error(GatewayIngressError::AlreadyBound);
 
-    let rebound = BindGatewayLocation::new(integration, location, "brd-two");
-    let event = events(BindGatewayLocation::decide(&state, &rebound).unwrap())
-        .into_vec()
-        .remove(0);
-    state = state.evolve(&event).unwrap();
-    assert_eq!(state.binding().unwrap().unwrap().board_id(), "brd-two");
+    let released = TestCase::new()
+        .given([bound(&location, "brd-one")])
+        .when(UnbindGatewayLocation::new(integration(), location.clone(), "brd-one"))
+        .then([unbound(&location, "brd-one")]);
+    assert!(released.resulting_state().binding().unwrap().is_none());
+
+    let rebound = TestCase::new()
+        .given([bound(&location, "brd-one"), unbound(&location, "brd-one")])
+        .when(BindGatewayLocation::new(integration(), location.clone(), "brd-two"))
+        .then([bound(&location, "brd-two")]);
+    assert_eq!(
+        rebound.resulting_state().binding().unwrap().unwrap().board_id(),
+        "brd-two"
+    );
 }
 
 #[test]
 fn unbind_rejects_a_different_board() {
-    let integration = integration();
     let location = slack_location();
-    let bind = BindGatewayLocation::new(integration.clone(), location.clone(), "brd-one");
-    let state = GatewayBindingState::default();
-    let event = events(BindGatewayLocation::decide(&state, &bind).unwrap())
-        .into_vec()
-        .remove(0);
-    let state = state.evolve(&event).unwrap();
-    let unbind = UnbindGatewayLocation::new(integration, location, "brd-two");
 
-    assert!(matches!(
-        UnbindGatewayLocation::decide(&state, &unbind),
-        Err(GatewayIngressError::WrongBoard)
-    ));
+    TestCase::new()
+        .given([bound(&location, "brd-one")])
+        .when(UnbindGatewayLocation::new(integration(), location, "brd-two"))
+        .then_error(GatewayIngressError::WrongBoard);
 }
 
 #[test]
@@ -106,10 +115,10 @@ fn binding_decide_rejects_a_stream_id_for_another_location() {
     let mut bind = BindGatewayLocation::new(integration.clone(), slack_location(), "brd-one");
     bind.stream_id = gateway_binding_stream_id(&integration, &github_location());
 
-    assert!(matches!(
-        BindGatewayLocation::decide(&GatewayBindingState::default(), &bind),
-        Err(GatewayIngressError::StreamMismatch)
-    ));
+    TestCase::new()
+        .given_no_history()
+        .when(bind)
+        .then_error(GatewayIngressError::StreamMismatch);
 }
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;

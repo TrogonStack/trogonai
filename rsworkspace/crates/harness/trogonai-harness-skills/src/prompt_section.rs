@@ -18,7 +18,9 @@ use crate::skill::Skill;
 
 mod constants;
 pub(crate) use constants::CATALOG_NOTICE_NAME_COUNT;
-use constants::{DESCRIPTION_CLOSE, ENTRY_CLOSE, ENTRY_OPEN, FOOTER, HEADER, LIMIT_MARKER_OPEN, NAME_CLOSE};
+use constants::{
+    DESCRIPTION_CLOSE, ENTRY_CLOSE, ENTRY_OPEN, FOOTER, HEADER, LIMIT_MARKER_OPEN, NAME_CLOSE, OMISSION_MARKER_OPEN,
+};
 
 /// The section, plus whatever the person has to be told about it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -131,6 +133,13 @@ pub fn build_prompt_section(skills: &[Skill], limits: &Limits) -> PromptSection 
     }
 }
 
+/// Whether a rendered section left skills out for size, so the model can only find them by
+/// searching.
+#[must_use]
+pub fn omits_skills(section: &str) -> bool {
+    section.contains(OMISSION_MARKER_OPEN)
+}
+
 /// A skill as a rendered section shows it, decoded back to plain text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShownSkill<'a> {
@@ -198,7 +207,7 @@ impl Entry {
 
 fn omission_marker(omitted_count: usize, observed_bytes: usize, limit: Resolved) -> String {
     format!(
-        "  <context_limit name=\"skill_catalog_bytes\" action=\"omitted\" omitted_count=\"{omitted_count}\" observed_bytes=\"{observed_bytes}\" effective_bytes=\"{}\" source=\"{}\" override=\"--context-limit skill_catalog_bytes=BYTES|off\" />\n",
+        "  {OMISSION_MARKER_OPEN} omitted_count=\"{omitted_count}\" observed_bytes=\"{observed_bytes}\" effective_bytes=\"{}\" source=\"{}\" override=\"--context-limit skill_catalog_bytes=BYTES|off\" />\n",
         limit.effective_bytes(),
         limit.source.label(),
     )

@@ -655,8 +655,8 @@ async fn relocation_finishes_after_a_cycle_and_a_crash_before_quarantine() -> Re
         [a_ref.clone(), b_ref.clone(), x_ref.clone()]
     );
     let graph = relationship_graph(&target_js, B).await?;
-    assert_eq!(graph.relationships(&a_ref).blocked_by, [b_ref.clone()]);
-    assert_eq!(graph.relationships(&b_ref).blocked_by, [x_ref.clone()]);
+    assert_eq!(graph.relationships(&a_ref).blocked_by, std::slice::from_ref(&b_ref));
+    assert_eq!(graph.relationships(&b_ref).blocked_by, std::slice::from_ref(&x_ref));
     assert!(graph.relationships(&x_ref).blocked_by.is_empty());
     recovered.reconcile_issue_transfers().await?;
     assert_eq!(recovered.readable_transfer_quarantines(&all, &receipt).await?, refused);

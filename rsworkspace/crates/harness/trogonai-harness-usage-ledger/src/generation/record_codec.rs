@@ -22,7 +22,7 @@ use crate::report::is_reportable_model;
 #[error("what was stored is not an account of a generation")]
 pub struct MalformedRecordError;
 
-/// Appends one record in the shape a session file stores it in.
+/// Appends one record in the shape the profile ledger stores it in.
 pub fn write(out: &mut String, record: &GenerationRecord) {
     out.push_str("{\"id\":");
     push_json_string(out, record.id.as_str());

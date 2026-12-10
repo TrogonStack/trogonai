@@ -125,8 +125,10 @@ or `botId`, or both, so Board can drop its own bot echoes before translation.
 The connector source binding for a Slack channel uses the team-qualified
 external channel `K:T:C`, where `K` is `connectorKey`, `T` is `teamId`, and
 `C` is the Slack channel id. For the example above, that value is
-`slack-support:T0123:C0123`. Existing legacy bindings keyed `K:C` remain
-readable for imported roots.
+`slack-support:T0123:C0123`. Imported Slack roots use the external thread
+`K:T:C:ts`, where `ts` is the root message timestamp. Board does not
+accept the older `K:C` channel or `K:C:ts` thread form, so a binding
+without the team id does not route Slack events.
 
 Before upgrading from the TypeScript connector's Slack reply path, drain the
 legacy queue by following

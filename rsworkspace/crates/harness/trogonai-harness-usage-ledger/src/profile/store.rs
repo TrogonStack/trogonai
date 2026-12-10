@@ -1,4 +1,4 @@
-//! The profile's own append-only account of what every session spent.
+//! The profile's own append-only account of what its sign-ins spent.
 //!
 //! Being append-only means the file is the history, so reading it has to decide
 //! what the history means. A record repeated byte for byte is the same record
@@ -22,11 +22,11 @@
 //! mean, what a record looks like and when compaction is worth doing is, and all
 //! of it is pure.
 
-pub use crate::profile::constants::{
-    COMPACTION_THRESHOLD_BYTES, LOCK_DEADLINE, LOCK_DEADLINE_MS, MAX_FILE_BYTES, MAX_FILE_INCIDENTS, MAX_RECORD_BYTES,
-    MAX_RECORDS, RETENTION_MS, USAGE_LOCK_FILE,
+use crate::profile::constants::{
+    COMPACTION_THRESHOLD_BYTES, LOCK_DEADLINE, MAX_FILE_BYTES, MAX_FILE_INCIDENTS, MAX_RECORD_BYTES, MAX_RECORDS,
+    RETENTION_MS, TAIL_SAMPLE_BYTES, TAIL_WINDOW_BYTES,
 };
-use crate::profile::constants::{TAIL_SAMPLE_BYTES, TAIL_WINDOW_BYTES};
+pub use crate::profile::constants::{LOCK_DEADLINE_MS, USAGE_LOCK_FILE};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -596,29 +596,6 @@ pub enum LedgerError {
     Indeterminate,
 }
 
-impl LedgerError {
-    /// Traces name the reason rather than describing it, so that a line read
-    /// from a runtime run and a line read from a reference run say the same thing.
-    #[must_use]
-    pub const fn name(&self) -> &'static str {
-        match self {
-            Self::Store(StoreError::Invalid) => "InvalidUsageStore",
-            Self::Store(StoreError::CapacityExceeded) => "UsageCapacityExceeded",
-            Self::Store(StoreError::Incomplete) => "UsageStoreIncomplete",
-            Self::Store(StoreError::RecordTooLarge) => "UsageRecordTooLarge",
-            Self::Busy => "UsageLockBusy",
-            Self::Cancelled => "UsageLockCancelled",
-            Self::LocksUnsupported => "UsageLockUnsupported",
-            Self::PathUnsafe => "DurablePathUnsafe",
-            Self::PermissionsUnsupported => "PrivateStatePermissionsUnsupported",
-            Self::LayoutFailed => "DurableLayoutFailed",
-            Self::ReadFailed => "UsageReadFailed",
-            Self::NotWritten => "UsageWriteFailed",
-            Self::Indeterminate => "UsageCommitIndeterminate",
-        }
-    }
-}
-
 impl From<LockError> for LedgerError {
     fn from(error: LockError) -> Self {
         match error {
@@ -1167,12 +1144,6 @@ async fn verify_tail_sample(index: &RecordIndex, file: &dyn PrivateFileHandle) -
         .await
         .map_err(|_| LedgerError::ReadFailed)?;
     Ok(read.len() == index.tail_sample_len && read == index.tail_sample[..index.tail_sample_len])
-}
-
-/// The profile directory's name, which the runtime chose, and which is therefore a name.
-#[cfg(test)]
-fn profile_name() -> LeafName {
-    LeafName::new(Profile::DIR_NAME).expect("a name trogonai chose itself is a leaf name")
 }
 
 /// The ledger's name, which the runtime chose, and which is therefore a name.

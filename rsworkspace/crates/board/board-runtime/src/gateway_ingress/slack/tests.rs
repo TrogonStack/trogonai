@@ -207,6 +207,10 @@ fn location() -> ProviderLocation {
 }
 
 async fn fixture(store: &crate::Store) -> anyhow::Result<(Caller, Caller)> {
+    fixture_bound_to(store, &format!("{KEY}:{TEAM}:{CHANNEL}")).await
+}
+
+async fn fixture_bound_to(store: &crate::Store, external_channel: &str) -> anyhow::Result<(Caller, Caller)> {
     let manager = caller(
         Principal::Person("manager".to_owned().try_into().unwrap()),
         &[Permission::Read, Permission::Post, Permission::Manage],
@@ -217,7 +221,7 @@ async fn fixture(store: &crate::Store) -> anyhow::Result<(Caller, Caller)> {
     );
     let channel: ChannelPath = "support/slack".parse().unwrap();
     let key = ConnectorKey::try_from(KEY.to_owned()).unwrap();
-    let external = ExternalChannel::new(&key, format!("{KEY}:{TEAM}:{CHANNEL}")).unwrap();
+    let external = ExternalChannel::new(&key, external_channel.to_owned()).unwrap();
     for action in [
         BoardAction::Create {
             name: "Slack fixture".into(),
@@ -270,13 +274,17 @@ async fn fixture(store: &crate::Store) -> anyhow::Result<(Caller, Caller)> {
     Ok((manager, connector))
 }
 
-async fn import_legacy_root(store: &crate::Store, connector: &Caller, legacy_thread: &str) -> anyhow::Result<String> {
+async fn import_teamless_root(
+    store: &crate::Store,
+    connector: &Caller,
+    external_thread: &str,
+) -> anyhow::Result<String> {
     let channel: ChannelPath = "support/slack".parse().unwrap();
     let profiled = Caller {
         profile: Some(format!("{KEY}:user:U0123")),
         ..connector.clone()
     };
-    let thread = root_id(connector, legacy_thread)?;
+    let thread = root_id(connector, external_thread)?;
     let command = ThreadCommand {
         can_write_locked: false,
         actor_is_workload: true,
@@ -288,17 +296,17 @@ async fn import_legacy_root(store: &crate::Store, connector: &Caller, legacy_thr
         }),
         thread_id: thread.clone(),
         actor: profiled.actor(),
-        idempotency_key: Some(format!("board.slack.import.{KEY}:legacy-root")),
+        idempotency_key: Some(format!("board.slack.import.{KEY}:teamless-root")),
         action: ThreadAction::ImportSlackRoot {
             channel: channel.as_str().into(),
             content: Content {
-                markdown: "legacy root".into(),
+                markdown: "teamless root".into(),
                 ..Default::default()
             },
             key: KEY.into(),
             origin: SlackImportOrigin {
                 channel: format!("{KEY}:{CHANNEL}"),
-                thread: legacy_thread.into(),
+                thread: external_thread.into(),
                 message: ROOT_TS.into(),
             },
             no_sync: false,
@@ -338,7 +346,7 @@ fn ingress_config() -> GatewayIngressConfig {
 }
 
 async fn start_ingress(store: crate::Store, connector: Caller) -> anyhow::Result<GatewayIngressHandle> {
-    Ok(GatewayIngress::new(
+    GatewayIngress::new(
         store,
         ingress_config(),
         SlackTranslator::new(config()),
@@ -346,7 +354,7 @@ async fn start_ingress(store: crate::Store, connector: Caller) -> anyhow::Result
         TestIdentity { caller: connector },
     )
     .start()
-    .await?)
+    .await
 }
 
 async fn create_stream(js: &jetstream::Context) -> anyhow::Result<()> {
@@ -704,81 +712,126 @@ async fn reaction_on_a_reply_resolves_through_the_channel_location_alias() -> an
     Ok(())
 }
 
+async fn execute_once(
+    store: &crate::Store,
+    connector: &Caller,
+    event_type: &str,
+    payload: &[u8],
+    delivery_id: &str,
+) -> Result<(), crate::gateway_ingress::GatewayCommandError> {
+    let delivery = delivery(event_type, payload);
+    let translated = SlackTranslator::new(config()).translate(&delivery).await.unwrap();
+    let command = translated.into_iter().next().unwrap().command;
+    let delivery_id = GatewayDeliveryId::new(delivery_id).unwrap();
+    SlackExecutor
+        .execute(
+            command,
+            GatewayCommandContext {
+                store,
+                caller: connector,
+                integration: &integration(),
+                delivery_id: &delivery_id,
+                board: BOARD,
+                location: &location(),
+                command_index: 0,
+                command_id: gateway_command_id(&integration(), &delivery_id, 0),
+            },
+        )
+        .await
+}
+
 #[tokio::test]
-async fn legacy_slack_roots_resolve_for_replies_and_edits() -> anyhow::Result<()> {
+async fn executor_rejects_a_reply_to_a_root_with_the_teamless_origin() -> anyhow::Result<()> {
     let server = Server::start().await;
     let js = server.jetstream().await;
     create_stream(&js).await?;
     let store = crate::Store::open(js.clone()).await?;
     let (_manager, connector) = fixture(&store).await?;
-    let legacy_thread = format!("{KEY}:{CHANNEL}:{ROOT_TS}");
-    import_legacy_root(&store, &connector, &legacy_thread).await?;
-    let thread = root_id(&connector, &legacy_thread)?;
-    let ingress = start_ingress(store.clone(), connector.clone()).await?;
+    let teamless = format!("{KEY}:{CHANNEL}:{ROOT_TS}");
+    let thread = import_teamless_root(&store, &connector, &teamless).await?;
 
-    publish(
-        &js,
+    let result = execute_once(
+        &store,
+        &connector,
         "message",
-        "Ev-reply-legacy",
         include_bytes!("fixtures/message_reply.json"),
+        "Ev-reply-teamless",
     )
-    .await?;
-    wait_for("legacy reply imported", || async {
-        store
-            .thread_state(BOARD, &thread)
-            .await
-            .is_ok_and(|state| state.messages().count() == 2)
-    })
-    .await?;
+    .await;
 
-    publish(
-        &js,
-        "message",
-        "Ev-edit-legacy",
-        include_bytes!("fixtures/message_changed.json"),
-    )
-    .await?;
-    wait_for("legacy root edited", || async {
-        store
-            .thread_state(BOARD, &thread)
-            .await
-            .ok()
-            .and_then(|state| state.root().cloned())
-            .and_then(|root| root.content.as_option().cloned())
-            .is_some_and(|content| content.markdown == "edited text")
-    })
-    .await?;
-    ingress.shutdown().await?;
+    assert!(
+        matches!(&result, Err(crate::gateway_ingress::GatewayCommandError::Retry(error))
+            if error.to_string() == "Slack reply root has not been imported"),
+        "{result:?}"
+    );
+    assert_eq!(store.thread_state(BOARD, &thread).await?.messages().count(), 1);
     Ok(())
 }
 
 #[tokio::test]
-async fn executor_applies_a_reply_to_a_legacy_root() -> anyhow::Result<()> {
+async fn executor_rejects_an_edit_to_a_root_with_the_teamless_origin() -> anyhow::Result<()> {
     let server = Server::start().await;
     let js = server.jetstream().await;
     create_stream(&js).await?;
     let store = crate::Store::open(js.clone()).await?;
     let (_manager, connector) = fixture(&store).await?;
-    let legacy_thread = format!("{KEY}:{CHANNEL}:{ROOT_TS}");
-    import_legacy_root(&store, &connector, &legacy_thread).await?;
-    let delivery = delivery("message", include_bytes!("fixtures/message_reply.json"));
-    let translated = SlackTranslator::new(config()).translate(&delivery).await?;
-    let command = translated.into_iter().next().unwrap().command;
-    let result = SlackExecutor
-        .execute(
-            command,
-            GatewayCommandContext {
-                store: &store,
-                caller: &connector,
-                integration: &integration(),
-                delivery_id: &GatewayDeliveryId::new("Ev-reply-legacy").unwrap(),
-                board: BOARD,
-                location: &location(),
-                command_index: 0,
-                command_id: gateway_command_id(&integration(), &GatewayDeliveryId::new("Ev-reply-legacy").unwrap(), 0),
-            },
-        )
-        .await;
-    assert!(result.is_ok(), "{result:?}");
+    let teamless = format!("{KEY}:{CHANNEL}:{ROOT_TS}");
+    let thread = import_teamless_root(&store, &connector, &teamless).await?;
+
+    let result = execute_once(
+        &store,
+        &connector,
+        "message",
+        include_bytes!("fixtures/message_changed.json"),
+        "Ev-edit-teamless",
+    )
+    .await;
+
+    assert!(
+        matches!(&result, Err(crate::gateway_ingress::GatewayCommandError::Retry(error))
+            if error.to_string() == "Slack target message has not been imported"),
+        "{result:?}"
+    );
+    let root = store.thread_state(BOARD, &thread).await?.root().cloned().unwrap();
+    assert_eq!(root.content.as_option().unwrap().markdown, "teamless root");
+    Ok(())
+}
+
+#[tokio::test]
+async fn executor_rejects_a_root_post_through_a_teamless_source_binding() -> anyhow::Result<()> {
+    let server = Server::start().await;
+    let js = server.jetstream().await;
+    create_stream(&js).await?;
+    let store = crate::Store::open(js.clone()).await?;
+    let (_manager, connector) = fixture_bound_to(&store, &format!("{KEY}:{CHANNEL}")).await?;
+
+    let result = execute_once(
+        &store,
+        &connector,
+        "message",
+        include_bytes!("fixtures/message.json"),
+        "Ev-root-teamless",
+    )
+    .await;
+
+    assert!(
+        matches!(&result, Err(crate::gateway_ingress::GatewayCommandError::Retry(error))
+            if error.to_string() == "Slack channel T0123/C0123 has no connector source binding"),
+        "{result:?}"
+    );
+    let external = format!("{KEY}:{TEAM}:{CHANNEL}:{ROOT_TS}");
+    assert!(
+        store
+            .find_connector_root(BOARD, &connector, &external, None)
+            .await?
+            .is_none()
+    );
+    let teamless = format!("{KEY}:{CHANNEL}:{ROOT_TS}");
+    assert!(
+        store
+            .find_connector_root(BOARD, &connector, &teamless, None)
+            .await?
+            .is_none()
+    );
     Ok(())
 }

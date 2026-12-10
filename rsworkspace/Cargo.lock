@@ -15148,7 +15148,6 @@ version = "0.0.1"
 dependencies = [
  "async-trait",
  "futures-executor",
- "futures-util",
  "serde_json",
  "thiserror 2.0.21",
  "trogonai-harness-agent",
@@ -15499,9 +15498,7 @@ version = "0.0.1"
 dependencies = [
  "async-trait",
  "futures-executor",
- "futures-util",
  "thiserror 2.0.21",
- "trogonai-harness-auth",
  "trogonai-harness-commands",
  "trogonai-harness-config",
  "trogonai-harness-contracts",
@@ -15509,13 +15506,11 @@ dependencies = [
  "trogonai-harness-host",
  "trogonai-harness-images",
  "trogonai-harness-input",
- "trogonai-harness-permissions",
  "trogonai-harness-session",
  "trogonai-harness-skills",
  "trogonai-harness-text",
  "trogonai-harness-tooling",
  "trogonai-harness-types",
- "trogonai-harness-upgrade",
  "trogonai-harness-workspace",
 ]
 
@@ -16215,16 +16210,11 @@ name = "trogonai-harness-usage-ledger"
 version = "0.0.1"
 dependencies = [
  "async-trait",
- "bytes",
  "futures-executor",
- "futures-util",
  "serde_json",
- "sha2 0.11.1",
  "thiserror 2.0.21",
- "trogonai-harness-gateway",
  "trogonai-harness-host",
  "trogonai-harness-host-native",
- "trogonai-harness-text",
  "trogonai-harness-types",
  "trogonai-harness-usage",
 ]
