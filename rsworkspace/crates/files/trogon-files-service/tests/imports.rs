@@ -1,6 +1,8 @@
 //! The Files host, import worker and sweeper against a real NATS JetStream
 //! server.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -151,6 +153,13 @@ impl Harness {
     }
 
     async fn import(&self, file_id: &str, declared_size: Option<u64>) -> FileImportId {
+        let (file_import_id, outcome) = self.request_import(file_id, declared_size).await;
+        assert!(matches!(outcome, CommandOutcome::Accepted { .. }), "{outcome:?}");
+        file_import_id
+    }
+
+    /// Sends `ImportFile` under a fresh command id and returns the host's answer.
+    async fn request_import(&self, file_id: &str, declared_size: Option<u64>) -> (FileImportId, CommandOutcome) {
         let provider_ref = ProviderFileRef::SlackFile(SlackFileRef::new("T0001", file_id, None).unwrap());
         let file_import_id = FileImportId::derive(&tenant(), &provider_ref);
         let command = v1alpha1::ImportFile {
@@ -172,8 +181,7 @@ impl Harness {
             .decide(&command, CommandId::new(Uuid::now_v7()), None)
             .await
             .unwrap();
-        assert!(matches!(outcome, CommandOutcome::Accepted { .. }), "{outcome:?}");
-        file_import_id
+        (file_import_id, outcome)
     }
 
     async fn lookup(&self, file_import_id: &FileImportId) -> v1alpha1::GetFileImportResponse {
@@ -261,6 +269,31 @@ async fn an_import_is_pending_until_a_worker_takes_it() {
         panic!("expected pending, got {response:?}");
     };
     assert!(!pending.started);
+}
+
+#[tokio::test]
+async fn a_repeated_import_is_accepted_without_new_events() {
+    let harness = Harness::start().await;
+    let (file_import_id, first) = harness.request_import("F0007", Some(4)).await;
+    let CommandOutcome::Accepted {
+        stream_position: Some(position),
+    } = first
+    else {
+        panic!("expected the first import to append, got {first:?}");
+    };
+
+    let (repeated_id, repeated) = harness.request_import("F0007", Some(4)).await;
+
+    assert_eq!(repeated_id, file_import_id);
+    let CommandOutcome::Accepted {
+        stream_position: Some(unchanged),
+    } = repeated
+    else {
+        panic!("expected the repeated import to be accepted, got {repeated:?}");
+    };
+    assert_eq!(unchanged, position);
+    let loaded = harness.reader().load(&file_import_id).await.unwrap();
+    assert_eq!(loaded.position, Some(position));
 }
 
 #[tokio::test]

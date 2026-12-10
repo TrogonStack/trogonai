@@ -17,9 +17,10 @@ use trogon_decider_nats_server::constants::TYPE_URL_PREFIX;
 use trogon_decider_nats_server::status::FaultClass;
 use trogon_decider_nats_server::{CommandEndpoint, CommandSubjectError};
 use trogon_decider_runtime::{
-    CommandAuthorizer, CommandError, CommandExecution, CommandId, CommandPrincipal, ConflictRetryLimit, Snapshots,
-    StreamPosition, TokioSnapshotTaskScheduler, UnauthorizedError,
+    CommandAuthorizer, CommandError, CommandExecution, CommandId, CommandPrincipal, Snapshots, StreamPosition,
+    TokioSnapshotTaskScheduler, UnauthorizedError,
 };
+use trogon_files_domain::constants::FILES_ERROR_DOMAIN;
 use trogon_files_domain::domain::{FileImportId, TenantAccount};
 use trogon_files_domain::{
     AbandonFileImportAttempt, CommandWireError, FileImportAuthorizer, FileImportState, FilesCommand, GetFileImport,
@@ -31,15 +32,11 @@ use trogonai_proto::files::imports::v1alpha1;
 use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
 use uuid::Uuid;
 
-use crate::constants::{
-    FILE_IMPORT_SERVICE_NAME, FILES_MODULE_DOMAIN, FILES_SUBJECT_PREFIX, GET_FILE_IMPORT_METHOD_NAME,
-};
+use crate::constants::{CONFLICT_RETRIES, FILE_IMPORT_SERVICE_NAME, FILES_SUBJECT_PREFIX, GET_FILE_IMPORT_METHOD_NAME};
 use crate::reader::FileImportReader;
 use crate::refusal::Refusal;
 use crate::reply::FilesReply;
 use crate::subjects::FileImportSubjects;
-
-const CONFLICT_RETRIES: ConflictRetryLimit = ConflictRetryLimit::new(std::num::NonZeroU32::new(3).unwrap());
 
 #[derive(Clone)]
 pub struct FilesHost {
@@ -200,6 +197,9 @@ impl FilesHost {
                     Err(error) => FilesReply::faulted(FaultClass::Storage, &error),
                 }
             }
+            Err(CommandError::Decide(refusal)) if refusal.is_corrupt_state() => {
+                FilesReply::faulted(FaultClass::Storage, &refusal)
+            }
             Err(CommandError::Decide(refusal)) => FilesReply::refused(&refusal),
             Err(CommandError::Unauthorized(error)) => FilesReply::denied(&error),
             Err(CommandError::Overloaded(error)) => FilesReply::shed(error),
@@ -238,7 +238,7 @@ impl FilesHost {
         match query.answer(&loaded.state) {
             Ok(response) => FilesReply::response(&response),
             Err(error @ GetFileImportError::NotFound { .. }) => FilesReply::ServiceError(not_found(&error)),
-            Err(error @ GetFileImportError::MissingAttempt { .. }) => FilesReply::faulted(FaultClass::Internal, &error),
+            Err(error @ GetFileImportError::CorruptState(_)) => FilesReply::faulted(FaultClass::Storage, &error),
         }
     }
 }
@@ -325,7 +325,7 @@ fn decided<'a>(
 fn not_found(error: &GetFileImportError) -> Status {
     let info = ErrorInfo {
         reason: "FILE_IMPORT_NOT_FOUND".to_owned(),
-        domain: FILES_MODULE_DOMAIN.to_owned(),
+        domain: FILES_ERROR_DOMAIN.to_owned(),
         ..ErrorInfo::default()
     };
     Status {

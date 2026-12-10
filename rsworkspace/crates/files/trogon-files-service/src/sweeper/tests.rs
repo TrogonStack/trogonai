@@ -1,11 +1,10 @@
 use buffa::MessageField;
 use chrono::TimeZone;
 use trogon_files_domain::domain::{
-    ClaimCheck, ProviderFileRef, Sha256Digest, SlackFileRef, StorageLocator, TenantAccount,
+    ClaimCheck, DeliveryNonce, ProviderFileRef, Sha256Digest, SlackFileRef, StorageLocator, TenantAccount,
 };
 use trogonai_proto::convert::timestamp_from_datetime;
 use trogonai_proto::files::imports::{AttemptOutcomeKind, state_v1alpha1 as state};
-use uuid::Uuid;
 
 use super::*;
 
@@ -37,7 +36,7 @@ fn first_attempt() -> state::Attempt {
 #[test]
 fn object_names_lead_back_to_their_attempt() {
     let id = import_id();
-    let locator = StorageLocator::for_delivery(&id, AttemptNumber::FIRST, Uuid::now_v7());
+    let locator = StorageLocator::for_delivery(&id, AttemptNumber::FIRST, DeliveryNonce::generate());
     let (parsed, attempt) = object_attempt(locator.as_str()).unwrap();
     assert_eq!(parsed, id);
     assert_eq!(attempt, AttemptNumber::FIRST);
@@ -81,7 +80,7 @@ fn a_started_attempt_is_open_until_its_deadline() {
 #[test]
 fn a_stored_attempt_names_its_object() {
     let id = import_id();
-    let locator = StorageLocator::for_delivery(&id, AttemptNumber::FIRST, Uuid::now_v7());
+    let locator = StorageLocator::for_delivery(&id, AttemptNumber::FIRST, DeliveryNonce::generate());
     let claim = ClaimCheck::new(locator.clone(), Sha256Digest::new([1; 32]));
     let attempt = state::Attempt {
         outcome: MessageField::some(state::AttemptOutcome {
@@ -101,7 +100,7 @@ fn a_stored_attempt_names_its_object() {
 fn a_failed_attempt_names_no_object() {
     let attempt = state::Attempt {
         outcome: MessageField::some(state::AttemptOutcome {
-            kind: Some(AttemptOutcomeKind::Failed(Box::new(state::FailedOutcome::default()))),
+            kind: Some(AttemptOutcomeKind::Failed(Box::default())),
         }),
         ..first_attempt()
     };

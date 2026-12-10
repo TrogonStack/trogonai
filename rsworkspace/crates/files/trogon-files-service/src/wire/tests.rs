@@ -1,9 +1,8 @@
 use chrono::TimeZone;
 use trogon_files_domain::domain::{
-    AbandonmentCause, AttemptNumber, ClaimCheck, FetchFailureReason, FileImportId, ProviderFileRef,
+    AbandonmentCause, AttemptNumber, ClaimCheck, DeliveryNonce, FetchFailureReason, FileImportId, ProviderFileRef,
     RecordableFailureReason, Sha256Digest, SlackFileRef, StorageLocator, TenantAccount,
 };
-use uuid::Uuid;
 
 use super::*;
 
@@ -60,11 +59,11 @@ fn each_stored_object_gets_its_own_command_id() {
     let id = import_id();
     let digest = Sha256Digest::new([7; 32]);
     let one = ClaimCheck::new(
-        StorageLocator::for_delivery(&id, AttemptNumber::FIRST, Uuid::now_v7()),
+        StorageLocator::for_delivery(&id, AttemptNumber::FIRST, DeliveryNonce::generate()),
         digest,
     );
     let two = ClaimCheck::new(
-        StorageLocator::for_delivery(&id, AttemptNumber::FIRST, Uuid::now_v7()),
+        StorageLocator::for_delivery(&id, AttemptNumber::FIRST, DeliveryNonce::generate()),
         digest,
     );
     let first = record_stored(&id, AttemptNumber::FIRST, &one, 3, None, at());

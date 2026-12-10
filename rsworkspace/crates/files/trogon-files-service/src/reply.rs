@@ -10,9 +10,9 @@ use trogon_decider_nats_server::constants::{
 };
 use trogon_decider_nats_server::status::{self, FaultClass};
 use trogon_decider_runtime::{OverloadedError, UnauthorizedError};
+use trogon_files_domain::constants::FILES_ERROR_DOMAIN;
 use trogonai_proto::google::rpc::Status;
 
-use crate::constants::FILES_MODULE_DOMAIN;
 use crate::refusal::Refusal;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -28,7 +28,7 @@ impl FilesReply {
 
     pub fn refused(refusal: &dyn Refusal) -> Self {
         Self::ServiceError(status::rejected(
-            FILES_MODULE_DOMAIN,
+            FILES_ERROR_DOMAIN,
             refusal.code(),
             refusal.to_string(),
             &[],

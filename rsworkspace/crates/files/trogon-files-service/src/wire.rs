@@ -26,16 +26,16 @@ pub struct WireCommand<M> {
 
 #[derive(Debug, thiserror::Error)]
 #[error("delivery budget {0:?} does not fit a protobuf Duration")]
-pub struct BudgetOutOfRange(Duration);
+pub struct BudgetOutOfRangeError(Duration);
 
 pub fn start_attempt(
     file_import_id: &FileImportId,
     attempt: AttemptNumber,
     started_at: DateTime<Utc>,
     budget: DeliveryBudget,
-) -> Result<WireCommand<v1alpha1::StartFileImportAttempt>, BudgetOutOfRange> {
+) -> Result<WireCommand<v1alpha1::StartFileImportAttempt>, BudgetOutOfRangeError> {
     let delivery_budget =
-        duration_from_std(budget.as_duration()).map_err(|_| BudgetOutOfRange(budget.as_duration()))?;
+        duration_from_std(budget.as_duration()).map_err(|_| BudgetOutOfRangeError(budget.as_duration()))?;
     Ok(WireCommand {
         message: v1alpha1::StartFileImportAttempt {
             file_import_id: MessageField::some(file_import_id.to_proto()),

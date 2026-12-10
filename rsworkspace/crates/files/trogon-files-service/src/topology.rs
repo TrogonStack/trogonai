@@ -3,8 +3,6 @@
 //! consumer, the advisory stream with the sweeper's consumer, and the
 //! sweeper's own buckets.
 
-use std::time::Duration;
-
 use async_nats::jetstream::{self, consumer, kv, object_store, stream};
 use trogon_decider_nats::{
     DuplicateWindow, DuplicateWindowExceedsMaxAgeError, EnsureBucketError, EnsureStreamError,
@@ -12,18 +10,11 @@ use trogon_decider_nats::{
 };
 
 use crate::constants::{
-    FETCH_CAP, FILES_ADVISORY_STREAM, FILES_EVENT_SUBJECT_PREFIX, FILES_EVENTS_STREAM, FILES_OBJECT_BUCKET,
-    FILES_SNAPSHOT_BUCKET, FILES_SWEEP_BUCKET, FILES_SWEEPER_CONSUMER, FILES_UNSTARTED_BUCKET, FILES_WORKER_CONSUMER,
-    UNSTARTED_OBSERVATION_BUDGETS,
+    ADVISORY_MAX_AGE, EVENTS_DUPLICATE_WINDOW, FETCH_CAP, FILES_ADVISORY_STREAM, FILES_EVENT_SUBJECT_PREFIX,
+    FILES_EVENTS_STREAM, FILES_OBJECT_BUCKET, FILES_SNAPSHOT_BUCKET, FILES_SWEEP_BUCKET, FILES_SWEEPER_CONSUMER,
+    FILES_UNSTARTED_BUCKET, FILES_WORKER_CONSUMER, UNSTARTED_OBSERVATION_BUDGETS,
 };
 use crate::redelivery::RedeliveryPolicy;
-
-/// How long JetStream remembers a command's message ids, so a redelivered
-/// command appends nothing twice.
-pub const EVENTS_DUPLICATE_WINDOW: Duration = Duration::from_secs(15 * 60);
-
-/// How long a max-deliveries advisory waits for the sweeper.
-pub const ADVISORY_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// The handles every Files process opens.
 #[derive(Clone)]

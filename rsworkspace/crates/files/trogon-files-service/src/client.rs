@@ -10,6 +10,7 @@ use trogon_decider_nats_server::PrincipalPrefix;
 use trogon_decider_nats_server::constants::{DECIDE_METHOD_NAME, DECIDER_SERVICE_NAME, NATS_SERVICE_ERROR_CODE_HEADER};
 use trogon_decider_nats_server::status::find_detail;
 use trogon_decider_runtime::{CommandId, StreamPosition};
+use trogon_files_domain::constants::FILES_ERROR_DOMAIN;
 use trogon_files_domain::domain::{FileImportId, RequesterRef};
 use trogonai_proto::decider::v1;
 use trogonai_proto::files::imports::v1alpha1;
@@ -18,7 +19,7 @@ use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
 use buffa::{Message, MessageField, MessageName};
 use buffa_types::google::protobuf::Any;
 
-use crate::constants::{FILE_IMPORT_SERVICE_NAME, FILES_MODULE_DOMAIN, GET_FILE_IMPORT_METHOD_NAME};
+use crate::constants::{FILE_IMPORT_SERVICE_NAME, GET_FILE_IMPORT_METHOD_NAME};
 use crate::wire::WireCommand;
 
 /// How the host answered a command.
@@ -154,7 +155,7 @@ fn command_status(status: Status) -> CommandOutcome {
     let refusal = (status.code == Code::FAILED_PRECONDITION as i32)
         .then(|| find_detail::<ErrorInfo>(&status))
         .flatten()
-        .filter(|info| info.domain == FILES_MODULE_DOMAIN);
+        .filter(|info| info.domain == FILES_ERROR_DOMAIN);
     match refusal {
         Some(info) => CommandOutcome::Refused {
             code: info.reason,

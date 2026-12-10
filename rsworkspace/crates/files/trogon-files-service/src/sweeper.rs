@@ -27,17 +27,13 @@ use trogonai_proto::convert::datetime_from_timestamp;
 use trogonai_proto::files::imports::{AttemptOutcomeKind, state_v1alpha1 as state};
 
 use crate::client::{CommandOutcome, FilesClient};
-use crate::constants::{SWEEP_CURSOR_KEY, SWEEP_OPEN_KEY_PREFIX, WORKER_ACTIVITY_WINDOW};
+use crate::constants::{
+    ADVISORY_RETRY, PROJECTION_BATCH, SWEEP_CURSOR_KEY, SWEEP_OPEN_KEY_PREFIX, WORKER_ACTIVITY_WINDOW,
+};
 use crate::lifecycle::AttemptEvent;
 use crate::reader::{FileImportReader, ReadImportError};
 use crate::redelivery::RedeliveryPolicy;
 use crate::wire;
-
-/// Most events one projection pass folds.
-pub const PROJECTION_BATCH: u64 = 1_000;
-
-/// How long a failed advisory waits before the sweeper looks at it again.
-pub const ADVISORY_RETRY: Duration = Duration::from_secs(10);
 
 /// One open attempt in the projection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,7 +1,10 @@
 //! Names of the Files service's subjects, streams, buckets and consumers
 //! (ADR#0108, sections 5 to 7).
 
+use std::num::NonZeroU32;
 use std::time::Duration;
+
+use trogon_decider_runtime::ConflictRetryLimit;
 
 /// First token of every Files request subject. Commands arrive on
 /// `files.{kind}.{id}.DeciderService.Decide` and the query on
@@ -40,9 +43,6 @@ pub const SWEEP_CURSOR_KEY: &str = "cursor";
 
 pub const SWEEP_OPEN_KEY_PREFIX: &str = "open";
 
-/// `google.rpc.ErrorInfo.domain` of every Files refusal.
-pub const FILES_MODULE_DOMAIN: &str = "trogonai.files.imports.v1alpha1";
-
 /// Most messages the worker holds at once; the worker consumer's
 /// `max_ack_pending` is the same number.
 pub const FETCH_CAP: usize = 4;
@@ -70,3 +70,22 @@ pub const UNSTARTED_OBSERVATION_BUDGETS: u32 = 4;
 /// How recently the worker consumer must have pulled for the unstarted
 /// backstop to trust that a worker is alive.
 pub const WORKER_ACTIVITY_WINDOW: Duration = Duration::from_secs(120);
+
+/// How many times a command is retried after a stream version conflict.
+pub const CONFLICT_RETRIES: ConflictRetryLimit = match NonZeroU32::new(3) {
+    Some(limit) => ConflictRetryLimit::new(limit),
+    None => unreachable!(),
+};
+
+/// Most events one projection pass folds.
+pub const PROJECTION_BATCH: u64 = 1_000;
+
+/// How long a failed advisory waits before the sweeper looks at it again.
+pub const ADVISORY_RETRY: Duration = Duration::from_secs(10);
+
+/// How long JetStream remembers a command's message ids, so a redelivered
+/// command appends nothing twice.
+pub const EVENTS_DUPLICATE_WINDOW: Duration = Duration::from_secs(15 * 60);
+
+/// How long a max-deliveries advisory waits for the sweeper.
+pub const ADVISORY_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);

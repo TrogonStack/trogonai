@@ -19,13 +19,12 @@ use chrono::{DateTime, Utc};
 use futures::StreamExt as _;
 use sha2::{Digest as _, Sha256};
 use trogon_files_domain::domain::{
-    AttemptNumber, ClaimCheck, ConnectionResourceName, DeclaredFile, FetchFailureReason, FileImportId, ProviderFileRef,
-    ProviderLocation, RecordableFailureReason, Sha256Digest, StorageLocator,
+    AttemptNumber, ClaimCheck, ConnectionResourceName, DeclaredFile, DeliveryNonce, FetchFailureReason, FileImportId,
+    ProviderFileRef, ProviderLocation, RecordableFailureReason, Sha256Digest, StorageLocator,
 };
 use trogon_std::time::EpochClock;
 use trogonai_proto::convert::datetime_from_timestamp;
 use trogonai_proto::files::imports::state_v1alpha1 as state;
-use uuid::Uuid;
 
 use crate::client::{ClientError, CommandOutcome, FilesClient};
 use crate::constants::FETCH_CAP;
@@ -294,7 +293,7 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
                 )
                 .await;
         }
-        let locator = StorageLocator::for_delivery(&request.file_import_id, attempt, Uuid::now_v7());
+        let locator = StorageLocator::for_delivery(&request.file_import_id, attempt, DeliveryNonce::generate());
         if let Err(error) = self.objects.put(locator.as_str(), &mut file.bytes.as_ref()).await {
             return self.nak(delivered, &error);
         }
