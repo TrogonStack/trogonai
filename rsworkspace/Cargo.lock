@@ -1575,6 +1575,7 @@ dependencies = [
  "board-server",
  "connectrpc",
  "heck",
+ "jsonschema",
  "prost 0.14.3",
  "prost-types 0.14.3",
  "rmcp",

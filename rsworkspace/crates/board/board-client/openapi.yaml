@@ -6251,7 +6251,7 @@ components:
           required:
             - slackChannel
       title: GatewayLocation
-      additionalProperties: false
+      unevaluatedProperties: false
       description: GatewayLocation is the provider-owned place a gateway delivery comes from.
     trogonai.board.v1.GatewayLocationBinding:
       type: object
@@ -6651,7 +6651,7 @@ components:
           required:
             - workload
       title: Grantee
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1.HierarchyIssue:
       type: object
       properties:
@@ -7163,7 +7163,7 @@ components:
           required:
             - text
       title: IssueField
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1.IssueFilter:
       type: object
       properties:
@@ -7290,7 +7290,7 @@ components:
           required:
             - uploads
       title: IssueFormAnswer
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1.IssueFormArtifactRef:
       type: object
       properties:
@@ -7399,7 +7399,7 @@ components:
           required:
             - question
       title: IssueFormElement
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1.IssueFormMultiSelect:
       type: object
       properties:
@@ -8946,7 +8946,7 @@ components:
           required:
             - tenantFieldId
       title: MultiSelectSwimlane
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1.MutateBoardRequest:
       type: object
       allOf:
@@ -9103,7 +9103,7 @@ components:
           required:
             - threadId
       title: PlanNeed
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1.PlanTask:
       type: object
       properties:
@@ -9868,7 +9868,7 @@ components:
           required:
             - unbind
       title: SetConnectorSource
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1.SetConnectorSync:
       type: object
       properties:
@@ -10044,7 +10044,7 @@ components:
           required:
             - setType
       title: SuggestionAction
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1.TailRequest:
       type: object
       properties:
