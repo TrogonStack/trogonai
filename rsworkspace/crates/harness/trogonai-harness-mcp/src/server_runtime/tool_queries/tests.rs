@@ -981,3 +981,78 @@ fn arguments_for_a_name_no_server_publishes_cannot_be_judged() {
         ValidationResult::NotAvailable
     );
 }
+
+fn upfront(
+    watched: &mut [WatchedServer<'static>],
+    harness: &Harness,
+    revoked: &dyn RevokedTools,
+    budget: usize,
+) -> Vec<String> {
+    with_query(harness, revoked, |query| {
+        block_on(upfront_tools(watched, budget, schema_bounds(2048, 64 * 1024), query))
+            .expect("the caller was admitted")
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect()
+    })
+}
+
+/// A server publishing `tools` under `name`, so a test can tell two servers apart.
+fn named_server(child: &ScriptedChild, name: &str, tools: Vec<McpTool>) -> WatchedServer<'static> {
+    let mut watched = publishing(child, Vec::new());
+    watched.server.config.name = name.to_owned();
+    watched.server.connection.tool_catalog.tools = tools
+        .into_iter()
+        .map(|tool| McpTool {
+            server_name: name.to_owned(),
+            prefixed_name: format!("{name}__{}", tool.original_name),
+            ..tool
+        })
+        .collect();
+    watched.server.connection.tool_catalog.metadata = Some(fresh_metadata(&watched.server));
+    watched
+}
+
+#[test]
+fn servers_that_fit_the_budget_are_offered_whole_and_the_rest_stay_behind_search() {
+    let harness = Harness::new();
+    let child = ScriptedChild::new();
+    let long = "x".repeat(4096);
+    let mut watched = vec![
+        named_server(&child, "big", vec![tool("one", &long), tool("two", &long)]),
+        named_server(
+            &child,
+            "docs",
+            vec![tool("search", "find a page"), tool("read", "read a page")],
+        ),
+        named_server(&child, "mail", vec![tool("send", &long)]),
+    ];
+
+    let offered = upfront(&mut watched, &harness, &NothingRevoked, 6 * 1024);
+
+    assert_eq!(offered, ["docs__search", "docs__read", "mail__send"]);
+}
+
+#[test]
+fn a_revoked_tool_is_neither_offered_nor_counted() {
+    let harness = Harness::new();
+    let child = ScriptedChild::new();
+    let mut watched = vec![named_server(
+        &child,
+        "docs",
+        vec![tool("read", "read a page"), tool("purge", &"x".repeat(4096))],
+    )];
+
+    let offered = upfront(&mut watched, &harness, &Revoking("docs__purge"), 1024);
+
+    assert_eq!(offered, ["docs__read"]);
+}
+
+#[test]
+fn a_budget_of_nothing_offers_nothing() {
+    let harness = Harness::new();
+    let child = ScriptedChild::new();
+    let mut watched = vec![named_server(&child, "docs", vec![tool("read", "read a page")])];
+
+    assert!(upfront(&mut watched, &harness, &NothingRevoked, 0).is_empty());
+}

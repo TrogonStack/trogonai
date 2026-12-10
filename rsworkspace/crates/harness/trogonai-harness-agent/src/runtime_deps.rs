@@ -493,6 +493,15 @@ pub trait ToolExecutor {
         Ok(None)
     }
 
+    /// The MCP tools a turn offers from its first request, each already selected.
+    ///
+    /// A tool list that holds still from the first request keeps the provider's prompt cache,
+    /// and a model shown the tools it needs does not spend steps searching for them. What is
+    /// not offered here stays behind search. A host that answers nothing offers nothing.
+    async fn upfront_mcp_tools(&self) -> Vec<crate::tool_contracts::SelectedDynamicTool> {
+        Vec::new()
+    }
+
     /// Runs one call and reports what it produced.
     ///
     /// # Errors

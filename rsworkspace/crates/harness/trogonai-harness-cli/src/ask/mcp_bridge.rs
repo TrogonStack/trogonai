@@ -44,7 +44,8 @@ use trogonai_harness_mcp::legacy_url_registry::{
 use trogonai_harness_mcp::runtime::{
     Access, CallMeta, CallOptions, DefinitionSnapshot, DirectorySearch, DirectoryServer, DirectoryTool,
     DynamicToolAdmission, DynamicToolCaller, DynamicToolCatalog, DynamicToolDirectory, FeatureCallOptions,
-    FeatureRequest, FeatureResult, InputResponder, RuntimeError, SearchResult, ToolSchemaResult, ValidationResult,
+    FeatureRequest, FeatureResult, InputResponder, RuntimeError, SearchResult, SelectedTool, ToolSchemaResult,
+    ValidationResult,
 };
 use trogonai_harness_mcp::server_runtime::authentication_notice::GuidancePolicy;
 use trogonai_harness_mcp::server_runtime::catalog::DiscoveryState;
@@ -59,7 +60,7 @@ use trogonai_harness_mcp::server_runtime::server::McpServer;
 use trogonai_harness_mcp::server_runtime::tool_definition_snapshot::snapshot_tool_definition;
 use trogonai_harness_mcp::server_runtime::tool_queries::{
     QueryError, SchemaBounds, SearchBounds, SearchRequest, ToolQuery, directory_describe, directory_search,
-    directory_servers, search_tools, tool_schema_json_by_name, validate_tool_arguments_by_name,
+    directory_servers, search_tools, tool_schema_json_by_name, upfront_tools, validate_tool_arguments_by_name,
 };
 use trogonai_harness_mcp::server_runtime::tool_rendering::ContextBound;
 use trogonai_harness_mcp::tool_subscription::NotificationSource;
@@ -1597,6 +1598,39 @@ async fn directory_servers_headless(
     access: Access<'_>,
 ) -> Result<Vec<DirectoryServer>, AskMcpError<QueryError>> {
     with_headless_query!(seams, access, |watched, query| directory_servers(watched, query))
+}
+
+/// The MCP tools a turn offers from its first request, selected as a search's picks are.
+///
+/// Reading the catalog connects the servers held back until wanted, so their tools are known
+/// before the first request rather than after the first search. A catalog that cannot be read
+/// offers nothing, and the model searches as it did before.
+pub(crate) async fn upfront_mcp_tools_headless(seams: &HeadlessMcpCallSeams) -> Vec<SelectedTool> {
+    let limits = &seams.context_limits;
+    let budget = limits.get(LimitName::McpUpfrontSchemaBytes).effective_bytes();
+    let bounds = SchemaBounds {
+        instructions: ContextBound {
+            effective_bytes: limits.get(LimitName::McpServerInstructionsBytes).effective_bytes(),
+            source: limits.get(LimitName::McpServerInstructionsBytes).source.label(),
+        },
+        schema: ContextBound {
+            effective_bytes: limits.get(LimitName::McpSelectedSchemaBytes).effective_bytes(),
+            source: limits.get(LimitName::McpSelectedSchemaBytes).source.label(),
+        },
+    };
+    let answer: Result<Vec<SelectedTool>, AskMcpError<QueryError>> = async {
+        with_headless_query!(seams, Access::Unrestricted, |watched, query| upfront_tools(
+            watched, budget, bounds, query
+        ))
+    }
+    .await;
+    let offered = answer.unwrap_or_default();
+    for tool in &offered {
+        seams
+            .selected_dynamic_mcp_tools
+            .record_advertised(&tool.name, tool.mcp_binding);
+    }
+    offered
 }
 
 async fn directory_search_headless(

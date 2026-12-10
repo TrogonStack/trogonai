@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use futures_executor::block_on;
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
+use trogonai_harness_config::context_limits::{Limit, LimitOverride, Limits, Name as LimitName};
 use trogonai_harness_contracts::PermissionAction;
 use trogonai_harness_contracts::provider::{EventStream, ProviderError, ProviderRequest, StreamEvent, StreamProvider};
 use trogonai_harness_host::Command;
@@ -331,6 +332,11 @@ fn setup_with_host(
         connection.workspace_root = Some(session.settings().workspace_root.clone());
         connection.host_tools_manifest = manifest;
         connection.session_titles = false;
+        // These tests reach their tools by search; offering them up front has a test of its own.
+        connection.context_limits.apply_command_line(&[LimitOverride {
+            name: LimitName::McpUpfrontSchemaBytes,
+            limit: Limit::Bytes(0),
+        }]);
     }
     state.active_session = Some(session);
     (sink, child, state.prompt_handles().unwrap())
@@ -1796,6 +1802,23 @@ fn exported_acp_prompt_once_approval_does_not_survive_turn_or_session_reload() {
             .count(),
         2
     );
+}
+
+#[test]
+fn exported_acp_prompt_offers_a_small_server_from_the_first_request() {
+    let provider = ScriptedModel::new(Vec::new());
+    let (_sink, _child, mut handles) = setup(provider.clone(), true, None);
+    handles.context_limits = Limits::default();
+
+    block_on(AcpPromptHandler.handle_prompt(handles.clone(), request(&handles))).unwrap();
+
+    let requests = provider.requests();
+    let offered: Vec<_> = requests[0]
+        .selected_dynamic
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    assert_eq!(offered, [ECHO]);
 }
 
 #[test]

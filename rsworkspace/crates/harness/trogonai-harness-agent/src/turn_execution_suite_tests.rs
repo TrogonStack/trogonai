@@ -850,6 +850,38 @@ fn a_turn_whose_model_answers_ends_on_what_it_said() {
 }
 
 #[test]
+fn tools_the_host_offers_up_front_are_in_the_first_request() {
+    let rig = Rig::new();
+    let config = a_config();
+    let job = a_named_job();
+    let provider = Answering::with(vec![answering(Some("done"), FinishReason::Stop)]);
+    let serving = Serving(provider.clone());
+    let offered = crate::tool_contracts::SelectedDynamicTool {
+        name: "mcp_bank_get_iban".to_owned(),
+        schema_json:
+            r#"{"name":"mcp_bank_get_iban","description":"The account's IBAN.","inputSchema":{"type":"object"}}"#
+                .to_owned(),
+        mcp_binding: None,
+    };
+
+    crate::step_dispatch::tests::with_permissive_tools_offering(&config.cancel, vec![offered], |tools| {
+        rig.run_with_tools(&config, &job, &serving, &VerifiedAttachments::none(), Some(tools))
+    })
+    .expect("the turn answered");
+
+    let requests = provider.requests();
+    let first = requests.first().expect("the turn asked the model");
+    assert_eq!(
+        first
+            .selected_dynamic
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
+        ["mcp_bank_get_iban"]
+    );
+}
+
+#[test]
 fn final_provider_message_boundaries_survive_durable_resume() {
     let content = " **Checking the result.**\n\n**All checks passed.** ";
     let (commentary, final_answer) = content.split_once("\n\n").unwrap();

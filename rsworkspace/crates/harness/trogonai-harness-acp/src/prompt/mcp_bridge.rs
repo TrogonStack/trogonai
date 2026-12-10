@@ -24,7 +24,7 @@ use trogonai_harness_mcp::legacy_url_registry::RuntimeStatus;
 use trogonai_harness_mcp::runtime::{
     Access, CallMeta, CallOptions, DefinitionSnapshot, DirectorySearch, DirectoryServer, DirectoryTool,
     DynamicToolCaller, FeatureCallOptions, FeatureRequest, FeatureResult, InputResponder, RuntimeError, SearchResult,
-    ToolSchemaResult, ValidationResult,
+    SelectedTool, ToolSchemaResult, ValidationResult,
 };
 use trogonai_harness_mcp::server_runtime::authentication_notice::{GuidancePolicy, GuidanceSurface};
 use trogonai_harness_mcp::server_runtime::feature_call::LegacyUrlAsk;
@@ -33,7 +33,7 @@ use trogonai_harness_mcp::server_runtime::lookup::{Reach, has_tool_where};
 use trogonai_harness_mcp::server_runtime::tool_definition_snapshot::snapshot_tool_definition;
 use trogonai_harness_mcp::server_runtime::tool_queries::{
     QueryError, SchemaBounds, SearchBounds, SearchRequest, ToolQuery, directory_describe, directory_search,
-    directory_servers, search_tools, tool_schema_json_by_name, validate_tool_arguments_by_name,
+    directory_servers, search_tools, tool_schema_json_by_name, upfront_tools, validate_tool_arguments_by_name,
 };
 use trogonai_harness_tooling::limits::OutputLimit;
 use trogonai_harness_tooling::mcp_feature_run::{FeatureRun, FeatureRunError, call_feature_for_model};
@@ -506,6 +506,19 @@ pub async fn mcp_directory_servers<Transport>(
 ) -> Result<Vec<DirectoryServer>, RuntimeError> {
     with_acp_query!(ctx, access, else Ok(Vec::new()), |watched, query| {
         directory_servers(watched, query)
+    })
+    .map_err(query_failed)
+}
+
+/// The tools a turn offers from its first request, selected, within `budget`
+/// bytes of schema; none when no runtime is attached.
+pub async fn mcp_upfront_tools<Transport>(
+    ctx: &AcpContext<Transport>,
+    budget: usize,
+    bounds: SchemaBounds<'_>,
+) -> Result<Vec<SelectedTool>, RuntimeError> {
+    with_acp_query!(ctx, Access::Unrestricted, else Ok(Vec::new()), |watched, query| {
+        upfront_tools(watched, budget, bounds, query)
     })
     .map_err(query_failed)
 }
