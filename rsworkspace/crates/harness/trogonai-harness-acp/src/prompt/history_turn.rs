@@ -102,7 +102,13 @@ impl<Transport> AcpContext<Transport> {
     /// How the client is told the turn ended, as it stands now.
     pub(super) fn ending(&self) -> TerminalOutcome {
         let session = &self.handles().session;
-        let reason = if session.cancel_flag.load(Ordering::SeqCst) {
+        let cancelled = session.cancel_flag.load(Ordering::SeqCst);
+        // A turn the provider could not serve is answered as an error:
+        // `refusal` is the model declining, which a client must not retry.
+        if let Some(failure) = self.provider_failure().filter(|_| !cancelled) {
+            return TerminalOutcome::RpcError(crate::jsonrpc::RpcError::provider_failure(failure));
+        }
+        let reason = if cancelled {
             StopReason::Cancelled
         } else {
             self.stop_reason()

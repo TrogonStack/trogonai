@@ -2697,3 +2697,30 @@ fn changed_host_tool_schemas_report_a_mismatch_without_restoring_old_tools() {
 #[cfg(unix)]
 #[path = "tool_cancellation_tests.rs"]
 mod tool_cancellation_tests;
+
+#[test]
+fn a_replayed_provider_failure_keeps_the_code_a_client_matches_on() {
+    let failed = RpcError::provider_failure(crate::jsonrpc::ProviderFailure::HttpError);
+
+    let replayed = terminal_outcome(execution_terminal(
+        ProtocolVersion::V1,
+        &TerminalOutcome::RpcError(failed.clone()),
+        &crate::prompt_lifecycle::PromptLifecycle::default(),
+    ));
+
+    let written = |error: &RpcError| {
+        let mut writer = crate::jsonrpc::Writer::new(Collected::default());
+        writer
+            .write_error(Some(&RequestId::Integer(1)), error)
+            .expect("the sink accepts it");
+        writer.into_sink().frames()
+    };
+    let TerminalOutcome::RpcError(replayed) = replayed else {
+        panic!("a failed prompt is replayed as an error");
+    };
+    assert_eq!(
+        written(&replayed),
+        written(&failed),
+        "a retry is answered with the same error, data included"
+    );
+}
