@@ -119,6 +119,72 @@ fn an_earlier_session_is_reviewed_once() {
     assert!(!rig.traced().contains("notes_review"));
 }
 
+fn checked_sessions(config: &RuntimeConfig) -> crate::notes_review::Reviewed {
+    let notes = config.project_notes.as_ref().expect("the notes are kept");
+    futures_executor::block_on(crate::notes_review::Reviewed::read(notes))
+}
+
+#[test]
+fn a_checked_session_reads_as_unchanged_until_it_is_written_again() {
+    let files = planted();
+    let config = reviewing(&files);
+    let first = SessionId::new("first").expect("a session name");
+    assert!(!checked_sessions(&config).unchanged(&first, UnixMillis::new(1)));
+
+    run(
+        &config,
+        &yolo_job(),
+        vec![
+            answering(Some(FIXED_NOTE), FinishReason::Stop),
+            answering(Some("hello"), FinishReason::Stop),
+        ],
+    );
+
+    let checked = checked_sessions(&config);
+    assert!(checked.unchanged(&first, UnixMillis::new(1)));
+    assert!(
+        !checked.unchanged(&first, UnixMillis::new(2)),
+        "a session written since is read again"
+    );
+}
+
+#[test]
+fn a_session_written_again_without_new_turns_is_marked_unchanged_without_another_review() {
+    let files = planted();
+    let mut config = reviewing(&files);
+    run(
+        &config,
+        &yolo_job(),
+        vec![
+            answering(Some(FIXED_NOTE), FinishReason::Stop),
+            answering(Some("hello"), FinishReason::Stop),
+        ],
+    );
+    let rewritten: Vec<ProjectTranscript> = earlier_session()
+        .iter()
+        .cloned()
+        .map(|session| ProjectTranscript {
+            updated_at: UnixMillis::new(2),
+            ..session
+        })
+        .collect();
+    config.notes_review = Some(rewritten.into());
+    let first = SessionId::new("first").expect("a session name");
+    assert!(!checked_sessions(&config).unchanged(&first, UnixMillis::new(2)));
+
+    let (_, requests) = run(
+        &config,
+        &yolo_job(),
+        vec![answering(Some("hello again"), FinishReason::Stop)],
+    );
+
+    assert_eq!(requests.len(), 1, "nothing new to review");
+    assert!(
+        checked_sessions(&config).unchanged(&first, UnixMillis::new(2)),
+        "the next session need not read it again"
+    );
+}
+
 #[test]
 fn a_resumed_session_is_not_reviewed() {
     let files = planted();

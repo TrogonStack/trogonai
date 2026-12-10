@@ -44,6 +44,7 @@ Set these variables using the service environment or credential manager.
 | `BOARD_AUDIT_PROJECT` | Enables watcher egress decision records in the platform audit stream |
 | `BOARD_GATEWAY_INGRESS_BINDINGS` | JSON array of gateway streams this tenant consumes; unset disables gateway ingress |
 | `BOARD_GATEWAY_SLACK_TEAMS` | JSON array of Slack source settings, one per Slack team; required when a Slack binding is enabled |
+| `BOARD_TASK_CLAIM_RETENTION_SECS` | Optional age in seconds after which won task claims are purged; unset keeps every claim |
 
 From the repository root, build and run with the managed Rust toolchain and
 `buf`. To use a prebuilt Board protobuf descriptor instead, set

@@ -4,3 +4,6 @@ pub(super) const BOARD_STORE_PEERS: &str = "BOARD_STORE_PEERS";
 
 pub(super) const TRANSFER_RECOVERY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 pub(super) const TRANSFER_RECOVERY_MAX_BACKOFF: std::time::Duration = std::time::Duration::from_secs(10);
+
+pub(super) const TASK_CLAIM_RETENTION_SECS: &str = "BOARD_TASK_CLAIM_RETENTION_SECS";
+pub(super) const TASK_CLAIM_RETENTION_INTERVAL: std::time::Duration = std::time::Duration::from_secs(600);

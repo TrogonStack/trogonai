@@ -4,6 +4,8 @@
 
 use std::sync::Arc;
 
+use trogonai_harness_agent::notes_review::unchecked_sessions;
+use trogonai_harness_agent::project_notes::ProjectNotes;
 use trogonai_harness_session::project_transcripts::{ProjectTranscript, earlier_transcripts};
 
 use crate::prompt_seam::PromptHandles;
@@ -14,31 +16,55 @@ use crate::prompt_seam::PromptHandles;
 pub struct EarlierSessions {
     transcripts: Arc<[ProjectTranscript]>,
     note: Option<String>,
+    /// Whether every earlier session was read, not only the ones the notes
+    /// review has yet to check: a search needs them all.
+    complete: bool,
 }
 
 impl EarlierSessions {
-    /// These sessions and their note.
+    /// These sessions and their note; `complete` when they are every earlier
+    /// session, not only the ones the notes review has yet to check.
     #[must_use]
-    pub fn new(transcripts: impl Into<Arc<[ProjectTranscript]>>) -> Self {
+    pub fn new(transcripts: impl Into<Arc<[ProjectTranscript]>>, complete: bool) -> Self {
         let transcripts = transcripts.into();
         let note = trogonai_harness_agent::session_history::note(&transcripts);
-        Self { transcripts, note }
+        Self {
+            transcripts,
+            note,
+            complete,
+        }
     }
 }
 
 /// Reads the project's earlier sessions the first time a prompt needs them.
 ///
 /// An earlier session does not change while this one runs, so they are read
-/// once and kept on the session for every later turn.
+/// once and kept on the session for every later turn. When nothing searches
+/// them, only the ones the notes review has yet to check are read.
 pub async fn read_earlier_sessions<Transport>(handles: &PromptHandles<Transport>) {
-    if handles.session.earlier_sessions.borrow().is_some() || !wanted(handles) {
+    let searched = searched(handles);
+    let read = handles
+        .session
+        .earlier_sessions
+        .borrow()
+        .as_ref()
+        .is_some_and(|earlier| earlier.complete || !searched);
+    if read || !wanted(handles) {
         return;
     }
     let Some(store) = handles.session.store.as_ref() else {
         return;
     };
-    let transcripts = earlier_transcripts(store, &handles.host.session_host(), Some(&handles.session.session_id)).await;
-    *handles.session.earlier_sessions.borrow_mut() = Some(EarlierSessions::new(transcripts));
+    let host = handles.host.session_host();
+    let current = Some(&handles.session.session_id);
+    let transcripts = match handles.workspace_root.as_ref() {
+        Some(root) if !searched => {
+            let notes = ProjectNotes::under(Arc::clone(&handles.host.files), root.as_path());
+            unchecked_sessions(&notes, store, &host, current).await
+        }
+        _ => earlier_transcripts(store, &host, current, |_| false).await,
+    };
+    *handles.session.earlier_sessions.borrow_mut() = Some(EarlierSessions::new(transcripts, searched));
 }
 
 /// The earlier sessions this turn searches, when it searches any.

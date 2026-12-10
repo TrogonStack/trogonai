@@ -130,10 +130,10 @@ fn read_two_earlier_sessions(handles: &PromptHandles<trogonai_harness_host::memo
         updated_at: trogonai_harness_types::UnixMillis::new(1),
         turns: Vec::new(),
     };
-    *handles.session.earlier_sessions.borrow_mut() = Some(crate::prompt::session_history::EarlierSessions::new(vec![
-        transcript("a"),
-        transcript("b"),
-    ]));
+    *handles.session.earlier_sessions.borrow_mut() = Some(crate::prompt::session_history::EarlierSessions::new(
+        vec![transcript("a"), transcript("b")],
+        true,
+    ));
 }
 
 #[test]

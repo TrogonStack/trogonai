@@ -23,7 +23,7 @@ use crate::{Store, board_id, thread_id};
 
 mod claims;
 mod constants;
-pub use claims::LegacyClaimCorruptError as LegacyClaimCorrupt;
+pub use claims::{ClaimRetention, LegacyClaimCorruptError as LegacyClaimCorrupt};
 mod graph;
 mod index;
 mod legacy_graph;
@@ -89,6 +89,15 @@ pub(crate) use crate::clock::clock_ms;
 
 fn channel_key(board: &str, path: &str) -> String {
     format!("{board}.{}", URL_SAFE_NO_PAD.encode(Sha256::digest(path)))
+}
+
+/// Key of the legacy `board-task-needs` claim record for one claim-next request.
+fn reservation_key(board: &str, actor: &str, idempotency_key: &str) -> String {
+    format!(
+        "claim.{board}.{}.{}",
+        URL_SAFE_NO_PAD.encode(actor),
+        URL_SAFE_NO_PAD.encode(idempotency_key)
+    )
 }
 
 async fn load<T: DeserializeOwned>(bucket: &kv::Store, key: &str) -> Result<(u64, Option<T>)> {
@@ -262,11 +271,7 @@ impl<'a> TaskQueue<'a> {
         let end = Instant::now()
             .checked_add(Duration::from_millis(req.wait_ms))
             .context("invalid wait duration")?;
-        let key = format!(
-            "claim.{board}.{}.{}",
-            URL_SAFE_NO_PAD.encode(&req.actor),
-            URL_SAFE_NO_PAD.encode(&req.idempotency_key)
-        );
+        let key = reservation_key(board, &req.actor, &req.idempotency_key);
         let id = claims::claim_id(req)?;
         let mut opened = false;
         let mut watch = self
