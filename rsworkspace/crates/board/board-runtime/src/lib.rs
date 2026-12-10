@@ -39,6 +39,7 @@ mod connector_intake;
 mod connector_lookup;
 pub mod feed;
 mod fences;
+pub mod gateway_ingress;
 pub mod handles;
 pub mod issue_relationships;
 pub mod issues;

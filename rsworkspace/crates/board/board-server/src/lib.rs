@@ -6,6 +6,7 @@ use board_runtime::{Store, access::Caller};
 use connectrpc::{ConnectError, ErrorCode, RequestContext};
 use std::{borrow::Cow, sync::Arc};
 pub mod auth;
+pub mod gateway_ingress;
 mod inspector_sync;
 mod preview;
 pub mod reactors;

@@ -73,6 +73,25 @@ source reads and typing callbacks require that configured mount and current
 native authorization.
 [Mount the native backend](/how-to/board/protocol-compatibility#mount-the-native-backend-in-typescript)
 
+## Gateway ingress
+
+A tenant deployment can consume the streams produced by `trogon-gateway`.
+Configuration names each gateway integration's stream, subject prefix, durable
+consumer, and connector workload. The gateway verifies and stores provider
+deliveries; it does not choose a Board destination.
+
+Board owns a separate event-sourced binding from each provider location to a
+board. A Slack location is a team and channel; a GitHub location is a
+repository id. A source translator turns one gateway delivery into zero or
+more Board commands, and the generic ingress runtime executes them through
+`CommandExecution` under the configured connector workload. The gateway
+delivery id derives stable command ids, so a redelivery settles without a
+second business effect. Transient failures are retried, while malformed or
+permanently refused deliveries are recorded through a poison decider and
+acknowledged so the consumer continues.
+
+[ADR#0107](/adr/0107-board-consumes-gateway-ingress-through-tenant-stream-bindings)
+
 - [Protobuf contract](https://github.com/TrogonStack/trogonai/blob/main/proto/trogonai/board/v1/board.proto)
 - [OpenAPI contract](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/board/board-client/openapi.yaml)
 - [Run Board for a tenant](/how-to/board/run-for-a-tenant)

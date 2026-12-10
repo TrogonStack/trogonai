@@ -1,0 +1,364 @@
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crate::gateway_ingress::{
+    GatewayCommandContext, GatewayCommandError, GatewayCommandExecutor, GatewayDelivery, GatewayDeliveryId,
+    GatewayFailure, GatewayIdentityResolver, GatewayIngress, GatewayIngressConfig, GatewayStreamBinding,
+    GatewayTranslator, TranslatedCommand, gateway_command_id,
+};
+use anyhow::{Result, anyhow};
+use async_nats::jetstream::consumer::{PullConsumer, pull};
+use board_domain::board::{
+    AccessContext, BoardAction, BoardCommand, ChannelPattern, Grant, Grantee, Permission, Principal,
+};
+use board_domain::gateway_ingress::{GatewayIntegration, ProviderLocation, gateway_binding_stream_id};
+use tokio::time::{sleep, timeout};
+use trogon_decider_runtime::CommandId;
+
+use crate::access::Caller;
+use crate::test_support::Server;
+
+const BOARD: &str = "brd-01jd0000000000000000000001";
+const OTHER_BOARD: &str = "brd-01jd0000000000000000000002";
+
+fn manager() -> Caller {
+    Caller {
+        credential_until: None,
+        access: AccessContext {
+            github: None,
+            principal: Principal::Person("admin".to_owned().try_into().unwrap()),
+            groups: Default::default(),
+            role_cap: [Permission::Read, Permission::Post, Permission::Manage].into(),
+            delegated_cap: None,
+        },
+        can_create_board: true,
+        profile: None,
+        profile_details: None,
+    }
+}
+
+fn unprivileged() -> Caller {
+    Caller {
+        access: AccessContext {
+            principal: Principal::Person("reader".to_owned().try_into().unwrap()),
+            role_cap: [Permission::Read, Permission::Post].into(),
+            ..manager().access
+        },
+        ..manager()
+    }
+}
+
+async fn create_board(store: &crate::Store, board: &str) -> Result<()> {
+    store
+        .board(&BoardCommand {
+            board_id: board.into(),
+            action: BoardAction::Create {
+                name: "Operations".into(),
+            },
+        })
+        .await?;
+    store
+        .board(&BoardCommand {
+            board_id: board.into(),
+            action: BoardAction::Grant(Grant {
+                id: "gateway-admin".into(),
+                pattern: ChannelPattern::Everywhere,
+                grantee: Grantee::Individual(Principal::Person("admin".to_owned().try_into().unwrap())),
+                permissions: [Permission::Read, Permission::Post, Permission::Manage].into(),
+            }),
+        })
+        .await?;
+    Ok(())
+}
+
+fn integration() -> GatewayIntegration {
+    GatewayIntegration::new("slack", "support").unwrap()
+}
+
+fn location() -> ProviderLocation {
+    ProviderLocation::slack_channel("T01", "C01").unwrap()
+}
+
+fn binding_config() -> GatewayStreamBinding {
+    GatewayStreamBinding {
+        integration: integration(),
+        stream_name: "SLACK_support".into(),
+        subject_prefix: "slack-support".into(),
+        consumer_name: "board-slack-support".into(),
+        connector_workload_id: "connector".to_owned().try_into().unwrap(),
+        ack_wait: Duration::from_secs(5),
+        max_deliver: 3,
+        nak_delay: Duration::from_millis(100),
+        delivery_id_header: None,
+    }
+}
+
+#[derive(Clone)]
+struct TestIdentity {
+    caller: Caller,
+}
+
+#[async_trait::async_trait]
+impl GatewayIdentityResolver for TestIdentity {
+    async fn resolve(&self, _binding: &GatewayStreamBinding, _board: &str) -> Result<Option<Caller>, GatewayFailure> {
+        Ok(Some(self.caller.clone()))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum TranslationMode {
+    Command,
+    Poison,
+}
+
+#[derive(Clone)]
+struct TestTranslator {
+    mode: TranslationMode,
+}
+
+#[derive(Clone, Debug)]
+struct TestCommand;
+
+#[async_trait::async_trait]
+impl GatewayTranslator for TestTranslator {
+    type Command = TestCommand;
+
+    async fn translate(
+        &self,
+        _delivery: &GatewayDelivery,
+    ) -> Result<Vec<TranslatedCommand<Self::Command>>, GatewayFailure> {
+        match self.mode {
+            TranslationMode::Command => Ok(vec![TranslatedCommand::new(location(), TestCommand)]),
+            TranslationMode::Poison => Err(GatewayFailure::poison(anyhow!("malformed provider payload"))),
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct ExecutorState {
+    calls: Vec<(GatewayDeliveryId, CommandId)>,
+    retry_next: bool,
+}
+
+#[derive(Clone, Default)]
+struct TestExecutor {
+    state: Arc<Mutex<ExecutorState>>,
+}
+
+#[async_trait::async_trait]
+impl GatewayCommandExecutor<TestCommand> for TestExecutor {
+    async fn execute(
+        &self,
+        _command: TestCommand,
+        context: GatewayCommandContext<'_>,
+    ) -> Result<(), GatewayCommandError> {
+        let mut state = self.state.lock().unwrap();
+        state.calls.push((context.delivery_id.clone(), context.command_id));
+        if state.retry_next {
+            state.retry_next = false;
+            return Err(GatewayCommandError::retry(anyhow!("transient")));
+        }
+        Ok(())
+    }
+}
+
+async fn wait_for(mut condition: impl FnMut() -> bool) -> Result<()> {
+    timeout(Duration::from_secs(10), async {
+        while !condition() {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?;
+    Ok(())
+}
+
+async fn wait_for_async<F, Fut>(mut condition: F) -> Result<()>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    timeout(Duration::from_secs(10), async {
+        while !condition().await {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?;
+    Ok(())
+}
+
+async fn publish(js: &async_nats::jetstream::Context, delivery_id: &str, body: &[u8]) -> Result<()> {
+    let mut headers = async_nats::HeaderMap::new();
+    headers.insert(async_nats::header::NATS_MESSAGE_ID, delivery_id);
+    js.publish_with_headers("slack-support.event.message", headers, body.to_vec().into())
+        .await?
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn binding_commands_are_event_sourced_and_authorized() -> Result<()> {
+    let broker = Server::start().await;
+    let store = crate::Store::open(broker.jetstream().await).await?;
+    create_board(&store, BOARD).await?;
+    create_board(&store, OTHER_BOARD).await?;
+    let integration = integration();
+    let location = location();
+
+    assert!(
+        store
+            .bind_gateway_location(&unprivileged(), integration.clone(), location.clone(), BOARD)
+            .await
+            .is_err()
+    );
+
+    let binding = store
+        .bind_gateway_location(&manager(), integration.clone(), location.clone(), BOARD)
+        .await?;
+    assert_eq!(binding.board_id(), BOARD);
+    assert_eq!(
+        store
+            .gateway_binding(&integration, &location)
+            .await?
+            .unwrap()
+            .board_id(),
+        BOARD
+    );
+    assert!(
+        store
+            .unbind_gateway_location(&manager(), &integration, &location)
+            .await?
+    );
+    assert!(store.gateway_binding(&integration, &location).await?.is_none());
+    assert!(
+        !store
+            .unbind_gateway_location(&manager(), &integration, &location)
+            .await?
+    );
+
+    let rebound = store
+        .bind_gateway_location(&manager(), integration.clone(), location.clone(), OTHER_BOARD)
+        .await?;
+    assert_eq!(rebound.board_id(), OTHER_BOARD);
+    Ok(())
+}
+
+#[tokio::test]
+async fn redelivery_uses_the_same_command_id_and_poison_does_not_stall_the_consumer() -> Result<()> {
+    let broker = Server::start().await;
+    let js = broker.jetstream().await;
+    js.get_or_create_stream(async_nats::jetstream::stream::Config {
+        name: "SLACK_support".into(),
+        subjects: vec!["slack-support.>".into()],
+        ..Default::default()
+    })
+    .await?;
+    let store = crate::Store::open(js.clone()).await?;
+    create_board(&store, BOARD).await?;
+    store
+        .bind_gateway_location(&manager(), integration(), location(), BOARD)
+        .await?;
+    let executor = TestExecutor {
+        state: Arc::new(Mutex::new(ExecutorState {
+            retry_next: true,
+            ..ExecutorState::default()
+        })),
+    };
+    let state = executor.state.clone();
+    let ingress = GatewayIngress::new(
+        store.clone(),
+        GatewayIngressConfig {
+            bindings: vec![binding_config()],
+        },
+        TestTranslator {
+            mode: TranslationMode::Command,
+        },
+        executor,
+        TestIdentity { caller: manager() },
+    )
+    .start()
+    .await?;
+
+    publish(&js, "EvRetry", b"hello").await?;
+    wait_for(|| state.lock().unwrap().calls.len() >= 2).await?;
+    let calls = state.lock().unwrap().calls.clone();
+    assert_eq!(calls[0].0, calls[1].0);
+    assert_eq!(calls[0].1, calls[1].1);
+    assert_eq!(calls[0].1, gateway_command_id(&integration(), &calls[0].0, 0));
+    let stream = js.get_stream("SLACK_support").await?;
+    let consumer: PullConsumer = stream
+        .get_consumer::<pull::Config>("board-slack-support")
+        .await
+        .map_err(|error| anyhow!(error.to_string()))?;
+    assert_eq!(consumer.get_info().await?.num_ack_pending, 0);
+    ingress.shutdown().await?;
+
+    let executor = TestExecutor::default();
+    let state = executor.state.clone();
+    let ingress = GatewayIngress::new(
+        store.clone(),
+        GatewayIngressConfig {
+            bindings: vec![binding_config()],
+        },
+        TestTranslator {
+            mode: TranslationMode::Poison,
+        },
+        executor,
+        TestIdentity { caller: manager() },
+    )
+    .start()
+    .await?;
+    publish(&js, "EvPoison", b"bad").await?;
+    wait_for_async(|| async {
+        !store
+            .gateway_poison_records(&integration())
+            .await
+            .unwrap_or_default()
+            .is_empty()
+    })
+    .await?;
+    let records = store.gateway_poison_records(&integration()).await?;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].delivery_id, "EvPoison");
+    assert!(records[0].reason.contains("malformed"));
+    assert!(state.lock().unwrap().calls.is_empty());
+    ingress.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_binding_stream_id_is_deterministic_for_the_same_location() -> Result<()> {
+    let broker = Server::start().await;
+    let js = broker.jetstream().await;
+    js.get_or_create_stream(async_nats::jetstream::stream::Config {
+        name: "SLACK_support".into(),
+        subjects: vec!["slack-support.>".into()],
+        ..Default::default()
+    })
+    .await?;
+    let store = crate::Store::open(js.clone()).await?;
+    create_board(&store, BOARD).await?;
+    store
+        .bind_gateway_location(&manager(), integration(), location(), BOARD)
+        .await?;
+    let stream_id = gateway_binding_stream_id(&integration(), &location());
+    let subject = format!("trogonai.board.v1.events.tenant.gateway_ingress.{stream_id}");
+    let stream = js.get_stream("BOARD_EVENTS").await?;
+    let raw = stream.get_last_raw_message_by_subject(&subject).await?;
+    assert_eq!(raw.subject.as_str(), subject);
+    assert_eq!(raw.headers.get("Nats-Msg-Id").unwrap().as_str().len(), 36);
+    Ok(())
+}
+
+#[test]
+fn command_ids_are_stable_and_domain_separated() {
+    let integration = integration();
+    let delivery = GatewayDeliveryId::new("Ev01").unwrap();
+    assert_eq!(
+        gateway_command_id(&integration, &delivery, 0),
+        gateway_command_id(&integration, &delivery, 0)
+    );
+    assert_ne!(
+        gateway_command_id(&integration, &delivery, 0),
+        gateway_command_id(&integration, &delivery, 1)
+    );
+}
