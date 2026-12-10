@@ -7,6 +7,12 @@ date: 2026-11-03
 
 # ADR#0096: An Agent Uses a Connection Through an Authorized HTTP Proxy That Injects Credentials Held by Custody
 
+> **Amended by [ADR#0109](./0109-workload-held-connection-grants.md)
+> (2026-12-10).** A ConnectionGrant's holder is either a Session execution
+> attempt, as described here, or an attested platform workload acting for one
+> declared purpose, the first being a Files import. Decision 2's attempt-bound
+> rules apply to the first holder only.
+
 > Contract status: the protobuf drafts now define the authenticated HTTPS
 > relay profile, binding, use modes and safe audit metadata described here.
 > The earlier typed `access.InvokeOperation` contract is removed. These are

@@ -106,3 +106,6 @@ future implementation work.
 - [ADR#0105: A Code-Mode Program Calls the Model Only Through a Child Session, and Keeps Values Only Within Its Own Session (Draft)](./0105-programs-call-the-model-through-child-sessions-and-keep-session-scoped-values.md)
 - [ADR#0106: Trogon IdP Is the Only Workload Authorization Grant Receiver, the Harness Asks a Platform Program for Each Grant, and the Platform Signs Grants Outside SPIRE (Draft)](./0106-workload-authorization-grants-roles.md)
 - [ADR#0107: Board Consumes Gateway Ingress Through Tenant Stream Bindings and Board-Owned Location Bindings (Draft)](./0107-board-consumes-gateway-ingress-through-tenant-stream-bindings.md)
+- [ADR#0108: A Files Domain Imports and Stores Provider Files Through the Connector Relay, and Board Keeps Only a Provider Reference and Its Availability (Draft)](./0108-files-domain-owns-provider-file-import-and-storage.md)
+- [ADR#0109: A Connection Grant Can Be Held by an Attested Workload for One File Import, Not Only by a Session Attempt (Draft)](./0109-workload-held-connection-grants.md)
+- [ADR#0110: Provider Files Are Downloaded Through a Bounded Streaming Relay Profile, `BOUNDED_DOWNLOAD_HTTPS_V1`, That Ends in a Verdict (Draft)](./0110-bounded-download-relay-transport-profile.md)
