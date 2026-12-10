@@ -206,8 +206,7 @@ pub mod request_event {
     pub use super::__buffa::view::oneof::request_event::Event as EventView;
 }
 /// RequestBound assigns the thread and reply a keyed request lands on. The
-/// binding never changes, so retries reuse the same destination. Imported marks
-/// a binding copied once from the legacy stored record.
+/// binding never changes, so retries reuse the same destination.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
@@ -221,9 +220,6 @@ pub struct RequestBound {
     /// Field 3: `fingerprint`
     #[serde(rename = "fingerprint", with = "::buffa::json_helpers::bytes")]
     pub fingerprint: ::buffa::alloc::vec::Vec<u8>,
-    /// Field 4: `imported`
-    #[serde(rename = "imported", with = "::buffa::json_helpers::proto_bool")]
-    pub imported: bool,
 }
 impl ::core::fmt::Debug for RequestBound {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -231,7 +227,6 @@ impl ::core::fmt::Debug for RequestBound {
             .field("thread", &self.thread)
             .field("reply", &self.reply)
             .field("fingerprint", &self.fingerprint)
-            .field("imported", &self.imported)
             .finish()
     }
 }
@@ -279,7 +274,6 @@ impl ::buffa::Message for RequestBound {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
         size += 1u64 + ::buffa::types::bytes_encoded_len(&self.fingerprint) as u64;
-        size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -294,7 +288,6 @@ impl ::buffa::Message for RequestBound {
             ::buffa::types::put_string_field(2u32, v, buf);
         }
         ::buffa::types::put_shared_bytes_field(3u32, &self.fingerprint, buf);
-        ::buffa::types::put_bool_field(4u32, self.imported, buf);
     }
     fn merge_field(
         &mut self,
@@ -331,13 +324,6 @@ impl ::buffa::Message for RequestBound {
                 )?;
                 ::buffa::types::merge_bytes(&mut self.fingerprint, buf)?;
             }
-            4u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                self.imported = ::buffa::types::decode_bool(buf)?;
-            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -348,7 +334,6 @@ impl ::buffa::Message for RequestBound {
         self.thread.clear();
         self.reply = ::core::option::Option::None;
         self.fingerprint.clear();
-        self.imported = false;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for RequestBound {

@@ -8,12 +8,6 @@ pub struct ViewCatalogStateSnapshotView<'a> {
     pub catalog: ::buffa::MessageFieldView<
         super::super::super::super::v1::__buffa::view::ViewCatalogView<'a>,
     >,
-    /// True once any event was recorded, so a legacy catalog is never imported twice.
-    ///
-    /// Field 2: `initialized`
-    pub initialized: bool,
-    #[doc(hidden)]
-    pub __buffa_required_seen_0: u64,
 }
 impl<'a> ViewCatalogStateSnapshotView<'a> {
     /**Whether required field `catalog` is set.
@@ -23,14 +17,6 @@ Mirrors `is_set()` on the field: `true` after decoding a message where the field
     #[inline]
     pub const fn has_catalog(&self) -> bool {
         self.catalog.is_set()
-    }
-    /**Whether required field `initialized` was present on the wire.
-
-Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
-    #[must_use]
-    #[inline]
-    pub const fn has_initialized(&self) -> bool {
-        self.__buffa_required_seen_0 & 1u64 != 0
     }
 }
 impl<'a> ::buffa::MessageView<'a> for ViewCatalogStateSnapshotView<'a> {
@@ -84,14 +70,6 @@ impl<'a> ::buffa::MessageView<'a> for ViewCatalogStateSnapshotView<'a> {
                     }
                 }
             }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                view.initialized = ::buffa::types::decode_bool(&mut cur)?;
-                view.__buffa_required_seen_0 |= 1u64;
-            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -127,7 +105,6 @@ impl<'a> ::buffa::MessageView<'a> for ViewCatalogStateSnapshotView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
-            initialized: self.initialized,
             ..::core::default::Default::default()
         })
     }
@@ -146,7 +123,6 @@ impl<'a> ::buffa::ViewEncode<'a> for ViewCatalogStateSnapshotView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
-        size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -165,7 +141,6 @@ impl<'a> ::buffa::ViewEncode<'a> for ViewCatalogStateSnapshotView<'a> {
             );
             self.catalog.write_to(__cache, buf);
         }
-        ::buffa::types::put_bool_field(2u32, self.initialized, buf);
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -190,9 +165,6 @@ impl<'__a> ::serde::Serialize for ViewCatalogStateSnapshotView<'__a> {
             if let ::core::option::Option::Some(__v) = self.catalog.as_option() {
                 __map.serialize_entry("catalog", __v)?;
             }
-        }
-        {
-            __map.serialize_entry("initialized", &self.initialized)?;
         }
         __map.end()
     }
@@ -297,13 +269,6 @@ impl ViewCatalogStateSnapshotOwnedView {
         super::super::super::super::v1::__buffa::view::ViewCatalogView<'_>,
     > {
         &self.0.reborrow().catalog
-    }
-    /// True once any event was recorded, so a legacy catalog is never imported twice.
-    ///
-    /// Field 2: `initialized`
-    #[must_use]
-    pub fn initialized(&self) -> bool {
-        self.0.reborrow().initialized
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<ViewCatalogStateSnapshotView<'static>>>

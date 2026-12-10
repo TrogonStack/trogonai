@@ -1,6 +1,5 @@
 #[cfg(test)]
 pub(crate) mod commit_pause_test_hook;
-mod legacy;
 use anyhow::{Context, Result, ensure};
 use board_domain::{
     board::ConnectorKey,
@@ -120,7 +119,7 @@ impl Store {
             ensure!(target.key() == key, AccessError::Denied);
             Box::pin(self.catch_up_connector_locations(board)).await?;
             Ok(self
-                .location_with_legacy(board, caller, Location::Thread(external_thread))
+                .connector_location(board, &caller.actor(), Location::Thread(external_thread))
                 .await?
                 .map(|(root, _)| root))
         })
@@ -144,7 +143,7 @@ impl Store {
                 Location::GroupMessage(external_thread, external_message),
                 Location::Message(external_thread, external_message),
             ] {
-                if let Some(found) = self.location_with_legacy(board, caller, location).await? {
+                if let Some(found) = self.connector_location(board, &caller.actor(), location).await? {
                     return Ok(Some(found));
                 }
             }
@@ -169,9 +168,9 @@ impl Store {
             let target: ConnectorTarget = format!("{external_channel}:{external_message}").try_into()?;
             ensure!(target.key() == key, AccessError::Denied);
             Box::pin(self.catch_up_connector_locations(board)).await?;
-            self.location_with_legacy(
+            self.connector_location(
                 board,
-                caller,
+                &caller.actor(),
                 Location::ChannelMessage(external_channel, external_message),
             )
             .await
@@ -216,14 +215,8 @@ impl Store {
                 }
                 let owner = location_owner(location, &event.thread_id, &message.id);
                 let identity = serde_json::to_string(&("connector-location", actor.as_str(), &location))?;
-                let legacy = || async {
-                    Ok(self
-                        .location_with_legacy(board, caller, location)
-                        .await?
-                        .map(|(root, claimed)| location_owner(location, &root, &claimed)))
-                };
                 if let Location::Thread(thread) = location
-                    && self.reservation_holder(board, &identity, legacy).await?.is_none()
+                    && self.reservation_holder(board, &identity).await?.is_none()
                 {
                     self.validate_unclaimed_connector_thread(board, caller, thread, &event.thread_id)
                         .await?;
@@ -233,7 +226,7 @@ impl Store {
                     .iter()
                     .map(|claimed| &claimed.claim)
                     .find(|claim| claim.guards(&identity, &owner));
-                match self.claim(board, &identity, &owner, prior, legacy).await? {
+                match self.claim(board, &identity, &owner, prior).await? {
                     Claimed::Exclusive(claim) => claims.locations.push(ClaimedLocation {
                         location: OwnedLocation::new(location),
                         claim,

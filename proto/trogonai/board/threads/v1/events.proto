@@ -76,12 +76,6 @@ message TransferFenceDeclined {
   Reason reason = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
-message TaskQuarantined {
-  string prerequisite = 1 [features.field_presence = LEGACY_REQUIRED];
-  string batch = 2 [features.field_presence = LEGACY_REQUIRED];
-  uint32 item_index = 3 [features.field_presence = LEGACY_REQUIRED];
-}
-
 message ThreadChange {
   oneof change {
     ConnectorDeliveryChange connector_delivery = 1;
@@ -99,7 +93,6 @@ message ThreadChange {
     TransferFenceAcquired transfer_fence_acquired = 13;
     TransferFenceReleased transfer_fence_released = 14;
     TransferFenceDeclined transfer_fence_declined = 15;
-    TaskQuarantined task_quarantined = 16;
   }
 }
 
@@ -227,7 +220,6 @@ message TaskBatchManifest {
   repeated string thread_ids = 3;
   repeated TaskBatchItem items = 4;
   string reservation_attempt_id = 5;
-  repeated uint32 quarantined_item_indexes = 6;
   uint32 chunk_count = 7;
   bytes plan_digest = 8;
 }

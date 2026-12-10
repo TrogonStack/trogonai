@@ -1135,7 +1135,7 @@ impl ::serde::Serialize for ViewPinOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
-/// ViewCatalog is a complete catalog, used for snapshots and the one-time import.
+/// ViewCatalog is a complete catalog, used for snapshots.
 #[derive(Clone, Debug, Default)]
 pub struct ViewCatalogView<'a> {
     /// Field 1: `sequence`

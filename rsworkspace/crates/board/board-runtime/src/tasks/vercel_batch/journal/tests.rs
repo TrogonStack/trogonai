@@ -14,12 +14,11 @@ use crate::{
 use board_domain::issue::{IssueStatus, NewIssue};
 use board_domain::reservation::ClaimAction;
 use board_domain::task::TaskCommand;
-use board_domain::thread::{ThreadAction, ThreadState};
+use board_domain::thread::ThreadAction;
 use buffa::Message;
 use sha2::Digest;
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::Barrier;
-use trogon_decider::EventEncode;
 use trogon_std::{NowV7, UuidV7Generator};
 use trogonai_proto::board::threads::v1::{TaskBatchManifest, TaskBatchReservationAttempt};
 
@@ -267,15 +266,6 @@ async fn task_batch_creates_threads_in_the_order_the_caller_gave() -> Result<()>
     Ok(())
 }
 
-#[test]
-fn deployed_completed_batch_receipt_retains_its_thread_ids() -> Result<()> {
-    let manifest = super::decode_manifest(CREATED, include_bytes!("../fixtures/task.batch_created.json"))?;
-    assert_eq!(manifest.channel, "dev");
-    assert_eq!(manifest.request, "request-1");
-    assert_eq!(manifest.thread_ids, ["thr-1", "thr-2"]);
-    Ok(())
-}
-
 fn reservation_attempt() -> TaskBatchReservationAttempt {
     TaskBatchReservationAttempt {
         plan_inputs: Default::default(),
@@ -285,7 +275,6 @@ fn reservation_attempt() -> TaskBatchReservationAttempt {
             chunk_count: None,
             plan_digest: Some(vec![0; 32]),
             items: Vec::new(),
-            quarantined_item_indexes: Vec::new(),
             request: "request".into(),
             channel: "dev/batch".into(),
             thread_ids: vec![
@@ -374,7 +363,7 @@ async fn batch_admission_and_transfer_compete_for_the_same_root() -> Result<()> 
         async {
             barrier.wait().await;
             store
-                .transfer_claim(BOARD, &key, "source/root", "transfer", ClaimAction::Acquire, None)
+                .transfer_claim(BOARD, &key, "source/root", "transfer", ClaimAction::Acquire)
                 .await
         }
     );
@@ -386,7 +375,7 @@ async fn batch_admission_and_transfer_compete_for_the_same_root() -> Result<()> 
             ));
             assert_eq!(
                 store
-                    .transfer_claim(BOARD, &key, "source/root", "transfer", ClaimAction::Acquire, None)
+                    .transfer_claim(BOARD, &key, "source/root", "transfer", ClaimAction::Acquire)
                     .await?,
                 Reserved::Held
             );
@@ -427,7 +416,7 @@ async fn recovery_after_first_claim_cancels_late_claims_without_touching_foreign
         async {
             barrier.wait().await;
             store
-                .transfer_claim(BOARD, &key, id, &owner, ClaimAction::Acquire, None)
+                .transfer_claim(BOARD, &key, id, &owner, ClaimAction::Acquire)
                 .await
         }
     );
@@ -435,13 +424,13 @@ async fn recovery_after_first_claim_cancels_late_claims_without_touching_foreign
     assert!(store.batch_attempt(&subject).await?.unwrap().1);
     assert!(
         store
-            .transfer_claim(BOARD, &key, id, &owner, ClaimAction::Acquire, None)
+            .transfer_claim(BOARD, &key, id, &owner, ClaimAction::Acquire)
             .await
             .is_err()
     );
     assert_eq!(
         store
-            .transfer_claim(BOARD, &key, "other", "later", ClaimAction::Acquire, None)
+            .transfer_claim(BOARD, &key, "other", "later", ClaimAction::Acquire)
             .await?,
         Reserved::Held
     );
@@ -450,7 +439,7 @@ async fn recovery_after_first_claim_cancels_late_claims_without_touching_foreign
         .await?;
     assert_eq!(
         store
-            .transfer_claim(BOARD, &key, "other", "later", ClaimAction::Acquire, None)
+            .transfer_claim(BOARD, &key, "other", "later", ClaimAction::Acquire)
             .await?,
         Reserved::Held
     );
@@ -536,105 +525,6 @@ async fn issue_or_clone_admission_racing_batch_admission_materializes_one_root()
 }
 
 #[tokio::test]
-async fn legacy_root_recovery_preserves_both_records_and_unrelated_items() -> Result<()> {
-    for issue_first in [false, true] {
-        for materialized in [None, Some(false), Some(true)] {
-            let (_server, store, caller) = start().await?;
-            let root = "thr-01jd000000brd0000000000000";
-            let other = "thr-01jd0000000000000000000077";
-            let subject = receipt_subject(BOARD, &caller.actor(), Some("historical"))?;
-            let mut input = batch(Some("historical"), "historical")?;
-            input.tasks[0].needs.clear();
-            let data = NewIssue {
-                tenant: Default::default(),
-                title: "prior issue".into(),
-                channel: input.channel.clone(),
-                status: IssueStatus::Backlog,
-                body: String::new(),
-                labels: Default::default(),
-                assignees: Default::default(),
-                issue_type: None,
-                milestone: None,
-                fields: Default::default(),
-            };
-            let manifest = TaskBatchManifest {
-                chunk_count: None,
-                plan_digest: None,
-                items: Vec::new(),
-                channel: input.channel.as_str().into(),
-                request: input.request.clone(),
-                thread_ids: vec![root.into(), other.into()],
-                reservation_attempt_id: None,
-                quarantined_item_indexes: Vec::new(),
-            };
-            let items = store
-                .validated_batch_items(BOARD, &caller, &input, &BTreeMap::new(), &manifest)
-                .await?;
-            let mut staged = Vec::new();
-            for item in &items {
-                let cmd = super::super::item_command(item, &manifest.channel, None);
-                for event in board_domain::thread::ThreadState::default().decide(&cmd)? {
-                    staged.push((super::STAGED_THREAD_EVENT, trogon_decider::EventEncode::encode(&event)?));
-                }
-            }
-            staged.push((ACCEPTED, buffa::Message::encode_to_vec(&manifest)));
-            if issue_first {
-                store.seed_legacy_issue(BOARD, &caller, root, data.clone()).await?;
-            }
-            seed_staged_journal(&store, &subject, &caller.actor(), staged).await?;
-            if !issue_first {
-                store.seed_legacy_issue(BOARD, &caller, root, data).await?;
-            }
-            if let Some(issue_owned) = materialized {
-                if issue_owned {
-                    let cmd = board_domain::thread::ThreadCommand {
-                        actor_profile: None,
-                        actor_is_workload: false,
-                        can_write_locked: false,
-                        thread_id: root.into(),
-                        actor: caller.actor(),
-                        idempotency_key: Some(format!("board.issue.{root}")),
-                        action: board_domain::thread::ThreadAction::Post {
-                            channel: input.channel.as_str().into(),
-                            content: Content {
-                                markdown: "Conversation for issue #1".into(),
-                                ..Default::default()
-                            },
-                            labels: Default::default(),
-                        },
-                    };
-                    let events = board_domain::thread::ThreadState::default().decide(&cmd)?;
-                    store
-                        .create_batch_thread(BOARD, &subject, 0, &caller.actor(), &events)
-                        .await?;
-                } else {
-                    let decision = store.batch_decision(&subject).await?.unwrap();
-                    let events = store.batch_thread_events(&subject, &decision).await?;
-                    let group = events.chunk_by(|a, b| a.thread_id == b.thread_id).next().unwrap();
-                    store
-                        .create_batch_thread(BOARD, &subject, 0, &caller.actor(), group)
-                        .await?;
-                }
-            }
-            let receipt = store.finish_batch(BOARD, &subject).await?.unwrap();
-            let issue_won = materialized.unwrap_or(issue_first);
-            assert_eq!(receipt.quarantined_item_indexes.contains(&0), issue_won);
-            assert_eq!(receipt.threads, [root, other]);
-            let issue = store.get_issue(BOARD, &caller, root).await;
-            assert_eq!(issue.is_ok(), issue_won, "{issue:?}");
-            assert!(store.thread_state(BOARD, other).await?.task().is_some());
-            let state = store.thread_state(BOARD, root).await?;
-            assert_eq!(state.messages.len(), 1);
-            assert_eq!(state.task().is_some(), !issue_won);
-            let at = store.stream().get_info().await?.state.last_sequence;
-            store.finish_batch(BOARD, &subject).await?;
-            assert_eq!(store.stream().get_info().await?.state.last_sequence, at);
-        }
-    }
-    Ok(())
-}
-
-#[tokio::test]
 async fn interrupted_batch_plan_resumes_after_first_chunk() -> Result<()> {
     let (_server, store, caller) = start().await?;
     let large_batch = || -> Result<VercelBatch> {
@@ -674,64 +564,6 @@ async fn accepted_batch_recovers_before_the_first_thread() -> Result<()> {
     }
     TaskQueue::open(&store).await?.tick(BOARD).await?;
     assert!(store.batch_decision(&subject).await?.unwrap().complete);
-    Ok(())
-}
-
-#[tokio::test]
-async fn conflicting_legacy_prefix_quarantines_only_the_conflicting_item() -> Result<()> {
-    let (_server, store, caller) = start().await?;
-    let subject = receipt_subject(BOARD, &caller.actor(), Some("legacy-prefix"))?;
-    let mut input = batch(Some("legacy-prefix"), "legacy-prefix")?;
-    input.tasks[0].needs.clear();
-    let manifest = TaskBatchManifest {
-        channel: input.channel.as_str().into(),
-        request: input.request.clone(),
-        thread_ids: vec![
-            "thr-01jd0000000000000000000001".into(),
-            "thr-01jd0000000000000000000002".into(),
-        ],
-        ..Default::default()
-    };
-    let items = store
-        .validated_batch_items(BOARD, &caller, &input, &BTreeMap::new(), &manifest)
-        .await?;
-    let mut staged = Vec::new();
-    for item in &items {
-        let command = super::super::item_command(item, &manifest.channel, None);
-        for event in ThreadState::default().decide(&command)? {
-            staged.push((super::STAGED_THREAD_EVENT, EventEncode::encode(&event)?));
-        }
-    }
-    staged.push((ACCEPTED, manifest.encode_to_vec()));
-    seed_staged_journal(&store, &subject, &caller.actor(), staged).await?;
-    let mut conflicting = items[0].clone();
-    conflicting.content.as_option_mut().unwrap().markdown = "another thread".into();
-    let command = super::super::item_command(&conflicting, &manifest.channel, None);
-    store
-        .execute_thread_command(
-            BOARD,
-            &command,
-            None,
-            Some(&caller.actor()),
-            crate::connector_write::ConnectorWriteIds::default(),
-        )
-        .await?;
-    let error = store
-        .finish_batch(BOARD, &subject)
-        .await
-        .err()
-        .context("expected conflicting legacy prefix")?;
-    assert!(error.is::<super::LegacyBatchPrefixConflictError>());
-    let completed = store.batch_decision(&subject).await?.unwrap();
-    assert!(completed.complete);
-    assert_eq!(completed.manifest.quarantined_item_indexes, [0]);
-    assert!(
-        store
-            .thread_state(BOARD, &manifest.thread_ids[1])
-            .await?
-            .task()
-            .is_some()
-    );
     Ok(())
 }
 
@@ -959,9 +791,9 @@ async fn differing_partial_batch_plan_after_expiry_uses_new_chunks() -> Result<(
 }
 
 #[tokio::test]
-async fn invalid_staged_batch_leaves_channel_uncreated() -> Result<()> {
+async fn a_batch_without_its_item_plan_leaves_channel_uncreated() -> Result<()> {
     let (_server, store, caller) = start().await?;
-    let subject = receipt_subject(BOARD, &caller.actor(), Some("invalid-staged"))?;
+    let subject = receipt_subject(BOARD, &caller.actor(), Some("missing-plan"))?;
     let manifest = TaskBatchManifest {
         channel: "unused".into(),
         thread_ids: vec!["thr-01jd0000000000000000000001".into()],
@@ -972,10 +804,7 @@ async fn invalid_staged_batch_leaves_channel_uncreated() -> Result<()> {
         &store,
         &subject,
         &caller.actor(),
-        vec![
-            (super::STAGED_THREAD_EVENT, vec![0xff]),
-            (ACCEPTED, manifest.encode_to_vec()),
-        ],
+        vec![(ACCEPTED, manifest.encode_to_vec())],
     )
     .await?;
     let result = store.finish_batch(BOARD, &subject).await;

@@ -25,13 +25,6 @@
 //! write for the same owner shares the key before it appends, which drops that fingerprint. The
 //! first write releases with its fingerprint, so its release either lands before the share, and
 //! the second write reserves the key again, or finds the key shared and leaves it held.
-//!
-//! Backfill: history written before reservations existed has no reservation events. On a
-//! reservation miss the rebuildable lookup index is consulted once, and what it holds is converted
-//! into a reservation for the owner it names before the caller's own claim is decided. After that
-//! the reservation subject is the authority and the index is never consulted for that key again.
-
-use std::future::Future;
 
 use anyhow::{Context, Result, anyhow};
 use board_domain::reservation::{
@@ -114,70 +107,33 @@ pub(crate) fn thread_identity(id: &str) -> Result<String> {
 }
 
 impl Store {
-    /// The current holder of `identity`: its reservation, else what pre-reservation history recorded.
-    /// Reads only; it never reserves.
-    pub(crate) async fn reservation_holder<F, Fut>(
-        &self,
-        board: &str,
-        identity: &str,
-        legacy: F,
-    ) -> Result<Option<String>>
-    where
-        F: FnOnce() -> Fut,
-        Fut: Future<Output = Result<Option<String>>>,
-    {
+    /// The current holder of `identity`. Reads only; it never reserves.
+    pub(crate) async fn reservation_holder(&self, board: &str, identity: &str) -> Result<Option<String>> {
         let state = Box::pin(self.state::<ReservationState, ReservationEvent>(
             board,
             Family::Reservation,
             &reservation_id(identity),
         ))
         .await?;
-        match state.owner() {
-            Some(owner) => Ok(Some(owner.to_owned())),
-            None => legacy().await,
-        }
+        Ok(state.owner().map(str::to_owned))
     }
 
     /// Reserves `identity` for `owner`, or reports who holds it.
-    ///
-    /// `legacy` yields the owner recorded by history that predates reservations, if any. It runs at
-    /// most once, and only while the reservation subject is still empty.
-    pub(crate) async fn reserve<F, Fut>(&self, board: &str, identity: &str, owner: &str, legacy: F) -> Result<Reserved>
-    where
-        F: FnOnce() -> Fut,
-        Fut: Future<Output = Result<Option<String>>>,
-    {
-        self.reserve_fingerprinted(board, identity, owner, None, legacy).await
+    #[cfg(test)]
+    pub(crate) async fn reserve(&self, board: &str, identity: &str, owner: &str) -> Result<Reserved> {
+        self.reserve_fingerprinted(board, identity, owner, None).await
     }
 
-    pub(super) async fn reserve_fingerprinted<F, Fut>(
+    pub(super) async fn reserve_fingerprinted(
         &self,
         board: &str,
         identity: &str,
         owner: &str,
         fingerprint: Option<[u8; 32]>,
-        legacy: F,
-    ) -> Result<Reserved>
-    where
-        F: FnOnce() -> Fut,
-        Fut: Future<Output = Result<Option<String>>>,
-    {
+    ) -> Result<Reserved> {
         let key = reservation_id(identity);
         let adapter = self.aggregate(board, Family::Reservation)?;
-        let mut legacy = Some(legacy);
         for _ in 0..constants::ATTEMPTS {
-            if let Some(backfill) = legacy.take() {
-                let state =
-                    Box::pin(self.state::<ReservationState, ReservationEvent>(board, Family::Reservation, &key))
-                        .await?;
-                if state.owner().is_none()
-                    && let Some(found) = backfill().await?
-                {
-                    // Preserve what the index already decided: its recorded owner holds the key. A
-                    // concurrent backfill of the same owner is idempotent, so the outcome is not needed.
-                    self.reserve_once(board, &adapter, &key, &found, None).await?;
-                }
-            }
             if let Some(outcome) = self.reserve_once(board, &adapter, &key, owner, fingerprint).await? {
                 return Ok(outcome);
             }
@@ -224,18 +180,13 @@ impl Store {
     /// `prior` is the claim an earlier attempt of the same write acquired, if any: its fingerprint is
     /// reused, so the retry finds the key held instead of sharing it with itself. A key the owner
     /// holds under another fingerprint is shared before this write relies on it.
-    pub(crate) async fn claim<F, Fut>(
+    pub(crate) async fn claim(
         &self,
         board: &str,
         identity: &str,
         owner: &str,
         prior: Option<&Exclusive>,
-        legacy: F,
-    ) -> Result<Claimed>
-    where
-        F: FnOnce() -> Fut,
-        Fut: Future<Output = Result<Option<String>>>,
-    {
+    ) -> Result<Claimed> {
         let fingerprint = match prior {
             Some(prior) => prior.fingerprint,
             None => {
@@ -256,7 +207,7 @@ impl Store {
             Reserved::Taken { .. } => None,
         };
         let mut outcome = self
-            .reserve_fingerprinted(board, identity, owner, Some(fingerprint), legacy)
+            .reserve_fingerprinted(board, identity, owner, Some(fingerprint))
             .await?;
         for _ in 0..constants::ATTEMPTS {
             if let Some(claimed) = classify(outcome) {
@@ -271,7 +222,7 @@ impl Store {
                     #[cfg(test)]
                     claim_pause_test_hook::wait(identity).await;
                     outcome = self
-                        .reserve_fingerprinted(board, identity, owner, Some(fingerprint), || async { Ok(None) })
+                        .reserve_fingerprinted(board, identity, owner, Some(fingerprint))
                         .await?;
                 }
             }

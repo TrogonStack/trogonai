@@ -116,10 +116,7 @@ async fn finish_pin_settles_the_winning_receiver_decision_when_a_close_races_a_g
         idempotency_key: "race".into(),
     };
     let id = claim_id(&req).unwrap();
-    queue
-        .open_claim(board, &id, "unused", &req, Opening::Existing)
-        .await
-        .unwrap();
+    queue.open_claim(board, &id, &req, Opening::Existing).await.unwrap();
     let pin = v1::ClaimPinned {
         attempt: 1,
         thread: thread.into(),
@@ -149,7 +146,7 @@ async fn finish_pin_settles_the_winning_receiver_decision_when_a_close_races_a_g
 }
 
 #[tokio::test]
-async fn overflowing_lease_rejects_new_claims_and_retires_existing_pins() {
+async fn overflowing_lease_rejects_new_claims() {
     let server = Server::start().await;
     let store = Store::open(server.jetstream().await).await.unwrap();
     let board = "brd-01jd0000000000000000000000";
@@ -161,7 +158,7 @@ async fn overflowing_lease_rejects_new_claims_and_retires_existing_pins() {
         })
         .await
         .unwrap();
-    let task = store
+    store
         .thread(
             board,
             &ThreadCommand {
@@ -198,42 +195,6 @@ async fn overflowing_lease_rejects_new_claims_and_retires_existing_pins() {
         Some(&board_domain::task::TaskError::InvalidDuration)
     );
     assert_eq!(queue.claim_state(board, &id).await.unwrap().0, TaskClaimState::Empty);
-    queue
-        .open_claim(board, &id, "unused", &req, Opening::Existing)
-        .await
-        .unwrap();
-    queue
-        .advance_claim(
-            board,
-            &id,
-            v1::ClaimPinned {
-                attempt: 1,
-                thread: thread.into(),
-                root_revision: task.state.root().unwrap().revision,
-                now_ms: 1,
-            },
-        )
-        .await
-        .unwrap();
-    let error = queue.claim_next(board, &req).await.unwrap_err();
-    assert_eq!(
-        error.downcast_ref::<board_domain::task::TaskError>(),
-        Some(&board_domain::task::TaskError::InvalidDuration)
-    );
-    assert!(matches!(
-        queue.claim_state(board, &id).await.unwrap().0,
-        TaskClaimState::Idle { last_attempt: 1, .. }
-    ));
-    assert_eq!(
-        store
-            .thread_state(board, thread)
-            .await
-            .unwrap()
-            .task()
-            .unwrap()
-            .attempts(),
-        0
-    );
 }
 
 const RETENTION_BOARD: &str = "brd-01jd0000000000000000000000";
@@ -348,13 +309,13 @@ async fn retention_keeps_open_and_pinned_claims() {
     let open = claim_request("open");
     let open_id = claim_id(&open).unwrap();
     queue
-        .open_claim(RETENTION_BOARD, &open_id, "unused", &open, Opening::Existing)
+        .open_claim(RETENTION_BOARD, &open_id, &open, Opening::Existing)
         .await
         .unwrap();
     let pinned = claim_request("pinned");
     let pinned_id = claim_id(&pinned).unwrap();
     queue
-        .open_claim(RETENTION_BOARD, &pinned_id, "unused", &pinned, Opening::Existing)
+        .open_claim(RETENTION_BOARD, &pinned_id, &pinned, Opening::Existing)
         .await
         .unwrap();
     queue

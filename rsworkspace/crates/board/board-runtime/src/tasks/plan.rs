@@ -10,9 +10,8 @@ use trogon_decider_runtime::{CommandExecution, Headers};
 use trogonai_proto::board::tasks::v1::{TaskPlanEvent, TaskPlanRecorded};
 use ulid::Ulid;
 
-use super::{TaskQueue, constants::PLAN_ATTEMPTS, load};
+use super::{TaskQueue, constants::PLAN_ATTEMPTS};
 use crate::{Family, access::Caller, board_id, thread_id, thread_revision::is_revision_conflict};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum PlanNeed {
@@ -27,23 +26,6 @@ pub struct PlanTask {
     pub labels: Labels,
     pub needs: Vec<PlanNeed>,
     pub assignee: Option<String>,
-}
-
-/// A plan receipt in the legacy `board-task-needs` KV bucket, written before plan receipts moved
-/// to the `task_plan` decider. Only read, to import receipts recorded by an earlier release.
-#[derive(Serialize, Deserialize)]
-struct LegacyPlanReceipt {
-    fingerprint: [u8; 32],
-    ids: Vec<String>,
-}
-
-/// Key of the legacy `board-task-needs` receipt for one plan.
-fn legacy_plan_receipt_key(board: &str, actor: &str, key: &str) -> String {
-    format!(
-        "plan.{board}.{}.{}",
-        URL_SAFE_NO_PAD.encode(actor),
-        URL_SAFE_NO_PAD.encode(key)
-    )
 }
 
 fn plan_error(error: &anyhow::Error) -> Option<&PlanError> {
@@ -217,8 +199,7 @@ impl TaskQueue<'_> {
     /// The thread ids already recorded for `actor`'s plan `key`, or `None` when the key is new.
     ///
     /// The `task_plan` decider is the authority. A recorded receipt with another fingerprint is
-    /// refused with [`PlanError::KeyConflict`]. On a miss, a receipt an earlier release stored in
-    /// the legacy KV bucket is imported into the decider first, so its pinned ids survive.
+    /// refused with [`PlanError::KeyConflict`].
     async fn recorded_plan(
         &self,
         board: &str,
@@ -227,33 +208,16 @@ impl TaskQueue<'_> {
         fingerprint: [u8; 32],
     ) -> Result<Option<Vec<String>>> {
         let id = plan_id(actor, key);
-        let mut legacy_checked = false;
-        loop {
-            let state = Box::pin(
-                self.store
-                    .state::<TaskPlanState, TaskPlanEvent>(board, Family::TaskPlan, &id),
-            )
-            .await?;
-            if let Some(recorded) = state.recorded() {
-                ensure!(recorded.fingerprint == fingerprint, PlanError::KeyConflict);
-                return Ok(Some(recorded.threads.clone()));
-            }
-            if legacy_checked {
-                return Ok(None);
-            }
-            legacy_checked = true;
-            let Some(legacy) = self.legacy_plan_receipt(board, actor, key).await? else {
-                return Ok(None);
-            };
-            // A concurrent import of the same receipt, or a receipt the decider recorded in the
-            // meantime, settles to whatever the stream now holds, which the next read returns.
-            let adapter = self.store.aggregate(board, Family::TaskPlan)?;
-            match self.record_plan_once(board, &adapter, legacy).await {
-                Ok(_) => (),
-                Err(error) if plan_error(&error) == Some(&PlanError::KeyConflict) => (),
-                Err(error) => return Err(error),
-            }
-        }
+        let state = Box::pin(
+            self.store
+                .state::<TaskPlanState, TaskPlanEvent>(board, Family::TaskPlan, &id),
+        )
+        .await?;
+        let Some(recorded) = state.recorded() else {
+            return Ok(None);
+        };
+        ensure!(recorded.fingerprint == fingerprint, PlanError::KeyConflict);
+        Ok(Some(recorded.threads.clone()))
     }
 
     /// Records `threads` as the receipt of `actor`'s plan `key` and returns the ids the key holds.
@@ -309,21 +273,6 @@ impl TaskQueue<'_> {
                 }
             }
         }
-    }
-
-    /// Legacy read path: the receipt an earlier release stored in the `board-task-needs` bucket.
-    ///
-    /// Plan receipts are no longer written there. This read exists for one release so receipts
-    /// recorded before the cutover are imported into the `task_plan` decider on first use, and is
-    /// deleted, together with [`LegacyPlanReceipt`], once that release has shipped.
-    async fn legacy_plan_receipt(&self, board: &str, actor: &str, key: &str) -> Result<Option<TaskPlanRecorded>> {
-        let (_, receipt) = load::<LegacyPlanReceipt>(&self.needs, &legacy_plan_receipt_key(board, actor, key)).await?;
-        Ok(receipt.map(|receipt| TaskPlanRecorded {
-            actor: actor.to_owned(),
-            key: key.to_owned(),
-            fingerprint: receipt.fingerprint.to_vec(),
-            threads: receipt.ids,
-        }))
     }
 }
 

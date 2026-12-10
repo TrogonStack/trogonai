@@ -5,19 +5,16 @@ use trogon_decider_runtime::{
     SnapshotTypeName, StateSnapshot,
 };
 
-use super::legacy_json::LegacyArtifactEventError;
 use super::{ArtifactOutcomeCase, state_v1, v1};
 use crate::codec::{event_type, snapshot_type as proto_snapshot_type};
 
 pub type ArtifactEventPayloadError = EventPayloadError<ArtifactEventDecodeError>;
 
-/// A stored artifact event payload could not be read in either supported encoding.
+/// A stored artifact event payload could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum ArtifactEventDecodeError {
     #[error("{0}")]
     Protobuf(#[source] buffa::DecodeError),
-    #[error("{0}")]
-    LegacyJson(#[source] LegacyArtifactEventError),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -80,11 +77,6 @@ impl EventDecode for v1::ArtifactEvent {
     type Error = ArtifactEventPayloadError;
 
     fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        if let Some(legacy) = super::legacy_json::decode_event(event.event_type, event.payload) {
-            return legacy
-                .map(EventDecodeOutcome::Decoded)
-                .map_err(|error| ArtifactEventPayloadError::Decode(ArtifactEventDecodeError::LegacyJson(error)));
-        }
         if ![
             event_type::<Self>(),
             event_type::<v1::ArtifactTransferFenced>(),

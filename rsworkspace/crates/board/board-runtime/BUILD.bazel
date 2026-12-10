@@ -1,21 +1,12 @@
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(
-    # Tests embed their fixtures with include_bytes!, including the trogonai-proto
-    # codec fixtures that the legacy readers must keep decoding.
+    # Gateway ingress tests embed their fixtures with include_bytes!.
     compile_data = [
         "src/test_support.rs",
         "src/**/fixtures/*.json",
-        "//rsworkspace/crates/platform/trogonai-proto:issue_codec_fixtures",
-        "//rsworkspace/crates/platform/trogonai-proto:board_thread_codec_fixtures",
     ],
     data = ["@mise//tools/nats-server"],
-    # Tests read these at run time through CARGO_MANIFEST_DIR, relative to the runfiles root.
-    rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},
-    unit_test_data = [
-        "src/**/fixtures/*.json",
-        "//rsworkspace/crates/platform/trogonai-proto:issue_codec_fixtures",
-    ],
     env = {"BOARD_TEST_NATS_SERVER": "$(rootpath @mise//tools/nats-server)"},
     integration_tests = {
         "*": {"tags": ["requires-network"]},

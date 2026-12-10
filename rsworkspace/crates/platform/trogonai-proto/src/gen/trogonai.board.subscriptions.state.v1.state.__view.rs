@@ -7,24 +7,8 @@
 pub struct SubscriptionStateSnapshotView<'a> {
     /// Field 1: `position`
     pub position: ::core::option::Option<u64>,
-    /// True once any event was recorded, so a legacy record is never imported twice.
-    ///
-    /// Field 2: `initialized`
-    pub initialized: bool,
-    #[doc(hidden)]
-    pub __buffa_required_seen_0: u64,
     #[doc(hidden)]
     pub __buffa_phantom: ::core::marker::PhantomData<&'a ()>,
-}
-impl<'a> SubscriptionStateSnapshotView<'a> {
-    /**Whether required field `initialized` was present on the wire.
-
-Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
-    #[must_use]
-    #[inline]
-    pub const fn has_initialized(&self) -> bool {
-        self.__buffa_required_seen_0 & 1u64 != 0
-    }
 }
 impl<'a> ::buffa::MessageView<'a> for SubscriptionStateSnapshotView<'a> {
     type Owned = super::super::SubscriptionStateSnapshot;
@@ -63,14 +47,6 @@ impl<'a> ::buffa::MessageView<'a> for SubscriptionStateSnapshotView<'a> {
                 )?;
                 view.position = Some(::buffa::types::decode_uint64(&mut cur)?);
             }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                view.initialized = ::buffa::types::decode_bool(&mut cur)?;
-                view.__buffa_required_seen_0 |= 1u64;
-            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -98,7 +74,6 @@ impl<'a> ::buffa::MessageView<'a> for SubscriptionStateSnapshotView<'a> {
         let _ = __buffa_src;
         ::core::result::Result::Ok(super::super::SubscriptionStateSnapshot {
             position: self.position,
-            initialized: self.initialized,
             ..::core::default::Default::default()
         })
     }
@@ -112,7 +87,6 @@ impl<'a> ::buffa::ViewEncode<'a> for SubscriptionStateSnapshotView<'a> {
         if let Some(v) = self.position {
             size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
         }
-        size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -126,7 +100,6 @@ impl<'a> ::buffa::ViewEncode<'a> for SubscriptionStateSnapshotView<'a> {
         if let Some(v) = self.position {
             ::buffa::types::put_uint64_field(1u32, v, buf);
         }
-        ::buffa::types::put_bool_field(2u32, self.initialized, buf);
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -149,9 +122,6 @@ impl<'__a> ::serde::Serialize for SubscriptionStateSnapshotView<'__a> {
         let mut __map = __s.serialize_map(::core::option::Option::None)?;
         if let ::core::option::Option::Some(__v) = self.position {
             __map.serialize_entry("position", &::buffa::json_helpers::ProtoJson(&__v))?;
-        }
-        {
-            __map.serialize_entry("initialized", &self.initialized)?;
         }
         __map.end()
     }
@@ -252,13 +222,6 @@ impl SubscriptionStateSnapshotOwnedView {
     #[must_use]
     pub fn position(&self) -> ::core::option::Option<u64> {
         self.0.reborrow().position
-    }
-    /// True once any event was recorded, so a legacy record is never imported twice.
-    ///
-    /// Field 2: `initialized`
-    #[must_use]
-    pub fn initialized(&self) -> bool {
-        self.0.reborrow().initialized
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<SubscriptionStateSnapshotView<'static>>>

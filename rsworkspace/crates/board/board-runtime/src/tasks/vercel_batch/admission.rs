@@ -75,8 +75,8 @@ impl EventDecode for AdmissionEvent {
             RESERVATIONS_CANCELLED => Self::Cancelled(TaskBatchReservationAttempt::decode_from_slice(data.payload)?),
             super::constants::CHUNK => Self::Chunk(BatchItemPlanChunkRecorded::decode_from_slice(data.payload)?),
             super::constants::READY => Self::Ready(BatchThreadReady::decode_from_slice(data.payload)?),
-            CREATED => Self::Completed(decode_manifest(data.event_type, data.payload)?),
-            ACCEPTED => Self::Accepted(decode_manifest(data.event_type, data.payload)?),
+            CREATED => Self::Completed(decode_manifest(data.payload)?),
+            ACCEPTED => Self::Accepted(decode_manifest(data.payload)?),
             _ => return Ok(EventDecodeOutcome::Skipped),
         };
         Ok(EventDecodeOutcome::Decoded(event))
@@ -521,15 +521,12 @@ impl Store {
     ) -> Result<()> {
         let owner = format!("{subject}/{}", attempt.attempt_id);
         for thread in &attempt.manifest.thread_ids {
-            if action == ClaimAction::Acquire {
-                self.backfill_batch_root(board, thread).await?;
-            }
             for (identity, native_owner) in [
                 (thread_identity(thread)?, format!("{board}/{thread}")),
                 (message_identity(thread)?, thread.clone()),
             ] {
                 match self
-                    .transfer_claim(board, &identity, &native_owner, &owner, action, None)
+                    .transfer_claim(board, &identity, &native_owner, &owner, action)
                     .await
                 {
                     Ok(Reserved::Acquired | Reserved::Held) => {}

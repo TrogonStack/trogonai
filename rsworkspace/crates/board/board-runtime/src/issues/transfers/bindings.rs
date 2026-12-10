@@ -10,7 +10,7 @@ use trogon_decider::{
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, EventIdentity, Headers};
 use trogonai_proto::issues::v1;
 
-use crate::{Family, Store, issues::StoredIssueRecord};
+use crate::{Family, Store};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Binding {
@@ -56,11 +56,12 @@ impl EventDecode for Binding {
     type Error = BindingError;
     fn decode(data: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
         let event = match data.event_type {
-            "issue.home" => {
-                Self::Home(v1::IssueLocation::read_record(data.payload).map_err(|_| BindingError::Invalid)?)
-            }
+            "issue.home" => Self::Home(
+                <v1::IssueLocation as buffa::Message>::decode_from_slice(data.payload)
+                    .map_err(|_| BindingError::Invalid)?,
+            ),
             "issue.owner" => Self::Owner(Box::new(
-                v1::Transfer::read_record(data.payload).map_err(|_| BindingError::Invalid)?,
+                <v1::Transfer as buffa::Message>::decode_from_slice(data.payload).map_err(|_| BindingError::Invalid)?,
             )),
             _ => return Err(BindingError::Invalid),
         };

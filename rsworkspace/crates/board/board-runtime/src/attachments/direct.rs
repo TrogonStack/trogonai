@@ -1,11 +1,9 @@
 use anyhow::{Result, anyhow, ensure};
-use async_nats::jetstream::{kv, object_store::ObjectMetadata};
+use async_nats::jetstream::object_store::ObjectMetadata;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use board_domain::{
-    attachment_upload::{UploadAction, UploadCommand, UploadError, UploadStage, UploadState, UploadTicket},
-    board::Principal,
+use board_domain::attachment_upload::{
+    UploadAction, UploadCommand, UploadError, UploadStage, UploadState, UploadTicket,
 };
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio::{fs::File, io::AsyncSeekExt};
@@ -16,15 +14,11 @@ use super::{
     Attachment, AttachmentError, StoredAttachment, attachment_info, attachment_name, generate_id, media_type,
     valid_attachment_id,
 };
-use crate::{Store, access::Caller, board_id, constants::LEGACY_UPLOADS_BUCKET, handles::now, legacy_bucket};
+use crate::{Store, access::Caller, board_id, handles::now};
 
 mod constants;
-#[cfg(test)]
-pub(crate) mod import_test_hook;
-#[cfg(test)]
-mod tests;
 pub use constants::DIRECT_ATTACHMENT_LIMIT;
-use constants::{IMPORT_ROUNDS, TICKET_LIFETIME};
+use constants::TICKET_LIFETIME;
 
 /// A payload request the upload ticket admitted. The ticket's expiry is judged once, when the
 /// request is admitted, so bytes that were still streaming when the ticket expired land.
@@ -79,41 +73,6 @@ pub enum DirectUploadError {
     ContentType,
 }
 
-/// Legacy KV ticket shape, decoded only to import it into the upload stream.
-#[derive(Deserialize)]
-struct LegacyTicket {
-    attachment: Attachment,
-    uploader: Principal,
-    proof: [u8; 32],
-    expires_at: u64,
-    state: LegacyStage,
-}
-
-#[derive(Deserialize)]
-enum LegacyStage {
-    Pending,
-    Uploaded(String),
-    Finished(String),
-}
-
-impl From<LegacyTicket> for (UploadTicket, UploadStage) {
-    fn from(legacy: LegacyTicket) -> Self {
-        (
-            UploadTicket {
-                attachment: legacy.attachment,
-                uploader: legacy.uploader,
-                proof: legacy.proof,
-                expires_at: legacy.expires_at,
-            },
-            match legacy.state {
-                LegacyStage::Pending => UploadStage::Pending,
-                LegacyStage::Uploaded(key) => UploadStage::Uploaded(key),
-                LegacyStage::Finished(key) => UploadStage::Finished(key),
-            },
-        )
-    }
-}
-
 impl Store {
     /// Appends to one upload stream. Domain rejections come back in the inner result.
     async fn run_upload(&self, command: &UploadCommand) -> Result<Result<UploadState, UploadError>> {
@@ -131,56 +90,10 @@ impl Store {
         }
     }
 
-    /// Reads one upload's ticket and stage from the retired bucket, if it holds one.
-    async fn legacy_upload(&self, key: &str) -> Result<Option<(UploadTicket, UploadStage)>> {
-        let Some(bucket) = legacy_bucket::open(self.uploads.js(), LEGACY_UPLOADS_BUCKET).await? else {
-            return Ok(None);
-        };
-        let Some(entry) = bucket.entry(key).await? else {
-            return Ok(None);
-        };
-        if entry.operation != kv::Operation::Put {
-            return Ok(None);
-        }
-        Ok(Some(serde_json::from_slice::<LegacyTicket>(&entry.value)?.into()))
-    }
-
-    /// Reads one upload, importing its legacy stored ticket until the stream holds the ticket's
-    /// latest stage. An imported upload keeps catching up until the legacy ticket finishes, so a
-    /// legacy finish that lands after an import is never hidden behind the imported stage.
     async fn upload(&self, board: &str, id: &str) -> Result<UploadState> {
-        let key = upload_key(board, id)?;
-        for _ in 0..IMPORT_ROUNDS {
-            let state = self.uploads.state::<UploadState, v1::UploadEvent>(&key).await?;
-            if state.ticket().is_some()
-                && (!state.imported() || matches!(state.stage(), Some(UploadStage::Finished(_))))
-            {
-                return Ok(state);
-            }
-            let Some(legacy) = self.legacy_upload(&key).await? else {
-                return Ok(state);
-            };
-            #[cfg(test)]
-            if let Some(hook) = import_test_hook::get() {
-                hook.hold(&key).await;
-            }
-            let (ticket, stage) = legacy.clone();
-            let command = UploadCommand {
-                key: key.clone(),
-                action: UploadAction::Import { ticket, stage },
-            };
-            let state = match self.run_upload(&command).await? {
-                Ok(state) => state,
-                Err(UploadError::AlreadyStarted) => self.uploads.state(&key).await?,
-                Err(error) => return Err(error.into()),
-            };
-            // The legacy ticket may have moved on while it was imported; import its newer stage.
-            if self.legacy_upload(&key).await?.as_ref() != Some(&legacy) {
-                continue;
-            }
-            return Ok(state);
-        }
-        self.uploads.state(&key).await
+        self.uploads
+            .state::<UploadState, v1::UploadEvent>(&upload_key(board, id)?)
+            .await
     }
 
     pub async fn start_attachment_upload(

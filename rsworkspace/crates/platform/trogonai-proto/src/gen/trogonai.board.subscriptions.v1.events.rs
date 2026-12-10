@@ -270,8 +270,7 @@ pub mod subscription_event {
     pub use super::__buffa::view::oneof::subscription_event::Event as EventView;
 }
 /// ThreadSubscribed records that notifications start after the board stream
-/// position. Imported marks a subscription copied once from the legacy stored
-/// record.
+/// position.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
@@ -279,16 +278,10 @@ pub struct ThreadSubscribed {
     /// Field 1: `position`
     #[serde(rename = "position", with = "::buffa::json_helpers::uint64")]
     pub position: u64,
-    /// Field 2: `imported`
-    #[serde(rename = "imported", with = "::buffa::json_helpers::proto_bool")]
-    pub imported: bool,
 }
 impl ::core::fmt::Debug for ThreadSubscribed {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("ThreadSubscribed")
-            .field("position", &self.position)
-            .field("imported", &self.imported)
-            .finish()
+        f.debug_struct("ThreadSubscribed").field("position", &self.position).finish()
     }
 }
 impl ThreadSubscribed {
@@ -319,7 +312,6 @@ impl ::buffa::Message for ThreadSubscribed {
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.position) as u64;
-        size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -330,7 +322,6 @@ impl ::buffa::Message for ThreadSubscribed {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         ::buffa::types::put_uint64_field(1u32, self.position, buf);
-        ::buffa::types::put_bool_field(2u32, self.imported, buf);
     }
     fn merge_field(
         &mut self,
@@ -350,13 +341,6 @@ impl ::buffa::Message for ThreadSubscribed {
                 )?;
                 self.position = ::buffa::types::decode_uint64(buf)?;
             }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                self.imported = ::buffa::types::decode_bool(buf)?;
-            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -365,7 +349,6 @@ impl ::buffa::Message for ThreadSubscribed {
     }
     fn clear(&mut self) {
         self.position = 0u64;
-        self.imported = false;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ThreadSubscribed {

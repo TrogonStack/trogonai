@@ -203,9 +203,7 @@ impl Fixture {
 
     async fn holder(&self, location: Location<'_>) -> Result<Option<String>> {
         let identity = serde_json::to_string(&("connector-location", self.connector.actor().as_str(), &location))?;
-        self.store
-            .reservation_holder(BOARD, &identity, || async { Ok(None) })
-            .await
+        self.store.reservation_holder(BOARD, &identity).await
     }
 }
 

@@ -4,8 +4,6 @@ use board_domain::board::{AccessContext, BoardAction, Principal};
 use futures_util::StreamExt;
 
 const BOARD: &str = "brd-01jd0000000000000000000000";
-const LEGACY_FIRST: &str = "thr-01jd0000000000000000000011";
-const LEGACY_SECOND: &str = "thr-01jd0000000000000000000012";
 
 fn planner() -> Caller {
     Caller {
@@ -76,7 +74,7 @@ fn is_key_conflict(error: &anyhow::Error) -> bool {
 }
 
 #[tokio::test]
-async fn a_retried_plan_returns_the_recorded_threads_without_a_legacy_receipt() {
+async fn a_retried_plan_returns_the_recorded_threads() {
     let server = Server::start().await;
     let store = board(&server).await;
     let queue = TaskQueue::open(&store).await.unwrap();
@@ -92,15 +90,6 @@ async fn a_retried_plan_returns_the_recorded_threads_without_a_legacy_receipt() 
     assert_eq!(recorded.len(), 1);
     assert_eq!(recorded[0].threads, ids);
     assert_eq!(recorded[0].fingerprint, fingerprint("dev", &plan()).to_vec());
-    assert!(
-        queue
-            .needs
-            .get(legacy_plan_receipt_key(BOARD, &caller.actor(), "p1"))
-            .await
-            .unwrap()
-            .is_none(),
-        "plan receipts are no longer written to the KV bucket"
-    );
     let review = store.thread_state(BOARD, &ids[0]).await.unwrap();
     assert!(review.task().unwrap().needs().contains(&ids[1]));
 }
@@ -177,69 +166,4 @@ async fn concurrent_first_plans_with_different_fingerprints_leave_one_winner() {
     let recorded = plan_events(&store).await;
     assert_eq!(recorded.len(), 1);
     assert_eq!(recorded[0].threads, won);
-}
-
-#[tokio::test]
-async fn a_legacy_receipt_is_imported_into_the_decider_and_keeps_its_threads() {
-    let server = Server::start().await;
-    let store = board(&server).await;
-    let queue = TaskQueue::open(&store).await.unwrap();
-    let caller = planner();
-    let legacy_key = legacy_plan_receipt_key(BOARD, &caller.actor(), "p1");
-    let legacy = LegacyPlanReceipt {
-        fingerprint: fingerprint("dev", &plan()),
-        ids: vec![LEGACY_FIRST.into(), LEGACY_SECOND.into()],
-    };
-    queue
-        .needs
-        .create(&legacy_key, serde_json::to_vec(&legacy).unwrap().into())
-        .await
-        .unwrap();
-
-    let ids = queue.create_plan(BOARD, &caller, "dev", "p1", plan()).await.unwrap();
-    assert_eq!(ids, [LEGACY_FIRST, LEGACY_SECOND]);
-    let recorded = plan_events(&store).await;
-    assert_eq!(recorded.len(), 1);
-    assert_eq!(recorded[0].threads, ids);
-    assert_eq!(recorded[0].fingerprint, legacy.fingerprint.to_vec());
-    let review = store.thread_state(BOARD, LEGACY_FIRST).await.unwrap();
-    assert!(review.task().unwrap().needs().iter().any(|need| need == LEGACY_SECOND));
-
-    // The decider now answers alone: deleting the legacy receipt changes nothing.
-    queue.needs.purge(&legacy_key).await.unwrap();
-    assert_eq!(
-        queue.create_plan(BOARD, &caller, "dev", "p1", plan()).await.unwrap(),
-        ids
-    );
-    assert_eq!(plan_events(&store).await.len(), 1);
-}
-
-#[tokio::test]
-async fn a_legacy_receipt_with_another_fingerprint_is_imported_then_refused() {
-    let server = Server::start().await;
-    let store = board(&server).await;
-    let queue = TaskQueue::open(&store).await.unwrap();
-    let caller = planner();
-    let legacy = LegacyPlanReceipt {
-        fingerprint: [9; 32],
-        ids: vec![LEGACY_FIRST.into()],
-    };
-    queue
-        .needs
-        .create(
-            legacy_plan_receipt_key(BOARD, &caller.actor(), "p1"),
-            serde_json::to_vec(&legacy).unwrap().into(),
-        )
-        .await
-        .unwrap();
-
-    let error = queue
-        .create_plan(BOARD, &caller, "dev", "p1", plan())
-        .await
-        .unwrap_err();
-    assert!(is_key_conflict(&error), "{error:#}");
-    let recorded = plan_events(&store).await;
-    assert_eq!(recorded.len(), 1);
-    assert_eq!(recorded[0].threads, [LEGACY_FIRST]);
-    assert_eq!(recorded[0].fingerprint, vec![9; 32]);
 }

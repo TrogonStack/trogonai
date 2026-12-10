@@ -4,8 +4,8 @@ use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{self, stream};
 use board_domain::board::{AccessContext, Principal};
 use board_domain::pull_watcher::{
-    LegacyEntry, Pending, PullWatcherAction, PullWatcherCommand, PullWatcherDecideError, PullWatcherEvent,
-    PullWatcherState, RegisterWatcher,
+    Pending, PullWatcherAction, PullWatcherCommand, PullWatcherDecideError, PullWatcherEvent, PullWatcherState,
+    RegisterWatcher,
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -15,8 +15,8 @@ use trogon_decider_runtime::{
     ReplayChunkSize, Snapshots, StreamPosition, TokioSnapshotTaskScheduler,
 };
 
-use crate::legacy_journal::{Journal, JournalError, LegacyEvent, LegacyRecord, legacy_event};
 use crate::snapshot::PAGE;
+use crate::subject_journal::{Journal, JournalError};
 use crate::{Store, board_id};
 
 mod constants;
@@ -130,15 +130,6 @@ fn lease_tokens(count: usize) -> Result<Vec<String>, getrandom::Error> {
     (0..count).map(|_| lease_token()).collect()
 }
 
-/// Journal entries written before the decider runtime are JSON [`LegacyEntry`] records.
-fn legacy(record: LegacyRecord<'_>) -> Result<LegacyEvent, String> {
-    legacy_event(
-        &LegacyEntry::decode(record.payload)
-            .map_err(|error| error.to_string())?
-            .into_event(),
-    )
-}
-
 pub struct PullWatchers {
     journal: Journal,
     cache: StateCache<PullWatcherState>,
@@ -164,7 +155,7 @@ impl PullWatchers {
         )
         .await?;
         Ok(Self {
-            journal: Journal::new(js, stream, STREAM, legacy),
+            journal: Journal::new(js, stream, STREAM),
             cache: StateCache::default(),
         })
     }

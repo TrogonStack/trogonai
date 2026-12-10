@@ -14,12 +14,12 @@ mod dependency_action;
 mod family_guard;
 #[cfg(test)]
 mod fixture_events;
-mod legacy_journal;
 mod on_empty;
 mod relationship_graph;
 mod relationship_scope;
 mod reservation;
 mod schedule_occurrence;
+mod subject_journal;
 pub use issues::artifacts;
 pub mod attachments;
 pub mod board_schemas;
@@ -43,8 +43,6 @@ pub mod handles;
 pub mod issue_relationships;
 pub mod issues;
 mod keyed_streams;
-mod legacy_bucket;
-mod legacy_projection;
 pub mod lookup;
 mod lookup_index;
 pub mod pull_watchers;
@@ -196,10 +194,8 @@ impl StreamSubjectResolver<str> for Resolver {
             Family::Artifacts => id.strip_prefix("artifacts-").map(|thread| (thread, "artifacts")),
             _ => None,
         };
-        let subject = if let Some((thread, family)) = physical {
-            let storage = issues::transfers::legacy_storage_home(stream, &self.board, thread).await?;
-            let board = storage.as_deref().unwrap_or(&self.board);
-            StreamSubject::new(format!("trogonai.board.v1.events.{board}.{family}.{id}"))?
+        let subject = if let Some((_, family)) = physical {
+            StreamSubject::new(format!("trogonai.board.v1.events.{}.{family}.{id}", self.board))?
         } else {
             StreamSubject::new(format!("{}{id}", self.scope.as_prefix()))?
         };

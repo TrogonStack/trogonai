@@ -113,11 +113,7 @@ impl ProjectionApply for Apply<'_> {
         {
             let seq = stored.stream_position.as_u64();
             for location in locations(&event) {
-                let actor_header = stored.event.headers.get_str("actor");
-                let legacy_channel_alias = actor_header.is_none()
-                    && matches!(location, Location::ChannelMessage(..))
-                    && event.message().is_some_and(|message| message.slack_origin.is_set());
-                if actor_header != Some(event.actor.as_str()) && !legacy_channel_alias {
+                if stored.event.headers.get_str("actor") != Some(event.actor.as_str()) {
                     return Err(anyhow::anyhow!("connector location has no matching actor header").into());
                 }
                 let key = location.index_key(self.board, actor_owner(&event.actor))?;

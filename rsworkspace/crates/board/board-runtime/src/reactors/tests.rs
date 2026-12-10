@@ -23,7 +23,6 @@ use tokio::sync::Barrier;
 
 use super::{
     FaultPoint, ProcessManager, ReactorKind,
-    constants::STREAM,
     fault_test_hook::{self, Action, Fault, Pause},
 };
 use crate::{
@@ -870,53 +869,4 @@ async fn a_failed_delivery_backs_off_from_when_it_failed() {
         next_at >= resumed_at + 5000,
         "the retry waits its full backoff after the failure"
     );
-}
-
-#[tokio::test]
-async fn a_new_watcher_lane_resumes_from_its_legacy_delivery_cursor() {
-    let board = "brd-01jd0000000000000000000a06";
-    let (server, store, who) = started(board).await;
-    let mut captured = watched(&server, &store, board, &who).await;
-    let js = server.jetstream().await;
-    let first = Watchers::with_egress(&store, egress()).await.unwrap();
-    assert_eq!(
-        watcher_step(&first, board, &who).await.unwrap(),
-        DeliveryOutcome::Delivered
-    );
-    let events = reactor_events(&store, board, ReactorKind::Watchers).await;
-    let delivered = issued(&events)[0].clone();
-    // An older release kept the cursor in KV; the reactor stream has no lane yet.
-    js.get_stream(STREAM).await.unwrap().purge().await.unwrap();
-    let cursors = js
-        .create_key_value(jetstream::kv::Config {
-            bucket: "board-watcher-state".into(),
-            history: 1,
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    let legacy = serde_json::json!({"after": delivered.step, "retry": null});
-    cursors
-        .put(
-            format!("{board}.{}", delivered.lane),
-            serde_json::to_vec(&legacy).unwrap().into(),
-        )
-        .await
-        .unwrap();
-    let post = ThreadAction::Post {
-        channel: "dev".into(),
-        content: Content::default(),
-        labels: Labels::new(),
-    };
-    store
-        .write_message(board, &who, "thr-01jd0000000000000000000002", None, post)
-        .await
-        .unwrap();
-    let resumed = Watchers::with_egress(&store, egress()).await.unwrap();
-    while watcher_step(&resumed, board, &who).await.unwrap() != DeliveryOutcome::Idle {}
-    let events = reactor_events(&store, board, ReactorKind::Watchers).await;
-    let commands = issued(&events);
-    assert_eq!(commands.len(), 1);
-    assert_ne!(commands[0].step, delivered.step);
-    assert_eq!(captured.info().await.unwrap().state.messages, 2);
 }

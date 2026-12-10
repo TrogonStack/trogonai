@@ -9,7 +9,6 @@ pub mod view_catalog_event {
         Saved(::buffa::alloc::boxed::Box<super::super::super::ViewSaved>),
         Removed(::buffa::alloc::boxed::Box<super::super::super::ViewRemoved>),
         PinsReplaced(::buffa::alloc::boxed::Box<super::super::super::ViewPinsReplaced>),
-        Imported(::buffa::alloc::boxed::Box<super::super::super::ViewCatalogImported>),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::ViewSaved> for Event {
@@ -42,17 +41,6 @@ pub mod view_catalog_event {
             Self::Some(Event::from(v))
         }
     }
-    impl From<super::super::super::ViewCatalogImported> for Event {
-        fn from(v: super::super::super::ViewCatalogImported) -> Self {
-            Self::Imported(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<super::super::super::ViewCatalogImported>
-    for ::core::option::Option<Event> {
-        fn from(v: super::super::super::ViewCatalogImported) -> Self {
-            Self::Some(Event::from(v))
-        }
-    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -69,9 +57,6 @@ pub mod view_catalog_event {
                 }
                 Self::PinsReplaced(v) => {
                     map.serialize_entry("pinsReplaced", &**v)?;
-                }
-                Self::Imported(v) => {
-                    map.serialize_entry("imported", &**v)?;
                 }
             }
             map.end()
