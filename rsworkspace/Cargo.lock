@@ -12452,6 +12452,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-files-service"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "buffa",
+ "buffa-types",
+ "bytes",
+ "chrono",
+ "clap",
+ "futures",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "trogon-decider",
+ "trogon-decider-nats",
+ "trogon-decider-nats-server",
+ "trogon-decider-runtime",
+ "trogon-files-domain",
+ "trogon-identity-types",
+ "trogon-nats",
+ "trogon-std",
+ "trogonai-proto",
+ "uuid",
+]
+
+[[package]]
 name = "trogon-gateway"
 version = "0.1.0"
 dependencies = [
