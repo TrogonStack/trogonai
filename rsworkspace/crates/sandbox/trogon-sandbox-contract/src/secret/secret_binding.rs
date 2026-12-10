@@ -62,7 +62,7 @@ impl SecretBinding {
                 .inject_hosts
                 .hosts()
                 .iter()
-                .find(|inject| !inject.is_covered_by(&allowed))
+                .find(|inject| !parts.inject_scope.effective_pattern(inject).is_covered_by(&allowed))
             {
                 return Err(SecretBindingError::InjectHostOutsideApiKeyHost(
                     name.clone(),
