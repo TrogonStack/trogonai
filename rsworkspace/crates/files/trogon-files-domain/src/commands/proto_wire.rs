@@ -109,11 +109,7 @@ impl TryFrom<&v1alpha1::RetryFileImport> for RetryFileImport {
             file_import_id: file_import_id(&value.file_import_id)?,
             requester: RequesterRef::try_from(required(&value.requester_ref, "requester_ref")?)?,
             failed_attempt: AttemptNumber::new(value.failed_attempt)?,
-            connection: value
-                .connection
-                .as_option()
-                .map(ConnectionResourceName::try_from)
-                .transpose()?,
+            connection: ConnectionResourceName::try_from(required(&value.connection, "connection")?)?,
         })
     }
 }

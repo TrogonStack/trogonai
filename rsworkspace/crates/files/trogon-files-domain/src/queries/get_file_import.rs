@@ -2,7 +2,7 @@ use buffa::MessageField;
 use trogonai_proto::files::imports::{FileImportStatusKind, v1alpha1};
 
 use crate::commands::domain::{FileImportId, RequesterRef};
-use crate::commands::{AttemptStatus, CommandWireError, FileImportState, attempt_status};
+use crate::commands::{AttemptStatus, CommandWireError, FileImportState, StateInvariantError, attempt_status};
 
 /// Reads an import's latest attempt and its status. Board treats this answer as
 /// the source of truth and the events only as wake-ups, so the answer always
@@ -20,8 +20,18 @@ pub enum GetFileImportError {
     /// imports.
     #[error("file import '{file_import_id}' was not found")]
     NotFound { file_import_id: FileImportId },
-    #[error("file import '{file_import_id}' state has no attempt")]
-    MissingAttempt { file_import_id: FileImportId },
+    #[error(transparent)]
+    CorruptState(#[from] StateInvariantError),
+}
+
+impl GetFileImportError {
+    /// Stable reason code within [`crate::constants::FILES_ERROR_DOMAIN`].
+    pub const fn reason_code(&self) -> &'static str {
+        match self {
+            Self::NotFound { .. } => "FILE_IMPORT_NOT_FOUND",
+            Self::CorruptState(_) => "FILE_IMPORT_STATE_CORRUPT",
+        }
+    }
 }
 
 impl GetFileImport {
@@ -31,14 +41,14 @@ impl GetFileImport {
                 file_import_id: self.file_import_id.clone(),
             });
         }
-        let Some(latest) = state.latest_attempt() else {
-            return Err(GetFileImportError::MissingAttempt {
-                file_import_id: self.file_import_id.clone(),
-            });
-        };
-        let kind = match attempt_status(latest) {
-            AttemptStatus::Open { started } => {
-                FileImportStatusKind::Pending(Box::new(v1alpha1::FileImportPending { started }))
+        state.check_invariants()?;
+        let latest = state.latest_attempt()?;
+        let kind = match attempt_status(latest)? {
+            AttemptStatus::Unstarted => {
+                FileImportStatusKind::Pending(Box::new(v1alpha1::FileImportPending { started: false }))
+            }
+            AttemptStatus::Started { .. } => {
+                FileImportStatusKind::Pending(Box::new(v1alpha1::FileImportPending { started: true }))
             }
             AttemptStatus::Stored(stored) => FileImportStatusKind::Stored(Box::new(v1alpha1::FileImportStoredStatus {
                 claim_check: copy(&stored.claim_check),

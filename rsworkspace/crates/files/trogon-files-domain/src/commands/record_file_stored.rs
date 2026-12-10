@@ -4,11 +4,17 @@ use trogonai_proto::convert::timestamp_from_datetime;
 use trogonai_proto::files::imports::v1alpha1;
 
 use super::domain::{AttemptNumber, ClaimCheck, FileImportId};
-use super::state::{AttemptStatus, FileImportState, attempt_status};
+use super::state::{AttemptStatus, FileImportState, StateInvariantError, attempt_status};
 
 /// Records the stored object of an attempt. The object must lie under
 /// `imports/{file_import_id}/{attempt}/`, so a stored object always names the
 /// attempt that wrote it and the sweeper can tell orphans apart.
+///
+/// Worker contract: a worker never sends this for more than the import's
+/// `max_bytes`. A download that grows past the cap closes the attempt with
+/// `RecordFileFetchFailure(TOO_LARGE)` instead. The `TooLarge` refusal below is
+/// only a guard against a worker that breaks this contract; a refusal leaves
+/// the attempt open until the sweeper abandons it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordFileStored {
     pub file_import_id: FileImportId,
@@ -45,12 +51,26 @@ pub enum RecordFileStoredError {
     },
     #[error("stored size {size} exceeds the import cap of {max_bytes} bytes")]
     TooLarge { size: u64, max_bytes: u64 },
+    #[error(transparent)]
+    CorruptState(#[from] StateInvariantError),
 }
 
 impl RecordFileStoredError {
     /// Whether the command succeeded without appending events.
     pub fn is_no_change(&self) -> bool {
         matches!(self, Self::NoChange { .. })
+    }
+
+    /// Stable reason code within [`crate::constants::FILES_ERROR_DOMAIN`].
+    pub const fn reason_code(&self) -> &'static str {
+        match self {
+            Self::NoChange { .. } => "NO_CHANGE",
+            Self::UnknownAttempt { .. } => "UNKNOWN_ATTEMPT",
+            Self::AttemptClosed { .. } => "ATTEMPT_CLOSED",
+            Self::ForeignStorageRef { .. } => "FOREIGN_STORAGE_REF",
+            Self::TooLarge { .. } => "STORED_SIZE_OVER_CAP",
+            Self::CorruptState(_) => "FILE_IMPORT_STATE_CORRUPT",
+        }
     }
 }
 
@@ -67,6 +87,7 @@ impl Decider for RecordFileStored {
     }
 
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        state.check_invariants()?;
         if !command
             .claim_check
             .storage_ref()
@@ -84,25 +105,27 @@ impl Decider for RecordFileStored {
                 attempt: command.attempt,
             });
         };
-        let max_bytes = state.max_bytes.unwrap_or_default();
+        let max_bytes = state.max_bytes()?;
         if command.size > max_bytes {
             return Err(RecordFileStoredError::TooLarge {
                 size: command.size,
                 max_bytes,
             });
         }
-        match attempt_status(attempt) {
-            AttemptStatus::Open { .. } => Ok(Decision::event(v1alpha1::FileImportEvent {
-                event: v1alpha1::FileStored {
-                    file_import_id: command.file_import_id.to_proto().into(),
-                    attempt: command.attempt.get(),
-                    claim_check: command.claim_check.to_proto().into(),
-                    size: command.size,
-                    media_type: command.media_type.clone(),
-                    stored_at: timestamp_from_datetime(&command.stored_at).into(),
-                }
-                .into(),
-            })),
+        match attempt_status(attempt)? {
+            AttemptStatus::Unstarted | AttemptStatus::Started { .. } => {
+                Ok(Decision::event(v1alpha1::FileImportEvent {
+                    event: v1alpha1::FileStored {
+                        file_import_id: command.file_import_id.to_proto().into(),
+                        attempt: command.attempt.get(),
+                        claim_check: command.claim_check.to_proto().into(),
+                        size: command.size,
+                        media_type: command.media_type.clone(),
+                        stored_at: timestamp_from_datetime(&command.stored_at).into(),
+                    }
+                    .into(),
+                }))
+            }
             AttemptStatus::Stored(stored)
                 if stored
                     .claim_check

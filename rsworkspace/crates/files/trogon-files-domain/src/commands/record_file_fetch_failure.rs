@@ -2,7 +2,7 @@ use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
 use trogonai_proto::files::imports::v1alpha1;
 
 use super::domain::{AttemptNumber, FetchFailureReason, FileImportId, RecordableFailureReason};
-use super::state::{AttemptStatus, FileImportState, attempt_status};
+use super::state::{AttemptStatus, FileImportState, StateInvariantError, attempt_status};
 
 /// Records a terminal fetch failure for an attempt. Whether a user retry can
 /// plausibly succeed follows from the reason; it never retries on its own.
@@ -33,12 +33,24 @@ pub enum RecordFileFetchFailureError {
         file_import_id: FileImportId,
         attempt: AttemptNumber,
     },
+    #[error(transparent)]
+    CorruptState(#[from] StateInvariantError),
 }
 
 impl RecordFileFetchFailureError {
     /// Whether the command succeeded without appending events.
     pub fn is_no_change(&self) -> bool {
         matches!(self, Self::NoChange { .. })
+    }
+
+    /// Stable reason code within [`crate::constants::FILES_ERROR_DOMAIN`].
+    pub const fn reason_code(&self) -> &'static str {
+        match self {
+            Self::NoChange { .. } => "NO_CHANGE",
+            Self::UnknownAttempt { .. } => "UNKNOWN_ATTEMPT",
+            Self::AttemptClosed { .. } => "ATTEMPT_CLOSED",
+            Self::CorruptState(_) => "FILE_IMPORT_STATE_CORRUPT",
+        }
     }
 }
 
@@ -55,6 +67,7 @@ impl Decider for RecordFileFetchFailure {
     }
 
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        state.check_invariants()?;
         let Some(attempt) = state.attempt(command.attempt) else {
             return Err(RecordFileFetchFailureError::UnknownAttempt {
                 file_import_id: command.file_import_id.clone(),
@@ -62,18 +75,21 @@ impl Decider for RecordFileFetchFailure {
             });
         };
         let reason = command.reason.reason();
-        match attempt_status(attempt) {
-            AttemptStatus::Open { .. } => Ok(Decision::event(v1alpha1::FileImportEvent {
-                event: v1alpha1::FileFetchFailed {
-                    file_import_id: command.file_import_id.to_proto().into(),
-                    attempt: command.attempt.get(),
-                    reason: reason.to_proto(),
-                    retryable: reason.retryable_by_default(),
-                    detail: command.detail.clone(),
-                    observed_at: buffa::MessageField::none(),
-                }
-                .into(),
-            })),
+        match attempt_status(attempt)? {
+            AttemptStatus::Unstarted | AttemptStatus::Started { .. } => {
+                Ok(Decision::event(v1alpha1::FileImportEvent {
+                    event: v1alpha1::FileFetchFailed {
+                        file_import_id: command.file_import_id.to_proto().into(),
+                        attempt: command.attempt.get(),
+                        reason: reason.to_proto(),
+                        retryable: reason.retryable_by_default(),
+                        detail: command.detail.clone(),
+                        observed_at: buffa::MessageField::none(),
+                        abandonment_cause: None,
+                    }
+                    .into(),
+                }))
+            }
             AttemptStatus::Failed(failed) if FetchFailureReason::try_from(&failed.reason) == Ok(reason) => {
                 Err(RecordFileFetchFailureError::NoChange {
                     file_import_id: command.file_import_id.clone(),

@@ -20,7 +20,8 @@ message RetryFileImport {
     features.field_presence = LEGACY_REQUIRED,
     (buf.validate.field).uint32.gt = 0
   ];
-  // Optional replacement connection, honored only when the latest attempt
-  // failed with CONNECTION_UNAVAILABLE.
-  trogonai.connections.resources.v1alpha1.ConnectionResourceName connection = 4;
+  // The connection the requester asks Files to fetch under. It replaces the
+  // import's connection only when the latest attempt failed with
+  // CONNECTION_UNAVAILABLE (ADR#0108, section 5).
+  trogonai.connections.resources.v1alpha1.ConnectionResourceName connection = 4 [features.field_presence = LEGACY_REQUIRED];
 }

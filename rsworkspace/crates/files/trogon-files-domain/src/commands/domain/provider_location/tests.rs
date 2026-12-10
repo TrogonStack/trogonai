@@ -26,6 +26,6 @@ fn refuses_whitespace_and_oversized_urls() {
         ProviderLocation::new("https://files.example.com/a b"),
         Err(ProviderLocationError::InvalidCharacter)
     );
-    let long = format!("https://files.example.com/{}", "a".repeat(MAX_LEN));
+    let long = format!("https://files.example.com/{}", "a".repeat(DOWNLOAD_URL_MAX_LEN));
     assert_eq!(ProviderLocation::new(long), Err(ProviderLocationError::TooLong));
 }

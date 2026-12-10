@@ -4,7 +4,7 @@ use trogonai_proto::convert::timestamp_from_datetime;
 use trogonai_proto::files::imports::v1alpha1;
 
 use super::domain::{AttemptNumber, DeliveryBudget, DeliveryBudgetError, FileImportId};
-use super::state::{AttemptStatus, FileImportState, attempt_status};
+use super::state::{AttemptStatus, FileImportState, StateInvariantError, attempt_status};
 
 /// Starts the open attempt's deadline when a worker takes a fetch slot. The
 /// deadline is `started_at` plus the worker consumer's whole delivery budget,
@@ -37,12 +37,25 @@ pub enum StartFileImportAttemptError {
     },
     #[error(transparent)]
     Deadline(#[from] DeliveryBudgetError),
+    #[error(transparent)]
+    CorruptState(#[from] StateInvariantError),
 }
 
 impl StartFileImportAttemptError {
     /// Whether the command succeeded without appending events.
     pub fn is_no_change(&self) -> bool {
         matches!(self, Self::NoChange { .. })
+    }
+
+    /// Stable reason code within [`crate::constants::FILES_ERROR_DOMAIN`].
+    pub const fn reason_code(&self) -> &'static str {
+        match self {
+            Self::NoChange { .. } => "NO_CHANGE",
+            Self::UnknownAttempt { .. } => "UNKNOWN_ATTEMPT",
+            Self::AttemptClosed { .. } => "ATTEMPT_CLOSED",
+            Self::Deadline(_) => "ATTEMPT_DEADLINE_OUT_OF_RANGE",
+            Self::CorruptState(_) => "FILE_IMPORT_STATE_CORRUPT",
+        }
     }
 }
 
@@ -59,14 +72,15 @@ impl Decider for StartFileImportAttempt {
     }
 
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        state.check_invariants()?;
         let Some(attempt) = state.attempt(command.attempt) else {
             return Err(StartFileImportAttemptError::UnknownAttempt {
                 file_import_id: command.file_import_id.clone(),
                 attempt: command.attempt,
             });
         };
-        match attempt_status(attempt) {
-            AttemptStatus::Open { started: true } => Err(StartFileImportAttemptError::NoChange {
+        match attempt_status(attempt)? {
+            AttemptStatus::Started { .. } => Err(StartFileImportAttemptError::NoChange {
                 file_import_id: command.file_import_id.clone(),
                 attempt: command.attempt,
             }),
@@ -74,7 +88,7 @@ impl Decider for StartFileImportAttempt {
                 file_import_id: command.file_import_id.clone(),
                 attempt: command.attempt,
             }),
-            AttemptStatus::Open { started: false } => {
+            AttemptStatus::Unstarted => {
                 let deadline = command.delivery_budget.deadline_from(command.started_at)?;
                 Ok(Decision::event(v1alpha1::FileImportEvent {
                     event: v1alpha1::FileImportAttemptStarted {

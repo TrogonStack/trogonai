@@ -1,10 +1,10 @@
 use chrono::{DateTime, Utc};
 use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
-use trogonai_proto::convert::{datetime_from_timestamp, timestamp_from_datetime};
+use trogonai_proto::convert::timestamp_from_datetime;
 use trogonai_proto::files::imports::v1alpha1;
 
 use super::domain::{AbandonmentCause, AttemptNumber, FetchFailureReason, FileImportId};
-use super::state::{AttemptStatus, FileImportState, attempt_status};
+use super::state::{AttemptStatus, FileImportState, StateInvariantError, attempt_status};
 
 /// Closes an open attempt that recorded no result, as `ATTEMPT_ABANDONED`. The
 /// sweeper sends it with its own clock reading; the decider checks that reading
@@ -51,14 +51,27 @@ pub enum AbandonFileImportAttemptError {
         file_import_id: FileImportId,
         attempt: AttemptNumber,
     },
-    #[error("recorded attempt deadline is unreadable")]
-    UnreadableDeadline,
+    #[error(transparent)]
+    CorruptState(#[from] StateInvariantError),
 }
 
 impl AbandonFileImportAttemptError {
     /// Whether the command succeeded without appending events.
     pub fn is_no_change(&self) -> bool {
         matches!(self, Self::NoChange { .. })
+    }
+
+    /// Stable reason code within [`crate::constants::FILES_ERROR_DOMAIN`].
+    pub const fn reason_code(&self) -> &'static str {
+        match self {
+            Self::NoChange { .. } => "NO_CHANGE",
+            Self::UnknownAttempt { .. } => "UNKNOWN_ATTEMPT",
+            Self::AttemptClosed { .. } => "ATTEMPT_CLOSED",
+            Self::DeadlineNotPassed { .. } => "DEADLINE_NOT_PASSED",
+            Self::NotStarted { .. } => "ATTEMPT_NOT_STARTED",
+            Self::AlreadyStarted { .. } => "ATTEMPT_ALREADY_STARTED",
+            Self::CorruptState(_) => "FILE_IMPORT_STATE_CORRUPT",
+        }
     }
 }
 
@@ -75,13 +88,14 @@ impl Decider for AbandonFileImportAttempt {
     }
 
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        state.check_invariants()?;
         let Some(attempt) = state.attempt(command.attempt) else {
             return Err(AbandonFileImportAttemptError::UnknownAttempt {
                 file_import_id: command.file_import_id.clone(),
                 attempt: command.attempt,
             });
         };
-        match attempt_status(attempt) {
+        match attempt_status(attempt)? {
             AttemptStatus::Failed(failed)
                 if FetchFailureReason::try_from(&failed.reason) == Ok(FetchFailureReason::AttemptAbandoned) =>
             {
@@ -96,36 +110,28 @@ impl Decider for AbandonFileImportAttempt {
                     attempt: command.attempt,
                 });
             }
-            AttemptStatus::Open { started } => match (command.cause, started) {
-                (AbandonmentCause::DeadlinePassed, false) => {
+            AttemptStatus::Unstarted => {
+                if command.cause == AbandonmentCause::DeadlinePassed {
                     return Err(AbandonFileImportAttemptError::NotStarted {
                         file_import_id: command.file_import_id.clone(),
                         attempt: command.attempt,
                     });
                 }
-                (AbandonmentCause::DeadlinePassed, true) => {
-                    let deadline = attempt
-                        .attempt_deadline
-                        .as_option()
-                        .ok_or(AbandonFileImportAttemptError::UnreadableDeadline)
-                        .and_then(|deadline| {
-                            datetime_from_timestamp(deadline)
-                                .map_err(|_| AbandonFileImportAttemptError::UnreadableDeadline)
-                        })?;
-                    if command.observed_at <= deadline {
-                        return Err(AbandonFileImportAttemptError::DeadlineNotPassed {
-                            file_import_id: command.file_import_id.clone(),
-                            attempt: command.attempt,
-                        });
-                    }
+            }
+            AttemptStatus::Started { deadline } => match command.cause {
+                AbandonmentCause::DeadlinePassed if command.observed_at <= deadline => {
+                    return Err(AbandonFileImportAttemptError::DeadlineNotPassed {
+                        file_import_id: command.file_import_id.clone(),
+                        attempt: command.attempt,
+                    });
                 }
-                (AbandonmentCause::DeliveriesExhausted, true) => {
+                AbandonmentCause::DeadlinePassed => {}
+                AbandonmentCause::DeliveriesExhausted => {
                     return Err(AbandonFileImportAttemptError::AlreadyStarted {
                         file_import_id: command.file_import_id.clone(),
                         attempt: command.attempt,
                     });
                 }
-                (AbandonmentCause::DeliveriesExhausted, false) => {}
             },
         }
         let reason = FetchFailureReason::AttemptAbandoned;
@@ -135,8 +141,9 @@ impl Decider for AbandonFileImportAttempt {
                 attempt: command.attempt.get(),
                 reason: reason.to_proto(),
                 retryable: reason.retryable_by_default(),
-                detail: Some(command.cause.as_str().to_owned()),
+                detail: None,
                 observed_at: timestamp_from_datetime(&command.observed_at).into(),
+                abandonment_cause: Some(command.cause.to_proto()),
             }
             .into(),
         }))

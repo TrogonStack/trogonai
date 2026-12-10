@@ -13,6 +13,6 @@ pub use commands::{
     AbandonFileImportAttempt, AbandonFileImportAttemptError, CommandWireError, EvolveError, FileImportState,
     ImportFile, ImportFileError, RecordFileFetchFailure, RecordFileFetchFailureError, RecordFileStored,
     RecordFileStoredError, RetryFileImport, RetryFileImportError, StartFileImportAttempt, StartFileImportAttemptError,
-    evolve,
+    StateInvariantError, evolve,
 };
 pub use queries::{GetFileImport, GetFileImportError};

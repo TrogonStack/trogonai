@@ -27,6 +27,13 @@ pub struct FileFetchFailedView<'a> {
     pub observed_at: ::buffa::MessageFieldView<
         ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
     >,
+    /// Why the sweeper abandoned the attempt, set only when reason is
+    /// ATTEMPT_ABANDONED.
+    ///
+    /// Field 7: `abandonment_cause`
+    pub abandonment_cause: ::core::option::Option<
+        ::buffa::EnumValue<super::super::AbandonmentCause>,
+    >,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -169,6 +176,15 @@ impl<'a> ::buffa::MessageView<'a> for FileFetchFailedView<'a> {
                     }
                 }
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.abandonment_cause = Some(
+                    ::buffa::EnumValue::from(::buffa::types::decode_int32(&mut cur)?),
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -213,6 +229,7 @@ impl<'a> ::buffa::MessageView<'a> for FileFetchFailedView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            abandonment_cause: self.abandonment_cause,
             ..::core::default::Default::default()
         })
     }
@@ -248,6 +265,9 @@ impl<'a> ::buffa::ViewEncode<'a> for FileFetchFailedView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(ref v) = self.abandonment_cause {
+            size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -279,6 +299,9 @@ impl<'a> ::buffa::ViewEncode<'a> for FileFetchFailedView<'a> {
                 buf,
             );
             self.observed_at.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.abandonment_cause {
+            ::buffa::types::put_int32_field(7u32, v.to_i32(), buf);
         }
     }
 }
@@ -325,6 +348,9 @@ impl<'__a> ::serde::Serialize for FileFetchFailedView<'__a> {
             if let ::core::option::Option::Some(__v) = self.observed_at.as_option() {
                 __map.serialize_entry("observedAt", __v)?;
             }
+        }
+        if let ::core::option::Option::Some(ref __v) = self.abandonment_cause {
+            __map.serialize_entry("abandonmentCause", __v)?;
         }
         __map.end()
     }
@@ -463,6 +489,16 @@ impl FileFetchFailedOwnedView {
         ::buffa_types::google::protobuf::__buffa::view::TimestampView<'_>,
     > {
         &self.0.reborrow().observed_at
+    }
+    /// Why the sweeper abandoned the attempt, set only when reason is
+    /// ATTEMPT_ABANDONED.
+    ///
+    /// Field 7: `abandonment_cause`
+    #[must_use]
+    pub fn abandonment_cause(
+        &self,
+    ) -> ::core::option::Option<::buffa::EnumValue<super::super::AbandonmentCause>> {
+        self.0.reborrow().abandonment_cause
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<FileFetchFailedView<'static>>>

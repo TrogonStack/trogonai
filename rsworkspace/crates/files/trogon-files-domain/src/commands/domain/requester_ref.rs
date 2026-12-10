@@ -3,8 +3,7 @@ use std::fmt;
 use trogonai_proto::files::types_v1alpha1 as types;
 
 use super::text::{TextFieldError, bounded_text};
-
-const MAX_LEN: usize = 256;
+use crate::constants::REQUESTER_REF_MAX_LEN;
 
 /// An opaque reference to whoever asked for an import. Files compares it for
 /// equality only; Board fills it from its own attachment records (ADR#0108,
@@ -14,7 +13,7 @@ pub struct RequesterRef(String);
 
 impl RequesterRef {
     pub fn new(value: impl Into<String>) -> Result<Self, TextFieldError> {
-        bounded_text("requester_ref", value, MAX_LEN).map(Self)
+        bounded_text("requester_ref", value, REQUESTER_REF_MAX_LEN).map(Self)
     }
 
     pub fn as_str(&self) -> &str {

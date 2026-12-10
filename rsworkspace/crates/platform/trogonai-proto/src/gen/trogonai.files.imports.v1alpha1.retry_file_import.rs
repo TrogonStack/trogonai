@@ -31,14 +31,12 @@ pub struct RetryFileImport {
         with = "::buffa::json_helpers::uint32"
     )]
     pub failed_attempt: u32,
-    /// Optional replacement connection, honored only when the latest attempt
-    /// failed with CONNECTION_UNAVAILABLE.
+    /// The connection the requester asks Files to fetch under. It replaces the
+    /// import's connection only when the latest attempt failed with
+    /// CONNECTION_UNAVAILABLE (ADR#0108, section 5).
     ///
     /// Field 4: `connection`
-    #[serde(
-        rename = "connection",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
-    )]
+    #[serde(rename = "connection")]
     pub connection: ::buffa::MessageField<
         super::super::super::connections::resources::v1alpha1::ConnectionResourceName,
         ::buffa::Inline<

@@ -41,6 +41,17 @@ pub struct FileFetchFailed {
         ::buffa_types::google::protobuf::Timestamp,
         ::buffa::Inline<::buffa_types::google::protobuf::Timestamp>,
     >,
+    /// Why the sweeper abandoned the attempt, set only when reason is
+    /// ATTEMPT_ABANDONED.
+    ///
+    /// Field 7: `abandonment_cause`
+    #[serde(
+        rename = "abandonmentCause",
+        alias = "abandonment_cause",
+        with = "::buffa::json_helpers::opt_enum",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub abandonment_cause: ::core::option::Option<::buffa::EnumValue<AbandonmentCause>>,
 }
 impl ::core::fmt::Debug for FileFetchFailed {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -51,6 +62,7 @@ impl ::core::fmt::Debug for FileFetchFailed {
             .field("retryable", &self.retryable)
             .field("detail", &self.detail)
             .field("observed_at", &self.observed_at)
+            .field("abandonment_cause", &self.abandonment_cause)
             .finish()
     }
 }
@@ -70,6 +82,16 @@ impl FileFetchFailed {
         value: impl Into<::buffa::alloc::string::String>,
     ) -> Self {
         self.detail = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::abandonment_cause`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_abandonment_cause(
+        mut self,
+        value: impl Into<::buffa::EnumValue<AbandonmentCause>>,
+    ) -> Self {
+        self.abandonment_cause = Some(value.into());
         self
     }
 }
@@ -118,6 +140,9 @@ impl ::buffa::Message for FileFetchFailed {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(ref v) = self.abandonment_cause {
+            size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -148,6 +173,9 @@ impl ::buffa::Message for FileFetchFailed {
                 buf,
             );
             self.observed_at.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.abandonment_cause {
+            ::buffa::types::put_int32_field(7u32, v.to_i32(), buf);
         }
     }
     fn merge_field(
@@ -216,6 +244,15 @@ impl ::buffa::Message for FileFetchFailed {
                     ctx,
                 )?;
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.abandonment_cause = ::core::option::Option::Some(
+                    ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?),
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -229,6 +266,7 @@ impl ::buffa::Message for FileFetchFailed {
         self.retryable = false;
         self.detail = ::core::option::Option::None;
         self.observed_at = ::buffa::MessageField::none();
+        self.abandonment_cause = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for FileFetchFailed {

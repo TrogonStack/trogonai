@@ -4,10 +4,7 @@ use trogonai_proto::files::types_v1alpha1 as types;
 use trogonai_proto::files::types_v1alpha1::__buffa::oneof::provider_file_ref::Kind;
 
 use super::text::{TextFieldError, bounded_text};
-
-const SLACK_ID_MAX_LEN: usize = 128;
-const GITHUB_NAME_MAX_LEN: usize = 128;
-const REVISION_MAX_LEN: usize = 128;
+use crate::constants::{GITHUB_NAME_MAX_LEN, REVISION_MAX_LEN, SLACK_ID_MAX_LEN};
 
 /// Where a file lives at its provider (ADR#0108, section 2). Identity fields
 /// form the `FileImportId`; locator fields only help the fetcher reach the file.
@@ -139,6 +136,17 @@ impl ProviderFileRef {
                 write_revision(out, asset.provider_revision.as_deref());
             }
         }
+    }
+
+    /// Whether both references name the same provider file. Locators such as
+    /// a GitHub repository's owner and name are left out, so a renamed
+    /// repository still names the same import (ADR#0108, section 2).
+    pub fn same_identity(&self, other: &Self) -> bool {
+        let mut mine = Vec::new();
+        let mut theirs = Vec::new();
+        self.write_identity(&mut mine);
+        other.write_identity(&mut theirs);
+        mine == theirs
     }
 
     pub fn to_proto(&self) -> types::ProviderFileRef {
