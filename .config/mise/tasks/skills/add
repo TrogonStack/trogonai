@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Add a shared agent skill to .agents/skills and record it in skills-lock.json"
+#USAGE arg "<source>" help="Repository holding the skill, such as TrogonStack/agentskills"
+#USAGE arg "<skill>" help="Name of the skill in that repository"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+
+# Every agent reads .agents/skills, Claude Code through the .claude/skills link,
+# so skills go there only and never into per-agent folders.
+DISABLE_TELEMETRY=1 skills add "$usage_source" --skill "$usage_skill" --agent universal --yes

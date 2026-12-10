@@ -60,7 +60,7 @@ they still apply.
 
 Relaxed rules cover code, not evidence. When an experiment compares
 conditions, such as two harnesses, two prompts or two allocators, follow the
-[run controlled experiments](https://github.com/TrogonStack/agentskills/blob/main/plugins/trogonstack-engineering/skills/run-controlled-experiments/SKILL.md)
+[run controlled experiments](../.agents/skills/run-controlled-experiments/SKILL.md)
 skill:
 
 - State the question: the factor, its baseline and treatment settings, and the
