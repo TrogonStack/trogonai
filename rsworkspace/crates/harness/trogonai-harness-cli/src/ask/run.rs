@@ -3647,6 +3647,7 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
     // reports no definition digest for it.
     let definition = system_prompt_override.is_none().then(|| prompt_policy.digest());
     let system_prompt = system_prompt_override.unwrap_or_else(|| prompt_policy.system_prompt().to_owned());
+    let finish_review = prompt_policy.finish_review().map(str::to_owned);
     config.preamble = SystemPreamble {
         system_prompt,
         custom_tool_guidance,
@@ -3688,7 +3689,7 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
     config.access_scope = Some(ctx.workspace_access.scope(workspace_root));
     config.authority = RootAuthority::root();
     config.context_limits = ctx.context_limits;
-    config.finish_review = true;
+    config.finish_review = finish_review;
     config
 }
 

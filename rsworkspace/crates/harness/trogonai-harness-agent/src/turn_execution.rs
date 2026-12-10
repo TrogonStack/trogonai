@@ -1947,10 +1947,14 @@ async fn run_step_loop(
                     contract: held_to.as_deref(),
                     // Once the run is told to wind down, a review would only
                     // start the changes that note just stopped.
-                    finish_review: (config.finish_review
-                        && opened.opening.last_word.is_none()
-                        && state.run_time_told != Some(crate::run_clock::RunPhase::WindingDown))
-                    .then_some(&mut state.finish_review),
+                    finish_review: config
+                        .finish_review
+                        .as_deref()
+                        .filter(|_| {
+                            opened.opening.last_word.is_none()
+                                && state.run_time_told != Some(crate::run_clock::RunPhase::WindingDown)
+                        })
+                        .map(|guidance| (guidance, &mut state.finish_review)),
                     project_notes: state
                         .project_notes
                         .as_mut()
