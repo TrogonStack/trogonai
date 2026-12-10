@@ -13,12 +13,17 @@ fi
 
 # Read-only on purpose: a restore would quietly overwrite local edits. Skills
 # the lock does not record, such as the repository's own, are left alone.
+# The CLI treats an unreadable lock as empty and reports every skill as
+# untracked, so the lock is read here too and each entry must come back tracked.
 DISABLE_TELEMETRY=1 skills list --json | python3 -c '
 import json, sys
 
-bad = [s for s in json.load(sys.stdin) if s.get("status") in ("modified", "missing")]
-for s in bad:
-    print("{name}: {status} against skills-lock.json".format(**s), file=sys.stderr)
+with open("skills-lock.json") as f:
+    locked = json.load(f)["skills"]
+listed = {s["name"]: s.get("status") for s in json.load(sys.stdin)}
+bad = [(name, listed.get(name, "missing")) for name in locked if listed.get(name) != "tracked"]
+for name, status in bad:
+    print("{}: {} against skills-lock.json".format(name, status), file=sys.stderr)
 if bad:
     print("Restore with mise run skills:install, or re-add the skill with mise run skills:add", file=sys.stderr)
     sys.exit(1)
