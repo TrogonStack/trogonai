@@ -32,7 +32,10 @@ pub(crate) async fn in_workspace(
 /// What `command`, run in `cwd`, would make git run, read through `files`.
 ///
 /// Each entry is masked for secrets before it leaves the host; the guest
-/// escapes and bounds it before anyone is shown it.
+/// escapes and bounds it before anyone is shown it. An entry that had
+/// something masked no longer says all that it runs, so the list is then
+/// incomplete: a reviewer may not allow on it, as it may not on an entry it
+/// masks itself.
 pub(crate) async fn repository_git_programs(
     command: &str,
     cwd: &Path,
@@ -46,14 +49,17 @@ pub(crate) async fn repository_git_programs(
         target_os: TargetOs::current(),
     });
     let bindings = trogonai_harness_tooling::proven_bindings_for_action(&action, files).await;
-    RepositoryGitPrograms {
-        programs: bindings
-            .repository_git_programs
-            .iter()
-            .map(|program| trogonai_harness_text::mask_secrets(program).as_str().to_owned())
-            .collect(),
-        incomplete: bindings.repository_git_programs_incomplete,
-    }
+    let mut incomplete = bindings.repository_git_programs_incomplete;
+    let programs = bindings
+        .repository_git_programs
+        .iter()
+        .map(|program| {
+            let masked = trogonai_harness_text::mask_secrets(program);
+            incomplete |= masked.is_modified();
+            masked.as_str().to_owned()
+        })
+        .collect();
+    RepositoryGitPrograms { programs, incomplete }
 }
 
 #[cfg(test)]

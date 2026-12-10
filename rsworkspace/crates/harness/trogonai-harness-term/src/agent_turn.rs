@@ -224,6 +224,16 @@ impl ActiveAgent {
                 Arc::clone(&tracer),
                 ReviewTiming::new(runtime.clock.clone(), Arc::new(WasiTimer)),
             );
+            // The reviewer is shown what the host says a workspace command makes git run.
+            let reviewer = crate::workspace_review::WorkspaceCommandReviewer::new(
+                &reviewer,
+                turn.registry
+                    .tools()
+                    .filter(|tool| crate::workspace_command::runs_a_command(tool.as_ref()))
+                    .map(|tool| tool.spec().name.clone())
+                    .collect(),
+                crate::workspace_review::HostGitProgramsSource,
+            );
             let review = AutomaticReview {
                 reviewer: Some(&reviewer),
                 tracer: &tracer,
