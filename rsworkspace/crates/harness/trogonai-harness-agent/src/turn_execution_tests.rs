@@ -206,7 +206,7 @@ fn unknown_capacity_does_not_invent_a_hard_input_ceiling() {
 }
 
 #[test]
-fn an_empty_length_retry_reserves_its_output_before_sending_near_capacity_input() {
+fn an_unadvertised_output_limit_is_reserved_before_sending_near_capacity_input() {
     let config = a_config();
     let mut job = a_named_job();
     job.prompt = "current work ".repeat(1_000);
@@ -217,18 +217,14 @@ fn an_empty_length_retry_reserves_its_output_before_sending_near_capacity_input(
     let tokens = measured_tokens(&probe.requests()[0]);
     let window = u32::try_from(tokens + tokens / 16).unwrap();
     let rig = rig_with_capacity(Some(window), None);
-    let provider = Answering::with(vec![
-        answering(None, FinishReason::Length),
-        answering(
-            Some("input must not occupy the retry's output allowance"),
-            FinishReason::Stop,
-        ),
-    ]);
+    let provider = Answering::with(vec![answering(
+        Some("input must not occupy the reply's output allowance"),
+        FinishReason::Stop,
+    )]);
     let result = rig.run(&config, &job, &Serving(provider.clone()));
-    assert_eq!(
-        provider.requests().len(),
-        1,
-        "the retry's answer needs input budget reserved before sending"
+    assert!(
+        provider.requests().is_empty(),
+        "the reply needs input budget reserved before sending"
     );
     assert!(matches!(
         result,

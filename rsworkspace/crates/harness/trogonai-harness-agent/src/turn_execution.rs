@@ -852,12 +852,6 @@ async fn run_step_loop(
     let mut step = 0usize;
     while config.steps.limit.allows_step(step) {
         state.length_resend.begin_step();
-        if state.empty_length_retry_output_tokens.is_some() {
-            let latest = seams.capabilities.available(&turn.job.route.model);
-            if crate::request_shape::request_max_output_tokens(&latest).is_some() {
-                opening.capabilities = latest;
-            }
-        }
         let step_id = StepId::new(step as u64 + 1);
         // Every call this step makes, the loop's own, a review's or a tool's,
         // is placed at this step.
@@ -1499,23 +1493,12 @@ async fn run_step_loop(
                     )
                 })
                 && config.steps.limit.allows_step(step + 1);
-            let raised_limit = (may_resend
-                && state.empty_length_retry_output_tokens.is_none()
-                && turn.job.provider != trogonai_harness_types::ProviderId::Codex
-                && crate::request_shape::request_max_output_tokens(&opening.capabilities).is_none())
-            .then(|| crate::request_shape::empty_length_retry_output_tokens(&opening.capabilities))
-            .flatten();
             let step_effort = state.length_resend.effort(&config.settings.effort);
             let lowered_effort = may_resend
                 .then(|| crate::request_shape::length_resend_effort(&opening.capabilities, step_effort))
                 .flatten();
-            if raised_limit.is_some() || lowered_effort.is_some() {
-                let effort = lowered_effort.clone().unwrap_or_else(|| step_effort.clone());
+            if let Some(effort) = lowered_effort {
                 state.length_resend = crate::request_shape::LengthResend::Pending(effort);
-                if let Some(limit) = raised_limit {
-                    state.empty_length_retry_output_tokens = Some(limit);
-                    opening.capabilities = opening.capabilities.clone().with_output_limit(limit);
-                }
                 stream
                     .provisional_statuses_mut()
                     .finish_rejected_completions(&row_context, &answer.tool_calls)?;
@@ -1524,20 +1507,14 @@ async fn run_step_loop(
                     AGENT_TRACE_SCOPE,
                     "length_limited_resend",
                     context,
-                    "dropped_tool_calls={} max_output_tokens={raised_limit:?}",
+                    "dropped_tool_calls={}",
                     answer.tool_calls.len()
                 );
-                let adjustment = match (raised_limit.is_some(), lowered_effort.is_some()) {
-                    (true, true) => "a higher limit and low effort",
-                    (true, false) => "a higher limit",
-                    (false, true) => "low effort",
-                    (false, false) => unreachable!("a resend must change its request"),
-                };
                 seams
                     .text
-                    .push_text(crate::runtime_deps::TextEmission::Operational(format!(
-                        "The reply ran out of output tokens before any text. Retrying with {adjustment}.\n"
-                    )))
+                    .push_text(crate::runtime_deps::TextEmission::Operational(
+                        "The reply ran out of output tokens before any text. Retrying with low effort.\n".to_owned(),
+                    ))
                     .await;
                 break 'step StepFlow::Again;
             }
