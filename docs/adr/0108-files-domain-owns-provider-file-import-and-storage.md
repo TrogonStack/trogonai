@@ -175,9 +175,9 @@ Board's service principal may send the commands that carry it.
 its `ConnectionId` with the custody project it lives in, the pair a
 `ConnectionResourceName` names. The import never records a `ConnectionRef`.
 A `ConnectionRef` also pins the configuration digest and connector release,
-and those change under the same id when the connection is upgraded,
-reconnected or has its bindings rotated
-([ADR#0092](./0092-third-party-connection-model.md), section 4); the relay
+and `UpgradeConnector` changes those under the same id
+([ADR#0092](./0092-third-party-connection-model.md), section 4; token rotation
+and `ReplaceCredentialBindings` keep the `ConnectionRef`); the relay
 rejects a request whose `configuration_digest` is no longer the connection's
 current one. The worker therefore resolves the connection's current
 `ConnectionRef` from connection state at fetch time, for every attempt, and
@@ -275,9 +275,9 @@ deadlines against those values only.
   `FileImportConnectionChanged`, so a later retry fetches under the new
   connection. While an attempt is open, after `FileStored`, or after a failure
   with any other reason, the recorded connection stays and a different
-  `connection_id` is ignored. An upgrade, reconnect or rotation that keeps the
-  connection's id needs no replacement, because the worker resolves the
-  current `ConnectionRef` on every attempt (section 4). A replacement naming
+  `connection_id` is ignored. An `UpgradeConnector` keeps the connection's id
+  and needs no replacement, because the worker resolves the current
+  `ConnectionRef` on every attempt (section 4). A replacement naming
   another provider account is caught before any fetch, by the worker's and the
   relay's account checks ([ADR#0109](./0109-workload-held-connection-grants.md), section 3).
 - `StartFileImportAttempt` names the open attempt and its `started_at`, and
@@ -346,10 +346,15 @@ Files stream on its own durable consumer, at most 4 in flight per tenant
 4. Records the outcome with `RecordFileStored` or `RecordFileFetchFailure`.
 
 A transient provider failure (a 429 or 5xx, a relay capacity refusal, a dropped
-connection) is negatively acknowledged with backoff, honoring a provider
-`Retry-After` within the consumer's bounds. Those retries never reach the
-stream. An integrity mismatch (section 8) is also retried in place by the next
-delivery, up to the consumer's limit, before it is recorded.
+connection) is negatively acknowledged with a delay. The worker's consumer
+keeps a fixed `ack_wait` and sets no JetStream `BackOff`, because a `BackOff`
+list replaces `ack_wait` with its first entry and would cut a slow fetch short.
+Instead the worker holds its own list of redelivery delays and sends the i-th
+retry as a nak with delay `backoff[i]`; a provider `Retry-After` is honored
+only up to that value, never beyond it, so the delivery budget below stays
+fixed. Those retries never reach the stream. An integrity mismatch (section
+8) is also retried in place by the next delivery, up to the consumer's limit,
+before it is recorded.
 
 A terminal failure, or the last delivery the consumer allows, is recorded with
 `RecordFileFetchFailure` before the message is acknowledged, as [ADR#0044](./0044-inbound-media-fetch-out-of-band.md)
@@ -391,12 +396,16 @@ since the decider has no clock of its own (section 5).
   abandoned for waiting. The deadline is the consumer's whole delivery budget
   from that point, plus a margin:
 
-  `deadline = started_at + sum(redelivery backoffs) + max_deliver x ack_wait + margin`
+  `deadline = started_at + sum(backoff) + max_deliver x ack_wait + margin`
 
-  where `ack_wait` is at least the longest fetch plus the object write and the
-  outcome record, so that every delivery can finish before it is redelivered.
-  In version 1, with `max_deliver` 5, redelivery backoffs of 10, 30, 60 and
-  120 seconds, an `ack_wait` of 60 seconds (the finite profile's 30 second
+  where `backoff` is the worker's list of nak delays, one per redelivery, each
+  a cap that `Retry-After` never exceeds, and `ack_wait` is the consumer's
+  fixed acknowledgement wait, at least the longest fetch plus the object write
+  and the outcome record, so that every delivery can finish before it is
+  redelivered. A delivery that ends by timing out instead of a nak is
+  redelivered after `ack_wait` with no added delay, which the formula already
+  covers. In version 1, with `max_deliver` 5, nak delays of 10, 30, 60 and 120
+  seconds, an `ack_wait` of 60 seconds (the finite profile's 30 second
   operation, a whole-object write of at most 8 MiB and the record) and a
   60 second margin, the deadline is 220 + 5 x 60 + 60 = 580 seconds after
   `started_at`. A larger fetch under [ADR#0110](./0110-bounded-download-relay-transport-profile.md) raises `ack_wait`, and the deadline
@@ -515,7 +524,9 @@ Board's attachment value (`threads.v1.Attachment` today: `id`, `name`,
 - a source: the existing direct upload, or a provider source carrying the
   `ProviderFileRef` and, once known, the `FileImportId`;
 - an availability: `PENDING`, `AVAILABLE` or `UNAVAILABLE`, with the import
-  attempt it was settled from.
+  attempt it was settled from, and, while it is pending after a retry, the
+  retry floor: the attempt it last settled from, which every outcome it
+  accepts must exceed.
 
 Only Board's gateway ingress translator path may create a provider source. An
 end-user command that posts a message or an issue accepts direct-upload
@@ -557,50 +568,71 @@ settling it after, as those reactors do:
    which makes each `AVAILABLE`; a failed outcome sends
    `MarkAttachmentUnavailable` with the reason to each. Both commands carry
    the outcome's attempt, and both are idempotent, so seeing the same outcome
-   twice is harmless. The process manager applies an outcome to an index entry
-   only when the outcome's attempt is at least the attempt the entry waits for
-   (below); an outcome for a lower attempt is ignored, because it describes an
-   attempt a retry has already superseded. An entry whose attempt is not yet
-   recorded is settled from a fresh `GetFileImport` call, never from the event
-   alone. Board applies the same rule: its attachment records the attempt it
-   settled from, and it ignores a `MarkAttachmentUnavailable` or
-   `LinkAttachmentFile` for a lower attempt. A stored outcome is terminal and
-   always wins over a failure, whichever arrives first:
-   `MarkAttachmentUnavailable` on an `AVAILABLE` attachment is accepted with
-   no change, while `LinkAttachmentFile` settles a `PENDING` or `UNAVAILABLE`
-   one.
-4. A user's `RetryAttachment` on an unavailable attachment first rewrites the
-   attachment's index entry, which step 3 deleted when the attachment
-   settled, and returns the attachment to `PENDING`. Only then does it send
-   Files' `RetryFileImport` with the attachment's `requester_ref` and the
-   `connection_id` Board resolves for the ref's provider account now, so a
-   retry after `CONNECTION_UNAVAILABLE` can move to a replacement connection
-   (section 5). It then records, in the index entry, the attempt to wait for:
-   the one opened by the `FileImportRetried` that the command's
-   `DecideResponse` lists, or, when the retry appended none, the latest
-   attempt `GetFileImport` answers. It calls `GetFileImport` either way. The
-   retried attachment therefore settles from the outcome of that attempt or a
-   later one, never from a stale outcome of the attempt that failed. This covers a
-   second attachment B retrying after attachment A's retry already stored the
-   file: B's `RetryFileImport` is a no-op, emits no event, and `GetFileImport`
-   answers `STORED`.
+   twice is harmless. Each index entry holds a retry floor and, once known,
+   the exact attempt it waits for (below). The process manager ignores every
+   outcome whose attempt is at or below the entry's floor, `GetFileImport`
+   answers included, because such an outcome describes an attempt the
+   attachment already settled from and a retry has superseded. An entry with
+   a recorded attempt ignores outcomes for lower attempts. An entry whose
+   exact attempt is not yet recorded settles only from a fresh
+   `GetFileImport` answer above its floor, never from an event alone. Board
+   applies the same rule with the floor and attempt its attachment records,
+   and ignores a `MarkAttachmentUnavailable` or `LinkAttachmentFile` at or
+   below the floor. A stored outcome is terminal and always wins over a
+   failure, whichever arrives first: `MarkAttachmentUnavailable` on an
+   `AVAILABLE` attachment is accepted with no change, while
+   `LinkAttachmentFile` settles a `PENDING` or `UNAVAILABLE` one. The floor
+   never hides a stored outcome: a floor is the attempt an attachment
+   settled from as failed, a retry opens only after a failure, and
+   `FileStored` closes the import for good, so no attempt at or below a
+   floor can be stored.
+4. A user's `RetryAttachment` on an unavailable attachment that settled from
+   attempt N first rewrites the attachment's index entry, which step 3
+   deleted when the attachment settled, as "waits for an attempt greater than
+   N", and returns the attachment to `PENDING` with the same floor N. Only
+   then does it send Files' `RetryFileImport` with the attachment's
+   `requester_ref` and the `connection_id` Board resolves for the ref's
+   provider account now, so a retry after `CONNECTION_UNAVAILABLE` can move to
+   a replacement connection (section 5), and then it calls `GetFileImport`.
+   As soon as the new attempt's number is known, from the `FileImportRetried`
+   that the command's `DecideResponse` lists, from that event on the Files
+   consumer, or from the first `GetFileImport` answer above the floor, the
+   entry records it exactly. A `FileFetchFailed` for attempt N that arrives
+   after the rewrite, or a `GetFileImport` answered before
+   `FileImportRetried` was appended, still names attempt N and is ignored, so
+   the attachment stays `PENDING` and its entry stays in place for the new
+   attempt's outcome. This also covers a second attachment B retrying after
+   attachment A's retry already stored the file: B's `RetryFileImport` is a
+   no-op, emits no event, and `GetFileImport` answers `STORED` for an attempt
+   above B's floor.
 
 One import can back attachments in many messages and boards of the tenant,
 because its id depends only on the tenant and the ref, while the process
 manager's steps live in per-board streams. It therefore keeps a tenant-wide
 index from `FileImportId` to every referencing `(board, message, attachment)`:
 a key-value bucket in the tenant account keyed
-`{file_import_id}.{board}.{message}.{attachment}`. Each entry's value is the
-attempt that attachment waits for. Step 1 writes the entry after recording
-its intent and before sending `ImportFile`, and the write is idempotent, so
-the entry exists before any outcome can be observed for that reference, and
-step 4 writes it again before a retry, both times with the attempt not yet
-recorded. Step 1 then records the latest attempt from the `GetFileImport`
-answer that follows its command, and step 4 the attempt its retry opened or
-`GetFileImport`'s latest attempt. Step 3 applies an outcome to every
-entry under the import's id prefix whose attempt the outcome reaches, so each
-referencing attachment settles, not only the first, and deletes an entry once
-its attachment has settled. A reference added after the outcome learns it from
+`{file_import_id}.{board}.{message}.{attachment}`. Each entry's value is a
+retry floor and, once known, the exact attempt that attachment waits for.
+Step 1 writes the entry with floor 0 after recording its intent and before
+sending `ImportFile`, and the write is idempotent, so the entry exists before
+any outcome can be observed for that reference. Step 4 writes it again with
+floor N before a retry. Step 1 then records the latest attempt from the
+`GetFileImport` answer that follows its command, and step 4 the attempt its
+retry opened. Step 3 applies an outcome to every entry under the import's id
+prefix that the outcome reaches under these rules, so each referencing
+attachment settles, not only the first, and deletes an entry once its
+attachment has settled.
+
+Recording an attempt into an entry is a compare-and-set update of the entry
+that exists, never a create, so it never happens to a missing entry. An entry
+is missing only before step 1 or step 4 wrote it, which cannot be the case
+once those steps have sent their command, or after step 3 deleted it because
+its attachment settled. In the second case the settlement already came from
+an outcome above the floor, so recording would only recreate an entry for an
+attachment that is no longer waiting, and a later outcome of the same import,
+caused by another attachment's retry, would then settle this attachment
+again without anyone having retried it. A record that finds no entry is
+therefore dropped. A reference added after the outcome learns it from
 `GetFileImport`, which every command step calls after its command. The index
 is a cache of the reactor streams and can be rebuilt from them.
 

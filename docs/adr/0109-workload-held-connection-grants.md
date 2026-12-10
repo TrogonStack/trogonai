@@ -134,9 +134,9 @@ through that connection:
 - Live connection, permit and generation checks still revoke use within the
   bounded-live rule of [ADR#0096](./0096-connection-use-by-agents.md); a grant's remaining lifetime cannot override
   them.
-- A grant names the connection's `ConnectionRef` as it was at issuance. An
-  upgrade, reconnect or rotation gives the same connection id a new
-  `ConnectionRef` ([ADR#0092](./0092-third-party-connection-model.md), section 4), and the relay refuses a grant whose
+- A grant names the connection's `ConnectionRef` as it was at issuance.
+  `UpgradeConnector` gives the same connection id a new `ConnectionRef`
+  ([ADR#0092](./0092-third-party-connection-model.md), section 4), and the relay refuses a grant whose
   `configuration_digest` is no longer current. The Files worker resolves the
   current `ConnectionRef` from the import's recorded connection id before
   each fetch ([ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md), section 4) and, when it differs from the grant's,
