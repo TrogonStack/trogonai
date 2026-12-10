@@ -1,20 +1,29 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use acp_nats::AgentHandler;
+use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
-    CancelNotification, ContentBlock, NewSessionRequest, PromptRequest, StopReason, TextContent,
+    CancelNotification, ContentBlock, Implementation, InitializeRequest, NewSessionRequest, PromptRequest, StopReason,
+    TextContent,
 };
 use anyhow::{Context, Result};
 use board_client::BoardClient;
 use board_client::tasks::{self, HeldTask, RunTarget};
+use board_client::trogonai::board::v1 as api;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::agent_client::TaskClient;
 use crate::constants::RETRY_AFTER;
 use crate::prompt::task_prompt;
+
+/// The ACP client of a task's sandbox ended mid-turn. The worker stops on it.
+#[derive(Debug, thiserror::Error)]
+#[error("the task's ACP client ended ({0}); agent updates can no longer be received")]
+pub struct ClientEndedError(pub(crate) String);
 
 /// Which tasks the worker takes and how it holds them.
 #[derive(Debug, Clone)]
@@ -28,6 +37,12 @@ pub struct WorkerSettings {
     pub wait: Duration,
     /// The directory the agent works in.
     pub cwd: PathBuf,
+}
+
+/// The `initialize` the worker sends its agent.
+pub fn initialize_request() -> InitializeRequest {
+    InitializeRequest::new(ProtocolVersion::V1)
+        .client_info(Implementation::new("board-acp-worker", env!("CARGO_PKG_VERSION")))
 }
 
 /// What one pass of [`run_one`] did.
@@ -53,28 +68,66 @@ pub async fn run_one(
     settings: &WorkerSettings,
     stop: &CancellationToken,
 ) -> Result<Turn> {
+    let Some((task, thread)) = claim(board, settings).await? else {
+        return Ok(Turn::Idle);
+    };
+    work(
+        board,
+        agent,
+        client,
+        settings,
+        Claimed { task, thread },
+        &settings.cwd,
+        stop,
+    )
+    .await
+}
+
+/// A task this worker holds the claim for, with its thread as claimed.
+pub(crate) struct Claimed {
+    pub(crate) task: HeldTask,
+    pub(crate) thread: api::Thread,
+}
+
+/// Wait up to `settings.wait` for a ready task and claim it.
+pub(crate) async fn claim(board: &BoardClient, settings: &WorkerSettings) -> Result<Option<(HeldTask, api::Thread)>> {
     let key = format!("acp-worker-{}", ulid::Ulid::new().to_string().to_lowercase());
     let target = RunTarget::Ready {
         channel: settings.channel.clone(),
         labels: settings.labels.clone(),
         wait_ms: millis(settings.wait),
     };
-    let lease_ms = millis(settings.lease);
-    let Some((task, thread)) = tasks::claim_task(board, &settings.board, target, lease_ms, &key).await? else {
-        return Ok(Turn::Idle);
-    };
+    let claimed = tasks::claim_task(board, &settings.board, target, millis(settings.lease), &key).await?;
+    if let Some((task, _)) = &claimed {
+        info!(task = %task.id, epoch = task.epoch(), "Claimed a task");
+    }
+    Ok(claimed)
+}
+
+/// Run a claimed task as an agent session opened in `cwd`, as the agent sees
+/// that path, and settle the claim: complete, fail or release it.
+pub(crate) async fn work(
+    board: &BoardClient,
+    agent: &impl AgentHandler,
+    client: &TaskClient,
+    settings: &WorkerSettings,
+    claimed: Claimed,
+    cwd: &Path,
+    stop: &CancellationToken,
+) -> Result<Turn> {
+    let Claimed { task, thread } = claimed;
     if stop.is_cancelled() {
         tasks::release(board, &settings.board, &task).await?;
         return Ok(Turn::Stopped);
     }
-    info!(task = %task.id, epoch = task.epoch(), "Claimed a task");
-    let session = match agent.new_session(NewSessionRequest::new(settings.cwd.clone())).await {
+    let session = match agent.new_session(NewSessionRequest::new(cwd)).await {
         Ok(session) => session.session_id,
         Err(error) => {
             let reason = format!("could not open an agent session: {error}");
             return fail(board, settings, &task, reason).await;
         }
     };
+    info!(task = %task.id, session = %session, cwd = %cwd.display(), "Opened an agent session");
     let request = PromptRequest::new(
         session.clone(),
         vec![ContentBlock::Text(TextContent::new(task_prompt(&thread)))],
@@ -117,19 +170,32 @@ pub async fn run_one(
 }
 
 /// Run tasks one after another until `stop` fires. Errors from one task are
-/// logged and the worker claims again after a pause.
+/// logged and the worker claims again after a pause. An error means the
+/// worker cannot go on (see [`ClientEndedError`]).
 pub async fn run(
     board: &BoardClient,
     agent: &impl AgentHandler,
     client: &TaskClient,
     settings: &WorkerSettings,
     stop: &CancellationToken,
-) {
+) -> Result<()> {
+    run_passes(stop, || run_one(board, agent, client, settings, stop)).await
+}
+
+/// Call `pass` until `stop` fires or a pass reports [`Turn::Stopped`]. A
+/// failed pass is logged and the next one starts after a pause, except a
+/// [`ClientEndedError`], which ends the loop with that error.
+pub(crate) async fn run_passes<F, Fut>(stop: &CancellationToken, mut pass: F) -> Result<()>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<Turn>>,
+{
     while !stop.is_cancelled() {
-        match run_one(board, agent, client, settings, stop).await {
+        match pass().await {
             Ok(Turn::Stopped) => break,
             Ok(Turn::Idle | Turn::Completed { .. }) => {}
             Ok(Turn::Failed { task, reason }) => warn!(%task, %reason, "Failed a task"),
+            Err(error) if error.is::<ClientEndedError>() => return Err(error),
             Err(error) => {
                 warn!(
                     error = format!("{error:#}"),
@@ -142,9 +208,15 @@ pub async fn run(
             }
         }
     }
+    Ok(())
 }
 
-async fn fail(board: &BoardClient, settings: &WorkerSettings, task: &HeldTask, reason: String) -> Result<Turn> {
+pub(crate) async fn fail(
+    board: &BoardClient,
+    settings: &WorkerSettings,
+    task: &HeldTask,
+    reason: String,
+) -> Result<Turn> {
     tasks::fail(board, &settings.board, task, reason.clone())
         .await
         .context("fail the task")?;
