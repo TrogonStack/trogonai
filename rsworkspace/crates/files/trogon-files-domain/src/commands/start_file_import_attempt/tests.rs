@@ -1,7 +1,9 @@
 use trogon_decider::testing::TestCase;
 
+use chrono::{DateTime, Utc};
+
 use super::*;
-use crate::commands::domain::{AbandonmentCause, FetchFailureReason};
+use crate::commands::domain::{AbandonmentCause, DeliveryBudgetError, FetchFailureReason};
 use crate::commands::tests::{
     abandoned, at, attempt, budget, failed, file_import_id, requested, retried, started, stored,
 };
@@ -94,4 +96,14 @@ fn attempt_abandoned_before_it_started_cannot_start() {
             file_import_id: file_import_id(),
             attempt: attempt(1),
         });
+}
+
+#[test]
+fn deadline_past_the_end_of_time_is_refused() {
+    let mut command = start(1);
+    command.started_at = DateTime::<Utc>::MAX_UTC;
+    TestCase::<StartFileImportAttempt>::new()
+        .given([requested("board:thread-1", "connection-a")])
+        .when(command)
+        .then_error(StartFileImportAttemptError::Deadline(DeliveryBudgetError::Overflow));
 }

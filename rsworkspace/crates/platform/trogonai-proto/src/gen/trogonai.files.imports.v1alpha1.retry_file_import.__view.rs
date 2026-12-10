@@ -20,8 +20,9 @@ pub struct RetryFileImportView<'a> {
     ///
     /// Field 3: `failed_attempt`
     pub failed_attempt: u32,
-    /// Optional replacement connection, honored only when the latest attempt
-    /// failed with CONNECTION_UNAVAILABLE.
+    /// The connection the requester asks Files to fetch under. It replaces the
+    /// import's connection only when the latest attempt failed with
+    /// CONNECTION_UNAVAILABLE (ADR#0108, section 5).
     ///
     /// Field 4: `connection`
     pub connection: ::buffa::MessageFieldView<
@@ -56,6 +57,14 @@ Distinguishes a field that was absent from one explicitly encoded with its defau
     #[inline]
     pub const fn has_failed_attempt(&self) -> bool {
         self.__buffa_required_seen_0 & 1u64 != 0
+    }
+    /**Whether required field `connection` is set.
+
+Mirrors `is_set()` on the field: `true` after decoding a message where the field was present on the wire, and `true` on a hand-built view whose field is populated. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_connection(&self) -> bool {
+        self.connection.is_set()
     }
 }
 impl<'a> ::buffa::MessageView<'a> for RetryFileImportView<'a> {
@@ -446,8 +455,9 @@ impl RetryFileImportOwnedView {
     pub fn failed_attempt(&self) -> u32 {
         self.0.reborrow().failed_attempt
     }
-    /// Optional replacement connection, honored only when the latest attempt
-    /// failed with CONNECTION_UNAVAILABLE.
+    /// The connection the requester asks Files to fetch under. It replaces the
+    /// import's connection only when the latest attempt failed with
+    /// CONNECTION_UNAVAILABLE (ADR#0108, section 5).
     ///
     /// Field 4: `connection`
     #[must_use]

@@ -1,7 +1,5 @@
+use crate::constants::{DOWNLOAD_URL_MAX_LEN, HTTPS_SCHEME};
 use trogonai_proto::files::types_v1alpha1 as types;
-
-const MAX_LEN: usize = 2048;
-const HTTPS_SCHEME: &str = "https://";
 
 /// Provider metadata the fetcher may use to reach a file, such as a Slack
 /// `url_private_download`. It is never authority: the grant's fixed ceiling
@@ -13,7 +11,7 @@ pub struct ProviderLocation(String);
 pub enum ProviderLocationError {
     #[error("download_url must be an https URL with a host")]
     NotHttps,
-    #[error("download_url is longer than {MAX_LEN} characters")]
+    #[error("download_url is longer than {DOWNLOAD_URL_MAX_LEN} characters")]
     TooLong,
     #[error("download_url cannot contain whitespace or control characters")]
     InvalidCharacter,
@@ -22,7 +20,7 @@ pub enum ProviderLocationError {
 impl ProviderLocation {
     pub fn new(download_url: impl Into<String>) -> Result<Self, ProviderLocationError> {
         let download_url = download_url.into();
-        if download_url.chars().count() > MAX_LEN {
+        if download_url.chars().count() > DOWNLOAD_URL_MAX_LEN {
             return Err(ProviderLocationError::TooLong);
         }
         if download_url.chars().any(|c| c.is_control() || c.is_whitespace()) {

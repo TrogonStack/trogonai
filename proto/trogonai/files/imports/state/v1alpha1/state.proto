@@ -4,6 +4,7 @@ package trogonai.files.imports.state.v1alpha1;
 
 import "google/protobuf/timestamp.proto";
 import "trogonai/connections/resources/v1alpha1/names.proto";
+import "trogonai/files/imports/v1alpha1/abandonment_cause.proto";
 import "trogonai/files/imports/v1alpha1/fetch_failure_reason.proto";
 import "trogonai/files/types/v1alpha1/claim_check.proto";
 import "trogonai/files/types/v1alpha1/declared_file.proto";
@@ -55,4 +56,6 @@ message FailedOutcome {
   bool retryable = 2 [features.field_presence = LEGACY_REQUIRED];
   string detail = 3;
   google.protobuf.Timestamp observed_at = 4;
+  // Set only when reason is ATTEMPT_ABANDONED.
+  trogonai.files.imports.v1alpha1.AbandonmentCause abandonment_cause = 5;
 }

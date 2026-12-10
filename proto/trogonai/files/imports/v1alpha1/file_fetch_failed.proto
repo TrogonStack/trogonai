@@ -3,6 +3,7 @@ edition = "2024";
 package trogonai.files.imports.v1alpha1;
 
 import "google/protobuf/timestamp.proto";
+import "trogonai/files/imports/v1alpha1/abandonment_cause.proto";
 import "trogonai/files/imports/v1alpha1/fetch_failure_reason.proto";
 import "trogonai/files/types/v1alpha1/file_import_id.proto";
 
@@ -18,4 +19,7 @@ message FileFetchFailed {
   string detail = 5;
   // The sweeper's clock reading, set only for an abandonment.
   google.protobuf.Timestamp observed_at = 6;
+  // Why the sweeper abandoned the attempt, set only when reason is
+  // ATTEMPT_ABANDONED.
+  AbandonmentCause abandonment_cause = 7;
 }

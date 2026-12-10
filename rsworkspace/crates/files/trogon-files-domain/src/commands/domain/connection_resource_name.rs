@@ -5,8 +5,7 @@ use trogonai_proto::connections::{resources::v1alpha1 as resources, types::v1alp
 use trogonai_proto::projects::projects::v1alpha1 as projects;
 
 use super::text::{TextFieldError, bounded_text};
-
-const MAX_SEGMENT_CHARS: usize = 256;
+use crate::constants::CONNECTION_SEGMENT_MAX_CHARS;
 
 /// The credentialed connection an import fetches under, named by its custody
 /// project and connection id (`projects/{project}/connections/{connection}`).
@@ -30,8 +29,8 @@ pub enum ConnectionResourceNameError {
 impl ConnectionResourceName {
     pub fn new(project_id: impl Into<String>, connection_id: impl Into<String>) -> Result<Self, TextFieldError> {
         Ok(Self {
-            project_id: bounded_text("project_id", project_id.into(), MAX_SEGMENT_CHARS)?,
-            connection_id: bounded_text("connection_id", connection_id.into(), MAX_SEGMENT_CHARS)?,
+            project_id: bounded_text("project_id", project_id.into(), CONNECTION_SEGMENT_MAX_CHARS)?,
+            connection_id: bounded_text("connection_id", connection_id.into(), CONNECTION_SEGMENT_MAX_CHARS)?,
         })
     }
 

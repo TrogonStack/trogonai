@@ -1,5 +1,7 @@
 use trogon_decider::testing::TestCase;
 
+use trogonai_proto::files::imports::FileImportEventCase;
+
 use super::*;
 use crate::commands::domain::{FetchFailureReason, GitHubReleaseAssetRef};
 use crate::commands::tests::{
@@ -157,4 +159,46 @@ fn only_no_change_counts_as_success() {
         }
         .is_no_change()
     );
+}
+
+fn github_asset(owner: &str, repo: &str) -> ProviderFileRef {
+    ProviderFileRef::GitHubReleaseAsset(GitHubReleaseAssetRef::new(1, 2, 3, owner, repo, None).unwrap())
+}
+
+#[test]
+fn renamed_repository_still_names_the_same_import() {
+    let command = ImportFile::new(
+        &tenant(),
+        github_asset("owner2", "repo2"),
+        None,
+        crate::commands::tests::declared(),
+        crate::commands::tests::connection("connection-a"),
+        crate::commands::tests::requester("board:thread-2"),
+    );
+    let id = command.file_import_id().to_proto();
+    let mut request = requested("board:thread-1", "connection-a");
+    if let Some(FileImportEventCase::FileImportRequested(requested)) = &mut request.event {
+        requested.file_import_id = id.clone().into();
+        requested.provider_ref = github_asset("owner", "repo").to_proto().into();
+    }
+    let mut share = shared("board:thread-2");
+    if let Some(FileImportEventCase::FileImportShared(shared)) = &mut share.event {
+        shared.file_import_id = id.into();
+    }
+    assert_eq!(
+        ImportFile::new(
+            &tenant(),
+            github_asset("owner", "repo"),
+            None,
+            crate::commands::tests::declared(),
+            crate::commands::tests::connection("connection-a"),
+            crate::commands::tests::requester("board:thread-1"),
+        )
+        .file_import_id(),
+        command.file_import_id()
+    );
+    TestCase::<ImportFile>::new()
+        .given([request])
+        .when(command)
+        .then([share]);
 }

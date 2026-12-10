@@ -21,7 +21,7 @@ fn retry() -> RetryFileImport {
         file_import_id: file_import_id(),
         requester: requester("board:thread-1"),
         failed_attempt: attempt(1),
-        connection: None,
+        connection: crate::commands::tests::connection("connection-a"),
     }
 }
 
@@ -93,6 +93,7 @@ fn worker_records_attempt_results_only() {
 fn sweeper_abandons_attempts_only() {
     let sweeper = service("files-sweeper");
     assert!(allows(&sweeper, &abandon()));
+    assert!(!allows(&sweeper, &import_file("board:thread-1", "connection-a")));
     assert!(!allows(&sweeper, &start()));
     assert!(!allows(&sweeper, &record_stored(1)));
     assert!(!allows(&sweeper, &failure()));

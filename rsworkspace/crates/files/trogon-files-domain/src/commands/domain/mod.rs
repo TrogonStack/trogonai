@@ -16,7 +16,7 @@ mod text;
 
 pub use abandonment_cause::{AbandonmentCause, AbandonmentCauseError};
 pub use attempt_number::{AttemptNumber, AttemptNumberError};
-pub use claim_check::{ClaimCheck, ClaimCheckError, Sha256Digest, StorageLocator};
+pub use claim_check::{ClaimCheck, ClaimCheckError, DeliveryNonce, DeliveryNonceError, Sha256Digest, StorageLocator};
 pub use connection_resource_name::{ConnectionResourceName, ConnectionResourceNameError};
 pub use declared_file::DeclaredFile;
 pub use delivery_budget::{DeliveryBudget, DeliveryBudgetError};

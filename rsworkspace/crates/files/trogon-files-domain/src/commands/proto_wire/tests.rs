@@ -53,22 +53,22 @@ fn import_file_needs_a_connection() {
 }
 
 #[test]
-fn retry_parses_its_floor_and_optional_connection() {
+fn retry_parses_its_floor_and_required_connection() {
     let mut wire = v1alpha1::RetryFileImport {
         file_import_id: file_import_id().to_proto().into(),
         requester_ref: requester("board:thread-1").to_proto().into(),
         failed_attempt: 2,
         connection: MessageField::none(),
     };
-    let parsed = RetryFileImport::try_from(&wire).unwrap();
-    assert_eq!(parsed.failed_attempt, attempt(2));
-    assert_eq!(parsed.connection, None);
+    assert_eq!(
+        RetryFileImport::try_from(&wire),
+        Err(CommandWireError::Missing("connection"))
+    );
 
     wire.connection = connection("connection-b").to_proto().into();
-    assert_eq!(
-        RetryFileImport::try_from(&wire).unwrap().connection,
-        Some(connection("connection-b"))
-    );
+    let parsed = RetryFileImport::try_from(&wire).unwrap();
+    assert_eq!(parsed.failed_attempt, attempt(2));
+    assert_eq!(parsed.connection, connection("connection-b"));
 
     wire.failed_attempt = 0;
     assert!(matches!(

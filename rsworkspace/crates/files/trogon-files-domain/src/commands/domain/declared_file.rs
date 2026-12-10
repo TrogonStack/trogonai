@@ -1,9 +1,7 @@
 use trogonai_proto::files::types_v1alpha1 as types;
 
 use super::text::{TextFieldError, bounded_text};
-
-const FILE_NAME_MAX_LEN: usize = 1024;
-const MEDIA_TYPE_MAX_LEN: usize = 255;
+use crate::constants::{FILE_NAME_MAX_LEN, MEDIA_TYPE_MAX_LEN};
 
 /// What the provider said about a file before it was fetched. Nothing here is
 /// trusted: the worker enforces `max_bytes` on the bytes it receives and sniffs

@@ -16,7 +16,7 @@ pub use record_file_stored::{RecordFileStored, RecordFileStoredError};
 pub use retry_file_import::{RetryFileImport, RetryFileImportError};
 pub use start_file_import_attempt::{StartFileImportAttempt, StartFileImportAttemptError};
 pub(crate) use state::{AttemptStatus, attempt_status};
-pub use state::{EvolveError, FileImportState, evolve};
+pub use state::{EvolveError, FileImportState, StateInvariantError, evolve};
 
 #[cfg(test)]
 pub(crate) mod tests;

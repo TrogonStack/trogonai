@@ -1,10 +1,9 @@
 use trogon_decider::testing::TestCase;
-use uuid::Uuid;
 
 use super::*;
 use crate::commands::domain::{FetchFailureReason, Sha256Digest, StorageLocator};
 use crate::commands::tests::{
-    attempt, claim_check, failed, file_import_id, record_stored, requested, retried, started, stored,
+    attempt, claim_check, failed, file_import_id, nonce, record_stored, requested, retried, started, stored,
 };
 use crate::constants::MAX_IMPORT_BYTES;
 
@@ -39,7 +38,7 @@ fn redelivered_store_of_the_same_object_is_no_change() {
 fn second_object_for_a_stored_attempt_is_refused() {
     let mut command = record_stored(1);
     command.claim_check = ClaimCheck::new(
-        StorageLocator::for_delivery(&file_import_id(), attempt(1), Uuid::from_u128(99)),
+        StorageLocator::for_delivery(&file_import_id(), attempt(1), nonce(99)),
         Sha256Digest::new([7; 32]),
     );
     TestCase::<RecordFileStored>::new()

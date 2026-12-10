@@ -2,7 +2,7 @@ use trogon_decider::{Decider, Decision, Events, SnapshotCadence, WritePreconditi
 use trogonai_proto::files::imports::v1alpha1;
 
 use super::domain::{AttemptNumber, AttemptNumberError, ConnectionResourceName, FileImportId, RequesterRef};
-use super::state::{AttemptStatus, FileImportState, attempt_status};
+use super::state::{AttemptStatus, FileImportState, StateInvariantError, attempt_status};
 
 /// Opens the attempt after `failed_attempt`. `failed_attempt` is the attempt
 /// the caller last saw fail; the retry opens a new attempt only while that
@@ -13,9 +13,10 @@ pub struct RetryFileImport {
     pub file_import_id: FileImportId,
     pub requester: RequesterRef,
     pub failed_attempt: AttemptNumber,
-    /// Replacement connection, honored only when `failed_attempt` failed with
-    /// `CONNECTION_UNAVAILABLE`.
-    pub connection: Option<ConnectionResourceName>,
+    /// The connection the requester asks Files to fetch under. It replaces the
+    /// import's connection only when `failed_attempt` failed with
+    /// `CONNECTION_UNAVAILABLE` (ADR#0108, section 5).
+    pub connection: ConnectionResourceName,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -36,12 +37,25 @@ pub enum RetryFileImportError {
     },
     #[error(transparent)]
     AttemptsExhausted(#[from] AttemptNumberError),
+    #[error(transparent)]
+    CorruptState(#[from] StateInvariantError),
 }
 
 impl RetryFileImportError {
     /// Whether the command succeeded without appending events.
     pub fn is_no_change(&self) -> bool {
         matches!(self, Self::NoChange { .. })
+    }
+
+    /// Stable reason code within [`crate::constants::FILES_ERROR_DOMAIN`].
+    pub const fn reason_code(&self) -> &'static str {
+        match self {
+            Self::NoChange { .. } => "NO_CHANGE",
+            Self::NotFound { .. } => "FILE_IMPORT_NOT_FOUND",
+            Self::UnknownRequester { .. } => "UNKNOWN_REQUESTER",
+            Self::AttemptsExhausted(_) => "ATTEMPTS_EXHAUSTED",
+            Self::CorruptState(_) => "FILE_IMPORT_STATE_CORRUPT",
+        }
     }
 }
 
@@ -63,15 +77,16 @@ impl Decider for RetryFileImport {
                 file_import_id: command.file_import_id.clone(),
             });
         }
+        state.check_invariants()?;
         if !state.has_requester(&command.requester) {
             return Err(RetryFileImportError::UnknownRequester {
                 file_import_id: command.file_import_id.clone(),
                 requester: command.requester.clone(),
             });
         }
-        let retries_floor = state.latest_attempt().is_some_and(|latest| {
-            latest.number == command.failed_attempt.get() && matches!(attempt_status(latest), AttemptStatus::Failed(_))
-        });
+        let latest = state.latest_attempt()?;
+        let retries_floor = latest.number == command.failed_attempt.get()
+            && matches!(attempt_status(latest)?, AttemptStatus::Failed(_));
         if !retries_floor {
             return Err(RetryFileImportError::NoChange {
                 file_import_id: command.file_import_id.clone(),
@@ -82,15 +97,12 @@ impl Decider for RetryFileImport {
 
         let file_import_id = command.file_import_id.to_proto();
         let mut events = Vec::with_capacity(2);
-        if let Some(connection) = &command.connection
-            && state.latest_failed_for_connection()
-            && !state.has_connection(connection)
-        {
+        if state.latest_failed_for_connection()? && !state.has_connection(&command.connection) {
             events.push(v1alpha1::FileImportEvent {
                 event: v1alpha1::FileImportConnectionChanged {
                     file_import_id: file_import_id.clone().into(),
                     requester_ref: command.requester.to_proto().into(),
-                    connection: connection.to_proto().into(),
+                    connection: command.connection.to_proto().into(),
                 }
                 .into(),
             });

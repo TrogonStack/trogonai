@@ -4,7 +4,7 @@ use trogonai_proto::files::imports::v1alpha1;
 use super::domain::{
     ConnectionResourceName, DeclaredFile, FileImportId, ProviderFileRef, ProviderLocation, RequesterRef, TenantAccount,
 };
-use super::state::FileImportState;
+use super::state::{FileImportState, StateInvariantError};
 use crate::constants::MAX_IMPORT_BYTES;
 
 /// Asks Files to import a provider file for a requester. The stream id is
@@ -28,12 +28,23 @@ pub enum ImportFileError {
     NoChange { file_import_id: FileImportId },
     #[error("file import '{file_import_id}' was requested for another provider file")]
     ProviderRefMismatch { file_import_id: FileImportId },
+    #[error(transparent)]
+    CorruptState(#[from] StateInvariantError),
 }
 
 impl ImportFileError {
     /// Whether the command succeeded without appending events.
     pub fn is_no_change(&self) -> bool {
         matches!(self, Self::NoChange { .. })
+    }
+
+    /// Stable reason code within [`crate::constants::FILES_ERROR_DOMAIN`].
+    pub const fn reason_code(&self) -> &'static str {
+        match self {
+            Self::NoChange { .. } => "NO_CHANGE",
+            Self::ProviderRefMismatch { .. } => "PROVIDER_REF_MISMATCH",
+            Self::CorruptState(_) => "FILE_IMPORT_STATE_CORRUPT",
+        }
     }
 }
 
@@ -110,8 +121,9 @@ impl Decider for ImportFile {
             }));
         }
 
+        state.check_invariants()?;
         let same_file = state.provider_ref.as_option().is_some_and(|recorded| {
-            ProviderFileRef::try_from(recorded).is_ok_and(|known| known == command.provider_ref)
+            ProviderFileRef::try_from(recorded).is_ok_and(|known| known.same_identity(&command.provider_ref))
         });
         if !same_file {
             return Err(ImportFileError::ProviderRefMismatch {
@@ -129,7 +141,7 @@ impl Decider for ImportFile {
                 .into(),
             });
         }
-        if state.latest_failed_for_connection() && !state.has_connection(&command.connection) {
+        if state.latest_failed_for_connection()? && !state.has_connection(&command.connection) {
             events.push(v1alpha1::FileImportEvent {
                 event: v1alpha1::FileImportConnectionChanged {
                     file_import_id: file_import_id.into(),

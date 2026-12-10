@@ -5,18 +5,19 @@ use std::time::Duration;
 
 use buffa::MessageField;
 use chrono::{DateTime, TimeZone, Utc};
+use trogon_decider::{Decider, WritePrecondition};
 use trogonai_proto::convert::timestamp_from_datetime;
 use trogonai_proto::files::imports::v1alpha1;
-use uuid::Uuid;
+use uuid::Builder;
 
 use super::domain::{
-    AttemptNumber, ClaimCheck, ConnectionResourceName, DeclaredFile, DeliveryBudget, FetchFailureReason, FileImportId,
-    ProviderFileRef, RequesterRef, Sha256Digest, SlackFileRef, StorageLocator, TenantAccount,
+    AttemptNumber, ClaimCheck, ConnectionResourceName, DeclaredFile, DeliveryBudget, DeliveryNonce, FetchFailureReason,
+    FileImportId, ProviderFileRef, RequesterRef, Sha256Digest, SlackFileRef, StorageLocator, TenantAccount,
 };
 use super::{ImportFile, RecordFileStored};
 use crate::constants::MAX_IMPORT_BYTES;
 
-mod race;
+mod race_tests;
 
 pub(crate) fn tenant() -> TenantAccount {
     TenantAccount::new("tenant-a").unwrap()
@@ -54,9 +55,14 @@ pub(crate) fn budget() -> DeliveryBudget {
     DeliveryBudget::new(Duration::from_secs(600)).unwrap()
 }
 
+/// A deterministic UUIDv7 nonce, distinct per seed.
+pub(crate) fn nonce(seed: u8) -> DeliveryNonce {
+    DeliveryNonce::try_from(Builder::from_unix_timestamp_millis(1_800_000_000_000, &[seed; 10]).into_uuid()).unwrap()
+}
+
 pub(crate) fn claim_check(number: u32) -> ClaimCheck {
     ClaimCheck::new(
-        StorageLocator::for_delivery(&file_import_id(), attempt(number), Uuid::from_u128(u128::from(number))),
+        StorageLocator::for_delivery(&file_import_id(), attempt(number), nonce(number as u8)),
         Sha256Digest::new([7; 32]),
     )
 }
@@ -143,6 +149,7 @@ pub(crate) fn failed(number: u32, reason: FetchFailureReason) -> v1alpha1::FileI
         retryable: reason.retryable_by_default(),
         detail: None,
         observed_at: MessageField::none(),
+        abandonment_cause: None,
     })
 }
 
@@ -157,8 +164,9 @@ pub(crate) fn abandoned(
         attempt: number,
         reason: reason.to_proto(),
         retryable: true,
-        detail: Some(cause.as_str().to_owned()),
+        detail: None,
         observed_at: timestamp_from_datetime(&at(observed)).into(),
+        abandonment_cause: Some(cause.to_proto()),
     })
 }
 
@@ -186,8 +194,6 @@ fn fixtures_put_the_claim_check_under_its_attempt() {
 
 #[test]
 fn every_files_command_requires_an_unchanged_stream() {
-    use trogon_decider::{Decider, WritePrecondition};
-
     fn unchanged<C: Decider>() -> bool {
         matches!(C::WRITE_PRECONDITION, WritePrecondition::StreamUnchanged)
     }
