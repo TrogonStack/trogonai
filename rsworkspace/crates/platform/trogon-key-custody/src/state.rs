@@ -240,6 +240,9 @@ impl KeyCustodyState {
                 Some(pb::KeyCapability::EnvelopeWrapping) => {
                     required_capabilities.push(pb::KeyCapability::EnvelopeWrapping);
                 }
+                Some(pb::KeyCapability::JwsSigning) => {
+                    required_capabilities.push(pb::KeyCapability::JwsSigning);
+                }
                 _ => return Err(EvolveError::UnknownCapability(capability.to_i32())),
             }
         }
