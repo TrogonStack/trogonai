@@ -38,17 +38,6 @@ pub(super) async fn connector(reads: &Reads, headers: HeaderMap) -> Result<Calle
     Ok(caller)
 }
 
-pub(super) fn timestamp(value: &str) -> bool {
-    value.split_once('.').is_some_and(|(seconds, fraction)| {
-        (1..=16).contains(&seconds.len())
-            && fraction.len() == 6
-            && seconds
-                .bytes()
-                .chain(fraction.bytes())
-                .all(|byte| byte.is_ascii_digit())
-    })
-}
-
 fn input_key(body: &Value) -> Option<&str> {
     body.get("from").and_then(Value::as_str).or_else(|| {
         body.get("author")?
