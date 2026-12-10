@@ -123,7 +123,7 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
             };
             return ConnectError::new(code, e.to_string());
         }
-        if let Some(e) = cause.downcast_ref::<board_runtime::gateway_ingress::GatewayIntegrationNotConsumed>() {
+        if let Some(e) = cause.downcast_ref::<board_runtime::gateway_ingress::GatewayIntegrationNotConsumedError>() {
             return ConnectError::new(ErrorCode::FailedPrecondition, e.to_string());
         }
         if let Some(e) = cause.downcast_ref::<board_domain::schedule::ScheduleError>() {

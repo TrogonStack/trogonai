@@ -954,7 +954,7 @@ async fn the_store_replays_through_the_running_ingress_of_the_integration() -> R
         .await;
     assert!(
         unconsumed.as_ref().is_err_and(|error| error
-            .downcast_ref::<crate::gateway_ingress::GatewayIntegrationNotConsumed>()
+            .downcast_ref::<crate::gateway_ingress::GatewayIntegrationNotConsumedError>()
             .is_some()),
         "{unconsumed:?}"
     );
@@ -980,7 +980,7 @@ async fn the_store_replays_through_the_running_ingress_of_the_integration() -> R
         .await;
     assert!(
         stopped.as_ref().is_err_and(|error| error
-            .downcast_ref::<crate::gateway_ingress::GatewayIntegrationNotConsumed>()
+            .downcast_ref::<crate::gateway_ingress::GatewayIntegrationNotConsumedError>()
             .is_some()),
         "{stopped:?}"
     );

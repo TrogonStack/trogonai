@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::sync::{Arc, RwLock, Weak};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
@@ -18,6 +18,7 @@ use super::{
     GatewayFailureKind, GatewayIdentityResolver, GatewayIngressConfig, GatewayPoisonReplayOutcome,
     GatewayStreamBinding, GatewayTranslator, gateway_command_id, gateway_replay_command_id,
 };
+use super::replayers::{GatewayDeliveryReplay, GatewayIntegrationNotConsumedError};
 use crate::Store;
 use crate::access::{AccessError, Caller};
 
@@ -100,47 +101,6 @@ where
     }
 }
 
-/// Replays one poison record through the runtime that consumes its
-/// integration.
-#[async_trait::async_trait]
-pub(crate) trait GatewayDeliveryReplay: Send + Sync {
-    async fn replay(
-        &self,
-        caller: &Caller,
-        integration: &GatewayIntegration,
-        delivery_id: &str,
-        recorded_at_ms: Option<u64>,
-    ) -> Result<GatewayPoisonReplayOutcome>;
-}
-
-/// The replayers of the ingress runtimes running against one tenant store,
-/// by the integration each consumes. Entries are weak: a runtime's replayer
-/// stops answering once its [`GatewayIngressHandle`] is dropped.
-#[derive(Clone, Default)]
-pub(crate) struct GatewayReplayers(Arc<RwLock<BTreeMap<GatewayIntegration, Weak<dyn GatewayDeliveryReplay>>>>);
-
-impl GatewayReplayers {
-    fn register(&self, integration: GatewayIntegration, replayer: &Arc<dyn GatewayDeliveryReplay>) {
-        let mut replayers = self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        replayers.retain(|_, replayer| replayer.strong_count() > 0);
-        replayers.insert(integration, Arc::downgrade(replayer));
-    }
-
-    pub(crate) fn get(&self, integration: &GatewayIntegration) -> Option<Arc<dyn GatewayDeliveryReplay>> {
-        self.0
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(integration)
-            .and_then(Weak::upgrade)
-    }
-}
-
-/// No running gateway ingress runtime on this server consumes the
-/// integration, so its poison records cannot be replayed here.
-#[derive(Debug, thiserror::Error)]
-#[error("no running gateway ingress consumes integration {0}")]
-pub struct GatewayIntegrationNotConsumed(pub GatewayIntegration);
-
 #[async_trait::async_trait]
 impl<T, X, I> GatewayDeliveryReplay for GatewayPoisonReplayer<T, X, I>
 where
@@ -209,7 +169,7 @@ where
             .bindings
             .iter()
             .find(|binding| &binding.integration == integration)
-            .ok_or_else(|| GatewayIntegrationNotConsumed(integration.clone()))?;
+            .ok_or_else(|| GatewayIntegrationNotConsumedError(integration.clone()))?;
         let (record, kept) = self
             .store
             .gateway_poison_for_replay(integration, delivery_id, recorded_at_ms)

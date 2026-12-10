@@ -25,9 +25,8 @@ use trogonai_proto::board::gateway_ingress::{GatewayBindingEventCase, GatewayIng
 
 use crate::access::{AccessError, Caller};
 use crate::clock::clock_ms;
-use crate::gateway_ingress::{
-    GatewayIntegrationNotConsumed, gateway_poison_action_command_id, gateway_poison_command_id, is_duplicate_event_id,
-};
+use crate::gateway_ingress::replayers::GatewayIntegrationNotConsumedError;
+use crate::gateway_ingress::{gateway_poison_action_command_id, gateway_poison_command_id, is_duplicate_event_id};
 use crate::snapshot::PAGE;
 use crate::{Store, board_id};
 use board_domain::gateway_ingress::GATEWAY_INGRESS_SUBJECT_SCOPE;
@@ -550,7 +549,7 @@ impl Store {
             .tenant_store()
             .gateway_replayers
             .get(integration)
-            .ok_or_else(|| GatewayIntegrationNotConsumed(integration.clone()))?;
+            .ok_or_else(|| GatewayIntegrationNotConsumedError(integration.clone()))?;
         replayer.replay(caller, integration, delivery_id, recorded_at_ms).await
     }
 

@@ -16,14 +16,16 @@ use trogon_nats::{DottedNatsToken, NatsToken};
 mod binding_store;
 mod constants;
 pub mod github;
+mod replayers;
 mod runtime;
 pub mod slack;
 #[cfg(test)]
 mod tests;
 
 pub use board_domain::gateway_ingress::{DEFAULT_GATEWAY_POISON_RETENTION, GatewayPoisonReplayOutcome};
-pub(crate) use runtime::GatewayReplayers;
-pub use runtime::{GatewayIngress, GatewayIngressHandle, GatewayIntegrationNotConsumed, GatewayPoisonReplayer};
+pub(crate) use replayers::GatewayReplayers;
+pub use replayers::GatewayIntegrationNotConsumedError;
+pub use runtime::{GatewayIngress, GatewayIngressHandle, GatewayPoisonReplayer};
 
 /// One gateway stream a Board tenant consumes.
 #[derive(Clone, Debug, Eq, PartialEq)]
