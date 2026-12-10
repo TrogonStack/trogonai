@@ -194,6 +194,11 @@ NATS_URL=nats://127.0.0.1:4222 NATS_TLS_DISABLED=true \
 
 Then point any ACP client at `acp-nats-stdio` with the same `NATS_URL`.
 
+`trogonai-agent acp` runs a turn with no step cap, because in an editor a
+person watches it. Turns a host runs may have nobody watching, so give them a
+cap in the launch spec, the same 200 steps `trogonai-agent ask` defaults to:
+`ACP_HOST_AGENT="TROGONAI_AGENT_MAX_AGENT_STEPS=200 trogonai-agent acp"`.
+
 ## Running one host per client
 
 Give every client its own host on its own ACP prefix, and point the client at

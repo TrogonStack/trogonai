@@ -166,6 +166,27 @@ fn workflow_config_does_not_carry_placeholder_gateway_tools() {
 }
 
 #[test]
+fn a_headless_run_whose_launch_sets_no_step_cap_gets_the_headless_one() {
+    use trogonai_harness_config::{DEFAULT_HEADLESS_STEPS, MaxAgentSteps};
+    let deps = TestConfigDeps::new();
+    let resolver = deps.credential_resolver();
+    let mut surface_cfg = deps.config(&resolver);
+
+    surface_cfg.launch.default_agent_step_limit = MaxAgentSteps::Unbounded;
+    assert_eq!(
+        workflow_config(&surface_cfg).default_agent_step_limit,
+        DEFAULT_HEADLESS_STEPS
+    );
+
+    surface_cfg.launch.default_agent_step_limit = MaxAgentSteps::from_count(7);
+    assert_eq!(
+        workflow_config(&surface_cfg).default_agent_step_limit,
+        MaxAgentSteps::from_count(7),
+        "a tighter launch cap stays"
+    );
+}
+
+#[test]
 fn workflow_config_preserves_a_disabled_session_title_setting() {
     let deps = TestConfigDeps::new();
     let resolver = deps.credential_resolver();
