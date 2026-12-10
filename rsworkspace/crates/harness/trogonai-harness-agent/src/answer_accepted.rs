@@ -76,7 +76,8 @@ pub struct AcceptedAnswerSeams<'a> {
 /// Puts away everything the failures behind an accepted answer left standing.
 ///
 /// A row an abandoned attempt opened is closed unless this answer asks for it
-/// again. A turn that got here by recovering says so, once, on the line it had
+/// again, and so is a row this answer's stream opened for a call the answer
+/// then dropped. A turn that got here by recovering says so, once, on the line it had
 /// been failing on. And the plan itself goes back to where a turn that never
 /// failed would be, because the next failure is judged on its own.
 ///
@@ -91,6 +92,9 @@ pub async fn accept_answer(
     calls: &[ToolCall],
 ) -> Result<(), LifecycleDeliveryFailedError> {
     abandoned.matched(seams.rows, seams.lifecycle, seams.registry, seams.turn, calls)?;
+    seams
+        .rows
+        .finish_dropped_starts(seams.lifecycle, seams.registry, seams.turn, calls)?;
     if state.recovery.strategy.is_some() {
         let attempt = Attempt::new(state.recovery.attempt + 1, state.recovery.attempt_limit);
         seams.recovery_line.show(seams.statuses, auto_recovered(attempt)).await;

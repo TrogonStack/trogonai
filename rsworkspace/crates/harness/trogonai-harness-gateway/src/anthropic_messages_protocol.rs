@@ -271,10 +271,16 @@ pub fn build_request(input: &RequestData, options: &Options) -> Encode<EncodedRe
         request.insert("system".to_owned(), Value::Array(system));
     }
 
-    let (written, carries_thinking) = write_messages(messages, &projection, &input.images, options)?;
+    let (written, carries_thinking, carries_fallback) = write_messages(messages, &projection, &input.images, options)?;
+    let mut betas = betas(options.thinking, options.thinking_binding, options.refusal_fallback);
+    // A turn another model took over is sent back with its fallback block,
+    // which the API takes only under the beta, even once the model has
+    // stopped opting in.
+    if carries_fallback && options.refusal_fallback != RefusalFallback::ServerDefault {
+        betas.push(SERVER_SIDE_FALLBACK_BETA);
+    }
     request.insert("messages".to_owned(), Value::Array(written));
 
-    let betas = betas(options.thinking, options.thinking_binding, options.refusal_fallback);
     if options.refusal_fallback == RefusalFallback::ServerDefault {
         request.insert("fallbacks".to_owned(), Value::from("default"));
     }
@@ -455,7 +461,7 @@ fn write_messages(
     projection: &ToolCallProjection,
     images: &VerifiedImages,
     options: &Options,
-) -> Encode<(Vec<Value>, bool)> {
+) -> Encode<(Vec<Value>, bool, bool)> {
     // Each saved document is parsed once, here.
     let mut saved: Vec<Option<Vec<ReplayBlock>>> = messages.iter().map(saved_blocks).collect();
     // Thinking sent back must be an unbroken run. A turn whose saved blocks
@@ -473,6 +479,7 @@ fn write_messages(
 
     let mut turns: Vec<Turn> = Vec::new();
     let mut carries_thinking = false;
+    let mut carries_fallback = false;
     for (index, message) in messages.iter().enumerate() {
         let wire_role = if message.role() == Role::Assistant {
             Role::Assistant
@@ -502,6 +509,7 @@ fn write_messages(
                                 // Sent wherever the thinking around it is.
                                 ReplayBlock::Fallback(value) => {
                                     if index >= first_faithful {
+                                        carries_fallback = true;
                                         blocks.push(value);
                                     }
                                 }
@@ -610,7 +618,11 @@ fn write_messages(
     if !bounded {
         return Err(AnthropicMessagesProtocolError::PromptNotUserBounded);
     }
-    Ok((turns.into_iter().map(Turn::finish).collect(), carries_thinking))
+    Ok((
+        turns.into_iter().map(Turn::finish).collect(),
+        carries_thinking,
+        carries_fallback,
+    ))
 }
 
 fn is_assistant_turn(message: &Message) -> bool {
