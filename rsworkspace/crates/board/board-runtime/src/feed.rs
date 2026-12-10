@@ -1376,7 +1376,7 @@ impl Visibility {
                     {
                         return Ok(None);
                     }
-                    let status_change = self.store.captured_status(origin, &event).await?;
+                    let status_change = event.status_change.clone();
                     let matches_lifecycle = self.filter.matches_issue(event.kind(), issue, &event.actor);
                     let matches_transition = status_change.is_some()
                         && self.filter.matches_issue("issue.status_changed", issue, &event.actor);
