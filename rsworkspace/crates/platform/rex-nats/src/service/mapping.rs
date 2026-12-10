@@ -1,0 +1,144 @@
+use buffa::Message;
+use buffa::MessageField;
+use buffa_types::google::protobuf::Struct;
+use grpc_nats_micro::ServiceFault;
+use serde_json::{Map, Value, json};
+use trogonai_proto::rex::v1::{
+    __buffa::oneof::layout_node::Node, BlockSpec, HostSnapshot, InitialWindow, LayoutNode, ProgramStatusRecord,
+    SessionSnapshot, WindowSummary, WindowView,
+};
+
+use crate::projection::SnapshotPage;
+
+pub(crate) fn json_string(value: &Value, key: &str) -> Option<String> {
+    value.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+pub(crate) fn json_u64(value: &Value, key: &str) -> Option<u64> {
+    value.get(key).and_then(Value::as_u64)
+}
+
+pub(crate) fn json_bool(value: &Value, key: &str) -> Option<bool> {
+    value.get(key).and_then(Value::as_bool)
+}
+
+pub(crate) fn window_summaries(snapshot: &SessionSnapshot) -> Vec<WindowSummary> {
+    let Some(view) = snapshot.view.as_option() else {
+        return Vec::new();
+    };
+    let active_window = view.active_window_id.as_deref();
+    view.windows
+        .iter()
+        .map(|window| window_summary(window, active_window))
+        .collect()
+}
+
+fn window_summary(view: &WindowView, active_window: Option<&str>) -> WindowSummary {
+    let block_ids = view
+        .layers
+        .iter()
+        .flat_map(|layer| layer.blocks.iter())
+        .filter_map(|block| block.block_id.clone())
+        .collect();
+    WindowSummary {
+        window_id: view.window_id.clone(),
+        display_name: view.display_name.clone(),
+        focused_block_id: view.focused_block_id.clone(),
+        block_ids,
+        active: Some(active_window == view.window_id.as_deref()),
+    }
+}
+
+pub(crate) fn block_summaries(snapshot: &SessionSnapshot) -> Vec<trogonai_proto::rex::v1::BlockSummary> {
+    snapshot
+        .blocks
+        .iter()
+        .filter_map(|state| state.block.as_option().cloned())
+        .collect()
+}
+
+pub(crate) fn session_snapshot_from_page(page: &SnapshotPage) -> Result<SessionSnapshot, ServiceFault> {
+    SessionSnapshot::decode(&mut &page.payload[..]).map_err(|_| super::fault::request_malformed())
+}
+
+pub(crate) fn host_snapshot_from_page(page: &SnapshotPage) -> Result<HostSnapshot, ServiceFault> {
+    HostSnapshot::decode(&mut &page.payload[..]).map_err(|_| super::fault::request_malformed())
+}
+
+pub(crate) fn layout_json(layout: &LayoutNode) -> Value {
+    match layout.node.as_ref() {
+        Some(Node::Block(block)) => json!({ "block": block_json(block) }),
+        Some(Node::Split(split)) => json!({
+            "split": {
+                "direction": split.direction.as_ref().and_then(|value| value.as_known()).map(split_direction_name),
+                "ratio": split.ratio,
+                "before": split.before.as_option().map(layout_json),
+                "after": split.after.as_option().map(layout_json),
+            }
+        }),
+        None => Value::Null,
+    }
+}
+
+fn block_json(block: &BlockSpec) -> Value {
+    let mut object = Map::new();
+    if let Some(flavor) = &block.flavor {
+        object.insert("flavor".to_owned(), Value::String(flavor.clone()));
+    }
+    if let Some(label) = &block.display_name {
+        object.insert("label".to_owned(), Value::String(label.clone()));
+    }
+    if let Some(options) = block.options.as_option() {
+        object.insert("options".to_owned(), struct_json(options));
+    }
+    Value::Object(object)
+}
+
+fn struct_json(value: &Struct) -> Value {
+    serde_json::to_value(value).unwrap_or(Value::Null)
+}
+
+fn split_direction_name(value: trogonai_proto::rex::v1::SplitDirection) -> &'static str {
+    match value {
+        trogonai_proto::rex::v1::SplitDirection::HORIZONTAL => "horizontal",
+        trogonai_proto::rex::v1::SplitDirection::VERTICAL => "vertical",
+        trogonai_proto::rex::v1::SplitDirection::SPLIT_DIRECTION_UNSPECIFIED => "",
+    }
+}
+
+pub(crate) fn initial_windows_json(windows: &[InitialWindow]) -> Vec<Value> {
+    windows
+        .iter()
+        .map(|window| {
+            json!({
+                "window_label": window.display_name,
+                "layout": window.layout.as_option().map(layout_json),
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn program_status_records(value: &Value) -> Vec<ProgramStatusRecord> {
+    value
+        .get("records")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|record| ProgramStatusRecord {
+            record_id: json_string(record, "id").or_else(|| json_string(record, "record_id")),
+            root: json_bool(record, "root"),
+            state: json_string(record, "state"),
+            kind: json_string(record, "kind"),
+            app: json_string(record, "app"),
+            effective_app: json_string(record, "effective_app"),
+            title: json_string(record, "title"),
+            msg: json_string(record, "msg"),
+            progress: record
+                .get("progress")
+                .and_then(Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok()),
+            owner: MessageField::none(),
+            updated_at: MessageField::none(),
+        })
+        .collect()
+}

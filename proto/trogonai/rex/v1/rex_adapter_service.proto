@@ -1,0 +1,37 @@
+edition = "2024";
+
+package trogonai.rex.v1;
+
+import "trogon/nats/micro/v1alpha1/options.proto";
+import "trogonai/rex/v1/requests.proto";
+import "trogonai/rex/v1/responses.proto";
+
+// RexAdapter exposes one Rex terminal server over NATS. Every method is a
+// Protobuf request/reply over NATS micro; input and screen contents stay on
+// Core NATS and never enter the durable event stream.
+service RexAdapter {
+  option (trogon.nats.micro.v1alpha1.service) = {
+    version: "1.0.0"
+    description: "Exposes one Rex terminal server over NATS"
+    content_type: CONTENT_TYPE_PROTOBUF
+  };
+
+  rpc ListSessions(ListSessionsRequest) returns (ListSessionsResponse);
+  rpc OpenSession(OpenSessionRequest) returns (OpenSessionResponse);
+  rpc GetHostStatus(GetHostStatusRequest) returns (GetHostStatusResponse);
+  rpc GetStateSnapshot(GetStateSnapshotRequest) returns (GetStateSnapshotResponse);
+  rpc ListWindows(ListWindowsRequest) returns (ListWindowsResponse);
+  rpc ListBlocks(ListBlocksRequest) returns (ListBlocksResponse);
+  rpc OpenWindow(OpenWindowRequest) returns (OpenWindowResponse);
+  rpc OpenPane(OpenPaneRequest) returns (OpenPaneResponse);
+  rpc CloseSession(CloseSessionRequest) returns (CloseSessionResponse);
+  rpc RenameSession(RenameSessionRequest) returns (RenameSessionResponse);
+  rpc CloseWindow(CloseWindowRequest) returns (CloseWindowResponse);
+  rpc RenameWindow(RenameWindowRequest) returns (RenameWindowResponse);
+  rpc CloseBlock(CloseBlockRequest) returns (CloseBlockResponse);
+  rpc ReadScreen(ReadScreenRequest) returns (ReadScreenResponse);
+  rpc SendInput(SendInputRequest) returns (SendInputResponse);
+  rpc SendKeys(SendKeysRequest) returns (SendKeysResponse);
+  rpc RenameBlock(RenameBlockRequest) returns (RenameBlockResponse);
+  rpc GetProgramStatus(GetProgramStatusRequest) returns (GetProgramStatusResponse);
+}

@@ -1,0 +1,90 @@
+//! Durable publication of normalized events.
+//!
+//! The production implementation publishes the event envelope to the
+//! `REX_EVENTS` JetStream stream and waits for the PubAck before the event is
+//! visible in the projection. The acknowledged stream sequence is the host
+//! revision used for snapshot stitching.
+
+use async_trait::async_trait;
+use trogonai_proto::rex::v1::EventEnvelope;
+
+use crate::subjects::EventSubject;
+
+mod jetstream;
+mod validation;
+
+pub use jetstream::{CONTENT_TYPE_PROTOBUF, JetStreamEventSink};
+pub use validation::{
+    STREAM_DUPLICATE_WINDOW, STREAM_MAX_AGE, STREAM_MAX_BYTES, STREAM_MAX_MSG_SIZE, StreamValidationError,
+    expected_stream_config, validate_event_stream,
+};
+
+/// A normalized event ready for durable publication.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NormalizedEvent {
+    pub subject: EventSubject,
+    pub envelope: EventEnvelope,
+}
+
+impl NormalizedEvent {
+    /// Validates the envelope against the subject before it can be published.
+    /// A consumer must be able to dispatch on the subject while auditing the
+    /// same event type in the envelope.
+    pub fn new(subject: EventSubject, envelope: EventEnvelope) -> Result<Self, EventSinkError> {
+        let event_id = envelope.event_id.as_deref().unwrap_or("");
+        if event_id.is_empty() {
+            return Err(EventSinkError::MissingEventId);
+        }
+        let expected = subject.event().as_terminal();
+        let actual = envelope.event_type.as_deref().unwrap_or("");
+        if actual != expected {
+            return Err(EventSinkError::EventTypeMismatch {
+                subject: expected.to_owned(),
+                envelope: actual.to_owned(),
+            });
+        }
+        Ok(Self { subject, envelope })
+    }
+
+    pub fn event_id(&self) -> &str {
+        self.envelope.event_id.as_deref().unwrap_or("")
+    }
+}
+
+/// The JetStream acknowledgement for one published event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PublishReceipt {
+    pub stream_sequence: u64,
+    pub duplicate: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EventSinkError {
+    #[error("event sink is not implemented: {0}")]
+    NotImplemented(&'static str),
+    #[error("event envelope is missing its event_id")]
+    MissingEventId,
+    #[error("subject event type {subject:?} does not match envelope event type {envelope:?}")]
+    EventTypeMismatch { subject: String, envelope: String },
+    #[error("event publish failed: {0}")]
+    Publish(String),
+    #[error("event publish was not acknowledged: {0}")]
+    Ack(String),
+    #[error("event publish acknowledgement timed out")]
+    AckTimeout,
+}
+
+/// Publishes a normalized event and resolves only after JetStream stores it.
+///
+/// Implementations must set `Nats-Msg-Id` to the envelope's `event_id`, inject
+/// trace context, and return the acknowledged stream sequence. They must not
+/// return success before the PubAck: the projection applies the event at that
+/// sequence, and a snapshot must never claim an event the stream did not
+/// store.
+#[async_trait]
+pub trait EventSink: Send + Sync {
+    async fn publish(&self, event: NormalizedEvent) -> Result<PublishReceipt, EventSinkError>;
+}
+
+#[cfg(test)]
+mod tests;

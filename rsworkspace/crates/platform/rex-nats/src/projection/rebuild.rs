@@ -1,0 +1,626 @@
+//! Event publication and state rebuild orchestration.
+//!
+//! A single async gate serializes publication. The sink resolves only after
+//! JetStream stores the event, and the projection applies it at the
+//! acknowledged stream sequence before the gate is released. A snapshot can
+//! therefore never claim an event that is still only in flight.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+
+use async_trait::async_trait;
+use buffa::MessageField;
+use trogon_std::time::SystemClock;
+use trogonai_proto::rex::v1::{
+    BlockCreated, BlockCwdChanged, BlockSummary, ChildExit, EventSource, ProcessIdentity, ProgramStatusChanged,
+    ProgramStatusRecord, SessionCreated, SessionView, SessionViewChanged,
+};
+
+use super::memory::InMemoryProjection;
+use super::{HostRevision, Projection, ProjectionState, StateEpoch};
+use crate::event_sink::{EventSink, EventSinkError, NormalizedEvent, PublishReceipt};
+use crate::events::{
+    EnrichmentError, EventEnrichment, EventNormalizer, NormalizeError, ProcessIdentityWire, ProgramStatusRecordWire,
+    key_part, process_identity, program_status_record, timestamp_from_system_time,
+};
+use crate::projection::ProjectionError;
+use crate::rex_client::{RexClient, RexClientError, RexConnection, RexEvent, RexMethod, RexRequest};
+use crate::rex_wire;
+use crate::subjects::{BlockKey, EventKind, EventTarget, SessionKey};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RebuildReason {
+    AdapterStart,
+    RexReconnect,
+    RexEventGap,
+    PublishFailure,
+}
+
+impl RebuildReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::AdapterStart => "adapter_start",
+            Self::RexReconnect => "rex_reconnect",
+            Self::RexEventGap => "rex_event_gap",
+            Self::PublishFailure => "publish_failure",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("Rex state read failed: {0}")]
+pub struct StateSourceError(pub String);
+
+#[derive(Clone, Debug)]
+pub struct RexBlockState {
+    pub block: BlockSummary,
+    pub cwd: Option<String>,
+    pub cwd_reporter: Option<ProcessIdentity>,
+    pub last_exit: Option<ChildExit>,
+    pub program_status: Vec<ProgramStatusRecord>,
+}
+
+#[derive(Clone, Debug)]
+pub struct RexSessionState {
+    pub session_id: String,
+    pub display_name: String,
+    pub view: Option<SessionView>,
+    pub blocks: Vec<RexBlockState>,
+}
+
+#[derive(Clone, Debug)]
+pub struct RexState {
+    pub connection: RexConnection,
+    pub rex_version: String,
+    pub api_revision: u32,
+    pub sessions: Vec<RexSessionState>,
+    pub snapshot_seq: u64,
+}
+
+/// Reads a complete Rex state for a rebuild.
+#[async_trait]
+pub trait StateSource: Send + Sync {
+    async fn read_state(&self) -> Result<RexState, StateSourceError>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RebuildOutcome {
+    pub state_epoch: StateEpoch,
+    pub host_revision: HostRevision,
+    pub sessions: usize,
+    pub snapshot_seq: u64,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum PipelineError {
+    #[error(transparent)]
+    Sink(#[from] EventSinkError),
+    #[error(transparent)]
+    Projection(#[from] ProjectionError),
+    #[error(transparent)]
+    Normalize(#[from] NormalizeError),
+    #[error(transparent)]
+    StateSource(#[from] StateSourceError),
+}
+
+pub struct EventPipeline<S, C = SystemClock> {
+    sink: Arc<S>,
+    projection: Arc<InMemoryProjection>,
+    normalizer: EventNormalizer<C>,
+    current_normalizer: Arc<RwLock<EventNormalizer<C>>>,
+    adapter_instance: String,
+    generation: Arc<AtomicU64>,
+    write_gate: tokio::sync::Mutex<()>,
+}
+
+impl<S, C> EventPipeline<S, C>
+where
+    S: EventSink,
+    C: trogon_std::time::EpochClock,
+{
+    pub fn new(
+        sink: Arc<S>,
+        projection: Arc<InMemoryProjection>,
+        normalizer: EventNormalizer<C>,
+        adapter_instance: impl Into<String>,
+    ) -> Self {
+        Self {
+            sink,
+            projection,
+            current_normalizer: Arc::new(RwLock::new(normalizer.clone())),
+            normalizer,
+            adapter_instance: adapter_instance.into(),
+            generation: Arc::new(AtomicU64::new(0)),
+            write_gate: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    pub fn projection(&self) -> &Arc<InMemoryProjection> {
+        &self.projection
+    }
+
+    pub fn normalizer(&self) -> &EventNormalizer<C> {
+        &self.normalizer
+    }
+
+    pub fn current_normalizer(&self) -> EventNormalizer<C> {
+        self.current_normalizer
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub async fn publish(&self, event: NormalizedEvent) -> Result<PublishReceipt, PipelineError> {
+        let _gate = self.write_gate.lock().await;
+        self.publish_locked(event).await
+    }
+
+    async fn publish_locked(&self, event: NormalizedEvent) -> Result<PublishReceipt, PipelineError> {
+        match self.sink.publish(event.clone()).await {
+            Ok(receipt) => {
+                if let Err(error) = self.projection.apply(&event, receipt.stream_sequence) {
+                    self.projection.mark_resyncing();
+                    return Err(PipelineError::Projection(error));
+                }
+                Ok(receipt)
+            }
+            Err(error) => {
+                self.projection.mark_resyncing();
+                Err(PipelineError::Sink(error))
+            }
+        }
+    }
+
+    /// Normalizes one raw Rex event and publishes every event derived from it,
+    /// in order, before making any of them visible.
+    pub async fn apply_rex_event(
+        &self,
+        raw: &RexEvent,
+        enrichment: &dyn EventEnrichment,
+    ) -> Result<Vec<PublishReceipt>, PipelineError> {
+        let _gate = self.write_gate.lock().await;
+        let session_id = raw_session_id(raw);
+        let block_id = raw_block_id(raw);
+        let held = session_id
+            .as_deref()
+            .map(|session_id| self.projection.held_state(session_id, block_id.as_deref()))
+            .unwrap_or_default();
+        // A normalize error publishes nothing and leaves the projection as it
+        // was; the caller decides whether the event needs a rebuild.
+        let events = self.current_normalizer().normalize(raw, &held, enrichment).await?;
+        let mut receipts = Vec::with_capacity(events.len());
+        for event in events {
+            receipts.push(self.publish_locked(event).await?);
+        }
+        Ok(receipts)
+    }
+
+    /// Starts a fresh epoch, re-reads Rex, publishes the baseline, and only
+    /// then marks the projection live.
+    pub async fn rebuild<Src>(&self, reason: RebuildReason, source: &Src) -> Result<RebuildOutcome, PipelineError>
+    where
+        Src: StateSource,
+    {
+        let state = match source.read_state().await {
+            Ok(state) => state,
+            Err(error) => {
+                self.projection.mark_resyncing();
+                return Err(PipelineError::StateSource(error));
+            }
+        };
+        let _gate = self.write_gate.lock().await;
+        let state_epoch = self.projection.begin_epoch();
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let normalizer = self
+            .normalizer
+            .with_epoch(state_epoch.clone(), generation)
+            .with_rex_identity(
+                state.connection.host_id.clone(),
+                state.connection.rex_instance_id.clone(),
+            );
+        *self
+            .current_normalizer
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = normalizer.clone();
+        self.projection.set_adapter_identity(
+            self.adapter_instance.clone(),
+            state.connection.host_id.clone(),
+            state.connection.rex_instance_id.clone(),
+            state.rex_version.clone(),
+            state.api_revision,
+        );
+
+        let reset = normalizer.adapter_state_reset(reason.as_str(), true)?;
+        self.publish_locked(reset).await?;
+
+        for event in baseline_events(&normalizer, &state)? {
+            self.publish_locked(event).await?;
+        }
+
+        let started = normalizer.adapter_started(
+            &self.adapter_instance,
+            &state.rex_version,
+            state.api_revision,
+            ProjectionState::Live,
+            self.projection.host_revision(),
+        )?;
+        self.publish_locked(started).await?;
+        self.projection.set_live();
+
+        Ok(RebuildOutcome {
+            state_epoch,
+            host_revision: self.projection.host_revision(),
+            sessions: self.projection.session_ids().len(),
+            snapshot_seq: state.snapshot_seq,
+        })
+    }
+}
+
+fn raw_session_id(raw: &RexEvent) -> Option<String> {
+    let payload = raw.payload.get("payload")?;
+    if let Some(session_id) = payload.get("session_id").and_then(|value| value.as_str()) {
+        return Some(session_id.to_owned());
+    }
+    payload.get("session")?.get("session_id")?.as_str().map(str::to_owned)
+}
+
+fn raw_block_id(raw: &RexEvent) -> Option<String> {
+    raw.payload.get("payload")?.get("block_id")?.as_str().map(str::to_owned)
+}
+
+fn baseline_events(
+    normalizer: &EventNormalizer<impl trogon_std::time::EpochClock>,
+    state: &RexState,
+) -> Result<Vec<NormalizedEvent>, NormalizeError> {
+    let mut events = Vec::new();
+    for session in &state.sessions {
+        let session_key =
+            SessionKey::new(key_part(&session.session_id)).map_err(|_| NormalizeError::InvalidTargetId {
+                kind: "session",
+                id: session.session_id.clone(),
+            })?;
+        let session_target = EventTarget::Session(session_key.clone());
+        let session_subject_key = format!("session:{}", session.session_id);
+        events.push(normalizer.derived_event(
+            EventKind::SessionCreated,
+            session_target.clone(),
+            &session_subject_key,
+            "created",
+            Some(session.view.as_ref().and_then(|view| view.revision).unwrap_or(0)),
+            EventSource::Reconciliation,
+            trogonai_proto::rex::v1::event_envelope::Data::SessionCreated(Box::new(SessionCreated {
+                session_id: Some(session.session_id.clone()),
+                display_name: Some(session.display_name.clone()),
+            })),
+        )?);
+
+        if let Some(view) = &session.view {
+            events.push(normalizer.derived_event(
+                EventKind::SessionViewChanged,
+                session_target,
+                &session_subject_key,
+                "view",
+                view.revision,
+                EventSource::Reconciliation,
+                trogonai_proto::rex::v1::event_envelope::Data::SessionViewChanged(Box::new(SessionViewChanged {
+                    view: MessageField::some(view.clone()),
+                })),
+            )?);
+        }
+
+        for block in &session.blocks {
+            let Some(block_id) = block.block.block_id.clone() else {
+                continue;
+            };
+            let block_key = BlockKey::new(key_part(&block_id)).map_err(|_| NormalizeError::InvalidTargetId {
+                kind: "block",
+                id: block_id.clone(),
+            })?;
+            let block_target = EventTarget::Block {
+                session: session_key.clone(),
+                block: block_key,
+            };
+            let block_subject_key = format!("session:{}/block:{block_id}", session.session_id);
+            events.push(normalizer.derived_event(
+                EventKind::BlockCreated,
+                block_target.clone(),
+                &block_subject_key,
+                "created",
+                session.view.as_ref().and_then(|view| view.revision),
+                EventSource::Reconciliation,
+                trogonai_proto::rex::v1::event_envelope::Data::BlockCreated(Box::new(BlockCreated {
+                    block: MessageField::some(block.block.clone()),
+                    session_revision: session.view.as_ref().and_then(|view| view.revision),
+                })),
+            )?);
+
+            if let Some(cwd) = &block.cwd {
+                events.push(normalizer.derived_event(
+                    EventKind::BlockCwdChanged,
+                    block_target.clone(),
+                    &block_subject_key,
+                    "cwd",
+                    session.view.as_ref().and_then(|view| view.revision),
+                    EventSource::Reconciliation,
+                    trogonai_proto::rex::v1::event_envelope::Data::BlockCwdChanged(Box::new(BlockCwdChanged {
+                        session_id: Some(session.session_id.clone()),
+                        block_id: Some(block_id.clone()),
+                        pwd: Some(cwd.clone()),
+                        reporter: block.cwd_reporter.clone().map(MessageField::some).unwrap_or_default(),
+                    })),
+                )?);
+            }
+
+            if let Some(exit) = &block.last_exit {
+                events.push(normalizer.derived_event(
+                    EventKind::ChildExited,
+                    block_target.clone(),
+                    &block_subject_key,
+                    "exit",
+                    session.view.as_ref().and_then(|view| view.revision),
+                    EventSource::Reconciliation,
+                    trogonai_proto::rex::v1::event_envelope::Data::ChildExited(Box::new(
+                        trogonai_proto::rex::v1::ChildExited {
+                            session_id: Some(session.session_id.clone()),
+                            block_id: Some(block_id.clone()),
+                            exit_code: exit.exit_code,
+                            error: exit.error.clone(),
+                        },
+                    )),
+                )?);
+            }
+
+            for record in &block.program_status {
+                let record_id = record.record_id.clone().unwrap_or_default();
+                events.push(normalizer.derived_event(
+                    EventKind::ProgramStatusChanged,
+                    block_target.clone(),
+                    &block_subject_key,
+                    &format!("status:{record_id}"),
+                    session.view.as_ref().and_then(|view| view.revision),
+                    EventSource::Reconciliation,
+                    trogonai_proto::rex::v1::event_envelope::Data::ProgramStatusChanged(Box::new(
+                        ProgramStatusChanged {
+                            session_id: Some(session.session_id.clone()),
+                            block_id: Some(block_id.clone()),
+                            record_id: Some(record_id),
+                            record: MessageField::some(record.clone()),
+                            reason: Some("baseline".to_owned()),
+                        },
+                    )),
+                )?);
+            }
+        }
+    }
+    Ok(events)
+}
+
+/// Reads a complete Rex state through the existing Rex client trait.
+pub struct RexClientStateSource<C> {
+    client: Arc<C>,
+    connection: RexConnection,
+    rex_version: String,
+    api_revision: u32,
+}
+
+impl<C> RexClientStateSource<C>
+where
+    C: RexClient,
+{
+    pub fn new(client: Arc<C>, connection: RexConnection, rex_version: impl Into<String>, api_revision: u32) -> Self {
+        Self {
+            client,
+            connection,
+            rex_version: rex_version.into(),
+            api_revision,
+        }
+    }
+
+    async fn call(
+        &self,
+        method: &str,
+        payload: serde_json::Value,
+    ) -> Result<crate::rex_client::RexReply, StateSourceError> {
+        self.call_rex(method, payload)
+            .await
+            .map_err(|error| StateSourceError(error.to_string()))
+    }
+
+    async fn call_rex(
+        &self,
+        method: &str,
+        payload: serde_json::Value,
+    ) -> Result<crate::rex_client::RexReply, RexClientError> {
+        let method = RexMethod::new(method).map_err(|error| RexClientError::Call(error.to_string()))?;
+        self.client.call(RexRequest { method, payload }).await
+    }
+
+    /// Reads one session-scoped value during a rebuild. A session destroyed
+    /// between `session.list` and this read yields `None` so the rebuild skips
+    /// it instead of failing.
+    async fn session_read(
+        &self,
+        method: &str,
+        session_id: &str,
+    ) -> Result<Option<crate::rex_client::RexReply>, StateSourceError> {
+        match self
+            .call_rex(method, serde_json::json!({ "session_id": session_id }))
+            .await
+        {
+            Ok(reply) => Ok(Some(reply)),
+            Err(error) if error.is_not_found() => {
+                tracing::debug!(session_id, method, "Rex session vanished during rebuild; skipping it");
+                Ok(None)
+            }
+            Err(error) => Err(StateSourceError(error.to_string())),
+        }
+    }
+
+    async fn block_state(&self, session_id: &str, block: BlockSummary) -> RexBlockState {
+        let block_id = block.block_id.clone().unwrap_or_default();
+        let is_terminal = block.creator_name.as_deref() == Some(crate::events::TERMINAL_CREATOR);
+        let mut state = RexBlockState {
+            block,
+            cwd: None,
+            cwd_reporter: None,
+            last_exit: None,
+            program_status: Vec::new(),
+        };
+        if !is_terminal || block_id.is_empty() {
+            return state;
+        }
+        let args = serde_json::json!({ "session_id": session_id, "block_id": block_id, "args": {} });
+        if let Ok(reply) = self.call("com.superlogical.terminal.pwd", args.clone()).await {
+            state.cwd = reply
+                .payload
+                .get("pwd")
+                .and_then(|value| value.as_str())
+                .map(str::to_owned);
+            state.cwd_reporter = reply
+                .payload
+                .get("owner")
+                .cloned()
+                .and_then(|owner| serde_json::from_value::<ProcessIdentityWire>(owner).ok())
+                .map(process_identity);
+        }
+        if let Ok(reply) = self
+            .call("com.superlogical.terminal.program_status", args.clone())
+            .await
+        {
+            state.program_status = reply
+                .payload
+                .get("records")
+                .and_then(|records| records.as_array())
+                .map(|records| {
+                    records
+                        .iter()
+                        .filter_map(|record| {
+                            let wire: ProgramStatusRecordWire = serde_json::from_value(record.clone()).ok()?;
+                            let record_id = wire.id.clone().or_else(|| wire.record_id.clone()).unwrap_or_default();
+                            Some(program_status_record(
+                                &record_id,
+                                wire,
+                                timestamp_from_system_time(std::time::SystemTime::now()),
+                            ))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+        }
+        if let Ok(reply) = self.call("com.superlogical.terminal.process", args).await {
+            state.last_exit = reply
+                .payload
+                .get("last_exit")
+                .cloned()
+                .and_then(|exit| serde_json::from_value::<ChildExitWire>(exit).ok())
+                .map(|exit| ChildExit {
+                    exit_code: Some(exit.exit_code),
+                    error: exit.error,
+                });
+        }
+        state
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ChildExitWire {
+    exit_code: i32,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+#[async_trait]
+impl<C> StateSource for RexClientStateSource<C>
+where
+    C: RexClient,
+{
+    async fn read_state(&self) -> Result<RexState, StateSourceError> {
+        // The reads below are not atomic. Only the earliest response boundary
+        // is guaranteed to be reflected in every part of the state, so the
+        // caller must replay events above it.
+        let mut snapshot_seq = u64::MAX;
+        let sessions_reply = self.call("session.list", serde_json::json!({})).await?;
+        snapshot_seq = snapshot_seq.min(sessions_reply.seq);
+        let sessions = sessions_reply
+            .payload
+            .get("sessions")
+            .and_then(|sessions| sessions.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let mut state_sessions = Vec::with_capacity(sessions.len());
+        for session in sessions {
+            let Some(session_id) = session.get("session_id").and_then(|value| value.as_str()) else {
+                continue;
+            };
+            let display_name = session
+                .get("label")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_owned();
+            let Some(view_reply) = self.session_read("session.view", session_id).await? else {
+                continue;
+            };
+            snapshot_seq = snapshot_seq.min(view_reply.seq);
+            let view = rex_wire::session_view(&view_reply.payload, &self.connection.host_id);
+            let Some(blocks_reply) = self.session_read("session.list_blocks", session_id).await? else {
+                continue;
+            };
+            snapshot_seq = snapshot_seq.min(blocks_reply.seq);
+            let block_values = rex_wire::block_list(&blocks_reply.payload, session_id, &self.connection.host_id);
+            let mut blocks = Vec::with_capacity(block_values.len());
+            for block in block_values {
+                blocks.push(self.block_state(session_id, block).await);
+            }
+            state_sessions.push(RexSessionState {
+                session_id: session_id.to_owned(),
+                display_name,
+                view,
+                blocks,
+            });
+        }
+        Ok(RexState {
+            connection: self.connection.clone(),
+            rex_version: self.rex_version.clone(),
+            api_revision: self.api_revision,
+            sessions: state_sessions,
+            snapshot_seq,
+        })
+    }
+}
+
+#[async_trait]
+impl<C> EventEnrichment for RexClientStateSource<C>
+where
+    C: RexClient,
+{
+    async fn session_view(&self, session_id: &str) -> Result<Option<SessionView>, EnrichmentError> {
+        let reply = self
+            .call_rex("session.view", serde_json::json!({ "session_id": session_id }))
+            .await
+            .map_err(enrichment_error)?;
+        Ok(rex_wire::session_view(&reply.payload, &self.connection.host_id))
+    }
+
+    async fn block_summary(&self, session_id: &str, block_id: &str) -> Result<Option<BlockSummary>, EnrichmentError> {
+        let reply = self
+            .call_rex("session.list_blocks", serde_json::json!({ "session_id": session_id }))
+            .await
+            .map_err(enrichment_error)?;
+        Ok(
+            rex_wire::block_list(&reply.payload, session_id, &self.connection.host_id)
+                .into_iter()
+                .find(|block| block.block_id.as_deref() == Some(block_id)),
+        )
+    }
+}
+
+fn enrichment_error(error: RexClientError) -> EnrichmentError {
+    if error.is_not_found() {
+        EnrichmentError::NotFound(error.to_string())
+    } else {
+        EnrichmentError::Failed(error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests;

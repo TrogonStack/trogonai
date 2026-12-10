@@ -1,0 +1,782 @@
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use futures_util::{SinkExt, StreamExt, stream};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::net::UnixStream;
+use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::time::{sleep, timeout};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::{WebSocketStream, client_async};
+
+use super::{
+    Reconnect, ReconnectSignal, RexClient, RexClientError, RexConnection, RexEndpoint, RexEvent, RexEventStream,
+    RexReply, RexRequest,
+};
+
+const SUBPROTOCOL: &str = "rex.control.v1";
+const CONTROL_PATH: &str = "/api/control";
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_REPLAY_EVENTS: usize = 4096;
+const CLIENT_DROPPED: &str = "Rex client dropped";
+
+#[derive(Clone)]
+pub struct RexControlClient {
+    pub endpoint: RexEndpoint,
+    pub request_timeout: Duration,
+    shared: Arc<Shared>,
+    shutdown: Arc<Shutdown>,
+}
+
+impl fmt::Debug for RexControlClient {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RexControlClient")
+            .field("endpoint", &self.endpoint)
+            .field("request_timeout", &self.request_timeout)
+            .finish_non_exhaustive()
+    }
+}
+
+impl RexControlClient {
+    pub fn new(endpoint: RexEndpoint) -> Self {
+        let (events, _) = broadcast::channel(1024);
+        let (reconnects, _) = broadcast::channel(64);
+        Self {
+            endpoint,
+            request_timeout: Duration::from_secs(30),
+            shared: Arc::new(Shared {
+                state: Mutex::new(None),
+                reconnect_token: Mutex::new(None),
+                replay: Mutex::new(Vec::new()),
+                events,
+                reconnects,
+                generation: AtomicU64::new(1),
+                next_request_id: AtomicU64::new(1),
+                bootstrap_seq: AtomicU64::new(0),
+                started: AtomicBool::new(false),
+                connect_lock: tokio::sync::Mutex::new(()),
+            }),
+            shutdown: Arc::new(Shutdown {
+                dropped: AtomicBool::new(false),
+                notify: Arc::new(tokio::sync::Notify::new()),
+            }),
+        }
+    }
+
+    pub fn with_request_timeout(mut self, request_timeout: Duration) -> Self {
+        self.request_timeout = request_timeout;
+        self
+    }
+
+    pub fn bootstrap_seq(&self) -> u64 {
+        self.shared.bootstrap_seq.load(Ordering::Acquire)
+    }
+
+    pub fn connection(&self) -> Option<RexConnection> {
+        lock(&self.shared.state)
+            .as_ref()
+            .map(|active| active.connection.clone())
+    }
+}
+
+#[derive(Debug)]
+struct Shutdown {
+    dropped: AtomicBool,
+    notify: Arc<tokio::sync::Notify>,
+}
+
+impl Drop for Shutdown {
+    fn drop(&mut self) {
+        self.dropped.store(true, Ordering::Release);
+        self.notify.notify_waiters();
+    }
+}
+
+#[derive(Debug)]
+struct Shared {
+    state: Mutex<Option<ActiveConnection>>,
+    reconnect_token: Mutex<Option<String>>,
+    replay: Mutex<Vec<Result<RexEvent, RexClientError>>>,
+    events: broadcast::Sender<Result<RexEvent, RexClientError>>,
+    reconnects: broadcast::Sender<Reconnect>,
+    generation: AtomicU64,
+    next_request_id: AtomicU64,
+    bootstrap_seq: AtomicU64,
+    started: AtomicBool,
+    connect_lock: tokio::sync::Mutex<()>,
+}
+
+#[derive(Clone, Debug)]
+struct ActiveConnection {
+    generation: u64,
+    command_tx: mpsc::Sender<Command>,
+    connection: RexConnection,
+}
+
+type ReplySender = oneshot::Sender<Result<RexReply, RexClientError>>;
+
+/// The calls sent on one control connection that still wait for a response.
+#[derive(Debug, Default)]
+pub(super) struct PendingCalls {
+    calls: HashMap<String, ReplySender>,
+}
+
+impl PendingCalls {
+    /// Tracks a new call and forgets calls whose caller stopped waiting,
+    /// such as a call that timed out before Rex answered.
+    pub(super) fn insert(&mut self, id: String, reply: ReplySender) {
+        self.calls.retain(|_, waiting| !waiting.is_closed());
+        self.calls.insert(id, reply);
+    }
+
+    pub(super) fn take(&mut self, id: &str) -> Option<ReplySender> {
+        self.calls.remove(id)
+    }
+
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.calls.len()
+    }
+
+    /// Fails every call still waiting when the connection ends.
+    fn fail_all(self, reason: &str) {
+        for (_, reply) in self.calls {
+            let _ = reply.send(Err(RexClientError::Connect(reason.to_owned())));
+        }
+    }
+}
+
+#[derive(Debug)]
+enum Command {
+    Call {
+        id: String,
+        text: String,
+        reply: oneshot::Sender<Result<RexReply, RexClientError>>,
+    },
+}
+
+#[derive(Debug)]
+struct OpenedSession {
+    socket: WebSocketStream<UnixStream>,
+    connection: RexConnection,
+    bootstrap_seq: u64,
+    initial_events: Vec<RexEvent>,
+    reconnect_token: String,
+}
+
+#[derive(Debug)]
+struct Session {
+    socket: WebSocketStream<UnixStream>,
+    bootstrap_seq: u64,
+    command_rx: mpsc::Receiver<Command>,
+    initial_events: Vec<RexEvent>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Welcome {
+    protocol: String,
+    limits: WelcomeLimits,
+    client: WelcomeClient,
+    api_revision: u32,
+    /// Live Rex 1.0.1 omits this field; older drafts of the protocol sent it.
+    #[serde(default)]
+    api_min_revision: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+struct WelcomeLimits {
+    max_message_bytes: usize,
+}
+
+#[derive(Debug, Deserialize)]
+struct WelcomeClient {
+    reconnect_token: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct WireResponse {
+    id: String,
+    #[serde(default)]
+    seq: u64,
+    #[serde(default)]
+    payload: Value,
+    error: Option<WireError>,
+}
+
+#[derive(Debug, Deserialize)]
+struct WireError {
+    code: String,
+    #[serde(default)]
+    status: u16,
+}
+
+#[derive(Debug, Deserialize)]
+struct WireEvent {
+    seq: u64,
+    payload: Value,
+}
+
+#[derive(Debug)]
+enum Inbound {
+    Response(WireResponse),
+    Event(WireEvent),
+}
+
+#[async_trait]
+impl RexClient for RexControlClient {
+    async fn connect(&self) -> Result<RexConnection, RexClientError> {
+        let _guard = self.shared.connect_lock.lock().await;
+        if let Some(active) = lock(&self.shared.state).as_ref() {
+            return Ok(active.connection.clone());
+        }
+        if self.shared.started.load(Ordering::Acquire) {
+            return Err(RexClientError::NotConnected);
+        }
+
+        let reconnect_token = lock(&self.shared.reconnect_token).clone();
+        let opened = open_session(
+            &self.endpoint,
+            reconnect_token,
+            self.request_timeout,
+            &self.shared.next_request_id,
+        )
+        .await?;
+        let connection = opened.connection.clone();
+        let (command_tx, command_rx) = mpsc::channel(64);
+
+        self.shared.started.store(true, Ordering::Release);
+        *lock(&self.shared.reconnect_token) = Some(opened.reconnect_token.clone());
+        self.shared.bootstrap_seq.store(opened.bootstrap_seq, Ordering::Release);
+        lock(&self.shared.replay).clear();
+        *lock(&self.shared.state) = Some(ActiveConnection {
+            generation: 1,
+            command_tx,
+            connection: connection.clone(),
+        });
+
+        let shared = Arc::clone(&self.shared);
+        let shutdown = Arc::downgrade(&self.shutdown);
+        let endpoint = self.endpoint.clone();
+        let request_timeout = self.request_timeout;
+        tokio::spawn(async move {
+            let session = Session {
+                socket: opened.socket,
+                bootstrap_seq: opened.bootstrap_seq,
+                command_rx,
+                initial_events: opened.initial_events,
+            };
+            supervise(shared, shutdown, endpoint, request_timeout, session).await;
+        });
+
+        Ok(connection)
+    }
+
+    async fn call(&self, request: RexRequest) -> Result<RexReply, RexClientError> {
+        let id = format!(
+            "rex-nats-{}",
+            self.shared.next_request_id.fetch_add(1, Ordering::Relaxed)
+        );
+        let (command_tx, max_message_bytes) = {
+            let state = lock(&self.shared.state);
+            let active = state.as_ref().ok_or(RexClientError::NotConnected)?;
+            (active.command_tx.clone(), active.connection.max_message_bytes)
+        };
+        let text = serde_json::to_string(&json!({
+            "type": "request",
+            "id": id,
+            "method": request.method.as_str(),
+            "payload": request.payload,
+        }))
+        .map_err(|error| RexClientError::Protocol(format!("failed to encode Rex request: {error}")))?;
+        if text.len() > max_message_bytes {
+            return Err(RexClientError::MessageTooLarge {
+                size: text.len(),
+                max: max_message_bytes,
+            });
+        }
+
+        let (reply_tx, reply_rx) = oneshot::channel();
+        let command = Command::Call {
+            id,
+            text,
+            reply: reply_tx,
+        };
+        match timeout(self.request_timeout, command_tx.send(command)).await {
+            Err(_) => return Err(RexClientError::Timeout),
+            Ok(Err(_)) => return Err(RexClientError::NotConnected),
+            Ok(Ok(())) => {}
+        }
+
+        match timeout(self.request_timeout, reply_rx).await {
+            Err(_) => Err(RexClientError::Timeout),
+            Ok(Err(_)) => Err(RexClientError::NotConnected),
+            Ok(Ok(result)) => result,
+        }
+    }
+
+    async fn subscribe_events(&self) -> Result<RexEventStream, RexClientError> {
+        let (replay, receiver) = {
+            let mut replay = lock(&self.shared.replay);
+            let receiver = self.shared.events.subscribe();
+            (std::mem::take(&mut *replay), receiver)
+        };
+        let live = stream::unfold(receiver, |mut receiver| async move {
+            match receiver.recv().await {
+                Ok(item) => Some((item, receiver)),
+                Err(broadcast::error::RecvError::Lagged(_)) => Some((Err(RexClientError::EventStreamEnded), receiver)),
+                Err(broadcast::error::RecvError::Closed) => None,
+            }
+        });
+        Ok(Box::pin(stream::iter(replay).chain(live)))
+    }
+
+    fn reconnect_signal(&self) -> ReconnectSignal {
+        let receiver = self.shared.reconnects.subscribe();
+        Box::pin(stream::unfold(receiver, |mut receiver| async move {
+            loop {
+                match receiver.recv().await {
+                    Ok(item) => return Some((item, receiver)),
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => return None,
+                }
+            }
+        }))
+    }
+
+    fn connection(&self) -> Option<RexConnection> {
+        RexControlClient::connection(self)
+    }
+}
+
+async fn open_session(
+    endpoint: &RexEndpoint,
+    reconnect_token: Option<String>,
+    request_timeout: Duration,
+    next_request_id: &AtomicU64,
+) -> Result<OpenedSession, RexClientError> {
+    let stream = timeout(HANDSHAKE_TIMEOUT, UnixStream::connect(&endpoint.socket_path))
+        .await
+        .map_err(|_| RexClientError::Connect("timed out connecting to Rex".to_owned()))?
+        .map_err(|error| RexClientError::Connect(format!("failed to connect to Rex: {error}")))?;
+
+    let uri = format!("ws://localhost{CONTROL_PATH}");
+    let mut request = uri
+        .into_client_request()
+        .map_err(|error| RexClientError::Protocol(format!("failed to build Rex upgrade: {error}")))?;
+    request
+        .headers_mut()
+        .insert("Sec-WebSocket-Protocol", HeaderValue::from_static(SUBPROTOCOL));
+    let (mut socket, response) = timeout(HANDSHAKE_TIMEOUT, client_async(request, stream))
+        .await
+        .map_err(|_| RexClientError::Connect("timed out upgrading Rex control connection".to_owned()))?
+        .map_err(|error| RexClientError::Connect(format!("failed to upgrade Rex control connection: {error}")))?;
+    let selected_protocol = response
+        .headers()
+        .get("sec-websocket-protocol")
+        .and_then(|value| value.to_str().ok());
+    if selected_protocol != Some(SUBPROTOCOL) {
+        return Err(RexClientError::Protocol(
+            "Rex did not negotiate rex.control.v1".to_owned(),
+        ));
+    }
+
+    let mut hello = json!({
+        "type": "hello",
+        "api_revision": endpoint.api_revision,
+        "api_min_revision": endpoint.api_min_revision,
+        "client": {
+            "kind": "agent",
+            "platform": "other",
+            "name": "rex-nats-adapter",
+            "version": env!("CARGO_PKG_VERSION"),
+        }
+    });
+    if let Some(token) = reconnect_token {
+        hello["reconnect_token"] = json!(token);
+    }
+    let hello_text = serde_json::to_string(&hello)
+        .map_err(|error| RexClientError::Protocol(format!("failed to encode Rex hello: {error}")))?;
+    if hello_text.len() >= 512 {
+        return Err(RexClientError::Protocol("Rex hello exceeds 512 bytes".to_owned()));
+    }
+    send_text(&mut socket, hello_text).await?;
+
+    let welcome_value = read_json(&mut socket, HANDSHAKE_TIMEOUT).await?;
+    if welcome_value.get("type").and_then(Value::as_str) != Some("welcome") {
+        return Err(RexClientError::Protocol("Rex did not send welcome first".to_owned()));
+    }
+    let welcome: Welcome = serde_json::from_value(welcome_value)
+        .map_err(|error| RexClientError::Protocol(format!("invalid Rex welcome: {error}")))?;
+    if welcome.protocol != SUBPROTOCOL {
+        return Err(RexClientError::Protocol(
+            "Rex welcome selected an unsupported protocol".to_owned(),
+        ));
+    }
+    let server_min_revision = welcome.api_min_revision.unwrap_or(welcome.api_revision);
+    if welcome.api_revision < endpoint.api_min_revision
+        || welcome.api_revision > endpoint.api_revision
+        || server_min_revision > endpoint.api_revision
+    {
+        return Err(RexClientError::Protocol("Rex API revision is incompatible".to_owned()));
+    }
+    if welcome.limits.max_message_bytes == 0 {
+        return Err(RexClientError::Protocol(
+            "Rex advertised a zero message limit".to_owned(),
+        ));
+    }
+
+    let bootstrap_id = format!("rex-nats-bootstrap-{}", next_request_id.fetch_add(1, Ordering::Relaxed));
+    let bootstrap = json!({
+        "type": "request",
+        "id": bootstrap_id,
+        "method": "session.bootstrap",
+        "payload": {"event_scope": "all"}
+    });
+    let bootstrap_text = serde_json::to_string(&bootstrap)
+        .map_err(|error| RexClientError::Protocol(format!("failed to encode Rex bootstrap: {error}")))?;
+    if bootstrap_text.len() > welcome.limits.max_message_bytes {
+        return Err(RexClientError::MessageTooLarge {
+            size: bootstrap_text.len(),
+            max: welcome.limits.max_message_bytes,
+        });
+    }
+    send_text(&mut socket, bootstrap_text).await?;
+
+    let mut initial_events = Vec::new();
+    let response = loop {
+        match read_inbound(&mut socket, request_timeout).await? {
+            Inbound::Event(event) => initial_events.push(RexEvent {
+                seq: event.seq,
+                payload: event.payload,
+            }),
+            Inbound::Response(response) if response.id == bootstrap_id => break response,
+            Inbound::Response(_) => {}
+        }
+    };
+    if let Some(error) = response.error {
+        return Err(RexClientError::Rex {
+            code: error.code,
+            status: error.status,
+        });
+    }
+
+    initial_events.retain(|event| event.seq > response.seq);
+    initial_events.sort_by_key(|event| event.seq);
+    let server_status = response.payload.get("server_status").unwrap_or(&Value::Null);
+    let connection = RexConnection {
+        host_id: server_status
+            .get("host_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        rex_instance_id: server_status
+            .get("instance_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        api_revision: welcome.api_revision,
+        max_message_bytes: welcome.limits.max_message_bytes,
+    };
+
+    Ok(OpenedSession {
+        socket,
+        connection,
+        bootstrap_seq: response.seq,
+        initial_events,
+        reconnect_token: welcome.client.reconnect_token,
+    })
+}
+
+async fn supervise(
+    shared: Arc<Shared>,
+    shutdown: Weak<Shutdown>,
+    endpoint: RexEndpoint,
+    request_timeout: Duration,
+    mut session: Session,
+) {
+    let mut last_event_seq = session.bootstrap_seq;
+    for event in session.initial_events.drain(..) {
+        last_event_seq = event.seq;
+        publish_event(&shared, event);
+    }
+
+    loop {
+        let reason = run_session(
+            &shared,
+            &mut session.socket,
+            &mut session.command_rx,
+            last_event_seq,
+            &shutdown,
+        )
+        .await;
+        let generation = shared.generation.load(Ordering::Acquire);
+        let was_current = {
+            let mut state = lock(&shared.state);
+            if state.as_ref().is_some_and(|active| active.generation == generation) {
+                state.take();
+                true
+            } else {
+                false
+            }
+        };
+        if !was_current || reason == CLIENT_DROPPED {
+            return;
+        }
+
+        let _ = shared.events.send(Err(RexClientError::Connect(reason.clone())));
+
+        let mut backoff = Duration::from_millis(25);
+        let opened = loop {
+            tokio::select! {
+                () = sleep(backoff) => {}
+                () = shutdown_signal(&shutdown) => return,
+            }
+            let token = lock(&shared.reconnect_token).clone();
+            let attempt = open_session(&endpoint, token, request_timeout, &shared.next_request_id);
+            let opened = tokio::select! {
+                opened = attempt => opened,
+                () = shutdown_signal(&shutdown) => return,
+            };
+            match opened {
+                Ok(opened) => break opened,
+                Err(_) => backoff = (backoff * 2).min(Duration::from_secs(2)),
+            }
+        };
+
+        let generation = shared.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let (command_tx, new_command_rx) = mpsc::channel(64);
+        *lock(&shared.reconnect_token) = Some(opened.reconnect_token.clone());
+        shared.bootstrap_seq.store(opened.bootstrap_seq, Ordering::Release);
+        lock(&shared.replay).clear();
+        *lock(&shared.state) = Some(ActiveConnection {
+            generation,
+            command_tx,
+            connection: opened.connection.clone(),
+        });
+        let _ = shared.reconnects.send(Reconnect {
+            generation,
+            reason: reason.clone(),
+        });
+        last_event_seq = opened.bootstrap_seq;
+        for event in opened.initial_events {
+            last_event_seq = event.seq;
+            publish_event(&shared, event);
+        }
+
+        session.socket = opened.socket;
+        session.command_rx = new_command_rx;
+    }
+}
+
+async fn run_session(
+    shared: &Arc<Shared>,
+    socket: &mut WebSocketStream<UnixStream>,
+    command_rx: &mut mpsc::Receiver<Command>,
+    bootstrap_seq: u64,
+    shutdown: &Weak<Shutdown>,
+) -> String {
+    let mut pending = PendingCalls::default();
+    let mut last_event_seq = bootstrap_seq;
+    let reason = loop {
+        tokio::select! {
+            command = command_rx.recv() => {
+                match command {
+                    Some(Command::Call { id, text, reply }) => {
+                        pending.insert(id, reply);
+                        if let Err(error) = socket.send(Message::Text(text.into())).await {
+                            break format!("Rex control send failed: {error}");
+                        }
+                    }
+                    None => break CLIENT_DROPPED.to_owned(),
+                }
+            }
+            frame = socket.next() => {
+                match frame {
+                    Some(Ok(Message::Text(text))) => {
+                        match parse_inbound(text.as_str()) {
+                            Ok(Some(Inbound::Response(response))) => {
+                                if let Some(reply) = pending.take(&response.id) {
+                                    let result = match response.error {
+                                        Some(error) => Err(RexClientError::Rex {
+                                            code: error.code,
+                                            status: error.status,
+                                        }),
+                                        None => Ok(RexReply {
+                                            seq: response.seq,
+                                            payload: response.payload,
+                                        }),
+                                    };
+                                    let _ = reply.send(result);
+                                }
+                            }
+                            Ok(Some(Inbound::Event(event))) => {
+                                if event.seq <= last_event_seq {
+                                    continue;
+                                }
+                                if event.seq != last_event_seq + 1 {
+                                    let expected = last_event_seq + 1;
+                                    let _ = shared.events.send(Err(RexClientError::EventSequence {
+                                        expected,
+                                        actual: event.seq,
+                                    }));
+                                    break format!(
+                                        "Rex event sequence discontinuity: expected {expected}, received {}",
+                                        event.seq
+                                    );
+                                }
+                                last_event_seq = event.seq;
+                                publish_event(shared, RexEvent {
+                                    seq: event.seq,
+                                    payload: event.payload,
+                                });
+                            }
+                            Ok(None) => {}
+                            Err(error) => break error.to_string(),
+                        }
+                    }
+                    Some(Ok(Message::Ping(_))) => {
+                        if let Err(error) = socket.flush().await {
+                            break format!("Rex control pong failed: {error}");
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) => break "Rex control connection closed".to_owned(),
+                    Some(Ok(Message::Binary(_))) => break "Rex sent a binary control message".to_owned(),
+                    Some(Ok(_)) => {}
+                    Some(Err(error)) => break format!("Rex control connection failed: {error}"),
+                    None => break "Rex control connection ended".to_owned(),
+                }
+            }
+            () = shutdown_signal(shutdown) => break CLIENT_DROPPED.to_owned(),
+        }
+    };
+
+    pending.fail_all(&reason);
+    reason
+}
+
+fn parse_inbound(text: &str) -> Result<Option<Inbound>, RexClientError> {
+    let value: Value =
+        serde_json::from_str(text).map_err(|error| RexClientError::Protocol(format!("invalid Rex JSON: {error}")))?;
+    match value.get("type").and_then(Value::as_str) {
+        Some("response") => serde_json::from_value(value)
+            .map(Inbound::Response)
+            .map(Some)
+            .map_err(|error| RexClientError::Protocol(format!("invalid Rex response: {error}"))),
+        Some("event") => serde_json::from_value(value)
+            .map(Inbound::Event)
+            .map(Some)
+            .map_err(|error| RexClientError::Protocol(format!("invalid Rex event: {error}"))),
+        _ => Ok(None),
+    }
+}
+
+async fn read_json(socket: &mut WebSocketStream<UnixStream>, wait: Duration) -> Result<Value, RexClientError> {
+    loop {
+        match timeout(wait, socket.next()).await {
+            Err(_) => return Err(RexClientError::Timeout),
+            Ok(Some(Ok(Message::Text(text)))) => {
+                return serde_json::from_str(text.as_str())
+                    .map_err(|error| RexClientError::Protocol(format!("invalid Rex JSON: {error}")));
+            }
+            Ok(Some(Ok(Message::Ping(_)))) => {
+                socket
+                    .flush()
+                    .await
+                    .map_err(|error| RexClientError::Connect(format!("Rex pong failed: {error}")))?;
+            }
+            Ok(Some(Ok(Message::Close(_)))) => {
+                return Err(RexClientError::Connect("Rex closed the control connection".to_owned()));
+            }
+            Ok(Some(Ok(_))) => {}
+            Ok(Some(Err(error))) => {
+                return Err(RexClientError::Connect(format!(
+                    "Rex control connection failed: {error}"
+                )));
+            }
+            Ok(None) => {
+                return Err(RexClientError::Connect("Rex control connection ended".to_owned()));
+            }
+        }
+    }
+}
+
+async fn read_inbound(socket: &mut WebSocketStream<UnixStream>, wait: Duration) -> Result<Inbound, RexClientError> {
+    loop {
+        let text = match timeout(wait, socket.next()).await {
+            Err(_) => return Err(RexClientError::Timeout),
+            Ok(Some(Ok(Message::Text(text)))) => text,
+            Ok(Some(Ok(Message::Ping(_)))) => {
+                socket
+                    .flush()
+                    .await
+                    .map_err(|error| RexClientError::Connect(format!("Rex pong failed: {error}")))?;
+                continue;
+            }
+            Ok(Some(Ok(Message::Close(_)))) => {
+                return Err(RexClientError::Connect("Rex closed the control connection".to_owned()));
+            }
+            Ok(Some(Ok(_))) => continue,
+            Ok(Some(Err(error))) => {
+                return Err(RexClientError::Connect(format!(
+                    "Rex control connection failed: {error}"
+                )));
+            }
+            Ok(None) => {
+                return Err(RexClientError::Connect("Rex control connection ended".to_owned()));
+            }
+        };
+        if let Some(inbound) = parse_inbound(text.as_str())? {
+            return Ok(inbound);
+        }
+    }
+}
+
+async fn send_text(socket: &mut WebSocketStream<UnixStream>, text: String) -> Result<(), RexClientError> {
+    socket
+        .send(Message::Text(text.into()))
+        .await
+        .map_err(|error| RexClientError::Connect(format!("failed to write Rex control message: {error}")))
+}
+
+fn publish_event(shared: &Arc<Shared>, event: RexEvent) {
+    let item = Ok(event);
+    let mut replay = lock(&shared.replay);
+    replay.push(item.clone());
+    if replay.len() > MAX_REPLAY_EVENTS {
+        let _ = replay.remove(0);
+    }
+    let _ = shared.events.send(item);
+}
+
+async fn shutdown_signal(shutdown: &Weak<Shutdown>) {
+    loop {
+        let notify = {
+            let Some(shutdown) = shutdown.upgrade() else {
+                return;
+            };
+            if shutdown.dropped.load(Ordering::Acquire) {
+                return;
+            }
+            Arc::clone(&shutdown.notify)
+        };
+        let notified = notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if shutdown.upgrade().is_none() {
+            return;
+        }
+        notified.await;
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}

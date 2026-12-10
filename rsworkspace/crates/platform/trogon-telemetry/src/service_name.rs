@@ -25,6 +25,7 @@ pub enum ServiceName {
     ChannelDownloaderSlack,
     TrogonDeciderNatsServer,
     TrogonEgressProxy,
+    RexNats,
 }
 
 impl ServiceName {
@@ -52,6 +53,7 @@ impl ServiceName {
             Self::ChannelDownloaderSlack => "channel-downloader-slack",
             Self::TrogonDeciderNatsServer => "trogon-decider-nats-server",
             Self::TrogonEgressProxy => "trogon-egress-proxy",
+            Self::RexNats => "rex-nats",
         }
     }
 }

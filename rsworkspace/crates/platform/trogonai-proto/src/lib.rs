@@ -17,6 +17,7 @@
     feature = "decider",
     feature = "peers",
     feature = "grpc-nats-micro",
+    feature = "rex",
     feature = "policy",
     feature = "model-access",
     feature = "audit",
@@ -82,9 +83,13 @@ pub use crate::r#gen::trogon::nats;
     feature = "schedules",
     feature = "decider",
     feature = "grpc-nats-micro",
+    feature = "rex",
     feature = "policy"
 ))]
 pub mod google;
+
+#[cfg(feature = "rex")]
+pub use crate::r#gen::trogonai::rex;
 
 #[cfg(any(feature = "policy", feature = "evaluation"))]
 pub use crate::r#gen::trogonai::policy;

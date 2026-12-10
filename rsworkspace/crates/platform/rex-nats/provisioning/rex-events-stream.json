@@ -1,0 +1,17 @@
+{
+  "name": "REX_EVENTS",
+  "subjects": ["rex.v1.host.*.events.>"],
+  "retention": "limits",
+  "max_consumers": -1,
+  "max_msgs": -1,
+  "max_bytes": 10737418240,
+  "max_age": 604800000000000,
+  "max_msg_size": 1048576,
+  "storage": "file",
+  "discard": "old",
+  "num_replicas": 3,
+  "duplicate_window": 120000000000,
+  "allow_rollup_hdrs": false,
+  "deny_delete": false,
+  "deny_purge": false
+}
