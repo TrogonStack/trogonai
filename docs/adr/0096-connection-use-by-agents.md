@@ -35,10 +35,13 @@ date: 2026-11-03
 > - Decision 10's confirmation key is an Ed25519 key each workload replica
 >   generates and registers alongside its attested registration, never its
 >   SVID key, and the relay reads it from that registration and loads grants
->   per request instead of holding one. A workload grant records the provider
->   account connector control checked at issuance; the signed context also
->   carries the provider account of the file being fetched, and the relay
->   refuses a request whose account differs from the grant's. For the `BOUNDED_DOWNLOAD_HTTPS_V1` profile the
+>   per request instead of holding one. It loads each request's grant by the
+>   `grant_ref` that the context's `ProxyBindingRef` already carries, because
+>   per-replica grants make a binding alone ambiguous, and nonce consumption
+>   stays keyed by (grant, invocation id). A workload grant records the provider
+>   account connector control checked at issuance; the signed context gains the
+>   `file_import_id` and the provider account of the file being fetched, and the
+>   relay refuses a request whose account differs from the grant's. For the `BOUNDED_DOWNLOAD_HTTPS_V1` profile the
 >   proof, still valid for at most 60 seconds, is checked once at admission; a
 >   transfer admitted under it runs until the earlier of the profile's 120
 >   second ceiling and grant expiry, not until proof expiry. The finite profile

@@ -134,13 +134,28 @@ through that connection:
 - Live connection, permit and generation checks still revoke use within the
   bounded-live rule of [ADR#0096](./0096-connection-use-by-agents.md); a grant's remaining lifetime cannot override
   them.
+- A grant names the connection's `ConnectionRef` as it was at issuance.
+  `UpgradeConnector` gives the same connection id a new `ConnectionRef`
+  ([ADR#0092](./0092-third-party-connection-model.md), section 4), and the relay refuses a grant whose
+  `configuration_digest` is no longer current. The Files worker resolves the
+  current `ConnectionRef` from the import's recorded `connection` before
+  each fetch ([ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md), section 4) and, when it differs from the grant's,
+  obtains a new grant for it first.
 
 The `file_import_id` a request serves, and the provider account of that
 import's `ProviderFileRef`, travel in the signed `ProxyRequestContext`
 (`Trogon-Connection-Context`) of [ADR#0096](./0096-connection-use-by-agents.md) Decision 10, covered by the request
-signature. The relay records both in its audit facts. The import id is
-attribution, not authority: the relay does not check it against the path. The
-provider account is checked (section 5).
+signature, as two new fields beside its `binding_ref` and `invocation_id`.
+The grant a request uses is named by the context's existing
+`binding_ref.grant_ref` (`ProxyBindingRef` carries a `ConnectionGrantRef` and
+a `ProxyBindingId`), not by a binding alone: grants are per replica, so one
+binding has several live grants, and only the grant reference says which one
+signed the request. For a workload grant, the `ConnectionGrantRef`'s
+`resource_parent` is the custody project (section 1).
+
+The relay records the import id and the provider account in its audit facts.
+The import id is attribution, not authority: the relay does not check it
+against the path. The provider account is checked (section 5).
 
 ### 3. Connector control issues a workload grant only under an explicit permit and a provider-account match
 
@@ -221,7 +236,7 @@ connection of the same release, in the same custody project, which the release
 explicitly supports. It serves release-asset storage redirects only. There is
 one anonymous connection per custody project, and Files picks it by resolving
 it from the credentialed connection's project when it follows a redirect; the
-import records only the credentialed connection. Files receives its own
+import records only the credentialed connection, by its resource name. Files receives its own
 FILE_IMPORT workload grants on that connection, under a permit that names it,
 and custody is never contacted for them. Its ceiling lists only the release's
 approved public storage hosts. It has no provider account, so its grants
@@ -245,13 +260,14 @@ is the accepted cost of not minting a grant per file.
 ### 5. The relay admits many grants, loaded per request
 
 A relay process stops being configured with one grant. It loads each request's
-grant by the `ProxyBindingRef` and grant reference the request's signed context
-names, from the grant history it already reads for live checks, and admits the
-request when:
+grant by the `grant_ref` inside the `ProxyBindingRef` of the request's signed
+context, from the grant history it already reads for live checks, and admits
+the request when:
 
 - the grant is Activated, unexpired, and its holder is one the relay serves;
-- the proxy binding in the grant equals one of the bindings the relay is
-  configured to serve, and the request's signature verifies under the grant's
+- the proxy binding in the grant equals the context's `binding_id` and is one
+  of the bindings the relay is configured to serve, and the request's
+  signature verifies under the grant's
   confirmation key thumbprint, with that key obtained from attested service
   state;
 - the request matches the grant's `authority_ceiling.http_requests`;
@@ -259,6 +275,10 @@ request when:
   context names that same account;
 - the live permit, connection standing and authorization generation checks of
   [ADR#0096](./0096-connection-use-by-agents.md) Decision 4 pass.
+
+Nonce consumption keeps [ADR#0096](./0096-connection-use-by-agents.md) Decision 10's key, the pair (grant,
+`invocation_id`), with the grant taken from that same `grant_ref`, so two
+replicas' grants over one binding never share a replay namespace.
 
 The per-process configuration (`RelayProcessConfig` today: `listen`, `tls`,
 `owner_fence`, `tenant`, `binding`, `grant`, `authorization_generation`,
