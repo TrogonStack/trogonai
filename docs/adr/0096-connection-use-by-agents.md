@@ -7,19 +7,39 @@ date: 2026-11-03
 
 # ADR#0096: An Agent Uses a Connection Through an Authorized HTTP Proxy That Injects Credentials Held by Custody
 
-> **Amended by [ADR#0109](./0109-workload-held-connection-grants.md)
-> (2026-12-10).** A ConnectionGrant's holder is either a Session execution
-> attempt, as described here, or an attested platform workload acting for a
-> declared purpose, the first being Files' `FILE_IMPORT`. For a workload holder:
-> Decision 2's attempt binding, Session project `resource_parent` and Session
-> grant stream are replaced by a per-connection grant in the connection's
-> custody project, renewable while the workload's attestation holds; Decision 3
-> gains a workload `PolicySubject` with permit purposes; Decision 4 step 1
-> authenticates the workload and its grant instead of a Session, attempt and
-> plan digest; Decision 9's audit facts name the workload, purpose and
-> `file_import_id` instead of a Session and agent; and Decision 10's
-> confirmation key is held by the workload, with the relay loading grants per
-> request instead of holding one.
+> **Amended by [ADR#0109](./0109-workload-held-connection-grants.md) and
+> [ADR#0110](./0110-bounded-download-relay-transport-profile.md) (2026-12-10).** A ConnectionGrant's holder is either a
+> Session execution attempt, as described here, or an attested platform
+> workload acting for a declared purpose, the first being Files'
+> `FILE_IMPORT`. For a workload holder:
+>
+> - Decision 2's attempt binding, Session project `resource_parent` and Session
+>   grant stream are replaced by per-connection, per-replica grants in the
+>   connection's custody project, renewable while the workload's attestation
+>   holds. "Grants activate only after the execution attempt is Ready" is
+>   replaced by activation once the issuance checks pass while the workload's
+>   attested registration is live, and revocation when it ends.
+> - Decision 2's rule that only an `Authentication.none` connection omits the
+>   credential role is unchanged: anonymous storage hops use a separate
+>   anonymous connection of the same release, never an anonymous binding on a
+>   credentialed connection.
+> - Decision 3 gains a workload `PolicySubject` with permit purposes, and the
+>   live Session egress policy check is replaced by the release's FILE_IMPORT
+>   hosts for the binding and the platform egress policy of the workload role.
+> - Decision 4 step 1 authenticates the workload and its grant instead of a
+>   Session, attempt and plan digest; admission accepts the workload holder in
+>   place of `session_id`, `execution_attempt_id` and `plan_digest`, and still
+>   requires `authority_ceiling`.
+> - Decision 9's audit facts name the workload, purpose and `file_import_id`
+>   instead of a Session and agent.
+> - Decision 10's confirmation key is held by each workload replica and read
+>   from its attested registration, and the relay loads grants per request
+>   instead of holding one. For the `BOUNDED_DOWNLOAD_HTTPS_V1` profile the
+>   proof, still valid for at most 60 seconds, is checked once at admission; a
+>   transfer admitted under it runs until the earlier of the profile's 120
+>   second ceiling and grant expiry, not until proof expiry. The finite profile
+>   keeps the rule unchanged, and its 30 second operation fits inside the proof
+>   window.
 
 > Contract status: the protobuf drafts now define the authenticated HTTPS
 > relay profile, binding, use modes and safe audit metadata described here.

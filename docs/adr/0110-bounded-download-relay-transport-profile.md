@@ -59,7 +59,7 @@ cannot select it.
 | Bound | Default | Ceiling |
 | --- | --- | --- |
 | Response content | 25 MiB | 100 MiB |
-| Entire relay operation | 120 seconds | 120 seconds, and never past grant expiry |
+| Entire relay operation | 120 seconds from admission | 120 seconds, and never past grant expiry |
 | Minimum throughput | 64 KiB/s averaged over a sliding 10 second window, checked from 10 seconds after the response headers | Platform policy may raise the floor, never remove it |
 | Connection establishment | 5 seconds | 5 seconds |
 | Header sections and fields | As the finite profile | As the finite profile |
@@ -67,8 +67,15 @@ cannot select it.
 The response cap is the smaller of the binding's value and the caller's
 declared limit (the import's `max_bytes`). A `Content-Length` over the cap
 fails before the body is read; a body that grows past the cap is aborted at the
-byte that crosses it. The deadline is the earliest of 120 seconds from relay
-ingress, proof expiry, grant expiry and cancellation. The throughput watchdog
+byte that crosses it.
+
+The request proof is checked once, at relay admission, under the validity of
+at most 60 seconds that [ADR#0096](./0096-connection-use-by-agents.md) Decision 10 sets; it authenticates the request,
+not the stream, and its expiry does not cut a transfer already admitted, as
+the note on [ADR#0096](./0096-connection-use-by-agents.md) records for this profile. After admission the deadline is the
+earliest of 120 seconds from admission, grant expiry and cancellation, and
+live revocation of the grant or connection still aborts the transfer under
+the bounded-live rule. The throughput watchdog
 aborts a transfer whose rate over its window falls below the floor, so a
 trickling provider cannot hold a slot and a grant for the full deadline. The
 default floor only stops trickles; a 100 MiB file still needs about 0.9 MB/s to
@@ -132,10 +139,12 @@ never moves to another origin.
 - **Same host.** The caller may re-invoke the relay on the same binding for the
   new path, which is checked against the grant's ceiling again.
 - **Another host.** The caller may follow the hop only to a host on the
-  release's approved storage list, through an anonymous binding that carries no
-  credential role, under that binding's own FILE_IMPORT grant ([ADR#0109](./0109-workload-held-connection-grants.md)). The
-  credential is dropped, and the hop is still a bounded download under this
-  profile, with its own verdict.
+  release's approved storage list, through a binding that carries no
+  credential role on the separate anonymous connection of the same release,
+  under that binding's own FILE_IMPORT grant ([ADR#0109](./0109-workload-held-connection-grants.md), section 4). The
+  credentialed connection has no anonymous binding, since a credential role is
+  absent only for `Authentication.none`. The credential is dropped, and the hop
+  is still a bounded download under this profile, with its own verdict.
 - Anything else fails as `UNSUPPORTED_SOURCE`.
 
 A cross-host `Location` is often a signed, short-lived URL that grants access by
@@ -170,10 +179,10 @@ limit and the same overall deadline.
   5. The asset's published digest, where present, is checked against the
   verdict ([ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md), section 8).
 - **GitHub user attachments in public repositories.** The attachment URL is
-  fetched anonymously, on an anonymous binding for GitHub's attachment host,
-  and its storage redirect is followed under section 5. Attachments in private
-  repositories have no stable API and are future work ([ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md), section 13);
-  until then they fail as `UNSUPPORTED_SOURCE`.
+  fetched anonymously, on the anonymous connection's binding for GitHub's
+  attachment host, and its storage redirect is followed under section 5.
+  Attachments in private repositories have no stable API and are future work
+  ([ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md), section 13); until then they fail as `UNSUPPORTED_SOURCE`.
 
 ### 7. Failures map onto the Files reasons
 

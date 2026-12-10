@@ -1,5 +1,13 @@
 # Connector Security Profile
 
+> **Proposed workload grants:** draft [ADR#0109](../adr/0109-workload-held-connection-grants.md) lets the attested Files workload
+> of [ADR#0108](../adr/0108-files-domain-owns-provider-file-import-and-storage.md) hold FILE_IMPORT grants under the connection's custody project,
+> one per connection, binding and worker replica, each at most five minutes and
+> renewable while its attestation holds. A relay process still serves one
+> tenant, but loads grants per request instead of holding one. Draft
+> [ADR#0110](../adr/0110-bounded-download-relay-transport-profile.md) adds a bounded download profile admitted only for those grants. This
+> profile changes when those ADRs are accepted.
+
 This profile fixes conservative deployment and operational defaults for draft
 ADRs0092-0096. Values below are platform design decisions, not limits prescribed
 by an RFC or a claim of compliance. They remain subject to implementation and

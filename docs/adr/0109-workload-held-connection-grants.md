@@ -29,8 +29,11 @@ code cannot express that:
   A workload has no Session project.
 - The relay's authoritative admission
   (`trogon-connector-relay/src/execution/ingress_admission.rs`, `observe`)
-  refuses a grant whose `session_id`, `execution_attempt_id` or `plan_digest`
-  is absent.
+  refuses a grant whose `session_id`, `execution_attempt_id`, `plan_digest` or
+  `authority_ceiling` is absent.
+- A grant activates only once its execution attempt is Ready, and the proxy
+  checks every request against live Session egress policy ([ADR#0096](./0096-connection-use-by-agents.md),
+  Decisions 2 and 3). A workload has neither.
 - A relay process is configured with exactly one tenant, one `ProxyBinding`,
   one `ConnectionGrantRef`, one grant expiry, one confirmation thumbprint and
   one confirmation JWK (`RelayProcessConfig` in `process_config.rs`), and
@@ -40,6 +43,13 @@ code cannot express that:
   upstream host and one transport profile. A provider's file flow spans hosts:
   Slack's API host for `files.info` and its file host for the download; GitHub's
   API host for release assets and anonymous storage hosts for the redirect.
+- A `ProxyBinding`'s `credential_role` is absent only for
+  `Authentication.none`, in which case custody is never contacted
+  (`proxy.proto`), and a release's anonymous entries exist only when it
+  explicitly supports `Authentication.none`
+  ([connector binding integration](../reference/connector-binding-integration.md)).
+  A credentialed connection therefore has no anonymous binding for a storage
+  host.
 - A connection permit's `PolicySubject` is an `AgentId` or a hierarchy node.
   No subject names a platform workload.
 - Attested workload registrations carry a `WorkloadRole` of `EgressProxy`,
@@ -81,6 +91,19 @@ its own, and the custody project is the one whose administrators govern the
 connection and whose permit, or whose owner's permit, admitted the use. The
 canonical name keeps its shape, `projects/{project}/connection-grants/{grant}`.
 
+Two Session-only rules of [ADR#0096](./0096-connection-use-by-agents.md) get workload replacements:
+
+- **Activation.** In place of "active only once the execution attempt is
+  Ready", a workload grant is Activated by connector control as soon as the
+  issuance checks of section 3 pass while the workload's [ADR#0098](./0098-attested-workload-identity.md) registration
+  is live. It is revoked when that registration ends or its attestation lapses,
+  as well as by the permit, standing and generation checks every grant has.
+- **Egress.** In place of the live Session egress policy check, the relay
+  checks the logical upstream against the release's FILE_IMPORT hosts for the
+  grant's binding (section 4) and the platform egress policy of the Files
+  `WorkloadRole`. A workload grant has no Session whose policy could widen or
+  narrow that.
+
 ### 2. One grant per connection, purpose and binding, renewable while attestation holds
 
 A workload grant is not per file. Files holds at most one live grant for each
@@ -88,8 +111,13 @@ A workload grant is not per file. Files holds at most one live grant for each
 through that connection:
 
 - A grant names one `proxy_binding`, so a connection whose FILE_IMPORT rules
-  span several bindings (an API host, a file host, an anonymous storage host)
-  receives one grant per binding, issued together under the same checks.
+  span several bindings (an API host and a file host) receives one grant per
+  binding, issued together under the same checks.
+- Grants are per worker replica. Each replica holds its own attested key under
+  [ADR#0098](./0098-attested-workload-identity.md), and a grant's confirmation thumbprint names exactly one key, so
+  replicas never share a confirmation key; a deployment of N replicas holds up
+  to N grants per (connection, binding). The holder's workload principal is
+  the replica's attested identity.
 - Expiry is at most five minutes. The Files worker may renew a grant before it
   expires for as long as its [ADR#0098](./0098-attested-workload-identity.md) attestation holds; each renewal reruns
   every issuance check of section 3 and never extends a grant past the
@@ -154,9 +182,23 @@ as [ADR#0096](./0096-connection-use-by-agents.md) Decision 3 intersects release,
 | Slack | API host, finite profile | GET `/api/files.info` |
 | Slack | File host | GET `/files-pri/` |
 | GitHub | API host, finite profile | GET `/repos/` (release assets by owner and name), GET `/repositories/` (resolving a renamed repository) |
-| GitHub | Anonymous storage and attachment hosts | GET under each approved host's download prefix |
+| GitHub | Anonymous storage and attachment hosts, on the anonymous connection | GET under each approved host's download prefix |
 
-Only GET is ever allowed. The download profile is the finite profile in
+Only GET is ever allowed.
+
+Anonymous hops never use a credentialed connection. A binding without a
+credential role exists only on a connection whose authentication is
+`Authentication.none` ([ADR#0096](./0096-connection-use-by-agents.md), Decision 2), so the GitHub storage and
+attachment hosts are served by a separate anonymous connection of the same
+release, in the same custody project, which the release explicitly supports.
+Files receives its own FILE_IMPORT workload grants on that connection, under a
+permit that names it, and custody is never contacted for them. Its ceiling
+lists only the release's approved public storage and attachment hosts, and it
+has no provider account, so the provider-account check of section 3 does not
+apply to it; the credentialed connection's check still decides which
+repository's files are requested. This keeps [ADR#0096](./0096-connection-use-by-agents.md)'s rule that a credential
+role is absent only for `Authentication.none`, at the price of a second
+connection per GitHub custody project. The download profile is the finite profile in
 version 1 and `BOUNDED_DOWNLOAD_HTTPS_V1` once [ADR#0110](./0110-bounded-download-relay-transport-profile.md) ships.
 
 Containment comes from these fixed ceilings, the provider-account check, the
@@ -183,9 +225,31 @@ request when:
 - the live permit, connection standing and authorization generation checks of
   [ADR#0096](./0096-connection-use-by-agents.md) Decision 4 pass.
 
-Its per-process configuration keeps the tenant, the listener, the bindings it
-serves and its authority, journal and broker endpoints. Grant, expiry and
-confirmation key become per-request data. Tenant isolation of relay processes
+The per-process configuration (`RelayProcessConfig` today: `listen`, `tls`,
+`owner_fence`, `tenant`, `binding`, `grant`, `authorization_generation`,
+`grant_expires_at`, `grant_thumbprint`, `confirmation_jwk`, `profile`,
+`restrictions`, `response_policy`) splits by owner:
+
+| Field | Becomes |
+| --- | --- |
+| `listen`, `tls`, `owner_fence`, `tenant`, `profile` | Per process, unchanged |
+| `binding` | Per process, as the set of bindings the relay serves |
+| `grant`, `grant_expires_at`, `grant_thumbprint` | Per grant, read from the grant history the request names |
+| `authorization_generation` | Per connection, read from connection state and compared with the grant's |
+| `restrictions` | Per grant, as its `authority_ceiling.http_requests` intersected with the binding's release rules |
+| `response_policy` | Per binding, from the pinned release |
+| `confirmation_jwk` | Per grant holder, as below |
+
+The relay reads a workload holder's public confirmation key from attested
+service state, the [ADR#0098](./0098-attested-workload-identity.md) registration of the holder's workload principal, and
+checks that its thumbprint equals the grant's. It never takes a key, or a key
+URL, from the caller. A Session holder's key comes from the same registration
+state for its supervisor.
+
+Admission (`ingress_admission.rs`) accepts either holder: for a
+`WorkloadHolder` it requires the workload principal and purpose in place of
+`session_id`, `execution_attempt_id` and `plan_digest`, and still requires
+`authority_ceiling`. Tenant isolation of relay processes
 ([connector security profile](../reference/connector-security-profile.md)) is
 unchanged: one relay process still serves one tenant.
 
@@ -237,6 +301,10 @@ five-minute lifetime for slow starts.
 - `PolicySubject`, the connection permit contract and `WorkloadRole` gain
   workload subjects, purposes and a Files role, which every reader must handle.
 - Connector releases gain FILE_IMPORT rules per binding.
+- A GitHub custody project whose files Files imports holds a second,
+  anonymous connection for storage and attachment hosts.
+- Grants scale with worker replicas as well as connections, since each replica
+  holds its own confirmation key.
 
 ## References
 
@@ -249,5 +317,6 @@ five-minute lifetime for slow starts.
 - [ADR#0108: Files Domain](./0108-files-domain-owns-provider-file-import-and-storage.md)
 - [ADR#0110: Bounded Download Relay Transport Profile](./0110-bounded-download-relay-transport-profile.md)
 - [Connection HTTP Proxy](../reference/connection-http-proxy.md)
+- [Connector Binding Integration](../reference/connector-binding-integration.md)
 - [Connector Resource Parents](../reference/connector-resource-parents.md)
 - [Connector Security Profile](../reference/connector-security-profile.md)
