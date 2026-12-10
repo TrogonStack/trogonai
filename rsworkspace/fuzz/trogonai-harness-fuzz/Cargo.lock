@@ -2352,10 +2352,7 @@ name = "trogonai-harness-interaction"
 version = "0.0.1"
 dependencies = [
  "async-trait",
- "futures-executor",
- "futures-util",
  "thiserror 2.0.21",
- "trogonai-harness-auth",
  "trogonai-harness-commands",
  "trogonai-harness-config",
  "trogonai-harness-contracts",
@@ -2363,13 +2360,11 @@ dependencies = [
  "trogonai-harness-host",
  "trogonai-harness-images",
  "trogonai-harness-input",
- "trogonai-harness-permissions",
  "trogonai-harness-session",
  "trogonai-harness-skills",
  "trogonai-harness-text",
  "trogonai-harness-tooling",
  "trogonai-harness-types",
- "trogonai-harness-upgrade",
  "trogonai-harness-workspace",
 ]
 
