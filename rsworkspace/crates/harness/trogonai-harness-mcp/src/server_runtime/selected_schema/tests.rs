@@ -80,3 +80,29 @@ fn truncated_server_instructions_produce_a_notice() {
     assert!(payload.notice.is_some());
     assert!(payload.model_output.contains("context_limit"));
 }
+
+#[test]
+fn the_model_is_shown_a_schema_without_its_generated_titles() {
+    let tool = McpTool {
+        input_schema_json: r#"{"properties":{"to":{"description":"Who gets it.","title":"To","type":"string"}},"title":"Input schema for `send`","type":"object"}"#.to_owned(),
+        ..sample_tool()
+    };
+    let result = project(
+        &tool,
+        None,
+        Limits {
+            server_instructions: bound(1024),
+            selected_schema: bound(4096),
+        },
+    );
+    let ToolSchemaResult::Selected(payload) = result else {
+        panic!("expected a selected schema");
+    };
+    assert!(
+        payload.model_output.ends_with(
+            r#""inputSchema":{"properties":{"to":{"description":"Who gets it.","type":"string"}},"type":"object"}}"#
+        ),
+        "{}",
+        payload.model_output
+    );
+}
