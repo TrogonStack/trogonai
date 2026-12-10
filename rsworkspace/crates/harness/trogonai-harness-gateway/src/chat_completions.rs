@@ -19,7 +19,7 @@ use crate::chat_completions_protocol::{
 use crate::chat_completions_reducer::ChatCompletionsStreamSink;
 use crate::model_catalog::{CatalogEntry, CatalogFailureError, CatalogRequest, FailureCategory};
 use crate::stream_decode::{bounded, decode_body};
-use crate::stream_failure::{StreamFailureKind, failure_kind};
+use crate::stream_failure::{StreamFailureKind, refusal_kind};
 
 pub use crate::chat_stream_types::{
     ChatStreamError, ChatStreamFailure, ChatStreamOutcome, ConfiguredAuth, ConfiguredModelMetadata, ConfiguredProtocol,
@@ -645,7 +645,7 @@ async fn post<T: HttpTransport>(
     if !response.is_success() {
         let refusal = read_refusal(timing, cancel, caller_deadline, response).await?;
         return Ok(OpenChatStream::Refused(ChatStreamFailure {
-            kind: failure_kind(refusal.status),
+            kind: refusal_kind(refusal.status, &refusal.raw),
             refused_with: Some(refusal.status),
             detail: with_setting_hint(spec, &refusal, refusal.redacted(token)),
             retry_after_seconds: refusal.retry_after_seconds,
