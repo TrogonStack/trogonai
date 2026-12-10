@@ -6,14 +6,14 @@ use std::time::Duration;
 use board_domain::gateway_ingress::{
     BindGatewayLocation, DismissGatewayPoison, ExpireGatewayPoison, GatewayBinding, GatewayBindingEvent,
     GatewayBindingState, GatewayIngressError, GatewayIngressEvent, GatewayIngressState, GatewayIntegration,
-    GatewayPoisonDelivery, GatewayPoisonReplayOutcome, ProviderLocation, RecordGatewayPoison, ReplayGatewayPoison,
-    UnbindGatewayLocation, gateway_binding_stream_id, gateway_poison_stream_id, poison_record_replayable,
-    poison_record_resolved,
+    GatewayPoisonDelivery, GatewayPoisonReplayOutcome, LocateGatewayPoison, ProviderLocation, RecordGatewayPoison,
+    ReplayGatewayPoison, UnbindGatewayLocation, gateway_binding_stream_id, gateway_poison_stream_id,
+    poison_record_replayable, poison_record_resolved,
 };
-use trogon_decider::Evolve;
+use trogon_decider::{EventData, EventDecode, Evolve};
 use trogon_decider_nats::{
     JetStreamStore, SnapshotStoreError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
-    SubjectScopeError, SubjectState, read_snapshot, subject_current_position,
+    SubjectScopeError, SubjectState, TROGON_EVENT_TYPE, read_snapshot, subject_current_position,
 };
 use trogon_decider_runtime::{
     CommandError, CommandExecution, ConflictRetryLimit, DiscardAndReplaySnapshotFailure, EventDecodeOutcome,
@@ -106,7 +106,9 @@ impl From<PoisonCommandError> for anyhow::Error {
 }
 
 /// Runs one poison decider through `CommandExecution`. A duplicate of a
-/// command id that already landed counts as success.
+/// command id that already landed counts as success. Yields the store
+/// position of the last event the command appended, or `None` for a
+/// duplicate.
 macro_rules! execute_gateway_poison {
     ($store:expr, $command:expr, $actor:expr, $command_id:expr) => {{
         async {
@@ -126,14 +128,14 @@ macro_rules! execute_gateway_poison {
             )
             .await;
             match result {
-                Ok(_) => Ok(()),
+                Ok(executed) => Ok(Some(executed.stream_position.as_u64())),
                 Err(CommandError::Decide(error)) | Err(CommandError::Evolve(error)) => {
                     Err(PoisonCommandError::Domain(error))
                 }
                 Err(error) => {
                     let error = anyhow::Error::from(error);
                     if is_duplicate_event_id(&error) {
-                        Ok(())
+                        Ok(None)
                     } else {
                         Err(PoisonCommandError::Other(error))
                     }
@@ -335,10 +337,40 @@ impl Store {
         reason: &str,
         retention: Duration,
     ) -> Result<()> {
-        let command_id = gateway_poison_command_id(integration, &delivery.delivery_id);
-        let command = RecordGatewayPoison::new(integration.clone(), delivery, reason, clock_ms()?, retention);
+        let delivery_id = delivery.delivery_id.clone();
+        let recorded_at_ms = clock_ms()?;
+        let command_id = gateway_poison_command_id(integration, &delivery_id, recorded_at_ms);
+        let command = RecordGatewayPoison::new(integration.clone(), delivery, reason, recorded_at_ms, retention);
         match execute_gateway_poison!(self, &command, "gateway-ingress", command_id) {
-            Ok(()) | Err(PoisonCommandError::Domain(GatewayIngressError::AlreadyRecorded)) => Ok(()),
+            // The recorded event is the last one the decision appends, so the
+            // append position is that event's own position.
+            Ok(Some(event_sequence)) => {
+                if let Err(error) = self
+                    .locate_gateway_poison(integration, &delivery_id, recorded_at_ms, event_sequence)
+                    .await
+                {
+                    tracing::warn!(%error, %integration, delivery_id, "gateway poison event position was not noted; replay will read the stream");
+                }
+                Ok(())
+            }
+            Ok(None) | Err(PoisonCommandError::Domain(GatewayIngressError::AlreadyRecorded)) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    async fn locate_gateway_poison(
+        &self,
+        integration: &GatewayIntegration,
+        delivery_id: &str,
+        recorded_at_ms: u64,
+        event_sequence: u64,
+    ) -> Result<()> {
+        let command = LocateGatewayPoison::new(integration.clone(), delivery_id, recorded_at_ms, event_sequence);
+        let command_id = gateway_poison_action_command_id(integration, delivery_id, recorded_at_ms, "locate", 0);
+        match execute_gateway_poison!(self, &command, "gateway-ingress", command_id) {
+            Ok(_)
+            | Err(PoisonCommandError::Domain(GatewayIngressError::AlreadyLocated))
+            | Err(PoisonCommandError::Domain(GatewayIngressError::NotRecorded)) => Ok(()),
             Err(error) => Err(error.into()),
         }
     }
@@ -371,31 +403,47 @@ impl Store {
         delivery_id: &str,
     ) -> Result<()> {
         self.authorize_gateway_poison_manager(caller)?;
+        // The record's own recording time keeps a dismissal of a delivery
+        // recorded again apart from the dismissal of its earlier record.
+        let recorded_at_ms = self
+            .gateway_poison_state_for(&gateway_poison_stream_id(integration))
+            .await?
+            .record(delivery_id)
+            .ok_or(GatewayIngressError::NotRecorded)?
+            .recorded_at_ms;
         let command = DismissGatewayPoison::new(integration.clone(), delivery_id, clock_ms()?);
-        let command_id = gateway_poison_action_command_id(integration, delivery_id, "dismiss", 0);
-        execute_gateway_poison!(self, &command, caller.actor(), command_id).map_err(Into::into)
+        let command_id = gateway_poison_action_command_id(integration, delivery_id, recorded_at_ms, "dismiss", 0);
+        execute_gateway_poison!(self, &command, caller.actor(), command_id)
+            .map(drop)
+            .map_err(Into::into)
     }
 
-    /// Records how one replay attempt settled.
+    /// Records how one replay attempt of the record written at
+    /// `recorded_at_ms` settled.
     pub(crate) async fn settle_gateway_poison_replay(
         &self,
         caller: &Caller,
         integration: &GatewayIntegration,
-        delivery_id: &str,
+        record: &state_v1::GatewayPoisonRecord,
         attempt: u64,
         outcome: GatewayPoisonReplayOutcome,
     ) -> Result<()> {
+        let delivery_id = record.delivery_id.as_str();
         let command = ReplayGatewayPoison::new(integration.clone(), delivery_id, attempt, outcome, clock_ms()?);
-        let command_id = gateway_poison_action_command_id(integration, delivery_id, "replay", attempt);
-        execute_gateway_poison!(self, &command, caller.actor(), command_id).map_err(Into::into)
+        let command_id =
+            gateway_poison_action_command_id(integration, delivery_id, record.recorded_at_ms, "replay", attempt);
+        execute_gateway_poison!(self, &command, caller.actor(), command_id)
+            .map(drop)
+            .map_err(Into::into)
     }
 
-    /// Prunes the integration's poison records whose retention has elapsed.
-    /// Returns whether any record was pruned.
+    /// Prunes the integration's poison records whose retention has elapsed,
+    /// one capped batch at a time. Returns whether any record was pruned, so
+    /// a caller clearing a backlog runs it again until it returns `false`.
     pub async fn expire_gateway_poison(&self, integration: &GatewayIntegration) -> Result<bool> {
         let command = ExpireGatewayPoison::new(integration.clone(), clock_ms()?);
         match execute_gateway_poison!(self, &command, "gateway-ingress", None) {
-            Ok(()) => Ok(true),
+            Ok(_) => Ok(true),
             Err(PoisonCommandError::Domain(GatewayIngressError::NothingExpired)) => Ok(false),
             Err(error) => Err(error.into()),
         }
@@ -420,6 +468,18 @@ impl Store {
         );
         ensure!(!poison_record_resolved(&record), GatewayIngressError::AlreadyResolved);
         ensure!(poison_record_replayable(&record), GatewayIngressError::NotReplayable);
+        if record.recorded_event_sequence != 0 {
+            let kept = self
+                .gateway_poison_event_at(&stream_id, record.recorded_event_sequence)
+                .await?
+                .filter(|recorded| {
+                    recorded.delivery_id == delivery_id && recorded.recorded_at_ms == record.recorded_at_ms
+                })
+                .ok_or(GatewayIngressError::NotReplayable)?;
+            return Ok((record, kept));
+        }
+        // Records noted before their event position was kept, or whose
+        // position was never noted, fall back to reading the stream.
         let store = self.gateway_poison_store()?;
         let events = store
             .read_stream(ReadStreamRequest {
@@ -440,6 +500,35 @@ impl Store {
             .filter(|recorded| recorded.recorded_at_ms == record.recorded_at_ms)
             .ok_or(GatewayIngressError::NotReplayable)?;
         Ok((record, kept))
+    }
+
+    /// Reads the recording event at one store position of a poison stream.
+    /// `None` when that position holds no recording event of the stream.
+    pub(crate) async fn gateway_poison_event_at(
+        &self,
+        stream_id: &str,
+        sequence: u64,
+    ) -> Result<Option<v1::GatewayPoisonRecorded>> {
+        let raw = match self.stream.get_raw_message(sequence).await {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == jetstream::stream::RawMessageErrorKind::NoMessageFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let subject = format!(
+            "{}{stream_id}",
+            SubjectScope::new(GATEWAY_INGRESS_SUBJECT_SCOPE)?.as_prefix()
+        );
+        let Some(event_type) = raw.headers.get(TROGON_EVENT_TYPE) else {
+            return Ok(None);
+        };
+        if raw.subject.as_str() != subject {
+            return Ok(None);
+        }
+        let decoded = GatewayIngressEvent::decode(EventData::new(event_type.as_str(), &raw.payload))?.into_decoded();
+        Ok(match decoded.and_then(|event| event.event) {
+            Some(GatewayIngressEventCase::PoisonRecorded(recorded)) => Some(*recorded),
+            _ => None,
+        })
     }
 
     /// Reads the poison records for one integration that are still within

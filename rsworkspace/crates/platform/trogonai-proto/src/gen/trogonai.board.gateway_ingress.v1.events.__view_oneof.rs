@@ -69,5 +69,10 @@ pub mod gateway_ingress_event {
                 super::super::super::super::__buffa::view::GatewayPoisonExpiredView<'a>,
             >,
         ),
+        PoisonLocated(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::GatewayPoisonLocatedView<'a>,
+            >,
+        ),
     }
 }

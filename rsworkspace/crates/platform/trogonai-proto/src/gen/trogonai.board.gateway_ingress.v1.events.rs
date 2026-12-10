@@ -1322,6 +1322,14 @@ impl ::buffa::Message for GatewayIngressEvent {
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
+                __buffa::oneof::gateway_ingress_event::Event::PoisonLocated(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
             }
         }
         ::buffa::saturate_size(size)
@@ -1370,6 +1378,14 @@ impl ::buffa::Message for GatewayIngressEvent {
                 __buffa::oneof::gateway_ingress_event::Event::PoisonExpired(x) => {
                     ::buffa::types::put_len_delimited_header(
                         5u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::gateway_ingress_event::Event::PoisonLocated(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        6u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -1494,6 +1510,28 @@ impl ::buffa::Message for GatewayIngressEvent {
                     ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
                     self.event = ::core::option::Option::Some(
                         __buffa::oneof::gateway_ingress_event::Event::PoisonExpired(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::gateway_ingress_event::Event::PoisonLocated(
+                        ref mut existing,
+                    ),
+                ) = self.event
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.event = ::core::option::Option::Some(
+                        __buffa::oneof::gateway_ingress_event::Event::PoisonLocated(
                             ::buffa::alloc::boxed::Box::new(val),
                         ),
                     );
@@ -1647,6 +1685,30 @@ impl<'de> ::serde::Deserialize<'de> for GatewayIngressEvent {
                                 }
                                 __oneof_event = Some(
                                     __buffa::oneof::gateway_ingress_event::Event::PoisonExpired(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
+                        "poisonLocated" | "poison_located" => {
+                            let v: ::core::option::Option<GatewayPoisonLocated> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            GatewayPoisonLocated,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_event.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'event'",
+                                        ),
+                                    );
+                                }
+                                __oneof_event = Some(
+                                    __buffa::oneof::gateway_ingress_event::Event::PoisonLocated(
                                         ::buffa::alloc::boxed::Box::new(v),
                                     ),
                                 );
@@ -2677,5 +2739,151 @@ pub const __GATEWAY_POISON_EXPIRED_JSON_ANY: ::buffa::type_registry::JsonAnyEntr
     type_url: "type.googleapis.com/trogonai.board.gateway_ingress.v1.GatewayPoisonExpired",
     to_json: ::buffa::type_registry::any_to_json::<GatewayPoisonExpired>,
     from_json: ::buffa::type_registry::any_from_json::<GatewayPoisonExpired>,
+    is_wkt: false,
+};
+/// GatewayPoisonLocated notes the store position of the event that recorded a
+/// delivery, so a replay can read that one event instead of the whole stream.
+/// `recorded_at_ms` names the record it belongs to, so a position noted for an
+/// earlier record of the same delivery is never applied to a later one.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct GatewayPoisonLocated {
+    /// Field 1: `delivery_id`
+    #[serde(
+        rename = "deliveryId",
+        alias = "delivery_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub delivery_id: ::buffa::alloc::string::String,
+    /// Field 2: `recorded_at_ms`
+    #[serde(
+        rename = "recordedAtMs",
+        alias = "recorded_at_ms",
+        with = "::buffa::json_helpers::uint64"
+    )]
+    pub recorded_at_ms: u64,
+    /// Field 3: `event_sequence`
+    #[serde(
+        rename = "eventSequence",
+        alias = "event_sequence",
+        with = "::buffa::json_helpers::uint64"
+    )]
+    pub event_sequence: u64,
+}
+impl ::core::fmt::Debug for GatewayPoisonLocated {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("GatewayPoisonLocated")
+            .field("delivery_id", &self.delivery_id)
+            .field("recorded_at_ms", &self.recorded_at_ms)
+            .field("event_sequence", &self.event_sequence)
+            .finish()
+    }
+}
+impl GatewayPoisonLocated {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.gateway_ingress.v1.GatewayPoisonLocated";
+}
+::buffa::impl_default_instance!(GatewayPoisonLocated);
+impl ::buffa::MessageName for GatewayPoisonLocated {
+    const PACKAGE: &'static str = "trogonai.board.gateway_ingress.v1";
+    const NAME: &'static str = "GatewayPoisonLocated";
+    const FULL_NAME: &'static str = "trogonai.board.gateway_ingress.v1.GatewayPoisonLocated";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.gateway_ingress.v1.GatewayPoisonLocated";
+}
+impl ::buffa::Message for GatewayPoisonLocated {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.delivery_id) as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.recorded_at_ms) as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.event_sequence) as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.delivery_id, buf);
+        ::buffa::types::put_uint64_field(2u32, self.recorded_at_ms, buf);
+        ::buffa::types::put_uint64_field(3u32, self.event_sequence, buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.delivery_id, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.recorded_at_ms = ::buffa::types::decode_uint64(buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.event_sequence = ::buffa::types::decode_uint64(buf)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.delivery_id.clear();
+        self.recorded_at_ms = 0u64;
+        self.event_sequence = 0u64;
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for GatewayPoisonLocated {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __GATEWAY_POISON_LOCATED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.gateway_ingress.v1.GatewayPoisonLocated",
+    to_json: ::buffa::type_registry::any_to_json::<GatewayPoisonLocated>,
+    from_json: ::buffa::type_registry::any_from_json::<GatewayPoisonLocated>,
     is_wkt: false,
 };

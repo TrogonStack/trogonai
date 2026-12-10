@@ -130,6 +130,15 @@ fn poison_resolution_events_round_trip_with_public_kinds() {
             "gateway.poison_expired",
             <v1::GatewayPoisonExpired as buffa::MessageName>::FULL_NAME,
         ),
+        (
+            GatewayIngressEventCase::PoisonLocated(Box::new(v1::GatewayPoisonLocated {
+                delivery_id: "Ev01".into(),
+                recorded_at_ms: 1_000,
+                event_sequence: 42,
+            })),
+            "gateway.poison_located",
+            <v1::GatewayPoisonLocated as buffa::MessageName>::FULL_NAME,
+        ),
     ];
     for (case, kind, full_name) in events {
         let event = v1::GatewayIngressEvent { event: Some(case) };

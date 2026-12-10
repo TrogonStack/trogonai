@@ -603,6 +603,17 @@ pub struct GatewayPoisonRecord {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
     )]
     pub replay_attempts: u64,
+    /// Store position of the event that recorded this record. Zero until noted,
+    /// in which case replay finds the event by reading the stream.
+    ///
+    /// Field 12: `recorded_event_sequence`
+    #[serde(
+        rename = "recordedEventSequence",
+        alias = "recorded_event_sequence",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub recorded_event_sequence: u64,
 }
 impl ::core::fmt::Debug for GatewayPoisonRecord {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -618,6 +629,7 @@ impl ::core::fmt::Debug for GatewayPoisonRecord {
             .field("resolution", &self.resolution)
             .field("resolved_at_ms", &self.resolved_at_ms)
             .field("replay_attempts", &self.replay_attempts)
+            .field("recorded_event_sequence", &self.recorded_event_sequence)
             .finish()
     }
 }
@@ -682,6 +694,12 @@ impl ::buffa::Message for GatewayPoisonRecord {
                 += 1u64
                     + ::buffa::types::uint64_encoded_len(self.replay_attempts) as u64;
         }
+        if self.recorded_event_sequence != 0u64 {
+            size
+                += 1u64
+                    + ::buffa::types::uint64_encoded_len(self.recorded_event_sequence)
+                        as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -718,6 +736,9 @@ impl ::buffa::Message for GatewayPoisonRecord {
         }
         if self.replay_attempts != 0u64 {
             ::buffa::types::put_uint64_field(11u32, self.replay_attempts, buf);
+        }
+        if self.recorded_event_sequence != 0u64 {
+            ::buffa::types::put_uint64_field(12u32, self.recorded_event_sequence, buf);
         }
     }
     fn merge_field(
@@ -810,6 +831,13 @@ impl ::buffa::Message for GatewayPoisonRecord {
                 )?;
                 self.replay_attempts = ::buffa::types::decode_uint64(buf)?;
             }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.recorded_event_sequence = ::buffa::types::decode_uint64(buf)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -828,6 +856,7 @@ impl ::buffa::Message for GatewayPoisonRecord {
         self.resolution = ::buffa::EnumValue::from(0);
         self.resolved_at_ms = 0u64;
         self.replay_attempts = 0u64;
+        self.recorded_event_sequence = 0u64;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for GatewayPoisonRecord {

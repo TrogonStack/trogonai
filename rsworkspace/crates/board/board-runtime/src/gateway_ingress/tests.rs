@@ -650,3 +650,131 @@ async fn replay_reads_an_oversized_body_back_from_the_gateway_stream() -> Result
     assert_eq!(calls.lock().unwrap().calls.len(), 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_replay_to_an_unbound_location_fails_and_stays_replayable_once_bound() -> Result<()> {
+    let (_broker, _js, store) = poison_store().await?;
+    record(&store, "Ev01", Duration::from_secs(60)).await?;
+    store
+        .unbind_gateway_location(&manager(), &integration(), &location())
+        .await?;
+    let executor = TestExecutor::default();
+    let calls = executor.state.clone();
+    let replayer = ingress(&store, executor).replayer();
+
+    let outcome = replayer.replay(&manager(), &integration(), "Ev01").await?;
+
+    assert!(
+        matches!(
+            &outcome,
+            GatewayPoisonReplayOutcome::Failed { reason }
+                if reason.contains("replay 1") && reason.contains("no Board binding for slack channel T01/C01")
+        ),
+        "{outcome:?}"
+    );
+    assert!(calls.lock().unwrap().calls.is_empty());
+    let listed = store.list_gateway_poison(&manager(), &integration()).await?;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].replay_attempts, 1);
+
+    create_board(&store, OTHER_BOARD).await?;
+    store
+        .bind_gateway_location(&manager(), integration(), location(), OTHER_BOARD)
+        .await?;
+    let outcome = replayer.replay(&manager(), &integration(), "Ev01").await?;
+    assert_eq!(outcome, GatewayPoisonReplayOutcome::Succeeded);
+    assert_eq!(calls.lock().unwrap().calls.len(), 1);
+    assert!(store.list_gateway_poison(&manager(), &integration()).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_body_that_can_no_longer_be_read_back_settles_as_a_failed_attempt() -> Result<()> {
+    let (_broker, js, store) = poison_store().await?;
+    let body = vec![b'a'; MAX_RETAINED_POISON_PAYLOAD_BYTES + 1];
+    let other = vec![b'b'; MAX_RETAINED_POISON_PAYLOAD_BYTES + 1];
+    let sequence = js
+        .publish("slack-support.event.message", other.into())
+        .await?
+        .await?
+        .sequence;
+    for (delivery_id, stream_sequence) in [("EvChanged", sequence), ("EvGone", sequence + 100)] {
+        store
+            .record_gateway_poison(
+                &integration(),
+                poison_delivery(delivery_id, &body, stream_sequence),
+                "retry exhausted",
+                Duration::from_secs(60),
+            )
+            .await?;
+    }
+    let executor = TestExecutor::default();
+    let calls = executor.state.clone();
+    let replayer = ingress(&store, executor).replayer();
+
+    let changed = replayer.replay(&manager(), &integration(), "EvChanged").await?;
+    let gone = replayer.replay(&manager(), &integration(), "EvGone").await?;
+
+    assert!(
+        matches!(&changed, GatewayPoisonReplayOutcome::Failed { reason } if reason.contains("recorded digest")),
+        "{changed:?}"
+    );
+    assert!(
+        matches!(&gone, GatewayPoisonReplayOutcome::Failed { reason } if reason.contains("no longer holds")),
+        "{gone:?}"
+    );
+    assert!(calls.lock().unwrap().calls.is_empty());
+    let listed = store.list_gateway_poison(&manager(), &integration()).await?;
+    assert_eq!(listed.len(), 2);
+    assert!(listed.iter().all(|record| record.replay_attempts == 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_record_notes_where_its_event_is_and_replay_reads_it_from_there() -> Result<()> {
+    let (_broker, _js, store) = poison_store().await?;
+    record(&store, "Ev01", Duration::from_secs(60)).await?;
+    record(&store, "Ev02", Duration::from_secs(60)).await?;
+
+    let records = store.gateway_poison_records(&integration()).await?;
+    let sequences = records
+        .iter()
+        .map(|record| record.recorded_event_sequence)
+        .collect::<Vec<_>>();
+    assert!(sequences.iter().all(|sequence| *sequence != 0), "{sequences:?}");
+    assert_ne!(sequences[0], sequences[1]);
+    let stream_id = board_domain::gateway_ingress::gateway_poison_stream_id(&integration());
+    for record in &records {
+        let kept = store
+            .gateway_poison_event_at(&stream_id, record.recorded_event_sequence)
+            .await?
+            .expect("the noted position holds the recording event");
+        assert_eq!(kept.delivery_id, record.delivery_id);
+        assert_eq!(kept.recorded_at_ms, record.recorded_at_ms);
+    }
+    let unrelated = store
+        .gateway_poison_event_at("poison-unrelated", records[0].recorded_event_sequence)
+        .await?;
+    assert!(unrelated.is_none());
+
+    let replayer = ingress(&store, TestExecutor::default()).replayer();
+    let outcome = replayer.replay(&manager(), &integration(), "Ev02").await?;
+    assert_eq!(outcome, GatewayPoisonReplayOutcome::Succeeded);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_delivery_recorded_again_after_expiry_can_be_dismissed_again() -> Result<()> {
+    let (_broker, _js, store) = poison_store().await?;
+    record(&store, "Ev01", Duration::from_millis(300)).await?;
+    store.dismiss_gateway_poison(&manager(), &integration(), "Ev01").await?;
+    sleep(Duration::from_millis(350)).await;
+
+    record(&store, "Ev01", Duration::from_secs(60)).await?;
+    let listed = store.list_gateway_poison(&manager(), &integration()).await?;
+    assert_eq!(listed.len(), 1, "the delivery is recorded again");
+    store.dismiss_gateway_poison(&manager(), &integration(), "Ev01").await?;
+
+    assert!(store.list_gateway_poison(&manager(), &integration()).await?.is_empty());
+    Ok(())
+}

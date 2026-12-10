@@ -55,6 +55,7 @@ message GatewayIngressEvent {
     GatewayPoisonReplayed poison_replayed = 3;
     GatewayPoisonReplayFailed poison_replay_failed = 4;
     GatewayPoisonExpired poison_expired = 5;
+    GatewayPoisonLocated poison_located = 6;
   }
 }
 
@@ -111,4 +112,14 @@ message GatewayPoisonReplayFailed {
 // GatewayPoisonExpired prunes a record once its retention has elapsed.
 message GatewayPoisonExpired {
   string delivery_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// GatewayPoisonLocated notes the store position of the event that recorded a
+// delivery, so a replay can read that one event instead of the whole stream.
+// `recorded_at_ms` names the record it belongs to, so a position noted for an
+// earlier record of the same delivery is never applied to a later one.
+message GatewayPoisonLocated {
+  string delivery_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 recorded_at_ms = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 event_sequence = 3 [features.field_presence = LEGACY_REQUIRED];
 }

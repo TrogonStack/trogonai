@@ -355,11 +355,18 @@ pub fn gateway_binding_command_id(
     CommandId::derive(&BINDING_NAMESPACE, &key)
 }
 
-/// Deterministic id for a poison record command.
-pub fn gateway_poison_command_id(integration: &GatewayIntegration, delivery_id: &str) -> CommandId {
+/// Deterministic id for a poison record command. `recorded_at_ms` tells a
+/// delivery recorded again, after its earlier record expired, apart from a
+/// repeat of the earlier recording.
+pub fn gateway_poison_command_id(
+    integration: &GatewayIntegration,
+    delivery_id: &str,
+    recorded_at_ms: u64,
+) -> CommandId {
     let mut key = Vec::new();
     integration_key(&mut key, integration);
     append_key(&mut key, delivery_id.as_bytes());
+    key.extend_from_slice(&recorded_at_ms.to_be_bytes());
     CommandId::derive(&POISON_NAMESPACE, &key)
 }
 
@@ -380,16 +387,21 @@ pub fn gateway_replay_command_id(
     CommandId::derive(&REPLAY_NAMESPACE, &key)
 }
 
-/// Deterministic id for an operator action on a poison record.
+/// Deterministic id for an action on one poison record. `recorded_at_ms`
+/// names the record, so an action on a delivery recorded again after its
+/// earlier record expired is not mistaken for a repeat of an action on that
+/// earlier record.
 pub fn gateway_poison_action_command_id(
     integration: &GatewayIntegration,
     delivery_id: &str,
+    recorded_at_ms: u64,
     action: &str,
     attempt: u64,
 ) -> CommandId {
     let mut key = Vec::new();
     integration_key(&mut key, integration);
     append_key(&mut key, delivery_id.as_bytes());
+    key.extend_from_slice(&recorded_at_ms.to_be_bytes());
     append_key(&mut key, action.as_bytes());
     key.extend_from_slice(&attempt.to_be_bytes());
     CommandId::derive(&POISON_NAMESPACE, &key)

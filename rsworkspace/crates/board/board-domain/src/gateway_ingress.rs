@@ -23,7 +23,7 @@ pub use v1::{GatewayBindingEvent, GatewayIngressEvent, ProviderIntegration as Pr
 mod constants;
 pub use constants::{
     DEFAULT_GATEWAY_POISON_RETENTION, GATEWAY_BINDING_STREAM_PREFIX, GATEWAY_INGRESS_SUBJECT_SCOPE,
-    GATEWAY_POISON_STREAM_PREFIX, MAX_RETAINED_POISON_PAYLOAD_BYTES,
+    GATEWAY_POISON_STREAM_PREFIX, MAX_GATEWAY_POISON_EXPIRIES_PER_DECISION, MAX_RETAINED_POISON_PAYLOAD_BYTES,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -56,6 +56,8 @@ pub enum GatewayIngressError {
     ReplayAttemptConflict,
     #[error("no gateway poison record has expired")]
     NothingExpired,
+    #[error("the gateway poison record's event position is already noted")]
+    AlreadyLocated,
     #[error("invalid gateway ingress event")]
     InvalidEvent,
 }
@@ -176,6 +178,15 @@ impl ProviderLocation {
         match self {
             Self::SlackChannel { .. } => "slack_channel",
             Self::GitHubRepository { .. } => "github_repository",
+        }
+    }
+}
+
+impl std::fmt::Display for ProviderLocation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SlackChannel { team_id, channel_id } => write!(f, "slack channel {team_id}/{channel_id}"),
+            Self::GitHubRepository { repository_id } => write!(f, "github repository {repository_id}"),
         }
     }
 }
@@ -580,13 +591,25 @@ impl GatewayIngressState {
             .filter(move |record| !poison_record_expired(record, now_ms))
     }
 
-    /// Delivery ids whose retention has elapsed at `now_ms`.
-    pub fn expired_delivery_ids(&self, now_ms: u64) -> Vec<String> {
-        self.0
+    /// Delivery ids whose retention has elapsed at `now_ms`, at most `limit`
+    /// of them. `first` comes first when it has expired, whatever the limit,
+    /// so a delivery recorded again always prunes its own earlier record.
+    pub fn expired_delivery_ids(&self, now_ms: u64, first: Option<&str>, limit: usize) -> Vec<String> {
+        let first = first.filter(|id| {
+            self.record(id)
+                .is_some_and(|record| poison_record_expired(record, now_ms))
+        });
+        let rest = self
+            .0
             .poison_records
             .iter()
-            .filter(|record| poison_record_expired(record, now_ms))
-            .map(|record| record.delivery_id.clone())
+            .filter(|record| poison_record_expired(record, now_ms) && Some(record.delivery_id.as_str()) != first)
+            .map(|record| record.delivery_id.clone());
+        first
+            .map(str::to_owned)
+            .into_iter()
+            .chain(rest)
+            .take(limit.max(usize::from(first.is_some())))
             .collect()
     }
 
@@ -756,14 +779,22 @@ impl Evolve<GatewayIngressEvent> for GatewayIngressState {
                 }
                 Ok(self)
             }
+            Some(GatewayIngressEventCase::PoisonLocated(located)) => {
+                let record = self.record_mut(&located.delivery_id)?;
+                if located.event_sequence == 0 || record.recorded_at_ms != located.recorded_at_ms {
+                    return Err(GatewayIngressError::InvalidEvent);
+                }
+                record.recorded_event_sequence = located.event_sequence;
+                Ok(self)
+            }
             None => Err(GatewayIngressError::InvalidEvent),
         }
     }
 }
 
-fn expired_events(state: &GatewayIngressState, now_ms: u64) -> Vec<GatewayIngressEvent> {
+fn expired_events(state: &GatewayIngressState, now_ms: u64, first: Option<&str>) -> Vec<GatewayIngressEvent> {
     state
-        .expired_delivery_ids(now_ms)
+        .expired_delivery_ids(now_ms, first, MAX_GATEWAY_POISON_EXPIRIES_PER_DECISION)
         .into_iter()
         .map(|delivery_id| GatewayIngressEvent {
             event: Some(GatewayIngressEventCase::PoisonExpired(Box::new(
@@ -773,9 +804,17 @@ fn expired_events(state: &GatewayIngressState, now_ms: u64) -> Vec<GatewayIngres
         .collect()
 }
 
-fn with_expired(state: &GatewayIngressState, now_ms: u64, first: GatewayIngressEvent) -> Events<GatewayIngressEvent> {
-    let mut events = expired_events(state, now_ms);
-    events.push(first);
+/// Prepends up to [`MAX_GATEWAY_POISON_EXPIRIES_PER_DECISION`] expiries to
+/// `last`, the event the command itself writes. `own` names a delivery whose
+/// expired record must be pruned in this decision.
+fn with_expired(
+    state: &GatewayIngressState,
+    now_ms: u64,
+    own: Option<&str>,
+    last: GatewayIngressEvent,
+) -> Events<GatewayIngressEvent> {
+    let mut events = expired_events(state, now_ms, own);
+    events.push(last);
     let first = events.remove(0);
     Events::from_first(first, events)
 }
@@ -893,7 +932,12 @@ impl Decider for RecordGatewayPoison {
                 },
             ))),
         };
-        Ok(Decision::events(with_expired(state, command.recorded_at_ms, recorded)))
+        Ok(Decision::events(with_expired(
+            state,
+            command.recorded_at_ms,
+            Some(&command.delivery.delivery_id),
+            recorded,
+        )))
     }
 }
 
@@ -942,7 +986,7 @@ impl Decider for DismissGatewayPoison {
                 },
             ))),
         };
-        Ok(Decision::events(with_expired(state, command.now_ms, dismissed)))
+        Ok(Decision::events(with_expired(state, command.now_ms, None, dismissed)))
     }
 }
 
@@ -1026,11 +1070,14 @@ impl Decider for ReplayGatewayPoison {
             }
         };
         let event = GatewayIngressEvent { event: Some(event) };
-        Ok(Decision::events(with_expired(state, command.now_ms, event)))
+        Ok(Decision::events(with_expired(state, command.now_ms, None, event)))
     }
 }
 
-/// Prunes every poison record whose retention has elapsed.
+/// Prunes poison records whose retention has elapsed, at most
+/// [`MAX_GATEWAY_POISON_EXPIRIES_PER_DECISION`] per decision. Run it again
+/// until it reports [`GatewayIngressError::NothingExpired`] to clear a larger
+/// backlog.
 #[derive(Clone, Debug)]
 pub struct ExpireGatewayPoison {
     pub stream_id: String,
@@ -1064,9 +1111,75 @@ impl Decider for ExpireGatewayPoison {
             return Err(GatewayIngressError::StreamMismatch);
         }
         state.check_integration(&command.integration)?;
-        Events::from_vec(expired_events(state, command.now_ms))
+        Events::from_vec(expired_events(state, command.now_ms, None))
             .map(Decision::events)
             .ok_or(GatewayIngressError::NothingExpired)
+    }
+}
+
+/// Notes the store position of the event that recorded a delivery, so replay
+/// reads that one event directly.
+#[derive(Clone, Debug)]
+pub struct LocateGatewayPoison {
+    pub stream_id: String,
+    pub integration: GatewayIntegration,
+    pub delivery_id: String,
+    pub recorded_at_ms: u64,
+    pub event_sequence: u64,
+}
+
+impl LocateGatewayPoison {
+    pub fn new(
+        integration: GatewayIntegration,
+        delivery_id: impl Into<String>,
+        recorded_at_ms: u64,
+        event_sequence: u64,
+    ) -> Self {
+        Self {
+            stream_id: gateway_poison_stream_id(&integration),
+            integration,
+            delivery_id: delivery_id.into(),
+            recorded_at_ms,
+            event_sequence,
+        }
+    }
+}
+
+impl Decider for LocateGatewayPoison {
+    type StreamId = str;
+    type State = GatewayIngressState;
+    type Event = GatewayIngressEvent;
+    type DecideError = GatewayIngressError;
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+
+    fn stream_id(&self) -> &str {
+        &self.stream_id
+    }
+
+    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        if command.stream_id != gateway_poison_stream_id(&command.integration) {
+            return Err(GatewayIngressError::StreamMismatch);
+        }
+        if command.event_sequence == 0 {
+            return Err(GatewayIngressError::InvalidEvent);
+        }
+        state.check_integration(&command.integration)?;
+        let record = state
+            .record(&command.delivery_id)
+            .filter(|record| record.recorded_at_ms == command.recorded_at_ms)
+            .ok_or(GatewayIngressError::NotRecorded)?;
+        if record.recorded_event_sequence != 0 {
+            return Err(GatewayIngressError::AlreadyLocated);
+        }
+        Ok(Decision::event(GatewayIngressEvent {
+            event: Some(GatewayIngressEventCase::PoisonLocated(Box::new(
+                v1::GatewayPoisonLocated {
+                    delivery_id: command.delivery_id.clone(),
+                    recorded_at_ms: command.recorded_at_ms,
+                    event_sequence: command.event_sequence,
+                },
+            ))),
+        }))
     }
 }
 

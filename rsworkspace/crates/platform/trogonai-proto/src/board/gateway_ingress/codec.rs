@@ -47,6 +47,7 @@ pub const fn gateway_ingress_event_kind(event: &GatewayIngressEventCase) -> &'st
         GatewayIngressEventCase::PoisonReplayed(_) => "gateway.poison_replayed",
         GatewayIngressEventCase::PoisonReplayFailed(_) => "gateway.poison_replay_failed",
         GatewayIngressEventCase::PoisonExpired(_) => "gateway.poison_expired",
+        GatewayIngressEventCase::PoisonLocated(_) => "gateway.poison_located",
     }
 }
 
@@ -101,6 +102,7 @@ impl EventEncode for v1::GatewayIngressEvent {
             Some(GatewayIngressEventCase::PoisonReplayed(inner)) => Ok(inner.encode_to_vec()),
             Some(GatewayIngressEventCase::PoisonReplayFailed(inner)) => Ok(inner.encode_to_vec()),
             Some(GatewayIngressEventCase::PoisonExpired(inner)) => Ok(inner.encode_to_vec()),
+            Some(GatewayIngressEventCase::PoisonLocated(inner)) => Ok(inner.encode_to_vec()),
             None => Err(GatewayIngressEventPayloadError::MissingEvent),
         }
     }
@@ -115,6 +117,7 @@ impl EventDecode for v1::GatewayIngressEvent {
             .or_else(|| decode_event_case::<v1::GatewayPoisonReplayed, GatewayIngressEventCase>(&event))
             .or_else(|| decode_event_case::<v1::GatewayPoisonReplayFailed, GatewayIngressEventCase>(&event))
             .or_else(|| decode_event_case::<v1::GatewayPoisonExpired, GatewayIngressEventCase>(&event))
+            .or_else(|| decode_event_case::<v1::GatewayPoisonLocated, GatewayIngressEventCase>(&event))
         else {
             return Ok(EventDecodeOutcome::Skipped);
         };
@@ -134,6 +137,7 @@ impl EventType for v1::GatewayIngressEvent {
             Some(GatewayIngressEventCase::PoisonReplayed(_)) => Ok(event_type::<v1::GatewayPoisonReplayed>()),
             Some(GatewayIngressEventCase::PoisonReplayFailed(_)) => Ok(event_type::<v1::GatewayPoisonReplayFailed>()),
             Some(GatewayIngressEventCase::PoisonExpired(_)) => Ok(event_type::<v1::GatewayPoisonExpired>()),
+            Some(GatewayIngressEventCase::PoisonLocated(_)) => Ok(event_type::<v1::GatewayPoisonLocated>()),
             None => Err(GatewayIngressEventPayloadError::MissingEvent),
         }
     }

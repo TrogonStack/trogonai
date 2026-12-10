@@ -2608,6 +2608,37 @@ impl<'a> ::buffa::MessageView<'a> for GatewayIngressEventView<'a> {
                     );
                 }
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                if let Some(
+                    super::super::__buffa::view::oneof::gateway_ingress_event::Event::PoisonLocated(
+                        ref mut existing,
+                    ),
+                ) = view.event
+                {
+                    ::buffa::MessageView::merge_into_view(
+                        &mut **existing,
+                        sub,
+                        __sub_ctx,
+                    )?;
+                } else {
+                    view.event = Some(
+                        super::super::__buffa::view::oneof::gateway_ingress_event::Event::PoisonLocated(
+                            ::buffa::alloc::boxed::Box::new(
+                                <super::super::__buffa::view::GatewayPoisonLocatedView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            ),
+                        ),
+                    );
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -2683,6 +2714,15 @@ impl<'a> ::buffa::MessageView<'a> for GatewayIngressEventView<'a> {
                                     ),
                                 )
                             }
+                            super::super::__buffa::view::oneof::gateway_ingress_event::Event::PoisonLocated(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::gateway_ingress_event::Event::PoisonLocated(
+                                    ::buffa::alloc::boxed::Box::new(
+                                        v.to_owned_from_source(__buffa_src)?,
+                                    ),
+                                )
+                            }
                         },
                     )
                 }
@@ -2741,6 +2781,16 @@ impl<'a> ::buffa::ViewEncode<'a> for GatewayIngressEventView<'a> {
                             + inner as u64;
                 }
                 super::super::__buffa::view::oneof::gateway_ingress_event::Event::PoisonExpired(
+                    x,
+                ) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                super::super::__buffa::view::oneof::gateway_ingress_event::Event::PoisonLocated(
                     x,
                 ) => {
                     let __slot = __cache.reserve();
@@ -2814,6 +2864,16 @@ impl<'a> ::buffa::ViewEncode<'a> for GatewayIngressEventView<'a> {
                     );
                     x.write_to(__cache, buf);
                 }
+                super::super::__buffa::view::oneof::gateway_ingress_event::Event::PoisonLocated(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        6u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
             }
         }
     }
@@ -2862,6 +2922,11 @@ impl<'__a> ::serde::Serialize for GatewayIngressEventView<'__a> {
                     v,
                 ) => {
                     __map.serialize_entry("poisonExpired", v)?;
+                }
+                super::super::__buffa::view::oneof::gateway_ingress_event::Event::PoisonLocated(
+                    v,
+                ) => {
+                    __map.serialize_entry("poisonLocated", v)?;
                 }
             }
         }
@@ -5112,6 +5177,334 @@ impl ::buffa::HasMessageView for super::super::GatewayPoisonExpired {
     type ViewHandle = GatewayPoisonExpiredOwnedView;
 }
 impl ::serde::Serialize for GatewayPoisonExpiredOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// GatewayPoisonLocated notes the store position of the event that recorded a
+/// delivery, so a replay can read that one event instead of the whole stream.
+/// `recorded_at_ms` names the record it belongs to, so a position noted for an
+/// earlier record of the same delivery is never applied to a later one.
+#[derive(Clone, Debug, Default)]
+pub struct GatewayPoisonLocatedView<'a> {
+    /// Field 1: `delivery_id`
+    pub delivery_id: &'a str,
+    /// Field 2: `recorded_at_ms`
+    pub recorded_at_ms: u64,
+    /// Field 3: `event_sequence`
+    pub event_sequence: u64,
+    #[doc(hidden)]
+    pub __buffa_required_seen_0: u64,
+}
+impl<'a> GatewayPoisonLocatedView<'a> {
+    /**Whether required field `delivery_id` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_delivery_id(&self) -> bool {
+        self.__buffa_required_seen_0 & 1u64 != 0
+    }
+    /**Whether required field `recorded_at_ms` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_recorded_at_ms(&self) -> bool {
+        self.__buffa_required_seen_0 & 2u64 != 0
+    }
+    /**Whether required field `event_sequence` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_event_sequence(&self) -> bool {
+        self.__buffa_required_seen_0 & 4u64 != 0
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for GatewayPoisonLocatedView<'a> {
+    type Owned = super::super::GatewayPoisonLocated;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.delivery_id = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 1u64;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.recorded_at_ms = ::buffa::types::decode_uint64(&mut cur)?;
+                view.__buffa_required_seen_0 |= 2u64;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.event_sequence = ::buffa::types::decode_uint64(&mut cur)?;
+                view.__buffa_required_seen_0 |= 4u64;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<
+        super::super::GatewayPoisonLocated,
+        ::buffa::DecodeError,
+    > {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<
+        super::super::GatewayPoisonLocated,
+        ::buffa::DecodeError,
+    > {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::GatewayPoisonLocated {
+            delivery_id: self.delivery_id.to_string(),
+            recorded_at_ms: self.recorded_at_ms,
+            event_sequence: self.event_sequence,
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for GatewayPoisonLocatedView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.delivery_id) as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.recorded_at_ms) as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.event_sequence) as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.delivery_id, buf);
+        ::buffa::types::put_uint64_field(2u32, self.recorded_at_ms, buf);
+        ::buffa::types::put_uint64_field(3u32, self.event_sequence, buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for GatewayPoisonLocatedView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            __map.serialize_entry("deliveryId", self.delivery_id)?;
+        }
+        {
+            __map
+                .serialize_entry(
+                    "recordedAtMs",
+                    &::buffa::json_helpers::ProtoJson(&self.recorded_at_ms),
+                )?;
+        }
+        {
+            __map
+                .serialize_entry(
+                    "eventSequence",
+                    &::buffa::json_helpers::ProtoJson(&self.event_sequence),
+                )?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for GatewayPoisonLocatedView<'a> {
+    const PACKAGE: &'static str = "trogonai.board.gateway_ingress.v1";
+    const NAME: &'static str = "GatewayPoisonLocated";
+    const FULL_NAME: &'static str = "trogonai.board.gateway_ingress.v1.GatewayPoisonLocated";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.gateway_ingress.v1.GatewayPoisonLocated";
+}
+::buffa::impl_default_view_instance!(GatewayPoisonLocatedView);
+::buffa::impl_view_reborrow!(GatewayPoisonLocatedView);
+/** Self-contained, `'static` owned view of a `GatewayPoisonLocated` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`GatewayPoisonLocatedView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`GatewayPoisonLocatedView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct GatewayPoisonLocatedOwnedView(
+    ::buffa::OwnedView<GatewayPoisonLocatedView<'static>>,
+);
+impl GatewayPoisonLocatedOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            GatewayPoisonLocatedOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            GatewayPoisonLocatedOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::GatewayPoisonLocated,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            GatewayPoisonLocatedOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`GatewayPoisonLocatedView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &GatewayPoisonLocatedView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::GatewayPoisonLocated {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `delivery_id`
+    #[must_use]
+    pub fn delivery_id(&self) -> &'_ str {
+        self.0.reborrow().delivery_id
+    }
+    /// Field 2: `recorded_at_ms`
+    #[must_use]
+    pub fn recorded_at_ms(&self) -> u64 {
+        self.0.reborrow().recorded_at_ms
+    }
+    /// Field 3: `event_sequence`
+    #[must_use]
+    pub fn event_sequence(&self) -> u64 {
+        self.0.reborrow().event_sequence
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<GatewayPoisonLocatedView<'static>>>
+for GatewayPoisonLocatedOwnedView {
+    fn from(inner: ::buffa::OwnedView<GatewayPoisonLocatedView<'static>>) -> Self {
+        GatewayPoisonLocatedOwnedView(inner)
+    }
+}
+impl ::core::convert::From<GatewayPoisonLocatedOwnedView>
+for ::buffa::OwnedView<GatewayPoisonLocatedView<'static>> {
+    fn from(wrapper: GatewayPoisonLocatedOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<GatewayPoisonLocatedView<'static>>>
+for GatewayPoisonLocatedOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<GatewayPoisonLocatedView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::GatewayPoisonLocated {
+    type View<'a> = GatewayPoisonLocatedView<'a>;
+    type ViewHandle = GatewayPoisonLocatedOwnedView;
+}
+impl ::serde::Serialize for GatewayPoisonLocatedOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,

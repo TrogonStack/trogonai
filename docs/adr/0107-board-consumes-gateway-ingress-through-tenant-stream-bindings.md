@@ -93,16 +93,32 @@ digest, and what replay needs: the delivery headers, the gateway stream
 sequence, and the provider body when it is at most 256 KiB. A larger body is
 not copied into `BOARD_EVENTS`; replay reads it back from the gateway stream
 by sequence and checks it against the digest. The decider state never holds
-headers or bodies, so its snapshot stays small.
+headers or bodies, so its snapshot stays small. Once the record is written,
+Board notes the stream position of the event that recorded it, so a replay
+reads that one event instead of the whole integration history. A record whose
+position was never noted falls back to reading the history.
 
 Each record expires a fixed time after it is recorded. The default is 30 days,
 and each tenant stream binding can set its own value. Expiry is decider state,
 not a store side effect, in line with ADR#0029: an expired record stops being
 listed at once, and a prune writes one expiry event per expired record. Board
 prunes on a schedule, once an hour for each binding, and also prunes in the
-same decision whenever it records, dismisses, or settles a replay. Records
-written before retention existed have no expiry and stay until an operator
-dismisses them.
+same decision whenever it records, dismisses, or settles a replay. One
+decision is one atomic append, so it prunes at most 500 records and leaves
+room for its own event; the hourly sweep keeps pruning batches until none are
+left. A delivery recorded again after its record expired always prunes that
+earlier record in the same decision.
+
+Expiry removes the record from decider state. It does not delete the event
+that recorded the delivery. That event, with the kept headers and any inline
+body, stays in `BOARD_EVENTS` for as long as that stream's own retention keeps
+it.
+
+Records written before retention existed have no expiry and are never pruned.
+Dismissing one marks it resolved, which only hides it from the list; it stays
+in state. Such a record also kept no delivery, so it cannot be replayed. To
+act on one, dismiss it and recover the delivery from the gateway stream
+directly.
 
 Operators have three actions, exposed on the store next to binding and
 unbinding:
@@ -115,8 +131,17 @@ unbinding:
   collides with the original delivery's ids, and a replay interrupted before it
   settles reuses the same ids when it runs again. A successful attempt resolves
   the record. A failed attempt keeps the record open and replaces its reason
-  with the new failure. The attempt number in the outcome event must be the
-  record's next attempt, so two concurrent replays cannot both settle.
+  with the new failure. A delivery that names a location with no Board
+  binding, or whose body can no longer be read back or no longer matches its
+  digest, is a failed attempt too, so the record stays open and can be
+  replayed once the cause is fixed. The attempt number in the outcome event
+  must be the record's next attempt, so two concurrent replays cannot both
+  settle.
+
+The ids of the record, dismiss, and replay-outcome commands include the time
+the record was written. A delivery recorded again after its earlier record
+expired is a new record, so its actions are not mistaken for repeats of the
+earlier record's actions.
 
 All three need the tenant management role held directly by the caller, the
 same role a binding change needs. Replay also needs Board management on every
@@ -129,7 +154,15 @@ The runtime does not sequence deliveries by provider location. Every imported
 message carries a source version: the Slack message timestamp, or the GitHub
 `updated_at` plus the pull request head sha. Board skips any import older than
 the version it already holds, so a delivery that retries after later
-deliveries from the same location cannot overwrite newer state. A reply that
+deliveries from the same location cannot overwrite newer state.
+
+The guarantee is only as fine as the source version. GitHub `updated_at` has
+one-second precision, so two label changes on the same issue or pull request
+within the same second carry equal versions. Board cannot order those two
+from the version alone, and a delayed retry of the earlier one can win. Board
+accepts this rather than adding a sequencer: each label delivery carries the
+full label set, so the next label change on that issue or pull request, with
+a newer version, replaces whatever set won. A reply that
 arrives before its root retries until the root exists. If the root never
 arrives within the retry budget, the reply becomes a poison record that an
 operator can replay once the root is present.
@@ -160,8 +193,10 @@ because an inbound caller went away.
   auditable Board events. Gateway
   stream coordinates remain deployment configuration and do not pollute the
   business model.
-- Poison records past their retention are gone. An operator who needs a
-  delivery after that must recover it from the gateway stream directly.
+- Poison records past their retention are gone from state. The recording
+  event stays in `BOARD_EVENTS` under that stream's retention, but Board no
+  longer offers it for replay. An operator who needs a delivery after that
+  must recover it from the gateway stream directly.
 - Operators must provision the connector workload in the tenant and grant it
   the Board permissions its source commands need. Board refuses to invent a
   caller when that workload is not a current tenant member.

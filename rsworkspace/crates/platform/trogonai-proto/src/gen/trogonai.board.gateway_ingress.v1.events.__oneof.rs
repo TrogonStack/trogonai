@@ -129,6 +129,9 @@ pub mod gateway_ingress_event {
         PoisonExpired(
             ::buffa::alloc::boxed::Box<super::super::super::GatewayPoisonExpired>,
         ),
+        PoisonLocated(
+            ::buffa::alloc::boxed::Box<super::super::super::GatewayPoisonLocated>,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::GatewayPoisonRecorded> for Event {
@@ -186,6 +189,17 @@ pub mod gateway_ingress_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::GatewayPoisonLocated> for Event {
+        fn from(v: super::super::super::GatewayPoisonLocated) -> Self {
+            Self::PoisonLocated(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::GatewayPoisonLocated>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::GatewayPoisonLocated) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -208,6 +222,9 @@ pub mod gateway_ingress_event {
                 }
                 Self::PoisonExpired(v) => {
                     map.serialize_entry("poisonExpired", &**v)?;
+                }
+                Self::PoisonLocated(v) => {
+                    map.serialize_entry("poisonLocated", &**v)?;
                 }
             }
             map.end()

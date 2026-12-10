@@ -11,3 +11,8 @@ pub const DEFAULT_GATEWAY_POISON_RETENTION: Duration = Duration::from_secs(30 * 
 /// Largest delivery body a poison event keeps inline. A larger body is read
 /// back from the gateway stream on replay.
 pub const MAX_RETAINED_POISON_PAYLOAD_BYTES: usize = 256 * 1024;
+/// Most expired records one decision prunes. Every decision is one atomic
+/// append, and the store caps how many events one append may carry, so a
+/// large backlog is pruned over several sweeps. The cap leaves room for the
+/// event the command itself writes.
+pub const MAX_GATEWAY_POISON_EXPIRIES_PER_DECISION: usize = 500;

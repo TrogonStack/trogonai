@@ -4,9 +4,10 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use async_nats::jetstream::consumer::{AckPolicy, DeliverPolicy, PullConsumer, pull};
+use async_nats::jetstream::stream::RawMessageErrorKind;
 use async_nats::jetstream::{AckKind, Message};
 use board_domain::gateway_ingress::{
-    GatewayIngressError, GatewayIntegration, GatewayPoisonDelivery, gateway_payload_sha256,
+    GatewayIngressError, GatewayIntegration, GatewayPoisonDelivery, ProviderLocation, gateway_payload_sha256,
 };
 use futures_util::StreamExt;
 use tokio::sync::watch;
@@ -118,9 +119,11 @@ where
     /// Runs an open poison record's delivery through the translator and
     /// executor again, under command ids derived from the record and its
     /// next replay attempt. A success resolves the record; a failure keeps it
-    /// open with the new failure as its reason. The caller needs the tenant
-    /// management role and Board management on every Board the delivery
-    /// writes to; a denied replay records nothing.
+    /// open with the new failure as its reason. A delivery that can no longer
+    /// be read back, or that names a location with no Board binding, is a
+    /// failed attempt too, so the record stays open for a later replay. The
+    /// caller needs the tenant management role and Board management on every
+    /// Board the delivery writes to; a denied replay records nothing.
     pub async fn replay(
         &self,
         caller: &Caller,
@@ -135,19 +138,23 @@ where
             .find(|binding| &binding.integration == integration)
             .context("gateway integration is not consumed by this runtime")?;
         let (record, kept) = self.store.gateway_poison_for_replay(integration, delivery_id).await?;
-        let delivery = self.kept_delivery(binding, &record, kept).await?;
         let attempt = record.replay_attempts + 1;
-        let processed = translate_and_execute(
-            &self.store,
-            binding,
-            &self.translator,
-            &self.executor,
-            &self.identity,
-            &delivery,
-            Some(caller),
-            |index| gateway_replay_command_id(integration, &delivery.delivery_id, attempt, index),
-        )
-        .await;
+        let processed = match self.kept_delivery(binding, &record, kept).await? {
+            Ok(delivery) => {
+                translate_and_execute(
+                    &self.store,
+                    binding,
+                    &self.translator,
+                    &self.executor,
+                    &self.identity,
+                    &delivery,
+                    Some(caller),
+                    |index| gateway_replay_command_id(integration, &delivery.delivery_id, attempt, index),
+                )
+                .await
+            }
+            Err(reason) => Err(DeliveryError::Unreadable(reason)),
+        };
         let outcome = match processed {
             Ok(()) => GatewayPoisonReplayOutcome::Succeeded,
             Err(DeliveryError::Denied(error)) => return Err(error),
@@ -156,17 +163,20 @@ where
             },
         };
         self.store
-            .settle_gateway_poison_replay(caller, integration, delivery_id, attempt, outcome.clone())
+            .settle_gateway_poison_replay(caller, integration, &record, attempt, outcome.clone())
             .await?;
         Ok(outcome)
     }
 
+    /// Rebuilds the delivery a record kept. The outer error is a storage
+    /// failure worth retrying; the inner one says why the delivery can no
+    /// longer be read back, which settles the attempt as failed.
     async fn kept_delivery(
         &self,
         binding: &GatewayStreamBinding,
         record: &trogonai_proto::board::gateway_ingress::state_v1::GatewayPoisonRecord,
         kept: trogonai_proto::board::gateway_ingress::v1::GatewayPoisonRecorded,
-    ) -> Result<GatewayDelivery> {
+    ) -> Result<Result<GatewayDelivery, String>> {
         let mut headers = async_nats::HeaderMap::new();
         for header in &kept.headers {
             headers.append(header.name.as_str(), header.value.as_str());
@@ -174,33 +184,51 @@ where
         let payload = if kept.payload_retained {
             kept.payload
         } else {
-            let message = self
+            let stream = self
                 .store
                 .js
                 .get_stream(&binding.stream_name)
                 .await
-                .with_context(|| format!("gateway stream '{}' is unavailable", binding.stream_name))?
-                .get_raw_message(kept.stream_sequence)
-                .await
-                .map_err(|_| GatewayIngressError::NotReplayable)?;
+                .with_context(|| format!("gateway stream '{}' is unavailable", binding.stream_name))?;
+            let message = match stream.get_raw_message(kept.stream_sequence).await {
+                Ok(message) => message,
+                Err(error) if error.kind() == RawMessageErrorKind::NoMessageFound => {
+                    return Ok(Err(format!(
+                        "{}: gateway stream '{}' no longer holds sequence {}",
+                        GatewayIngressError::NotReplayable,
+                        binding.stream_name,
+                        kept.stream_sequence
+                    )));
+                }
+                Err(error) => {
+                    return Err(anyhow::Error::from(error)
+                        .context(format!("gateway stream '{}' could not be read", binding.stream_name)));
+                }
+            };
             if kept.headers.is_empty() {
                 headers = message.headers;
             }
             message.payload.to_vec()
         };
-        anyhow::ensure!(
-            gateway_payload_sha256(&payload) == record.payload_sha256,
-            GatewayIngressError::NotReplayable
-        );
-        Ok(GatewayDelivery {
+        if gateway_payload_sha256(&payload) != record.payload_sha256 {
+            return Ok(Err(format!(
+                "{}: the kept body does not match the recorded digest",
+                GatewayIngressError::NotReplayable
+            )));
+        }
+        let delivery_id = match GatewayDeliveryId::new(record.delivery_id.clone()) {
+            Ok(delivery_id) => delivery_id,
+            Err(error) => return Ok(Err(format!("{}: {error}", GatewayIngressError::NotReplayable))),
+        };
+        Ok(Ok(GatewayDelivery {
             integration: binding.integration.clone(),
-            delivery_id: GatewayDeliveryId::new(record.delivery_id.clone())?,
+            delivery_id,
             subject: record.subject.clone(),
             headers,
             payload,
             stream_sequence: kept.stream_sequence,
             delivery_count: 1,
-        })
+        }))
     }
 }
 
@@ -242,8 +270,17 @@ async fn sweep_poison(store: Store, integration: GatewayIntegration, mut shutdow
     loop {
         tokio::select! {
             _ = interval.tick() => {
-                if let Err(error) = store.expire_gateway_poison(&integration).await {
-                    tracing::warn!(%error, %integration, "gateway poison retention sweep failed");
+                // Each pass prunes one capped batch; keep going until a pass
+                // finds nothing left, so a large backlog clears in one sweep.
+                loop {
+                    match store.expire_gateway_poison(&integration).await {
+                        Ok(true) => {}
+                        Ok(false) => break,
+                        Err(error) => {
+                            tracing::warn!(%error, %integration, "gateway poison retention sweep failed");
+                            break;
+                        }
+                    }
                 }
             }
             changed = shutdown.changed() => {
@@ -514,6 +551,10 @@ enum DeliveryError {
     CommandPoison { index: usize, error: anyhow::Error },
     /// The replaying operator may not manage a Board the delivery writes to.
     Denied(anyhow::Error),
+    /// A replayed delivery names a location with no Board binding.
+    Unbound(ProviderLocation),
+    /// A replayed delivery can no longer be read back.
+    Unreadable(String),
 }
 
 impl DeliveryError {
@@ -525,6 +566,8 @@ impl DeliveryError {
             Self::Failure(failure) => failure.error().to_string(),
             Self::CommandPoison { index, error } => format!("command {index}: {error}"),
             Self::Denied(error) => error.to_string(),
+            Self::Unbound(location) => format!("no Board binding for {location}"),
+            Self::Unreadable(reason) => reason.clone(),
         }
     }
 }
@@ -556,12 +599,17 @@ where
 {
     let translated = translator.translate(delivery).await?;
     let mut planned = Vec::new();
+    let mut unbound = None;
     for (index, translated) in translated.into_iter().enumerate() {
         let Some(location_binding) = store
             .gateway_binding(&delivery.integration, &translated.location)
             .await
             .map_err(GatewayFailure::retry)?
         else {
+            if operator.is_some() {
+                unbound.get_or_insert(translated.location);
+                continue;
+            }
             tracing::info!(
                 integration = %delivery.integration,
                 location = translated.location.kind(),
@@ -586,6 +634,12 @@ where
                 Err(error) => return Err(GatewayFailure::retry(error).into()),
             }
         }
+    }
+    // A replay that skipped a location would resolve the record without
+    // applying its commands, so it fails instead and the record stays open
+    // until the location is bound again or the record is dismissed.
+    if let Some(location) = unbound {
+        return Err(DeliveryError::Unbound(location));
     }
     let mut callers = BTreeMap::<String, Option<Caller>>::new();
     for (index, board, translated) in planned {

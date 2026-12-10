@@ -46,6 +46,7 @@ pub mod __buffa {
         reg.register_json_any(super::__GATEWAY_POISON_REPLAYED_JSON_ANY);
         reg.register_json_any(super::__GATEWAY_POISON_REPLAY_FAILED_JSON_ANY);
         reg.register_json_any(super::__GATEWAY_POISON_EXPIRED_JSON_ANY);
+        reg.register_json_any(super::__GATEWAY_POISON_LOCATED_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -104,5 +105,9 @@ pub use self::__buffa::view::GatewayPoisonReplayFailedOwnedView;
 pub use self::__buffa::view::GatewayPoisonExpiredView;
 #[doc(inline)]
 pub use self::__buffa::view::GatewayPoisonExpiredOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::GatewayPoisonLocatedView;
+#[doc(inline)]
+pub use self::__buffa::view::GatewayPoisonLocatedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

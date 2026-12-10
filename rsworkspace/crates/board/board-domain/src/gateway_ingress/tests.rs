@@ -396,5 +396,124 @@ fn records_without_an_expiry_are_kept() {
     });
 
     assert_eq!(state.retained_records(u64::MAX).count(), 1);
-    assert!(state.expired_delivery_ids(u64::MAX).is_empty());
+    assert!(
+        state
+            .expired_delivery_ids(u64::MAX, None, MAX_GATEWAY_POISON_EXPIRIES_PER_DECISION)
+            .is_empty()
+    );
+}
+
+fn located(delivery_id: &str, recorded_at_ms: u64, event_sequence: u64) -> GatewayIngressEvent {
+    ingress_event(GatewayIngressEventCase::PoisonLocated(Box::new(
+        v1::GatewayPoisonLocated {
+            delivery_id: delivery_id.into(),
+            recorded_at_ms,
+            event_sequence,
+        },
+    )))
+}
+
+/// More expired records than one decision may prune, the oldest first.
+fn expired_backlog() -> (Vec<GatewayIngressEvent>, Vec<String>) {
+    let ids: Vec<String> = (0..MAX_GATEWAY_POISON_EXPIRIES_PER_DECISION + 3)
+        .map(|index| format!("Old{index:04}"))
+        .collect();
+    let history = ids.iter().map(|id| recorded(id, 1_000)).collect();
+    (history, ids)
+}
+
+#[test]
+fn a_sweep_prunes_a_large_backlog_over_several_decisions() {
+    let (history, ids) = expired_backlog();
+    let now = 1_000 + RETENTION_MS;
+    let first = TestCase::<ExpireGatewayPoison>::new()
+        .given(history)
+        .when(ExpireGatewayPoison::new(integration(), now))
+        .then(
+            ids[..MAX_GATEWAY_POISON_EXPIRIES_PER_DECISION]
+                .iter()
+                .map(|id| expired(id))
+                .collect::<Vec<_>>(),
+        );
+    assert_eq!(first.resulting_state().records().len(), 3);
+
+    let second = TestCase::<ExpireGatewayPoison>::new()
+        .given(first.history())
+        .when(ExpireGatewayPoison::new(integration(), now))
+        .then(
+            ids[MAX_GATEWAY_POISON_EXPIRIES_PER_DECISION..]
+                .iter()
+                .map(|id| expired(id))
+                .collect::<Vec<_>>(),
+        );
+    assert!(second.resulting_state().records().is_empty());
+}
+
+#[test]
+fn an_action_on_a_large_backlog_prunes_only_a_capped_batch() {
+    let (mut history, ids) = expired_backlog();
+    history.push(recorded("Ev01", 20 * DAY_MS));
+    let now = 1_000 + RETENTION_MS;
+
+    let then = TestCase::<DismissGatewayPoison>::new()
+        .given(history)
+        .when(DismissGatewayPoison::new(integration(), "Ev01", now))
+        .then(
+            ids[..MAX_GATEWAY_POISON_EXPIRIES_PER_DECISION]
+                .iter()
+                .map(|id| expired(id))
+                .chain([dismissed("Ev01", now)])
+                .collect::<Vec<_>>(),
+        );
+    assert_eq!(then.then_events().len(), MAX_GATEWAY_POISON_EXPIRIES_PER_DECISION + 1);
+}
+
+#[test]
+fn recording_a_delivery_again_prunes_its_own_expired_record_past_the_cap() {
+    let (mut history, ids) = expired_backlog();
+    history.push(recorded("Ev01", 1_000));
+    let later = 2_000 + RETENTION_MS;
+
+    let then = TestCase::<RecordGatewayPoison>::new()
+        .given(history)
+        .when(record_command("Ev01", later))
+        .then(
+            std::iter::once(expired("Ev01"))
+                .chain(
+                    ids[..MAX_GATEWAY_POISON_EXPIRIES_PER_DECISION - 1]
+                        .iter()
+                        .map(|id| expired(id)),
+                )
+                .chain([recorded("Ev01", later)])
+                .collect::<Vec<_>>(),
+        );
+    assert_eq!(then.then_events().len(), MAX_GATEWAY_POISON_EXPIRIES_PER_DECISION + 1);
+    assert_eq!(then.resulting_state().record("Ev01").unwrap().recorded_at_ms, later);
+}
+
+#[test]
+fn locating_notes_the_recording_event_position_once() {
+    let locate = LocateGatewayPoison::new(integration(), "Ev01", 1_000, 42);
+    let then = TestCase::<LocateGatewayPoison>::new()
+        .given([recorded("Ev01", 1_000)])
+        .when(locate.clone())
+        .then([located("Ev01", 1_000, 42)]);
+    assert_eq!(
+        then.resulting_state().record("Ev01").unwrap().recorded_event_sequence,
+        42
+    );
+
+    TestCase::<LocateGatewayPoison>::new()
+        .given(then.history())
+        .when(locate)
+        .then_error(GatewayIngressError::AlreadyLocated);
+}
+
+#[test]
+fn locating_an_earlier_record_of_a_delivery_is_refused() {
+    let later = 2_000 + RETENTION_MS;
+    TestCase::<LocateGatewayPoison>::new()
+        .given([recorded("Ev01", 1_000), expired("Ev01"), recorded("Ev01", later)])
+        .when(LocateGatewayPoison::new(integration(), "Ev01", 1_000, 42))
+        .then_error(GatewayIngressError::NotRecorded);
 }

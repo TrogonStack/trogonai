@@ -41,4 +41,7 @@ message GatewayPoisonRecord {
   uint64 resolved_at_ms = 10 [features.field_presence = IMPLICIT];
   // Number of replay attempts that recorded a failure.
   uint64 replay_attempts = 11 [features.field_presence = IMPLICIT];
+  // Store position of the event that recorded this record. Zero until noted,
+  // in which case replay finds the event by reading the stream.
+  uint64 recorded_event_sequence = 12 [features.field_presence = IMPLICIT];
 }

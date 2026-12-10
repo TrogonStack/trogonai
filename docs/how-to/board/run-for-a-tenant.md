@@ -84,7 +84,9 @@ A delivery Board cannot apply, after `maxDeliver` attempts or because it can
 never succeed, becomes a poison record so the consumer can move on. Board
 keeps each record for `poisonRetentionDays`, 30 days by default and at least
 one day, then stops listing it and prunes it. Board checks for expired records
-once an hour.
+once an hour. Pruning drops the record, not the event that recorded it: that
+event, with the delivery headers and any body kept inline, stays in
+`BOARD_EVENTS` for as long as that stream keeps its messages.
 
 A caller with the tenant management role can work through poison records
 with three store operations, the same way bindings are managed:
@@ -96,14 +98,23 @@ with three store operations, the same way bindings are managed:
   through the same source translator and connector workload. It also needs
   Board management on every board the delivery writes to. A successful replay
   resolves the record. A failed replay keeps it open with the new reason, and
-  you can replay it again.
+  you can replay it again. A replay that hits a location with no Board
+  binding fails with a reason naming that location. Bind the location again,
+  then replay.
 
 A common case is a Slack reply that arrived before its thread root and ran
 out of retries. Once the root is on the board, replay the reply.
 
 Board keeps the delivery body in the poison record when it is at most 256 KiB.
 For a larger body, replay reads it back from the gateway stream, so it works
-only while the gateway stream still holds that message.
+only while the gateway stream still holds that message. If it no longer does,
+the replay fails with that reason and the record stays open until you dismiss
+it.
+
+Records written before Board kept poison deliveries have no expiry and no
+kept delivery. They cannot be replayed, and dismissing one only hides it from
+the list. Dismiss them and recover the delivery from the gateway stream
+yourself if you still need it.
 
 Slack source settings name the connector key and Board's own bot identity for
 each team. `connectorKey` must match the key registered by the connector
