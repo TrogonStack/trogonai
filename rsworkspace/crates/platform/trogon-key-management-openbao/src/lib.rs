@@ -4,6 +4,7 @@ mod auth;
 mod constants;
 mod http;
 mod locator;
+mod signing;
 mod transport;
 
 pub use auth::{
@@ -222,20 +223,6 @@ impl<H: ExecuteHttp, V: trogon_key_management::KeyAdmissionView> OpenBaoTransit<
         usage: KeyUsage,
         input: CallInput<'_>,
     ) -> Result<Zeroizing<Vec<u8>>, AdapterError<H::Error>> {
-        authorize_key_use(&self.admission, key, binding, usage).await?;
-        let locator = self
-            .keys
-            .get(key)
-            .ok_or(AdapterError::Failure(KeyOperationError::KeyUseDenied(
-                KeyUseDenialReason::ProviderDenied,
-            )))?;
-        let url = self.api_url(&[&locator.mount, operation_path(usage), &locator.name])?;
-        let mut request = Request::new(reqwest::Method::POST, url);
-        self.apply_headers(&mut request)?;
-        request.headers_mut().insert(
-            reqwest::header::CONTENT_TYPE,
-            reqwest::header::HeaderValue::from_static("application/json"),
-        );
         let aad = STANDARD.encode(binding.canonical_bytes());
         let body = Zeroizing::new(
             serde_json::to_vec(&WireRequest {
@@ -245,11 +232,47 @@ impl<H: ExecuteHttp, V: trogon_key_management::KeyAdmissionView> OpenBaoTransit<
             })
             .map_err(|_| AdapterError::Decode)?,
         );
+        self.post(key, binding, usage, body)
+            .await?
+            .map_err(|status| AdapterError::Failure(classify(status, usage)))
+    }
+
+    /// Authorizes `usage`, posts `body` to the key's operation path, and
+    /// authorizes again before the reply is used: the provider is
+    /// authoritative, but a pause observed while the request was in flight
+    /// must still stop the result. A refusal comes back as its status, for
+    /// the operation to classify.
+    async fn post(
+        &self,
+        key: &KeyRef,
+        binding: &AuthenticatedBinding,
+        usage: KeyUsage,
+        body: Zeroizing<Vec<u8>>,
+    ) -> Result<Result<Zeroizing<Vec<u8>>, StatusCode>, AdapterError<H::Error>> {
+        authorize_key_use(&self.admission, key, binding, usage).await?;
+        let locator = self.locator(key)?;
+        let url = self.api_url(&[&locator.mount, operation_path(usage), &locator.name])?;
+        let mut request = Request::new(reqwest::Method::POST, url);
+        self.apply_headers(&mut request)?;
+        request.headers_mut().insert(
+            reqwest::header::CONTENT_TYPE,
+            reqwest::header::HeaderValue::from_static("application/json"),
+        );
         *request.body_mut() = Some(bytes::Bytes::from_owner(body).into());
+        let reply = self.send(request).await?;
+        if reply.is_ok() {
+            authorize_key_use(&self.admission, key, binding, usage).await?;
+        }
+        Ok(reply)
+    }
+
+    /// Sends an already-authorized request and reads its bounded body, or
+    /// returns the status of a refusal.
+    async fn send(&self, request: Request) -> Result<Result<Zeroizing<Vec<u8>>, StatusCode>, AdapterError<H::Error>> {
         let mut response = self.http.execute(request).await.map_err(AdapterError::Transport)?;
         let status = response.status();
         if !status.is_success() {
-            return Err(AdapterError::Failure(classify(status, usage)));
+            return Ok(Err(status));
         }
         let mut body = Zeroizing::new(Vec::new());
         while let Some(chunk) = response.chunk().await.map_err(AdapterError::Body)? {
@@ -258,10 +281,15 @@ impl<H: ExecuteHttp, V: trogon_key_management::KeyAdmissionView> OpenBaoTransit<
             }
             body.extend_from_slice(&chunk);
         }
-        // The provider is authoritative, but a pause observed while the
-        // request was in flight must still stop the result from being used.
-        authorize_key_use(&self.admission, key, binding, usage).await?;
-        Ok(body)
+        Ok(Ok(body))
+    }
+
+    fn locator(&self, key: &KeyRef) -> Result<&Locator, AdapterError<H::Error>> {
+        self.keys
+            .get(key)
+            .ok_or(AdapterError::Failure(KeyOperationError::KeyUseDenied(
+                KeyUseDenialReason::ProviderDenied,
+            )))
     }
 }
 
@@ -269,6 +297,8 @@ fn operation_path(usage: KeyUsage) -> &'static str {
     match usage {
         KeyUsage::Wrap => "encrypt",
         KeyUsage::Unwrap => "decrypt",
+        KeyUsage::Sign => "sign",
+        KeyUsage::PublishVerificationKeys => "keys",
     }
 }
 
