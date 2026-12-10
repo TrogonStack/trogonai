@@ -41,12 +41,6 @@ impl Gateway {
         )
     }
 
-    pub async fn tick_slack_replies(&self, board: &str) -> anyhow::Result<()> {
-        self.store
-            .tick_slack_replies(board, async |owner| self.auth.recall(&self.store, board, owner).await)
-            .await
-    }
-
     pub async fn caller(&self, ctx: &RequestContext, board_id: &str) -> Result<Caller, ConnectError> {
         crate::telemetry::authenticate(self.resolve_caller(ctx, board_id)).await
     }

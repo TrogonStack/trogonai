@@ -272,7 +272,7 @@ impl Store {
             None => input
                 .origin
                 .as_ref()
-                .map(|origin| crate::slack_import::root_id(caller, origin.thread()))
+                .map(|origin| crate::connector_identity::root_id(caller, origin.thread()))
                 .transpose()?
                 .unwrap_or_default(),
         };

@@ -118,7 +118,7 @@ impl Store {
                 } else if let Some(native) = self.connector_claimed_thread(board, caller, input.key, thread).await? {
                     native
                 } else {
-                    crate::slack_import::root_id(caller, thread)?
+                    crate::connector_identity::root_id(caller, thread)?
                 }
             }
             ConnectorTargetInput::RootOrigin(thread) => {
@@ -132,7 +132,7 @@ impl Store {
                     confirmed = Some(native.clone());
                     native
                 } else {
-                    crate::slack_import::root_id(caller, thread)?
+                    crate::connector_identity::root_id(caller, thread)?
                 }
             }
         };

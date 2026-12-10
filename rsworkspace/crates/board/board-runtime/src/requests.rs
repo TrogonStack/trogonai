@@ -140,11 +140,6 @@ impl Store {
         }
     }
 
-    pub(crate) async fn has_owned_request_binding(&self, board: &str, caller: &Caller, key: &str) -> Result<bool> {
-        let slot = request_slot(board, &caller.actor(), key)?;
-        Ok(Box::pin(self.request_binding(&slot)).await?.is_some())
-    }
-
     pub(crate) async fn read_owned_bound_post(
         &self,
         board: &str,

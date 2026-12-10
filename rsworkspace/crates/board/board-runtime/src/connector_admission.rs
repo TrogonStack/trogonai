@@ -2,13 +2,13 @@ use anyhow::{Result, ensure};
 
 use crate::{
     Store,
-    access::{AccessError, Caller, SlackRootImport, WriteReceipt},
+    access::{AccessError, Caller, WriteReceipt},
     connector_change::ConnectorChangeInput,
     connector_import::ConnectorPostInput,
     connector_intake::{intake_thread, verify_intake_origin},
 };
 
-pub use crate::connector_intake::{ConnectorAdmission, ConnectorIntake};
+pub use crate::connector_intake::ConnectorIntake;
 
 impl Store {
     pub async fn import_admitted_connector_root(
@@ -86,36 +86,5 @@ impl Store {
             None,
         ))
         .await
-    }
-
-    pub async fn import_admitted_slack_root(
-        &self,
-        board: &str,
-        caller: &Caller,
-        admission: &ConnectorAdmission,
-        request: SlackRootImport<'_>,
-    ) -> Result<WriteReceipt> {
-        ensure!(
-            admission.board() == board
-                && admission.owner() == &caller.access.principal
-                && admission.key().as_str() == request.key
-                && admission.external_thread() == request.external_thread
-                && admission.channel() == request.channel
-                && request.origin.as_ref().is_some_and(|origin| {
-                    origin.channel == admission.source().as_str() && origin.thread == admission.external_thread()
-                }),
-            AccessError::Denied
-        );
-        let current = self
-            .admit_connector_source(
-                board,
-                caller,
-                request.key,
-                admission.source().as_str(),
-                request.external_thread,
-            )
-            .await?;
-        ensure!(current.channel() == admission.channel(), AccessError::Denied);
-        self.import_slack_root(board, caller, request).await
     }
 }

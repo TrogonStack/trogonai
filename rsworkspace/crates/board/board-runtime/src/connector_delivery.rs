@@ -356,7 +356,7 @@ impl Store {
         };
         let root = match &claimed {
             Some(root) => root.clone(),
-            None => crate::slack_import::root_id(caller, external_thread)?,
+            None => crate::connector_identity::root_id(caller, external_thread)?,
         };
         let state = Box::pin(self.thread_state(board, &root)).await?;
         let Some(primary) = state.root() else {

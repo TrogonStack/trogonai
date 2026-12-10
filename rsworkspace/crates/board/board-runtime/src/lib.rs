@@ -20,8 +20,6 @@ mod relationship_graph;
 mod relationship_scope;
 mod reservation;
 mod schedule_occurrence;
-mod slack_import;
-mod slack_request;
 pub use issues::artifacts;
 pub mod attachments;
 pub mod board_schemas;
@@ -55,7 +53,6 @@ mod requests;
 pub mod schedules;
 pub mod schema;
 pub mod slack_delivery;
-pub mod slack_inbound;
 mod snapshot;
 mod state_cache;
 pub mod tasks;
@@ -257,7 +254,6 @@ pub struct Store {
     attachment_refs: std::sync::Arc<tokio::sync::OnceCell<kv::Store>>,
     pull_watchers: std::sync::Arc<tokio::sync::OnceCell<pull_watchers::PullWatchers>>,
     slack_copies: std::sync::Arc<tokio::sync::OnceCell<kv::Store>>,
-    slack_inbound: std::sync::Arc<tokio::sync::OnceCell<Option<kv::Store>>>,
     pub handles: handles::Handles,
     js: jetstream::Context,
     stream: jetstream::stream::Stream,
@@ -307,7 +303,6 @@ impl Store {
             attachment_refs: Default::default(),
             pull_watchers: Default::default(),
             slack_copies: Default::default(),
-            slack_inbound: Default::default(),
             access_cache: ensure_bucket(
                 &js,
                 kv::Config {

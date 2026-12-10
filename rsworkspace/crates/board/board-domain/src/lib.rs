@@ -21,7 +21,6 @@ pub mod request_binding;
 pub mod reservation;
 pub mod schedule;
 pub mod schema_registry;
-pub mod slack_inbound;
 pub mod subscription;
 pub mod task;
 pub mod task_claim;

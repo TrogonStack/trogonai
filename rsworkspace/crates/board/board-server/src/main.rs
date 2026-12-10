@@ -168,7 +168,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
     let _micro = gateway.micro(&nc).await?;
     let wake_config = WakeConfig::read(&env)?;
     let compat_board = env.var("BOARD_VERCEL_COMPAT_BOARD");
-    let (router, wakes) = match (compat_board.clone(), env.var("BOARD_VERCEL_COMPAT_URL")) {
+    let (router, wakes) = match (compat_board, env.var("BOARD_VERCEL_COMPAT_URL")) {
         (Ok(board), Ok(url)) => {
             let team = match env.var("BOARD_VERCEL_COMPAT_TEAM") {
                 Ok(team) => Some(team),
@@ -266,19 +266,6 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
             }
         }
     };
-    let slack_worker = async {
-        let Ok(board) = compat_board else {
-            return std::future::pending().await;
-        };
-        let mut clock = tokio::time::interval(Duration::from_secs(1));
-        clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            clock.tick().await;
-            if let Err(error) = gateway.tick_slack_replies(&board).await {
-                tracing::warn!(%error, "Slack reply import will retry");
-            }
-        }
-    };
     let gateway_ingress_worker = async {
         match gateway_ingress_handle {
             Some(mut handle) => {
@@ -295,7 +282,6 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
         ()=worker=>{},
         ()=transfer_worker=>{},
         ()=wake_worker=>{},
-        ()=slack_worker=>{},
         ()=gateway_ingress_worker=>{},
     }
     Ok(())
