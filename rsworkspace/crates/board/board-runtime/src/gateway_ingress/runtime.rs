@@ -18,7 +18,7 @@ use super::{
     GatewayFailureKind, GatewayIdentityResolver, GatewayIngressConfig, GatewayPoisonReplayOutcome,
     GatewayStreamBinding, GatewayTranslator, gateway_command_id, gateway_replay_command_id,
 };
-use super::replayers::{GatewayDeliveryReplay, GatewayIntegrationNotConsumedError};
+use super::replayers::{GatewayDeliveryReplay, GatewayIntegrationNotConsumedError, GatewayReplayOperator};
 use crate::Store;
 use crate::access::{AccessError, Caller};
 
@@ -110,12 +110,12 @@ where
 {
     async fn replay(
         &self,
-        caller: &Caller,
+        operator: &dyn GatewayReplayOperator,
         integration: &GatewayIntegration,
         delivery_id: &str,
         recorded_at_ms: Option<u64>,
     ) -> Result<GatewayPoisonReplayOutcome> {
-        GatewayPoisonReplayer::replay(self, caller, integration, delivery_id, recorded_at_ms).await
+        GatewayPoisonReplayer::replay(self, operator, integration, delivery_id, recorded_at_ms).await
     }
 }
 
@@ -152,18 +152,19 @@ where
     /// open with the new failure as its reason. A delivery that can no longer
     /// be read back, or that names a location with no Board binding, is a
     /// failed attempt too, so the record stays open for a later replay. The
-    /// caller needs the tenant management role and Board management on every
-    /// Board the delivery writes to; a denied replay records nothing.
+    /// operator needs the tenant management role and Board management on
+    /// every Board the delivery writes to, resolved on that Board; a denied
+    /// replay records nothing.
     /// `recorded_at_ms`, when given, names the record the operator read, so a
     /// delivery recorded again since then is not replayed in its place.
     pub async fn replay(
         &self,
-        caller: &Caller,
+        operator: &dyn GatewayReplayOperator,
         integration: &GatewayIntegration,
         delivery_id: &str,
         recorded_at_ms: Option<u64>,
     ) -> Result<GatewayPoisonReplayOutcome> {
-        self.store.authorize_gateway_poison_manager(caller)?;
+        self.store.authorize_gateway_poison_manager(operator.tenant_caller())?;
         let binding = self
             .config
             .bindings
@@ -184,7 +185,7 @@ where
                     &self.executor,
                     &self.identity,
                     &delivery,
-                    Some(caller),
+                    Some(operator),
                     |index| gateway_replay_command_id(integration, &delivery.delivery_id, attempt, index),
                 )
                 .await
@@ -199,7 +200,7 @@ where
             },
         };
         self.store
-            .settle_gateway_poison_replay(caller, integration, &record, attempt, outcome.clone())
+            .settle_gateway_poison_replay(operator.tenant_caller(), integration, &record, attempt, outcome.clone())
             .await?;
         Ok(outcome)
     }
@@ -616,8 +617,8 @@ impl From<GatewayFailure> for DeliveryError {
 }
 
 /// Translates one delivery and executes its commands. With an `operator`,
-/// every target Board is authorized for that operator before any command
-/// runs.
+/// every target Board is authorized for the operator's caller on that Board
+/// before any command runs.
 #[allow(clippy::too_many_arguments)]
 async fn translate_and_execute<T, X, I>(
     store: &Store,
@@ -626,7 +627,7 @@ async fn translate_and_execute<T, X, I>(
     executor: &Arc<X>,
     identity: &Arc<I>,
     delivery: &GatewayDelivery,
-    operator: Option<&Caller>,
+    operator: Option<&dyn GatewayReplayOperator>,
     command_id: impl Fn(usize) -> trogon_decider_runtime::CommandId,
 ) -> Result<(), DeliveryError>
 where
@@ -663,7 +664,12 @@ where
             .map(|(_, board, _)| board.as_str())
             .collect::<std::collections::BTreeSet<_>>();
         for board in boards {
-            match store.authorize_gateway_board_manager(board, operator).await {
+            let caller = match operator.board_caller(board).await {
+                Ok(Some(caller)) => caller,
+                Ok(None) => return Err(DeliveryError::Denied(AccessError::Denied.into())),
+                Err(error) => return Err(GatewayFailure::retry(error).into()),
+            };
+            match store.authorize_gateway_board_manager(board, &caller).await {
                 Ok(()) => {}
                 Err(error) if error.downcast_ref::<AccessError>().is_some() => {
                     return Err(DeliveryError::Denied(error));

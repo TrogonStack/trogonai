@@ -25,7 +25,7 @@ use trogonai_proto::board::gateway_ingress::{GatewayBindingEventCase, GatewayIng
 
 use crate::access::{AccessError, Caller};
 use crate::clock::clock_ms;
-use crate::gateway_ingress::replayers::GatewayIntegrationNotConsumedError;
+use crate::gateway_ingress::replayers::{GatewayIntegrationNotConsumedError, GatewayReplayOperator};
 use crate::gateway_ingress::{gateway_poison_action_command_id, gateway_poison_command_id, is_duplicate_event_id};
 use crate::snapshot::PAGE;
 use crate::{Store, board_id};
@@ -539,18 +539,47 @@ impl Store {
     /// replayed.
     pub async fn replay_gateway_poison(
         &self,
-        caller: &Caller,
+        operator: &dyn GatewayReplayOperator,
         integration: &GatewayIntegration,
         delivery_id: &str,
         recorded_at_ms: Option<u64>,
     ) -> Result<GatewayPoisonReplayOutcome> {
-        self.authorize_gateway_poison_manager(caller)?;
+        self.authorize_gateway_poison_manager(operator.tenant_caller())?;
         let replayer = self
             .tenant_store()
             .gateway_replayers
             .get(integration)
             .ok_or_else(|| GatewayIntegrationNotConsumedError(integration.clone()))?;
-        replayer.replay(caller, integration, delivery_id, recorded_at_ms).await
+        replayer.replay(operator, integration, delivery_id, recorded_at_ms).await
+    }
+
+    /// Deletes the event that recorded a poison delivery after snapshotting
+    /// the poison state past it, the way retention truncates a recording
+    /// event once a snapshot covers it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn forget_gateway_poison_event_for_test(
+        &self,
+        integration: &GatewayIntegration,
+        delivery_id: &str,
+    ) -> Result<()> {
+        let stream_id = gateway_poison_stream_id(integration);
+        let state = self.gateway_poison_state_for(&stream_id).await?;
+        let sequence = state
+            .record(delivery_id)
+            .ok_or(GatewayIngressError::NotRecorded)?
+            .recorded_event_sequence;
+        ensure!(sequence != 0, "the poison record does not note its event position");
+        let tenant = self.tenant_store();
+        let mut stream = tenant.stream.clone();
+        let last = std::num::NonZeroU64::new(stream.info().await?.state.last_sequence).context("empty event store")?;
+        trogon_decider_nats::write_snapshot(
+            &tenant.snapshots,
+            &stream_id,
+            trogon_decider_runtime::Snapshot::new(trogon_decider_runtime::StreamPosition::new(last), state),
+        )
+        .await?;
+        stream.delete_message(sequence).await?;
+        Ok(())
     }
 
     /// Loads an open poison record and the event that kept its delivery, for

@@ -4,7 +4,8 @@ use std::time::Duration;
 use crate::gateway_ingress::{
     GatewayCommandContext, GatewayCommandError, GatewayCommandExecutor, GatewayDelivery, GatewayDeliveryId,
     GatewayFailure, GatewayIdentityResolver, GatewayIngress, GatewayIngressConfig, GatewayPoisonReplayOutcome,
-    GatewayStreamBinding, GatewayTranslator, TranslatedCommand, gateway_command_id, gateway_replay_command_id,
+    GatewayReplayOperator, GatewayStreamBinding, GatewayTranslator, TranslatedCommand, gateway_command_id,
+    gateway_replay_command_id,
 };
 use anyhow::{Result, anyhow};
 use async_nats::jetstream::consumer::{PullConsumer, pull};
@@ -38,6 +39,20 @@ fn manager() -> Caller {
         can_create_board: true,
         profile: None,
         profile_details: None,
+    }
+}
+
+/// An operator whose caller is the same on every Board.
+struct Operator(Caller);
+
+#[async_trait::async_trait]
+impl GatewayReplayOperator for Operator {
+    fn tenant_caller(&self) -> &Caller {
+        &self.0
+    }
+
+    async fn board_caller(&self, _board: &str) -> Result<Option<Caller>> {
+        Ok(Some(self.0.clone()))
     }
 }
 
@@ -497,10 +512,10 @@ async fn poison_operations_are_denied_without_management_authority() -> Result<(
         .dismiss_gateway_poison(&unprivileged(), &integration(), "Ev01", None)
         .await;
     assert!(dismissed.as_ref().is_err_and(is_denied), "{dismissed:?}");
-    let replayed = replayer.replay(&unprivileged(), &integration(), "Ev01", None).await;
+    let replayed = replayer.replay(&Operator(unprivileged()), &integration(), "Ev01", None).await;
     assert!(replayed.as_ref().is_err_and(is_denied), "{replayed:?}");
     let replayed = replayer
-        .replay(&tenant_manager_without_board_grant(), &integration(), "Ev01", None)
+        .replay(&Operator(tenant_manager_without_board_grant()), &integration(), "Ev01", None)
         .await;
     assert!(replayed.as_ref().is_err_and(is_denied), "{replayed:?}");
 
@@ -572,7 +587,7 @@ async fn a_successful_replay_runs_the_delivery_under_a_replay_command_id_and_res
     let calls = executor.state.clone();
     let replayer = ingress(&store, executor).replayer();
 
-    let outcome = replayer.replay(&manager(), &integration(), "Ev01", None).await?;
+    let outcome = replayer.replay(&Operator(manager()), &integration(), "Ev01", None).await?;
 
     assert_eq!(outcome, GatewayPoisonReplayOutcome::Succeeded);
     let delivery = GatewayDeliveryId::new("Ev01")?;
@@ -602,7 +617,7 @@ async fn a_failed_replay_keeps_the_record_open_and_the_next_attempt_gets_new_ids
     let state = executor.state.clone();
     let replayer = ingress(&store, executor).replayer();
 
-    let outcome = replayer.replay(&manager(), &integration(), "Ev01", None).await?;
+    let outcome = replayer.replay(&Operator(manager()), &integration(), "Ev01", None).await?;
 
     assert!(matches!(
         &outcome,
@@ -614,7 +629,7 @@ async fn a_failed_replay_keeps_the_record_open_and_the_next_attempt_gets_new_ids
     assert!(listed[0].reason.starts_with("replay 1"));
 
     state.lock().unwrap().poison_all = false;
-    let outcome = replayer.replay(&manager(), &integration(), "Ev01", None).await?;
+    let outcome = replayer.replay(&Operator(manager()), &integration(), "Ev01", None).await?;
     assert_eq!(outcome, GatewayPoisonReplayOutcome::Succeeded);
     let delivery = GatewayDeliveryId::new("Ev01")?;
     let calls = state.lock().unwrap().calls.clone();
@@ -648,7 +663,7 @@ async fn replay_reads_an_oversized_body_back_from_the_gateway_stream() -> Result
     let calls = executor.state.clone();
     let replayer = ingress(&store, executor).replayer();
 
-    let outcome = replayer.replay(&manager(), &integration(), "EvLarge", None).await?;
+    let outcome = replayer.replay(&Operator(manager()), &integration(), "EvLarge", None).await?;
 
     assert_eq!(outcome, GatewayPoisonReplayOutcome::Succeeded);
     assert_eq!(calls.lock().unwrap().calls.len(), 1);
@@ -666,7 +681,7 @@ async fn a_replay_to_an_unbound_location_fails_and_stays_replayable_once_bound()
     let calls = executor.state.clone();
     let replayer = ingress(&store, executor).replayer();
 
-    let outcome = replayer.replay(&manager(), &integration(), "Ev01", None).await?;
+    let outcome = replayer.replay(&Operator(manager()), &integration(), "Ev01", None).await?;
 
     assert!(
         matches!(
@@ -685,7 +700,7 @@ async fn a_replay_to_an_unbound_location_fails_and_stays_replayable_once_bound()
     store
         .bind_gateway_location(&manager(), integration(), location(), OTHER_BOARD)
         .await?;
-    let outcome = replayer.replay(&manager(), &integration(), "Ev01", None).await?;
+    let outcome = replayer.replay(&Operator(manager()), &integration(), "Ev01", None).await?;
     assert_eq!(outcome, GatewayPoisonReplayOutcome::Succeeded);
     assert_eq!(calls.lock().unwrap().calls.len(), 1);
     assert!(store.list_gateway_poison(&manager(), &integration()).await?.is_empty());
@@ -716,8 +731,8 @@ async fn a_body_that_can_no_longer_be_read_back_settles_as_a_failed_attempt() ->
     let calls = executor.state.clone();
     let replayer = ingress(&store, executor).replayer();
 
-    let changed = replayer.replay(&manager(), &integration(), "EvChanged", None).await?;
-    let gone = replayer.replay(&manager(), &integration(), "EvGone", None).await?;
+    let changed = replayer.replay(&Operator(manager()), &integration(), "EvChanged", None).await?;
+    let gone = replayer.replay(&Operator(manager()), &integration(), "EvGone", None).await?;
 
     assert!(
         matches!(&changed, GatewayPoisonReplayOutcome::Failed { reason } if reason.contains("recorded digest")),
@@ -762,7 +777,7 @@ async fn a_record_notes_where_its_event_is_and_replay_reads_it_from_there() -> R
     assert!(unrelated.is_none());
 
     let replayer = ingress(&store, TestExecutor::default()).replayer();
-    let outcome = replayer.replay(&manager(), &integration(), "Ev02", None).await?;
+    let outcome = replayer.replay(&Operator(manager()), &integration(), "Ev02", None).await?;
     assert_eq!(outcome, GatewayPoisonReplayOutcome::Succeeded);
     Ok(())
 }
@@ -894,7 +909,7 @@ async fn an_action_naming_an_earlier_record_of_a_delivery_is_refused() -> Result
         .await;
     assert_eq!(gateway_error(&dismissed), Some(&GatewayIngressError::NotRecorded));
     let replayer = ingress(&store, TestExecutor::default()).replayer();
-    let replayed = replayer.replay(&manager(), &integration(), "Ev01", Some(stale)).await;
+    let replayed = replayer.replay(&Operator(manager()), &integration(), "Ev01", Some(stale)).await;
     assert_eq!(gateway_error(&replayed), Some(&GatewayIngressError::NotRecorded));
     assert_eq!(store.list_gateway_poison(&manager(), &integration()).await?.len(), 1);
 
@@ -907,32 +922,16 @@ async fn an_action_naming_an_earlier_record_of_a_delivery_is_refused() -> Result
 
 #[tokio::test]
 async fn a_replay_whose_recorded_event_is_gone_reports_it_missing() -> Result<()> {
-    let (_broker, js, store) = poison_store().await?;
+    let (_broker, _js, store) = poison_store().await?;
     record(&store, "Ev01", Duration::from_secs(60)).await?;
-    let records = store.gateway_poison_records(&integration()).await?;
-    let sequence = records[0].recorded_event_sequence;
-    assert_ne!(sequence, 0);
     // Retention truncates the recording event once a snapshot covers it, so
     // the record survives in the snapshot while its event is gone.
-    let stream_id = board_domain::gateway_ingress::gateway_poison_stream_id(&integration());
-    let state = store.gateway_poison_state_for(&stream_id).await?;
-    let mut events = js.get_stream("BOARD_EVENTS").await?;
-    let last = events.info().await?.state.last_sequence;
-    trogon_decider_nats::write_snapshot(
-        &store.snapshots,
-        &stream_id,
-        trogon_decider_runtime::Snapshot::new(
-            trogon_decider_runtime::StreamPosition::new(std::num::NonZeroU64::new(last).unwrap()),
-            state,
-        ),
-    )
-    .await?;
-    events.delete_message(sequence).await?;
+    store.forget_gateway_poison_event_for_test(&integration(), "Ev01").await?;
     let executor = TestExecutor::default();
     let calls = executor.state.clone();
     let replayer = ingress(&store, executor).replayer();
 
-    let replayed = replayer.replay(&manager(), &integration(), "Ev01", None).await;
+    let replayed = replayer.replay(&Operator(manager()), &integration(), "Ev01", None).await;
 
     assert_eq!(
         gateway_error(&replayed),
@@ -950,7 +949,7 @@ async fn the_store_replays_through_the_running_ingress_of_the_integration() -> R
     record(&store, "Ev01", Duration::from_secs(60)).await?;
 
     let unconsumed = store
-        .replay_gateway_poison(&manager(), &integration(), "Ev01", None)
+        .replay_gateway_poison(&Operator(manager()), &integration(), "Ev01", None)
         .await;
     assert!(
         unconsumed.as_ref().is_err_and(|error| error
@@ -959,7 +958,7 @@ async fn the_store_replays_through_the_running_ingress_of_the_integration() -> R
         "{unconsumed:?}"
     );
     let denied = store
-        .replay_gateway_poison(&unprivileged(), &integration(), "Ev01", None)
+        .replay_gateway_poison(&Operator(unprivileged()), &integration(), "Ev01", None)
         .await;
     assert!(denied.as_ref().is_err_and(is_denied), "{denied:?}");
 
@@ -967,7 +966,7 @@ async fn the_store_replays_through_the_running_ingress_of_the_integration() -> R
     let calls = executor.state.clone();
     let handle = ingress(&store, executor).start().await?;
     let outcome = store
-        .replay_gateway_poison(&manager(), &integration(), "Ev01", None)
+        .replay_gateway_poison(&Operator(manager()), &integration(), "Ev01", None)
         .await?;
     assert_eq!(outcome, GatewayPoisonReplayOutcome::Succeeded);
     assert_eq!(calls.lock().unwrap().calls.len(), 1);
@@ -976,7 +975,7 @@ async fn the_store_replays_through_the_running_ingress_of_the_integration() -> R
     drop(handle);
     record(&store, "Ev02", Duration::from_secs(60)).await?;
     let stopped = store
-        .replay_gateway_poison(&manager(), &integration(), "Ev02", None)
+        .replay_gateway_poison(&Operator(manager()), &integration(), "Ev02", None)
         .await;
     assert!(
         stopped.as_ref().is_err_and(|error| error
@@ -998,7 +997,7 @@ async fn a_replay_goes_through_a_runtime_still_running_after_another_stops() -> 
 
     drop(second_handle);
     let outcome = store
-        .replay_gateway_poison(&manager(), &integration(), "Ev01", None)
+        .replay_gateway_poison(&Operator(manager()), &integration(), "Ev01", None)
         .await?;
 
     assert_eq!(outcome, GatewayPoisonReplayOutcome::Succeeded);

@@ -10,13 +10,28 @@ use board_domain::gateway_ingress::{GatewayIntegration, GatewayPoisonReplayOutco
 
 use crate::access::Caller;
 
+/// The operator asking for a poison replay. Board grants may come from
+/// groups and profiles that differ per Board, so the replay asks for the
+/// operator's caller on each Board the delivery writes to, the same way a
+/// binding change does.
+#[async_trait::async_trait]
+pub trait GatewayReplayOperator: Send + Sync {
+    /// The operator as a tenant member, which must hold the tenant
+    /// management role to manage poison records.
+    fn tenant_caller(&self) -> &Caller;
+
+    /// The operator on `board`, or `None` when the operator has no access to
+    /// it.
+    async fn board_caller(&self, board: &str) -> Result<Option<Caller>>;
+}
+
 /// Replays one poison record through the runtime that consumes its
 /// integration.
 #[async_trait::async_trait]
 pub(crate) trait GatewayDeliveryReplay: Send + Sync {
     async fn replay(
         &self,
-        caller: &Caller,
+        operator: &dyn GatewayReplayOperator,
         integration: &GatewayIntegration,
         delivery_id: &str,
         recorded_at_ms: Option<u64>,

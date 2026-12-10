@@ -4,8 +4,9 @@
 use super::{Gateway, RpcResult, api, invalid, service_error};
 use api::gateway_location::Location;
 use board_domain::gateway_ingress::{GatewayBinding, GatewayIntegration, ProviderLocation};
-use board_runtime::gateway_ingress::GatewayPoisonReplayOutcome;
-use connectrpc::{RequestContext, Response, ServiceRequest, ServiceResult};
+use board_runtime::access::Caller;
+use board_runtime::gateway_ingress::{GatewayPoisonReplayOutcome, GatewayReplayOperator};
+use connectrpc::{ErrorCode, RequestContext, Response, ServiceRequest, ServiceResult};
 use trogonai_proto::board::gateway_ingress::state_v1;
 
 fn integration_in(source: String, integration_id: String) -> RpcResult<GatewayIntegration> {
@@ -86,6 +87,38 @@ fn delivery_id_in(delivery_id: &str) -> RpcResult<&str> {
         return Err(invalid("missing gateway delivery id"));
     }
     Ok(delivery_id)
+}
+
+/// The operator of one replay request. Board access can come from the Board
+/// itself, such as a group grant, so the request's credential is resolved
+/// again for every Board the replayed delivery writes to, the way a binding
+/// change resolves it for its Board.
+struct RequestOperator<'a> {
+    gateway: &'a Gateway,
+    ctx: &'a RequestContext,
+    tenant: Caller,
+}
+
+#[async_trait::async_trait]
+impl GatewayReplayOperator for RequestOperator<'_> {
+    fn tenant_caller(&self) -> &Caller {
+        &self.tenant
+    }
+
+    async fn board_caller(&self, board: &str) -> anyhow::Result<Option<Caller>> {
+        match self.gateway.caller(self.ctx, board).await {
+            Ok(caller) => Ok(Some(caller)),
+            Err(error)
+                if matches!(
+                    error.code,
+                    ErrorCode::PermissionDenied | ErrorCode::Unauthenticated | ErrorCode::NotFound
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
 }
 
 impl Gateway {
@@ -192,10 +225,14 @@ impl Gateway {
         let p = input.to_owned_message();
         let integration = integration_in(p.source, p.integration_id)?;
         let delivery_id = delivery_id_in(&p.delivery_id)?;
-        let caller = self.caller(&ctx, "").await?;
+        let operator = RequestOperator {
+            gateway: self,
+            ctx: &ctx,
+            tenant: self.caller(&ctx, "").await?,
+        };
         let outcome = self
             .store
-            .replay_gateway_poison(&caller, &integration, delivery_id, p.recorded_at_ms)
+            .replay_gateway_poison(&operator, &integration, delivery_id, p.recorded_at_ms)
             .await
             .map_err(service_error)?;
         let (succeeded, reason) = match outcome {

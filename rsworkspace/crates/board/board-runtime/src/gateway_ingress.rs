@@ -24,7 +24,7 @@ mod tests;
 
 pub use board_domain::gateway_ingress::{DEFAULT_GATEWAY_POISON_RETENTION, GatewayPoisonReplayOutcome};
 pub(crate) use replayers::GatewayReplayers;
-pub use replayers::GatewayIntegrationNotConsumedError;
+pub use replayers::{GatewayIntegrationNotConsumedError, GatewayReplayOperator};
 pub use runtime::{GatewayIngress, GatewayIngressHandle, GatewayPoisonReplayer};
 
 /// One gateway stream a Board tenant consumes.
