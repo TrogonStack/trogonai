@@ -198,7 +198,6 @@ impl Store {
         let bind = BindRequest {
             key: slot,
             binding: Binding::from_command(&candidate)?,
-            imported: false,
         };
         let winner = Box::pin(self.bind_slot(&bind)).await?;
         if winner == bind.binding {

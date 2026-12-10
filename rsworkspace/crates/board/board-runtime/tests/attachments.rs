@@ -290,7 +290,6 @@ async fn expiring_ticket(
             .into(),
             proof: Sha256::digest(key.as_bytes()).to_vec(),
             expires_at,
-            imported: false,
         }))),
     };
     let mut headers = async_nats::HeaderMap::new();

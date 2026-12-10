@@ -65,7 +65,6 @@ impl Handles {
         let command = ReserveHandle {
             handle: key.to_owned(),
             holder,
-            imported: false,
         };
         match self.run(&command).await? {
             Ok(_) | Err(HandleError::AlreadyHeld) => Ok(()),

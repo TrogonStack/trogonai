@@ -71,7 +71,6 @@ impl Store {
             let command = Subscribe {
                 subscription: key,
                 position: stream.cached_info().state.last_sequence,
-                imported: false,
             };
             self.run_subscription(&command).await?
         } else {

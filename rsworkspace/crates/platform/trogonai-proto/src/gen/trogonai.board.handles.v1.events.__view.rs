@@ -368,18 +368,13 @@ impl ::serde::Serialize for HandleEventOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
-/// HandleReserved records the owner that now holds the handle. Imported marks a
-/// reservation copied once from the legacy stored record.
+/// HandleReserved records the owner that now holds the handle.
 #[derive(Clone, Debug, Default)]
 pub struct HandleReservedView<'a> {
     /// Field 1: `owner`
     pub owner: ::buffa::MessageFieldView<
         super::super::__buffa::view::HandleOwnerView<'a>,
     >,
-    /// Field 2: `imported`
-    pub imported: bool,
-    #[doc(hidden)]
-    pub __buffa_required_seen_0: u64,
 }
 impl<'a> HandleReservedView<'a> {
     /**Whether required field `owner` is set.
@@ -389,14 +384,6 @@ Mirrors `is_set()` on the field: `true` after decoding a message where the field
     #[inline]
     pub const fn has_owner(&self) -> bool {
         self.owner.is_set()
-    }
-    /**Whether required field `imported` was present on the wire.
-
-Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
-    #[must_use]
-    #[inline]
-    pub const fn has_imported(&self) -> bool {
-        self.__buffa_required_seen_0 & 1u64 != 0
     }
 }
 impl<'a> ::buffa::MessageView<'a> for HandleReservedView<'a> {
@@ -450,14 +437,6 @@ impl<'a> ::buffa::MessageView<'a> for HandleReservedView<'a> {
                     }
                 }
             }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                view.imported = ::buffa::types::decode_bool(&mut cur)?;
-                view.__buffa_required_seen_0 |= 1u64;
-            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -487,7 +466,6 @@ impl<'a> ::buffa::MessageView<'a> for HandleReservedView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
-            imported: self.imported,
             ..::core::default::Default::default()
         })
     }
@@ -506,7 +484,6 @@ impl<'a> ::buffa::ViewEncode<'a> for HandleReservedView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
-        size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -525,7 +502,6 @@ impl<'a> ::buffa::ViewEncode<'a> for HandleReservedView<'a> {
             );
             self.owner.write_to(__cache, buf);
         }
-        ::buffa::types::put_bool_field(2u32, self.imported, buf);
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -550,9 +526,6 @@ impl<'__a> ::serde::Serialize for HandleReservedView<'__a> {
             if let ::core::option::Option::Some(__v) = self.owner.as_option() {
                 __map.serialize_entry("owner", __v)?;
             }
-        }
-        {
-            __map.serialize_entry("imported", &self.imported)?;
         }
         __map.end()
     }
@@ -653,11 +626,6 @@ impl HandleReservedOwnedView {
         &self,
     ) -> &::buffa::MessageFieldView<super::super::__buffa::view::HandleOwnerView<'_>> {
         &self.0.reborrow().owner
-    }
-    /// Field 2: `imported`
-    #[must_use]
-    pub fn imported(&self) -> bool {
-        self.0.reborrow().imported
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<HandleReservedView<'static>>>

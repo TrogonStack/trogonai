@@ -59,12 +59,11 @@ impl Evolve<v1::RequestEvent> for RequestBindingState {
     }
 }
 
-/// Binds the request key to `binding`. `imported` marks a binding copied from a legacy record.
+/// Binds the request key to `binding`.
 #[derive(Clone, Debug)]
 pub struct BindRequest {
     pub key: String,
     pub binding: RequestBinding,
-    pub imported: bool,
 }
 
 impl Decider for BindRequest {
@@ -82,10 +81,8 @@ impl Decider for BindRequest {
         if state.binding.is_some() {
             return Err(RequestBindingError::AlreadyBound);
         }
-        let mut bound = binding_to_proto(&command.binding);
-        bound.imported = command.imported;
         Ok(Decision::event(v1::RequestEvent {
-            event: Some(RequestEventCase::Bound(Box::new(bound))),
+            event: Some(RequestEventCase::Bound(Box::new(binding_to_proto(&command.binding)))),
         }))
     }
 }
@@ -95,7 +92,6 @@ fn binding_to_proto(binding: &RequestBinding) -> v1::RequestBound {
         thread: binding.thread.clone(),
         reply: binding.reply.clone(),
         fingerprint: binding.fingerprint.to_vec(),
-        imported: false,
     }
 }
 

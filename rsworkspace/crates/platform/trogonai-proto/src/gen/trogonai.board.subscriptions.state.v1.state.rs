@@ -14,17 +14,11 @@ pub struct SubscriptionStateSnapshot {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub position: ::core::option::Option<u64>,
-    /// True once any event was recorded, so a legacy record is never imported twice.
-    ///
-    /// Field 2: `initialized`
-    #[serde(rename = "initialized", with = "::buffa::json_helpers::proto_bool")]
-    pub initialized: bool,
 }
 impl ::core::fmt::Debug for SubscriptionStateSnapshot {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("SubscriptionStateSnapshot")
             .field("position", &self.position)
-            .field("initialized", &self.initialized)
             .finish()
     }
 }
@@ -67,7 +61,6 @@ impl ::buffa::Message for SubscriptionStateSnapshot {
         if let Some(v) = self.position {
             size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
         }
-        size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -80,7 +73,6 @@ impl ::buffa::Message for SubscriptionStateSnapshot {
         if let Some(v) = self.position {
             ::buffa::types::put_uint64_field(1u32, v, buf);
         }
-        ::buffa::types::put_bool_field(2u32, self.initialized, buf);
     }
     fn merge_field(
         &mut self,
@@ -102,13 +94,6 @@ impl ::buffa::Message for SubscriptionStateSnapshot {
                     ::buffa::types::decode_uint64(buf)?,
                 );
             }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                self.initialized = ::buffa::types::decode_bool(buf)?;
-            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -117,7 +102,6 @@ impl ::buffa::Message for SubscriptionStateSnapshot {
     }
     fn clear(&mut self) {
         self.position = ::core::option::Option::None;
-        self.initialized = false;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for SubscriptionStateSnapshot {

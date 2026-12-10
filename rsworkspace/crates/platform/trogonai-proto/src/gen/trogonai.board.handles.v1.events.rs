@@ -264,8 +264,7 @@ pub mod handle_event {
     #[doc(inline)]
     pub use super::__buffa::view::oneof::handle_event::Event as EventView;
 }
-/// HandleReserved records the owner that now holds the handle. Imported marks a
-/// reservation copied once from the legacy stored record.
+/// HandleReserved records the owner that now holds the handle.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
@@ -273,16 +272,10 @@ pub struct HandleReserved {
     /// Field 1: `owner`
     #[serde(rename = "owner")]
     pub owner: ::buffa::MessageField<HandleOwner, ::buffa::Inline<HandleOwner>>,
-    /// Field 2: `imported`
-    #[serde(rename = "imported", with = "::buffa::json_helpers::proto_bool")]
-    pub imported: bool,
 }
 impl ::core::fmt::Debug for HandleReserved {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("HandleReserved")
-            .field("owner", &self.owner)
-            .field("imported", &self.imported)
-            .finish()
+        f.debug_struct("HandleReserved").field("owner", &self.owner).finish()
     }
 }
 impl HandleReserved {
@@ -320,7 +313,6 @@ impl ::buffa::Message for HandleReserved {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
-        size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -338,7 +330,6 @@ impl ::buffa::Message for HandleReserved {
             );
             self.owner.write_to(__cache, buf);
         }
-        ::buffa::types::put_bool_field(2u32, self.imported, buf);
     }
     fn merge_field(
         &mut self,
@@ -362,13 +353,6 @@ impl ::buffa::Message for HandleReserved {
                     ctx,
                 )?;
             }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                self.imported = ::buffa::types::decode_bool(buf)?;
-            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -377,7 +361,6 @@ impl ::buffa::Message for HandleReserved {
     }
     fn clear(&mut self) {
         self.owner = ::buffa::MessageField::none();
-        self.imported = false;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for HandleReserved {

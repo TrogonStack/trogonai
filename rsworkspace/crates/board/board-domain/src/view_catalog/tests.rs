@@ -188,46 +188,6 @@ fn pinning_a_view_from_another_catalog_keeps_it_live() {
 }
 
 #[test]
-fn an_import_lands_only_on_an_empty_stream() {
-    let legacy = ViewCatalog {
-        pins: BTreeMap::from([("personal/bugs".to_owned(), 1)]),
-        sequence: 3,
-        views: BTreeMap::from([("bugs".to_owned(), view("bugs", "Bugs", 3, 1))]),
-    };
-    let imported = v1::ViewCatalogEvent {
-        event: Some(ViewCatalogEventCase::Imported(Box::new(v1::ViewCatalogImported {
-            catalog: buffa::MessageField::some(catalog_to_proto(&legacy)),
-        }))),
-    };
-    let import = ImportViewCatalog {
-        catalog: "c1".into(),
-        legacy: legacy.clone(),
-    };
-    TestCase::<ImportViewCatalog>::new()
-        .given_no_history()
-        .when(import.clone())
-        .then([imported.clone()]);
-    TestCase::<ImportViewCatalog>::new()
-        .given([saved(&view("other", "Other", 1, 1))])
-        .when(import)
-        .then_error(ViewCatalogError::AlreadyImported);
-    let state = ViewCatalogState::default().evolve(&imported).unwrap();
-    assert_eq!(state.catalog(), &legacy);
-}
-
-#[test]
-fn legacy_json_without_a_created_revision_uses_its_revision() {
-    let legacy: ViewCatalog = serde_json::from_value(serde_json::json!({
-        "sequence": 2,
-        "views": { "bugs": { "id": "bugs", "scope": "personal", "revision": 2, "spec": {
-            "name": "Bugs", "query": "", "layout": "list", "filter": null
-        } } }
-    }))
-    .unwrap();
-    assert_eq!(legacy.views["bugs"].incarnation(), 2);
-}
-
-#[test]
 fn snapshot_round_trips_the_catalog() {
     for state in [
         ViewCatalogState::default(),

@@ -29,9 +29,6 @@ pub enum ViewCatalogError {
     /// The change leaves the catalog as it is. Callers treat this as a successful no-op.
     #[error("view catalog unchanged")]
     Unchanged,
-    /// The stream already has history, so a legacy catalog is never imported over it.
-    #[error("view catalog history already exists")]
-    AlreadyImported,
     #[error("invalid {0}")]
     Invalid(&'static str),
 }
@@ -62,11 +59,9 @@ pub enum Inbox {
     Subscribed,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SavedView {
-    #[serde(default)]
     created_revision: u64,
-    #[serde(skip)]
     pub pinned: bool,
     pub id: String,
     pub scope: String,
@@ -77,11 +72,7 @@ pub struct SavedView {
 impl SavedView {
     /// Catalog sequence that created this incarnation, so a pin never follows a recreated view.
     pub fn incarnation(&self) -> u64 {
-        if self.created_revision == 0 {
-            self.revision
-        } else {
-            self.created_revision
-        }
+        self.created_revision
     }
 
     /// The pin coordinate `scope/id`.
@@ -96,10 +87,9 @@ impl SavedView {
     }
 }
 
-/// A complete catalog. Its JSON shape matches the legacy stored record.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// A complete catalog.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ViewCatalog {
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pins: BTreeMap<String, u64>,
     pub sequence: u64,
     pub views: BTreeMap<String, SavedView>,
@@ -109,17 +99,11 @@ pub struct ViewCatalog {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ViewCatalogState {
     catalog: ViewCatalog,
-    initialized: bool,
 }
 
 impl ViewCatalogState {
     pub fn catalog(&self) -> &ViewCatalog {
         &self.catalog
-    }
-
-    /// True once the catalog stream recorded any event.
-    pub fn initialized(&self) -> bool {
-        self.initialized
     }
 
     fn next_sequence(&self) -> Result<u64, ViewCatalogError> {
@@ -145,19 +129,7 @@ impl Evolve<v1::ViewCatalogEvent> for ViewCatalogState {
             ViewCatalogEventCase::PinsReplaced(replaced) => {
                 catalog.pins = pins_from_proto(&replaced.pins);
             }
-            ViewCatalogEventCase::Imported(imported) => {
-                if self.initialized {
-                    return Err(ViewCatalogError::AlreadyImported);
-                }
-                *catalog = catalog_from_proto(
-                    imported
-                        .catalog
-                        .as_option()
-                        .ok_or(ViewCatalogError::Invalid("view catalog"))?,
-                )?;
-            }
         }
-        self.initialized = true;
         Ok(self)
     }
 }
@@ -377,36 +349,6 @@ impl Decider for PinView {
     }
 }
 
-/// Copies a legacy stored catalog into an empty catalog stream.
-#[derive(Clone, Debug)]
-pub struct ImportViewCatalog {
-    pub catalog: String,
-    pub legacy: ViewCatalog,
-}
-
-impl Decider for ImportViewCatalog {
-    type StreamId = str;
-    type State = ViewCatalogState;
-    type Event = v1::ViewCatalogEvent;
-    type DecideError = ViewCatalogError;
-    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-
-    fn stream_id(&self) -> &str {
-        &self.catalog
-    }
-
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if state.initialized {
-            return Err(ViewCatalogError::AlreadyImported);
-        }
-        Ok(Decision::event(v1::ViewCatalogEvent {
-            event: Some(ViewCatalogEventCase::Imported(Box::new(v1::ViewCatalogImported {
-                catalog: buffa::MessageField::some(catalog_to_proto(&command.legacy)),
-            }))),
-        }))
-    }
-}
-
 fn saved(view: &SavedView) -> v1::ViewCatalogEvent {
     v1::ViewCatalogEvent {
         event: Some(ViewCatalogEventCase::Saved(Box::new(v1::ViewSaved {
@@ -542,7 +484,6 @@ impl SnapshotPayloadEncode for ViewCatalogState {
     fn encode(&self) -> Result<Vec<u8>, Self::Error> {
         <state_v1::ViewCatalogStateSnapshot as SnapshotPayloadEncode>::encode(&state_v1::ViewCatalogStateSnapshot {
             catalog: buffa::MessageField::some(catalog_to_proto(&self.catalog)),
-            initialized: self.initialized,
         })
     }
 }
@@ -567,7 +508,6 @@ impl SnapshotPayloadDecode for ViewCatalogState {
                     .as_option()
                     .ok_or(ViewCatalogError::Invalid("view catalog"))?,
             )?,
-            initialized: snapshot.initialized,
         })
     }
 }
