@@ -1,3 +1,4 @@
+use trogon_decider::testing::TestCase;
 use trogon_decider::{Decider, Decision, Evolve};
 use trogonai_proto::board::gateway_ingress::{GatewayBindingEventCase, GatewayIngressEventCase};
 
@@ -111,26 +112,280 @@ fn binding_decide_rejects_a_stream_id_for_another_location() {
     ));
 }
 
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+const RETENTION_MS: u64 = 30 * DAY_MS;
+
+fn delivery(delivery_id: &str) -> GatewayPoisonDelivery {
+    GatewayPoisonDelivery {
+        delivery_id: delivery_id.into(),
+        subject: "slack-support.event.message".into(),
+        stream_sequence: 7,
+        headers: vec![("Nats-Msg-Id".into(), delivery_id.into())],
+        payload: b"{}".to_vec(),
+    }
+}
+
+fn record_command(delivery_id: &str, recorded_at_ms: u64) -> RecordGatewayPoison {
+    RecordGatewayPoison::new(
+        integration(),
+        delivery(delivery_id),
+        "malformed payload",
+        recorded_at_ms,
+        DEFAULT_GATEWAY_POISON_RETENTION,
+    )
+}
+
+fn ingress_event(event: GatewayIngressEventCase) -> GatewayIngressEvent {
+    GatewayIngressEvent { event: Some(event) }
+}
+
+fn poison_recorded_event(command: &RecordGatewayPoison) -> GatewayIngressEvent {
+    let payload_retained = command.delivery.payload.len() <= MAX_RETAINED_POISON_PAYLOAD_BYTES;
+    ingress_event(GatewayIngressEventCase::PoisonRecorded(Box::new(
+        v1::GatewayPoisonRecorded {
+            integration: v1::ProviderIntegration::from(&command.integration).into(),
+            delivery_id: command.delivery.delivery_id.clone(),
+            subject: command.delivery.subject.clone(),
+            reason: command.reason.clone(),
+            payload_sha256: gateway_payload_sha256(&command.delivery.payload),
+            recorded_at_ms: command.recorded_at_ms,
+            expires_at_ms: command.recorded_at_ms + RETENTION_MS,
+            stream_sequence: command.delivery.stream_sequence,
+            headers: command
+                .delivery
+                .headers
+                .iter()
+                .map(|(name, value)| v1::GatewayDeliveryHeader {
+                    name: name.clone(),
+                    value: value.clone(),
+                })
+                .collect(),
+            payload: if payload_retained {
+                command.delivery.payload.clone()
+            } else {
+                Vec::new()
+            },
+            payload_retained,
+        },
+    )))
+}
+
+fn recorded(delivery_id: &str, recorded_at_ms: u64) -> GatewayIngressEvent {
+    poison_recorded_event(&record_command(delivery_id, recorded_at_ms))
+}
+
+fn dismissed(delivery_id: &str, dismissed_at_ms: u64) -> GatewayIngressEvent {
+    ingress_event(GatewayIngressEventCase::PoisonDismissed(Box::new(
+        v1::GatewayPoisonDismissed {
+            delivery_id: delivery_id.into(),
+            dismissed_at_ms,
+        },
+    )))
+}
+
+fn replayed(delivery_id: &str, attempt: u64, replayed_at_ms: u64) -> GatewayIngressEvent {
+    ingress_event(GatewayIngressEventCase::PoisonReplayed(Box::new(
+        v1::GatewayPoisonReplayed {
+            delivery_id: delivery_id.into(),
+            attempt,
+            replayed_at_ms,
+        },
+    )))
+}
+
+fn replay_failed(delivery_id: &str, attempt: u64, reason: &str) -> GatewayIngressEvent {
+    ingress_event(GatewayIngressEventCase::PoisonReplayFailed(Box::new(
+        v1::GatewayPoisonReplayFailed {
+            delivery_id: delivery_id.into(),
+            attempt,
+            reason: reason.into(),
+        },
+    )))
+}
+
+fn expired(delivery_id: &str) -> GatewayIngressEvent {
+    ingress_event(GatewayIngressEventCase::PoisonExpired(Box::new(
+        v1::GatewayPoisonExpired {
+            delivery_id: delivery_id.into(),
+        },
+    )))
+}
+
+fn failed(reason: &str) -> GatewayPoisonReplayOutcome {
+    GatewayPoisonReplayOutcome::Failed { reason: reason.into() }
+}
+
 #[test]
 fn poison_records_once_per_delivery() {
-    let integration = integration();
-    let record = RecordGatewayPoison::new(
-        integration.clone(),
-        "Ev01",
-        "slack-support.event.message",
-        "malformed payload",
-        "abcd",
-    );
-    let state = GatewayIngressState::default();
-    let event = events(RecordGatewayPoison::decide(&state, &record).unwrap())
-        .into_vec()
-        .remove(0);
+    let record = record_command("Ev01", 1_000);
+    let then = TestCase::<RecordGatewayPoison>::new()
+        .given_no_history()
+        .when(record.clone())
+        .then([recorded("Ev01", 1_000)]);
 
-    assert!(matches!(&event.event, Some(GatewayIngressEventCase::PoisonRecorded(_))));
-    let state = state.evolve(&event).unwrap();
-    assert!(state.is_recorded("Ev01"));
-    assert!(matches!(
-        RecordGatewayPoison::decide(&state, &record),
-        Err(GatewayIngressError::AlreadyRecorded)
-    ));
+    let Some(GatewayIngressEventCase::PoisonRecorded(event)) = &then.then_events()[0].event else {
+        panic!("expected a poison record");
+    };
+    assert_eq!(event.expires_at_ms, 1_000 + RETENTION_MS);
+    assert_eq!(event.payload, b"{}");
+    assert!(event.payload_retained);
+    assert_eq!(event.headers.len(), 1);
+    assert!(then.resulting_state().is_recorded("Ev01"));
+
+    TestCase::<RecordGatewayPoison>::new()
+        .given(then.history())
+        .when(record)
+        .then_error(GatewayIngressError::AlreadyRecorded);
+}
+
+#[test]
+fn poison_keeps_only_the_stream_sequence_for_an_oversized_body() {
+    let mut command = record_command("Ev01", 1_000);
+    command.delivery.payload = vec![b'a'; MAX_RETAINED_POISON_PAYLOAD_BYTES + 1];
+    let then = TestCase::<RecordGatewayPoison>::new()
+        .given_no_history()
+        .when(command.clone())
+        .then([poison_recorded_event(&command)]);
+    let record = then.resulting_state().record("Ev01").unwrap();
+
+    assert!(!record.payload_retained);
+    assert_eq!(record.stream_sequence, 7);
+    assert!(poison_record_replayable(record));
+}
+
+#[test]
+fn dismiss_resolves_an_open_record_once() {
+    let dismiss = DismissGatewayPoison::new(integration(), "Ev01", 2_000);
+    let then = TestCase::<DismissGatewayPoison>::new()
+        .given([recorded("Ev01", 1_000)])
+        .when(dismiss.clone())
+        .then([dismissed("Ev01", 2_000)]);
+    let record = then.resulting_state().record("Ev01").unwrap();
+
+    assert!(poison_record_resolved(record));
+    assert_eq!(record.resolved_at_ms, 2_000);
+    TestCase::<DismissGatewayPoison>::new()
+        .given(then.history())
+        .when(dismiss)
+        .then_error(GatewayIngressError::AlreadyResolved);
+    TestCase::<DismissGatewayPoison>::new()
+        .given([recorded("Ev01", 1_000)])
+        .when(DismissGatewayPoison::new(integration(), "Ev02", 2_000))
+        .then_error(GatewayIngressError::NotRecorded);
+}
+
+#[test]
+fn a_failed_replay_keeps_the_record_open_with_the_new_failure() {
+    let failure = ReplayGatewayPoison::new(integration(), "Ev01", 1, failed("board is gone"), 2_000);
+    let then = TestCase::<ReplayGatewayPoison>::new()
+        .given([recorded("Ev01", 1_000)])
+        .when(failure.clone())
+        .then([replay_failed("Ev01", 1, "board is gone")]);
+    let record = then.resulting_state().record("Ev01").unwrap();
+
+    assert!(!poison_record_resolved(record));
+    assert_eq!(record.replay_attempts, 1);
+    assert_eq!(record.reason, "board is gone");
+    TestCase::<ReplayGatewayPoison>::new()
+        .given(then.history())
+        .when(failure)
+        .then_error(GatewayIngressError::ReplayAttemptConflict);
+
+    let then = TestCase::<ReplayGatewayPoison>::new()
+        .given(then.history())
+        .when(ReplayGatewayPoison::new(
+            integration(),
+            "Ev01",
+            2,
+            GatewayPoisonReplayOutcome::Succeeded,
+            3_000,
+        ))
+        .then([replayed("Ev01", 2, 3_000)]);
+    let record = then.resulting_state().record("Ev01").unwrap();
+    assert_eq!(
+        record.resolution.as_known(),
+        Some(state_v1::GatewayPoisonResolution::GATEWAY_POISON_RESOLUTION_REPLAYED)
+    );
+    assert_eq!(record.resolved_at_ms, 3_000);
+}
+
+#[test]
+fn a_record_without_a_kept_delivery_cannot_be_replayed() {
+    let mut command = record_command("Ev01", 1_000);
+    command.delivery.payload = vec![b'a'; MAX_RETAINED_POISON_PAYLOAD_BYTES + 1];
+    command.delivery.stream_sequence = 0;
+
+    TestCase::<ReplayGatewayPoison>::new()
+        .given([poison_recorded_event(&command)])
+        .when(ReplayGatewayPoison::new(
+            integration(),
+            "Ev01",
+            1,
+            GatewayPoisonReplayOutcome::Succeeded,
+            2_000,
+        ))
+        .then_error(GatewayIngressError::NotReplayable);
+}
+
+#[test]
+fn expired_records_stop_being_listed_and_are_pruned() {
+    let history = [recorded("Ev01", 1_000), recorded("Ev02", 20 * DAY_MS)];
+    let now = 1_000 + RETENTION_MS;
+
+    TestCase::<DismissGatewayPoison>::new()
+        .given(history.clone())
+        .when(DismissGatewayPoison::new(integration(), "Ev01", now))
+        .then_error(GatewayIngressError::Expired);
+
+    let then = TestCase::<ExpireGatewayPoison>::new()
+        .given(history)
+        .when(ExpireGatewayPoison::new(integration(), now))
+        .then([expired("Ev01")]);
+    let state = then.resulting_state();
+    assert!(!state.is_recorded("Ev01"));
+    assert!(state.is_recorded("Ev02"));
+
+    TestCase::<ExpireGatewayPoison>::new()
+        .given(then.history())
+        .when(ExpireGatewayPoison::new(integration(), now))
+        .then_error(GatewayIngressError::NothingExpired);
+}
+
+#[test]
+fn listing_leaves_out_expired_records() {
+    let state = [recorded("Ev01", 1_000), recorded("Ev02", 20 * DAY_MS)]
+        .iter()
+        .try_fold(GatewayIngressState::default(), |state, event| state.evolve(event))
+        .unwrap();
+
+    let listed: Vec<_> = state
+        .retained_records(1_000 + RETENTION_MS)
+        .map(|record| record.delivery_id.as_str())
+        .collect();
+    assert_eq!(listed, ["Ev02"]);
+}
+
+#[test]
+fn recording_prunes_expired_records_and_can_record_an_expired_delivery_again() {
+    let later = 2_000 + RETENTION_MS;
+    let then = TestCase::<RecordGatewayPoison>::new()
+        .given([recorded("Ev01", 1_000)])
+        .when(record_command("Ev01", later))
+        .then([expired("Ev01"), recorded("Ev01", later)]);
+    let state = then.resulting_state();
+
+    assert_eq!(state.records().len(), 1);
+    assert_eq!(state.record("Ev01").unwrap().recorded_at_ms, later);
+}
+
+#[test]
+fn records_without_an_expiry_are_kept() {
+    let mut state = GatewayIngressState::default();
+    state.0.poison_records.push(state_v1::GatewayPoisonRecord {
+        delivery_id: "Ev01".into(),
+        ..Default::default()
+    });
+
+    assert_eq!(state.retained_records(u64::MAX).count(), 1);
+    assert!(state.expired_delivery_ids(u64::MAX).is_empty());
 }

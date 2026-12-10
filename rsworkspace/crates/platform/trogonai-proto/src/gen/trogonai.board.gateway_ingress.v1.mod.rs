@@ -40,7 +40,12 @@ pub mod __buffa {
         reg.register_json_any(super::__GATEWAY_LOCATION_BOUND_JSON_ANY);
         reg.register_json_any(super::__GATEWAY_LOCATION_UNBOUND_JSON_ANY);
         reg.register_json_any(super::__GATEWAY_INGRESS_EVENT_JSON_ANY);
+        reg.register_json_any(super::__GATEWAY_DELIVERY_HEADER_JSON_ANY);
         reg.register_json_any(super::__GATEWAY_POISON_RECORDED_JSON_ANY);
+        reg.register_json_any(super::__GATEWAY_POISON_DISMISSED_JSON_ANY);
+        reg.register_json_any(super::__GATEWAY_POISON_REPLAYED_JSON_ANY);
+        reg.register_json_any(super::__GATEWAY_POISON_REPLAY_FAILED_JSON_ANY);
+        reg.register_json_any(super::__GATEWAY_POISON_EXPIRED_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -76,8 +81,28 @@ pub use self::__buffa::view::GatewayIngressEventView;
 #[doc(inline)]
 pub use self::__buffa::view::GatewayIngressEventOwnedView;
 #[doc(inline)]
+pub use self::__buffa::view::GatewayDeliveryHeaderView;
+#[doc(inline)]
+pub use self::__buffa::view::GatewayDeliveryHeaderOwnedView;
+#[doc(inline)]
 pub use self::__buffa::view::GatewayPoisonRecordedView;
 #[doc(inline)]
 pub use self::__buffa::view::GatewayPoisonRecordedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::GatewayPoisonDismissedView;
+#[doc(inline)]
+pub use self::__buffa::view::GatewayPoisonDismissedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::GatewayPoisonReplayedView;
+#[doc(inline)]
+pub use self::__buffa::view::GatewayPoisonReplayedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::GatewayPoisonReplayFailedView;
+#[doc(inline)]
+pub use self::__buffa::view::GatewayPoisonReplayFailedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::GatewayPoisonExpiredView;
+#[doc(inline)]
+pub use self::__buffa::view::GatewayPoisonExpiredOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

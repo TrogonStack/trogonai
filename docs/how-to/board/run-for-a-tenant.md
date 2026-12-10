@@ -66,7 +66,8 @@ provisions its own stream; Board binds a durable consumer to it.
     "connectorWorkloadId": "board-slack-support",
     "ackWaitSeconds": 30,
     "maxDeliver": 5,
-    "nakDelaySeconds": 2
+    "nakDelaySeconds": 2,
+    "poisonRetentionDays": 30
   }
 ]
 ```
@@ -76,6 +77,33 @@ wildcard. `consumerName` identifies Board's durable on the gateway stream.
 A Board manager must bind each provider location to a board before translated
 commands can write. The gateway stream and Board's own `BOARD_EVENTS` stream
 remain separate.
+
+### Handle poison deliveries
+
+A delivery Board cannot apply, after `maxDeliver` attempts or because it can
+never succeed, becomes a poison record so the consumer can move on. Board
+keeps each record for `poisonRetentionDays`, 30 days by default and at least
+one day, then stops listing it and prunes it. Board checks for expired records
+once an hour.
+
+A caller with the tenant management role can work through poison records
+with three store operations, the same way bindings are managed:
+
+- `list_gateway_poison` shows the open records for an integration, with the
+  reason, subject, and number of replay attempts.
+- `dismiss_gateway_poison` resolves a record you do not want to run.
+- `replay`, on the runtime's `GatewayPoisonReplayer`, runs the delivery again
+  through the same source translator and connector workload. It also needs
+  Board management on every board the delivery writes to. A successful replay
+  resolves the record. A failed replay keeps it open with the new reason, and
+  you can replay it again.
+
+A common case is a Slack reply that arrived before its thread root and ran
+out of retries. Once the root is on the board, replay the reply.
+
+Board keeps the delivery body in the poison record when it is at most 256 KiB.
+For a larger body, replay reads it back from the gateway stream, so it works
+only while the gateway stream still holds that message.
 
 Slack source settings name the connector key and Board's own bot identity for
 each team. `connectorKey` must match the key registered by the connector

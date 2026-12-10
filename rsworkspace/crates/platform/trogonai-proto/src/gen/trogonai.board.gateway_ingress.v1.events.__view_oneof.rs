@@ -47,5 +47,27 @@ pub mod gateway_ingress_event {
                 super::super::super::super::__buffa::view::GatewayPoisonRecordedView<'a>,
             >,
         ),
+        PoisonDismissed(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::GatewayPoisonDismissedView<'a>,
+            >,
+        ),
+        PoisonReplayed(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::GatewayPoisonReplayedView<'a>,
+            >,
+        ),
+        PoisonReplayFailed(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::GatewayPoisonReplayFailedView<
+                    'a,
+                >,
+            >,
+        ),
+        PoisonExpired(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::GatewayPoisonExpiredView<'a>,
+            >,
+        ),
     }
 }

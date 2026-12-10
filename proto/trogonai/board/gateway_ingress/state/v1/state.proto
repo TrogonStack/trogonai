@@ -19,9 +19,26 @@ message GatewayIngressStateSnapshot {
   repeated GatewayPoisonRecord poison_records = 2;
 }
 
+enum GatewayPoisonResolution {
+  GATEWAY_POISON_RESOLUTION_UNSPECIFIED = 0;
+  GATEWAY_POISON_RESOLUTION_DISMISSED = 1;
+  GATEWAY_POISON_RESOLUTION_REPLAYED = 2;
+}
+
 message GatewayPoisonRecord {
   string delivery_id = 1 [features.field_presence = LEGACY_REQUIRED];
   string subject = 2 [features.field_presence = LEGACY_REQUIRED];
   string reason = 3 [features.field_presence = LEGACY_REQUIRED];
   string payload_sha256 = 4 [features.field_presence = LEGACY_REQUIRED];
+  uint64 recorded_at_ms = 5 [features.field_presence = IMPLICIT];
+  uint64 expires_at_ms = 6 [features.field_presence = IMPLICIT];
+  uint64 stream_sequence = 7 [features.field_presence = IMPLICIT];
+  // Whether the recorded event holds the original body. State never holds
+  // the body itself; replay reads it from the recorded event.
+  bool payload_retained = 8 [features.field_presence = IMPLICIT];
+  // Unspecified while the record is open.
+  GatewayPoisonResolution resolution = 9 [features.field_presence = IMPLICIT];
+  uint64 resolved_at_ms = 10 [features.field_presence = IMPLICIT];
+  // Number of replay attempts that recorded a failure.
+  uint64 replay_attempts = 11 [features.field_presence = IMPLICIT];
 }

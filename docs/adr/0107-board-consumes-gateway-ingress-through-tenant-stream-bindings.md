@@ -83,11 +83,58 @@ The runtime acknowledges only after every command in the delivery has
 settled. A transient failure is negatively acknowledged with a bounded delay
 and retried. A malformed delivery, a source poison error, or retry exhaustion
 is recorded through a separate poison decider, then acknowledged so it cannot
-stall the consumer. Poison records carry identity, subject, reason, and a
-payload digest, not the provider body. The runtime sends progress heartbeats
-while a command runs and bounds redelivery with the consumer's `max_deliver`.
+stall the consumer. The runtime sends progress heartbeats while a command
+runs and bounds redelivery with the consumer's `max_deliver`.
 
-### 3. The TypeScript inbound path retires with the source implementations
+### 3. Poison records are kept for a bounded time and operators can resolve them
+
+A poison record carries the delivery identity, subject, reason, a payload
+digest, and what replay needs: the delivery headers, the gateway stream
+sequence, and the provider body when it is at most 256 KiB. A larger body is
+not copied into `BOARD_EVENTS`; replay reads it back from the gateway stream
+by sequence and checks it against the digest. The decider state never holds
+headers or bodies, so its snapshot stays small.
+
+Each record expires a fixed time after it is recorded. The default is 30 days,
+and each tenant stream binding can set its own value. Expiry is decider state,
+not a store side effect, in line with ADR#0029: an expired record stops being
+listed at once, and a prune writes one expiry event per expired record. Board
+prunes on a schedule, once an hour for each binding, and also prunes in the
+same decision whenever it records, dismisses, or settles a replay. Records
+written before retention existed have no expiry and stay until an operator
+dismisses them.
+
+Operators have three actions, exposed on the store next to binding and
+unbinding:
+
+- List returns the open records: not dismissed, not replayed, not expired.
+- Dismiss marks an open record resolved without running it.
+- Replay runs the kept delivery through the same translator, binding
+  resolution, connector identity, and executor as live traffic. Each attempt
+  uses command ids derived from the record and its attempt number, so it never
+  collides with the original delivery's ids, and a replay interrupted before it
+  settles reuses the same ids when it runs again. A successful attempt resolves
+  the record. A failed attempt keeps the record open and replaces its reason
+  with the new failure. The attempt number in the outcome event must be the
+  record's next attempt, so two concurrent replays cannot both settle.
+
+All three need the tenant management role held directly by the caller, the
+same role a binding change needs. Replay also needs Board management on every
+board the delivery writes to, checked before any command runs. A denied
+replay records nothing.
+
+### 4. Ordering is handled per source, not by shared keyed sequencing
+
+The runtime does not sequence deliveries by provider location. Every imported
+message carries a source version: the Slack message timestamp, or the GitHub
+`updated_at` plus the pull request head sha. Board skips any import older than
+the version it already holds, so a delivery that retries after later
+deliveries from the same location cannot overwrite newer state. A reply that
+arrives before its root retries until the root exists. If the root never
+arrives within the retry budget, the reply becomes a poison record that an
+operator can replay once the root is present.
+
+### 5. The TypeScript inbound path retires with the source implementations
 
 Once the Slack and GitHub translators cover provider posts, edits, deletions,
 reactions, labels, links, and Slack reply imports, Board removes the
@@ -109,29 +156,29 @@ because an inbound caller went away.
 - A gateway redelivery can repeat command execution after a lost
   acknowledgement, but deterministic event ids and source idempotency make
   the repeat settle without a second business effect.
-- Binding changes and poison records are auditable Board events. Gateway
+- Binding changes, poison records, dismissals, replays, and expiries are
+  auditable Board events. Gateway
   stream coordinates remain deployment configuration and do not pollute the
   business model.
+- Poison records past their retention are gone. An operator who needs a
+  delivery after that must recover it from the gateway stream directly.
 - Operators must provision the connector workload in the tenant and grant it
   the Board permissions its source commands need. Board refuses to invent a
   caller when that workload is not a current tenant member.
 
 ## Open Questions
 
-- What retention and operator surface should poison records have once an
-  operator has inspected them?
 - Should a future migration tool support replaying a retained gateway stream
   into a newly created durable, with an explicit operator confirmation?
-- Should the runtime grow keyed per-location sequencing, or should a source
-  own that policy? The foundation processes one delivery at a time per
-  consumer, so a negatively acknowledged delivery can retry after later
-  messages from the same provider location.
+- Should list, dismiss, and replay also get an RPC surface? Today they are
+  store operations, like binding and unbinding.
 
 ## References
 
 - [Gateway Webhooks](../reference/gateway-webhooks.md)
 - [Board architecture](../architecture/board.md)
 - [ADR#0027: Declared Subject Scope for Decider Stream Resolution](./0027-decider-multi-tenancy-primitive.md)
+- [ADR#0029: Snapshot-Derived Retention Watermark for Decider Streams](./0029-decider-retention-and-truncation-watermark.md)
 - [ADR#0045: Aggregate-Oriented Module Layout for Event-Sourced Services](./0045-event-sourced-service-module-layout.md)
 - [ADR#0057: Decider Command NATS Binding](./0057-decider-command-nats-binding.md)
 - [ADR#0082: Inside the Bus the Principal Is Derived from the Subject](./0082-bus-principal-from-subject-and-edge-proof-of-possession.md)

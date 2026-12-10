@@ -3,17 +3,21 @@ use std::time::Duration;
 
 use crate::gateway_ingress::{
     GatewayCommandContext, GatewayCommandError, GatewayCommandExecutor, GatewayDelivery, GatewayDeliveryId,
-    GatewayFailure, GatewayIdentityResolver, GatewayIngress, GatewayIngressConfig, GatewayStreamBinding,
-    GatewayTranslator, TranslatedCommand, gateway_command_id,
+    GatewayFailure, GatewayIdentityResolver, GatewayIngress, GatewayIngressConfig, GatewayPoisonReplayOutcome,
+    GatewayStreamBinding, GatewayTranslator, TranslatedCommand, gateway_command_id, gateway_replay_command_id,
 };
 use anyhow::{Result, anyhow};
 use async_nats::jetstream::consumer::{PullConsumer, pull};
 use board_domain::board::{
     AccessContext, BoardAction, BoardCommand, ChannelPattern, Grant, Grantee, Permission, Principal,
 };
-use board_domain::gateway_ingress::{GatewayIntegration, ProviderLocation, gateway_binding_stream_id};
+use board_domain::gateway_ingress::{
+    GatewayIngressError, GatewayIntegration, GatewayPoisonDelivery, MAX_RETAINED_POISON_PAYLOAD_BYTES,
+    ProviderLocation, gateway_binding_stream_id,
+};
 use tokio::time::{sleep, timeout};
 use trogon_decider_runtime::CommandId;
+use trogonai_proto::board::gateway_ingress::state_v1::GatewayPoisonResolution;
 
 use crate::access::Caller;
 use crate::test_support::Server;
@@ -90,6 +94,7 @@ fn binding_config() -> GatewayStreamBinding {
         max_deliver: 3,
         nak_delay: Duration::from_millis(100),
         delivery_id_header: None,
+        poison_retention: crate::gateway_ingress::DEFAULT_GATEWAY_POISON_RETENTION,
     }
 }
 
@@ -138,6 +143,7 @@ impl GatewayTranslator for TestTranslator {
 struct ExecutorState {
     calls: Vec<(GatewayDeliveryId, CommandId)>,
     retry_next: bool,
+    poison_all: bool,
 }
 
 #[derive(Clone, Default)]
@@ -157,6 +163,9 @@ impl GatewayCommandExecutor<TestCommand> for TestExecutor {
         if state.retry_next {
             state.retry_next = false;
             return Err(GatewayCommandError::retry(anyhow!("transient")));
+        }
+        if state.poison_all {
+            return Err(GatewayCommandError::poison(anyhow!("thread root is missing")));
         }
         Ok(())
     }
@@ -404,5 +413,240 @@ async fn start_rejects_a_durable_consumer_that_allows_parallel_deliveries() -> R
         Err(error) => error,
     };
     assert!(error.to_string().contains("exactly one pending delivery"), "{error}");
+    Ok(())
+}
+
+/// A caller with the tenant management role but no Board grant.
+fn tenant_manager_without_board_grant() -> Caller {
+    Caller {
+        access: AccessContext {
+            principal: Principal::Person("operator".to_owned().try_into().unwrap()),
+            ..manager().access
+        },
+        ..manager()
+    }
+}
+
+fn poison_delivery(delivery_id: &str, payload: &[u8], stream_sequence: u64) -> GatewayPoisonDelivery {
+    GatewayPoisonDelivery {
+        delivery_id: delivery_id.into(),
+        subject: "slack-support.event.message".into(),
+        stream_sequence,
+        headers: vec![("Nats-Msg-Id".into(), delivery_id.into())],
+        payload: payload.to_vec(),
+    }
+}
+
+async fn record(store: &crate::Store, delivery_id: &str, retention: Duration) -> Result<()> {
+    store
+        .record_gateway_poison(
+            &integration(),
+            poison_delivery(delivery_id, b"hello", 0),
+            "command 0: thread root is missing",
+            retention,
+        )
+        .await
+}
+
+async fn poison_store() -> Result<(Server, async_nats::jetstream::Context, crate::Store)> {
+    let broker = Server::start().await;
+    let js = broker.jetstream().await;
+    js.get_or_create_stream(async_nats::jetstream::stream::Config {
+        name: "SLACK_support".into(),
+        subjects: vec!["slack-support.>".into()],
+        ..Default::default()
+    })
+    .await?;
+    let store = crate::Store::open(js.clone()).await?;
+    create_board(&store, BOARD).await?;
+    store
+        .bind_gateway_location(&manager(), integration(), location(), BOARD)
+        .await?;
+    Ok((broker, js, store))
+}
+
+fn ingress(store: &crate::Store, executor: TestExecutor) -> GatewayIngress<TestTranslator, TestExecutor, TestIdentity> {
+    GatewayIngress::new(
+        store.clone(),
+        GatewayIngressConfig {
+            bindings: vec![binding_config()],
+        },
+        TestTranslator {
+            mode: TranslationMode::Command,
+        },
+        executor,
+        TestIdentity { caller: manager() },
+    )
+}
+
+fn is_denied(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<crate::access::AccessError>().is_some()
+}
+
+#[tokio::test]
+async fn poison_operations_are_denied_without_management_authority() -> Result<()> {
+    let (_broker, _js, store) = poison_store().await?;
+    record(&store, "Ev01", Duration::from_secs(60)).await?;
+    let executor = TestExecutor::default();
+    let calls = executor.state.clone();
+    let replayer = ingress(&store, executor).replayer();
+
+    let listed = store.list_gateway_poison(&unprivileged(), &integration()).await;
+    assert!(listed.as_ref().is_err_and(is_denied), "{listed:?}");
+    let dismissed = store
+        .dismiss_gateway_poison(&unprivileged(), &integration(), "Ev01")
+        .await;
+    assert!(dismissed.as_ref().is_err_and(is_denied), "{dismissed:?}");
+    let replayed = replayer.replay(&unprivileged(), &integration(), "Ev01").await;
+    assert!(replayed.as_ref().is_err_and(is_denied), "{replayed:?}");
+    let replayed = replayer
+        .replay(&tenant_manager_without_board_grant(), &integration(), "Ev01")
+        .await;
+    assert!(replayed.as_ref().is_err_and(is_denied), "{replayed:?}");
+
+    assert!(calls.lock().unwrap().calls.is_empty());
+    let records = store.list_gateway_poison(&manager(), &integration()).await?;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].replay_attempts, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_leaves_out_resolved_and_expired_records_and_the_sweep_prunes_them() -> Result<()> {
+    let (_broker, _js, store) = poison_store().await?;
+    record(&store, "EvOpen", Duration::from_secs(60)).await?;
+    record(&store, "EvDismissed", Duration::from_secs(60)).await?;
+    store
+        .dismiss_gateway_poison(&manager(), &integration(), "EvDismissed")
+        .await?;
+    record(&store, "EvExpired", Duration::from_millis(1)).await?;
+    sleep(Duration::from_millis(20)).await;
+
+    let listed = store.list_gateway_poison(&manager(), &integration()).await?;
+    let ids = listed
+        .iter()
+        .map(|record| record.delivery_id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, ["EvOpen"]);
+
+    assert!(store.expire_gateway_poison(&integration()).await?);
+    assert!(!store.expire_gateway_poison(&integration()).await?);
+    let kept = store.gateway_poison_records(&integration()).await?;
+    assert_eq!(kept.len(), 2);
+    assert!(kept.iter().all(|record| record.delivery_id != "EvExpired"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn dismiss_resolves_an_open_record_once() -> Result<()> {
+    let (_broker, _js, store) = poison_store().await?;
+    record(&store, "Ev01", Duration::from_secs(60)).await?;
+
+    store.dismiss_gateway_poison(&manager(), &integration(), "Ev01").await?;
+
+    assert!(store.list_gateway_poison(&manager(), &integration()).await?.is_empty());
+    let records = store.gateway_poison_records(&integration()).await?;
+    assert_eq!(
+        records[0].resolution.as_known(),
+        Some(GatewayPoisonResolution::GATEWAY_POISON_RESOLUTION_DISMISSED)
+    );
+    let again = store.dismiss_gateway_poison(&manager(), &integration(), "Ev01").await;
+    assert!(matches!(
+        again
+            .as_ref()
+            .map_err(|error| error.downcast_ref::<GatewayIngressError>()),
+        Err(Some(GatewayIngressError::AlreadyResolved))
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_successful_replay_runs_the_delivery_under_a_replay_command_id_and_resolves_it() -> Result<()> {
+    let (_broker, _js, store) = poison_store().await?;
+    record(&store, "Ev01", Duration::from_secs(60)).await?;
+    let executor = TestExecutor::default();
+    let calls = executor.state.clone();
+    let replayer = ingress(&store, executor).replayer();
+
+    let outcome = replayer.replay(&manager(), &integration(), "Ev01").await?;
+
+    assert_eq!(outcome, GatewayPoisonReplayOutcome::Succeeded);
+    let delivery = GatewayDeliveryId::new("Ev01")?;
+    let calls = calls.lock().unwrap().calls.clone();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].1, gateway_replay_command_id(&integration(), &delivery, 1, 0));
+    assert_ne!(calls[0].1, gateway_command_id(&integration(), &delivery, 0));
+    assert!(store.list_gateway_poison(&manager(), &integration()).await?.is_empty());
+    let records = store.gateway_poison_records(&integration()).await?;
+    assert_eq!(
+        records[0].resolution.as_known(),
+        Some(GatewayPoisonResolution::GATEWAY_POISON_RESOLUTION_REPLAYED)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_replay_keeps_the_record_open_and_the_next_attempt_gets_new_ids() -> Result<()> {
+    let (_broker, _js, store) = poison_store().await?;
+    record(&store, "Ev01", Duration::from_secs(60)).await?;
+    let executor = TestExecutor {
+        state: Arc::new(Mutex::new(ExecutorState {
+            poison_all: true,
+            ..ExecutorState::default()
+        })),
+    };
+    let state = executor.state.clone();
+    let replayer = ingress(&store, executor).replayer();
+
+    let outcome = replayer.replay(&manager(), &integration(), "Ev01").await?;
+
+    assert!(matches!(
+        &outcome,
+        GatewayPoisonReplayOutcome::Failed { reason } if reason.contains("replay 1") && reason.contains("thread root")
+    ));
+    let listed = store.list_gateway_poison(&manager(), &integration()).await?;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].replay_attempts, 1);
+    assert!(listed[0].reason.starts_with("replay 1"));
+
+    state.lock().unwrap().poison_all = false;
+    let outcome = replayer.replay(&manager(), &integration(), "Ev01").await?;
+    assert_eq!(outcome, GatewayPoisonReplayOutcome::Succeeded);
+    let delivery = GatewayDeliveryId::new("Ev01")?;
+    let calls = state.lock().unwrap().calls.clone();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].1, gateway_replay_command_id(&integration(), &delivery, 1, 0));
+    assert_eq!(calls[1].1, gateway_replay_command_id(&integration(), &delivery, 2, 0));
+    assert!(store.list_gateway_poison(&manager(), &integration()).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn replay_reads_an_oversized_body_back_from_the_gateway_stream() -> Result<()> {
+    let (_broker, js, store) = poison_store().await?;
+    let body = vec![b'a'; MAX_RETAINED_POISON_PAYLOAD_BYTES + 1];
+    let sequence = js
+        .publish("slack-support.event.message", body.clone().into())
+        .await?
+        .await?
+        .sequence;
+    store
+        .record_gateway_poison(
+            &integration(),
+            poison_delivery("EvLarge", &body, sequence),
+            "retry exhausted",
+            Duration::from_secs(60),
+        )
+        .await?;
+    let records = store.gateway_poison_records(&integration()).await?;
+    assert!(!records[0].payload_retained);
+    let executor = TestExecutor::default();
+    let calls = executor.state.clone();
+    let replayer = ingress(&store, executor).replayer();
+
+    let outcome = replayer.replay(&manager(), &integration(), "EvLarge").await?;
+
+    assert_eq!(outcome, GatewayPoisonReplayOutcome::Succeeded);
+    assert_eq!(calls.lock().unwrap().calls.len(), 1);
     Ok(())
 }

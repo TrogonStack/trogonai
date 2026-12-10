@@ -332,6 +332,7 @@ fn ingress_config() -> GatewayIngressConfig {
             max_deliver: 3,
             nak_delay: Duration::from_millis(100),
             delivery_id_header: None,
+            poison_retention: crate::gateway_ingress::DEFAULT_GATEWAY_POISON_RETENTION,
         }],
     }
 }
