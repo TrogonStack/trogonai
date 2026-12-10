@@ -31,6 +31,10 @@ impl<'a> CommandFailureSnapshot<'a> {
 
     /// The one JSON document a failed `--json` run prints.
     #[must_use]
+    #[expect(
+        clippy::expect_used,
+        reason = "serializing strings, numbers and flags into a string cannot fail"
+    )]
     pub fn render_json(&self) -> String {
         serde_json::to_string(self).expect("a command failure is always serializable")
     }

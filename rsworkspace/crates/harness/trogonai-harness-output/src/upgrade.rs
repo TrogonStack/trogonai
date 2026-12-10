@@ -2,7 +2,6 @@
 
 mod constants;
 pub use constants::SHORT_REVISION_CHARS;
-use constants::WRITE_CANNOT_FAIL;
 
 use serde::Serialize;
 use std::fmt::Write as _;
@@ -128,7 +127,7 @@ impl<'a> UpgradeSnapshot<'a> {
         let mut out = String::new();
         let report = match self {
             Self::Failed { message } => {
-                writeln!(out, "error: {message}").expect(WRITE_CANNOT_FAIL);
+                let _ = writeln!(out, "error: {message}");
                 return out;
             }
             Self::Reported(report) => report,
@@ -138,7 +137,7 @@ impl<'a> UpgradeSnapshot<'a> {
             UpgradeStatus::Upgraded => {
                 out.push_str("upgraded to ");
                 if report.names_a_revision() {
-                    write!(out, "dev {} (", short_revision(report.latest_revision)).expect(WRITE_CANNOT_FAIL);
+                    let _ = write!(out, "dev {} (", short_revision(report.latest_revision));
                     write_version(&mut out, report.latest);
                     out.push(')');
                 } else {
@@ -148,12 +147,11 @@ impl<'a> UpgradeSnapshot<'a> {
             }
             UpgradeStatus::UpToDate => {
                 if report.names_a_revision() {
-                    write!(
+                    let _ = write!(
                         out,
                         "trogonai-agent dev {} is already up to date (",
                         short_revision(report.latest_revision)
-                    )
-                    .expect(WRITE_CANNOT_FAIL);
+                    );
                 } else {
                     out.push_str("trogonai-agent is already up to date (");
                 }
@@ -167,6 +165,10 @@ impl<'a> UpgradeSnapshot<'a> {
 
     /// The document a `--json` caller was promised.
     #[must_use]
+    #[expect(
+        clippy::expect_used,
+        reason = "serializing strings, numbers and flags into a string cannot fail"
+    )]
     pub fn render_json(&self) -> String {
         let document = match self {
             Self::Failed { message } => UpgradeDocument {

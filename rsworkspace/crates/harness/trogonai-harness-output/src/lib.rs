@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! What a surface may redraw, and what a person is looking at while it does.
 //!
 //! [`release`] answers which bytes are finished, so a surface can hand them to

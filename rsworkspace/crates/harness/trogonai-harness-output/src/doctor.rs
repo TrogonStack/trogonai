@@ -7,7 +7,6 @@
 
 mod constants;
 pub use constants::DEFAULT_SESSION_DIAGNOSTICS_LIMIT;
-use constants::WRITE_CANNOT_FAIL;
 
 use crate::mcp_local::McpLocalSnapshot;
 use serde::Serialize;
@@ -190,34 +189,32 @@ impl<'a> DoctorSnapshot<'a> {
         let counts = CheckCounts::of(self.checks);
         let mut out = String::new();
 
-        writeln!(
+        let _ = writeln!(
             out,
             "[doctor] ok={} warn={} fail={}",
             counts.ok, counts.warn, counts.fail
-        )
-        .expect(WRITE_CANNOT_FAIL);
-        writeln!(out, "[doctor] workspace={}", self.workspace_root).expect(WRITE_CANNOT_FAIL);
-        writeln!(out, "[doctor] model={}", self.model).expect(WRITE_CANNOT_FAIL);
+        );
+        let _ = writeln!(out, "[doctor] workspace={}", self.workspace_root);
+        let _ = writeln!(out, "[doctor] model={}", self.model);
         if self.provider != ProviderId::Gateway {
-            writeln!(out, "[doctor] model_source={}", provider_catalog::label(&self.provider))
-                .expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "[doctor] model_source={}", provider_catalog::label(&self.provider));
         }
-        writeln!(out, "[doctor] auth={}", self.auth.active_source_label()).expect(WRITE_CANNOT_FAIL);
-        writeln!(out, "[doctor] auth_refreshable={}", self.auth.refreshable()).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "[doctor] auth={}", self.auth.active_source_label());
+        let _ = writeln!(out, "[doctor] auth_refreshable={}", self.auth.refreshable());
         if self.auth.is_expired() {
             out.push_str("[doctor] auth_expired=true\n");
         }
         if let Some(team) = self.auth.team() {
-            writeln!(out, "[doctor] team={team}").expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "[doctor] team={team}");
         }
-        writeln!(out, "[doctor] permission_mode={}", self.permission_mode.display_label()).expect(WRITE_CANNOT_FAIL);
-        writeln!(out, "[doctor] agent_step_limit={}", self.agent_step_limit).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "[doctor] permission_mode={}", self.permission_mode.display_label());
+        let _ = writeln!(out, "[doctor] agent_step_limit={}", self.agent_step_limit);
         if let Some(mcp) = &self.mcp {
             mcp.write_text(&mut out, "doctor");
         }
 
         for entry in self.checks {
-            writeln!(out, "[{}] {}: {}", entry.status.label(), entry.name, entry.detail).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "[{}] {}: {}", entry.status.label(), entry.name, entry.detail);
         }
 
         out
@@ -232,6 +229,10 @@ impl<'a> DoctorSnapshot<'a> {
     }
 
     /// Every field of the doctor document, in the order a script reads them.
+    #[expect(
+        clippy::expect_used,
+        reason = "serializing strings, numbers and flags into a string cannot fail"
+    )]
     pub fn write_json(&self, out: &mut String) {
         let counts = CheckCounts::of(self.checks);
         let document = DoctorDocument {
