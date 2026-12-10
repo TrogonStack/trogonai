@@ -1,0 +1,17 @@
+{
+  "type": "event_callback",
+  "team_id": "T0123",
+  "api_app_id": "A0123",
+  "event": {
+    "type": "message",
+    "channel": "C0123",
+    "channel_type": "channel",
+    "user": "U0123",
+    "ts": "1730000001.000200",
+    "thread_ts": "1730000000.000100",
+    "text": "a threaded reply",
+    "event_ts": "1730000001.000200"
+  },
+  "event_id": "Ev0124",
+  "event_time": 1730000001
+}

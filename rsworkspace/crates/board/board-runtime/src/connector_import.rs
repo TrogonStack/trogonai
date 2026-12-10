@@ -14,7 +14,9 @@ use crate::{
     access::{AccessError, Caller, WriteReceipt},
     attachment_claims::AttachmentClaims,
     connector_admission::ConnectorIntake,
+    connector_write::ConnectorWriteIds,
 };
+use trogon_decider_runtime::CommandId;
 
 pub struct ConnectorPostInput<'a> {
     pub channel: &'a ChannelPath,
@@ -114,7 +116,27 @@ impl Store {
         caller: &Caller,
         input: ConnectorPostInput<'_>,
     ) -> Result<WriteReceipt> {
-        Box::pin(self.post_connector(board, caller, None, input, None)).await
+        Box::pin(self.post_connector(board, caller, None, input, None, ConnectorWriteIds::default())).await
+    }
+
+    pub async fn import_connector_root_with_command_id(
+        &self,
+        board: &str,
+        caller: &Caller,
+        input: ConnectorPostInput<'_>,
+        command_id: CommandId,
+    ) -> Result<WriteReceipt> {
+        Box::pin(self.post_connector(
+            board,
+            caller,
+            None,
+            input,
+            None,
+            ConnectorWriteIds {
+                command_id: Some(command_id),
+            },
+        ))
+        .await
     }
 
     pub async fn import_connector_reply(
@@ -124,7 +146,28 @@ impl Store {
         thread: &str,
         input: ConnectorPostInput<'_>,
     ) -> Result<WriteReceipt> {
-        Box::pin(self.post_connector(board, caller, Some(thread), input, None)).await
+        Box::pin(self.post_connector(board, caller, Some(thread), input, None, ConnectorWriteIds::default())).await
+    }
+
+    pub async fn import_connector_reply_with_command_id(
+        &self,
+        board: &str,
+        caller: &Caller,
+        thread: &str,
+        input: ConnectorPostInput<'_>,
+        command_id: CommandId,
+    ) -> Result<WriteReceipt> {
+        Box::pin(self.post_connector(
+            board,
+            caller,
+            Some(thread),
+            input,
+            None,
+            ConnectorWriteIds {
+                command_id: Some(command_id),
+            },
+        ))
+        .await
     }
 
     pub(crate) async fn post_connector(
@@ -134,6 +177,7 @@ impl Store {
         reply: Option<&str>,
         input: ConnectorPostInput<'_>,
         intake: Option<&ConnectorIntake>,
+        ids: ConnectorWriteIds,
     ) -> Result<WriteReceipt> {
         if let Some(intake) = intake {
             self.refresh_connector_intake(board, caller, intake).await?;
@@ -358,13 +402,15 @@ impl Store {
             .await?;
         let result = if reply.is_some() {
             Box::pin(crate::lookup::Lookups::connector_reply(
-                self, board, caller, &command, intake,
+                self, board, caller, &command, intake, ids,
             ))
             .await
         } else if let Some(intake) = intake {
-            Box::pin(self.append_connector_import_scoped(board, caller, &command, None, Some(intake))).await
+            Box::pin(self.append_connector_import_scoped(board, caller, &command, None, Some(intake), ids)).await
+        } else if ids.command_id.is_none() {
+            Box::pin(self.append_connector_import(board, caller, &command, None)).await
         } else {
-            self.append_connector_import(board, caller, &command, None).await
+            Box::pin(self.append_connector_import_with_ids(board, caller, &command, None, ids)).await
         };
         match result {
             Ok(result) => Ok(WriteReceipt::from_event(

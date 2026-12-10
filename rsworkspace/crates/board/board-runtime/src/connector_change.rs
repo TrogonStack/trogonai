@@ -12,11 +12,14 @@ use crate::{
     access::{AccessError, Caller},
     connector_admission::ConnectorIntake,
     connector_import::rewrite_mentions,
+    connector_write::ConnectorWriteIds,
     thread_revision::is_revision_conflict,
 };
+use trogon_decider_runtime::{CommandId, StreamPosition};
 
 pub enum ConnectorTargetInput<'a> {
     Message(&'a str),
+    NativeMessage { thread: &'a str, message: &'a str },
     Origin { thread: &'a str, message: &'a str },
     RootOrigin(&'a str),
 }
@@ -49,6 +52,7 @@ pub enum ConnectorMutationInput {
 }
 
 pub struct ConnectorChangeInput<'a> {
+    pub source_context: Option<String>,
     pub key: &'a str,
     pub from: Option<&'a str>,
     pub author: &'a str,
@@ -86,6 +90,15 @@ impl Store {
                     }
                     Err(error) => return Err(error),
                 }
+            }
+            ConnectorTargetInput::NativeMessage { thread, message } => {
+                ensure!(
+                    crate::valid_id(thread, "thr-")
+                        && (crate::valid_id(message, "thr-") || crate::valid_id(message, "msg-")),
+                    crate::InvalidRequest("invalid connector message")
+                );
+                confirmed = Some((*message).to_owned());
+                (*thread).to_owned()
             }
             ConnectorTargetInput::Origin { thread, message } => {
                 ensure!(
@@ -139,6 +152,7 @@ impl Store {
         } else {
             match &input.target {
                 ConnectorTargetInput::Message(id) => state.message(id),
+                ConnectorTargetInput::NativeMessage { .. } => None,
                 ConnectorTargetInput::Origin {
                     thread: external,
                     message: wanted,
@@ -193,13 +207,15 @@ impl Store {
             }
             _ => false,
         };
-        let native_callback = matches!(input.target, ConnectorTargetInput::Message(_))
-            && matches!(
-                input.change,
-                ConnectorMutationInput::React { .. }
-                    | ConnectorMutationInput::Labels { .. }
-                    | ConnectorMutationInput::Links { .. }
-            );
+        let native_callback = matches!(
+            input.target,
+            ConnectorTargetInput::Message(_) | ConnectorTargetInput::NativeMessage { .. }
+        ) && matches!(
+            input.change,
+            ConnectorMutationInput::React { .. }
+                | ConnectorMutationInput::Labels { .. }
+                | ConnectorMutationInput::Links { .. }
+        );
         ensure!(
             confirmed.is_some() || own_import || own_copy || native_callback,
             AccessError::Denied
@@ -218,7 +234,29 @@ impl Store {
         caller: &Caller,
         input: ConnectorChangeInput<'_>,
     ) -> Result<Option<String>> {
-        Box::pin(self.change_connector_message_scoped(board, caller, input, None)).await
+        Box::pin(self.change_connector_message_scoped(board, caller, input, None, ConnectorWriteIds::default(), None))
+            .await
+    }
+
+    pub async fn change_connector_message_with_command_id(
+        &self,
+        board: &str,
+        caller: &Caller,
+        input: ConnectorChangeInput<'_>,
+        command_id: CommandId,
+        expected: Option<StreamPosition>,
+    ) -> Result<Option<String>> {
+        Box::pin(self.change_connector_message_scoped(
+            board,
+            caller,
+            input,
+            None,
+            ConnectorWriteIds {
+                command_id: Some(command_id),
+            },
+            expected,
+        ))
+        .await
     }
 
     pub(crate) async fn change_connector_message_scoped(
@@ -227,8 +265,13 @@ impl Store {
         caller: &Caller,
         input: ConnectorChangeInput<'_>,
         intake: Option<&ConnectorIntake>,
+        ids: ConnectorWriteIds,
+        expected: Option<StreamPosition>,
     ) -> Result<Option<String>> {
         let key = self.authorize_connector_owner(board, caller, input.key).await?;
+        if let Some(source_context) = input.source_context.as_deref() {
+            board_domain::thread::validate_connector_source_context(source_context)?;
+        }
         let namespace = format!("{}:", key.as_str());
         ensure!(
             input
@@ -263,12 +306,13 @@ impl Store {
                 .message(&located.message)
                 .context(ThreadError::NoMessage)?;
             ensure!(!located.state.conversation().locked, ThreadError::Locked);
-            if matches!(input.target, ConnectorTargetInput::Message(_))
-                && matches!(
-                    input.change,
-                    ConnectorMutationInput::Edit { .. } | ConnectorMutationInput::Delete { .. }
-                )
-            {
+            if matches!(
+                input.target,
+                ConnectorTargetInput::Message(_) | ConnectorTargetInput::NativeMessage { .. }
+            ) && matches!(
+                input.change,
+                ConnectorMutationInput::Edit { .. } | ConnectorMutationInput::Delete { .. }
+            ) {
                 ensure!(profiled.authored_message(&message.author), AccessError::Denied);
             }
             let history = if requested_revision.is_some()
@@ -329,7 +373,18 @@ impl Store {
                     mentioned = introduced;
                     let mut content = content.clone();
                     content.markdown = markdown;
-                    if original.markdown == content.markdown && original.blocks == content.blocks {
+                    let source_context_changed = input.source_context.as_deref().is_some_and(|context| {
+                        message
+                            .sync_import
+                            .as_option()
+                            .and_then(|metadata| metadata.origin.as_option())
+                            .and_then(|origin| origin.context.as_deref())
+                            != Some(context)
+                    });
+                    if original.markdown == content.markdown
+                        && original.blocks == content.blocks
+                        && !source_context_changed
+                    {
                         if let Some(intake) = intake {
                             self.refresh_connector_intake(board, caller, intake).await?;
                         }
@@ -398,6 +453,7 @@ impl Store {
                     }),
                     author: input.display.clone(),
                     mentioned,
+                    source_context: input.source_context.clone(),
                 },
             };
             self.authorize_connector(board, caller, &located.channel, key.as_str())
@@ -418,14 +474,15 @@ impl Store {
                 self.verify_connector_intake_command(board, caller, intake, &command)
                     .await?;
             }
-            match Box::pin(self.commit_thread(board, &command, &seen)).await {
+            match Box::pin(self.commit_thread_at(board, &command, expected.or(seen.position), ids)).await {
                 Ok(_) => {
                     if reconcile {
                         Box::pin(self.reconcile_task_work(board, &located.thread, &command.actor)).await?;
                     }
                     return Ok(Some(located.message));
                 }
-                Err(error) if is_revision_conflict(&error) => {}
+                Err(error) if is_revision_conflict(&error) && expected.is_none() => {}
+                Err(error) if is_revision_conflict(&error) => return Err(ThreadError::RevisionConflict.into()),
                 Err(error) if matches!(error.downcast_ref::<ThreadError>(), Some(ThreadError::NoChange)) => {
                     return Ok(Some(located.message));
                 }

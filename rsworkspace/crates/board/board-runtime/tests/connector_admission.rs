@@ -1041,6 +1041,8 @@ async fn generic_intake_keeps_null_callback_origins_and_refuses_settled_continua
             .is_err()
     );
     let change = ConnectorChangeInput {
+        source_context: None,
+
         key: KEY,
         from: None,
         author: "support:user:external",
@@ -1215,6 +1217,8 @@ async fn generic_intake_keeps_callback_identity_and_rejects_foreign_source_and_c
         KEY
     );
     let mutation = ConnectorChangeInput {
+        source_context: None,
+
         key: KEY,
         from: Some(KEY),
         author: "support:user:callback-author",
@@ -1238,6 +1242,8 @@ async fn generic_intake_keeps_callback_identity_and_rejects_foreign_source_and_c
     );
     for _ in 0..2 {
         let labels = ConnectorChangeInput {
+            source_context: None,
+
             key: KEY,
             from: None,
             author: "support:user:callback-author",
@@ -1410,6 +1416,8 @@ async fn generic_native_message_callbacks_require_the_live_source_lease_through_
         )
         .await?;
     let native_labels = || ConnectorChangeInput {
+        source_context: None,
+
         key: KEY,
         from: None,
         author: "support:user:callback-author",

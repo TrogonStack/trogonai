@@ -14,12 +14,16 @@ pub(crate) enum Location<'a> {
     Thread(&'a str),
     Message(&'a str, &'a str),
     GroupMessage(&'a str, &'a str),
+    ChannelMessage(&'a str, &'a str),
 }
 
 impl Location<'_> {
     pub(crate) fn thread(&self) -> &str {
         match self {
-            Self::Thread(thread) | Self::Message(thread, _) | Self::GroupMessage(thread, _) => thread,
+            Self::Thread(thread)
+            | Self::Message(thread, _)
+            | Self::GroupMessage(thread, _)
+            | Self::ChannelMessage(thread, _) => thread,
         }
     }
 
@@ -35,18 +39,32 @@ pub(crate) fn locations(event: &ThreadEvent) -> Vec<Location<'_>> {
     }
     match event.change().and_then(|change| change.case()) {
         Some(ThreadChangeCase::Posted(_)) => {
-            let Some(origin) = event
-                .message()
-                .and_then(|message| message.sync_import.as_option())
-                .and_then(|metadata| metadata.origin.as_option())
-            else {
+            let Some(message) = event.message() else {
                 return Vec::new();
             };
-            vec![
-                Location::Thread(origin.thread()),
-                Location::Message(origin.subthread().unwrap_or(origin.thread()), origin.message()),
-                Location::GroupMessage(origin.thread(), origin.message()),
-            ]
+            if let Some(origin) = message
+                .sync_import
+                .as_option()
+                .and_then(|metadata| metadata.origin.as_option())
+            {
+                let mut locations = vec![
+                    Location::Thread(origin.thread()),
+                    Location::Message(origin.subthread().unwrap_or(origin.thread()), origin.message()),
+                    Location::GroupMessage(origin.thread(), origin.message()),
+                ];
+                if let Some(channel) = origin.channel() {
+                    locations.push(Location::ChannelMessage(channel, origin.message()));
+                }
+                locations
+            } else if let Some(origin) = message
+                .slack_origin
+                .as_option()
+                .and_then(|metadata| metadata.origin.as_option())
+            {
+                vec![Location::ChannelMessage(&origin.channel, &origin.message)]
+            } else {
+                Vec::new()
+            }
         }
         Some(ThreadChangeCase::ConnectorDelivery(change)) => {
             let Some(delivery) = change.delivery.as_option() else {
@@ -95,12 +113,16 @@ impl ProjectionApply for Apply<'_> {
         {
             let seq = stored.stream_position.as_u64();
             for location in locations(&event) {
-                if stored.event.headers.get_str("actor") != Some(event.actor.as_str()) {
+                let actor_header = stored.event.headers.get_str("actor");
+                let legacy_channel_alias = actor_header.is_none()
+                    && matches!(location, Location::ChannelMessage(..))
+                    && event.message().is_some_and(|message| message.slack_origin.is_set());
+                if actor_header != Some(event.actor.as_str()) && !legacy_channel_alias {
                     return Err(anyhow::anyhow!("connector location has no matching actor header").into());
                 }
                 let key = location.index_key(self.board, actor_owner(&event.actor))?;
                 // Sibling subthreads can reuse a message ID. The group alias tracks the most recent post.
-                if matches!(location, Location::GroupMessage(..)) {
+                if matches!(location, Location::GroupMessage(..) | Location::ChannelMessage(..)) {
                     observe_latest(self.bucket, &key, seq).await?;
                 } else {
                     observe(self.bucket, key, seq).await?;
@@ -116,7 +138,7 @@ impl Store {
         board_id(board)?;
         let checkpoint = Checkpoint {
             bucket: &self.snapshots,
-            key: format!("connector-checkpoint.v1.{board}"),
+            key: format!("connector-checkpoint.v2.{board}"),
             replay_all: false,
         };
         Box::pin(

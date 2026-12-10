@@ -12,6 +12,7 @@ use crate::{
     access::{AccessError, Caller},
     board_id,
     connector_admission::ConnectorIntake,
+    connector_write::ConnectorWriteIds,
     thread_id,
     thread_revision::is_revision_conflict,
 };
@@ -25,6 +26,7 @@ type Outcome = ExecutionResult<ThreadState, ThreadEvent>;
 struct ConnectorGuard<'a> {
     caller: &'a Caller,
     intake: Option<&'a ConnectorIntake>,
+    ids: ConnectorWriteIds,
 }
 
 #[derive(Clone, Eq, PartialEq, Deserialize)]
@@ -93,12 +95,13 @@ impl Lookups {
         caller: &Caller,
         cmd: &ThreadCommand,
         intake: Option<&ConnectorIntake>,
+        ids: ConnectorWriteIds,
     ) -> Result<Outcome> {
         Box::pin(Self::reply_guarded(
             store,
             board,
             cmd,
-            Some(ConnectorGuard { caller, intake }),
+            Some(ConnectorGuard { caller, intake, ids }),
         ))
         .await
     }
@@ -284,6 +287,7 @@ async fn execute(
             cmd,
             expected,
             connector.and_then(|guard| guard.intake),
+            connector.map_or_else(ConnectorWriteIds::default, |guard| guard.ids),
         ))
         .await;
     }
@@ -306,7 +310,15 @@ async fn execute(
             hook.hold(&cmd.thread_id).await;
         }
         // Pin the append to the observed revision and record the actor for claimant projections.
-        match Box::pin(store.append_thread_recorded(board, cmd, expected.or(seen.position), Some(&cmd.actor))).await {
+        match Box::pin(store.append_thread_recorded_with_ids(
+            board,
+            cmd,
+            expected.or(seen.position),
+            Some(&cmd.actor),
+            connector.map_or_else(ConnectorWriteIds::default, |guard| guard.ids),
+        ))
+        .await
+        {
             // An unpinned write lost a race: the decider decides again against the newer revision.
             Err(error) if expected.is_none() && is_revision_conflict(&error) => {}
             other => return other,

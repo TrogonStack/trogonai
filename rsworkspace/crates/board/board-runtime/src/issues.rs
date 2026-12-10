@@ -1455,7 +1455,14 @@ impl Store {
             Ok(_) => {
                 let written = if admission_holds_root {
                     self.schemas.check_action(&cmd.action).await?;
-                    self.execute_thread_command(board, &cmd, None, None).await
+                    self.execute_thread_command(
+                        board,
+                        &cmd,
+                        None,
+                        None,
+                        crate::connector_write::ConnectorWriteIds::default(),
+                    )
+                    .await
                 } else {
                     self.thread(board, &cmd).await
                 };

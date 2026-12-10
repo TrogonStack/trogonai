@@ -37,6 +37,7 @@ pub mod connector_import;
 mod connector_import_journal;
 mod connector_intake;
 mod connector_lookup;
+mod connector_write;
 pub mod feed;
 mod fences;
 pub mod gateway_ingress;
@@ -451,6 +452,24 @@ impl Store {
         expected: Option<trogon_decider_runtime::StreamPosition>,
         recorded_actor: Option<&str>,
     ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+        self.append_thread_recorded_with_ids(
+            board,
+            cmd,
+            expected,
+            recorded_actor,
+            connector_write::ConnectorWriteIds::default(),
+        )
+        .await
+    }
+
+    pub(crate) async fn append_thread_recorded_with_ids(
+        &self,
+        board: &str,
+        cmd: &ThreadCommand,
+        expected: Option<trogon_decider_runtime::StreamPosition>,
+        recorded_actor: Option<&str>,
+        ids: connector_write::ConnectorWriteIds,
+    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
         if matches!(
             &cmd.action,
             board_domain::thread::ThreadAction::Post { .. }
@@ -465,7 +484,8 @@ impl Store {
                 Box::pin(self.reserve_native_root(board, &cmd.thread_id, cmd.fingerprint()?)).await?;
             }
         }
-        self.execute_thread_command(board, cmd, expected, recorded_actor).await
+        self.execute_thread_command(board, cmd, expected, recorded_actor, ids)
+            .await
     }
 
     async fn execute_thread_command(
@@ -474,10 +494,14 @@ impl Store {
         cmd: &ThreadCommand,
         expected: Option<trogon_decider_runtime::StreamPosition>,
         recorded_actor: Option<&str>,
+        ids: connector_write::ConnectorWriteIds,
     ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
         let adapter = self.aggregate(board, Family::Thread)?;
         let snapshots = self.snapshot(board);
         let mut execution = snapshots.command(&adapter, cmd).with_expected_revision(expected);
+        if let Some(command_id) = ids.command_id {
+            execution = execution.with_command_id(command_id);
+        }
         let mut headers = vec![("board", board)];
         if let Some(actor) = recorded_actor {
             headers.push(("actor", actor));
