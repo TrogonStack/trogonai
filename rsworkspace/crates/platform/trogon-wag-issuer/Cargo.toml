@@ -1,0 +1,28 @@
+[package]
+name = "trogon-wag-issuer"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Signs Workload Authorization Grants for this platform's agents and publishes the issuer's discovery and key documents"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+aws-lc-rs = { workspace = true }
+axum = { workspace = true }
+base64 = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+trogon-key-management = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+jsonwebtoken = { workspace = true }
+http-body-util = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }
+tower = { workspace = true, features = ["util"] }
+trogon-key-management = { workspace = true, features = ["test-support"] }
