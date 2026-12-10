@@ -163,7 +163,7 @@ fn concurrent_change_while_issuer_is_held(new_login: bool, refused: bool) {
     assert_pending(renewal.as_mut());
     assert_eq!(issuer.http.sent().len(), 1);
     let mut newer = credentials("new-login");
-    newer.client_id = "new-client".to_owned();
+    newer.client_id = Some("new-client".to_owned());
     newer.refresh_token = Some(Credential::new("new-grant").unwrap());
     newer.expires_at_ms = 10_000_000;
     if new_login {

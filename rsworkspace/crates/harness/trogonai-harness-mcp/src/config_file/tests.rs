@@ -489,3 +489,29 @@ fn a_profile_document_bounds_suspicious_key_scans() {
     );
     assert!(!result.mutation_allowed);
 }
+
+#[test]
+fn a_workload_grant_command_is_read_and_written_back() {
+    let original = only(
+        r#"{"mcp":{"tools":{"type":"http","url":"https://mcp.example/mcp",
+               "oauth":{"scopes":["read"],"workload_grant_command":["wag-print","--agent","ci"]}}}}"#,
+    );
+    let auth = original.auth.clone().expect("the entry configures oauth");
+    assert_eq!(auth.workload_grant_command, ["wag-print", "--agent", "ci"]);
+
+    let rendered = render_config_json(std::slice::from_ref(&original)).expect("the server names a target");
+    assert_eq!(only(&rendered), original);
+}
+
+#[test]
+fn a_workload_grant_command_must_name_a_program() {
+    let cases = [
+        r#"{"mcp":{"api":{"type":"http","url":"https://api.example.com/mcp","oauth":{"workload_grant_command":[]}}}}"#,
+        r#"{"mcp":{"api":{"type":"http","url":"https://api.example.com/mcp","oauth":{"workload_grant_command":[""]}}}}"#,
+        r#"{"mcp":{"api":{"type":"http","url":"https://api.example.com/mcp","oauth":{"workload_grant_command":"wag-print"}}}}"#,
+        r#"{"mcp":{"api":{"type":"http","url":"https://api.example.com/mcp","oauth":{"workload_grant_command":[1]}}}}"#,
+    ];
+    for json in cases {
+        assert_eq!(load(json), Err(ConfigError::InvalidOAuth), "{json}");
+    }
+}

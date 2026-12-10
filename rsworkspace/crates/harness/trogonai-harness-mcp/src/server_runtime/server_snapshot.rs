@@ -34,6 +34,9 @@ pub struct ServerConfigFacts {
     /// Whether the profile carries credentials for it, in any of the three
     /// forms the configuration accepts.
     pub authentication_configured: bool,
+    /// Whether its refusals are answered with a workload authorization grant
+    /// rather than by someone signing in.
+    pub workload_grant: bool,
 }
 
 impl Default for ServerConfigFacts {
@@ -46,6 +49,7 @@ impl Default for ServerConfigFacts {
             transport: McpTransport::default(),
             workspace_admission: None,
             authentication_configured: false,
+            workload_grant: false,
         }
     }
 }
@@ -243,12 +247,7 @@ impl ServerHealthFacts<'_> {
                 .aggregate_retry_attempt(self.catalogs.restart_attempts),
             retry_in_ms: health::retry_delay(self.catalogs.metadata.aggregate_next_retry(), captured_at_ms),
             last_successful_discovery_ms: self.catalogs.last_successful_discovery_ms,
-            failure: health_failure_for_state(
-                self.config.required,
-                connection,
-                authentication,
-                self.identity.configured_name,
-            ),
+            failure: health_failure_for_state(&self.config, connection, authentication, self.identity.configured_name),
         }
     }
 }
@@ -296,7 +295,7 @@ pub fn snapshot_before_discovery_publication(
         retry_attempt: 0,
         retry_in_ms: None,
         last_successful_discovery_ms: None,
-        failure: health_failure_for_state(config.required, connection, authentication, configured_name),
+        failure: health_failure_for_state(&config, connection, authentication, configured_name),
     }
 }
 

@@ -120,7 +120,12 @@ fn an_unscheduled_retry_is_not_a_retry_right_now() {
 #[test]
 fn a_required_server_that_is_switched_off_is_the_first_thing_to_say() {
     assert_eq!(
-        health_failure_for_state(true, ConnectionState::Disabled, AuthenticationState::Required, "docs"),
+        health_failure_for_state(
+            &facts(true),
+            ConnectionState::Disabled,
+            AuthenticationState::Required,
+            "docs"
+        ),
         Some("Enable this required server or mark it optional.".to_owned()),
     );
 }
@@ -128,7 +133,12 @@ fn a_required_server_that_is_switched_off_is_the_first_thing_to_say() {
 #[test]
 fn an_optional_server_that_is_switched_off_is_nothing_to_report() {
     assert_eq!(
-        health_failure_for_state(false, ConnectionState::Disabled, AuthenticationState::None, "docs"),
+        health_failure_for_state(
+            &facts(false),
+            ConnectionState::Disabled,
+            AuthenticationState::None,
+            "docs"
+        ),
         None,
     );
 }
@@ -136,7 +146,7 @@ fn an_optional_server_that_is_switched_off_is_nothing_to_report() {
 #[test]
 fn authentication_outranks_a_failed_connection() {
     assert_eq!(
-            health_failure_for_state(false, ConnectionState::Failed, AuthenticationState::Required, "docs"),
+            health_failure_for_state(&facts(false), ConnectionState::Failed, AuthenticationState::Required, "docs"),
             Some(
                 "Authentication is required or the saved credentials lack access; run /mcp auth docs --open and check server permissions."
                     .to_owned()
@@ -147,7 +157,12 @@ fn authentication_outranks_a_failed_connection() {
 #[test]
 fn a_failed_connection_is_reported_once_nothing_else_explains_it() {
     assert_eq!(
-        health_failure_for_state(false, ConnectionState::Failed, AuthenticationState::None, "docs"),
+        health_failure_for_state(
+            &facts(false),
+            ConnectionState::Failed,
+            AuthenticationState::None,
+            "docs"
+        ),
         Some("Connection or discovery failed; check the trusted profile configuration and trace logs.".to_owned()),
     );
 }
@@ -155,7 +170,12 @@ fn a_failed_connection_is_reported_once_nothing_else_explains_it() {
 #[test]
 fn a_working_server_has_nothing_to_report() {
     assert_eq!(
-        health_failure_for_state(true, ConnectionState::Ready, AuthenticationState::Authenticated, "docs"),
+        health_failure_for_state(
+            &facts(true),
+            ConnectionState::Ready,
+            AuthenticationState::Authenticated,
+            "docs"
+        ),
         None,
     );
 }
@@ -167,7 +187,7 @@ fn a_server_asking_for_credentials_needs_them_whatever_its_connection_did() {
         ConnectionState::Disconnected,
         ConnectionState::Connecting,
     ] {
-        let failure = health_failure_for_state(false, connection, AuthenticationState::Required, "docs")
+        let failure = health_failure_for_state(&facts(false), connection, AuthenticationState::Required, "docs")
             .expect("a server asking for credentials");
         assert!(failure.contains("/mcp auth docs --open"));
     }
@@ -176,7 +196,7 @@ fn a_server_asking_for_credentials_needs_them_whatever_its_connection_did() {
 #[test]
 fn the_authentication_command_cannot_carry_terminal_controls() {
     let failure = health_failure_for_state(
-        false,
+        &facts(false),
         ConnectionState::Failed,
         AuthenticationState::Required,
         "docs\u{1b}[2J",
@@ -184,4 +204,23 @@ fn the_authentication_command_cannot_carry_terminal_controls() {
     .expect("a server asking for credentials");
     assert!(!failure.contains('\u{1b}'));
     assert!(!failure.contains("<name>"));
+}
+
+fn facts(required: bool) -> ServerConfigFacts {
+    ServerConfigFacts {
+        required,
+        ..ServerConfigFacts::default()
+    }
+}
+
+#[test]
+fn a_server_answered_with_a_workload_grant_is_not_signed_in_to() {
+    let config = ServerConfigFacts {
+        workload_grant: true,
+        ..ServerConfigFacts::default()
+    };
+    let failure = health_failure_for_state(&config, ConnectionState::Failed, AuthenticationState::Required, "idp")
+        .expect("a refused grant is something to report");
+    assert!(failure.contains("workload authorization grant"), "{failure}");
+    assert!(!failure.contains("/mcp auth"), "signing in is not offered: {failure}");
 }

@@ -13,6 +13,7 @@ use crate::feature_cache::{SnapshotMetadata, effective_freshness};
 use trogonai_harness_text::TerminalSafe;
 
 use crate::health::{AuthenticationState, CacheFreshness, ConnectionState, ServerStatus};
+use crate::server_runtime::server_snapshot::ServerConfigFacts;
 
 mod constants;
 use constants::NAME_ECHO_LIMIT;
@@ -101,6 +102,11 @@ impl CatalogMetadata {
     }
 }
 
+/// What is said about a server that refused the agent's workload grant, after
+/// the server is named. Signing in is no remedy, so no command is offered.
+pub(crate) const WORKLOAD_GRANT_REFUSED: &str = "refused this agent's workload authorization grant. Signing in will not help: \
+     the agent platform or the server's administrator has to fix it.";
+
 /// What a person should do about a server that is not working, when there is
 /// something to do.
 ///
@@ -111,13 +117,16 @@ impl CatalogMetadata {
 /// could drive a terminal taken out of the name.
 #[must_use]
 pub fn health_failure_for_state(
-    required: bool,
+    config: &ServerConfigFacts,
     connection: ConnectionState,
     authentication: AuthenticationState,
     name: &str,
 ) -> Option<String> {
     match ServerStatus::classify(connection, authentication, false) {
-        ServerStatus::Disabled if required => Some("Enable this required server or mark it optional.".to_owned()),
+        ServerStatus::Disabled if config.required => {
+            Some("Enable this required server or mark it optional.".to_owned())
+        }
+        ServerStatus::NeedsAuth if config.workload_grant => Some(format!("The server {WORKLOAD_GRANT_REFUSED}")),
         ServerStatus::NeedsAuth => Some(format!(
             "Authentication is required or the saved credentials lack access; run /mcp auth {} --open and check server permissions.",
             TerminalSafe::encode(name.as_bytes(), NAME_ECHO_LIMIT).into_string()

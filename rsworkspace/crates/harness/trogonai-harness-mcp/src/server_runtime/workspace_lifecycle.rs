@@ -11,10 +11,12 @@ use crate::health::{AuthenticationState, ConnectionState};
 use crate::project_config::{WorkspaceDiagnostic, same_server_config};
 use crate::server_runtime::catalog::{DiscoveryState, McpServerConfig, ServerState};
 use crate::server_runtime::discovery_pass::{DiscoveryFailureError, DiscoveryRun};
+use crate::server_runtime::health_snapshot::server_config_facts;
 pub use crate::server_runtime::reload_guard::ReloadGuard;
 use crate::server_runtime::runtime::McpTransportRuntime as McpRuntime;
 use crate::server_runtime::server::{LegacyUrlWaiters, McpServer, Shutdown};
 use crate::server_runtime::server_health::health_failure_for_state;
+use crate::server_runtime::server_snapshot::ServerConfigFacts;
 use crate::startup_admission::{Decision, Phase, decide};
 use crate::streamable_http::PostSeams;
 use crate::tool_subscription::SubscriptionState;
@@ -82,7 +84,10 @@ fn terminal_safe_name(name: &str) -> String {
 fn required_failure_message(server: &McpServer) -> String {
     let safe_name = terminal_safe_name(&server.config.name);
     let failure = health_failure_for_state(
-        true,
+        &ServerConfigFacts {
+            required: true,
+            ..server_config_facts(server)
+        },
         connection_state(server.state),
         authentication_state(server),
         &server.config.name,
