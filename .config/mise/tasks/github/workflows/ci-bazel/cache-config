@@ -125,6 +125,12 @@ if [[ $write == true ]]; then
   echo "build --remote_upload_local_results=true" >>"$rc"
 else
   echo "build --remote_upload_local_results=false" >>"$rc"
+  # The build event file otherwise names test logs by their address in the
+  # cache, so Bazel uploads each one. A read-only token gets UNAUTHENTICATED
+  # for every upload, the failures open the circuit breaker above, and with
+  # minimal downloads every later action loses the cached inputs it needs:
+  # 579 targets of a pull request's verify failed with "can't find crate".
+  echo "build --nobuild_event_json_file_path_conversion" >>"$rc"
   echo "Bazel uses the remote cache at $endpoint, read only."
 fi
 
