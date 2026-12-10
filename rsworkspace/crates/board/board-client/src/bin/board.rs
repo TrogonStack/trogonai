@@ -1,4 +1,6 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+#[path = "board/gateway.rs"]
+mod gateway;
 #[path = "board/issues/mod.rs"]
 mod issues;
 #[path = "board/views.rs"]
@@ -133,6 +135,11 @@ enum Command {
         dashboard: bool,
         #[command(subcommand)]
         operation: views::Operation,
+    },
+    /// Manage gateway ingress: location bindings and poison records.
+    Gateway {
+        #[command(subcommand)]
+        operation: gateway::Operation,
     },
     #[command(alias = "issue")]
     Issues {
@@ -640,6 +647,7 @@ async fn main() -> Result<()> {
     )?;
     let board = match cli.board {
         _ if matches!(cli.command, Command::Views { dashboard: true, .. }) => String::new(),
+        _ if matches!(&cli.command, Command::Gateway { operation } if operation.is_tenant_scoped()) => String::new(),
         Some(id) => id,
         None if matches!(cli.command, Command::Create { .. }) => new_id("brd"),
         None if matches!(
@@ -676,6 +684,7 @@ async fn main() -> Result<()> {
             compact,
         )?,
         Command::Views { operation, .. } => print_response(&Box::pin(operation.run(&rpc, &board)).await?, compact)?,
+        Command::Gateway { operation } => print_response(&operation.run(&rpc, &board).await?, compact)?,
         Command::Issues { operation } => {
             if let Some(value) = Box::pin(operation.run(&rpc, &board, key)).await? {
                 print_response(&value, compact)?;

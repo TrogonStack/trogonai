@@ -22,7 +22,8 @@ pub mod slack;
 mod tests;
 
 pub use board_domain::gateway_ingress::{DEFAULT_GATEWAY_POISON_RETENTION, GatewayPoisonReplayOutcome};
-pub use runtime::{GatewayIngress, GatewayIngressHandle, GatewayPoisonReplayer};
+pub(crate) use runtime::GatewayReplayers;
+pub use runtime::{GatewayIngress, GatewayIngressHandle, GatewayIntegrationNotConsumed, GatewayPoisonReplayer};
 
 /// One gateway stream a Board tenant consumes.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -301,7 +302,7 @@ pub trait GatewayIdentityResolver: Send + Sync {
     ) -> Result<Option<crate::access::Caller>, GatewayFailure>;
 }
 
-use constants::{BINDING_NAMESPACE, COMMAND_NAMESPACE, MIN_POISON_RETENTION, POISON_NAMESPACE, REPLAY_NAMESPACE};
+use constants::{COMMAND_NAMESPACE, MIN_POISON_RETENTION, POISON_NAMESPACE, REPLAY_NAMESPACE};
 
 fn append_key(key: &mut Vec<u8>, value: &[u8]) {
     key.extend_from_slice(&(value.len() as u64).to_be_bytes());
@@ -311,20 +312,6 @@ fn append_key(key: &mut Vec<u8>, value: &[u8]) {
 fn integration_key(key: &mut Vec<u8>, integration: &GatewayIntegration) {
     append_key(key, integration.source().as_bytes());
     append_key(key, integration.integration_id().as_bytes());
-}
-
-fn location_key(key: &mut Vec<u8>, location: &ProviderLocation) {
-    match location {
-        ProviderLocation::SlackChannel { team_id, channel_id } => {
-            append_key(key, b"slack");
-            append_key(key, team_id.as_bytes());
-            append_key(key, channel_id.as_bytes());
-        }
-        ProviderLocation::GitHubRepository { repository_id } => {
-            append_key(key, b"github");
-            append_key(key, &repository_id.to_be_bytes());
-        }
-    }
 }
 
 /// Deterministic command id for one translated command in a delivery.
@@ -338,21 +325,6 @@ pub fn gateway_command_id(
     append_key(&mut key, delivery_id.as_str().as_bytes());
     key.extend_from_slice(&(command_index as u64).to_be_bytes());
     CommandId::derive(&COMMAND_NAMESPACE, &key)
-}
-
-/// Deterministic id for a binding management command.
-pub fn gateway_binding_command_id(
-    integration: &GatewayIntegration,
-    location: &ProviderLocation,
-    action: &str,
-    board: &str,
-) -> CommandId {
-    let mut key = Vec::new();
-    integration_key(&mut key, integration);
-    location_key(&mut key, location);
-    append_key(&mut key, action.as_bytes());
-    append_key(&mut key, board.as_bytes());
-    CommandId::derive(&BINDING_NAMESPACE, &key)
 }
 
 /// Deterministic id for a poison record command. `recorded_at_ms` tells a

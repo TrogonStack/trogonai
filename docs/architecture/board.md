@@ -100,7 +100,7 @@ second business effect. Transient failures are retried, while malformed or
 permanently refused deliveries are recorded through a poison decider and
 acknowledged so the consumer continues.
 
-[ADR#0107](/adr/0107-board-consumes-gateway-ingress-through-tenant-stream-bindings)
+[ADR#0107](../adr/0107-board-consumes-gateway-ingress-through-tenant-stream-bindings.md)
 
 - [Protobuf contract](https://github.com/TrogonStack/trogonai/blob/main/proto/trogonai/board/v1/board.proto)
 - [OpenAPI contract](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/board/board-client/openapi.yaml)

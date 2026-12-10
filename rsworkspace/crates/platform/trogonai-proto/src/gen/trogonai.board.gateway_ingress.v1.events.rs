@@ -2253,12 +2253,24 @@ pub struct GatewayPoisonDismissed {
         with = "::buffa::json_helpers::uint64"
     )]
     pub dismissed_at_ms: u64,
+    /// The `recorded_at_ms` of the record it resolves. Zero on dismissals
+    /// written before actions named their record.
+    ///
+    /// Field 3: `recorded_at_ms`
+    #[serde(
+        rename = "recordedAtMs",
+        alias = "recorded_at_ms",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub recorded_at_ms: u64,
 }
 impl ::core::fmt::Debug for GatewayPoisonDismissed {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("GatewayPoisonDismissed")
             .field("delivery_id", &self.delivery_id)
             .field("dismissed_at_ms", &self.dismissed_at_ms)
+            .field("recorded_at_ms", &self.recorded_at_ms)
             .finish()
     }
 }
@@ -2291,6 +2303,10 @@ impl ::buffa::Message for GatewayPoisonDismissed {
         let mut size = 0u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.delivery_id) as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.dismissed_at_ms) as u64;
+        if self.recorded_at_ms != 0u64 {
+            size
+                += 1u64 + ::buffa::types::uint64_encoded_len(self.recorded_at_ms) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -2302,6 +2318,9 @@ impl ::buffa::Message for GatewayPoisonDismissed {
         use ::buffa::Enumeration as _;
         ::buffa::types::put_string_field(1u32, &self.delivery_id, buf);
         ::buffa::types::put_uint64_field(2u32, self.dismissed_at_ms, buf);
+        if self.recorded_at_ms != 0u64 {
+            ::buffa::types::put_uint64_field(3u32, self.recorded_at_ms, buf);
+        }
     }
     fn merge_field(
         &mut self,
@@ -2328,6 +2347,13 @@ impl ::buffa::Message for GatewayPoisonDismissed {
                 )?;
                 self.dismissed_at_ms = ::buffa::types::decode_uint64(buf)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.recorded_at_ms = ::buffa::types::decode_uint64(buf)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -2337,6 +2363,7 @@ impl ::buffa::Message for GatewayPoisonDismissed {
     fn clear(&mut self) {
         self.delivery_id.clear();
         self.dismissed_at_ms = 0u64;
+        self.recorded_at_ms = 0u64;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for GatewayPoisonDismissed {
@@ -2381,6 +2408,17 @@ pub struct GatewayPoisonReplayed {
         with = "::buffa::json_helpers::uint64"
     )]
     pub replayed_at_ms: u64,
+    /// The `recorded_at_ms` of the record it resolves. Zero on replays written
+    /// before actions named their record.
+    ///
+    /// Field 4: `recorded_at_ms`
+    #[serde(
+        rename = "recordedAtMs",
+        alias = "recorded_at_ms",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub recorded_at_ms: u64,
 }
 impl ::core::fmt::Debug for GatewayPoisonReplayed {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -2388,6 +2426,7 @@ impl ::core::fmt::Debug for GatewayPoisonReplayed {
             .field("delivery_id", &self.delivery_id)
             .field("attempt", &self.attempt)
             .field("replayed_at_ms", &self.replayed_at_ms)
+            .field("recorded_at_ms", &self.recorded_at_ms)
             .finish()
     }
 }
@@ -2421,6 +2460,10 @@ impl ::buffa::Message for GatewayPoisonReplayed {
         size += 1u64 + ::buffa::types::string_encoded_len(&self.delivery_id) as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.attempt) as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.replayed_at_ms) as u64;
+        if self.recorded_at_ms != 0u64 {
+            size
+                += 1u64 + ::buffa::types::uint64_encoded_len(self.recorded_at_ms) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -2433,6 +2476,9 @@ impl ::buffa::Message for GatewayPoisonReplayed {
         ::buffa::types::put_string_field(1u32, &self.delivery_id, buf);
         ::buffa::types::put_uint64_field(2u32, self.attempt, buf);
         ::buffa::types::put_uint64_field(3u32, self.replayed_at_ms, buf);
+        if self.recorded_at_ms != 0u64 {
+            ::buffa::types::put_uint64_field(4u32, self.recorded_at_ms, buf);
+        }
     }
     fn merge_field(
         &mut self,
@@ -2466,6 +2512,13 @@ impl ::buffa::Message for GatewayPoisonReplayed {
                 )?;
                 self.replayed_at_ms = ::buffa::types::decode_uint64(buf)?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.recorded_at_ms = ::buffa::types::decode_uint64(buf)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -2476,6 +2529,7 @@ impl ::buffa::Message for GatewayPoisonReplayed {
         self.delivery_id.clear();
         self.attempt = 0u64;
         self.replayed_at_ms = 0u64;
+        self.recorded_at_ms = 0u64;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for GatewayPoisonReplayed {
@@ -2517,6 +2571,17 @@ pub struct GatewayPoisonReplayFailed {
     /// Field 3: `reason`
     #[serde(rename = "reason", with = "::buffa::json_helpers::proto_string")]
     pub reason: ::buffa::alloc::string::String,
+    /// The `recorded_at_ms` of the record it belongs to. Zero on replays
+    /// written before actions named their record.
+    ///
+    /// Field 4: `recorded_at_ms`
+    #[serde(
+        rename = "recordedAtMs",
+        alias = "recorded_at_ms",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub recorded_at_ms: u64,
 }
 impl ::core::fmt::Debug for GatewayPoisonReplayFailed {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -2524,6 +2589,7 @@ impl ::core::fmt::Debug for GatewayPoisonReplayFailed {
             .field("delivery_id", &self.delivery_id)
             .field("attempt", &self.attempt)
             .field("reason", &self.reason)
+            .field("recorded_at_ms", &self.recorded_at_ms)
             .finish()
     }
 }
@@ -2557,6 +2623,10 @@ impl ::buffa::Message for GatewayPoisonReplayFailed {
         size += 1u64 + ::buffa::types::string_encoded_len(&self.delivery_id) as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.attempt) as u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.reason) as u64;
+        if self.recorded_at_ms != 0u64 {
+            size
+                += 1u64 + ::buffa::types::uint64_encoded_len(self.recorded_at_ms) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -2569,6 +2639,9 @@ impl ::buffa::Message for GatewayPoisonReplayFailed {
         ::buffa::types::put_string_field(1u32, &self.delivery_id, buf);
         ::buffa::types::put_uint64_field(2u32, self.attempt, buf);
         ::buffa::types::put_string_field(3u32, &self.reason, buf);
+        if self.recorded_at_ms != 0u64 {
+            ::buffa::types::put_uint64_field(4u32, self.recorded_at_ms, buf);
+        }
     }
     fn merge_field(
         &mut self,
@@ -2602,6 +2675,13 @@ impl ::buffa::Message for GatewayPoisonReplayFailed {
                 )?;
                 ::buffa::types::merge_string(&mut self.reason, buf)?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.recorded_at_ms = ::buffa::types::decode_uint64(buf)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -2612,6 +2692,7 @@ impl ::buffa::Message for GatewayPoisonReplayFailed {
         self.delivery_id.clear();
         self.attempt = 0u64;
         self.reason.clear();
+        self.recorded_at_ms = 0u64;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for GatewayPoisonReplayFailed {

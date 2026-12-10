@@ -79,6 +79,35 @@ A Board manager must bind each provider location to a board before translated
 commands can write. The gateway stream and Board's own `BOARD_EVENTS` stream
 remain separate.
 
+### Bind provider locations
+
+Bind each Slack channel or GitHub repository to the board that should receive
+its traffic. The caller needs Board management on that board. Name the
+integration with `--source` and `--integration`, matching the
+`BOARD_GATEWAY_INGRESS_BINDINGS` entry:
+
+```sh
+board --board "$BOARD_ID" gateway bind --source slack --integration support \
+  --team T0123 --channel C0456
+board --board "$BOARD_ID" gateway bind --source github --integration app \
+  --repository 123456789
+board --board "$BOARD_ID" gateway bindings
+```
+
+A location can be bound to one board at a time. To move it, unbind it from
+its board first:
+
+```sh
+board --board "$BOARD_ID" gateway unbind --source slack --integration support \
+  --team T0123 --channel C0456
+```
+
+Unbinding a location bound to another board fails, and unbinding a location
+that is not bound succeeds without a change. Deliveries for an unbound
+location are acknowledged without a Board write. The same operations are
+available as the `BindGatewayLocation`, `UnbindGatewayLocation`, and
+`ListGatewayBindings` RPCs.
+
 ### Handle poison deliveries
 
 A delivery Board cannot apply, after `maxDeliver` attempts or because it can
@@ -89,19 +118,33 @@ once an hour. Pruning drops the record, not the event that recorded it: that
 event, with the delivery headers and any body kept inline, stays in
 `BOARD_EVENTS` for as long as that stream keeps its messages.
 
-A caller with the tenant management role can work through poison records
-with three store operations, the same way bindings are managed:
+A caller with the tenant management role can work through poison records.
+Poison records belong to the tenant, so these commands need no board:
 
-- `list_gateway_poison` shows the open records for an integration, with the
-  reason, subject, and number of replay attempts.
-- `dismiss_gateway_poison` resolves a record you do not want to run.
-- `replay`, on the runtime's `GatewayPoisonReplayer`, runs the delivery again
-  through the same source translator and connector workload. It also needs
-  Board management on every board the delivery writes to. A successful replay
-  resolves the record. A failed replay keeps it open with the new reason, and
-  you can replay it again. A replay that hits a location with no Board
-  binding fails with a reason naming that location. Bind the location again,
-  then replay.
+```sh
+board gateway poison list --source slack --integration support
+board gateway poison dismiss --source slack --integration support Ev0123 \
+  --recorded-at-ms 1765300000000
+board gateway poison replay --source slack --integration support Ev0123
+```
+
+- `list` shows the open records for an integration, with the reason, subject,
+  the time each was recorded, and the number of replay attempts.
+- `dismiss` resolves a record you do not want to run.
+- `replay` runs the delivery again through the same source translator and
+  connector workload. It also needs Board management on every board the
+  delivery writes to. A successful replay resolves the record. A failed
+  replay keeps it open with the new reason, and you can replay it again. A
+  replay that hits a location with no Board binding fails with a reason
+  naming that location. Bind the location again, then replay.
+
+Pass `--recorded-at-ms` with the time `list` showed to make sure dismiss or
+replay acts on that record and not on a later record of the same delivery.
+Replay runs in the Board process whose gateway ingress consumes the
+integration. If no running ingress consumes it, replay fails with a failed
+precondition and records nothing. The same operations are available as the
+`ListGatewayPoisonRecords`, `DismissGatewayPoisonRecord`, and
+`ReplayGatewayPoisonRecord` RPCs.
 
 A common case is a Slack reply that arrived before its thread root and ran
 out of retries. Once the root is on the board, replay the reply.
@@ -110,7 +153,10 @@ Board keeps the delivery body in the poison record when it is at most 256 KiB.
 For a larger body, replay reads it back from the gateway stream, so it works
 only while the gateway stream still holds that message. If it no longer does,
 the replay fails with that reason and the record stays open until you dismiss
-it.
+it. Replay also needs the event that recorded the delivery in
+`BOARD_EVENTS`. If that stream's retention removed it, replay fails because
+the recorded event is missing; dismiss the record and recover the delivery
+from the gateway stream.
 
 Records written before Board kept poison deliveries have no expiry and no
 kept delivery. They cannot be replayed, and dismissing one only hides it from

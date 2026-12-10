@@ -58,6 +58,8 @@ pub enum GatewayIngressError {
     NothingExpired,
     #[error("the gateway poison record's event position is already noted")]
     AlreadyLocated,
+    #[error("the event that kept the gateway poison delivery is no longer in the store")]
+    RecordedEventMissing,
     #[error("invalid gateway ingress event")]
     InvalidEvent,
 }
@@ -613,6 +615,17 @@ impl GatewayIngressState {
             .collect()
     }
 
+    /// Refuses an action that names the record of `delivery_id` written at
+    /// `recorded_at_ms` when the delivery has since been recorded again: the
+    /// record the action names is gone.
+    fn check_named_record(&self, delivery_id: &str, recorded_at_ms: u64) -> Result<(), GatewayIngressError> {
+        match self.record(delivery_id) {
+            Some(record) if record.recorded_at_ms != recorded_at_ms => Err(GatewayIngressError::NotRecorded),
+            _ => Ok(()),
+        }
+    }
+
+    /// The open record of `delivery_id`.
     fn open_record(
         &self,
         delivery_id: &str,
@@ -738,6 +751,7 @@ impl Evolve<GatewayIngressEvent> for GatewayIngressState {
             }
             Some(GatewayIngressEventCase::PoisonDismissed(dismissed)) => {
                 let record = self.record_mut(&dismissed.delivery_id)?;
+                check_recorded_at(record, dismissed.recorded_at_ms)?;
                 if poison_record_resolved(record) {
                     return Err(GatewayIngressError::AlreadyResolved);
                 }
@@ -747,6 +761,7 @@ impl Evolve<GatewayIngressEvent> for GatewayIngressState {
             }
             Some(GatewayIngressEventCase::PoisonReplayed(replayed)) => {
                 let record = self.record_mut(&replayed.delivery_id)?;
+                check_recorded_at(record, replayed.recorded_at_ms)?;
                 if poison_record_resolved(record) {
                     return Err(GatewayIngressError::AlreadyResolved);
                 }
@@ -759,6 +774,7 @@ impl Evolve<GatewayIngressEvent> for GatewayIngressState {
             }
             Some(GatewayIngressEventCase::PoisonReplayFailed(failed)) => {
                 let record = self.record_mut(&failed.delivery_id)?;
+                check_recorded_at(record, failed.recorded_at_ms)?;
                 if poison_record_resolved(record) {
                     return Err(GatewayIngressError::AlreadyResolved);
                 }
@@ -790,6 +806,15 @@ impl Evolve<GatewayIngressEvent> for GatewayIngressState {
             None => Err(GatewayIngressError::InvalidEvent),
         }
     }
+}
+
+/// An action event that names its record must name the current one. Events
+/// written before actions named their record carry zero and are accepted.
+fn check_recorded_at(record: &state_v1::GatewayPoisonRecord, recorded_at_ms: u64) -> Result<(), GatewayIngressError> {
+    if recorded_at_ms != 0 && record.recorded_at_ms != recorded_at_ms {
+        return Err(GatewayIngressError::InvalidEvent);
+    }
+    Ok(())
 }
 
 fn expired_events(state: &GatewayIngressState, now_ms: u64, first: Option<&str>) -> Vec<GatewayIngressEvent> {
@@ -941,21 +966,30 @@ impl Decider for RecordGatewayPoison {
     }
 }
 
-/// Resolves an open poison record without replaying it.
+/// Resolves an open poison record without replaying it. `recorded_at_ms`
+/// names the record, so a dismissal read against an earlier record of the
+/// same delivery never resolves a later one.
 #[derive(Clone, Debug)]
 pub struct DismissGatewayPoison {
     pub stream_id: String,
     pub integration: GatewayIntegration,
     pub delivery_id: String,
+    pub recorded_at_ms: u64,
     pub now_ms: u64,
 }
 
 impl DismissGatewayPoison {
-    pub fn new(integration: GatewayIntegration, delivery_id: impl Into<String>, now_ms: u64) -> Self {
+    pub fn new(
+        integration: GatewayIntegration,
+        delivery_id: impl Into<String>,
+        recorded_at_ms: u64,
+        now_ms: u64,
+    ) -> Self {
         Self {
             stream_id: gateway_poison_stream_id(&integration),
             integration,
             delivery_id: delivery_id.into(),
+            recorded_at_ms,
             now_ms,
         }
     }
@@ -977,12 +1011,14 @@ impl Decider for DismissGatewayPoison {
             return Err(GatewayIngressError::StreamMismatch);
         }
         state.check_integration(&command.integration)?;
+        state.check_named_record(&command.delivery_id, command.recorded_at_ms)?;
         state.open_record(&command.delivery_id, command.now_ms)?;
         let dismissed = GatewayIngressEvent {
             event: Some(GatewayIngressEventCase::PoisonDismissed(Box::new(
                 v1::GatewayPoisonDismissed {
                     delivery_id: command.delivery_id.clone(),
                     dismissed_at_ms: command.now_ms,
+                    recorded_at_ms: command.recorded_at_ms,
                 },
             ))),
         };
@@ -1000,12 +1036,15 @@ pub enum GatewayPoisonReplayOutcome {
 /// Records the outcome of one replay attempt. A successful attempt resolves
 /// the record; a failed attempt keeps it open with the new failure as its
 /// reason. `attempt` must be the record's next attempt number, so two
-/// concurrent replays cannot both settle the same attempt.
+/// concurrent replays cannot both settle the same attempt. `recorded_at_ms`
+/// names the record, so an attempt read against an earlier record of the
+/// same delivery never settles a later one.
 #[derive(Clone, Debug)]
 pub struct ReplayGatewayPoison {
     pub stream_id: String,
     pub integration: GatewayIntegration,
     pub delivery_id: String,
+    pub recorded_at_ms: u64,
     pub attempt: u64,
     pub outcome: GatewayPoisonReplayOutcome,
     pub now_ms: u64,
@@ -1015,6 +1054,7 @@ impl ReplayGatewayPoison {
     pub fn new(
         integration: GatewayIntegration,
         delivery_id: impl Into<String>,
+        recorded_at_ms: u64,
         attempt: u64,
         outcome: GatewayPoisonReplayOutcome,
         now_ms: u64,
@@ -1023,6 +1063,7 @@ impl ReplayGatewayPoison {
             stream_id: gateway_poison_stream_id(&integration),
             integration,
             delivery_id: delivery_id.into(),
+            recorded_at_ms,
             attempt,
             outcome,
             now_ms,
@@ -1046,6 +1087,7 @@ impl Decider for ReplayGatewayPoison {
             return Err(GatewayIngressError::StreamMismatch);
         }
         state.check_integration(&command.integration)?;
+        state.check_named_record(&command.delivery_id, command.recorded_at_ms)?;
         let record = state.open_record(&command.delivery_id, command.now_ms)?;
         if !poison_record_replayable(record) {
             return Err(GatewayIngressError::NotReplayable);
@@ -1059,6 +1101,7 @@ impl Decider for ReplayGatewayPoison {
                     delivery_id: command.delivery_id.clone(),
                     attempt: command.attempt,
                     replayed_at_ms: command.now_ms,
+                    recorded_at_ms: command.recorded_at_ms,
                 }))
             }
             GatewayPoisonReplayOutcome::Failed { reason } => {
@@ -1066,6 +1109,7 @@ impl Decider for ReplayGatewayPoison {
                     delivery_id: command.delivery_id.clone(),
                     attempt: command.attempt,
                     reason: reason.clone(),
+                    recorded_at_ms: command.recorded_at_ms,
                 }))
             }
         };

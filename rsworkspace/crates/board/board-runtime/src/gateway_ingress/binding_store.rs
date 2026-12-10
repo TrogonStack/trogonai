@@ -1,6 +1,8 @@
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream;
+use async_nats::jetstream::consumer::{DeliverPolicy, pull};
 use board_domain::board::Permission;
+use futures_util::StreamExt;
 use std::time::Duration;
 
 use board_domain::gateway_ingress::{
@@ -19,12 +21,12 @@ use trogon_decider_runtime::{
     CommandError, CommandExecution, ConflictRetryLimit, DiscardAndReplaySnapshotFailure, EventDecodeOutcome,
     FrequencySnapshot, Headers, ReadFrom, ReadStreamRequest, Snapshots, StreamRead, TokioSnapshotTaskScheduler,
 };
-use trogonai_proto::board::gateway_ingress::{GatewayIngressEventCase, state_v1, v1};
+use trogonai_proto::board::gateway_ingress::{GatewayBindingEventCase, GatewayIngressEventCase, state_v1, v1};
 
 use crate::access::{AccessError, Caller};
 use crate::clock::clock_ms;
 use crate::gateway_ingress::{
-    gateway_binding_command_id, gateway_poison_action_command_id, gateway_poison_command_id, is_duplicate_event_id,
+    GatewayIntegrationNotConsumed, gateway_poison_action_command_id, gateway_poison_command_id, is_duplicate_event_id,
 };
 use crate::snapshot::PAGE;
 use crate::{Store, board_id};
@@ -147,23 +149,28 @@ macro_rules! execute_gateway_poison {
 }
 
 impl Store {
+    // Gateway bindings and poison records are tenant streams, so every
+    // access goes to the tenant's own store even when a request was scoped to
+    // a board routed elsewhere.
     fn gateway_binding_store(&self) -> Result<JetStreamStore<GatewayIngressResolver>> {
+        let tenant = self.tenant_store();
         Ok(
-            JetStreamStore::builder(self.js.clone(), self.stream.clone(), self.snapshots.clone())
+            JetStreamStore::builder(tenant.js.clone(), tenant.stream.clone(), tenant.snapshots.clone())
                 .with_subject_resolver(GatewayIngressResolver::new(GatewayStreamKind::Binding)?),
         )
     }
 
     fn gateway_poison_store(&self) -> Result<JetStreamStore<GatewayIngressResolver>> {
+        let tenant = self.tenant_store();
         Ok(
-            JetStreamStore::builder(self.js.clone(), self.stream.clone(), self.snapshots.clone())
+            JetStreamStore::builder(tenant.js.clone(), tenant.stream.clone(), tenant.snapshots.clone())
                 .with_subject_resolver(GatewayIngressResolver::new(GatewayStreamKind::Poison)?),
         )
     }
 
     async fn gateway_binding_state_for(&self, stream_id: &str) -> Result<GatewayBindingState> {
         let store = self.gateway_binding_store()?;
-        let snapshot = match read_snapshot::<GatewayBindingState, _>(&self.snapshots, stream_id).await {
+        let snapshot = match read_snapshot::<GatewayBindingState, _>(&self.tenant_store().snapshots, stream_id).await {
             Ok(snapshot) => snapshot,
             Err(SnapshotStoreError::Codec(_)) => None,
             Err(error) => return Err(error.into()),
@@ -181,9 +188,9 @@ impl Store {
         Ok(state)
     }
 
-    async fn gateway_poison_state_for(&self, stream_id: &str) -> Result<GatewayIngressState> {
+    pub(super) async fn gateway_poison_state_for(&self, stream_id: &str) -> Result<GatewayIngressState> {
         let store = self.gateway_poison_store()?;
-        let snapshot = match read_snapshot::<GatewayIngressState, _>(&self.snapshots, stream_id).await {
+        let snapshot = match read_snapshot::<GatewayIngressState, _>(&self.tenant_store().snapshots, stream_id).await {
             Ok(snapshot) => snapshot,
             Err(SnapshotStoreError::Codec(_)) => None,
             Err(error) => return Err(error.into()),
@@ -253,7 +260,6 @@ impl Store {
                 .with_task_runtime(TokioSnapshotTaskScheduler)
                 .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
                 .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-                .with_command_id(gateway_binding_command_id(&integration, &location, "bind", board))
                 .execute(),
         )
         .await;
@@ -272,20 +278,19 @@ impl Store {
         }
     }
 
-    /// Removes a provider location's Board binding. Returns whether a binding
-    /// existed.
+    /// Removes a provider location's binding to `board` under the caller's
+    /// current Board management authority. Returns whether a binding existed;
+    /// a location bound to another board is refused with
+    /// [`GatewayIngressError::WrongBoard`].
     pub async fn unbind_gateway_location(
         &self,
         caller: &Caller,
         integration: &GatewayIntegration,
         location: &ProviderLocation,
+        board: &str,
     ) -> Result<bool> {
-        let Some(binding) = self.gateway_binding(integration, location).await? else {
-            return Ok(false);
-        };
-        self.authorize_gateway_binding_manager(binding.board_id(), caller)
-            .await?;
-        let command = UnbindGatewayLocation::new(integration.clone(), location.clone(), binding.board_id());
+        self.authorize_gateway_binding_manager(board, caller).await?;
+        let command = UnbindGatewayLocation::new(integration.clone(), location.clone(), board);
         let store = self.gateway_binding_store()?;
         let result = Box::pin(
             CommandExecution::new(&store, &command)
@@ -294,12 +299,6 @@ impl Store {
                 .with_task_runtime(TokioSnapshotTaskScheduler)
                 .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
                 .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-                .with_command_id(gateway_binding_command_id(
-                    integration,
-                    location,
-                    "unbind",
-                    binding.board_id(),
-                ))
                 .execute(),
         )
         .await;
@@ -309,6 +308,64 @@ impl Store {
             Err(CommandError::Decide(error)) | Err(CommandError::Evolve(error)) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
+    }
+
+    /// Lists the provider locations bound to `board`, under the caller's
+    /// current Board management authority, ordered by integration and
+    /// location.
+    pub async fn list_gateway_bindings(&self, caller: &Caller, board: &str) -> Result<Vec<GatewayBinding>> {
+        self.authorize_gateway_binding_manager(board, caller).await?;
+        let prefix = SubjectScope::new(GATEWAY_INGRESS_SUBJECT_SCOPE)?.as_prefix().to_owned();
+        // A binding stream's last event says whether its location is bound
+        // now and to which board.
+        let consumer = self
+            .tenant_store()
+            .stream
+            .create_consumer(pull::OrderedConfig {
+                deliver_policy: DeliverPolicy::LastPerSubject,
+                filter_subject: format!("{prefix}*"),
+                ..Default::default()
+            })
+            .await?;
+        let pending = consumer.cached_info().num_pending;
+        let mut messages = consumer.messages().await?;
+        let mut bindings = Vec::new();
+        for _ in 0..pending {
+            let message = messages.next().await.context("gateway binding consumer ended")??;
+            let Some(stream_id) = message.subject.as_str().strip_prefix(&prefix) else {
+                continue;
+            };
+            if !board_domain::gateway_ingress::valid_binding_stream_id(stream_id) {
+                continue;
+            }
+            let Some(event_type) = message
+                .headers
+                .as_ref()
+                .and_then(|headers| headers.get(TROGON_EVENT_TYPE))
+            else {
+                continue;
+            };
+            let decoded =
+                GatewayBindingEvent::decode(EventData::new(event_type.as_str(), &message.payload))?.into_decoded();
+            if let Some(GatewayBindingEventCase::LocationBound(bound)) = decoded.and_then(|event| event.event)
+                && bound.board_id == board
+            {
+                let integration = bound
+                    .integration
+                    .as_option()
+                    .ok_or(GatewayIngressError::InvalidEvent)
+                    .and_then(GatewayIntegration::try_from)?;
+                let location = bound
+                    .location
+                    .as_option()
+                    .ok_or(GatewayIngressError::InvalidEvent)
+                    .and_then(ProviderLocation::try_from)?;
+                bindings.push(GatewayBinding::new(integration, location, bound.board_id.clone())?);
+            }
+        }
+        bindings
+            .sort_by(|left, right| (left.integration(), left.location()).cmp(&(right.integration(), right.location())));
+        Ok(bindings)
     }
 
     /// Poison records belong to an integration, not a Board, so managing them
@@ -328,6 +385,20 @@ impl Store {
     /// requires. Replay runs this for every Board the delivery writes to.
     pub(crate) async fn authorize_gateway_board_manager(&self, board: &str, caller: &Caller) -> Result<()> {
         self.authorize_gateway_binding_manager(board, caller).await
+    }
+
+    /// Keeps a poison delivery the way a failing ingress would, so tests
+    /// outside this crate can exercise the operator surface.
+    #[cfg(feature = "test-support")]
+    pub async fn keep_gateway_poison_for_test(
+        &self,
+        integration: &GatewayIntegration,
+        delivery: GatewayPoisonDelivery,
+        reason: &str,
+        retention: Duration,
+    ) -> Result<()> {
+        self.record_gateway_poison(integration, delivery, reason, retention)
+            .await
     }
 
     pub(crate) async fn record_gateway_poison(
@@ -395,23 +466,30 @@ impl Store {
             .collect())
     }
 
-    /// Resolves an open poison record without replaying it.
+    /// Resolves an open poison record without replaying it. `recorded_at_ms`
+    /// names the record the operator read; without it the current record of
+    /// the delivery is dismissed.
     pub async fn dismiss_gateway_poison(
         &self,
         caller: &Caller,
         integration: &GatewayIntegration,
         delivery_id: &str,
+        recorded_at_ms: Option<u64>,
     ) -> Result<()> {
         self.authorize_gateway_poison_manager(caller)?;
         // The record's own recording time keeps a dismissal of a delivery
         // recorded again apart from the dismissal of its earlier record.
-        let recorded_at_ms = self
-            .gateway_poison_state_for(&gateway_poison_stream_id(integration))
-            .await?
-            .record(delivery_id)
-            .ok_or(GatewayIngressError::NotRecorded)?
-            .recorded_at_ms;
-        let command = DismissGatewayPoison::new(integration.clone(), delivery_id, clock_ms()?);
+        let recorded_at_ms = match recorded_at_ms {
+            Some(recorded_at_ms) => recorded_at_ms,
+            None => {
+                self.gateway_poison_state_for(&gateway_poison_stream_id(integration))
+                    .await?
+                    .record(delivery_id)
+                    .ok_or(GatewayIngressError::NotRecorded)?
+                    .recorded_at_ms
+            }
+        };
+        let command = DismissGatewayPoison::new(integration.clone(), delivery_id, recorded_at_ms, clock_ms()?);
         let command_id = gateway_poison_action_command_id(integration, delivery_id, recorded_at_ms, "dismiss", 0);
         execute_gateway_poison!(self, &command, caller.actor(), command_id)
             .map(drop)
@@ -429,7 +507,14 @@ impl Store {
         outcome: GatewayPoisonReplayOutcome,
     ) -> Result<()> {
         let delivery_id = record.delivery_id.as_str();
-        let command = ReplayGatewayPoison::new(integration.clone(), delivery_id, attempt, outcome, clock_ms()?);
+        let command = ReplayGatewayPoison::new(
+            integration.clone(),
+            delivery_id,
+            record.recorded_at_ms,
+            attempt,
+            outcome,
+            clock_ms()?,
+        );
         let command_id =
             gateway_poison_action_command_id(integration, delivery_id, record.recorded_at_ms, "replay", attempt);
         execute_gateway_poison!(self, &command, caller.actor(), command_id)
@@ -449,17 +534,40 @@ impl Store {
         }
     }
 
+    /// Replays an open poison record through the running ingress runtime
+    /// that consumes its integration. `recorded_at_ms` names the record the
+    /// operator read; without it the current record of the delivery is
+    /// replayed.
+    pub async fn replay_gateway_poison(
+        &self,
+        caller: &Caller,
+        integration: &GatewayIntegration,
+        delivery_id: &str,
+        recorded_at_ms: Option<u64>,
+    ) -> Result<GatewayPoisonReplayOutcome> {
+        self.authorize_gateway_poison_manager(caller)?;
+        let replayer = self
+            .tenant_store()
+            .gateway_replayers
+            .get(integration)
+            .ok_or_else(|| GatewayIntegrationNotConsumed(integration.clone()))?;
+        replayer.replay(caller, integration, delivery_id, recorded_at_ms).await
+    }
+
     /// Loads an open poison record and the event that kept its delivery, for
-    /// a replay.
+    /// a replay. Fails with [`GatewayIngressError::RecordedEventMissing`]
+    /// when the store no longer holds the event that recorded the delivery.
     pub(crate) async fn gateway_poison_for_replay(
         &self,
         integration: &GatewayIntegration,
         delivery_id: &str,
+        recorded_at_ms: Option<u64>,
     ) -> Result<(state_v1::GatewayPoisonRecord, v1::GatewayPoisonRecorded)> {
         let stream_id = gateway_poison_stream_id(integration);
         let state = self.gateway_poison_state_for(&stream_id).await?;
         let record = state
             .record(delivery_id)
+            .filter(|record| recorded_at_ms.is_none_or(|recorded_at_ms| record.recorded_at_ms == recorded_at_ms))
             .ok_or(GatewayIngressError::NotRecorded)?
             .clone();
         ensure!(
@@ -475,7 +583,7 @@ impl Store {
                 .filter(|recorded| {
                     recorded.delivery_id == delivery_id && recorded.recorded_at_ms == record.recorded_at_ms
                 })
-                .ok_or(GatewayIngressError::NotReplayable)?;
+                .ok_or(GatewayIngressError::RecordedEventMissing)?;
             return Ok((record, kept));
         }
         // Records noted before their event position was kept, or whose
@@ -498,7 +606,7 @@ impl Store {
         }
         let kept = kept
             .filter(|recorded| recorded.recorded_at_ms == record.recorded_at_ms)
-            .ok_or(GatewayIngressError::NotReplayable)?;
+            .ok_or(GatewayIngressError::RecordedEventMissing)?;
         Ok((record, kept))
     }
 
@@ -509,7 +617,7 @@ impl Store {
         stream_id: &str,
         sequence: u64,
     ) -> Result<Option<v1::GatewayPoisonRecorded>> {
-        let raw = match self.stream.get_raw_message(sequence).await {
+        let raw = match self.tenant_store().stream.get_raw_message(sequence).await {
             Ok(raw) => raw,
             Err(error) if error.kind() == jetstream::stream::RawMessageErrorKind::NoMessageFound => return Ok(None),
             Err(error) => return Err(error.into()),

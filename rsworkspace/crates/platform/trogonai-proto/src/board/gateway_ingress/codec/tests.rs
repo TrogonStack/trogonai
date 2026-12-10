@@ -101,6 +101,7 @@ fn poison_resolution_events_round_trip_with_public_kinds() {
             GatewayIngressEventCase::PoisonDismissed(Box::new(v1::GatewayPoisonDismissed {
                 delivery_id: "Ev01".into(),
                 dismissed_at_ms: 3_000,
+                recorded_at_ms: 1_000,
             })),
             "gateway.poison_dismissed",
             <v1::GatewayPoisonDismissed as buffa::MessageName>::FULL_NAME,
@@ -110,6 +111,7 @@ fn poison_resolution_events_round_trip_with_public_kinds() {
                 delivery_id: "Ev01".into(),
                 attempt: 1,
                 replayed_at_ms: 3_000,
+                recorded_at_ms: 1_000,
             })),
             "gateway.poison_replayed",
             <v1::GatewayPoisonReplayed as buffa::MessageName>::FULL_NAME,
@@ -119,6 +121,7 @@ fn poison_resolution_events_round_trip_with_public_kinds() {
                 delivery_id: "Ev01".into(),
                 attempt: 1,
                 reason: "still malformed".into(),
+                recorded_at_ms: 1_000,
             })),
             "gateway.poison_replay_failed",
             <v1::GatewayPoisonReplayFailed as buffa::MessageName>::FULL_NAME,

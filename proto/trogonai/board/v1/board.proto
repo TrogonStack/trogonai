@@ -36,6 +36,36 @@ service BoardService {
   rpc DeleteTenantIssueDefinition(DeleteTenantIssueDefinitionRequest) returns (DeletedIssueMetadata) {
     option (google.api.http) = {delete: "/v1/issue-definitions/{id}"};
   }
+  rpc BindGatewayLocation(BindGatewayLocationRequest) returns (GatewayLocationBinding) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/gateway-bindings:bind"
+      body: "*"
+    };
+  }
+  rpc UnbindGatewayLocation(UnbindGatewayLocationRequest) returns (UnboundGatewayLocation) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/gateway-bindings:unbind"
+      body: "*"
+    };
+  }
+  rpc ListGatewayBindings(ListGatewayBindingsRequest) returns (GatewayLocationBindings) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/gateway-bindings"};
+  }
+  rpc ListGatewayPoisonRecords(ListGatewayPoisonRecordsRequest) returns (GatewayPoisonRecords) {
+    option (google.api.http) = {get: "/v1/gateway-integrations/{source}/{integration_id}/poison-records"};
+  }
+  rpc DismissGatewayPoisonRecord(DismissGatewayPoisonRecordRequest) returns (DismissedGatewayPoisonRecord) {
+    option (google.api.http) = {
+      post: "/v1/gateway-integrations/{source}/{integration_id}/poison-records/{delivery_id}:dismiss"
+      body: "*"
+    };
+  }
+  rpc ReplayGatewayPoisonRecord(ReplayGatewayPoisonRecordRequest) returns (ReplayedGatewayPoisonRecord) {
+    option (google.api.http) = {
+      post: "/v1/gateway-integrations/{source}/{integration_id}/poison-records/{delivery_id}:replay"
+      body: "*"
+    };
+  }
   rpc ListArtifactVersions(ListArtifactVersionsRequest) returns (ArtifactVersionPage) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}/versions"};
   }
@@ -1818,6 +1848,103 @@ message ListTenantIssueDefinitionsRequest {
 }
 message TenantIssueDefinitions {
   repeated TenantIssueDefinition entries = 1;
+}
+// GatewayIntegration names one configured gateway source integration, such
+// as a Slack app or GitHub App installation consumed by this tenant.
+message GatewayIntegration {
+  string source = 1;
+  string integration_id = 2;
+}
+message GatewaySlackChannel {
+  string team_id = 1;
+  string channel_id = 2;
+}
+message GatewayGitHubRepository {
+  uint64 repository_id = 1;
+}
+// GatewayLocation is the provider-owned place a gateway delivery comes from.
+message GatewayLocation {
+  oneof location {
+    GatewaySlackChannel slack_channel = 1;
+    GatewayGitHubRepository github_repository = 2;
+  }
+}
+message GatewayLocationBinding {
+  GatewayIntegration integration = 1;
+  GatewayLocation location = 2;
+  string board_id = 3;
+}
+message BindGatewayLocationRequest {
+  string board_id = 1;
+  GatewayIntegration integration = 2;
+  GatewayLocation location = 3;
+}
+// UnbindGatewayLocationRequest releases a location bound to `board_id`. A
+// location bound to another board is refused.
+message UnbindGatewayLocationRequest {
+  string board_id = 1;
+  GatewayIntegration integration = 2;
+  GatewayLocation location = 3;
+}
+message UnboundGatewayLocation {
+  GatewayIntegration integration = 1;
+  GatewayLocation location = 2;
+  // False when the location was not bound.
+  bool was_bound = 3;
+}
+message ListGatewayBindingsRequest {
+  string board_id = 1;
+}
+message GatewayLocationBindings {
+  repeated GatewayLocationBinding entries = 1;
+}
+message GatewayPoisonRecord {
+  string delivery_id = 1;
+  string subject = 2;
+  string reason = 3;
+  string payload_sha256 = 4;
+  // Zero on records written before retention existed. Pass it back on
+  // dismiss or replay to act on exactly this record.
+  uint64 recorded_at_ms = 5;
+  uint64 expires_at_ms = 6;
+  uint64 replay_attempts = 7;
+  // Whether the record keeps enough of the delivery to replay it.
+  bool replayable = 8;
+}
+message ListGatewayPoisonRecordsRequest {
+  string source = 1;
+  string integration_id = 2;
+}
+message GatewayPoisonRecords {
+  repeated GatewayPoisonRecord entries = 1;
+}
+message DismissGatewayPoisonRecordRequest {
+  string source = 1;
+  string integration_id = 2;
+  string delivery_id = 3;
+  // The record's `recorded_at_ms` as listed. When set, a delivery recorded
+  // again since it was listed is refused instead of acting on the newer
+  // record. When unset, the current record is used.
+  optional uint64 recorded_at_ms = 4;
+}
+message DismissedGatewayPoisonRecord {
+  string delivery_id = 1;
+}
+message ReplayGatewayPoisonRecordRequest {
+  string source = 1;
+  string integration_id = 2;
+  string delivery_id = 3;
+  // The record's `recorded_at_ms` as listed. When set, a delivery recorded
+  // again since it was listed is refused instead of acting on the newer
+  // record. When unset, the current record is used.
+  optional uint64 recorded_at_ms = 4;
+}
+message ReplayedGatewayPoisonRecord {
+  string delivery_id = 1;
+  // True when the replay resolved the record. A failed attempt keeps the
+  // record open and `reason` says why.
+  bool succeeded = 2;
+  string reason = 3;
 }
 message InitializeTenantIssueDefinitionsRequest {}
 message SaveTenantIssueDefinitionRequest {
