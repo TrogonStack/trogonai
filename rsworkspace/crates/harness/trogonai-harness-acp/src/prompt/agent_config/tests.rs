@@ -1,3 +1,4 @@
+use trogonai_harness_config::prompt::{PromptPolicy, PromptScope};
 use trogonai_harness_contracts::provider::ToolChoice;
 
 use super::*;
@@ -209,8 +210,6 @@ fn the_preamble_names_the_definition_its_prompt_came_from() {
 
 #[test]
 fn a_turn_runs_under_its_models_own_prompt_parts() {
-    use trogonai_harness_config::prompt::{PromptPolicy, PromptScope};
-
     let mut cfg = crate::fixture::launch_config();
     // The fixture session runs on gpt-4.
     let model = trogonai_harness_types::ModelId::new("gpt-4").expect("valid model id");

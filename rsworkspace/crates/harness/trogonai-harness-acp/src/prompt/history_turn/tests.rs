@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures_executor::block_on;
+use trogonai_harness_agent::finalization::{PromptOutcome, TurnClosing};
 use trogonai_harness_host::NoSecretStore;
 use trogonai_harness_host::memory::{FixedClock, FixedEntropy, FixedTimer, OfflineTransport};
 use trogonai_harness_host::private_state::PrivateStore;
@@ -16,13 +17,16 @@ use trogonai_harness_session::log_markers::OpenMode;
 use trogonai_harness_session::root::SessionsRoot;
 use trogonai_harness_session::runtime::SessionRuntime;
 use trogonai_harness_session::{DurableSessionPreferences, DurableSessionState};
-use trogonai_harness_types::{EffortName, ModeId, ReasoningEffort, SessionId};
+use trogonai_harness_types::{
+    AssistantHistoryTurn, ContentHash, EffortName, ModeId, OperationId, ReasoningEffort, SessionId, TurnOperation,
+};
 
 use crate::active_session::{ActiveSessionState, SessionLog, WasmSession};
 use crate::fixture::{Collected, active_session, server_state_writing};
 use crate::history_turn_committer::{HistoryTurnCommitError, HistoryTurnCommitter, NoCommitter};
-use crate::jsonrpc::RequestId;
+use crate::jsonrpc::{ErrorData, ProviderFailure, RequestId};
 use crate::mcp_session_seams::McpSessionSeams;
+use crate::prompt::handle_prompt::SharedTurn;
 use crate::prompt_seam::PromptRequest;
 use crate::server::ServerHost;
 use trogonai_harness_contracts::permission::PermissionMode;
@@ -223,9 +227,6 @@ fn a_failed_outcome_with_no_disposition_is_told_apart_from_a_length_limit_as_ref
 
 #[test]
 fn a_turn_the_provider_failed_answers_the_prompt_with_an_error_naming_how() {
-    use crate::jsonrpc::{ErrorData, ProviderFailure};
-    use trogonai_harness_agent::finalization::PromptOutcome;
-
     for (stop, failure) in [
         (PromptOutcome::HttpError, ProviderFailure::HttpError),
         (PromptOutcome::ProviderError, ProviderFailure::ProviderError),
@@ -248,8 +249,6 @@ fn a_turn_the_provider_failed_answers_the_prompt_with_an_error_naming_how() {
 
 #[test]
 fn a_turn_the_model_refused_still_ends_as_a_refusal() {
-    use trogonai_harness_agent::finalization::PromptOutcome;
-
     let (_sink, mut context) = turn();
     context.finalize_turn(TurnId::new(1), Failed, None);
     context.record_stop(PromptOutcome::ContentFilter);
@@ -348,10 +347,6 @@ fn a_native_session_with_a_writable_log_commits_the_turn_to_it() {
 
 #[test]
 fn a_retry_of_a_prompt_the_provider_failed_is_not_stored_as_a_refusal() {
-    use crate::prompt::handle_prompt::SharedTurn;
-    use trogonai_harness_agent::finalization::{PromptOutcome, TurnClosing};
-    use trogonai_harness_types::{AssistantHistoryTurn, ContentHash, OperationId, TurnOperation};
-
     let committer = Rc::new(RecordingCommitter::default());
     let mut state = server_state_writing(Collected::default());
     state.active_session = Some(wasm_session(committer.clone() as Rc<dyn HistoryTurnCommitter>));
