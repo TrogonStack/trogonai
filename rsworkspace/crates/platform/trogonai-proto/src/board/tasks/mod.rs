@@ -1,6 +1,8 @@
 mod claim_codec;
 mod graph_codec;
 mod graph_snapshot;
+mod plan_codec;
+mod plan_snapshot;
 mod reactor_codec;
 mod reactor_snapshot;
 
