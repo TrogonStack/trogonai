@@ -624,6 +624,28 @@ fn a_turn_another_model_took_over_settles_on_its_answer_and_sends_back_only_what
 }
 
 #[test]
+fn a_taken_over_turn_is_sent_back_under_the_fallback_beta_after_the_model_stops_opting_in() {
+    let script = Script::default()
+        .answering(200, taken_over_turn_wire())
+        .answering(200, text_turn_wire("debug is on"));
+    let first = run(&falling_back_spec(), &script, request(opening()))
+        .outcome
+        .expect("first turn");
+
+    let mut history = after_tool_turn(&spec(), &first);
+    history.push(Message::user("and then summarise it"));
+    run(&spec(), &script, request(history)).outcome.expect("second turn");
+
+    let (sent, bodies) = (script.sent(), script.bodies());
+    assert_eq!(bodies[1]["messages"][1]["content"][1]["type"], "fallback");
+    assert!(bodies[1].get("fallbacks").is_none(), "no longer asks for a fallback");
+    assert_eq!(
+        header(&sent[1], "anthropic-beta"),
+        Some("thinking-binding-controls-2026-08-01,server-side-fallback-2026-07-01")
+    );
+}
+
+#[test]
 fn a_refusal_settles_the_turn_and_names_its_category() {
     let events = [
         message_start(),
