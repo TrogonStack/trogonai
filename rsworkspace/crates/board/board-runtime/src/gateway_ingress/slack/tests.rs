@@ -345,7 +345,7 @@ fn ingress_config() -> GatewayIngressConfig {
 }
 
 async fn start_ingress(store: crate::Store, connector: Caller) -> anyhow::Result<GatewayIngressHandle> {
-    Ok(GatewayIngress::new(
+    GatewayIngress::new(
         store,
         ingress_config(),
         SlackTranslator::new(config()),
@@ -353,7 +353,7 @@ async fn start_ingress(store: crate::Store, connector: Caller) -> anyhow::Result
         TestIdentity { caller: connector },
     )
     .start()
-    .await?)
+    .await
 }
 
 async fn create_stream(js: &jetstream::Context) -> anyhow::Result<()> {
