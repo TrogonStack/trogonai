@@ -26,7 +26,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from urllib import request
+from urllib import error, request
 
 import workload
 
@@ -531,29 +531,42 @@ class NoRedirect(request.HTTPRedirectHandler):
         return None
 
 
-def live_model(endpoint, key, model):
+def live_model(endpoint, key, model, temperature):
     def model_call(messages, tools):
         headers = {"Content-Type": "application/json"}
         if key:
             headers["Authorization"] = "Bearer " + key
-        body = {"model": model, "messages": messages, "temperature": 0, "max_tokens": 2000}
+        body = {"model": model, "messages": messages, "max_tokens": 2000}
+        if temperature is not None:
+            body["temperature"] = temperature
         if tools is not None:
             body.update(tools=tools, tool_choice="auto")
         req = request.Request(endpoint, data=json.dumps(body).encode(), headers=headers)
-        for attempt in (1, 2):
+        # Hosted providers stall and drop requests; a run lost to that would count as a failure.
+        for attempt, pause in enumerate((5, 15, 45, None), 1):
             try:
                 with request.build_opener(NoRedirect).open(req, timeout=180) as reply:
                     data = json.load(reply)
                 break
+            except error.HTTPError as failure:
+                # A refused request says why in its body; a 4xx other than a rate limit is not retried.
+                if (failure.code < 500 and failure.code != 429) or pause is None:
+                    detail = failure.read(300).decode(errors="replace")
+                    raise RuntimeError(f"HTTP {failure.code}: {detail}") from None
             except OSError:
-                if attempt == 2:
+                if pause is None:
                     raise
-                time.sleep(5)
+            print(f"model call failed (attempt {attempt}), retrying in {pause}s", file=sys.stderr)
+            time.sleep(pause)
         message = data["choices"][0]["message"]
         message["_meta"] = {"usage": data.get("usage")}
         return {k: v for k, v in message.items() if k in ("role", "content", "tool_calls", "_meta")}
 
     return model_call
+
+
+def temperature_arg(text):
+    return None if text == "none" else float(text)
 
 
 def main():
@@ -569,6 +582,9 @@ def main():
     parser.add_argument("--budget", type=int, default=2000, help="context budget, in estimated tokens")
     parser.add_argument("--seed", type=int, default=105)
     parser.add_argument("--arms", nargs="+", choices=ARMS, default=list(ARMS))
+    parser.add_argument("--temperature", type=temperature_arg, default=0.0,
+                        help="sampling temperature, or 'none' to leave it to the provider "
+                             "(reasoning models often accept only their default)")
     args = parser.parse_args()
     if not args.control and not (args.endpoint and args.endpoint.startswith("https://") and args.model):
         parser.error("live runs need --endpoint https://... and --model")
@@ -584,9 +600,11 @@ def main():
             arms = list(args.arms)
             rng.shuffle(arms)
             for arm in arms:
-                model_call = control_model(arm) if args.control else live_model(args.endpoint, key, args.model)
+                model_call = (control_model(arm) if args.control
+                              else live_model(args.endpoint, key, args.model, args.temperature))
                 row = run_task(task, arm, model_call, args.budget)
-                row.update(mode="control" if args.control else "live", model=args.model, seed=args.seed)
+                row.update(mode="control" if args.control else "live", model=args.model, seed=args.seed,
+                           temperature=None if args.control else args.temperature)
                 out.write(json.dumps(row) + "\n")
                 print(f"task {task.seed} {arm}: correct={row['correct']} tokens={row['tokens']['total']} "
                       f"calls={row['model_calls']} error={row['error']}", file=sys.stderr)
