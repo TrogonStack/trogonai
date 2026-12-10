@@ -7,13 +7,14 @@
 
 use std::path::Path;
 
+use trogonai_harness_permissions::credential_path::holds_credentials;
 use trogonai_harness_permissions::target::CallTargets;
 use trogonai_harness_workspace::AccessScope;
 
 use crate::auto_review::path_contains_component_sequence;
 
 mod constants;
-use constants::{DEPENDENCY_LOCATIONS, SECRET_FILES, SECRET_LOCATIONS, TEMPLATE_SUFFIXES};
+use constants::DEPENDENCY_LOCATIONS;
 
 /// Where the furthest target of a read lands.
 ///
@@ -46,29 +47,16 @@ impl ReadReach {
     /// a session started in a home directory has `~/.ssh` inside its scope.
     #[must_use]
     pub fn of_path(scope: &AccessScope, path: &Path) -> Self {
-        let text = path.to_string_lossy();
-        let walks_through = |sequences: &[&[&str]]| {
-            sequences
-                .iter()
-                .any(|sequence| path_contains_component_sequence(&text, sequence))
-        };
-        let secret_file = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(is_secret_file);
-        if secret_file || walks_through(SECRET_LOCATIONS) {
+        if holds_credentials(path) {
             return Self::Secret;
         }
-        if scope.contains(path) || walks_through(DEPENDENCY_LOCATIONS) {
+        let text = path.to_string_lossy();
+        let in_dependency_sources = DEPENDENCY_LOCATIONS
+            .iter()
+            .any(|location| path_contains_component_sequence(&text, location));
+        if scope.contains(path) || in_dependency_sources {
             return Self::Workspace;
         }
         Self::Outside
     }
-}
-
-fn is_secret_file(name: &str) -> bool {
-    SECRET_FILES.contains(&name)
-        || name
-            .strip_prefix(".env.")
-            .is_some_and(|suffix| !TEMPLATE_SUFFIXES.contains(&suffix))
 }
