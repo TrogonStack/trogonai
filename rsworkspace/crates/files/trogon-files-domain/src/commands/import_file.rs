@@ -122,10 +122,7 @@ impl Decider for ImportFile {
         }
 
         state.check_invariants()?;
-        let same_file = state.provider_ref.as_option().is_some_and(|recorded| {
-            ProviderFileRef::try_from(recorded).is_ok_and(|known| known.same_identity(&command.provider_ref))
-        });
-        if !same_file {
+        if !state.provider_ref()?.same_identity(&command.provider_ref) {
             return Err(ImportFileError::ProviderRefMismatch {
                 file_import_id: command.file_import_id.clone(),
             });

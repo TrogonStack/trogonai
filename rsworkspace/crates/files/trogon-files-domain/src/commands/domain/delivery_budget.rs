@@ -3,6 +3,8 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
+use crate::constants::MAX_DELIVERY_BUDGET;
+
 /// How long a started attempt may stay open before the sweeper may abandon it
 /// (ADR#0108, section 6). `FileImportAttemptStarted` records
 /// `attempt_deadline = started_at + budget`.
@@ -43,14 +45,23 @@ pub enum DeliveryBudgetError {
     ZeroAckWait,
     #[error("delivery budget overflows")]
     Overflow,
+    #[error("delivery budget of {budget:?} exceeds the {max:?} cap")]
+    ExceedsMax { budget: Duration, max: Duration },
 }
 
 impl DeliveryBudget {
     /// Accepts a budget already derived elsewhere, such as one carried by a
-    /// `StartFileImportAttempt` command.
+    /// `StartFileImportAttempt` command. A budget over
+    /// [`MAX_DELIVERY_BUDGET`] is refused.
     pub fn new(budget: Duration) -> Result<Self, DeliveryBudgetError> {
         if budget.is_zero() {
             return Err(DeliveryBudgetError::Zero);
+        }
+        if budget > MAX_DELIVERY_BUDGET {
+            return Err(DeliveryBudgetError::ExceedsMax {
+                budget,
+                max: MAX_DELIVERY_BUDGET,
+            });
         }
         Ok(Self(budget))
     }
@@ -83,7 +94,7 @@ impl DeliveryBudget {
             .checked_add(deliveries)
             .and_then(|budget| budget.checked_add(margin))
             .ok_or(DeliveryBudgetError::Overflow)?;
-        Ok(Self(budget))
+        Self::new(budget)
     }
 
     pub const fn as_duration(self) -> Duration {

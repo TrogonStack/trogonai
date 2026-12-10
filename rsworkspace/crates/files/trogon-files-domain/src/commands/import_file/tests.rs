@@ -1,9 +1,11 @@
+use trogon_decider::Evolve;
 use trogon_decider::testing::TestCase;
 
 use trogonai_proto::files::imports::FileImportEventCase;
 
 use super::*;
-use crate::commands::domain::{FetchFailureReason, GitHubReleaseAssetRef};
+use crate::commands::domain::{FetchFailureReason, GitHubReleaseAssetRef, SlackFileRef};
+use crate::commands::state::{FileImportState, StateInvariantError};
 use crate::commands::tests::{
     connection_changed, failed, file_import_id, import_file, requested, retried, shared, started, stored, tenant,
 };
@@ -201,4 +203,49 @@ fn renamed_repository_still_names_the_same_import() {
         .given([request])
         .when(command)
         .then([share]);
+}
+
+fn requested_with_provider_ref(
+    provider_ref: trogonai_proto::files::types_v1alpha1::ProviderFileRef,
+) -> v1alpha1::FileImportEvent {
+    let mut event = requested("board:thread-1", "connection-a");
+    if let Some(FileImportEventCase::FileImportRequested(requested)) = &mut event.event {
+        requested.provider_ref = provider_ref.into();
+    }
+    event
+}
+
+#[test]
+fn recorded_import_for_another_revision_is_refused() {
+    let revised = ProviderFileRef::SlackFile(SlackFileRef::new("T0001", "F0001", Some("r2".to_owned())).unwrap());
+    TestCase::<ImportFile>::new()
+        .given([requested_with_provider_ref(revised.to_proto())])
+        .when(import_file("board:thread-1", "connection-a"))
+        .then_error(ImportFileError::ProviderRefMismatch {
+            file_import_id: file_import_id(),
+        });
+}
+
+#[test]
+fn unreadable_recorded_provider_ref_is_corrupt_state() {
+    TestCase::<ImportFile>::new()
+        .given([requested_with_provider_ref(Default::default())])
+        .when(import_file("board:thread-1", "connection-a"))
+        .then_error(ImportFileError::CorruptState(
+            StateInvariantError::UnreadableProviderRef,
+        ));
+}
+
+#[test]
+fn missing_recorded_provider_ref_is_corrupt_state() {
+    let mut snapshot = FileImportState::default()
+        .evolve(&requested("board:thread-1", "connection-a"))
+        .unwrap()
+        .as_ref()
+        .clone();
+    snapshot.provider_ref = buffa::MessageField::none();
+    TestCase::<ImportFile>::new()
+        .given_state(FileImportState::from(snapshot))
+        .when(import_file("board:thread-1", "connection-a"))
+        .then_error(ImportFileError::CorruptState(StateInvariantError::MissingProviderRef));
 }

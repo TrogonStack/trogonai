@@ -17,7 +17,8 @@ pub struct AbandonmentCauseError {
 }
 
 impl AbandonmentCause {
-    /// The text recorded as the failure detail of the abandonment.
+    /// A stable token naming the cause, such as the service uses to derive the
+    /// abandonment's command id.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::DeadlinePassed => "deadline_passed",

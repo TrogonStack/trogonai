@@ -131,3 +131,19 @@ fn unknown_attempt_is_refused() {
             attempt: attempt(2),
         });
 }
+
+#[test]
+fn oversized_object_for_a_closed_attempt_is_attempt_closed() {
+    let mut command = record_stored(1);
+    command.size = MAX_IMPORT_BYTES + 1;
+    TestCase::<RecordFileStored>::new()
+        .given([
+            requested("board:thread-1", "connection-a"),
+            failed(1, FetchFailureReason::NotFound),
+        ])
+        .when(command)
+        .then_error(RecordFileStoredError::AttemptClosed {
+            file_import_id: file_import_id(),
+            attempt: attempt(1),
+        });
+}

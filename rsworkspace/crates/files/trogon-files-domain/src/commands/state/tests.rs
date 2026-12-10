@@ -290,3 +290,95 @@ fn outcome_without_a_kind_does_not_reopen_the_attempt() {
         Some(EvolveError::Invariant(StateInvariantError::EmptyOutcome { attempt: 1 }))
     );
 }
+
+#[test]
+fn connection_change_needs_a_connection_failure() {
+    assert_eq!(
+        replay(&[
+            requested("board:thread-1", "connection-a"),
+            connection_changed("board:thread-1", "connection-b"),
+        ])
+        .err(),
+        Some(EvolveError::ConnectionChangeWithoutConnectionFailure)
+    );
+    assert_eq!(
+        replay(&[
+            requested("board:thread-1", "connection-a"),
+            failed(1, FetchFailureReason::NotFound),
+            connection_changed("board:thread-1", "connection-b"),
+        ])
+        .err(),
+        Some(EvolveError::ConnectionChangeWithoutConnectionFailure)
+    );
+}
+
+#[test]
+fn connection_change_and_retry_need_a_known_requester() {
+    assert_eq!(
+        replay(&[
+            requested("board:thread-1", "connection-a"),
+            failed(1, FetchFailureReason::ConnectionUnavailable),
+            connection_changed("board:stranger", "connection-b"),
+        ])
+        .err(),
+        Some(EvolveError::UnknownRequester)
+    );
+    assert_eq!(
+        replay(&[
+            requested("board:thread-1", "connection-a"),
+            failed(1, FetchFailureReason::NotFound),
+            retried("board:stranger", 2),
+        ])
+        .err(),
+        Some(EvolveError::UnknownRequester)
+    );
+}
+
+#[test]
+fn requested_snapshots_need_requesters_provider_ref_and_connection() {
+    let mut no_requesters = snapshot(&[requested("board:thread-1", "connection-a")]);
+    no_requesters.requesters.clear();
+    assert_eq!(invariant(no_requesters), Err(StateInvariantError::NoRequesters));
+
+    let mut no_provider_ref = snapshot(&[requested("board:thread-1", "connection-a")]);
+    no_provider_ref.provider_ref = MessageField::none();
+    assert_eq!(invariant(no_provider_ref), Err(StateInvariantError::MissingProviderRef));
+
+    let mut unreadable_provider_ref = snapshot(&[requested("board:thread-1", "connection-a")]);
+    unreadable_provider_ref.provider_ref = MessageField::some(Default::default());
+    assert_eq!(
+        invariant(unreadable_provider_ref),
+        Err(StateInvariantError::UnreadableProviderRef)
+    );
+
+    let mut no_connection = snapshot(&[requested("board:thread-1", "connection-a")]);
+    no_connection.connection = MessageField::none();
+    assert_eq!(invariant(no_connection), Err(StateInvariantError::MissingConnection));
+}
+
+#[test]
+fn attempts_run_contiguously_from_one() {
+    let mut starts_at_two = snapshot(&[requested("board:thread-1", "connection-a")]);
+    starts_at_two.attempts[0].number = 2;
+    assert_eq!(
+        invariant(starts_at_two),
+        Err(StateInvariantError::AttemptOutOfSequence {
+            attempt: 2,
+            expected: 1
+        })
+    );
+
+    let mut gap = snapshot(&[
+        requested("board:thread-1", "connection-a"),
+        failed(1, FetchFailureReason::NotFound),
+        retried("board:thread-1", 2),
+    ]);
+    gap.attempts[1].number = 3;
+    assert_eq!(
+        invariant(gap),
+        Err(StateInvariantError::AttemptOutOfSequence {
+            attempt: 3,
+            expected: 2
+        })
+    );
+}

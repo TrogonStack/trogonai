@@ -4,11 +4,12 @@ use buffa::MessageField;
 use trogonai_proto::convert::{duration_from_std, timestamp_from_datetime};
 
 use super::*;
-use crate::commands::domain::{AbandonmentCause, FetchFailureReason};
+use crate::commands::domain::{AbandonmentCause, DeliveryBudgetError, FetchFailureReason};
 use crate::commands::tests::{
     at, attempt, budget, claim_check, connection, declared, file_import_id, import_file, provider_ref, record_stored,
     requester, tenant,
 };
+use crate::constants::MAX_DELIVERY_BUDGET;
 
 fn wire_import_file() -> v1alpha1::ImportFile {
     v1alpha1::ImportFile {
@@ -88,6 +89,14 @@ fn start_parses_its_budget() {
     let parsed = StartFileImportAttempt::try_from(&wire).unwrap();
     assert_eq!(parsed.delivery_budget, budget());
     assert_eq!(parsed.started_at, at(0));
+
+    wire.delivery_budget = duration_from_std(MAX_DELIVERY_BUDGET + Duration::from_secs(1))
+        .unwrap()
+        .into();
+    assert!(matches!(
+        StartFileImportAttempt::try_from(&wire),
+        Err(CommandWireError::DeliveryBudget(DeliveryBudgetError::ExceedsMax { .. }))
+    ));
 
     wire.delivery_budget = duration_from_std(Duration::ZERO).unwrap().into();
     assert!(matches!(

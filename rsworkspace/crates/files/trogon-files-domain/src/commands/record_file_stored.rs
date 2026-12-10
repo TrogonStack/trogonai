@@ -105,15 +105,15 @@ impl Decider for RecordFileStored {
                 attempt: command.attempt,
             });
         };
-        let max_bytes = state.max_bytes()?;
-        if command.size > max_bytes {
-            return Err(RecordFileStoredError::TooLarge {
-                size: command.size,
-                max_bytes,
-            });
-        }
         match attempt_status(attempt)? {
             AttemptStatus::Unstarted | AttemptStatus::Started { .. } => {
+                let max_bytes = state.max_bytes()?;
+                if command.size > max_bytes {
+                    return Err(RecordFileStoredError::TooLarge {
+                        size: command.size,
+                        max_bytes,
+                    });
+                }
                 Ok(Decision::event(v1alpha1::FileImportEvent {
                     event: v1alpha1::FileStored {
                         file_import_id: command.file_import_id.to_proto().into(),

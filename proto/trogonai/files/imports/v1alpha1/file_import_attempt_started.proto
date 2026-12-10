@@ -2,13 +2,17 @@ edition = "2024";
 
 package trogonai.files.imports.v1alpha1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "trogonai/files/types/v1alpha1/file_import_id.proto";
 
 // A worker holds a fetch slot for the open attempt, and its deadline starts.
 message FileImportAttemptStarted {
   trogonai.files.types.v1alpha1.FileImportId file_import_id = 1 [features.field_presence = LEGACY_REQUIRED];
-  uint32 attempt = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint32 attempt = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint32.gt = 0
+  ];
   google.protobuf.Timestamp started_at = 3 [features.field_presence = LEGACY_REQUIRED];
   // started_at plus the worker consumer's whole delivery budget.
   google.protobuf.Timestamp attempt_deadline = 4 [features.field_presence = LEGACY_REQUIRED];
