@@ -1,4 +1,3 @@
-use crate::lookup::Lookups;
 use std::num::NonZeroU64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,22 +49,13 @@ use trogonai_proto::board::threads::v1::TaskBatchManifest;
 use trogonai_proto::issues::{IssueBookEventCase, LedgerEvent};
 
 impl Store {
-    pub(crate) async fn legacy_message_owner(&self, board: &str, id: &str) -> Result<Option<String>> {
-        let index = Box::pin(Lookups::open(self)).await?;
-        let homes = index.message_homes(board).await?;
-        Ok(index
-            .posted_message(board, &homes, id)
-            .await?
-            .map(|(_, prior)| prior.thread_id))
-    }
-
     pub(crate) async fn reserve_native_root(&self, board: &str, thread: &str, fingerprint: [u8; 32]) -> Result<()> {
         self.backfill_batch_root(board, thread).await?;
         let identity = thread_identity(thread)?;
         let home = self.issue_storage_home(board, thread).await?;
         let owner = format!("{home}/{thread}");
         anyhow::ensure!(
-            self.reserve_fingerprinted(board, &identity, &owner, Some(fingerprint), || async { Ok(None) })
+            self.reserve_fingerprinted(board, &identity, &owner, Some(fingerprint))
                 .await?
                 .is_owned(),
             board_domain::thread::ThreadError::ThreadExists
@@ -113,7 +103,7 @@ impl Store {
                 (message_identity(thread)?, thread.to_owned()),
             ] {
                 let claimed = self
-                    .transfer_claim(board, &identity, &owner, &batch, ClaimAction::Adopt, None)
+                    .transfer_claim(board, &identity, &owner, &batch, ClaimAction::Adopt)
                     .await?;
                 anyhow::ensure!(
                     claimed == Reserved::Held,
@@ -128,7 +118,7 @@ impl Store {
                 (message_identity(thread)?, thread.to_owned()),
             ] {
                 anyhow::ensure!(
-                    self.reserve_fingerprinted(board, &identity, &owner, Some(fingerprint), || async { Ok(None) })
+                    self.reserve_fingerprinted(board, &identity, &owner, Some(fingerprint))
                         .await?
                         .is_owned(),
                     board_domain::thread::ThreadError::ThreadExists
@@ -139,7 +129,7 @@ impl Store {
     }
 
     /// Reserves an explicit message id for `thread`, failing with `MessageExists` when another thread
-    /// holds it. History that predates reservations is read from the message index once.
+    /// holds it.
     pub(crate) async fn reserve_message_id(
         &self,
         board: &str,
@@ -149,9 +139,8 @@ impl Store {
     ) -> Result<()> {
         self.backfill_batch_root(board, id).await?;
         let identity = message_identity(id)?;
-        let legacy = || self.legacy_message_owner(board, id);
         ensure!(
-            self.reserve_fingerprinted(board, &identity, thread, fingerprint, legacy)
+            self.reserve_fingerprinted(board, &identity, thread, fingerprint)
                 .await?
                 .is_owned(),
             ThreadError::MessageExists
@@ -160,8 +149,7 @@ impl Store {
     }
 
     /// Claims an explicit message id for `thread` so the claim can be given back, reusing `prior`
-    /// when an earlier attempt of the same write acquired it. History that predates reservations is
-    /// read from the message index once.
+    /// when an earlier attempt of the same write acquired it.
     pub(crate) async fn claim_message_id(
         &self,
         board: &str,
@@ -171,8 +159,7 @@ impl Store {
     ) -> Result<Claimed> {
         self.backfill_batch_root(board, id).await?;
         let identity = message_identity(id)?;
-        let legacy = || self.legacy_message_owner(board, id);
-        self.claim(board, &identity, thread, prior, legacy).await
+        self.claim(board, &identity, thread, prior).await
     }
 
     #[cfg(all(test, feature = "test-support"))]

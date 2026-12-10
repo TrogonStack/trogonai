@@ -529,7 +529,7 @@ impl Store {
                 (message_identity(thread)?, thread.clone()),
             ] {
                 match self
-                    .transfer_claim(board, &identity, &native_owner, &owner, action, None)
+                    .transfer_claim(board, &identity, &native_owner, &owner, action)
                     .await
                 {
                     Ok(Reserved::Acquired | Reserved::Held) => {}

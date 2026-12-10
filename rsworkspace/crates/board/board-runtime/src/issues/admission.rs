@@ -109,7 +109,7 @@ impl Store {
             (message_identity(root)?, root.clone()),
         ] {
             ensure!(
-                self.transfer_claim(board, &key, &owner, &holder, action, None).await? == Reserved::Held,
+                self.transfer_claim(board, &key, &owner, &holder, action).await? == Reserved::Held,
                 RootError::Taken
             );
         }

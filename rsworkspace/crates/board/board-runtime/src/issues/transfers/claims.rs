@@ -144,35 +144,18 @@ impl Store {
             }
         }
         if self
-            .transfer_claim(
-                board,
-                &thread_identity(root)?,
-                &owner,
-                transfer.as_str(),
-                acquiring,
-                None,
-            )
+            .transfer_claim(board, &thread_identity(root)?, &owner, transfer.as_str(), acquiring)
             .await?
             != Reserved::Held
         {
             return Ok(Some(Rejection::ThreadCollision));
         }
         for id in &manifest.message_ids {
-            let legacy = if action == ClaimAction::Acquire {
+            if action == ClaimAction::Acquire {
                 self.backfill_batch_root(board, id).await?;
-                self.legacy_message_owner(board, id).await?
-            } else {
-                None
-            };
+            }
             if self
-                .transfer_claim(
-                    board,
-                    &message_identity(id)?,
-                    root,
-                    transfer.as_str(),
-                    acquiring,
-                    legacy,
-                )
+                .transfer_claim(board, &message_identity(id)?, root, transfer.as_str(), acquiring)
                 .await?
                 != Reserved::Held
             {

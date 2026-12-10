@@ -433,7 +433,7 @@ impl Store {
                     ),
                     (crate::reservation::message_identity(thread)?, thread.clone()),
                 ] {
-                    self.transfer_claim(board, &identity, &owner, &batch, ClaimAction::Finalize, None)
+                    self.transfer_claim(board, &identity, &owner, &batch, ClaimAction::Finalize)
                         .await?;
                 }
             }

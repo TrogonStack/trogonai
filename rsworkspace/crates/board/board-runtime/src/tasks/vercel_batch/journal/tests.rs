@@ -374,7 +374,7 @@ async fn batch_admission_and_transfer_compete_for_the_same_root() -> Result<()> 
         async {
             barrier.wait().await;
             store
-                .transfer_claim(BOARD, &key, "source/root", "transfer", ClaimAction::Acquire, None)
+                .transfer_claim(BOARD, &key, "source/root", "transfer", ClaimAction::Acquire)
                 .await
         }
     );
@@ -386,7 +386,7 @@ async fn batch_admission_and_transfer_compete_for_the_same_root() -> Result<()> 
             ));
             assert_eq!(
                 store
-                    .transfer_claim(BOARD, &key, "source/root", "transfer", ClaimAction::Acquire, None)
+                    .transfer_claim(BOARD, &key, "source/root", "transfer", ClaimAction::Acquire)
                     .await?,
                 Reserved::Held
             );
@@ -427,7 +427,7 @@ async fn recovery_after_first_claim_cancels_late_claims_without_touching_foreign
         async {
             barrier.wait().await;
             store
-                .transfer_claim(BOARD, &key, id, &owner, ClaimAction::Acquire, None)
+                .transfer_claim(BOARD, &key, id, &owner, ClaimAction::Acquire)
                 .await
         }
     );
@@ -435,13 +435,13 @@ async fn recovery_after_first_claim_cancels_late_claims_without_touching_foreign
     assert!(store.batch_attempt(&subject).await?.unwrap().1);
     assert!(
         store
-            .transfer_claim(BOARD, &key, id, &owner, ClaimAction::Acquire, None)
+            .transfer_claim(BOARD, &key, id, &owner, ClaimAction::Acquire)
             .await
             .is_err()
     );
     assert_eq!(
         store
-            .transfer_claim(BOARD, &key, "other", "later", ClaimAction::Acquire, None)
+            .transfer_claim(BOARD, &key, "other", "later", ClaimAction::Acquire)
             .await?,
         Reserved::Held
     );
@@ -450,7 +450,7 @@ async fn recovery_after_first_claim_cancels_late_claims_without_touching_foreign
         .await?;
     assert_eq!(
         store
-            .transfer_claim(BOARD, &key, "other", "later", ClaimAction::Acquire, None)
+            .transfer_claim(BOARD, &key, "other", "later", ClaimAction::Acquire)
             .await?,
         Reserved::Held
     );

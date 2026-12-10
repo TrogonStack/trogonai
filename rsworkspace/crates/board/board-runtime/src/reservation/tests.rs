@@ -1,5 +1,3 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use anyhow::Result;
 use board_domain::reservation::{ClaimAction, ReservationError};
 use board_domain::{
@@ -72,10 +70,6 @@ async fn started() -> (Server, Store) {
     (server, store)
 }
 
-async fn none() -> Result<Option<String>> {
-    Ok(None)
-}
-
 async fn reservation_events(store: &Store, identity: &str) -> u64 {
     let subject = format!(
         "trogonai.board.v1.events.{BOARD}.reservation.{}",
@@ -91,14 +85,11 @@ async fn reservation_events(store: &Store, identity: &str) -> u64 {
 async fn the_same_owner_reserving_again_appends_nothing() {
     let (_server, store) = started().await;
 
-    assert_eq!(
-        store.reserve(BOARD, "key", LEFT, none).await.unwrap(),
-        Reserved::Acquired
-    );
+    assert_eq!(store.reserve(BOARD, "key", LEFT).await.unwrap(), Reserved::Acquired);
     let landed = reservation_events(&store, "key").await;
     assert_ne!(landed, 0);
 
-    assert_eq!(store.reserve(BOARD, "key", LEFT, none).await.unwrap(), Reserved::Held);
+    assert_eq!(store.reserve(BOARD, "key", LEFT).await.unwrap(), Reserved::Held);
     assert_eq!(reservation_events(&store, "key").await, landed);
 }
 
@@ -106,12 +97,9 @@ async fn the_same_owner_reserving_again_appends_nothing() {
 async fn a_different_owner_is_refused_and_told_the_holder() {
     let (_server, store) = started().await;
 
+    assert_eq!(store.reserve(BOARD, "key", LEFT).await.unwrap(), Reserved::Acquired);
     assert_eq!(
-        store.reserve(BOARD, "key", LEFT, none).await.unwrap(),
-        Reserved::Acquired
-    );
-    assert_eq!(
-        store.reserve(BOARD, "key", RIGHT, none).await.unwrap(),
+        store.reserve(BOARD, "key", RIGHT).await.unwrap(),
         Reserved::Taken { owner: LEFT.into() }
     );
 }
@@ -120,33 +108,24 @@ async fn a_different_owner_is_refused_and_told_the_holder() {
 async fn only_the_holder_releases_and_the_key_is_then_free() {
     let (_server, store) = started().await;
 
-    assert_eq!(
-        store.reserve(BOARD, "key", LEFT, none).await.unwrap(),
-        Reserved::Acquired
-    );
+    assert_eq!(store.reserve(BOARD, "key", LEFT).await.unwrap(), Reserved::Acquired);
     store.release(BOARD, "key", RIGHT, None).await.unwrap();
     assert_eq!(
-        store.reservation_holder(BOARD, "key", none).await.unwrap().as_deref(),
+        store.reservation_holder(BOARD, "key").await.unwrap().as_deref(),
         Some(LEFT)
     );
 
     store.release(BOARD, "key", LEFT, None).await.unwrap();
-    assert_eq!(store.reservation_holder(BOARD, "key", none).await.unwrap(), None);
+    assert_eq!(store.reservation_holder(BOARD, "key").await.unwrap(), None);
     store.release(BOARD, "key", LEFT, None).await.unwrap();
-    assert_eq!(
-        store.reserve(BOARD, "key", RIGHT, none).await.unwrap(),
-        Reserved::Acquired
-    );
+    assert_eq!(store.reserve(BOARD, "key", RIGHT).await.unwrap(), Reserved::Acquired);
 }
 
 #[tokio::test]
 async fn concurrent_claims_by_different_owners_have_one_winner() {
     let (_server, store) = started().await;
 
-    let (left, right) = tokio::join!(
-        store.reserve(BOARD, "key", LEFT, none),
-        store.reserve(BOARD, "key", RIGHT, none)
-    );
+    let (left, right) = tokio::join!(store.reserve(BOARD, "key", LEFT), store.reserve(BOARD, "key", RIGHT));
     let outcomes = [left.unwrap(), right.unwrap()];
 
     assert_eq!(
@@ -156,51 +135,6 @@ async fn concurrent_claims_by_different_owners_have_one_winner() {
             .count(),
         1
     );
-}
-
-#[tokio::test]
-async fn a_reservation_miss_adopts_the_owner_recorded_before_reservations_existed() {
-    let (_server, store) = started().await;
-    let consulted = AtomicUsize::new(0);
-    let legacy = || async {
-        consulted.fetch_add(1, Ordering::SeqCst);
-        Ok(Some(LEFT.to_owned()))
-    };
-
-    assert_eq!(
-        store.reserve(BOARD, "key", RIGHT, legacy).await.unwrap(),
-        Reserved::Taken { owner: LEFT.into() }
-    );
-    assert_eq!(consulted.load(Ordering::SeqCst), 1);
-
-    // The reservation is now the authority: the index is not consulted again and the recorded owner holds it.
-    assert_eq!(
-        store
-            .reserve(BOARD, "key", LEFT, || async {
-                panic!("the index must not be read again")
-            })
-            .await
-            .unwrap(),
-        Reserved::Held
-    );
-    assert_eq!(
-        store.reservation_holder(BOARD, "key", none).await.unwrap().as_deref(),
-        Some(LEFT)
-    );
-}
-
-#[tokio::test]
-async fn a_message_posted_before_reservations_existed_still_belongs_to_its_thread() {
-    let (_server, store) = started().await;
-    // The append goes straight to the Thread subject, as history written by an older release did.
-    store.append_thread(BOARD, &reply(LEFT, MESSAGE), None).await.unwrap();
-
-    let error = store.reserve_message_id(BOARD, RIGHT, MESSAGE, None).await.unwrap_err();
-    assert!(matches!(
-        error.downcast_ref::<ThreadError>(),
-        Some(ThreadError::MessageExists)
-    ));
-    store.reserve_message_id(BOARD, LEFT, MESSAGE, None).await.unwrap();
 }
 
 #[tokio::test]
@@ -243,10 +177,10 @@ async fn a_reply_interrupted_after_reserving_its_id_completes_on_retry_and_exclu
 }
 
 #[tokio::test]
-async fn legacy_reply_claim_orders_two_pinned_fingerprints_on_the_thread() -> Result<()> {
+async fn a_reply_claim_orders_two_pinned_fingerprints_on_a_reserved_message() -> Result<()> {
     let (_server, store) = started().await;
     let identity = message_identity(MESSAGE)?;
-    store.reserve(BOARD, &identity, LEFT, none).await?;
+    store.reserve(BOARD, &identity, LEFT).await?;
     let state = store.thread_state(BOARD, LEFT).await?;
     let mut commands = Vec::new();
     for key in ["first", "second"] {
@@ -322,7 +256,6 @@ async fn bound_root_retry_cannot_take_a_foreign_reservation_or_allocate_another_
                     "foreign/root",
                     "foreign-transfer",
                     board_domain::reservation::ClaimAction::Acquire,
-                    None,
                 )
                 .await;
             barrier.wait().await;
@@ -364,13 +297,13 @@ async fn cancelling_a_transfer_excludes_its_late_claim_even_after_another_owner_
         async {
             barrier.wait().await;
             store
-                .transfer_claim(BOARD, &key, LEFT, "moving", ClaimAction::Acquire, None)
+                .transfer_claim(BOARD, &key, LEFT, "moving", ClaimAction::Acquire)
                 .await
         },
         async {
             barrier.wait().await;
             store
-                .transfer_claim(BOARD, &key, LEFT, "moving", ClaimAction::Release, None)
+                .transfer_claim(BOARD, &key, LEFT, "moving", ClaimAction::Release)
                 .await
         }
     );
@@ -383,18 +316,18 @@ async fn cancelling_a_transfer_excludes_its_late_claim_even_after_another_owner_
     }
     assert_eq!(
         store
-            .transfer_claim(BOARD, &key, RIGHT, "other", ClaimAction::Acquire, None)
+            .transfer_claim(BOARD, &key, RIGHT, "other", ClaimAction::Acquire)
             .await?,
         Reserved::Held
     );
     assert_eq!(
         store
-            .transfer_claim(BOARD, &key, LEFT, "moving", ClaimAction::Release, None)
+            .transfer_claim(BOARD, &key, LEFT, "moving", ClaimAction::Release)
             .await?,
         Reserved::Held
     );
     let late = store
-        .transfer_claim(BOARD, &key, LEFT, "moving", ClaimAction::Acquire, None)
+        .transfer_claim(BOARD, &key, LEFT, "moving", ClaimAction::Acquire)
         .await
         .unwrap_err();
     assert!(late.chain().any(|cause| matches!(
@@ -403,7 +336,7 @@ async fn cancelling_a_transfer_excludes_its_late_claim_even_after_another_owner_
     )));
     assert_eq!(
         store
-            .transfer_claim(BOARD, &key, RIGHT, "other", ClaimAction::Acquire, None)
+            .transfer_claim(BOARD, &key, RIGHT, "other", ClaimAction::Acquire)
             .await?,
         Reserved::Held
     );
@@ -416,13 +349,11 @@ async fn a_claim_that_reserves_on_its_last_attempt_is_returned_for_release() -> 
     let identity = "last-attempt";
     let other_write = Some([7; 32]);
     assert_eq!(
-        store
-            .reserve_fingerprinted(BOARD, identity, LEFT, other_write, none)
-            .await?,
+        store.reserve_fingerprinted(BOARD, identity, LEFT, other_write).await?,
         Reserved::Acquired
     );
     let pause = claim_pause_test_hook::arm(identity);
-    let mut claim = Box::pin(store.claim(BOARD, identity, LEFT, None, none));
+    let mut claim = Box::pin(store.claim(BOARD, identity, LEFT, None));
     for attempt in 1..=constants::ATTEMPTS {
         // The other write gives the key back before the share, so the share finds nobody.
         tokio::select! {
@@ -438,9 +369,7 @@ async fn a_claim_that_reserves_on_its_last_attempt_is_returned_for_release() -> 
         }
         if attempt < constants::ATTEMPTS {
             assert_eq!(
-                store
-                    .reserve_fingerprinted(BOARD, identity, LEFT, other_write, none)
-                    .await?,
+                store.reserve_fingerprinted(BOARD, identity, LEFT, other_write).await?,
                 Reserved::Acquired
             );
         }
@@ -450,11 +379,8 @@ async fn a_claim_that_reserves_on_its_last_attempt_is_returned_for_release() -> 
         panic!("the last reservation acquired the key alone");
     };
     drop(pause);
-    assert_eq!(
-        store.reservation_holder(BOARD, identity, none).await?.as_deref(),
-        Some(LEFT)
-    );
+    assert_eq!(store.reservation_holder(BOARD, identity).await?.as_deref(), Some(LEFT));
     store.release_exclusive(BOARD, &claimed).await?;
-    assert_eq!(store.reservation_holder(BOARD, identity, none).await?, None);
+    assert_eq!(store.reservation_holder(BOARD, identity).await?, None);
     Ok(())
 }
