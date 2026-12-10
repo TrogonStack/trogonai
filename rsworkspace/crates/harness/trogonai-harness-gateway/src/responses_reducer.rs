@@ -201,13 +201,18 @@ impl MessageItem {
             AssistantMessagePhase::Commentary => "commentary",
             AssistantMessagePhase::FinalAnswer => "final_answer",
         });
-        serde_json::to_string(&MessageReplay {
+        #[expect(
+            clippy::expect_used,
+            reason = "a struct of two counts and two static strings always serializes as JSON"
+        )]
+        let encoded = serde_json::to_string(&MessageReplay {
             kind: "message",
             offset: self.offset,
             length: self.length,
             phase,
         })
-        .expect("a message replay serializes")
+        .expect("a message replay serializes");
+        encoded
     }
 }
 
@@ -234,7 +239,7 @@ struct ToolAccumulator {
     id: String,
     name: String,
     item_id: Option<String>,
-    arguments: Vec<u8>,
+    arguments: String,
     arguments_finalized: bool,
 }
 
@@ -278,22 +283,19 @@ impl ToolAccumulator {
             return Err(ReducerError::ToolArgumentsTooLarge);
         }
         if self.arguments_finalized {
-            let prior = std::str::from_utf8(&self.arguments).unwrap_or("");
-            if !serialized_equal(prior, arguments) {
+            if !serialized_equal(&self.arguments, arguments) {
                 return Err(ReducerError::ToolCallConflict);
             }
             return Ok(());
         }
-        let previous_len = self.arguments.len();
-        if arguments.as_bytes().starts_with(&self.arguments) {
-            let suffix = &arguments.as_bytes()[previous_len..];
+        if let Some(suffix) = arguments.strip_prefix(self.arguments.as_str()) {
             append_tool_arguments(&mut self.arguments, suffix, limits.tool_arguments_bytes)?;
             if !suffix.is_empty() {
-                sink.tool_input_delta(std::str::from_utf8(suffix).unwrap_or(""));
+                sink.tool_input_delta(suffix);
             }
         } else {
             self.arguments.clear();
-            self.arguments.extend_from_slice(arguments.as_bytes());
+            self.arguments.push_str(arguments);
         }
         self.arguments_finalized = true;
         Ok(())
@@ -303,7 +305,9 @@ impl ToolAccumulator {
 /// Accumulates one Responses SSE stream into a completion.
 #[derive(Debug, Default)]
 pub struct Reducer {
-    content: Vec<u8>,
+    content: String,
+    /// Whether the capture limit cut text off, so no later text joins it.
+    content_capped: bool,
     message_items: Vec<MessageItem>,
     reasoning_items: Vec<ReasoningItem>,
     reasoning_bytes: usize,
@@ -385,20 +389,18 @@ impl Reducer {
                 self.check_output_kind(output_index, OutputKind::FunctionCall)?;
                 let call_id = string_field(item, "call_id").ok_or(ReducerError::InvalidEvent)?;
                 let name = string_field(item, "name").ok_or(ReducerError::InvalidEvent)?;
-                if find_tool(&self.tools, output_index).is_none() {
-                    append_tool(&mut self.tools, output_index, call_id, name, limits)?;
-                    let tool = self.tools.last_mut().expect("tool");
+                if let Some(index) = find_tool(&self.tools, output_index) {
+                    self.tools[index].reconcile_identity(item, "id", limits)?;
+                } else {
+                    let tool = append_tool(&mut self.tools, output_index, call_id, name, limits)?;
                     tool.reconcile_identity(item, "id", limits)?;
                     if let Some(value) = item.get("arguments") {
                         let Value::String(arguments) = value else {
                             return Err(ReducerError::InvalidEvent);
                         };
-                        append_tool_arguments(&mut tool.arguments, arguments.as_bytes(), limits.tool_arguments_bytes)?;
+                        append_tool_arguments(&mut tool.arguments, arguments, limits.tool_arguments_bytes)?;
                     }
                     sink.tool_started(call_id, name, None, None);
-                } else {
-                    let index = find_tool(&self.tools, output_index).expect("tool");
-                    self.tools[index].reconcile_identity(item, "id", limits)?;
                 }
             } else if item_type == "reasoning" {
                 self.reconcile_reasoning(output_index, item, ReasoningEvidence::Identity, limits)?;
@@ -481,11 +483,7 @@ impl Reducer {
             if self.tools[index].arguments_finalized && !delta.is_empty() {
                 return Err(ReducerError::ToolCallConflict);
             }
-            append_tool_arguments(
-                &mut self.tools[index].arguments,
-                delta.as_bytes(),
-                limits.tool_arguments_bytes,
-            )?;
+            append_tool_arguments(&mut self.tools[index].arguments, delta, limits.tool_arguments_bytes)?;
             sink.tool_input_delta(delta);
         } else if event_type == "response.function_call_arguments.done" {
             let output_index = optional_index(&root, "output_index")?.unwrap_or(0);
@@ -596,8 +594,7 @@ impl Reducer {
         // A filter is the provider's answer: settle it the way every streamed
         // protocol settles a refusal, with nothing from it to run or send back.
         if self.finish_reason == Some(FinishReason::ContentFilter) {
-            let content =
-                (!self.content.is_empty()).then(|| String::from_utf8(self.content).expect("provider content is utf-8"));
+            let content = (!self.content.is_empty()).then_some(self.content);
             let generation_id = self
                 .generation_id
                 .as_deref()
@@ -613,7 +610,7 @@ impl Reducer {
         let content = if self.content.is_empty() {
             None
         } else {
-            Some(String::from_utf8(self.content).expect("provider content is utf-8"))
+            Some(self.content)
         };
 
         let tool_calls = self
@@ -621,7 +618,7 @@ impl Reducer {
             .into_iter()
             .map(|tool| {
                 let arguments = if tool.arguments_finalized || !tool.arguments.is_empty() {
-                    String::from_utf8(tool.arguments).expect("tool arguments are utf-8")
+                    tool.arguments
                 } else {
                     "{}".to_owned()
                 };
@@ -708,7 +705,7 @@ impl Reducer {
         let encrypted = fields.get("encrypted_content").unwrap_or(&Value::Null);
         let json = if evidence == ReasoningEvidence::Completed {
             if let Value::String(_) = encrypted {
-                Some(serde_json::to_string(fields).expect("reasoning json"))
+                Some(serde_json::to_string(fields).map_err(|_| ReducerError::InvalidEvent)?)
             } else {
                 None
             }
@@ -816,7 +813,7 @@ impl Reducer {
                 length: 0,
             },
         );
-        Ok(self.message_items.get_mut(insert_at).expect("message"))
+        Ok(&mut self.message_items[insert_at])
     }
 
     fn accept_failure(&mut self, fields: &Map<String, Value>) {
@@ -886,10 +883,15 @@ impl Reducer {
             )?;
             let total = checked_accumulated_size(with_boundary, suffix.len(), limits.aggregate_bytes)?;
             if boundary {
-                append_captured(&mut self.content, ProviderReplay::MESSAGE_SEPARATOR, capture_limit);
+                append_captured(
+                    &mut self.content,
+                    &mut self.content_capped,
+                    ProviderReplay::MESSAGE_SEPARATOR,
+                    capture_limit,
+                );
             }
             let before = self.content.len();
-            append_captured(&mut self.content, suffix, capture_limit);
+            append_captured(&mut self.content, &mut self.content_capped, suffix, capture_limit);
             let captured = self.content.len() - before;
             if let Some(message) = self
                 .message_items
@@ -1110,13 +1112,13 @@ fn append_replay_item(out: &mut String, json: &str, maximum: usize) -> Result<()
     Ok(())
 }
 
-fn append_tool(
-    tools: &mut Vec<ToolAccumulator>,
+fn append_tool<'a>(
+    tools: &'a mut Vec<ToolAccumulator>,
     output_index: i64,
     call_id: &str,
     name: &str,
     limits: StreamLimits,
-) -> Result<(), ReducerError> {
+) -> Result<&'a mut ToolAccumulator, ReducerError> {
     if tools.len() >= limits.tool_calls
         || call_id.is_empty()
         || call_id.len() > limits.tool_identity_bytes
@@ -1125,28 +1127,37 @@ fn append_tool(
     {
         return Err(ReducerError::ToolCallLimitExceeded);
     }
+    let index = tools.len();
     tools.push(ToolAccumulator {
         output_index,
         id: call_id.to_owned(),
         name: name.to_owned(),
         item_id: None,
-        arguments: Vec::new(),
+        arguments: String::new(),
         arguments_finalized: false,
     });
-    Ok(())
+    Ok(&mut tools[index])
 }
 
-fn append_tool_arguments(arguments: &mut Vec<u8>, delta: &[u8], maximum: usize) -> Result<(), ReducerError> {
+fn append_tool_arguments(arguments: &mut String, delta: &str, maximum: usize) -> Result<(), ReducerError> {
     checked_accumulated_size(arguments.len(), delta.len(), maximum).map_err(|_| ReducerError::ToolArgumentsTooLarge)?;
-    arguments.extend_from_slice(delta);
+    arguments.push_str(delta);
     Ok(())
 }
 
-fn append_captured(content: &mut Vec<u8>, delta: &str, limit: Option<usize>) {
+/// Keeps as much of `delta` as the capture limit leaves room for, cut between
+/// characters. Once a cut drops text, nothing after it is kept, so the capture
+/// stays a prefix of what the provider sent.
+fn append_captured(content: &mut String, capped: &mut bool, delta: &str, limit: Option<usize>) {
+    if *capped {
+        return;
+    }
     let remaining = limit.map_or(delta.len(), |maximum| {
         maximum.saturating_sub(content.len().min(maximum))
     });
-    content.extend_from_slice(&delta.as_bytes()[..delta.len().min(remaining)]);
+    let kept = trogonai_harness_text::prefix_by_bytes(delta, remaining);
+    *capped = kept.len() < delta.len();
+    content.push_str(kept);
 }
 
 fn find_tool(tools: &[ToolAccumulator], output_index: i64) -> Option<usize> {

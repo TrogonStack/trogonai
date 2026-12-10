@@ -14,7 +14,7 @@ pub const READ_ONLY_TOOL_NAMES: [&str; 4] = ["read_file", "glob_files", "grep_fi
 ///
 /// Destructured by length, so a name added to the list fails the build here
 /// until it is added below.
-pub const READ_ONLY_TOOLS: [ToolName; READ_ONLY_TOOL_NAMES.len()] = {
+pub(super) const READ_ONLY_TOOLS: [ToolName; READ_ONLY_TOOL_NAMES.len()] = {
     let [read, glob, grep, list] = READ_ONLY_TOOL_NAMES;
     [
         shipped_name(read),

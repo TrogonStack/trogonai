@@ -895,26 +895,46 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
     ///
     /// They are read once here: an earlier session does not change while this
     /// one runs. The note each turn opens with is built from them here too.
+    ///
+    /// A resumed session is never reviewed, so it reads them only to search
+    /// them, and a review alone reads only the ones written since it last
+    /// checked them: in a project with many earlier sessions, reading them all
+    /// costs seconds.
     pub(crate) async fn read_earlier_sessions(&mut self) {
-        let reviewed = self.notes_review && self.project_notes;
-        if !self.session_history && !reviewed {
+        let asked = self.notes_review && self.project_notes;
+        if !self.session_history && !asked {
             return;
         }
         let Some(store) = self.store.clone() else {
             return;
         };
-        let current = self
-            .writable
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .map(|writable| writable.active_id().clone());
-        let transcripts = trogonai_harness_session::project_transcripts::earlier_transcripts(
-            &store,
-            &self.session_host(),
-            current.as_ref(),
-        )
-        .await;
+        let (current, reviewed) = {
+            let writable = self.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let writable = writable.as_ref();
+            let current = writable.map(|writable| writable.active_id().clone());
+            (
+                current,
+                notes_reviewed(asked, writable.map(NativeWritableSession::state)),
+            )
+        };
+        if !self.session_history && !reviewed {
+            return;
+        }
+        // A search needs every earlier session; a review only the ones written
+        // since it last checked them.
+        let host = self.session_host();
+        let transcripts = if self.session_history {
+            trogonai_harness_session::project_transcripts::earlier_transcripts(&store, &host, current.as_ref(), |_| {
+                false
+            })
+            .await
+        } else {
+            let notes = trogonai_harness_agent::project_notes::ProjectNotes::under(
+                self.deps.host.file_system(),
+                &self.workspace_root,
+            );
+            trogonai_harness_agent::notes_review::unchecked_sessions(&notes, &store, &host, current.as_ref()).await
+        };
         let transcripts: Arc<[_]> = transcripts.into();
         if reviewed {
             self.notes_review_earlier = Some(Arc::clone(&transcripts));
@@ -1400,6 +1420,15 @@ impl HostResolver for AskSubagentAuthority<'_> {
 /// judges proposals.
 fn task_contract_offered(person: bool, contract_requested: bool, approver_named: bool) -> bool {
     person || contract_requested || approver_named
+}
+
+/// Whether the notes are reviewed before this run's first turn: when the
+/// settings ask for it and `state` has not run a turn yet.
+fn notes_reviewed(asked: bool, state: Option<&trogonai_harness_session::DurableSessionState>) -> bool {
+    if state.is_some_and(|state| !state.history.is_empty() || state.recovery_checkpoint.is_some()) {
+        return false;
+    }
+    asked
 }
 
 #[cfg(test)]

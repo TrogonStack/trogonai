@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 //! Explicit completion must not rank a partial directory as globally complete.
 
 use std::sync::Arc;

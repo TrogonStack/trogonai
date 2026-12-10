@@ -66,7 +66,7 @@ use trogonai_harness_workspace::root::WorkspaceRoot;
 
 use crate::active_session::ActiveSessionState;
 use crate::jsonrpc::{
-    AsyncByteSource, ByteSource, CapabilityRejection, FrameSink, LineRead, Message, ModelCapability, Reader, RequestId,
+    AsyncByteSource, ByteSource, CapabilityRejection, ErrorData, FrameSink, LineRead, Message, ModelCapability, Reader, RequestId,
     RpcError, Writer, error_code, parse_message,
 };
 use crate::kernel_checkpoint::{self, KernelCheckpointError};
@@ -3276,6 +3276,7 @@ fn execution_terminal(
         Ok(response) => ExecutionTerminal::Result(response),
         Err(error) => ExecutionTerminal::Error {
             code: error.code,
+            data: error.data.as_ref().map(ErrorData::to_value),
             message: error.message,
         },
     }
@@ -3284,7 +3285,11 @@ fn execution_terminal(
 fn terminal_outcome(terminal: ExecutionTerminal) -> TerminalOutcome {
     match terminal {
         ExecutionTerminal::Result(response) => TerminalOutcome::Response(response),
-        ExecutionTerminal::Error { code, message } => TerminalOutcome::RpcError(RpcError::new(code, message)),
+        ExecutionTerminal::Error { code, message, data } => TerminalOutcome::RpcError(RpcError {
+            code,
+            message,
+            data: data.map(ErrorData::Replayed),
+        }),
     }
 }
 

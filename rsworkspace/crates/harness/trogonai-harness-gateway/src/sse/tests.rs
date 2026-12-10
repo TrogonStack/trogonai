@@ -115,3 +115,12 @@ fn provider_framing_reuses_split_line_storage_for_large_events() {
     assert_eq!(reader.next(&mut source, &cancel).expect("event"), Some(text.as_str()));
     assert!(reader.line.capacity() + reader.data.capacity() < 2 * text.len());
 }
+
+#[test]
+fn a_line_that_is_not_utf8_fails_the_read() {
+    let payload = b"data: \xff\n\n";
+    let mut source = FixedSource::chunked(payload, 4);
+    let mut reader = SseReader::new(1024, None);
+    let cancel = CancelToken::new();
+    assert_eq!(reader.next(&mut source, &cancel), Err(SseError::ReadFailed));
+}

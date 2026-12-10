@@ -23,6 +23,27 @@ fn settings_that_run_a_program_are_listed_and_others_are_not() {
 }
 
 #[test]
+fn a_tool_git_starts_for_a_diff_a_merge_a_page_or_a_browser_is_listed() {
+    let config = "[difftool \"review\"]\n\tcmd = /tmp/diff\n\tpath = /tmp/diff-bin\n\
+                  [mergetool \"fix\"]\n\tcmd = /tmp/merge\n\tpath = /tmp/merge-bin\n\
+                  [browser \"web\"]\n\tcmd = /tmp/browse\n\tpath = /tmp/browse-bin\n\
+                  [man \"reader\"]\n\tcmd = /tmp/man\n\tpath = /tmp/man-bin\n";
+    assert_eq!(
+        program_settings(config),
+        vec![
+            "difftool.review.cmd = /tmp/diff".to_owned(),
+            "difftool.review.path = /tmp/diff-bin".to_owned(),
+            "mergetool.fix.cmd = /tmp/merge".to_owned(),
+            "mergetool.fix.path = /tmp/merge-bin".to_owned(),
+            "browser.web.cmd = /tmp/browse".to_owned(),
+            "browser.web.path = /tmp/browse-bin".to_owned(),
+            "man.reader.cmd = /tmp/man".to_owned(),
+            "man.reader.path = /tmp/man-bin".to_owned(),
+        ]
+    );
+}
+
+#[test]
 fn a_bracket_inside_a_quoted_subsection_does_not_hide_its_settings() {
     let config = "[remote \"ori]gin\"]\n\tuploadpack = ./up.sh\n[remote \"a\\\"]b\"]\n\turl = ext::sh -c x\n";
     assert_eq!(

@@ -38,7 +38,7 @@ use trogonai_harness_host::{Clock, Timer, trace_event, trace_log};
 use trogonai_harness_images::ImageIdError;
 use trogonai_harness_permissions::review_calls::ReviewCalls;
 use trogonai_harness_session::history_messages::append_execution_memory_messages_with_steering;
-use trogonai_harness_tooling::Registry;
+use trogonai_harness_tooling::{CAPABILITY_SEARCH, MCP_SELECT_TOOL, Registry};
 use trogonai_harness_types::completion::{Disposition, ProviderCompletion};
 use trogonai_harness_types::execution::UserTurn;
 use trogonai_harness_types::{Attempt, FinishReason, StepId, ToolName, TurnId, TurnPresentationOutcome};
@@ -637,6 +637,19 @@ async fn review_notes(seams: &TurnRunSeams<'_, '_>, turn: &TurnRun<'_>) {
     .await;
 }
 
+/// Drops the MCP search tools from `offered`, for a turn that already offers every MCP tool.
+///
+/// Their schemas are sent on every request, and with nothing left to find they buy nothing.
+/// `capability_search` also finds skills, so it stays while the skills section left some out.
+fn drop_idle_search(offered: &mut Vec<ToolSpec>, skills_section: &str) {
+    let keep_capability_search = trogonai_harness_skills::omits_skills(skills_section);
+    offered.retain(|spec| match spec.name.as_str() {
+        MCP_SELECT_TOOL => false,
+        CAPABILITY_SEARCH => keep_capability_search,
+        _ => true,
+    });
+}
+
 /// Runs one queued prompt from opening it to recording how it ended.
 ///
 /// The turn is opened, its steps are run, and whichever way the loop leaves the turn it is
@@ -666,7 +679,7 @@ pub async fn run_prompt(mut seams: TurnRunSeams<'_, '_>, turn: TurnRun<'_>) -> R
         turn.config,
     )
     .await;
-    let turn = match &prepared {
+    let mut turn = match &prepared {
         Some(config) => TurnRun { config, ..turn },
         None => turn,
     };
@@ -678,6 +691,9 @@ pub async fn run_prompt(mut seams: TurnRunSeams<'_, '_>, turn: TurnRun<'_>) -> R
         telemetry.started(turn.config.preamble.definition, &profile);
     }
     review_notes(&seams, &turn).await;
+    // Asked before the turn opens: reading the catalog connects the servers held back until
+    // wanted, so what the opening tells the model about them already holds.
+    let upfront = seams.tools.executor.upfront_mcp_tools().await;
     let opened = open_turn(
         TurnExecutionSeams {
             opening: TurnOpeningRuntime {
@@ -710,6 +726,17 @@ pub async fn run_prompt(mut seams: TurnRunSeams<'_, '_>, turn: TurnRun<'_>) -> R
         finalization,
         finish_trace,
     } = *ready;
+
+    let mut every_mcp_tool_offered = upfront.complete;
+    for tool in &upfront.tools {
+        // A schema the catalog rendered wrong is left for search to offer, as it was before.
+        if crate::gateway_step::record_selected_dynamic_tool(&mut state.selected_dynamic_tools, tool).is_err() {
+            every_mcp_tool_offered = false;
+        }
+    }
+    if every_mcp_tool_offered {
+        drop_idle_search(&mut turn.offered_tools, &turn.config.preamble.skills_section);
+    }
 
     let user = turn.job.user_turn();
     let mut suffix = TurnSuffix::resuming(opening.within_turn_suffix.clone())
@@ -852,12 +879,6 @@ async fn run_step_loop(
     let mut step = 0usize;
     while config.steps.limit.allows_step(step) {
         state.length_resend.begin_step();
-        if state.empty_length_retry_output_tokens.is_some() {
-            let latest = seams.capabilities.available(&turn.job.route.model);
-            if crate::request_shape::request_max_output_tokens(&latest).is_some() {
-                opening.capabilities = latest;
-            }
-        }
         let step_id = StepId::new(step as u64 + 1);
         // Every call this step makes, the loop's own, a review's or a tool's,
         // is placed at this step.
@@ -1035,6 +1056,7 @@ async fn run_step_loop(
                             note
                         })
                     }),
+                    step_guidance: config.steps.step_guidance(&mut state.steps_told, step),
                     report_due: config.run_clock.is_some_and(|clock| clock.report_due(now)),
                 },
                 state,
@@ -1499,23 +1521,12 @@ async fn run_step_loop(
                     )
                 })
                 && config.steps.limit.allows_step(step + 1);
-            let raised_limit = (may_resend
-                && state.empty_length_retry_output_tokens.is_none()
-                && turn.job.provider != trogonai_harness_types::ProviderId::Codex
-                && crate::request_shape::request_max_output_tokens(&opening.capabilities).is_none())
-            .then(|| crate::request_shape::empty_length_retry_output_tokens(&opening.capabilities))
-            .flatten();
             let step_effort = state.length_resend.effort(&config.settings.effort);
             let lowered_effort = may_resend
                 .then(|| crate::request_shape::length_resend_effort(&opening.capabilities, step_effort))
                 .flatten();
-            if raised_limit.is_some() || lowered_effort.is_some() {
-                let effort = lowered_effort.clone().unwrap_or_else(|| step_effort.clone());
+            if let Some(effort) = lowered_effort {
                 state.length_resend = crate::request_shape::LengthResend::Pending(effort);
-                if let Some(limit) = raised_limit {
-                    state.empty_length_retry_output_tokens = Some(limit);
-                    opening.capabilities = opening.capabilities.clone().with_output_limit(limit);
-                }
                 stream
                     .provisional_statuses_mut()
                     .finish_rejected_completions(&row_context, &answer.tool_calls)?;
@@ -1524,20 +1535,14 @@ async fn run_step_loop(
                     AGENT_TRACE_SCOPE,
                     "length_limited_resend",
                     context,
-                    "dropped_tool_calls={} max_output_tokens={raised_limit:?}",
+                    "dropped_tool_calls={}",
                     answer.tool_calls.len()
                 );
-                let adjustment = match (raised_limit.is_some(), lowered_effort.is_some()) {
-                    (true, true) => "a higher limit and low effort",
-                    (true, false) => "a higher limit",
-                    (false, true) => "low effort",
-                    (false, false) => unreachable!("a resend must change its request"),
-                };
                 seams
                     .text
-                    .push_text(crate::runtime_deps::TextEmission::Operational(format!(
-                        "The reply ran out of output tokens before any text. Retrying with {adjustment}.\n"
-                    )))
+                    .push_text(crate::runtime_deps::TextEmission::Operational(
+                        "The reply ran out of output tokens before any text. Retrying with low effort.\n".to_owned(),
+                    ))
                     .await;
                 break 'step StepFlow::Again;
             }
@@ -1947,10 +1952,11 @@ async fn run_step_loop(
                     contract: held_to.as_deref(),
                     // Once the run is told to wind down, a review would only
                     // start the changes that note just stopped.
-                    finish_review: (config.finish_review
-                        && opened.opening.last_word.is_none()
-                        && state.run_time_told != Some(crate::run_clock::RunPhase::WindingDown))
-                    .then_some(&mut state.finish_review),
+                    finish_review: config
+                        .finish_review
+                        .as_deref()
+                        .filter(|_| opened.opening.last_word.is_none() && !state.told_to_wind_down())
+                        .map(|guidance| (guidance, &mut state.finish_review)),
                     project_notes: state
                         .project_notes
                         .as_mut()

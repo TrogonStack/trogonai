@@ -1,8 +1,11 @@
 use futures_executor::block_on;
-use trogonai_harness_host::LaunchOutcome;
 use trogonai_harness_host::memory::{
     FixedClock, FixedEntropy, FixedTimer, Opening, RecordingUrlOpener, ScriptedLoopback, ScriptedReply,
     ScriptedTransport,
+};
+use trogonai_harness_host::{
+    Command, ExitStatus, LaunchOutcome, OutputCompleteness, ParentEnvironment, ProcessError, ProcessOutput,
+    ProcessSpawn,
 };
 
 use super::*;
@@ -116,7 +119,7 @@ fn credentials() -> Credentials {
         endpoint: ENDPOINT.to_owned(),
         resource: ENDPOINT.to_owned(),
         issuer: ISSUER.to_owned(),
-        client_id: "client-123".to_owned(),
+        client_id: Some("client-123".to_owned()),
         client_secret: None,
         access_token: Credential::new("access-1").expect("a token"),
         refresh_token: Some(Credential::new("refresh-1").expect("a token")),
@@ -124,7 +127,7 @@ fn credentials() -> Credentials {
         token_type: "Bearer".to_owned(),
         token_endpoint_auth_method: "none".to_owned(),
         expires_at_ms: 3_600_000,
-        authorization_endpoint: "https://auth.example.com/authorize".to_owned(),
+        authorization_endpoint: Some("https://auth.example.com/authorize".to_owned()),
         token_endpoint: "https://auth.example.com/token".to_owned(),
         revocation_endpoint: Some("https://auth.example.com/revoke".to_owned()),
     }
@@ -141,7 +144,7 @@ fn an_automated_run_walks_discovery_registration_and_the_exchange() {
     assert_eq!(issued.refresh_token.as_ref().map(Credential::expose), Some("refresh-1"));
     assert_eq!(issued.issuer, ISSUER);
     assert_eq!(issued.resource, ENDPOINT);
-    assert_eq!(issued.client_id, "client-123");
+    assert_eq!(issued.client_id.as_deref(), Some("client-123"));
     assert_eq!(issued.scope, "read");
     assert_eq!(issued.token_endpoint_auth_method, "none");
     assert_eq!(issued.expires_at_ms, 3_600_000);
@@ -1113,7 +1116,7 @@ fn an_interactive_run_listens_on_and_redirects_to_a_configured_callback_port() {
         panic!("the exchange produced a credential");
     };
 
-    assert_eq!(issued.client_id, "registered-app");
+    assert_eq!(issued.client_id.as_deref(), Some("registered-app"));
     assert_eq!(loopback.openings()[0].port, Some(43_127));
     assert!(opener.asked()[0].contains("redirect_uri=http%3A%2F%2Flocalhost%3A43127%2Fcallback"));
     assert!(body_text(&http.sent()[2]).contains("redirect_uri=http%3A%2F%2Flocalhost%3A43127%2Fcallback"));
@@ -1210,4 +1213,289 @@ fn basic_authentication_is_base64_of_the_encoded_pair() {
     let mut one = SecretBytes::empty();
     base64_standard(&mut one, b"a");
     assert_eq!(one.expose_text(), "YQ==");
+}
+
+struct FixedGrant;
+
+#[async_trait]
+impl WorkloadGrantSource for FixedGrant {
+    async fn grant(&self, audience: &str, _cancel: &CancelToken) -> Result<Credential, AuthorizationError> {
+        assert_eq!(audience, ISSUER, "the grant is aimed at the issuer");
+        Ok(Credential::new("platform-signed-wag").expect("a grant"))
+    }
+}
+
+/// A server that only takes machine grants publishes no authorization endpoint.
+fn workload_server_metadata() -> ScriptedReply {
+    ScriptedReply::json(
+        r#"{"issuer":"https://auth.example.com",
+                "token_endpoint":"https://auth.example.com/token",
+                "grant_types_supported":["urn:ietf:params:oauth:grant-type:jwt-bearer"],
+                "authorization_grant_profiles_supported":["urn:ietf:params:oauth:grant-profile:wag"]}"#,
+    )
+}
+
+/// A protected resource and an issuer that takes only machine grants, then
+/// whatever `token` the token endpoint answers, if anything is asked.
+fn workload_transport(token: Option<ScriptedReply>) -> Arc<ScriptedTransport> {
+    let transport = ScriptedTransport::new()
+        .answering(resource_metadata())
+        .answering(workload_server_metadata());
+    Arc::new(match token {
+        Some(reply) => transport.answering(reply),
+        None => transport,
+    })
+}
+
+fn run_workload(http: &Arc<ScriptedTransport>) -> Result<AuthorizationResult, AuthorizationError> {
+    let challenge = Challenge::default();
+    let config = config();
+    let cancel = CancelToken::default();
+    block_on(authorizer(http).authorize_workload(&options(&challenge, &config), &FixedGrant, &cancel))
+}
+
+#[test]
+fn a_workload_grant_is_traded_for_a_token_without_a_client() {
+    let http = workload_transport(Some(ScriptedReply::json(
+        r#"{"access_token":"access-wag","token_type":"Bearer","expires_in":300,"scope":"read"}"#,
+    )));
+    let AuthorizationResult::Credentials(issued) = run_workload(&http).expect("the exchange") else {
+        panic!("the exchange produced a credential");
+    };
+    assert_eq!(issued.access_token.expose(), "access-wag");
+    assert_eq!(issued.client_id, None, "no client is named");
+    assert!(issued.refresh_token.is_none());
+    assert!(issued.authorization_endpoint.is_none());
+
+    let sent = http.sent();
+    let token_request = sent.last().expect("a token request");
+    assert_eq!(token_request.url, "https://auth.example.com/token");
+    assert!(
+        !token_request.headers.contains_key("authorization"),
+        "no client authentication"
+    );
+    let body = body_text(token_request);
+    assert!(
+        body.contains("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer"),
+        "{body}"
+    );
+    assert!(body.contains("assertion=platform-signed-wag"), "{body}");
+    assert!(body.contains("resource=https%3A%2F%2Fmcp.example.com%2Fmcp"), "{body}");
+}
+
+#[test]
+fn an_issuer_without_the_jwt_bearer_grant_is_not_sent_a_workload_grant() {
+    let http = Arc::new(
+        ScriptedTransport::new()
+            .answering(resource_metadata())
+            .answering(server_metadata()),
+    );
+    assert_eq!(
+        run_workload(&http).err(),
+        Some(AuthorizationError::JwtBearerUnsupported)
+    );
+    assert_eq!(http.sent().len(), 2, "no token request was made");
+}
+
+#[test]
+fn the_browser_flow_still_needs_an_authorization_endpoint() {
+    let http = workload_transport(None);
+    assert_eq!(
+        run(&http, &config()).err(),
+        Some(AuthorizationError::AuthorizationMetadataUnavailable)
+    );
+}
+
+/// Prints one grant and remembers the command it was asked to run.
+struct GrantProgram {
+    /// What the program printed, or nothing when its run was cancelled.
+    reply: Option<ProcessOutput>,
+    seen: std::sync::Mutex<Vec<Command>>,
+}
+
+impl GrantProgram {
+    fn printing(status: ExitStatus, stdout: &str) -> Arc<Self> {
+        Arc::new(Self {
+            reply: Some(ProcessOutput {
+                status,
+                stdout: stdout.as_bytes().to_vec(),
+                stderr: Vec::new(),
+                completeness: OutputCompleteness::Complete,
+            }),
+            seen: std::sync::Mutex::default(),
+        })
+    }
+
+    fn cancelled() -> Arc<Self> {
+        Arc::new(Self {
+            reply: None,
+            seen: std::sync::Mutex::default(),
+        })
+    }
+
+    fn commands(&self) -> Vec<Command> {
+        self.seen.lock().expect("a test lock").clone()
+    }
+}
+
+#[async_trait]
+impl ProcessSpawn for GrantProgram {
+    async fn run(&self, command: Command) -> Result<ProcessOutput, ProcessError> {
+        self.seen.lock().expect("a test lock").push(command);
+        self.reply.clone().ok_or(ProcessError::Cancelled)
+    }
+}
+
+fn run_workload_command(
+    http: &Arc<ScriptedTransport>,
+    program: Option<Arc<GrantProgram>>,
+) -> Result<AuthorizationResult, AuthorizationError> {
+    let challenge = Challenge::default();
+    let config = config();
+    let cancel = CancelToken::default();
+    let mut authorizer = authorizer(http);
+    if let Some(program) = program {
+        authorizer = authorizer.with_process_spawn(program);
+    }
+    let command = ["wag-print".to_owned(), "--agent".to_owned(), "ci".to_owned()];
+    block_on(authorizer.authorize_workload_command(&options(&challenge, &config), &command, &cancel))
+}
+
+#[test]
+fn a_grant_command_is_told_its_audience_and_its_printed_grant_is_sent() {
+    let http = workload_transport(Some(ScriptedReply::json(
+        r#"{"access_token":"access-wag","token_type":"Bearer","expires_in":300}"#,
+    )));
+    let program = GrantProgram::printing(ExitStatus::Code(0), "  printed-wag\n");
+
+    let result = run_workload_command(&http, Some(Arc::clone(&program))).expect("the exchange");
+
+    assert!(matches!(result, AuthorizationResult::Credentials(_)));
+    let commands = program.commands();
+    let [command] = commands.as_slice() else {
+        panic!("the grant command ran once: {commands:?}");
+    };
+    assert_eq!(command.program, "wag-print");
+    assert_eq!(command.args, ["--agent", "ci"]);
+    assert_eq!(
+        command.env.get(constants::WAG_AUDIENCE_VARIABLE).map(String::as_str),
+        Some(ISSUER)
+    );
+    assert_eq!(command.parent_environment, ParentEnvironment::Kept);
+    assert_eq!(command.timeout, Some(constants::GRANT_COMMAND_TIMEOUT));
+    let body = body_text(http.sent().last().expect("a token request"));
+    assert!(body.contains("assertion=printed-wag&"), "the grant is trimmed: {body}");
+}
+
+#[test]
+fn a_failed_grant_command_sends_no_token_request() {
+    let http = workload_transport(None);
+    let program = GrantProgram::printing(ExitStatus::Code(1), "printed-wag");
+
+    assert!(matches!(
+        run_workload_command(&http, Some(program)),
+        Err(AuthorizationError::WorkloadGrantUnavailable(_))
+    ));
+    assert_eq!(http.sent().len(), 2, "no token request was made");
+}
+
+#[test]
+fn a_grant_command_that_prints_nothing_sends_no_token_request() {
+    let http = workload_transport(None);
+    let program = GrantProgram::printing(ExitStatus::Code(0), " \n");
+
+    assert!(matches!(
+        run_workload_command(&http, Some(program)),
+        Err(AuthorizationError::WorkloadGrantUnavailable(_))
+    ));
+    assert_eq!(http.sent().len(), 2, "no token request was made");
+}
+
+#[test]
+fn an_authorizer_that_cannot_run_programs_contacts_nobody() {
+    let http = Arc::new(ScriptedTransport::new());
+
+    assert!(matches!(
+        run_workload_command(&http, None),
+        Err(AuthorizationError::WorkloadGrantUnavailable(_))
+    ));
+    assert!(http.sent().is_empty());
+}
+
+#[test]
+fn a_credential_that_names_no_client_is_revoked_without_one() {
+    let http = Arc::new(ScriptedTransport::new().answering(ScriptedReply::new(200)));
+    let cancel = CancelToken::default();
+    let workload = Credentials {
+        client_id: None,
+        refresh_token: None,
+        ..credentials()
+    };
+
+    block_on(authorizer(&http).revoke(&workload, &cancel)).expect("the revocation");
+
+    let sent = http.sent();
+    let [request] = sent.as_slice() else {
+        panic!("only the access token is offered: {sent:?}");
+    };
+    let body = body_text(request);
+    assert!(body.contains("token_type_hint=access_token"), "{body}");
+    assert!(!body.contains("client_id"), "no client is named: {body}");
+    assert!(
+        !request.headers.contains_key("authorization"),
+        "no client authenticates"
+    );
+}
+
+#[test]
+fn a_secret_method_with_no_client_is_refused_before_anything_is_sent() {
+    let mut form = Form::new();
+    let secret = Credential::new("secret").expect("a secret");
+    assert_eq!(
+        authenticate_client(&mut form, "client_secret_post", None, Some(&secret)),
+        Err(AuthorizationError::ClientSecretMissing)
+    );
+    assert!(form.body().expose().is_empty());
+}
+
+#[test]
+fn a_cancelled_grant_command_is_reported_as_cancelled() {
+    let http = workload_transport(None);
+
+    assert_eq!(
+        run_workload_command(&http, Some(GrantProgram::cancelled())).err(),
+        Some(AuthorizationError::Cancelled)
+    );
+    assert_eq!(http.sent().len(), 2, "no token request was made");
+}
+
+#[test]
+fn a_workload_token_keeps_held_scopes_and_adds_the_demanded_ones() {
+    let http = workload_transport(Some(ScriptedReply::json(
+        r#"{"access_token":"access-wag","token_type":"Bearer","expires_in":300}"#,
+    )));
+    let challenge = Challenge {
+        scope: Some("write".to_owned()),
+        insufficient_scope: true,
+        ..Challenge::default()
+    };
+    let config = ClientConfig {
+        scopes: vec!["read".to_owned()],
+        ..config()
+    };
+    let options = AuthorizationOptions {
+        previous_scope: Some("read admin"),
+        ..options(&challenge, &config)
+    };
+    let cancel = CancelToken::default();
+
+    let AuthorizationResult::Credentials(issued) =
+        block_on(authorizer(&http).authorize_workload(&options, &FixedGrant, &cancel)).expect("the exchange")
+    else {
+        panic!("the exchange produced a credential");
+    };
+
+    let body = body_text(http.sent().last().expect("a token request"));
+    assert!(body.contains("scope=read%20admin%20write"), "{body}");
+    assert_eq!(issued.scope, "read admin write");
 }

@@ -38,6 +38,21 @@ fn a_run_with_nothing_configured_takes_every_default() {
     assert!(state.credential.is_none());
     assert_eq!(state.stored_key_status, StoredKeyReadStatus::NotAttempted);
     assert!(state.workspace_access.directories().is_empty());
+    assert!(state.notes_review);
+}
+
+#[test]
+fn the_notes_review_is_on_unless_a_setting_turns_it_off() {
+    let environment = MapEnvironment::new();
+    let steps = trogonai_harness_config::steps::MaxAgentSteps::from_count(40);
+    let unset = Settings::default();
+    let off = Settings {
+        notes_review: Some(false),
+        ..Settings::default()
+    };
+
+    assert!(resolve_preferences(&unset, &environment, steps).notes_review);
+    assert!(!resolve_preferences(&off, &environment, steps).notes_review);
 }
 
 #[test]
@@ -826,6 +841,7 @@ fn a_libtrogonai_startup_state_skips_settings_and_credentials() {
     assert!(!state.context_enabled);
     assert!(!state.auto_upgrade);
     assert!(!state.prompt_history_enabled);
+    assert!(state.notes_review);
 }
 
 #[test]

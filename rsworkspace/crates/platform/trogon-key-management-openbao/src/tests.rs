@@ -39,6 +39,24 @@ pub(super) fn key_binding(
     admission: KeyAdmission,
     lifecycle: KeyBackendLifecycle,
 ) -> KeyBinding {
+    key_binding_with(
+        key,
+        binding,
+        state,
+        admission,
+        lifecycle,
+        KeyCapability::EnvelopeWrapping,
+    )
+}
+
+pub(super) fn key_binding_with(
+    key: &KeyRef,
+    binding: &AuthenticatedBinding,
+    state: KeyState,
+    admission: KeyAdmission,
+    lifecycle: KeyBackendLifecycle,
+    capability: KeyCapability,
+) -> KeyBinding {
     KeyBinding::new(
         key.clone(),
         binding.tenant().clone(),
@@ -46,7 +64,7 @@ pub(super) fn key_binding(
         state,
         admission,
         lifecycle,
-        vec![KeyCapability::EnvelopeWrapping],
+        vec![capability],
     )
 }
 

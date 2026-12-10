@@ -46,7 +46,7 @@ both may be stated in a workspace settings file, and for both `0` means no cap.
 
 | Setting | Caps | Unset |
 | --- | --- | --- |
-| `max_agent_steps` | One turn of the run itself. A run that reaches it ends with exit code 6. `TROGONAI_AGENT_MAX_AGENT_STEPS` overrides it for one process. | No cap |
+| `max_agent_steps` | One turn of the run itself. A run that reaches it ends with exit code 6. `TROGONAI_AGENT_MAX_AGENT_STEPS` overrides it for one process. | 200 steps, for `ask` and the `pr` and `issue` workflows: nobody watches them, so they are never uncapped by default. An editor session (`trogonai-agent acp`) has no cap. |
 | `max_subagent_steps` | One turn of a child session the `subagent` tool started. It has no environment override. | 100 steps |
 
 A child session is held to the tighter of the two, so neither setting lifts the

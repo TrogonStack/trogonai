@@ -1,0 +1,693 @@
+#![cfg(feature = "test-support")]
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use anyhow::{Result, anyhow};
+use async_nats::jetstream::consumer::{PullConsumer, pull};
+use board_domain::board::{
+    AccessContext, BoardAction, ChannelPath, ChannelPattern, ConnectorKey, ConnectorSourceBinding,
+    ConnectorSourceChange, ConnectorSyncGrant, ExternalChannel, Grant, Grantee, Permission, Principal,
+};
+use board_domain::gateway_ingress::{GatewayIntegration, ProviderLocation};
+use board_runtime::gateway_ingress::github::{GitHubCommand, GitHubCommandExecutor, GitHubTranslator};
+use board_runtime::gateway_ingress::{
+    GatewayCommandContext, GatewayCommandError, GatewayCommandExecutor, GatewayDelivery, GatewayDeliveryId,
+    GatewayFailure, GatewayIdentityResolver, GatewayIngress, GatewayIngressConfig, GatewayStreamBinding,
+    GatewayTranslator, TranslatedCommand,
+};
+use board_runtime::pull_watchers::SyncRegistration;
+use board_runtime::test_support::Server;
+use board_runtime::{Store, access::Caller};
+use tokio::time::{sleep, timeout};
+use trogon_decider_runtime::CommandId;
+use uuid::Uuid;
+
+const BOARD: &str = "brd-01jd0000000000000000000000";
+const KEY: &str = "github";
+const EXTERNAL_CHANNEL: &str = "github:acme:repository:987654321";
+
+fn caller(principal: Principal, permissions: &[Permission]) -> Caller {
+    Caller {
+        can_create_board: matches!(principal, Principal::Person(_)),
+        access: AccessContext {
+            principal,
+            github: None,
+            groups: BTreeSet::new(),
+            role_cap: permissions.iter().copied().collect(),
+            delegated_cap: None,
+        },
+        profile: None,
+        profile_details: None,
+        credential_until: None,
+    }
+}
+
+struct Fixture {
+    broker: Server,
+    store: Store,
+    manager: Caller,
+    connector: Caller,
+}
+
+impl Fixture {
+    async fn start() -> Result<Self> {
+        let broker = Server::start().await;
+        let store = Store::open(broker.jetstream().await).await?;
+        let manager = caller(
+            Principal::Person("manager".to_owned().try_into()?),
+            &[Permission::Read, Permission::Post, Permission::Manage],
+        );
+        let connector = caller(
+            Principal::Workload("connector".to_owned().try_into()?),
+            &[Permission::Read, Permission::Post],
+        );
+        let channel: ChannelPath = "github/mirror".parse()?;
+        for action in [
+            BoardAction::Create {
+                name: "GitHub mirror".into(),
+            },
+            BoardAction::CreateChannel { path: channel.clone() },
+            BoardAction::Grant(Grant {
+                id: "manager".into(),
+                pattern: ChannelPattern::Exact(channel.clone()),
+                grantee: Grantee::Individual(manager.access.principal.clone()),
+                permissions: BTreeSet::from([Permission::Read, Permission::Post, Permission::Manage]),
+            }),
+            BoardAction::Grant(Grant {
+                id: "connector".into(),
+                pattern: ChannelPattern::Exact(channel.clone()),
+                grantee: Grantee::Individual(connector.access.principal.clone()),
+                permissions: BTreeSet::from([Permission::Read, Permission::Post]),
+            }),
+            BoardAction::SetConnectorSync(ConnectorSyncGrant {
+                channel: channel.clone(),
+                workload_id: "connector".to_owned().try_into()?,
+                key: KEY.into(),
+                enabled: true,
+            }),
+        ] {
+            store.mutate_board(BOARD, &manager, action).await?;
+        }
+        let key = ConnectorKey::try_from(KEY.to_owned())?;
+        let external = ExternalChannel::new(&key, EXTERNAL_CHANNEL.to_owned())?;
+        store
+            .mutate_board(
+                BOARD,
+                &manager,
+                BoardAction::SetConnectorSource(ConnectorSourceChange::Bind(ConnectorSourceBinding::new(
+                    channel.clone(),
+                    "connector".to_owned().try_into()?,
+                    external,
+                ))),
+            )
+            .await?;
+        store
+            .pull_watchers()
+            .await?
+            .register_with_sync(
+                BOARD,
+                &connector.access,
+                Default::default(),
+                0,
+                None,
+                vec![SyncRegistration {
+                    key: KEY.into(),
+                    platform: "github".into(),
+                }],
+            )
+            .await?;
+        Ok(Self {
+            broker,
+            store,
+            manager,
+            connector,
+        })
+    }
+
+    fn integration(&self) -> GatewayIntegration {
+        GatewayIntegration::new("github", "acme").unwrap()
+    }
+
+    fn location(&self) -> ProviderLocation {
+        ProviderLocation::github_repository(987654321).unwrap()
+    }
+
+    async fn bind_gateway(&self) -> Result<()> {
+        self.store
+            .bind_gateway_location(&self.manager, self.integration(), self.location(), BOARD)
+            .await?;
+        Ok(())
+    }
+}
+
+fn delivery(event: &str, delivery_id: &str, payload: Vec<u8>) -> GatewayDelivery {
+    let mut headers = async_nats::HeaderMap::new();
+    headers.insert("X-GitHub-Event", event);
+    GatewayDelivery {
+        integration: GatewayIntegration::new("github", "acme").unwrap(),
+        delivery_id: GatewayDeliveryId::new(delivery_id).unwrap(),
+        subject: format!("github-acme.{event}"),
+        headers,
+        payload,
+        stream_sequence: 1,
+        delivery_count: 1,
+    }
+}
+
+async fn translate(event: &str, payload: Vec<u8>) -> Result<Vec<TranslatedCommand<GitHubCommand>>> {
+    Ok(GitHubTranslator
+        .translate(&delivery(event, "delivery-1", payload))
+        .await?)
+}
+
+async fn execute(fixture: &Fixture, command: GitHubCommand, id: u128) -> Result<(), GatewayCommandError> {
+    let integration = fixture.integration();
+    let location = fixture.location();
+    let delivery_id = GatewayDeliveryId::new("delivery-1").unwrap();
+    let context = GatewayCommandContext {
+        store: &fixture.store,
+        caller: &fixture.connector,
+        integration: &integration,
+        delivery_id: &delivery_id,
+        board: BOARD,
+        location: &location,
+        command_index: 0,
+        command_id: CommandId::new(Uuid::from_u128(id)),
+    };
+    GitHubCommandExecutor.execute(command, context).await
+}
+
+async fn imported_thread(fixture: &Fixture, id: &str) -> Result<String> {
+    fixture
+        .store
+        .find_connector_post(BOARD, &fixture.connector, id)
+        .await?
+        .map(|(thread, _)| thread)
+        .ok_or_else(|| anyhow!("imported thread not found"))
+}
+
+fn payload(name: &str) -> Vec<u8> {
+    match name {
+        "issues_opened" => include_bytes!("../src/gateway_ingress/github/fixtures/issues_opened.json").to_vec(),
+        "issues_edited" => include_bytes!("../src/gateway_ingress/github/fixtures/issues_edited.json").to_vec(),
+        "issues_labeled" => include_bytes!("../src/gateway_ingress/github/fixtures/issues_labeled.json").to_vec(),
+        "issues_closed" => include_bytes!("../src/gateway_ingress/github/fixtures/issues_closed.json").to_vec(),
+        "issues_deleted" => include_bytes!("../src/gateway_ingress/github/fixtures/issues_deleted.json").to_vec(),
+        "pull_request_opened" => {
+            include_bytes!("../src/gateway_ingress/github/fixtures/pull_request_opened.json").to_vec()
+        }
+        "pull_request_synchronize" => {
+            include_bytes!("../src/gateway_ingress/github/fixtures/pull_request_synchronize.json").to_vec()
+        }
+        "issue_comment_created" => {
+            include_bytes!("../src/gateway_ingress/github/fixtures/issue_comment_created.json").to_vec()
+        }
+        "issue_comment_edited" => {
+            include_bytes!("../src/gateway_ingress/github/fixtures/issue_comment_edited.json").to_vec()
+        }
+        "issue_comment_deleted" => {
+            include_bytes!("../src/gateway_ingress/github/fixtures/issue_comment_deleted.json").to_vec()
+        }
+        "pull_request_review_submitted" => {
+            include_bytes!("../src/gateway_ingress/github/fixtures/pull_request_review_submitted.json").to_vec()
+        }
+        "pull_request_review_comment_created" => {
+            include_bytes!("../src/gateway_ingress/github/fixtures/pull_request_review_comment_created.json").to_vec()
+        }
+        "pull_request_review_comment_edited" => {
+            include_bytes!("../src/gateway_ingress/github/fixtures/pull_request_review_comment_edited.json").to_vec()
+        }
+        "pull_request_review_comment_deleted" => {
+            include_bytes!("../src/gateway_ingress/github/fixtures/pull_request_review_comment_deleted.json").to_vec()
+        }
+        _ => panic!("unknown fixture {name}"),
+    }
+}
+
+#[tokio::test]
+async fn stale_and_equal_github_edits_settle_without_changing_the_mirror() -> Result<()> {
+    let fixture = Fixture::start().await?;
+
+    let opened = translate("issues", payload("issues_opened")).await?;
+    execute(&fixture, opened[0].command.clone(), 1).await?;
+    let thread = imported_thread(&fixture, "github:acme:repository:987654321:issue:17").await?;
+
+    let edited = translate("issues", payload("issues_edited")).await?;
+    execute(&fixture, edited[0].command.clone(), 2).await?;
+    let edited_state = fixture.store.thread_state(BOARD, &thread).await?;
+    let edited_root = edited_state.root().unwrap();
+    assert!(
+        edited_root
+            .content
+            .as_option()
+            .unwrap()
+            .markdown
+            .contains("GitHub repository events")
+    );
+
+    let mut stale: serde_json::Value = serde_json::from_slice(&payload("issues_edited")).unwrap();
+    stale["issue"]["title"] = "Stale title must not land".into();
+    stale["issue"]["updated_at"] = "2026-12-01T10:03:00Z".into();
+    let stale = translate("issues", serde_json::to_vec(&stale).unwrap()).await?;
+    assert!(matches!(
+        execute(&fixture, stale[0].command.clone(), 3).await,
+        Err(GatewayCommandError::AlreadyApplied)
+    ));
+    let after_stale = fixture.store.thread_state(BOARD, &thread).await?;
+    assert_eq!(
+        after_stale.root().unwrap().content.as_option(),
+        edited_root.content.as_option()
+    );
+
+    let replay = translate("issues", payload("issues_edited")).await?;
+    assert!(matches!(
+        execute(&fixture, replay[0].command.clone(), 4).await,
+        Err(GatewayCommandError::AlreadyApplied)
+    ));
+    assert_eq!(
+        fixture
+            .store
+            .thread_state(BOARD, &thread)
+            .await?
+            .root()
+            .unwrap()
+            .revision,
+        edited_root.revision
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn issue_labels_state_and_delete_are_mirrored_idempotently() -> Result<()> {
+    let fixture = Fixture::start().await?;
+    let opened = translate("issues", payload("issues_opened")).await?;
+    execute(&fixture, opened[0].command.clone(), 10).await?;
+    let thread = imported_thread(&fixture, "github:acme:repository:987654321:issue:17").await?;
+
+    let labeled = translate("issues", payload("issues_labeled")).await?;
+    execute(&fixture, labeled[0].command.clone(), 11).await?;
+    let state = fixture.store.thread_state(BOARD, &thread).await?;
+    assert_eq!(
+        state.root().unwrap().labels.get("enhancement").map(String::as_str),
+        Some("enhancement")
+    );
+
+    let mut stale: serde_json::Value = serde_json::from_slice(&payload("issues_labeled")).unwrap();
+    stale["issue"]["updated_at"] = "2026-12-01T10:05:00Z".into();
+    stale["issue"]["labels"] = serde_json::json!([]);
+    let stale = translate("issues", serde_json::to_vec(&stale).unwrap()).await?;
+    assert!(matches!(
+        execute(&fixture, stale[0].command.clone(), 12).await,
+        Err(GatewayCommandError::AlreadyApplied)
+    ));
+    let state = fixture.store.thread_state(BOARD, &thread).await?;
+    assert_eq!(
+        state.root().unwrap().labels.get("enhancement").map(String::as_str),
+        Some("enhancement")
+    );
+
+    let closed = translate("issues", payload("issues_closed")).await?;
+    execute(&fixture, closed[0].command.clone(), 13).await?;
+    let state = fixture.store.thread_state(BOARD, &thread).await?;
+    assert_eq!(
+        state
+            .root()
+            .unwrap()
+            .labels
+            .get("github.mirror.state")
+            .map(String::as_str),
+        Some("closed")
+    );
+
+    let deleted = translate("issues", payload("issues_deleted")).await?;
+    execute(&fixture, deleted[0].command.clone(), 14).await?;
+    assert!(
+        fixture
+            .store
+            .thread_state(BOARD, &thread)
+            .await?
+            .root()
+            .unwrap()
+            .is_deleted()
+    );
+    assert!(matches!(
+        execute(&fixture, deleted[0].command.clone(), 15).await,
+        Err(GatewayCommandError::AlreadyApplied)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_and_review_comment_replies_are_mirrored() -> Result<()> {
+    let fixture = Fixture::start().await?;
+    let opened = translate("pull_request", payload("pull_request_opened")).await?;
+    execute(&fixture, opened[0].command.clone(), 20).await?;
+
+    let review = translate("pull_request_review", payload("pull_request_review_submitted")).await?;
+    execute(&fixture, review[0].command.clone(), 21).await?;
+    let (thread, _) = fixture
+        .store
+        .find_connector_post(BOARD, &fixture.connector, "github:acme:review:987654321:777001")
+        .await?
+        .unwrap();
+    assert_eq!(
+        thread,
+        imported_thread(&fixture, "github:acme:repository:987654321:pull:23").await?
+    );
+
+    let created = translate(
+        "pull_request_review_comment",
+        payload("pull_request_review_comment_created"),
+    )
+    .await?;
+    execute(&fixture, created[0].command.clone(), 22).await?;
+    let (_, comment) = fixture
+        .store
+        .find_connector_post(BOARD, &fixture.connector, "github:acme:review-comment:987654321:888001")
+        .await?
+        .unwrap();
+
+    let edited = translate(
+        "pull_request_review_comment",
+        payload("pull_request_review_comment_edited"),
+    )
+    .await?;
+    execute(&fixture, edited[0].command.clone(), 23).await?;
+    let state = fixture.store.thread_state(BOARD, &thread).await?;
+    assert!(
+        state
+            .message(&comment)
+            .unwrap()
+            .content
+            .as_option()
+            .unwrap()
+            .markdown
+            .contains("gateway delivery id")
+    );
+
+    let deleted = translate(
+        "pull_request_review_comment",
+        payload("pull_request_review_comment_deleted"),
+    )
+    .await?;
+    execute(&fixture, deleted[0].command.clone(), 24).await?;
+    assert!(
+        fixture
+            .store
+            .thread_state(BOARD, &thread)
+            .await?
+            .message(&comment)
+            .unwrap()
+            .is_deleted()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn issue_comment_replies_follow_the_thread_selected_by_the_payload() -> Result<()> {
+    let fixture = Fixture::start().await?;
+    let mut root: serde_json::Value = serde_json::from_slice(&payload("pull_request_opened")).unwrap();
+    root["pull_request"]["number"] = 17.into();
+    let root = translate("pull_request", serde_json::to_vec(&root).unwrap()).await?;
+    execute(&fixture, root[0].command.clone(), 30).await?;
+
+    let created = translate("issue_comment", payload("issue_comment_created")).await?;
+    execute(&fixture, created[0].command.clone(), 31).await?;
+    let (thread, comment) = fixture
+        .store
+        .find_connector_post(BOARD, &fixture.connector, "github:acme:comment:987654321:555001")
+        .await?
+        .unwrap();
+    assert_eq!(
+        thread,
+        imported_thread(&fixture, "github:acme:repository:987654321:pull:17").await?
+    );
+
+    let edited = translate("issue_comment", payload("issue_comment_edited")).await?;
+    execute(&fixture, edited[0].command.clone(), 32).await?;
+    let state = fixture.store.thread_state(BOARD, &thread).await?;
+    assert!(
+        state
+            .message(&comment)
+            .unwrap()
+            .content
+            .as_option()
+            .unwrap()
+            .markdown
+            .contains("JetStream duplicate window")
+    );
+
+    let deleted = translate("issue_comment", payload("issue_comment_deleted")).await?;
+    execute(&fixture, deleted[0].command.clone(), 33).await?;
+    assert!(
+        fixture
+            .store
+            .thread_state(BOARD, &thread)
+            .await?
+            .message(&comment)
+            .unwrap()
+            .is_deleted()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn pull_request_head_changes_reject_stale_heads() -> Result<()> {
+    let fixture = Fixture::start().await?;
+    let opened = translate("pull_request", payload("pull_request_opened")).await?;
+    execute(&fixture, opened[0].command.clone(), 40).await?;
+    let thread = imported_thread(&fixture, "github:acme:repository:987654321:pull:23").await?;
+
+    let synchronized = translate("pull_request", payload("pull_request_synchronize")).await?;
+    execute(&fixture, synchronized[0].command.clone(), 41).await?;
+    let state = fixture.store.thread_state(BOARD, &thread).await?;
+    assert_eq!(
+        state
+            .root()
+            .unwrap()
+            .labels
+            .get("github.mirror.head")
+            .map(String::as_str),
+        Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+    );
+
+    let mut stale: serde_json::Value = serde_json::from_slice(&payload("pull_request_synchronize")).unwrap();
+    stale["pull_request"]["updated_at"] = "2026-12-02T09:06:30Z".into();
+    stale["pull_request"]["head"]["sha"] = "cccccccccccccccccccccccccccccccccccccccc".into();
+    let stale = translate("pull_request", serde_json::to_vec(&stale).unwrap()).await?;
+    assert!(matches!(
+        execute(&fixture, stale[0].command.clone(), 42).await,
+        Err(GatewayCommandError::AlreadyApplied)
+    ));
+    let state = fixture.store.thread_state(BOARD, &thread).await?;
+    assert_eq!(
+        state
+            .root()
+            .unwrap()
+            .labels
+            .get("github.mirror.head")
+            .map(String::as_str),
+        Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+    );
+    Ok(())
+}
+
+#[derive(Clone)]
+struct Identity {
+    caller: Caller,
+}
+
+#[async_trait::async_trait]
+impl GatewayIdentityResolver for Identity {
+    async fn resolve(&self, _binding: &GatewayStreamBinding, _board: &str) -> Result<Option<Caller>, GatewayFailure> {
+        Ok(Some(self.caller.clone()))
+    }
+}
+
+async fn start_ingress(
+    fixture: &Fixture,
+    max_deliver: i64,
+) -> Result<board_runtime::gateway_ingress::GatewayIngressHandle> {
+    fixture.bind_gateway().await?;
+    let js = fixture.broker.jetstream().await;
+    js.get_or_create_stream(async_nats::jetstream::stream::Config {
+        name: "GITHUB_acme".into(),
+        subjects: vec!["github-acme.>".into()],
+        duplicate_window: Duration::from_secs(1),
+        ..Default::default()
+    })
+    .await?;
+    GatewayIngress::new(
+        fixture.store.clone(),
+        GatewayIngressConfig {
+            bindings: vec![GatewayStreamBinding {
+                integration: fixture.integration(),
+                stream_name: "GITHUB_acme".into(),
+                subject_prefix: "github-acme".into(),
+                consumer_name: "board-github-acme".into(),
+                connector_workload_id: "connector".to_owned().try_into()?,
+                ack_wait: Duration::from_secs(5),
+                max_deliver,
+                nak_delay: Duration::from_millis(100),
+                delivery_id_header: Some("X-GitHub-Delivery".into()),
+            }],
+        },
+        GitHubTranslator,
+        GitHubCommandExecutor,
+        Identity {
+            caller: fixture.connector.clone(),
+        },
+    )
+    .start()
+    .await
+}
+
+async fn publish(fixture: &Fixture, event: &str, delivery_id: &str, payload: Vec<u8>) -> Result<()> {
+    let js = fixture.broker.jetstream().await;
+    let mut headers = async_nats::HeaderMap::new();
+    headers.insert(async_nats::header::NATS_MESSAGE_ID, delivery_id);
+    headers.insert("X-GitHub-Event", event);
+    js.publish_with_headers(format!("github-acme.{event}"), headers, payload.into())
+        .await?
+        .await?;
+    Ok(())
+}
+
+async fn publish_without_delivery_id(fixture: &Fixture, event: &str, payload: Vec<u8>) -> Result<()> {
+    let js = fixture.broker.jetstream().await;
+    let mut headers = async_nats::HeaderMap::new();
+    headers.insert("X-GitHub-Event", event);
+    js.publish_with_headers(format!("github-acme.{event}"), headers, payload.into())
+        .await?
+        .await?;
+    Ok(())
+}
+
+async fn wait_for_thread(fixture: &Fixture, id: &str) -> Result<String> {
+    timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(Some((thread, _))) = fixture.store.find_connector_post(BOARD, &fixture.connector, id).await {
+                return Ok(thread);
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn redelivery_after_the_duplicate_window_does_not_append_twice() -> Result<()> {
+    let fixture = Fixture::start().await?;
+    let ingress = start_ingress(&fixture, 5).await?;
+    let payload = payload("issues_opened");
+
+    publish(&fixture, "issues", "delivery-1", payload.clone()).await?;
+    let thread = wait_for_thread(&fixture, "github:acme:repository:987654321:issue:17").await?;
+    let before = fixture
+        .store
+        .thread_state(BOARD, &thread)
+        .await?
+        .root()
+        .unwrap()
+        .revision;
+
+    sleep(Duration::from_millis(1200)).await;
+    publish(&fixture, "issues", "delivery-1", payload).await?;
+    sleep(Duration::from_millis(500)).await;
+
+    let after = fixture
+        .store
+        .thread_state(BOARD, &thread)
+        .await?
+        .root()
+        .unwrap()
+        .revision;
+    assert_eq!(after, before);
+    let stream = fixture.broker.jetstream().await.get_stream("GITHUB_acme").await?;
+    let consumer: PullConsumer = stream
+        .get_consumer::<pull::Config>("board-github-acme")
+        .await
+        .map_err(|error| anyhow!(error.to_string()))?;
+    assert_eq!(consumer.get_info().await?.num_ack_pending, 0);
+    ingress.shutdown().await?;
+    Ok(())
+}
+
+async fn wait_for_poison(fixture: &Fixture) -> Result<Vec<String>> {
+    let integration = fixture.integration();
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let records = fixture.store.gateway_poison_records(&integration).await?;
+            if !records.is_empty() {
+                return Ok(records.into_iter().map(|record| record.reason).collect::<Vec<_>>());
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn unknown_delivery_ids_are_poisoned_without_executing() -> Result<()> {
+    let fixture = Fixture::start().await?;
+    let ingress = start_ingress(&fixture, 5).await?;
+
+    publish(&fixture, "issues", "unknown", payload("issues_opened")).await?;
+    let reasons = wait_for_poison(&fixture).await?;
+
+    assert!(reasons.iter().any(|reason| reason.contains("unknown")));
+    assert!(
+        fixture
+            .store
+            .find_connector_post(BOARD, &fixture.connector, "github:acme:repository:987654321:issue:17",)
+            .await
+            .ok()
+            .flatten()
+            .is_none()
+    );
+    ingress.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn missing_delivery_ids_are_poisoned_without_executing() -> Result<()> {
+    let fixture = Fixture::start().await?;
+    let ingress = start_ingress(&fixture, 5).await?;
+
+    publish_without_delivery_id(&fixture, "issues", payload("issues_opened")).await?;
+    let reasons = wait_for_poison(&fixture).await?;
+
+    assert!(reasons.iter().any(|reason| reason.contains("missing")));
+    assert!(
+        fixture
+            .store
+            .find_connector_post(BOARD, &fixture.connector, "github:acme:repository:987654321:issue:17")
+            .await
+            .ok()
+            .flatten()
+            .is_none()
+    );
+    ingress.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn replies_for_missing_roots_retry_then_poison_at_max_deliver() -> Result<()> {
+    let fixture = Fixture::start().await?;
+    let ingress = start_ingress(&fixture, 2).await?;
+
+    publish(
+        &fixture,
+        "issue_comment",
+        "delivery-missing-root",
+        payload("issue_comment_created"),
+    )
+    .await?;
+    let reasons = wait_for_poison(&fixture).await?;
+
+    assert!(reasons.iter().any(|reason| reason.contains("retry exhausted")));
+    ingress.shutdown().await?;
+    Ok(())
+}

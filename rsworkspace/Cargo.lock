@@ -1518,12 +1518,16 @@ dependencies = [
  "connectrpc",
  "humantime",
  "opentelemetry",
+ "serde",
  "serde_json",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "tracing",
  "tracing-subscriber",
  "trogon-nats",
+ "trogon-sandbox-client",
+ "trogon-sandbox-contract",
  "trogon-std",
  "trogon-telemetry",
  "ulid",
@@ -1607,6 +1611,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-nats",
+ "async-trait",
  "base64 0.23.1",
  "board-domain",
  "buffa",
@@ -1636,6 +1641,7 @@ dependencies = [
  "trogon-std",
  "trogonai-proto",
  "ulid",
+ "uuid",
 ]
 
 [[package]]
@@ -12822,6 +12828,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
+ "jiff 1.0.3",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -13416,10 +13423,12 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "trogon-key-management",
  "trogon-nats",
  "trogon-sandbox-contract",
  "trogon-sandbox-observability",
  "trogon-sandbox-protocol",
+ "trogon-wag-issuer",
  "uuid",
 ]
 
@@ -15098,6 +15107,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-wag-issuer"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "axum",
+ "base64 0.23.1",
+ "http-body-util",
+ "jsonwebtoken",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "trogon-key-management",
+ "url",
+]
+
+[[package]]
 name = "trogon-webhooks"
 version = "0.1.0"
 dependencies = [
@@ -15388,7 +15416,6 @@ version = "0.0.1"
 dependencies = [
  "async-trait",
  "futures-executor",
- "futures-util",
  "serde_json",
  "thiserror 2.0.21",
  "trogonai-harness-agent",
@@ -15739,9 +15766,7 @@ version = "0.0.1"
 dependencies = [
  "async-trait",
  "futures-executor",
- "futures-util",
  "thiserror 2.0.21",
- "trogonai-harness-auth",
  "trogonai-harness-commands",
  "trogonai-harness-config",
  "trogonai-harness-contracts",
@@ -15749,13 +15774,11 @@ dependencies = [
  "trogonai-harness-host",
  "trogonai-harness-images",
  "trogonai-harness-input",
- "trogonai-harness-permissions",
  "trogonai-harness-session",
  "trogonai-harness-skills",
  "trogonai-harness-text",
  "trogonai-harness-tooling",
  "trogonai-harness-types",
- "trogonai-harness-upgrade",
  "trogonai-harness-workspace",
 ]
 
@@ -16455,16 +16478,11 @@ name = "trogonai-harness-usage-ledger"
 version = "0.0.1"
 dependencies = [
  "async-trait",
- "bytes",
  "futures-executor",
- "futures-util",
  "serde_json",
- "sha2 0.11.1",
  "thiserror 2.0.21",
- "trogonai-harness-gateway",
  "trogonai-harness-host",
  "trogonai-harness-host-native",
- "trogonai-harness-text",
  "trogonai-harness-types",
  "trogonai-harness-usage",
 ]

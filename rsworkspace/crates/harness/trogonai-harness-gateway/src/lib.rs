@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! The boundary where a gateway's error body becomes text the runtime can show.
 //!
 //! No allocator plumbing and no I/O, so this compiles for
@@ -75,7 +76,7 @@ pub mod xai_grok_models;
 pub use agent_request::{AgentRequestError, agent_request_body, agent_tools_json};
 pub use anthropic_messages_protocol::{
     AnthropicMessagesOptions, AnthropicMessagesProtocolError, AnthropicVersion, CacheTtl, InvalidAnthropicVersion,
-    InvalidAnthropicVersionError, ThinkingBinding, ThinkingMode,
+    InvalidAnthropicVersionError, RefusalFallback, ThinkingBinding, ThinkingMode,
 };
 pub use anthropic_messages_reducer::{AnthropicReducer, AnthropicReducerError};
 pub use bounded::{BoundedFailure, BoundedFailureError, CANCELLATION_POLL, cancellation, run_bounded};

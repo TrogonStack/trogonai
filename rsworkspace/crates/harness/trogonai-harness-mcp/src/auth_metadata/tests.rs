@@ -167,7 +167,10 @@ fn an_authorization_document_says_where_to_send_a_person_and_where_to_exchange_a
     else {
         panic!("expected the issuer that was asked for")
     };
-    assert_eq!(metadata.authorization_endpoint, "https://issuer.example/authorize");
+    assert_eq!(
+        metadata.authorization_endpoint.as_deref(),
+        Some("https://issuer.example/authorize")
+    );
     assert_eq!(metadata.token_endpoint, "https://issuer.example/token");
     assert_eq!(
         metadata.registration_endpoint.as_deref(),
@@ -226,12 +229,24 @@ fn an_endpoint_a_credential_may_not_be_sent_to_is_refused() {
             ),
             Err(MetadataError::InvalidUrl)
         );
+}
+
+/// RFC 8414 requires `authorization_endpoint` only when a grant type uses it; a
+/// server that takes machine grants alone (a workload authorization grant)
+/// publishes none, and its metadata is still metadata.
+#[test]
+fn a_server_without_a_browser_flow_publishes_no_authorization_endpoint() {
+    let Ok(AuthorizationMetadataOutcome::Metadata(metadata)) = parse_authorization_metadata(
+        br#"{"issuer":"https://issuer.example","token_endpoint":"https://issuer.example/token"}"#,
+        "https://issuer.example",
+    ) else {
+        panic!("metadata without an authorization endpoint parses");
+    };
+    assert_eq!(metadata.authorization_endpoint, None);
     assert_eq!(
-        parse_authorization_metadata(
-            br#"{"issuer":"https://issuer.example","token_endpoint":"https://issuer.example/token"}"#,
-            "https://issuer.example",
-        ),
-        Err(MetadataError::MissingField)
+        parse_authorization_metadata(br#"{"issuer":"https://issuer.example"}"#, "https://issuer.example"),
+        Err(MetadataError::MissingField),
+        "the token endpoint is still required"
     );
 }
 

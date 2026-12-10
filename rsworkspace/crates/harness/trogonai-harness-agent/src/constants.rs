@@ -369,9 +369,6 @@ pub(crate) const FINISH_REVIEW_LIMIT: usize = 3;
 /// checks; long builds are the ones that stop at their first passing smoke test.
 pub(crate) const FINISH_REVIEW_MIN_STEPS: usize = 50;
 
-/// What the model reads when its final answer is sent back for a review.
-pub(crate) const FINISH_REVIEW_GUIDANCE: &str = "Before this run ends, check your work against the original request. Nobody is watching this run, so no one will ask you to continue, and only what you leave behind counts. Re-read the request and every spec or file it points to, and list each requirement, including edge cases and error behavior. Check each one by running it, not by reading code, and check the ones you have not exercised yet first. Treat every failing or surprising result as a bug in your work unless the request itself says otherwise. Fix what is wrong or missing and check it again. When every requirement checks out, give your final answer.";
-
 /// The share of a run's time limit, as one part in this many, left when the
 /// model is told to stop starting changes and leave its work passing.
 pub(crate) const RUN_TIME_WIND_DOWN_SHARE: u32 = 4;
@@ -589,11 +586,11 @@ pub(crate) const DEFAULT_MAX_REQUEST_IMAGES: usize = 100;
 /// Planning allowance for the note that replaces each withheld image.
 pub(crate) const NOTICE_RESERVE_BYTES: usize = 320;
 
-/// A full-window catalog limit is bounded to at most this many tokens.
-pub(crate) const FULL_WINDOW_OUTPUT_TOKENS: u32 = 32_768;
+/// A reply the catalog does not usefully limit asks for at most this many tokens.
+pub(crate) const BOUNDED_OUTPUT_TOKENS: u32 = 32_768;
 
-/// A full-window catalog limit is bounded to at most this share of the window.
-pub(crate) const FULL_WINDOW_OUTPUT_DIVISOR: u32 = 8;
+/// A reply the catalog does not usefully limit asks for at most this share of the window.
+pub(crate) const BOUNDED_OUTPUT_DIVISOR: u32 = 8;
 
 /// How long the wait goes before it looks at the stop flag again.
 ///

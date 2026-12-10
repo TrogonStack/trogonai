@@ -37,6 +37,9 @@ pub enum ClientMsg {
     ForceRelease {
         lease: LeaseId,
     },
+    /// The client has the code from [`ServerMsg::Exited`]. Only then does the daemon
+    /// count the lease as ended cleanly; it closes the connection once it is logged.
+    Collected,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

@@ -22,7 +22,7 @@ use trogonai_harness_types::{McpToolBinding, ModelId, ToolName};
 use super::context::{AcpContext, CapturedTurnPolicy};
 use super::mcp_bridge::{
     WithoutMcp, mcp_directory_describe, mcp_directory_search, mcp_directory_servers, mcp_has_tool, mcp_search_tools,
-    mcp_tool_schema_json, mcp_validate_tool, query_failed,
+    mcp_tool_schema_json, mcp_upfront_tools, mcp_validate_tool, query_failed,
 };
 use crate::prompt_seam::PromptHandles;
 
@@ -43,6 +43,23 @@ impl<Transport> SessionMcpCatalog<Transport> {
             effective_bytes: resolved.effective_bytes(),
             source: resolved.source.label(),
         }
+    }
+
+    /// The tools this turn offers from its first request, within the session's budget.
+    ///
+    /// Nothing is advertised here; a catalog that cannot be read offers nothing and keeps search.
+    pub(super) async fn upfront_tools(&self) -> trogonai_harness_mcp::runtime::UpfrontTools {
+        if self.cancelled(None) {
+            return trogonai_harness_mcp::runtime::UpfrontTools::default();
+        }
+        let budget = self.bound(Name::McpUpfrontSchemaBytes).effective_bytes;
+        let bounds = SchemaBounds {
+            instructions: self.bound(Name::McpServerInstructionsBytes),
+            schema: self.bound(Name::McpSelectedSchemaBytes),
+        };
+        mcp_upfront_tools(&self.context, budget, bounds)
+            .await
+            .unwrap_or_default()
     }
 
     fn cancelled(&self, cancel: Option<&CancelToken>) -> bool {

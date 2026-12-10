@@ -92,13 +92,20 @@ pub enum ErrorData {
     SessionStore(SessionStoreFailure),
     /// No revision the agent can settle on is at or below the client's offer.
     UnsupportedProtocolVersion(UnsupportedProtocolVersionError),
+    /// The model provider failed the turn, which the model did not refuse.
+    ProviderFailure(ProviderFailure),
+    /// Data an earlier answer carried, repeated as it was to a retry of it.
+    Replayed(serde_json::Value),
 }
 
 impl ErrorData {
-    fn render(&self, out: &mut String) {
+    /// Writes this as the JSON value of an error's `data` member.
+    pub(crate) fn render(&self, out: &mut String) {
         match self {
             Self::Capability(rejection) => rejection.render(out),
             Self::SessionStore(failure) => failure.render(out),
+            Self::ProviderFailure(failure) => failure.render(out),
+            Self::Replayed(value) => out.push_str(&value.to_string()),
             Self::UnsupportedProtocolVersion(refusal) => {
                 let supported: Vec<String> = refusal.supported.iter().map(u16::to_string).collect();
                 let _ = write!(
@@ -109,6 +116,14 @@ impl ErrorData {
                 );
             }
         }
+    }
+
+    /// This as the JSON value of an error's `data` member.
+    #[must_use]
+    pub fn to_value(&self) -> serde_json::Value {
+        let mut out = String::new();
+        self.render(&mut out);
+        serde_json::from_str(&out).unwrap_or(serde_json::Value::Null)
     }
 }
 
@@ -151,15 +166,72 @@ impl SessionStoreFailure {
     }
 
     fn render(self, out: &mut String) {
-        out.push_str("{\"code\":");
-        out.push_str(&render_json_string(self.code()));
-        out.push_str(",\"reason\":");
-        out.push_str(&render_json_string(self.reason()));
-        out.push('}');
+        render_code_and_reason(self.code(), self.reason(), out);
+    }
+}
+
+/// Writes the `{"code":…,"reason":…}` data a coded failure carries.
+fn render_code_and_reason(code: &str, reason: &str, out: &mut String) {
+    out.push_str("{\"code\":");
+    out.push_str(&render_json_string(code));
+    out.push_str(",\"reason\":");
+    out.push_str(&render_json_string(reason));
+    out.push('}');
+}
+
+/// How the model provider failed a turn.
+///
+/// A turn the provider could not serve is not one the model refused: a client
+/// can retry this or move the work elsewhere, where a refusal it should not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderFailure {
+    /// The provider answered with an HTTP status the turn could not go on from.
+    HttpError,
+    /// The provider reported a failure of its own.
+    ProviderError,
+    /// The answer stopped arriving partway through.
+    StreamInterrupted,
+    /// Retries kept failing at the same point, so recovery stopped.
+    RecoveryStalled,
+}
+
+impl ProviderFailure {
+    /// The code a client matches on.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::HttpError => "PROVIDER_HTTP_ERROR",
+            Self::ProviderError => "PROVIDER_ERROR",
+            Self::StreamInterrupted => "PROVIDER_STREAM_INTERRUPTED",
+            Self::RecoveryStalled => "PROVIDER_RECOVERY_STALLED",
+        }
+    }
+
+    const fn reason(self) -> &'static str {
+        match self {
+            Self::HttpError => "the model provider answered with an HTTP error the turn could not go on from",
+            Self::ProviderError => "the model provider reported a failure of its own",
+            Self::StreamInterrupted => "the model provider's answer stopped arriving partway through",
+            Self::RecoveryStalled => "retries against the model provider kept failing at the same point",
+        }
+    }
+
+    fn render(self, out: &mut String) {
+        render_code_and_reason(self.code(), self.reason(), out);
     }
 }
 
 impl RpcError {
+    /// A turn the model provider failed, saying which way.
+    #[must_use]
+    pub fn provider_failure(failure: ProviderFailure) -> Self {
+        Self {
+            code: error_code::INTERNAL_ERROR,
+            message: format!("The turn could not complete: {}.", failure.reason()),
+            data: Some(ErrorData::ProviderFailure(failure)),
+        }
+    }
+
     /// An error with nothing typed beyond its code and message.
     #[must_use]
     pub fn new(code: i64, message: impl Into<String>) -> Self {

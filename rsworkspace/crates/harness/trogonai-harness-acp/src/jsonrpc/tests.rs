@@ -245,6 +245,25 @@ fn a_session_store_failure_keeps_its_message_and_adds_a_code_and_reason() {
 }
 
 #[test]
+fn a_provider_failure_is_written_with_a_code_a_client_can_act_on() {
+    let mut writer = Writer::new(Collected::default());
+
+    writer
+        .write_error(
+            Some(&RequestId::Integer(3)),
+            &RpcError::provider_failure(ProviderFailure::StreamInterrupted),
+        )
+        .expect("the sink accepts it");
+
+    assert_eq!(
+        writer.into_sink().frames,
+        vec![
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32603,\"message\":\"The turn could not complete: the model provider's answer stopped arriving partway through.\",\"data\":{\"code\":\"PROVIDER_STREAM_INTERRUPTED\",\"reason\":\"the model provider's answer stopped arriving partway through\"}}}\n",
+        ]
+    );
+}
+
+#[test]
 fn a_message_with_no_id_at_all_is_written_as_null() {
     let mut writer = Writer::new(Collected::default());
 

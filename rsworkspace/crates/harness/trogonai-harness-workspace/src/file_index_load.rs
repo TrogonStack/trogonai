@@ -250,8 +250,8 @@ pub async fn discover_scope_candidates(
     cancel: &CancelToken,
 ) -> Result<Vec<IndexedPath>, DiscoveryError> {
     let limits = DiscoveryLimits::new(
-        DirectoryEntryLimit::new(NonZeroUsize::new(4096).expect("positive picker directory budget")),
-        NonZeroUsize::new(1_000_000).expect("positive picker operation budget"),
+        DirectoryEntryLimit::new(const { NonZeroUsize::new(4096).unwrap() }),
+        const { NonZeroUsize::new(1_000_000).unwrap() },
     );
     discover_scope_candidates_with_budget(discovery, scope, cancel, &mut DiscoveryBudget::new(limits)).await
 }

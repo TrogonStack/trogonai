@@ -14,8 +14,8 @@ use trogonai_harness_text::TerminalSafe;
 
 use crate::health::{AuthenticationState, CacheFreshness, ConnectionState, ServerStatus};
 
-mod constants;
-use constants::NAME_ECHO_LIMIT;
+pub(super) mod constants;
+use constants::{NAME_ECHO_LIMIT, WORKLOAD_GRANT_REFUSED};
 
 /// How current each of a server's four catalogs is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -112,12 +112,14 @@ impl CatalogMetadata {
 #[must_use]
 pub fn health_failure_for_state(
     required: bool,
+    workload_grant: bool,
     connection: ConnectionState,
     authentication: AuthenticationState,
     name: &str,
 ) -> Option<String> {
     match ServerStatus::classify(connection, authentication, false) {
         ServerStatus::Disabled if required => Some("Enable this required server or mark it optional.".to_owned()),
+        ServerStatus::NeedsAuth if workload_grant => Some(format!("The server {WORKLOAD_GRANT_REFUSED}")),
         ServerStatus::NeedsAuth => Some(format!(
             "Authentication is required or the saved credentials lack access; run /mcp auth {} --open and check server permissions.",
             TerminalSafe::encode(name.as_bytes(), NAME_ECHO_LIMIT).into_string()

@@ -459,6 +459,80 @@ async fn a_step_never_skips_an_attempt_another_step_holds_the_lease_on() {
     assert!(schedule_lane(&store, board).await.pending.is_none());
 }
 
+/// Runs one reconciliation tick the way the server does: every due schedule steps once.
+async fn tick(schedules: &Schedules, who: &Caller) {
+    let due = schedules.due().await;
+    assert!(due.is_ok(), "the tick lists due schedules: {due:?}");
+    for (board, id) in due.unwrap_or_default() {
+        let _ = Box::pin(schedules.step(&board, &id, async |_| Ok(Some(who.clone())))).await;
+    }
+}
+
+#[tokio::test]
+async fn a_command_a_crash_left_pending_settles_on_a_later_tick_once_its_lease_lapses() {
+    let board = "brd-01jd0000000000000000000a17";
+    let (_server, store, who) = started(board).await;
+    let schedules = due_schedule(&store, board, &who).await;
+    let lease = Duration::from_secs(1);
+    let crashed = Box::pin(Schedules::open(&store))
+        .await
+        .unwrap()
+        .with_attempt_lease(lease);
+    let fault = crash(board, FaultPoint::Issued);
+    assert!(
+        Box::pin(crashed.step(board, SCH, async |_| Ok(Some(who.clone()))))
+            .await
+            .is_err()
+    );
+    drop(fault);
+    // The owner cancels the occurrence the crashed step recorded a delivery for. A tick inside
+    // the lease cannot tell the crashed step from a slow one, so it leaves the command pending.
+    schedules.cancel(board, SCH, &who).await.unwrap();
+    tick(&schedules, &who).await;
+    tokio::time::sleep(lease).await;
+    tick(&schedules, &who).await;
+    let lane = schedule_lane(&store, board).await;
+    assert!(lane.pending.is_none(), "a tick after the lease settles the command");
+    assert_eq!(lane.outcome, Some(board_domain::reactor::StepOutcome::Skipped));
+    assert_eq!(posts(&store, board, &who).await, 0);
+    tick(&schedules, &who).await;
+    assert!(schedules.due().await.is_ok_and(|due| due.is_empty()));
+}
+
+#[tokio::test]
+async fn a_step_that_read_an_occurrence_before_its_timer_was_retired_never_leaves_a_command_behind() {
+    let board = "brd-01jd0000000000000000000a18";
+    let (_server, store, who) = started(board).await;
+    let slow = due_schedule(&store, board, &who).await;
+    let ticker = Box::pin(Schedules::open(&store)).await.unwrap();
+    let pause = Pause::new();
+    let _paused = fault_test_hook::install(Fault {
+        board: board.to_owned(),
+        point: FaultPoint::Observed,
+        action: Action::Pause(pause.clone()),
+    });
+    // The slow step decided to deliver, then the owner canceled the schedule and a tick retired
+    // its timer before the slow step recorded the delivery. The slow step then crashes right
+    // after recording it, if the lane still lets it record one.
+    let fault = crash(board, FaultPoint::Issued);
+    let (_stepped, ()) = tokio::join!(
+        Box::pin(slow.step(board, SCH, async |_| Ok(Some(who.clone())))),
+        async {
+            pause.reached().await;
+            ticker.cancel(board, SCH, &who).await.unwrap();
+            tick(&ticker, &who).await;
+            pause.resume().await;
+        }
+    );
+    drop(fault);
+    tick(&ticker, &who).await;
+    assert!(
+        schedule_lane(&store, board).await.pending.is_none(),
+        "no command is left pending without a timer to settle it"
+    );
+    assert_eq!(posts(&store, board, &who).await, 0);
+}
+
 /// Registers a watcher whose NATS target a JetStream stream captures, deduplicating on
 /// `Nats-Msg-Id`, then posts one message for it.
 async fn watched(server: &Server, store: &Store, board: &str, who: &Caller) -> jetstream::stream::Stream {

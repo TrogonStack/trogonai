@@ -1,0 +1,160 @@
+{
+  "ref": "refs/heads/main",
+  "before": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "after": "ffffffffffffffffffffffffffffffffffffffff",
+  "created": false,
+  "deleted": false,
+  "forced": false,
+  "base_ref": null,
+  "compare": "https://github.com/acme/platform/compare/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee...ffffffffffffffffffffffffffffffffffffffff",
+  "commits": [
+    {
+      "id": "ffffffffffffffffffffffffffffffffffffffff",
+      "tree_id": "1111111111111111111111111111111111111111",
+      "distinct": true,
+      "message": "Route gateway deliveries through tenant bindings",
+      "timestamp": "2026-12-04T12:15:00Z",
+      "url": "https://github.com/acme/platform/commit/ffffffffffffffffffffffffffffffffffffffff",
+      "author": {
+        "name": "Monalisa",
+        "email": "monalisa@example.com",
+        "username": "monalisa"
+      },
+      "committer": {
+        "name": "Monalisa",
+        "email": "monalisa@example.com",
+        "username": "monalisa"
+      },
+      "added": [],
+      "removed": [],
+      "modified": [
+        "src/lib.rs"
+      ]
+    }
+  ],
+  "head_commit": {
+    "id": "ffffffffffffffffffffffffffffffffffffffff",
+    "tree_id": "1111111111111111111111111111111111111111",
+    "distinct": true,
+    "message": "Route gateway deliveries through tenant bindings",
+    "timestamp": "2026-12-04T12:15:00Z",
+    "url": "https://github.com/acme/platform/commit/ffffffffffffffffffffffffffffffffffffffff",
+    "author": {
+      "name": "Monalisa",
+      "email": "monalisa@example.com",
+      "username": "monalisa"
+    },
+    "committer": {
+      "name": "Monalisa",
+      "email": "monalisa@example.com",
+      "username": "monalisa"
+    },
+    "added": [],
+    "removed": [],
+    "modified": [
+      "src/lib.rs"
+    ]
+  },
+  "repository": {
+    "id": 987654321,
+    "node_id": "R_kgDOQExampleRepo",
+    "name": "platform",
+    "full_name": "acme/platform",
+    "private": false,
+    "owner": {
+      "login": "acme",
+      "id": 9001,
+      "node_id": "MDEyOk9yZ2FuaXphdGlvbjkwMDE=",
+      "avatar_url": "https://avatars.githubusercontent.com/u/9001?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/acme",
+      "html_url": "https://github.com/acme",
+      "type": "Organization",
+      "site_admin": false
+    },
+    "html_url": "https://github.com/acme/platform",
+    "description": "Acme deployment and automation platform",
+    "fork": false,
+    "url": "https://api.github.com/repos/acme/platform",
+    "created_at": "2025-01-15T08:30:00Z",
+    "updated_at": "2026-12-01T09:55:00Z",
+    "pushed_at": "2026-12-04T12:15:00Z",
+    "git_url": "git://github.com/acme/platform.git",
+    "ssh_url": "git@github.com:acme/platform.git",
+    "clone_url": "https://github.com/acme/platform.git",
+    "svn_url": "https://github.com/acme/platform",
+    "homepage": null,
+    "size": 2048,
+    "stargazers_count": 12,
+    "watchers_count": 12,
+    "language": "Rust",
+    "has_issues": true,
+    "has_projects": true,
+    "has_downloads": true,
+    "has_wiki": true,
+    "has_pages": false,
+    "has_discussions": false,
+    "forks_count": 3,
+    "mirror_url": null,
+    "archived": false,
+    "disabled": false,
+    "open_issues_count": 8,
+    "license": null,
+    "allow_forking": true,
+    "is_template": false,
+    "web_commit_signoff_required": false,
+    "topics": [
+      "automation",
+      "platform"
+    ],
+    "visibility": "public",
+    "forks": 3,
+    "open_issues": 8,
+    "watchers": 12,
+    "default_branch": "main",
+    "master_branch": "main",
+    "organization": "acme"
+  },
+  "pusher": {
+    "name": "octocat",
+    "email": "octocat@example.com"
+  },
+  "sender": {
+    "login": "octocat",
+    "id": 44,
+    "node_id": "MDQ6VXNlcjQ0",
+    "avatar_url": "https://avatars.githubusercontent.com/u/44?v=4",
+    "gravatar_id": "",
+    "url": "https://api.github.com/users/octocat",
+    "html_url": "https://github.com/octocat",
+    "followers_url": "https://api.github.com/users/octocat/followers",
+    "following_url": "https://api.github.com/users/octocat/following{/other_user}",
+    "gists_url": "https://api.github.com/users/octocat/gists{/gist_id}",
+    "starred_url": "https://api.github.com/users/octocat/starred{/owner}{/repo}",
+    "subscriptions_url": "https://api.github.com/users/octocat/subscriptions",
+    "organizations_url": "https://api.github.com/users/octocat/orgs",
+    "repos_url": "https://api.github.com/users/octocat/repos",
+    "events_url": "https://api.github.com/users/octocat/events{/privacy}",
+    "received_events_url": "https://api.github.com/users/octocat/received_events",
+    "type": "User",
+    "site_admin": false
+  },
+  "installation": {
+    "id": 12345,
+    "node_id": "MDIzOkludGVncmF0aW9uSW5zdGFsbGF0aW9uMTIzNDU="
+  },
+  "organization": {
+    "login": "acme",
+    "id": 9001,
+    "node_id": "MDEyOk9yZ2FuaXphdGlvbjkwMDE=",
+    "url": "https://api.github.com/orgs/acme",
+    "repos_url": "https://api.github.com/orgs/acme/repos",
+    "events_url": "https://api.github.com/orgs/acme/events",
+    "hooks_url": "https://api.github.com/orgs/acme/hooks",
+    "issues_url": "https://api.github.com/orgs/acme/issues",
+    "members_url": "https://api.github.com/orgs/acme/members{/member}",
+    "public_members_url": "https://api.github.com/orgs/acme/public_members{/member}",
+    "avatar_url": "https://avatars.githubusercontent.com/u/9001?v=4",
+    "description": "Acme engineering"
+  }
+}

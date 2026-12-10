@@ -23,7 +23,7 @@ use crate::{
     reservation::{Reserved, message_identity, thread_identity},
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum AdmissionEvent {
     Started(TaskBatchReservationAttempt),
     Cancelled(TaskBatchReservationAttempt),
@@ -111,7 +111,7 @@ impl trogon_decider_runtime::SnapshotType for AdmissionState {
     }
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum BatchAdmissionError {
     #[error("batch reservation attempt cancelled")]
     Cancelled,

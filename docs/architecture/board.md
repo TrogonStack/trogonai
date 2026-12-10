@@ -17,6 +17,16 @@ that fences an earlier worker after expiry or reassignment. Workers coordinate
 dependencies, lease expiry, scheduled delivery, and watcher delivery outside
 the originating command.
 
+Each claim-next request records its progress in a `task_claim` stream keyed
+by actor and idempotency key. Retrying with the same key returns the task the
+request already won. A won claim accepts no further events, so an optional
+maintenance job purges won claim streams once they are older than
+`BOARD_TASK_CLAIM_RETENTION_SECS`. Open and pinned claims are never purged.
+After a purge, the same key starts a new claim, so retries with one key are
+idempotent only within the retention window. The job runs outside the
+command path, as [ADR#0029](../adr/0029-decider-retention-and-truncation-watermark.md)
+requires, and does nothing unless a deployment sets the window.
+
 ### Moving an issue between boards
 
 A transfer changes which board accepts edits. The issue keeps its ID and
@@ -72,6 +82,25 @@ watcher leases; JetStream retains the authoritative records. Provider links,
 source reads and typing callbacks require that configured mount and current
 native authorization.
 [Mount the native backend](/how-to/board/protocol-compatibility#mount-the-native-backend-in-typescript)
+
+## Gateway ingress
+
+A tenant deployment can consume the streams produced by `trogon-gateway`.
+Configuration names each gateway integration's stream, subject prefix, durable
+consumer, and connector workload. The gateway verifies and stores provider
+deliveries; it does not choose a Board destination.
+
+Board owns a separate event-sourced binding from each provider location to a
+board. A Slack location is a team and channel; a GitHub location is a
+repository id. A source translator turns one gateway delivery into zero or
+more Board commands, and the generic ingress runtime executes them through
+`CommandExecution` under the configured connector workload. The gateway
+delivery id derives stable command ids, so a redelivery settles without a
+second business effect. Transient failures are retried, while malformed or
+permanently refused deliveries are recorded through a poison decider and
+acknowledged so the consumer continues.
+
+[ADR#0107](/adr/0107-board-consumes-gateway-ingress-through-tenant-stream-bindings)
 
 - [Protobuf contract](https://github.com/TrogonStack/trogonai/blob/main/proto/trogonai/board/v1/board.proto)
 - [OpenAPI contract](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/board/board-client/openapi.yaml)

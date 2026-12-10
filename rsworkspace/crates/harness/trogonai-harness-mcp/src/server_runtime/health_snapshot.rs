@@ -87,6 +87,7 @@ pub fn server_config_facts(server: &McpServer) -> ServerConfigFacts {
         authentication_configured: server.config.auth.is_some()
             || server.config.bearer_token_env.is_some()
             || !server.config.header_env.is_empty(),
+        workload_grant: server.config.uses_workload_grant(),
     }
 }
 

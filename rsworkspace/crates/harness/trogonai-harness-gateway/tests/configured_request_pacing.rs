@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! A configured provider spaces the requests a process sends it, however many provider instances the process built
 //! for it: by the interval its settings declare, and by what it learned from the provider's own rate limits.
 

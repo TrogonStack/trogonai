@@ -1414,6 +1414,12 @@ fn prompt(id: u64, session: &str, text: &str) -> Value {
 /// then sends `texts` as prompts and asserts each was answered. Leaves the
 /// session's id in `session`.
 fn acp_run(profile: &Profile, session: &mut String, texts: &[&str]) {
+    acp_run_with_mcp(profile, session, &json!([]), texts);
+}
+
+/// Like [`acp_run`], handing the agent `mcp_servers` when it opens or loads
+/// the session, as an ACP client does on every activation.
+fn acp_run_with_mcp(profile: &Profile, session: &mut String, mcp_servers: &Value, texts: &[&str]) {
     let load = !session.is_empty();
     let mut step = 0;
     let messages = profile.acp_with(&[("LOOPBACK_ANTHROPIC_KEY", KEY)], |messages| {
@@ -1428,9 +1434,9 @@ fn acp_run(profile: &Profile, session: &mut String, texts: &[&str]) {
         Some(match step {
             1 => initialize(),
             2 if load => json!({"jsonrpc": "2.0", "id": 2, "method": "session/load",
-                                "params": {"sessionId": session, "cwd": profile.0, "mcpServers": []}}),
+                                "params": {"sessionId": session, "cwd": profile.0, "mcpServers": mcp_servers}}),
             2 => json!({"jsonrpc": "2.0", "id": 2, "method": "session/new",
-                        "params": {"cwd": profile.0, "mcpServers": []}}),
+                        "params": {"cwd": profile.0, "mcpServers": mcp_servers}}),
             n => prompt(n as u64, session, texts.get(n - 3)?),
         })
     });
@@ -1545,5 +1551,63 @@ fn a_resumed_session_resends_its_cached_prefix_unchanged() {
 
     let requests = posts(&server);
     assert_eq!(3, requests.len(), "a tool turn, then one turn after the restart");
+    assert_prefix_kept(&requests[1], &requests[2], "the resumed turn");
+}
+
+/// An ACP client that stops an idle agent and loads its session into a fresh
+/// process hands over its MCP server again and repeats its own instructions
+/// on the first prompt. The resumed turn must still extend the cached prefix:
+/// same tools, same system blocks, every earlier message block unchanged.
+#[test]
+fn a_session_loaded_again_with_its_mcp_server_keeps_its_cached_prefix() {
+    let server = Messages::start();
+    let profile = cached_profile(&server);
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_wire_server.py");
+    let wire = profile.0.join("mcp-wire.log");
+    let mcp_servers = json!([{"name": "client-tools", "command": "/usr/bin/python3",
+        "args": ["-I", "-S", fixture, "stdio", wire], "env": []}]);
+    let wrapped = |request: &str| {
+        format!(
+            "<client_instructions>\nUse the client's tools only when asked.\n</client_instructions>\n\n<user_request>\n{request}\n</user_request>"
+        )
+    };
+    let mut session = String::new();
+    acp_run_with_mcp(
+        &profile,
+        &mut session,
+        &mcp_servers,
+        &[&wrapped("What does flag.txt say?")],
+    );
+    acp_run_with_mcp(
+        &profile,
+        &mut session,
+        &mcp_servers,
+        &[&wrapped("After the restart, is it still on?")],
+    );
+
+    let requests = posts(&server);
+    assert_eq!(3, requests.len(), "a tool turn, then one turn after the restart");
+    assert!(
+        std::fs::read_to_string(&wire)
+            .unwrap()
+            .contains("\"method\": \"initialize\""),
+        "the agent must start the client's MCP server"
+    );
+    let names: Vec<&str> = requests[2]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"capability_search"),
+        "the client's MCP tools must be on offer: {names:?}"
+    );
+    for field in ["tools", "system", "model", "thinking", "cache_control"] {
+        assert_eq!(
+            requests[1][field], requests[2][field],
+            "the resumed turn changed `{field}`"
+        );
+    }
     assert_prefix_kept(&requests[1], &requests[2], "the resumed turn");
 }

@@ -733,12 +733,15 @@ async fn acquire_directory(
         coverage.record(DiscoveryGap::AcquisitionBudget);
         return Ok(None);
     };
-    let requested = retention.get().min(budget.limits.directory().get());
+    let limit = if retention.get() < budget.limits.directory().get() {
+        DirectoryEntryLimit::new(retention)
+    } else {
+        budget.limits.directory()
+    };
+    let requested = limit.get();
     let reservation = requested + 2;
     budget.used += reservation;
-    let result = files
-        .read_dir_bounded(path, DirectoryEntryLimit::new(NonZeroUsize::new(requested).unwrap()))
-        .await;
+    let result = files.read_dir_bounded(path, limit).await;
     check_cancelled(cancel)?;
     let batch = match result {
         Ok(batch) => batch,

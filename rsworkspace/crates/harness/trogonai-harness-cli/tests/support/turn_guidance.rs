@@ -8,7 +8,7 @@ pub fn guided(prompt: &str) -> String {
     let note = ContextNote {
         kind: ContextNoteKind::RuntimeGuidance,
         sources: Vec::new(),
-        text: builtin_prompt::policy().turn_guidance().to_owned(),
+        text: builtin_prompt::policy().shared().turn_guidance().to_owned(),
     };
     format!("{prompt}\n\n{}", note.render())
 }

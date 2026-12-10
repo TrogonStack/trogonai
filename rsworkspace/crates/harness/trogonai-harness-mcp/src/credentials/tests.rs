@@ -5,7 +5,7 @@ fn credentials() -> Credentials {
         endpoint: String::from("https://mcp.example/a"),
         resource: String::from("https://mcp.example/"),
         issuer: String::from("https://issuer.example"),
-        client_id: String::from("client"),
+        client_id: Some(String::from("client")),
         client_secret: None,
         access_token: Credential::new("token").expect("a non-empty token"),
         refresh_token: None,
@@ -13,7 +13,7 @@ fn credentials() -> Credentials {
         token_type: String::from("Bearer"),
         token_endpoint_auth_method: String::from("none"),
         expires_at_ms: 100_000,
-        authorization_endpoint: String::from("https://issuer.example/authorize"),
+        authorization_endpoint: Some(String::from("https://issuer.example/authorize")),
         token_endpoint: String::from("https://issuer.example/token"),
         revocation_endpoint: None,
     }

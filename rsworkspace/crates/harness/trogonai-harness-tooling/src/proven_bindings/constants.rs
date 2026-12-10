@@ -32,3 +32,15 @@ pub(super) const MAX_NESTED_SCRIPTS: usize = 3;
 
 /// Characters a shell splits words at, besides white space.
 pub(super) const SHELL_WORD_BREAKS: &str = ";&|()<>'\"`";
+
+/// Words that run the word after them as a command: whatever follows one is
+/// still in the place a command's name goes.
+pub(super) const COMMAND_PREFIXES: &[&str] = &[
+    "!", "builtin", "command", "env", "eval", "exec", "nice", "nohup", "sudo", "time", "xargs",
+];
+
+/// Reserved words after which the next word is still a command's name.
+pub(super) const SHELL_KEYWORDS: &[&str] = &["if", "then", "elif", "else", "while", "until", "do"];
+
+/// Shells that run the word after `-c` as a script.
+pub(super) const SCRIPT_SHELLS: &[&str] = &["sh", "bash", "dash", "ksh", "zsh"];

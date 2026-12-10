@@ -21,7 +21,7 @@ use crate::{
 fn location_owner(location: Location<'_>, root: &str, message: &str) -> String {
     match location {
         Location::Message(..) => format!("{root}/{message}"),
-        Location::Thread(_) | Location::GroupMessage(..) => root.to_owned(),
+        Location::Thread(_) | Location::GroupMessage(..) | Location::ChannelMessage(..) => root.to_owned(),
     }
 }
 
@@ -56,6 +56,7 @@ enum OwnedLocation {
     Thread(String),
     Message(String, String),
     GroupMessage(String, String),
+    ChannelMessage(String, String),
 }
 
 impl OwnedLocation {
@@ -64,6 +65,7 @@ impl OwnedLocation {
             Location::Thread(thread) => Self::Thread(thread.to_owned()),
             Location::Message(thread, message) => Self::Message(thread.to_owned(), message.to_owned()),
             Location::GroupMessage(thread, message) => Self::GroupMessage(thread.to_owned(), message.to_owned()),
+            Location::ChannelMessage(channel, message) => Self::ChannelMessage(channel.to_owned(), message.to_owned()),
         }
     }
 
@@ -72,6 +74,7 @@ impl OwnedLocation {
             Self::Thread(thread) => Location::Thread(thread),
             Self::Message(thread, message) => Location::Message(thread, message),
             Self::GroupMessage(thread, message) => Location::GroupMessage(thread, message),
+            Self::ChannelMessage(channel, message) => Location::ChannelMessage(channel, message),
         }
     }
 }
@@ -137,6 +140,32 @@ impl Store {
         .await
     }
 
+    /// Resolves an imported message by its external channel and message id.
+    /// Slack reactions do not carry the thread timestamp, so this alias is
+    /// the lookup seam for reply reactions.
+    pub(crate) async fn connector_claimed_channel_message(
+        &self,
+        board: &str,
+        caller: &Caller,
+        key: &str,
+        external_channel: &str,
+        external_message: &str,
+    ) -> Result<Option<(String, String)>> {
+        Box::pin(async {
+            owner(caller)?;
+            let target: ConnectorTarget = format!("{external_channel}:{external_message}").try_into()?;
+            ensure!(target.key() == key, AccessError::Denied);
+            Box::pin(self.catch_up_connector_locations(board)).await?;
+            self.location_with_legacy(
+                board,
+                caller,
+                Location::ChannelMessage(external_channel, external_message),
+            )
+            .await
+        })
+        .await
+    }
+
     /// Reserves every external location the events claim for the root that owns them.
     ///
     /// The reservation subject, not the lookup index, decides which root owns a location, so two
@@ -169,7 +198,7 @@ impl Store {
             for location in claims {
                 let target: ConnectorTarget = location.thread().to_owned().try_into()?;
                 ensure!(target.key() == key.as_str(), AccessError::Denied);
-                if matches!(location, Location::GroupMessage(..)) {
+                if matches!(location, Location::GroupMessage(..) | Location::ChannelMessage(..)) {
                     continue;
                 }
                 let owner = location_owner(location, &event.thread_id, &message.id);
@@ -246,7 +275,7 @@ impl Store {
         external: &str,
         root: &str,
     ) -> Result<()> {
-        let deterministic = crate::slack_import::root_id(caller, external)?;
+        let deterministic = crate::connector_identity::root_id(caller, external)?;
         let adapter = self.aggregate(board, Family::Thread)?;
         match adapter
             .0

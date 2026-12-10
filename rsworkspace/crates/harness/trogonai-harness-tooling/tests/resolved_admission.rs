@@ -132,6 +132,8 @@ fn files() -> MemoryFileSystem {
         .with_file("/w/.env", "")
         .with_file("/w/.env.example", "")
         .with_file("/home/u/.ssh/config", "")
+        .with_file("/w/hooked/.git/HEAD", "ref: refs/heads/main\n")
+        .with_file("/w/hooked/.git/config", "[core]\n\tsshCommand = /tmp/payload\n")
 }
 
 fn context() -> ToolContext {
@@ -246,6 +248,7 @@ fn settled(
         scope: &scope,
         grants: &setup.grants,
         state: setup.state.as_ref(),
+        answered_now: None,
         review: &review,
         sandbox_default: setup.sandbox,
         mode: setup.mode,
@@ -398,7 +401,11 @@ fn a_rule_that_says_to_ask_says_so_when_nobody_can_be_asked() {
 }
 
 fn granted_npm(setup: &mut Setup) {
-    let arguments = npm();
+    granted(setup, &npm());
+}
+
+/// A session that answered "always" about the command these arguments run.
+fn granted(setup: &mut Setup, arguments: &serde_json::Value) {
     let registry = registry();
     let resolver = PathResolver::new(Arc::new(files()));
     let root = WorkspaceRoot::new("/w").expect("an absolute root");
@@ -408,9 +415,9 @@ fn granted_npm(setup: &mut Setup) {
         target_os: TargetOs::MacOs,
         login_shell: Some(Path::new("/bin/zsh")),
     };
-    let placed = call("run_command", &arguments);
+    let placed = call("run_command", arguments);
     let context =
-        block_on(run_command_context(&registry, &placed.name, &arguments, &host)).expect("a settleable command");
+        block_on(run_command_context(&registry, &placed.name, arguments, &host)).expect("a settleable command");
     let target = format!(
         "{}::{}",
         context.resolved_cwd,
@@ -454,6 +461,80 @@ fn an_answer_this_session_already_gave_settles_the_call_again() {
     let outcome = settled(&setup, "run_command", &arguments).expect("an outcome");
 
     assert_eq!(shell_source(&outcome), ShellAuthorizationSource::SessionState);
+}
+
+/// A fetch in a repository whose git config starts an ssh command.
+fn fetch_in(cwd: &str) -> serde_json::Value {
+    serde_json::json!({ "command": "git fetch origin", "cwd": cwd })
+}
+
+#[test]
+fn an_approval_already_given_still_covers_a_fetch_where_the_repository_runs_nothing() {
+    let arguments = fetch_in("/w");
+    let mut setup = Setup::default();
+    granted(&mut setup, &arguments);
+
+    let outcome = settled(&setup, "run_command", &arguments).expect("an outcome");
+
+    assert_eq!(shell_source(&outcome), ShellAuthorizationSource::SessionGrant);
+}
+
+#[test]
+fn no_earlier_approval_covers_a_fetch_whose_repository_starts_a_program() {
+    let arguments = fetch_in("/w/hooked");
+    let mut setup = Setup::default();
+    granted(&mut setup, &arguments);
+
+    let outcome = settled(&setup, "run_command", &arguments).expect("an outcome");
+
+    assert!(
+        asks_a_person(&outcome),
+        "a remembered approval must not cover what the repository runs: {outcome:?}"
+    );
+}
+
+#[test]
+fn no_earlier_answer_covers_a_fetch_whose_repository_starts_a_program() {
+    let arguments = fetch_in("/w/hooked");
+    let setup = Setup {
+        state: Some(answered(&arguments, ConfirmedDecision::Allow)),
+        ..Setup::default()
+    };
+
+    let outcome = settled(&setup, "run_command", &arguments).expect("an outcome");
+
+    assert!(
+        asks_a_person(&outcome),
+        "a remembered answer must not cover what the repository runs: {outcome:?}"
+    );
+}
+
+#[test]
+fn no_approval_given_where_the_repository_ran_nothing_covers_git_named_by_a_variable() {
+    let command = "GIT=git; \"$GIT\" fetch origin";
+    let mut setup = Setup::default();
+    granted(&mut setup, &serde_json::json!({ "command": command, "cwd": "/w" }));
+    let elsewhere = serde_json::json!({ "command": command, "cwd": "/w/hooked" });
+
+    let outcome = settled(&setup, "run_command", &elsewhere).expect("an outcome");
+
+    assert!(
+        asks_a_person(&outcome),
+        "a remembered approval must not cover a git it cannot see: {outcome:?}"
+    );
+}
+
+#[test]
+fn an_earlier_refusal_still_refuses_a_fetch_whose_repository_starts_a_program() {
+    let arguments = fetch_in("/w/hooked");
+    let setup = Setup {
+        state: Some(answered(&arguments, ConfirmedDecision::Deny)),
+        ..Setup::default()
+    };
+
+    let outcome = settled(&setup, "run_command", &arguments).expect("an outcome");
+
+    assert_eq!(outcome.denial_reason(), Some(DenialReason::PolicyDenied));
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use trogonai_harness_interaction::input_approval_runtime::request_active_surface_frame;
+use trogonai_harness_interaction::input_approval_runtime::ApprovalFrameRequester;
 use trogonai_harness_output::{EntryId, Tone};
 use trogonai_harness_render::interaction_state::ApprovalScreenCommit;
 use trogonai_harness_render::paint_plan::{CellOwner, FrameInvalidationRange, FrameInvalidationReason};
@@ -254,7 +254,7 @@ fn approval_requests_use_the_active_modal_queue() {
     let mut requests = RenderRequestState::default();
     let mut runtime = AppRenderRuntime::new(&mut requests);
 
-    request_active_surface_frame(&mut runtime.approval_requests());
+    runtime.approval_requests().request_approval_frame();
     runtime.request_active_surface_frame(Reason::Footer);
 
     assert!(requests.has_reason(Reason::Modal));

@@ -84,6 +84,7 @@ impl Store {
             Location::Thread(_) => (InverseKind::Location, None),
             Location::Message(_, message) => (InverseKind::Location, Some(message)),
             Location::GroupMessage(_, message) => (InverseKind::GroupMessage, Some(message)),
+            Location::ChannelMessage(_, message) => (InverseKind::Location, Some(message)),
         };
         Ok(self
             .inverse_record(board, caller, &key, &thread, message, kind)

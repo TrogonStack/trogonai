@@ -267,6 +267,7 @@ impl TurnCallPermission<'_> {
             scope: self.scope,
             grants: live.map_or(&grants_snapshot, |authority| &authority.grants),
             state: live.map_or(self.state, |authority| authority.permission_state.as_deref()),
+            answered_now: None,
             review: self.review,
             sandbox_default: self.sandbox_default,
             mode,

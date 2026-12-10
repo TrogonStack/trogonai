@@ -374,6 +374,7 @@ impl Bench {
             scope: &self.scope,
             grants: &self.grants,
             state: self.state.as_deref(),
+            answered_now: None,
             review: &review,
             sandbox_default: HostSandboxDefault::None,
             mode: PermissionMode::Ask,

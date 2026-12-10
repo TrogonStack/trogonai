@@ -17,6 +17,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 zeroize.workspace = true
 thiserror.workspace = true
+jiff.workspace = true
 
 [dev-dependencies]
 testcontainers-modules.workspace = true

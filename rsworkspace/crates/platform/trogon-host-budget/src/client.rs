@@ -145,7 +145,12 @@ pub async fn run_on(
                 drop(attachment_dir.take());
             }
             result = protocol::recv(&mut lines) => match result? {
-                Some(ServerMsg::Exited { code }) => return Ok(code),
+                Some(ServerMsg::Exited { code }) => {
+                    // The daemon logs the lease, then closes the connection.
+                    protocol::send(&mut w, &ClientMsg::Collected).await?;
+                    while protocol::recv::<ServerMsg>(&mut lines).await.is_ok_and(|m| m.is_some()) {}
+                    return Ok(code);
+                }
                 Some(ServerMsg::Failed { reason }) => anyhow::bail!("{reason}"),
                 // The command runs on without the daemon, or its launcher still comes for
                 // its stdio: the next daemon takes it back.

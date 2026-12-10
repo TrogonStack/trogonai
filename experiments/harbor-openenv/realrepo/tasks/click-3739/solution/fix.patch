@@ -1,0 +1,29 @@
+diff --git a/CHANGES.md b/CHANGES.md
+index fc440996cc13f75948c81605a28a745ccf3d3d8f..9bab20bb5a7e13ffa2a622ac6dd6cf94d050ddc5 100644
+--- a/CHANGES.md
++++ b/CHANGES.md
+@@ -65,6 +65,11 @@ Unreleased
+   strings to integers), defaulting to `Any`. {pr}`3407`
+ - {meth}`Command.get_help_option_names` returns the help option names in the
+   order they were declared. {pr}`3728`
++- {func}`get_pager_file` yields a text stream on Windows again. The temporary
++  file backend opened its file in binary mode, so writing a `str` to the pager
++  raised `TypeError: a bytes-like object is required, not 'str'`, and the
++  `color` argument was ignored on that path. Regression introduced in `8.4.0`
++  by {pr}`1572`. {issue}`3731` {issue}`3732` {issue}`3740` {pr}`3739`
+ 
+ ## Version 8.4.2
+ 
+diff --git a/src/click/_termui_impl.py b/src/click/_termui_impl.py
+index 03961a836befc80133356725cdb8716644cc2706..d4912eebc982143947e121b12982cdda94c13499 100644
+--- a/src/click/_termui_impl.py
++++ b/src/click/_termui_impl.py
+@@ -623,7 +623,7 @@ def _tempfilepager(
+     # On Windows, NamedTemporaryFile cannot be opened by another process
+     # while Python still has it open, so we use delete=False and clean up manually
+     # rather than using a contextmanager here.
+-    f = tempfile.NamedTemporaryFile(mode="wb", delete=False)
++    f = tempfile.NamedTemporaryFile(mode="w", delete=False)
+     try:
+         yield t.cast(t.BinaryIO, f), encoding, color
+         f.flush()

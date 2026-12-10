@@ -35,6 +35,17 @@ impl Fixture {
     }
 
     fn view(&self, key: KeyRef, state: KeyState, admission: KeyAdmission, lifecycle: KeyBackendLifecycle) -> View {
+        self.view_with(key, state, admission, lifecycle, KeyCapability::EnvelopeWrapping)
+    }
+
+    fn view_with(
+        &self,
+        key: KeyRef,
+        state: KeyState,
+        admission: KeyAdmission,
+        lifecycle: KeyBackendLifecycle,
+        capability: KeyCapability,
+    ) -> View {
         View(KeyBinding::new(
             key,
             self.binding.tenant().clone(),
@@ -42,7 +53,7 @@ impl Fixture {
             state,
             admission,
             lifecycle,
-            vec![KeyCapability::EnvelopeWrapping],
+            vec![capability],
         ))
     }
 }
@@ -108,6 +119,60 @@ async fn decrypt_only_admits_unwrap_and_refuses_wrap() {
     );
     assert_eq!(
         authorize_key_use(&view, &fixture.key, &fixture.binding, KeyUsage::Wrap).await,
+        Err(KeyOperationError::KeyUseDenied(KeyUseDenialReason::KeyState))
+    );
+}
+
+#[tokio::test]
+async fn a_key_is_used_only_for_the_capability_it_declares() {
+    let fixture = Fixture::new();
+    let wrapping = fixture.view(
+        fixture.key.clone(),
+        KeyState::Active,
+        KeyAdmission::Enabled,
+        KeyBackendLifecycle::Active,
+    );
+    let signing = fixture.view_with(
+        fixture.key.clone(),
+        KeyState::Active,
+        KeyAdmission::Enabled,
+        KeyBackendLifecycle::Active,
+        KeyCapability::JwsSigning,
+    );
+    for usage in [KeyUsage::Sign, KeyUsage::PublishVerificationKeys] {
+        assert_eq!(
+            authorize_key_use(&wrapping, &fixture.key, &fixture.binding, usage).await,
+            Err(KeyOperationError::UnsupportedCapability)
+        );
+        assert_eq!(
+            authorize_key_use(&signing, &fixture.key, &fixture.binding, usage).await,
+            Ok(())
+        );
+    }
+    for usage in [KeyUsage::Wrap, KeyUsage::Unwrap] {
+        assert_eq!(
+            authorize_key_use(&signing, &fixture.key, &fixture.binding, usage).await,
+            Err(KeyOperationError::UnsupportedCapability)
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_verify_only_signing_key_publishes_its_keys_and_refuses_to_sign() {
+    let fixture = Fixture::new();
+    let view = fixture.view_with(
+        fixture.key.clone(),
+        KeyState::DecryptOnly,
+        KeyAdmission::Enabled,
+        KeyBackendLifecycle::Active,
+        KeyCapability::JwsSigning,
+    );
+    assert_eq!(
+        authorize_key_use(&view, &fixture.key, &fixture.binding, KeyUsage::PublishVerificationKeys).await,
+        Ok(())
+    );
+    assert_eq!(
+        authorize_key_use(&view, &fixture.key, &fixture.binding, KeyUsage::Sign).await,
         Err(KeyOperationError::KeyUseDenied(KeyUseDenialReason::KeyState))
     );
 }

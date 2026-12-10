@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 //! Cancellation while classifying the final acquired entry must remain cancellation.
 
 use std::path::{Path, PathBuf};

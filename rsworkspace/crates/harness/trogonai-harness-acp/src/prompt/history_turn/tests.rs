@@ -222,6 +222,46 @@ fn a_failed_outcome_with_no_disposition_is_told_apart_from_a_length_limit_as_ref
 }
 
 #[test]
+fn a_turn_the_provider_failed_answers_the_prompt_with_an_error_naming_how() {
+    use crate::jsonrpc::{ErrorData, ProviderFailure};
+    use trogonai_harness_agent::finalization::PromptOutcome;
+
+    for (stop, failure) in [
+        (PromptOutcome::HttpError, ProviderFailure::HttpError),
+        (PromptOutcome::ProviderError, ProviderFailure::ProviderError),
+        (PromptOutcome::StreamInterrupted, ProviderFailure::StreamInterrupted),
+        (PromptOutcome::RecoveryStalled, ProviderFailure::RecoveryStalled),
+    ] {
+        let (_sink, mut context) = turn();
+        context.finalize_turn(TurnId::new(1), Failed, None);
+        context.record_stop(stop);
+
+        let TerminalOutcome::RpcError(error) = context.ending() else {
+            panic!(
+                "{stop:?} must answer with an error, not a stop reason: {:?}",
+                context.ending()
+            );
+        };
+        assert_eq!(error.data, Some(ErrorData::ProviderFailure(failure)), "{stop:?}");
+    }
+}
+
+#[test]
+fn a_turn_the_model_refused_still_ends_as_a_refusal() {
+    use trogonai_harness_agent::finalization::PromptOutcome;
+
+    let (_sink, mut context) = turn();
+    context.finalize_turn(TurnId::new(1), Failed, None);
+    context.record_stop(PromptOutcome::ContentFilter);
+
+    assert_eq!(
+        context.ending(),
+        TerminalOutcome::StopReason(StopReason::Refused),
+        "only a provider failure becomes an error"
+    );
+}
+
+#[test]
 fn a_plain_completion_leaves_the_stop_reason_the_turn_already_started_with() {
     let (_sink, mut context) = turn();
 
@@ -303,5 +343,37 @@ fn a_native_session_with_a_writable_log_commits_the_turn_to_it() {
             HistoryTurn::CompactedSummary(summary) if summary.summary == "a turn worth keeping"
         )),
         "the turn is in the runtime's own history regardless of the durable write"
+    );
+}
+
+#[test]
+fn a_retry_of_a_prompt_the_provider_failed_is_not_stored_as_a_refusal() {
+    use crate::prompt::handle_prompt::SharedTurn;
+    use trogonai_harness_agent::finalization::{PromptOutcome, TurnClosing};
+    use trogonai_harness_types::{AssistantHistoryTurn, ContentHash, OperationId, TurnOperation};
+
+    let committer = Rc::new(RecordingCommitter::default());
+    let mut state = server_state_writing(Collected::default());
+    state.active_session = Some(wasm_session(committer.clone() as Rc<dyn HistoryTurnCommitter>));
+    let handles = state.prompt_handles().expect("a session to run in");
+    let mut context = AcpContext::new(handles, CapturedTurnPolicy::captured_from(&dispatched()));
+    context.handles().lifecycle.name(TurnOperation {
+        id: OperationId::new("op-1").expect("an operation id"),
+        fingerprint: ContentHash::of(b"prompt"),
+        answer: None,
+    });
+    context.finalize_turn(TurnId::new(1), Failed, None);
+    context.record_stop(PromptOutcome::HttpError);
+    let shared = SharedTurn::new(Rc::new(RefCell::new(context)));
+
+    block_on(shared.propagate_history_turn(AssistantHistoryTurn::new(UserTurn::new("hi"), "").into()))
+        .expect("the committer accepts the turn");
+
+    let calls = committer.calls.borrow();
+    let operations = &calls[0].user().expect("a turn with a user").operations;
+    assert_eq!(operations.len(), 1, "the prompt's operation is kept");
+    assert_eq!(
+        operations[0].answer, None,
+        "an error is not stored as a result: stored as a refusal it would answer the retry with one"
     );
 }

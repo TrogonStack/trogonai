@@ -4,8 +4,10 @@
 //! is reported to a shell and to a document, but not into an open session,
 //! which was told about it when it failed to load.
 
+use crate::json::to_json;
+
 mod constants;
-use constants::{TERMINAL_SAFE_NO_CEILING, WRITE_CANNOT_FAIL};
+use constants::TERMINAL_SAFE_NO_CEILING;
 
 use crate::connected_providers::{write_connected_providers_json, write_connected_providers_text};
 use crate::mcp_local::McpLocalSnapshot;
@@ -295,7 +297,7 @@ impl<'a> StatusSnapshot<'a> {
             out.push_str(",\"connected_providers\":");
             write_connected_providers_json(out, &self.auth);
         }
-        write!(out, ",\"auth_refreshable\":{}", self.auth.refreshable()).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, ",\"auth_refreshable\":{}", self.auth.refreshable());
         if self.auth.is_expired() {
             out.push_str(",\"auth_expired\":true");
         }
@@ -329,9 +331,9 @@ impl<'a> StatusSnapshot<'a> {
         }
         out.push_str(",\"workspace\":");
         write_json_string(out, self.workspace_root);
-        write!(out, ",\"history_turns\":{}", self.history_turns).expect(WRITE_CANNOT_FAIL);
-        write!(out, ",\"session_permission_grants\":{}", self.session_permission_grants).expect(WRITE_CANNOT_FAIL);
-        write!(out, ",\"agent_step_limit\":{}", self.agent_step_limit).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, ",\"history_turns\":{}", self.history_turns);
+        let _ = write!(out, ",\"session_permission_grants\":{}", self.session_permission_grants);
+        let _ = write!(out, ",\"agent_step_limit\":{}", self.agent_step_limit);
         if let Some(mcp) = &self.mcp {
             out.push_str(",\"mcp\":");
             mcp.write_json(out);
@@ -341,57 +343,57 @@ impl<'a> StatusSnapshot<'a> {
 
     /// Every line but the last one's terminator.
     fn write_lines(&self, out: &mut String, prefix: &str, with_mcp_diagnostics: bool, mcp_prefix: Option<&str>) {
-        writeln!(out, "{prefix}model={}", self.model).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "{prefix}model={}", self.model);
         if let Some(origin) = self.model_origin {
-            writeln!(out, "{prefix}model_origin={}", origin.label()).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "{prefix}model_origin={}", origin.label());
         }
         if let Some(effort) = &self.effort {
-            writeln!(out, "{prefix}effort={}", effort.label()).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "{prefix}effort={}", effort.label());
         }
         if self.provider != ProviderId::Gateway {
-            writeln!(out, "{prefix}model_source={}", provider_catalog::label(&self.provider)).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "{prefix}model_source={}", provider_catalog::label(&self.provider));
         }
-        writeln!(out, "{prefix}update_channel={}", self.update_channel.label()).expect(WRITE_CANNOT_FAIL);
-        writeln!(out, "{prefix}build_channel={}", self.build_channel.label()).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "{prefix}update_channel={}", self.update_channel.label());
+        let _ = writeln!(out, "{prefix}build_channel={}", self.build_channel.label());
         if !self.build_revision.is_empty() {
-            writeln!(out, "{prefix}build_revision={}", self.build_revision).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "{prefix}build_revision={}", self.build_revision);
         }
         if with_mcp_diagnostics {
             if let Some(error_name) = self.mcp_config_error {
-                writeln!(out, "{prefix}mcp_config_error={error_name}").expect(WRITE_CANNOT_FAIL);
+                let _ = writeln!(out, "{prefix}mcp_config_error={error_name}");
             }
             if let Some(warning) = self.mcp_config_warning {
-                write!(out, "{prefix}mcp_config_warning={}", warning.cause.label()).expect(WRITE_CANNOT_FAIL);
+                let _ = write!(out, "{prefix}mcp_config_warning={}", warning.cause.label());
                 if let Some(key) = warning.key() {
-                    write!(out, " key=").expect(WRITE_CANNOT_FAIL);
+                    out.push_str(" key=");
                     write_terminal_safe(out, key);
                 }
-                writeln!(out, " additional_matches={}", warning.additional_matches).expect(WRITE_CANNOT_FAIL);
+                let _ = writeln!(out, " additional_matches={}", warning.additional_matches);
             }
         }
-        writeln!(out, "{prefix}auth={}", self.auth.active_source_label()).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "{prefix}auth={}", self.auth.active_source_label());
         if self.provider != ProviderId::Gateway {
-            write!(out, "{prefix}connected_providers=").expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, "{prefix}connected_providers=");
             write_connected_providers_text(out, &self.auth);
             out.push('\n');
         }
-        writeln!(out, "{prefix}auth_refreshable={}", self.auth.refreshable()).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "{prefix}auth_refreshable={}", self.auth.refreshable());
         if self.auth.is_expired() {
-            writeln!(out, "{prefix}auth_expired=true").expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "{prefix}auth_expired=true");
         }
         if let Some(help) = self.auth_help {
-            writeln!(out, "{prefix}auth_help={help}").expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "{prefix}auth_help={help}");
         }
         if let Some(team) = self.auth.team() {
-            writeln!(out, "{prefix}team={team}").expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "{prefix}team={team}");
         }
-        writeln!(out, "{prefix}permission_mode={}", self.permission_mode.display_label()).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "{prefix}permission_mode={}", self.permission_mode.display_label());
         if let Some(modes) = &self.modes {
-            write!(out, "{prefix}mode=").expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, "{prefix}mode=");
             write_terminal_safe(out, modes.current.id().as_str());
             out.push('\n');
             for mode in modes.registry.iter() {
-                write!(out, "{prefix}mode_option=").expect(WRITE_CANNOT_FAIL);
+                let _ = write!(out, "{prefix}mode_option=");
                 write_terminal_safe(out, mode.id().as_str());
                 out.push_str(" name=");
                 write_terminal_safe(out, mode.name());
@@ -400,15 +402,14 @@ impl<'a> StatusSnapshot<'a> {
                 out.push('\n');
             }
         }
-        writeln!(out, "{prefix}workspace={}", self.workspace_root).expect(WRITE_CANNOT_FAIL);
-        writeln!(out, "{prefix}history_turns={}", self.history_turns).expect(WRITE_CANNOT_FAIL);
-        writeln!(
+        let _ = writeln!(out, "{prefix}workspace={}", self.workspace_root);
+        let _ = writeln!(out, "{prefix}history_turns={}", self.history_turns);
+        let _ = writeln!(
             out,
             "{prefix}session_permission_grants={}",
             self.session_permission_grants
-        )
-        .expect(WRITE_CANNOT_FAIL);
-        write!(out, "{prefix}agent_step_limit={}", self.agent_step_limit).expect(WRITE_CANNOT_FAIL);
+        );
+        let _ = write!(out, "{prefix}agent_step_limit={}", self.agent_step_limit);
         if let Some(mcp_prefix) = mcp_prefix
             && let Some(mcp) = &self.mcp
         {
@@ -423,7 +424,7 @@ fn write_terminal_safe(out: &mut String, raw: &str) {
 }
 
 fn write_json_string(out: &mut String, value: &str) {
-    out.push_str(&serde_json::to_string(value).expect("a status field is always serializable"));
+    out.push_str(&to_json(value));
 }
 
 fn write_mcp_config_warning_json(out: &mut String, warning: &ProfileConfigWarning) {
@@ -439,7 +440,7 @@ fn write_mcp_config_warning_json(out: &mut String, warning: &ProfileConfigWarnin
         key: warning.key(),
         additional_matches: warning.additional_matches,
     };
-    out.push_str(&serde_json::to_string(&document).expect("an MCP config warning is always serializable"));
+    out.push_str(&to_json(&document));
 }
 
 #[cfg(test)]

@@ -1,0 +1,30 @@
+{
+ "repo": "tobymao/sqlglot",
+ "pr": 9361,
+ "issue": 9351,
+ "base": "69f4eca9ced8e1b85047677bf8fc39ff3c2a1c79",
+ "merge": "785366d6d18421914385bfb78acbd6f87fa1d4b2",
+ "srcdir": "",
+ "pytest": [
+  "tests/dialects/test_doris.py"
+ ],
+ "fail_to_pass": [
+  "tests.dialects.test_doris.TestDoris::test_doris",
+  "tests.dialects.test_doris.TestDoris::test_identity"
+ ],
+ "pass_to_pass": [
+  "tests.dialects.test_doris.TestDoris::test_analyze",
+  "tests.dialects.test_doris.TestDoris::test_array_filter",
+  "tests.dialects.test_doris.TestDoris::test_collect_set",
+  "tests.dialects.test_doris.TestDoris::test_date_add_sub",
+  "tests.dialects.test_doris.TestDoris::test_distributed",
+  "tests.dialects.test_doris.TestDoris::test_key",
+  "tests.dialects.test_doris.TestDoris::test_match",
+  "tests.dialects.test_doris.TestDoris::test_materialized_view_properties",
+  "tests.dialects.test_doris.TestDoris::test_partition",
+  "tests.dialects.test_doris.TestDoris::test_regex",
+  "tests.dialects.test_doris.TestDoris::test_rename_table",
+  "tests.dialects.test_doris.TestDoris::test_table_alias_conversion",
+  "tests.dialects.test_doris.TestDoris::test_time"
+ ]
+}

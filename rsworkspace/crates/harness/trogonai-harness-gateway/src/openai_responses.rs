@@ -31,7 +31,7 @@ use crate::responses_protocol::{ReplayLimits, write_input, write_tool_choice};
 use crate::responses_request::merge_instructions;
 use crate::responses_turn::{ResponsesTurn, framing_limits};
 use crate::stream_decode::{ProtocolReducer, bounded, decode_with};
-use crate::stream_failure::failure_kind;
+use crate::stream_failure::refusal_kind;
 use crate::wire::{ReasoningRequest, to_value};
 
 /// The conversation's input items, opened by the instructions as a `developer` message.
@@ -241,7 +241,7 @@ pub(crate) async fn open<T: HttpTransport>(
     if !response.is_success() {
         let refusal = read_refusal(timing, cancel, caller_deadline, response).await?;
         return Ok(OpenChatStream::Refused(ChatStreamFailure {
-            kind: failure_kind(refusal.status),
+            kind: refusal_kind(refusal.status, &refusal.raw),
             refused_with: Some(refusal.status),
             detail: refusal.redacted(credential),
             retry_after_seconds: refusal.retry_after_seconds,

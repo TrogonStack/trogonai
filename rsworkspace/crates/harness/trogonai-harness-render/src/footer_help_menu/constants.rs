@@ -1,4 +1,4 @@
-use super::SlashPresentationCategory;
+use trogonai_harness_commands::SlashPresentationCategory;
 
 pub(super) const ROOMY_HEADER_ROWS: u16 = 2;
 

@@ -217,6 +217,8 @@ pub enum TurnState<'a> {
         code: i64,
         /// What went wrong.
         message: &'a str,
+        /// What a client can act on without parsing `message`.
+        data: Option<&'a crate::jsonrpc::ErrorData>,
     },
 }
 
@@ -246,10 +248,18 @@ pub fn state_update(state: TurnState<'_>) -> String {
             out.push('}');
             out
         }
-        TurnState::Failed { code, message } => format!(
-            "{{\"sessionUpdate\":\"state_update\",\"state\":\"idle\",\"stopReason\":\"error\",\"error\":{{\"code\":{code},\"message\":{}}}}}",
-            quoted(message)
-        ),
+        TurnState::Failed { code, message, data } => {
+            let mut out = format!(
+                "{{\"sessionUpdate\":\"state_update\",\"state\":\"idle\",\"stopReason\":\"error\",\"error\":{{\"code\":{code},\"message\":{}",
+                quoted(message)
+            );
+            if let Some(data) = data {
+                out.push_str(",\"data\":");
+                data.render(&mut out);
+            }
+            out.push_str("}}");
+            out
+        }
     }
 }
 

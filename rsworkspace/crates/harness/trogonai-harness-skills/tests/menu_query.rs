@@ -1,4 +1,5 @@
 //! Public skill picker query and mention ownership regressions.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 use std::path::PathBuf;
 use trogonai_harness_skills::{
     SkillSource,

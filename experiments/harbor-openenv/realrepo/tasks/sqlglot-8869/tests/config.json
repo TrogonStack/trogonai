@@ -1,0 +1,21 @@
+{
+ "repo": "tobymao/sqlglot",
+ "pr": 8869,
+ "issue": 8867,
+ "base": "c9e673a2f18952ab82ed93b1fd34f3691161e5a6",
+ "merge": "8a524dfa1ea61f924afa0f58e0c16a1882410b71",
+ "srcdir": "",
+ "pytest": [
+  "tests/test_jsonpath.py"
+ ],
+ "fail_to_pass": [
+  "tests.test_jsonpath.TestJsonpath::test_non_decimal_index_raises_parse_error"
+ ],
+ "pass_to_pass": [
+  "tests.test_jsonpath.TestJsonpath::test_cts_file",
+  "tests.test_jsonpath.TestJsonpath::test_identity",
+  "tests.test_jsonpath.TestJsonpath::test_jsonpath",
+  "tests.test_jsonpath.TestJsonpath::test_unclosed_filter_raises_parse_error",
+  "tests.test_jsonpath.TestJsonpath::test_union_preserves_falsey_members"
+ ]
+}

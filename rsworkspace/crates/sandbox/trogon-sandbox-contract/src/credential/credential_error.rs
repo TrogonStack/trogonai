@@ -18,6 +18,9 @@ pub enum CredentialError {
     /// required fence is missing.
     #[error("policy fence refused: {message}")]
     PolicyFenceRefused { message: String },
+    /// The authorization server a grant request named is not the one pinned for its resource.
+    #[error("grant audience refused: {message}")]
+    AudienceMismatch { message: String },
     #[error("credential backend failed: {message}")]
     Backend { message: String },
 }

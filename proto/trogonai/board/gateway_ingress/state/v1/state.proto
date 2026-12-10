@@ -1,0 +1,27 @@
+edition = "2024";
+
+package trogonai.board.gateway_ingress.state.v1;
+
+import "trogonai/board/gateway_ingress/v1/events.proto";
+
+// GatewayBindingStateSnapshot is the complete rebuildable state of one
+// provider location's Board binding. An empty board_id means unbound.
+message GatewayBindingStateSnapshot {
+  trogonai.board.gateway_ingress.v1.ProviderIntegration integration = 1;
+  trogonai.board.gateway_ingress.v1.ProviderLocation location = 2;
+  string board_id = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// GatewayIngressStateSnapshot is the complete rebuildable poison record state
+// of one gateway integration.
+message GatewayIngressStateSnapshot {
+  trogonai.board.gateway_ingress.v1.ProviderIntegration integration = 1;
+  repeated GatewayPoisonRecord poison_records = 2;
+}
+
+message GatewayPoisonRecord {
+  string delivery_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string subject = 2 [features.field_presence = LEGACY_REQUIRED];
+  string reason = 3 [features.field_presence = LEGACY_REQUIRED];
+  string payload_sha256 = 4 [features.field_presence = LEGACY_REQUIRED];
+}

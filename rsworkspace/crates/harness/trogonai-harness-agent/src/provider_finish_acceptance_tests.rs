@@ -264,52 +264,11 @@ fn a_length_limited_answer_without_calls_retains_its_presentation_tag_and_text()
 }
 
 #[test]
-fn an_empty_length_limited_reply_retries_once_with_a_bounded_limit() {
-    let rig = Rig::new();
-    let provider = Finishing::with(vec![
-        vec![finished(None, FinishReason::Length)],
-        vec![finished(Some("Recovered answer"), FinishReason::Stop)],
-    ]);
-    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
-        .unwrap();
-    let requests = provider.requests.lock().unwrap();
-    assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].options.max_output_tokens, None);
-    assert_eq!(requests[1].options.max_output_tokens, Some(32_768));
-    assert!(
-        rig.said
-            .operational()
-            .iter()
-            .any(|line| line.contains("Retrying with a higher limit"))
-    );
-    assert_eq!(
-        rig.closing.finished.lock().unwrap()[0].turn.assistant_text(),
-        Some("Recovered answer")
-    );
-}
-
-#[test]
-fn a_twice_empty_length_limited_reply_says_why_instead_of_done() {
-    let rig = Rig::new();
-    let provider = Finishing::with(vec![
-        vec![finished(None, FinishReason::Length)],
-        vec![finished(None, FinishReason::Length)],
-    ]);
-    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
-        .unwrap();
-    assert_eq!(provider.requests.lock().unwrap().len(), 2);
-    assert_eq!(
-        rig.closing.finished.lock().unwrap()[0].turn.assistant_text(),
-        Some("The reply ran out of output tokens before any text.")
-    );
-    assert!(!rig.said.operational().iter().any(|line| line.trim() == "Done."));
-}
-
-#[test]
-fn an_empty_length_retry_respects_the_context_window_and_catalog_limit() {
-    for (window, advertised, expected_requests, expected_limit) in [
-        (Some(65_536), None, 2, Some(8_192)),
-        (Some(200_000), Some(8_000), 1, Some(8_000)),
+fn a_route_without_a_catalog_limit_asks_for_a_bounded_reply() {
+    for (window, advertised, expected) in [
+        (None, None, Some(32_768)),
+        (Some(65_536), None, Some(8_192)),
+        (Some(200_000), Some(8_000), Some(8_000)),
     ] {
         let mut rig = Rig::new();
         rig.catalog.capabilities = Some(Capabilities::resolve(
@@ -320,59 +279,27 @@ fn an_empty_length_retry_respects_the_context_window_and_catalog_limit() {
                 ..Default::default()
             }),
         ));
-        let provider = Finishing::with(vec![
-            vec![finished(Some(" \t\n"), FinishReason::Length)],
-            vec![finished(Some("Recovered answer"), FinishReason::Stop)],
-        ]);
+        let provider = Finishing::with(vec![vec![finished(Some("Answer"), FinishReason::Stop)]]);
         rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
             .unwrap();
         let requests = provider.requests.lock().unwrap();
-        assert_eq!(requests.len(), expected_requests);
-        assert_eq!(requests.last().unwrap().options.max_output_tokens, expected_limit);
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].options.max_output_tokens, expected, "window {window:?}");
     }
 }
 
 #[test]
-fn an_empty_length_reply_on_codex_is_not_retried() {
+fn an_empty_length_limited_reply_says_why_instead_of_done() {
     let rig = Rig::new();
-    let mut job = a_named_job();
-    job.provider = trogonai_harness_types::ProviderId::Codex;
     let provider = Finishing::with(vec![vec![finished(None, FinishReason::Length)]]);
-    rig.run(&a_config(), &job, &Serving(provider.clone())).unwrap();
+    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
+        .unwrap();
     assert_eq!(provider.requests.lock().unwrap().len(), 1);
     assert_eq!(
         rig.closing.finished.lock().unwrap()[0].turn.assistant_text(),
         Some("The reply ran out of output tokens before any text.")
     );
-}
-
-#[test]
-fn the_empty_length_retry_is_spent_once_across_later_tool_steps() {
-    let rig = Rig::new();
-    let provider = Finishing::with(vec![
-        vec![finished(None, FinishReason::Length)],
-        vec![StreamEvent::Finished(Box::new(ProviderCompletion {
-            tool_calls: vec![provider_call()],
-            ..answering(None, FinishReason::ToolCalls)
-        }))],
-        vec![finished(None, FinishReason::Length)],
-    ]);
-    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
-        .unwrap();
-    let requests = provider.requests.lock().unwrap();
-    assert_eq!(requests.len(), 3);
-    assert_eq!(requests[1].options.max_output_tokens, Some(32_768));
-    assert_eq!(requests[2].options.max_output_tokens, Some(32_768));
-}
-
-#[test]
-fn an_empty_length_reply_cannot_retry_past_the_step_budget() {
-    let rig = Rig::new();
-    let mut config = a_config();
-    config.steps.limit = trogonai_harness_config::MaxAgentSteps::from_count(1);
-    let provider = Finishing::with(vec![vec![finished(None, FinishReason::Length)]]);
-    rig.run(&config, &a_named_job(), &Serving(provider.clone())).unwrap();
-    assert_eq!(provider.requests.lock().unwrap().len(), 1);
+    assert!(!rig.said.operational().iter().any(|line| line.trim() == "Done."));
 }
 
 #[test]
@@ -393,32 +320,6 @@ fn an_empty_limited_provider_replay_keeps_the_explanation_in_durable_history() {
 }
 
 #[test]
-fn a_catalog_limit_arriving_before_the_empty_retry_overrides_its_fallback_limit() {
-    let rig = Rig::new();
-    rig.catalog.transitions.borrow_mut().extend([
-        Capabilities::default(),
-        Capabilities::default(),
-        Capabilities::resolve(
-            "rust/fixture1",
-            Some(&trogonai_harness_gateway::GatewayMetadata {
-                context_window: std::num::NonZeroU32::new(200_000),
-                max_output_tokens: std::num::NonZeroU32::new(8_000),
-                ..Default::default()
-            }),
-        ),
-    ]);
-    let provider = Finishing::with(vec![
-        vec![finished(None, FinishReason::Length)],
-        vec![finished(Some("Recovered answer"), FinishReason::Stop)],
-    ]);
-    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
-        .unwrap();
-    let requests = provider.requests.lock().unwrap();
-    assert_eq!(requests.len(), 2);
-    assert_eq!(requests[1].options.max_output_tokens, Some(8_000));
-}
-
-#[test]
 fn a_cut_off_local_call_is_resent_without_entering_history_or_running() {
     let mut rig = Rig::new();
     // Nothing runs: the tools only have to be there to be called.
@@ -426,6 +327,17 @@ fn a_cut_off_local_call_is_resent_without_entering_history_or_running() {
         &trogonai_harness_host::memory::MemoryFileSystem::new(),
         "/w",
     );
+    // The cut-off reply is resent at a lower effort the catalog offers.
+    rig.catalog.capabilities = Some(Capabilities::resolve(
+        "rust/test1",
+        Some(&trogonai_harness_gateway::GatewayMetadata {
+            reasoning: trogonai_harness_gateway::Reasoning::declared(
+                true,
+                trogonai_harness_gateway::ReasoningEfforts::new(["low".parse().unwrap(), "high".parse().unwrap()]),
+            ),
+            ..Default::default()
+        }),
+    ));
     let reports = Arc::new(ReplyUsageRecorder::default());
     rig.usage = Some(reports.clone());
     let first_usage = trogonai_harness_types::ProviderUsage {
@@ -699,6 +611,46 @@ fn a_wrapping_up_turn_spends_its_last_step_summarizing_without_tools_and_complet
     let kept = finished[0].turn.assistant_text().unwrap_or_default();
     assert!(kept.starts_with(WRAP_UP_SUMMARY), "{kept}");
     assert!(kept.ends_with(crate::runtime_config::STEP_LIMIT_WRAP_UP_MARK), "{kept}");
+}
+
+#[test]
+fn a_turn_with_a_step_limit_is_told_it_before_the_wrap_up() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.steps =
+        crate::runtime_config::StepBudget::of(trogonai_harness_config::MaxAgentSteps::from_count(3)).wrapping_up();
+    let provider = Finishing::with(vec![
+        provider_step("p-1"),
+        provider_step("p-2"),
+        vec![finished(Some(WRAP_UP_SUMMARY), FinishReason::Stop)],
+    ]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    let requests = provider.requests.lock().unwrap();
+    let step_notes = |request: &ProviderRequest| {
+        request
+            .messages
+            .iter()
+            .filter(|message| {
+                message
+                    .content()
+                    .is_some_and(|content| content.contains("steps for this task"))
+            })
+            .count()
+    };
+    assert!(
+        requests[0].messages.iter().any(|message| message
+            .content()
+            .is_some_and(|content| content.contains("You have 2 steps for this task"))),
+        "the first step is told the limit"
+    );
+    assert_eq!(
+        step_notes(&requests[1]),
+        1,
+        "a note is not repeated before the wind-down"
+    );
+    assert_eq!(step_notes(&requests[2]), 1, "the wrap-up adds no step note of its own");
 }
 
 #[test]

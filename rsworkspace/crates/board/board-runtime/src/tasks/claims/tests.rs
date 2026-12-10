@@ -4,6 +4,7 @@ use board_domain::{
     board::{BoardAction, BoardCommand},
     thread::{Content, Labels},
 };
+use std::time::Duration;
 
 #[tokio::test]
 async fn receiver_fence_races_delayed_grant_at_the_same_thread_position() {
@@ -233,4 +234,176 @@ async fn overflowing_lease_rejects_new_claims_and_retires_existing_pins() {
             .attempts(),
         0
     );
+}
+
+const RETENTION_BOARD: &str = "brd-01jd0000000000000000000000";
+const FIRST_TASK: &str = "thr-01jd0000000000000000000001";
+const SECOND_TASK: &str = "thr-01jd0000000000000000000002";
+const LONG_RETENTION: Duration = Duration::from_secs(3600);
+
+async fn board_with_tasks(store: &Store, tasks: &[&str]) -> Vec<u64> {
+    store
+        .board(&BoardCommand {
+            board_id: RETENTION_BOARD.into(),
+            action: BoardAction::Create {
+                name: "retention".into(),
+            },
+        })
+        .await
+        .unwrap();
+    let mut revisions = Vec::new();
+    for task in tasks {
+        let created = store
+            .thread(
+                RETENTION_BOARD,
+                &ThreadCommand {
+                    actor: "planner".into(),
+                    thread_id: (*task).into(),
+                    actor_profile: None,
+                    actor_is_workload: false,
+                    can_write_locked: false,
+                    idempotency_key: None,
+                    action: ThreadAction::CreateTask {
+                        channel: "dev".into(),
+                        content: Content::default(),
+                        labels: Labels::new(),
+                        needs: Default::default(),
+                        assignee: None,
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        revisions.push(created.state.root().unwrap().revision);
+    }
+    revisions
+}
+
+fn claim_request(key: &str) -> ClaimNext {
+    ClaimNext {
+        actor: "worker".into(),
+        channel: "dev".into(),
+        labels: Default::default(),
+        lease_ms: 60_000,
+        wait_ms: 0,
+        idempotency_key: key.into(),
+    }
+}
+
+async fn claim_subject_count(store: &Store) -> usize {
+    let mut subjects = store
+        .stream()
+        .info_with_subjects(claim_subject(RETENTION_BOARD, "*"))
+        .await
+        .unwrap();
+    let mut count = 0;
+    while let Some(subject) = subjects.next().await {
+        subject.unwrap();
+        count += 1;
+    }
+    count
+}
+
+#[tokio::test]
+async fn retention_purges_won_claims_only_after_the_window() {
+    let server = Server::start().await;
+    let store = Store::open(server.jetstream().await).await.unwrap();
+    board_with_tasks(&store, &[FIRST_TASK]).await;
+    let queue = TaskQueue::open(&store).await.unwrap();
+    let req = claim_request("won");
+    let id = claim_id(&req).unwrap();
+    assert_eq!(
+        queue.claim_next(RETENTION_BOARD, &req).await.unwrap().unwrap().0,
+        FIRST_TASK
+    );
+
+    let recent = queue
+        .purge_settled_claims(RETENTION_BOARD, LONG_RETENTION)
+        .await
+        .unwrap();
+    assert_eq!(recent, ClaimRetention { purged: 0, retained: 1 });
+    assert!(matches!(
+        queue.claim_state(RETENTION_BOARD, &id).await.unwrap().0,
+        TaskClaimState::Won { .. }
+    ));
+
+    let settled = queue
+        .purge_settled_claims(RETENTION_BOARD, Duration::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(settled, ClaimRetention { purged: 1, retained: 0 });
+    assert_eq!(
+        queue.claim_state(RETENTION_BOARD, &id).await.unwrap(),
+        (TaskClaimState::Empty, 0)
+    );
+    assert_eq!(claim_subject_count(&store).await, 0);
+}
+
+#[tokio::test]
+async fn retention_keeps_open_and_pinned_claims() {
+    let server = Server::start().await;
+    let store = Store::open(server.jetstream().await).await.unwrap();
+    let revisions = board_with_tasks(&store, &[FIRST_TASK]).await;
+    let queue = TaskQueue::open(&store).await.unwrap();
+    let open = claim_request("open");
+    let open_id = claim_id(&open).unwrap();
+    queue
+        .open_claim(RETENTION_BOARD, &open_id, "unused", &open, Opening::Existing)
+        .await
+        .unwrap();
+    let pinned = claim_request("pinned");
+    let pinned_id = claim_id(&pinned).unwrap();
+    queue
+        .open_claim(RETENTION_BOARD, &pinned_id, "unused", &pinned, Opening::Existing)
+        .await
+        .unwrap();
+    queue
+        .advance_claim(
+            RETENTION_BOARD,
+            &pinned_id,
+            v1::ClaimPinned {
+                attempt: 1,
+                thread: FIRST_TASK.into(),
+                root_revision: revisions[0],
+                now_ms: 1,
+            },
+        )
+        .await
+        .unwrap();
+
+    let report = queue
+        .purge_settled_claims(RETENTION_BOARD, Duration::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(report, ClaimRetention { purged: 0, retained: 2 });
+    assert!(matches!(
+        queue.claim_state(RETENTION_BOARD, &open_id).await.unwrap().0,
+        TaskClaimState::Idle { last_attempt: 0, .. }
+    ));
+    assert!(matches!(
+        queue.claim_state(RETENTION_BOARD, &pinned_id).await.unwrap().0,
+        TaskClaimState::Pinned { .. }
+    ));
+    assert_eq!(claim_subject_count(&store).await, 2);
+}
+
+#[tokio::test]
+async fn retention_lets_a_purged_key_open_a_fresh_claim() {
+    let server = Server::start().await;
+    let store = Store::open(server.jetstream().await).await.unwrap();
+    board_with_tasks(&store, &[FIRST_TASK, SECOND_TASK]).await;
+    let queue = TaskQueue::open(&store).await.unwrap();
+    let req = claim_request("reused");
+    let id = claim_id(&req).unwrap();
+    let first = queue.claim_next(RETENTION_BOARD, &req).await.unwrap().unwrap().0;
+    queue.purge_settled_claims_tenant(Duration::ZERO).await.unwrap();
+
+    let second = queue.claim_next(RETENTION_BOARD, &req).await.unwrap().unwrap().0;
+    assert_ne!(first, second);
+    let (state, _) = queue.claim_state(RETENTION_BOARD, &id).await.unwrap();
+    let TaskClaimState::Won { request, pin } = state else {
+        panic!("expected a won claim, got {state:?}");
+    };
+    assert_eq!(request, opening(&req));
+    assert_eq!((pin.attempt, pin.thread.as_str()), (1, second.as_str()));
 }

@@ -445,6 +445,10 @@ impl<T: HttpTransport> GatewayProvider<T> {
                 outcome,
             }) {
                 SetupAction::Succeed => {
+                    #[expect(
+                        clippy::expect_used,
+                        reason = "`decide_setup` answers `Succeed` only for `SetupOutcome::Succeeded`, which is built only beside a response"
+                    )]
                     let response = answered.expect("a setup that succeeded is holding its response");
                     if attempt < limit
                         && !response.is_success()
@@ -866,6 +870,7 @@ fn decode(
                     {
                         state.completion.succeed();
                     }
+                    state.exhausted = true;
                     state.body.take();
                 }
                 return Some((Ok(event), state));
@@ -873,11 +878,10 @@ fn decode(
             if state.exhausted {
                 return None;
             }
+            // Every path that drops the body also marks the stream exhausted.
+            let body = state.body.as_mut()?;
             let chunk_result = if let Some(watch) = state.stall_watch.as_mut() {
-                match watch
-                    .next_chunk(state.body.as_mut().expect("an active response body"))
-                    .await
-                {
+                match watch.next_chunk(body).await {
                     Ok(chunk) => chunk,
                     Err(error) => {
                         state.exhausted = true;
@@ -886,7 +890,7 @@ fn decode(
                     }
                 }
             } else {
-                state.body.as_mut().expect("an active response body").next().await
+                body.next().await
             };
             let pushed = match chunk_result {
                 Some(Ok(chunk)) => {

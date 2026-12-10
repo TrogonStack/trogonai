@@ -33,7 +33,7 @@ impl ScratchDir {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_nanos());
         let ordinal = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!("trogonai-session-usage-lock-bounds-{label}-{stamp}-{ordinal}"));
+        let root = std::env::temp_dir().join(format!("trogonai-usage-ledger-lock-bounds-{label}-{stamp}-{ordinal}"));
         std::fs::create_dir_all(&root).expect("the platform temp root is writable");
         Self { root }
     }

@@ -9,6 +9,12 @@ fn pull() -> CredentialScope {
     }
 }
 
+fn api_key_scope() -> CredentialScope {
+    CredentialScope::ApiKey {
+        host: "api.example.com".to_string(),
+    }
+}
+
 fn value(material: &CredentialMaterial, scope: &CredentialScope) -> Result<String, Box<dyn Error>> {
     Ok(material.issue_for_scope(scope)?.expose_secret().to_string())
 }
@@ -54,6 +60,9 @@ fn each_kind_yields_its_token_for_the_matching_scope() -> Result<(), Box<dyn Err
     };
     assert_eq!(value(&daytona, &daytona_scope)?, "d");
 
+    let api_key = CredentialMaterial::ApiKey { key: "k".to_string() };
+    assert_eq!(value(&api_key, &api_key_scope())?, "k");
+
     let azure = CredentialMaterial::AzureServicePrincipal {
         client_id: "c".to_string(),
         client_secret: "s".to_string(),
@@ -91,6 +100,33 @@ fn a_mismatched_scope_is_refused() {
 }
 
 #[test]
+fn an_api_key_issues_only_for_the_api_key_scope() {
+    let api_key = CredentialMaterial::ApiKey { key: "k".to_string() };
+    assert_eq!(
+        api_key.issue_for_scope(&pull()).err(),
+        Some(CredentialMaterialError::ScopeMismatch)
+    );
+    let daytona_scope = CredentialScope::DaytonaApi {
+        workspace_id: "w".to_string(),
+    };
+    assert_eq!(
+        api_key.issue_for_scope(&daytona_scope).err(),
+        Some(CredentialMaterialError::ScopeMismatch)
+    );
+    for other in [
+        CredentialMaterial::RegistryToken { token: "t".to_string() },
+        CredentialMaterial::DaytonaApi {
+            api_token: "t".to_string(),
+        },
+    ] {
+        assert_eq!(
+            other.issue_for_scope(&api_key_scope()).err(),
+            Some(CredentialMaterialError::ScopeMismatch)
+        );
+    }
+}
+
+#[test]
 fn debug_names_the_kind_and_hides_every_secret() {
     let all = [
         CredentialMaterial::RegistryBasic {
@@ -108,6 +144,9 @@ fn debug_names_the_kind_and_hides_every_secret() {
         CredentialMaterial::DaytonaApi {
             api_token: "hunter2".to_string(),
         },
+        CredentialMaterial::ApiKey {
+            key: "hunter2".to_string(),
+        },
         CredentialMaterial::AzureServicePrincipal {
             client_id: "hunter2".to_string(),
             client_secret: "hunter2".to_string(),
@@ -122,6 +161,7 @@ fn debug_names_the_kind_and_hides_every_secret() {
         "RegistryToken",
         "S3Keys",
         "DaytonaApi",
+        "ApiKey",
         "AzureServicePrincipal",
         "SshGateway",
     ];

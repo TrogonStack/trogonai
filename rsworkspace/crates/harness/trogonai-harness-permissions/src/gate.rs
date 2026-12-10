@@ -12,6 +12,7 @@ use trogonai_harness_contracts::mutation::{MutationInput, is_mutation_tool};
 use trogonai_harness_contracts::permission::ResolvedReadDecision as Read;
 use trogonai_harness_workspace::WorkspaceRoot;
 
+use crate::credential_path::holds_credentials;
 use crate::grant::SessionGrants;
 use crate::mutation::{FileTargetPolicy, FileTargetPreparer, evaluate_prepared};
 use crate::projection::RuleProjection;
@@ -302,6 +303,7 @@ impl PermissionGate for RuleGate {
         }
         match decision {
             RuleDecision::Ask => Read::NeedsApproval,
+            RuleDecision::None if holds_credentials(std::path::Path::new(path)) => Read::NeedsApproval,
             RuleDecision::None => Read::Unspecified,
             RuleDecision::Deny => Read::Deny,
             RuleDecision::Allow => Read::Allow,

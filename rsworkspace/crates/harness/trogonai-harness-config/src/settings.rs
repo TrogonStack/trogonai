@@ -129,7 +129,8 @@ pub struct Settings {
     /// Whether, before the first turn of a new session, a model call checks the
     /// project notes against what the user said in the sessions since they were
     /// last checked, and rewrites them. Only meaningful with `project_notes`.
-    /// Unset means off.
+    /// Unset means on: the first turn waits for the check, and a wrong line left
+    /// in the notes is otherwise acted on before anything corrects it.
     pub notes_review: Option<bool>,
     /// Whether an idle session re-sends its last request shortly before an
     /// Anthropic provider's five-minute prompt cache expires, so the next turn

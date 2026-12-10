@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! Configured routes deliver events and stop without waiting for HTTP EOF.
 
 use std::collections::BTreeMap;

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use trogonai_harness_agent::attempt_loop::{TurnCredential, TurnProviders};
 use trogonai_harness_agent::context_contract::InitialContextInput;
-use trogonai_harness_agent::finalization::{TurnClosing, TurnClosingError};
+use trogonai_harness_agent::finalization::{PromptOutcome, TurnClosing, TurnClosingError};
 use trogonai_harness_agent::gateway_step::TurnAccounting;
 use trogonai_harness_agent::lifecycle::LifecycleContext;
 use trogonai_harness_agent::local_usage::LocalUsage;
@@ -446,6 +446,23 @@ impl<Transport> RecoveryCheckpointStore for SharedTurn<Transport> {
     }
 }
 
+impl<Transport: HttpTransport + Clone + 'static> SharedTurn<Transport> {
+    /// The session's MCP catalog and this step's advertisement, when native MCP is admitted.
+    fn admitted_mcp_catalog(
+        &self,
+    ) -> Option<(
+        super::mcp_catalog::SessionMcpCatalog<Transport>,
+        super::mcp_catalog::StepMcpAdvertisement,
+    )> {
+        let turn = self.turn.borrow();
+        turn.native_mcp_admission.as_ref()?;
+        Some((
+            super::mcp_catalog::SessionMcpCatalog::new(turn.handles().clone(), turn.captured().clone()),
+            turn.mcp_advertisement.clone(),
+        ))
+    }
+}
+
 #[async_trait(?Send)]
 impl<Transport: HttpTransport + Clone + 'static> ToolExecutor for SharedTurn<Transport> {
     async fn resolve_unselected_mcp_tool(
@@ -455,15 +472,8 @@ impl<Transport: HttpTransport + Clone + 'static> ToolExecutor for SharedTurn<Tra
         Option<trogonai_harness_agent::tool_contracts::SelectedDynamicTool>,
         trogonai_harness_agent::runtime_deps::ToolInquiryFailed,
     > {
-        let (catalog, advertisement) = {
-            let turn = self.turn.borrow();
-            if turn.native_mcp_admission.is_none() {
-                return Ok(None);
-            }
-            (
-                super::mcp_catalog::SessionMcpCatalog::new(turn.handles().clone(), turn.captured().clone()),
-                turn.mcp_advertisement.clone(),
-            )
+        let Some((catalog, advertisement)) = self.admitted_mcp_catalog() else {
+            return Ok(None);
         };
         let answer = trogonai_harness_mcp::runtime::DynamicToolCatalog::schema_for(
             &catalog,
@@ -487,6 +497,40 @@ impl<Transport: HttpTransport + Clone + 'static> ToolExecutor for SharedTurn<Tra
             schema_json: payload.model_output,
             mcp_binding: payload.binding,
         }))
+    }
+
+    async fn upfront_mcp_tools(&self) -> trogonai_harness_agent::tool_contracts::UpfrontMcpTools {
+        let Some((catalog, advertisement)) = self.admitted_mcp_catalog() else {
+            return trogonai_harness_agent::tool_contracts::UpfrontMcpTools::default();
+        };
+        let upfront = catalog.upfront_tools().await;
+        let mut offered = trogonai_harness_agent::tool_contracts::UpfrontMcpTools {
+            tools: Vec::new(),
+            complete: upfront.complete,
+        };
+        for tool in upfront.tools {
+            let Ok(name) = ToolName::new(tool.name.as_str()) else {
+                offered.complete = false;
+                continue;
+            };
+            let payload = trogonai_harness_mcp::runtime::SchemaPayload {
+                model_output: tool.schema_json,
+                notice: None,
+                binding: tool.mcp_binding,
+            };
+            if let Ok(true) = advertisement.record_resolved(&name, &payload) {
+                offered
+                    .tools
+                    .push(trogonai_harness_agent::tool_contracts::SelectedDynamicTool {
+                        name: tool.name,
+                        schema_json: payload.model_output,
+                        mcp_binding: payload.binding,
+                    });
+            } else {
+                offered.complete = false;
+            }
+        }
+        offered
     }
 
     /// See [`ToolCallExecutionPrelude`] for why the two synchronous halves cannot be collapsed
@@ -562,6 +606,10 @@ impl<Transport> ToolLifecycleSink for SharedTurn<Transport> {
 
 #[async_trait(?Send)]
 impl<Transport> TurnClosing for SharedTurn<Transport> {
+    fn record_stop(&self, outcome: PromptOutcome) {
+        self.turn.borrow_mut().record_stop(outcome);
+    }
+
     async fn finalize_turn(
         &self,
         turn: TurnId,
@@ -585,7 +633,7 @@ impl<Transport> TurnClosing for SharedTurn<Transport> {
 
     async fn propagate_history_turn(&self, turn: HistoryTurn) -> Result<(), TurnClosingError> {
         let mut turn_ctx = self.detached();
-        turn_ctx.set_stop_reason(self.turn.borrow().stop_reason());
+        turn_ctx.take_ending_of(&self.turn.borrow());
         turn_ctx
             .propagate_history_turn(turn)
             .await

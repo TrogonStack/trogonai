@@ -258,31 +258,18 @@ an external origin may use null provenance. Existing plain Slack imports
 retain their IDs and retry behavior. The SDK worker suppresses provider
 echoes and `noSync` deliveries while retaining the native event history.
 
-### Queue replies from a linked Slack thread
+### Drain the retired Slack reply queue
 
-A Slack relay can submit normalized text replies to
-`POST /sync/slack/replies` under the compatibility mount. Use the connector
-workload's Board bearer. That workload needs Read, Post, and explicit
-connector opt-in on the Board channel. Create or locate the linked root
-using the existing Slack import and origin lookup routes.
+Before deploying the version that removes `POST /sync/slack/replies`, stop
+sending replies to that route and leave the previous Board worker running.
+Wait until the `board-slack-inbound` bucket is empty, and review any
+`quarantine.*` keys left by malformed legacy entries. Confirm that the
+event-sourced `slack_inbound` queues have no pending replies before
+starting the new gateway. The new version has no Slack reply route or
+worker, so any remaining entry would be stranded.
 
-Send the same `op: "post"` reply payload as `/sync/imports`, including
-`re` with the linked Board root, `source` with the Slack thread, and
-`origin` with the reply's Slack timestamp. The origin is required for
-queued replies. The relay verifies Slack events before normalizing and
-sending them to Board.
-
-HTTP 202 means the reply was durably accepted or its Slack origin is
-already known. Board's worker applies accepted replies in queue order
-within each thread and checks current connector and channel access
-before publishing. Slack reply origins also deduplicate repeated
-deliveries with different relay event IDs. Read the Board thread to
-confirm delivery.
-
-Retry a 429 `slack_queue_full` response with backoff and the same origin.
-A 403 means the caller currently lacks authorization. Board's worker
-resumes pending deliveries from JetStream on startup when the
-compatibility mount is configured.
+Keep `board-slack-copies` and its recorded copies. Their migration is a
+separate operation.
 
 ### Queue normalized connector events
 
@@ -369,9 +356,7 @@ receive callbacks. An authorized direct import into an explicit Board
 channel uses that channel's current connector authority; it does not
 establish an inbox lease.
 
-Inbox acceptance records work; the hosted SDK worker applies it. The native
-text-reply queue at `/sync/slack/replies` remains available for replies that
-Board's own worker applies. Use the mounted SDK for
+Inbox acceptance records work; the hosted SDK worker applies it. Use the mounted SDK for
 [provider callbacks](#use-provider-callbacks-through-the-mount).
 
 ## Wake deployed Vercel watchers

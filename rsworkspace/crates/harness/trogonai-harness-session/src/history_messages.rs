@@ -352,7 +352,7 @@ fn append_history_messages_impl_with_steering(
                 });
             }
             HistoryTurn::Assistant(entry) => {
-                messages.push(user_message(&entry.user));
+                messages.push(user_message(&entry.user, &entry.execution));
                 append_execution_memory_messages_with_steering(messages, &entry.execution, steering);
                 if !entry.assistant.is_empty() || entry.provider_replay.is_some() {
                     messages.push(Message::Assistant {
@@ -365,7 +365,7 @@ fn append_history_messages_impl_with_steering(
                 append_file_evidence(messages, &entry.execution);
             }
             HistoryTurn::Interrupted(entry) => {
-                messages.push(user_message(&entry.user));
+                messages.push(user_message(&entry.user, &entry.execution));
                 append_execution_memory_messages_with_steering(messages, &entry.execution, steering);
                 if let Some(tool_call) = entry.in_flight_call() {
                     messages.push(Message::assistant(
@@ -431,10 +431,14 @@ fn select_budgeted_history_turns(history: &[HistoryTurn], budget: HistoryBudget)
     (cut > 0).then(|| (0..history.len()).map(|index| index >= cut).collect())
 }
 
-/// What the person asked, with whatever they attached to it.
-fn user_message(user: &UserTurn) -> Message {
+/// What the person asked, with whatever they attached to it and the
+/// instructions of the skills they named, as the turn first sent it.
+fn user_message(user: &UserTurn, execution: &ExecutionMemory) -> Message {
     Message::User {
-        content: user.text.clone(),
+        content: trogonai_harness_types::context_note::prompt_with_skills(
+            &user.text,
+            trogonai_harness_types::context_note::named_skill_text(&execution.context_notes).unwrap_or_default(),
+        ),
         images: user.images.clone(),
     }
 }

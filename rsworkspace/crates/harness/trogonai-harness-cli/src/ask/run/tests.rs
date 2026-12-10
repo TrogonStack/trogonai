@@ -7095,7 +7095,15 @@ fn a_model_reaches_an_mcp_tool_by_way_of_capability_search() {
             "--yolo".to_owned(),
             "what does the docs server offer".to_owned(),
         ],
-        config_deps.config(&resolver),
+        crate::ask::run::Config {
+            // This test reaches its tool by search; the scripted server answers one catalog read
+            // per step, so nothing may be offered up front.
+            context_limit_overrides: vec![trogonai_harness_config::context_limits::LimitOverride {
+                name: trogonai_harness_config::context_limits::Name::McpUpfrontSchemaBytes,
+                limit: trogonai_harness_config::context_limits::Limit::Bytes(0),
+            }],
+            ..config_deps.config(&resolver)
+        },
         deps,
     )
     .unwrap_or_else(|error| {

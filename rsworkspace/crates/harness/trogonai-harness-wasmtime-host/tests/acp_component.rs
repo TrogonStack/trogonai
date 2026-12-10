@@ -410,7 +410,7 @@ async fn core_composed_with_the_shipped_definition_runs_it_with_no_host_source()
 
     let shipped = trogonai_harness_agent::builtin_prompt::AgentDefinition::builtin();
     assert_eq!(system_prompt, shipped.system_prompt());
-    assert!(request.contains(shipped.policy().turn_guidance()));
+    assert!(request.contains(shipped.policy().shared().turn_guidance()));
     Ok(())
 }
 

@@ -99,8 +99,10 @@ native adapter).
 
 `definitions.wit` lets the host serve the guest's agent definition one named
 part at a time: the system prompt sections (`identity`, `workspace`,
-`source-routing`, `interaction`, `safety`, `tools-and-verification`) and
-`turn-guidance`. The guest asks for every part once when it starts; a part
+`source-routing`, `interaction`, `safety`, `tools-and-verification`),
+`turn-guidance`, and `finish-review`, which a headless `ask` run's final
+answer is sent back with after a long turn that changed files (empty turns the
+review off). The guest asks for every part once when it starts; a part
 the host does not serve is left out, and any error stops startup. A host that
 installs no source runs the guest with no system prompt, as before this
 import existed; `BuiltinDefinitions` serves the agent's shipped definition.
@@ -121,6 +123,17 @@ The native agent (`ask`, `acp`, and the TUI) reads the same layout from
 `TROGONAI_AGENT_DEFINITIONS=./agent`. It reads the directory once at
 startup and refuses to start when the directory is missing or a part cannot
 be read.
+
+The native agent also reads two optional layers that replace parts for some
+models only ([ADR#0103](../../docs/adr/0103-model-differences-live-in-profiles-and-guidance-stays-shared-unless-measured.md)):
+`families/<family>/<part>.md`, where the family is `anthropic`, `openai`,
+`gemini`, `grok`, `zai` or `unknown`, and `models/<model id>/<part>.md`,
+where a model id with slashes is a nested path. A model's own parts win over
+its family's, and its family's over the directory's own. Each turn runs under
+the parts for the model it is sent to. An empty
+`models/<model id>/finish-review.md` turns the finish review off for that
+model alone, which suits a strong model: on two of them it rarely fired and
+almost never led to an edit (see `experiments/harness-benchmarks/lean-prompt`).
 
 The definition can also travel inside the component instead of coming from
 the host. `trogonai-definitions-builtin.wasm` exports `definitions` and serves

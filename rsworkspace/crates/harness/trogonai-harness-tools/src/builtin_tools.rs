@@ -16,11 +16,12 @@ use crate::skill::SkillTool;
 
 mod constants;
 pub use constants::READ_ONLY_TOOL_NAMES;
+use constants::READ_ONLY_TOOLS;
 
 /// [`READ_ONLY_TOOL_NAMES`] as the set the modes ask.
 #[must_use]
 pub fn read_only_tools() -> ReadOnlyTools {
-    ReadOnlyTools::only(constants::READ_ONLY_TOOLS)
+    ReadOnlyTools::only(READ_ONLY_TOOLS)
 }
 
 /// Every tool the runtime can run, in the order the product declares them.

@@ -19,7 +19,7 @@ use crate::wire::{TextPart, ToolUseReference, to_value};
 mod constants;
 pub use crate::anthropic_replay::REPLAY_FIELD;
 pub(crate) use crate::anthropic_replay::write_replay;
-pub use constants::{DEFAULT_MAX_TOKENS, THINKING_BINDING_BETA};
+pub use constants::{DEFAULT_MAX_TOKENS, SERVER_SIDE_FALLBACK_BETA, THINKING_BINDING_BETA};
 use constants::{EMPTY_ERROR_RESULT, MAX_NAME_BYTES};
 
 /// The `anthropic-version` header value a provider sends.
@@ -112,6 +112,20 @@ pub enum ThinkingMode {
     Omitted,
 }
 
+/// Whether a request a safety classifier declines is answered by another model.
+///
+/// Off unless a model's definition turns it on: a person paying for one model
+/// has not agreed to be answered by a different one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RefusalFallback {
+    /// The declined turn ends as a refusal.
+    #[default]
+    Off,
+    /// The API retries the request on the model it picks for the refusal's
+    /// category.
+    ServerDefault,
+}
+
 /// Per-provider options of the Anthropic Messages protocol.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AnthropicMessagesOptions {
@@ -134,6 +148,8 @@ pub struct Options {
     pub thinking: ThinkingMode,
     /// What to ask about thinking the API can no longer verify.
     pub thinking_binding: ThinkingBinding,
+    /// Whether a declined request is answered by another model.
+    pub refusal_fallback: RefusalFallback,
     /// How long the cache entries the request writes live.
     pub cache_ttl: CacheTtl,
     /// The model's output cap, when its metadata names one.
@@ -255,10 +271,19 @@ pub fn build_request(input: &RequestData, options: &Options) -> Encode<EncodedRe
         request.insert("system".to_owned(), Value::Array(system));
     }
 
-    let (written, carries_thinking) = write_messages(messages, &projection, &input.images, options)?;
+    let (written, carries_thinking, carries_fallback) = write_messages(messages, &projection, &input.images, options)?;
+    let mut betas = betas(options.thinking, options.thinking_binding, options.refusal_fallback);
+    // A turn another model took over is sent back with its fallback block,
+    // which the API takes only under the beta, even once the model has
+    // stopped opting in.
+    if carries_fallback && options.refusal_fallback != RefusalFallback::ServerDefault {
+        betas.push(SERVER_SIDE_FALLBACK_BETA);
+    }
     request.insert("messages".to_owned(), Value::Array(written));
 
-    let betas = betas(options.thinking, options.thinking_binding);
+    if options.refusal_fallback == RefusalFallback::ServerDefault {
+        request.insert("fallbacks".to_owned(), Value::from("default"));
+    }
     if options.thinking == ThinkingMode::Adaptive {
         let thinking = Thinking {
             kind: "adaptive",
@@ -295,13 +320,16 @@ pub fn build_request(input: &RequestData, options: &Options) -> Encode<EncodedRe
 /// The beta names a request needs, which depend on the provider and the
 /// model and not on the conversation.
 #[must_use]
-pub(crate) fn betas(thinking: ThinkingMode, binding: ThinkingBinding) -> Vec<&'static str> {
+pub(crate) fn betas(thinking: ThinkingMode, binding: ThinkingBinding, fallback: RefusalFallback) -> Vec<&'static str> {
+    let mut betas = Vec::new();
     // The binding control only exists on adaptive thinking.
     if thinking == ThinkingMode::Adaptive && binding == ThinkingBinding::DropMismatched {
-        vec![THINKING_BINDING_BETA]
-    } else {
-        Vec::new()
+        betas.push(THINKING_BINDING_BETA);
     }
+    if fallback == RefusalFallback::ServerDefault {
+        betas.push(SERVER_SIDE_FALLBACK_BETA);
+    }
+    betas
 }
 
 fn mark_cached(block: &mut Value, ttl: CacheTtl) {
@@ -433,7 +461,7 @@ fn write_messages(
     projection: &ToolCallProjection,
     images: &VerifiedImages,
     options: &Options,
-) -> Encode<(Vec<Value>, bool)> {
+) -> Encode<(Vec<Value>, bool, bool)> {
     // Each saved document is parsed once, here.
     let mut saved: Vec<Option<Vec<ReplayBlock>>> = messages.iter().map(saved_blocks).collect();
     // Thinking sent back must be an unbroken run. A turn whose saved blocks
@@ -451,6 +479,7 @@ fn write_messages(
 
     let mut turns: Vec<Turn> = Vec::new();
     let mut carries_thinking = false;
+    let mut carries_fallback = false;
     for (index, message) in messages.iter().enumerate() {
         let wire_role = if message.role() == Role::Assistant {
             Role::Assistant
@@ -474,6 +503,13 @@ fn write_messages(
                                 ReplayBlock::Thinking(value) => {
                                     if index >= first_faithful {
                                         carries_thinking = true;
+                                        blocks.push(value);
+                                    }
+                                }
+                                // Sent wherever the thinking around it is.
+                                ReplayBlock::Fallback(value) => {
+                                    if index >= first_faithful {
+                                        carries_fallback = true;
                                         blocks.push(value);
                                     }
                                 }
@@ -582,7 +618,11 @@ fn write_messages(
     if !bounded {
         return Err(AnthropicMessagesProtocolError::PromptNotUserBounded);
     }
-    Ok((turns.into_iter().map(Turn::finish).collect(), carries_thinking))
+    Ok((
+        turns.into_iter().map(Turn::finish).collect(),
+        carries_thinking,
+        carries_fallback,
+    ))
 }
 
 fn is_assistant_turn(message: &Message) -> bool {
@@ -674,6 +714,9 @@ enum ReplayBlock {
     Text(Value),
     /// A reference to one of the message's calls, by id.
     ToolUse(String),
+    /// A `fallback` block, verbatim: where another model took over the
+    /// turn. The API reads its position to check the thinking around it.
+    Fallback(Value),
 }
 
 struct ReplayDocument {
@@ -744,6 +787,8 @@ fn parse_replay(raw: &str) -> Result<ReplayDocument, ChatCompletionsProtocolErro
             "thinking" if text_field("thinking") && text_field("signature") => ReplayBlock::Thinking(block),
             "redacted_thinking" if text_field("data") => ReplayBlock::Thinking(block),
             "text" if text_field("text") => ReplayBlock::Text(block),
+            // Kept as the API sent it, as the reducer saved it.
+            "fallback" => ReplayBlock::Fallback(block),
             "tool_use" => {
                 let id = block.get("id").and_then(Value::as_str).ok_or(INVALID)?;
                 // References appear once each, in the order the calls were made.
@@ -796,7 +841,7 @@ pub fn project_replay(
         .content
         .into_iter()
         .filter_map(|block| match block {
-            ReplayBlock::Thinking(value) => Some(value),
+            ReplayBlock::Thinking(value) | ReplayBlock::Fallback(value) => Some(value),
             ReplayBlock::Text(value) => include_text.then_some(value),
             ReplayBlock::ToolUse(id) => calls.iter().any(|call| call.id.as_str() == id).then(|| {
                 to_value(&ToolUseReference {

@@ -23,7 +23,8 @@ use trogonai_harness_text::{
 use crate::access_policy::Target;
 use crate::features::tools;
 use crate::runtime::{
-    DirectorySearch, DirectoryServer, DirectoryTool, SearchResult, SelectedTool, ToolSchemaResult, ValidationResult,
+    DirectorySearch, DirectoryServer, DirectoryTool, SearchResult, SelectedTool, ToolSchemaResult, UpfrontTools,
+    ValidationResult,
 };
 use crate::server_runtime::access_guard::{AccessError, OperationAccessGuard};
 use crate::server_runtime::access_view::RevokedTools;
@@ -46,6 +47,7 @@ use crate::server_runtime::lookup::{Reach, lookup_tool};
 use crate::server_runtime::selected_schema::{self, Limits as SchemaLimits};
 use crate::server_runtime::server::McpServer;
 use crate::server_runtime::tool_binding::binding_for_snapshot;
+use crate::server_runtime::tool_rendering::model_schema::without_restated_titles;
 use crate::server_runtime::tool_rendering::{
     ContextBound, SearchSelection, render_search_notice_with_schemas, render_search_result_with_schemas,
 };
@@ -608,7 +610,8 @@ fn directory_tool(tool: &McpTool, detail: SearchDetail) -> DirectoryTool {
         name: tool.prefixed_name.clone(),
         server: tool.server_name.clone(),
         description: tool.description.clone(),
-        input_schema_json: (detail == SearchDetail::Schema).then(|| tool.input_schema_json.clone()),
+        input_schema_json: (detail == SearchDetail::Schema)
+            .then(|| without_restated_titles(&tool.input_schema_json).into_owned()),
     }
 }
 
@@ -652,6 +655,95 @@ pub async fn directory_servers<'reader>(
         .collect();
     guard.refresh().await?;
     Ok(servers)
+}
+
+/// The tools a turn should offer from its first request, selected, in catalog order, and
+/// whether they are every tool search could find.
+///
+/// Each reachable server is taken whole or not at all: every tool it lists when their
+/// rendered schemas fit in what is left of `budget` bytes, none otherwise, so a model never
+/// sees half a server and wonders where the rest went. A server left out stays behind search.
+///
+/// A tool list that is fixed from the first request keeps the provider's prompt cache: each
+/// tool search that adds to the list mid-turn changes the start of every later request, and
+/// with it everything the cache had.
+///
+/// The schemas are rendered and bound as a search's picks are, from the one catalog read this
+/// query makes, so offering a server's tools costs one refresh rather than one per tool.
+///
+/// The answer is complete only when no server was left out: one over budget, one whose schema
+/// would not render, and one not reachable yet (connecting, failed, or held back) could all
+/// still be found by search, so any of them keeps search on offer.
+///
+/// # Errors
+///
+/// [`QueryError`] when the caller may not ask, or when a catalog could not be
+/// brought up to date.
+pub async fn upfront_tools<'reader>(
+    watched: &mut [WatchedServer<'reader>],
+    budget: usize,
+    bounds: SchemaBounds<'_>,
+    mut query: ToolQuery<'_, 'reader>,
+) -> Result<UpfrontTools, QueryError> {
+    if watched.is_empty() || budget == 0 {
+        return Ok(UpfrontTools {
+            tools: Vec::new(),
+            complete: watched.is_empty(),
+        });
+    }
+    let Some(mut guard) = admit_all(watched, &mut query).await? else {
+        return Ok(UpfrontTools::default());
+    };
+    let runtime_generation = query.connect.access.runtime_generation;
+    let mut left = budget;
+    let mut offered = UpfrontTools {
+        tools: Vec::new(),
+        complete: true,
+    };
+    for server in watched.iter().map(|watched| &watched.server) {
+        if !reachable_server(server, &guard) {
+            offered.complete = false;
+            continue;
+        }
+        let mut tools = Vec::new();
+        let mut bytes = 0;
+        let mut fits = true;
+        for tool in &server.connection.tool_catalog.tools {
+            if !listable_tool(tool, &guard, query.revoked) {
+                continue;
+            }
+            let projection = selected_schema::project(
+                tool,
+                server.connection.instructions.as_deref(),
+                SchemaLimits {
+                    server_instructions: bounds.instructions,
+                    selected_schema: bounds.schema,
+                },
+            );
+            let ToolSchemaResult::Selected(payload) = projection else {
+                fits = false;
+                break;
+            };
+            bytes += payload.model_output.len();
+            if bytes > left {
+                fits = false;
+                break;
+            }
+            tools.push(SelectedTool {
+                name: tool.prefixed_name.clone(),
+                schema_json: payload.model_output,
+                mcp_binding: Some(binding_for_snapshot(runtime_generation, server, tool)),
+            });
+        }
+        if !fits {
+            offered.complete = false;
+            continue;
+        }
+        left -= bytes;
+        offered.tools.append(&mut tools);
+    }
+    guard.refresh().await?;
+    Ok(offered)
 }
 
 /// The published tools that answer a program's search, as data, best first.

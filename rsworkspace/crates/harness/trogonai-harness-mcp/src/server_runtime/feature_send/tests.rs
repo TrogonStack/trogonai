@@ -137,7 +137,7 @@ fn credentials(token: &str) -> Credentials {
         endpoint: ENDPOINT.to_owned(),
         resource: ENDPOINT.to_owned(),
         issuer: "https://auth.example.com".to_owned(),
-        client_id: "client-123".to_owned(),
+        client_id: Some("client-123".to_owned()),
         client_secret: None,
         access_token: Credential::new(token).expect("a token"),
         refresh_token: None,
@@ -145,7 +145,7 @@ fn credentials(token: &str) -> Credentials {
         token_type: "Bearer".to_owned(),
         token_endpoint_auth_method: "none".to_owned(),
         expires_at_ms: 3_600_000,
-        authorization_endpoint: "https://auth.example.com/authorize".to_owned(),
+        authorization_endpoint: Some("https://auth.example.com/authorize".to_owned()),
         token_endpoint: "https://auth.example.com/token".to_owned(),
         revocation_endpoint: None,
     }

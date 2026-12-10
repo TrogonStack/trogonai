@@ -8,7 +8,8 @@ use trogonai_harness_types::HttpStatus;
 use trogonai_harness_types::provider::{ProviderId, ProviderSelection};
 
 use crate::anthropic_messages_protocol::{
-    AnthropicMessagesOptions, AnthropicMessagesProtocolError, EncodedRequest, Options, betas, build_request,
+    AnthropicMessagesOptions, AnthropicMessagesProtocolError, EncodedRequest, Options, RefusalFallback, ThinkingMode,
+    betas, build_request,
 };
 use crate::anthropic_messages_reducer::{AnthropicReducer, failure_kind_for_error_type};
 use crate::chat_stream_types::{
@@ -31,6 +32,7 @@ pub(crate) fn encode(
     replay_thinking: bool,
 ) -> Result<EncodedRequest, AnthropicMessagesProtocolError> {
     let metadata = spec.model(input.model.as_str());
+    let (thinking, refusal_fallback) = model_settings(spec, input);
     build_request(
         input,
         &Options {
@@ -39,13 +41,22 @@ pub(crate) fn encode(
                 model: input.model.clone(),
             },
             supports_vision: metadata.and_then(|metadata| metadata.supports_vision).unwrap_or(false),
-            thinking: metadata.map(|metadata| metadata.thinking).unwrap_or_default(),
+            thinking,
             thinking_binding: options.thinking_binding,
+            refusal_fallback,
             cache_ttl: options.cache_ttl,
             model_max_tokens: metadata.and_then(|metadata| metadata.max_output_tokens),
             replay_thinking,
         },
     )
+}
+
+/// What the request's model is set to on this provider: how it thinks, and
+/// whether a refusal falls back to another model.
+fn model_settings(spec: &ConfiguredProviderSpec, input: &RequestData) -> (ThinkingMode, RefusalFallback) {
+    spec.model(input.model.as_str())
+        .map(|metadata| (metadata.thinking, metadata.refusal_fallback))
+        .unwrap_or_default()
 }
 
 fn request(
@@ -108,12 +119,10 @@ pub(crate) async fn open<T: HttpTransport>(
         // depends on are worked out; nothing is encoded to be thrown away.
         Some(payload) => EncodedRequest {
             body: payload.to_owned(),
-            betas: betas(
-                spec.model(input.model.as_str())
-                    .map(|metadata| metadata.thinking)
-                    .unwrap_or_default(),
-                options.thinking_binding,
-            ),
+            betas: {
+                let (thinking, refusal_fallback) = model_settings(spec, input);
+                betas(thinking, options.thinking_binding, refusal_fallback)
+            },
             carries_thinking: false,
         },
         None => encode(spec, options, provider_id, input, true)?,

@@ -11,8 +11,8 @@ pub use constants::REPLAY_FIELD;
 
 /// Writes the replay document for one settled assistant turn.
 ///
-/// `blocks` are `thinking`, `redacted_thinking`, `text` and `tool_use`
-/// reference blocks in wire order. A turn that produced no thinking saves an
+/// `blocks` are `thinking`, `redacted_thinking`, `text`, `fallback` and
+/// `tool_use` reference blocks in wire order. A turn that produced no thinking saves an
 /// empty document: there is nothing to send back, but the record that nothing
 /// was lost keeps later turns' thinking sendable.
 #[must_use]
@@ -24,7 +24,12 @@ pub(crate) fn write_replay(blocks: Vec<Value>, ids: &[String]) -> String {
         )
     });
     let kept: &[Value] = if thinks { &blocks } else { &[] };
-    serde_json::to_string(&SavedReplay { blocks: kept, ids }).expect("a replay document serializes")
+    #[expect(
+        clippy::expect_used,
+        reason = "JSON values and strings under string keys always serialize as JSON"
+    )]
+    let encoded = serde_json::to_string(&SavedReplay { blocks: kept, ids }).expect("a replay document serializes");
+    encoded
 }
 
 /// The saved document: the blocks under this route's key and the call ids beside them, under keys

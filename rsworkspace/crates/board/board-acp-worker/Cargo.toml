@@ -21,11 +21,17 @@ board-client = { workspace = true }
 clap = { workspace = true, features = ["env"] }
 connectrpc = { workspace = true }
 humantime = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+opentelemetry = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "time"] }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 trogon-nats = { workspace = true }
+trogon-sandbox-client = { workspace = true }
+trogon-sandbox-contract = { workspace = true }
 trogon-std = { workspace = true, features = ["signal"] }
 trogon-telemetry = { workspace = true }
 ulid = { workspace = true }
@@ -36,6 +42,5 @@ axum = { workspace = true, features = ["http2"] }
 board-domain = { workspace = true }
 board-runtime = { workspace = true, features = ["test-support"] }
 board-server = { workspace = true }
-opentelemetry = { workspace = true }
-serde_json = { workspace = true }
 trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-std = { workspace = true, features = ["signal", "test-support"] }

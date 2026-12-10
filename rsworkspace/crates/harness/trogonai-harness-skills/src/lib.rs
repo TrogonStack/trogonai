@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! Skills: prompt fragments a workspace ships, and the rules for reading them.
 //!
 //! [`contract`] does no I/O beyond one bounded prefix read, and borrows every
@@ -79,7 +80,7 @@ pub use menu::{
 pub use preparation::{
     CallPreparation, MissingSkillLocation, MissingSkillLocationError, PreparedSkill, prepare_identity,
 };
-pub use prompt_section::{PromptSection, build_prompt_section};
+pub use prompt_section::{PromptSection, build_prompt_section, omits_skills};
 pub use reference::{ExplicitSelection, collect_explicit_skill_selections, match_explicit_skill_indices};
 pub use resource::{
     SkillResourceError, open_skill_resource, read_skill_resource, read_skill_resource_with_ceiling,
@@ -100,6 +101,3 @@ pub use skill_prompt::{
 pub use skill_use::skill_use;
 pub use summary::{SkillSummaryStyles, list_skills_summary, list_skills_summary_styled};
 pub use turn_hint::turn_hint;
-
-mod constants;
-pub(crate) use constants::WRITE_CANNOT_FAIL;

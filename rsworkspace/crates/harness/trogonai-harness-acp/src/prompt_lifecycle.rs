@@ -310,6 +310,7 @@ fn ended_state(outcome: &TerminalOutcome) -> TurnState<'_> {
         TerminalOutcome::RpcError(error) => TurnState::Failed {
             code: error.code,
             message: &error.message,
+            data: error.data.as_ref(),
         },
         TerminalOutcome::Response(_) => TurnState::Ended {
             reason: StopReason::EndTurn,

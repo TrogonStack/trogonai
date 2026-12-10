@@ -1,3 +1,4 @@
+#![allow(clippy::panic)]
 //! Provider entry points retain quota evidence before formatting diagnostics.
 
 use std::collections::BTreeMap;

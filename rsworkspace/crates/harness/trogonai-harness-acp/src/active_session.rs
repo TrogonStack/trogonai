@@ -17,7 +17,7 @@ use trogonai_harness_host::CancelToken;
 use trogonai_harness_permissions::grant::SessionGrants;
 use trogonai_harness_permissions::rule::PermissionRuleSet;
 use trogonai_harness_session::NativeWritableSession;
-use trogonai_harness_session::durable_state::DurableSessionState;
+use trogonai_harness_session::durable_state::{DurableSessionState, RecoveryCheckpoint};
 use trogonai_harness_session::runtime::SessionRuntime;
 use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_tooling::limits::OutputLimit;
@@ -382,7 +382,7 @@ impl ActiveSessionState {
         Ok(state)
     }
 
-    fn restore_journal_progress(&self, state: &trogonai_harness_agent::portable_journal::JournalState) {
+    pub(crate) fn restore_journal_progress(&self, state: &trogonai_harness_agent::portable_journal::JournalState) {
         let steers = state
             .pending_inputs()
             .filter(|input| input.input.kind == trogonai_harness_agent::portable_journal::InputKind::Steer)
@@ -521,6 +521,20 @@ impl ActiveSessionState {
 
     /// Admits prompts knowing the operations this stored session already ran.
     fn remembering_operations(mut self) -> Self {
+        let kept = self.log.try_lock().and_then(|log| kept_checkpoint(&self, log.as_ref()));
+        self.execution_policy = self.policy_remembering(kept);
+        self
+    }
+
+    /// Admits prompts knowing the operations of `open`, the turn the
+    /// session's journal holds open, as well as those its history ran.
+    pub(crate) fn remember_open_turn(&mut self, open: RecoveryCheckpoint) {
+        self.execution_policy = self.policy_remembering(Some(open));
+    }
+
+    /// A policy knowing the operations the history ran, and those of the
+    /// turn `open` left unfinished.
+    fn policy_remembering(&self, open: Option<RecoveryCheckpoint>) -> Rc<dyn ExecutionPolicy> {
         let mut operations: Vec<TurnOperation> = self
             .runtime
             .borrow()
@@ -534,13 +548,10 @@ impl ActiveSessionState {
         operations.reverse();
         // A turn in the history is over, so nothing is left to resume.
         give_up(&mut operations);
-        if let Some(log) = self.log.try_lock()
-            && let Some(checkpoint) = kept_checkpoint(&self, log.as_ref())
-        {
-            operations.extend(checkpoint.user.operations);
+        if let Some(open) = open {
+            operations.extend(open.user.operations);
         }
-        self.execution_policy = Rc::new(MemoryExecutionPolicy::remembering(operations));
-        self
+        Rc::new(MemoryExecutionPolicy::remembering(operations))
     }
 
     /// Answers a retry of each operation `user`'s turn settled, when another

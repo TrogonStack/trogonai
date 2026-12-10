@@ -6,6 +6,7 @@ use board_runtime::{Store, access::Caller};
 use connectrpc::{ConnectError, ErrorCode, RequestContext};
 use std::{borrow::Cow, sync::Arc};
 pub mod auth;
+pub mod gateway_ingress;
 mod inspector_sync;
 mod preview;
 pub mod reactors;
@@ -38,12 +39,6 @@ impl Gateway {
                 }),
             },
         )
-    }
-
-    pub async fn tick_slack_replies(&self, board: &str) -> anyhow::Result<()> {
-        self.store
-            .tick_slack_replies(board, async |owner| self.auth.recall(&self.store, board, owner).await)
-            .await
     }
 
     pub async fn caller(&self, ctx: &RequestContext, board_id: &str) -> Result<Caller, ConnectError> {

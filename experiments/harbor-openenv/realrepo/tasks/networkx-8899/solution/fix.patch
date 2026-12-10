@@ -1,0 +1,20 @@
+diff --git a/networkx/algorithms/link_analysis/hits_alg.py b/networkx/algorithms/link_analysis/hits_alg.py
+index f21b56c90e9e0143ebf85dd39ae4dbdd213b7e15..c03473f5ac3f917ac5bd3c69cca677e0a8c93407 100644
+--- a/networkx/algorithms/link_analysis/hits_alg.py
++++ b/networkx/algorithms/link_analysis/hits_alg.py
+@@ -288,11 +288,13 @@ def _hits_numpy(G, normalized=True):
+     # Hub matrix
+     H = adj_ary @ adj_ary.T
+     e, ev = np.linalg.eigh(H)
+-    h = ev[:, np.argmax(e)]  # eigenvector corresponding to the maximum eigenvalue
++    # eigenvector for the maximum eigenvalue. All same sign by Perron-Frob. Make sign +.
++    h = np.abs(ev[:, np.argmax(e)])
+     # Authority matrix
+     A = adj_ary.T @ adj_ary
+     e, ev = np.linalg.eigh(A)
+-    a = ev[:, np.argmax(e)]  # eigenvector corresponding to the maximum eigenvalue
++    # eigenvector for the maximum eigenvalue. All same sign by Perron-Frob. Make sign +.
++    a = np.abs(ev[:, np.argmax(e)])
+     if normalized:
+         h /= h.sum()
+         a /= a.sum()

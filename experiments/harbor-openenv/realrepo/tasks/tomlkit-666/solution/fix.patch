@@ -1,0 +1,35 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index d36550d8585f62df87ad318554bee7caac377648..b213c9352e2fd993aedbd47d1ecfebf74dbbd160 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,10 @@
+ 
+ ## [Unreleased]
+ 
++### Changed
++
++- Speed up repeated array appends by keeping existing indexes instead of rebuilding them.
++
+ ### Fixed
+ 
+ - Arithmetic and `replace()` results for `Integer`, `Float`, `String`, `DateTime`, `Date` and `Time` no longer share the original item's `Trivia`, so changing the result's comment or indentation no longer rewrites the item still stored in the document.
+diff --git a/tomlkit/items.py b/tomlkit/items.py
+index a73fab8af93fe0478ea63b8695db939ea7e45fc9..e84a40e4116ee6f81c39e9594c885763e1ca28cc 100644
+--- a/tomlkit/items.py
++++ b/tomlkit/items.py
+@@ -1701,7 +1701,14 @@ class Array(Item, _CustomList):  # type: ignore[type-arg]
+             indent = Whitespace(default_indent)
+         new_item = _ArrayItemGroup(value=it, indent=indent, comma=comma)
+         self._value.insert(idx, new_item)
+-        self._reindex()
++        if (
++            pos >= length
++            and len(self._index_map) == length
++            and not isinstance(it, (Comment, Whitespace, Null))
++        ):
++            self._index_map[length] = idx
++        else:
++            self._reindex()
+ 
+     def __delitem__(self, key: int | slice) -> None:  # type: ignore[override]
+         length = len(self)

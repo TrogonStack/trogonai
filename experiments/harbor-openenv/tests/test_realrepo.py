@@ -30,8 +30,8 @@ grade = load("realrepo_grade", TEMPLATE / "tests" / "grade.py")
 generate = load("realrepo_generate", REALREPO / "generate.py")
 
 
-def test_suite_has_the_fifteen_clean_tasks() -> None:
-    assert len(TASKS) == 15
+def test_suite_has_the_fifty_six_clean_tasks() -> None:
+    assert len(TASKS) == 56
     assert {p.name for p in TASKS}.isdisjoint(generate.EXCLUDED)
 
 
@@ -179,3 +179,66 @@ def test_adopt_changes_keeps_only_package_source(tmp_path: Path, srcdir: str) ->
     assert (base / pkg / "tests" / "test_core.py").read_text() == "t"
     assert not (base / "conftest.py").exists()
     assert not (base / "pytest").exists()
+
+
+def test_adopt_changes_decides_before_writing(tmp_path: Path) -> None:
+    base = tree(tmp_path / "base", {"lib/__init__.py": "", "lib/core.py": "bug"})
+    agent = tree(tmp_path / "agent", {"lib/core.py": "fixed"})
+
+    changes = grade.adopt_changes(agent, base, "")
+
+    assert changes == {"adopted": ["lib/__init__.py", "lib/core.py"], "ignored": []}
+    assert (base / "lib" / "core.py").read_text() == "fixed"
+
+
+summarize = load("realrepo_summarize", REALREPO / "summarize.py")
+
+
+def rows(harness: str, rewards: dict[str, list[float | None]]) -> list[str]:
+    return [
+        json.dumps({"harness": harness, "task": task, "reward": reward})
+        for task, values in rewards.items()
+        for reward in values
+    ]
+
+
+def test_summarize_load_drops_excluded_tasks_and_fails_crashed_trials() -> None:
+    excluded = next(iter(generate.EXCLUDED))
+    outcomes, dropped = summarize.load(
+        rows("a", {"t1": [1.0, None, 0.0], excluded: [1.0]}), set(generate.EXCLUDED)
+    )
+    assert outcomes == {"a": {"t1": [1.0, 0.0, 0.0]}}
+    assert dropped == {excluded: 1}
+
+
+def test_summarize_pass_rate_interval_stays_within_zero_and_one() -> None:
+    tasks = [f"t{i}" for i in range(6)]
+    outcomes, _ = summarize.load(
+        rows("rare", {t: [1.0 if i == 0 else 0.0] for i, t in enumerate(tasks)}),
+        set(),
+    )
+    assert summarize.arms(outcomes)["rare"].low == 0.0
+
+
+def test_summarize_pairs_arms_on_shared_tasks() -> None:
+    tasks = [f"t{i}" for i in range(6)]
+    outcomes, _ = summarize.load(
+        rows("always", {t: [1.0, 1.0] for t in tasks})
+        + rows("never", {t: [0.0, 0.0] for t in tasks + ["only-never"]})
+        + rows(
+            "half",
+            {t: [1.0, 0.0] if i % 2 else [1.0, 1.0] for i, t in enumerate(tasks)},
+        ),
+        set(),
+    )
+    arms = summarize.arms(outcomes)
+    assert arms["always"] == (1.0, 0.0, 1.0, 1.0, 6)
+    assert arms["never"].tasks == 7
+
+    pairs = summarize.pairs(outcomes)
+    assert pairs[("always", "never")] == (1.0, 0.0, 1.0, 1.0, 6)
+    # always - half: per-task gaps 0, .5, 0, .5, 0, .5
+    gap = pairs[("always", "half")]
+    assert gap.mean == pytest.approx(0.25)
+    assert gap.se == pytest.approx(0.5 * 0.5477 / 6**0.5, rel=1e-3)
+    assert gap.low == pytest.approx(0.25 - 2.571 * gap.se)

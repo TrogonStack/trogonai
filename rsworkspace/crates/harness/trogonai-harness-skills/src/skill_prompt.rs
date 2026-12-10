@@ -9,7 +9,6 @@ use trogonai_harness_text::ModelScalar;
 use trogonai_harness_text::boundary::prefix_by_bytes;
 use trogonai_harness_tooling::model_output::{model_projection_preserves_text, prepare_sanitized_output};
 
-use crate::WRITE_CANNOT_FAIL;
 use crate::contract::{MAX_NAME_BYTES, SkillLocations};
 use crate::diagnostic::{SkillDiagnostic, SkillDiagnosticScope, diagnostic_summary};
 use crate::prompt_section::CATALOG_NOTICE_NAME_COUNT;
@@ -126,8 +125,7 @@ fn catalog_namespace(skills: &[&Skill]) -> u64 {
             hash.update(value.as_bytes());
         }
     }
-    let digest = hash.finalize();
-    u64::from_le_bytes(digest[..8].try_into().expect("8 byte digest prefix"))
+    hash.finalize().first_chunk().copied().map_or(0, u64::from_le_bytes)
 }
 
 struct SkillPromptBudget {
@@ -438,7 +436,7 @@ fn uri_component_escape(value: &str) -> String {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
             out.push(byte as char);
         } else {
-            write!(out, "%{byte:02X}").expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, "%{byte:02X}");
         }
     }
     out
@@ -457,27 +455,25 @@ fn build_notice(
 ) -> Option<String> {
     let mut notice = String::new();
     if description_shortened > 0 {
-        writeln!(
+        let _ = writeln!(
             notice,
             "[context] skill descriptions shortened: {description_shortened}; source={}",
             description_limit.source.label()
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
     }
     if catalog_shortened > 0 {
-        writeln!(
+        let _ = writeln!(
             notice,
             "[context] skill catalog shortened {catalog_shortened} descriptions: effective={} {} source={}",
             budget.limit,
             if budget.characters { "characters" } else { "bytes" },
             catalog_limit.source.label()
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
     }
     let omitted = &skills[retained..];
     if !omitted.is_empty() {
         let shown = omitted.len().min(CATALOG_NOTICE_NAME_COUNT);
-        write!(notice, "[context] skill catalog omitted {} entries (", omitted.len()).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(notice, "[context] skill catalog omitted {} entries (", omitted.len());
         for (relative_index, skill) in omitted[..shown].iter().enumerate() {
             if relative_index > 0 {
                 notice.push_str(", ");
@@ -488,16 +484,15 @@ fn build_notice(
             if shown > 0 {
                 notice.push_str(", ");
             }
-            write!(notice, "+{} more", omitted.len() - shown).expect(WRITE_CANNOT_FAIL);
+            let _ = write!(notice, "+{} more", omitted.len() - shown);
         }
-        writeln!(
+        let _ = writeln!(
             notice,
             "): effective={} {} source={}",
             budget.limit,
             if budget.characters { "characters" } else { "bytes" },
             catalog_limit.source.label()
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
     }
     (!notice.is_empty()).then_some(notice)
 }

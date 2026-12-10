@@ -76,5 +76,24 @@ pub const fn failure_kind(status: HttpStatus) -> StreamFailureKind {
     }
 }
 
+/// Maps a refused request to the failure kind a stream reports, reading the
+/// body where the status alone would mislead: a gateway that does not know the
+/// model id can answer `502` with code `model_not_found`, and sending the same
+/// request again cannot pass.
+#[must_use]
+pub(crate) fn refusal_kind(status: HttpStatus, body: &str) -> StreamFailureKind {
+    let names_missing_model = serde_json::from_str::<serde_json::Value>(body).is_ok_and(|value| {
+        value.get("error").is_some_and(|error| {
+            ["code", "type"]
+                .iter()
+                .any(|field| error.get(field).and_then(serde_json::Value::as_str) == Some("model_not_found"))
+        })
+    });
+    if names_missing_model {
+        return StreamFailureKind::InvalidRequest;
+    }
+    failure_kind(status)
+}
+
 #[cfg(test)]
 mod tests;

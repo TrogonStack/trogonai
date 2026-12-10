@@ -188,10 +188,52 @@ impl Schedules {
                 {
                     due.push((target.board, target.schedule))
                 }
-                _ => self.retire(&target.board, &target.schedule, target.due_at_ms).await?,
+                _ if self.release(&target.board, &target.schedule, target.due_at_ms).await? => {
+                    self.retire(&target.board, &target.schedule, target.due_at_ms).await?
+                }
+                // The lane still holds a command, so the timer stays and keeps the schedule
+                // stepping until a step settles it.
+                _ => {
+                    let entry = (target.board, target.schedule);
+                    if !due.contains(&entry) {
+                        due.push(entry);
+                    }
+                }
             }
         }
         Ok(due)
+    }
+
+    /// Whether the timer of occurrence `due`, which the schedule moved past, may be retired.
+    ///
+    /// The timer is what brings a schedule back to a step, so it outlives any command the lane
+    /// still holds for the schedule: a step that crashed after recording one is settled by a later
+    /// tick once its lease lapses. Before the timer goes, the lane records the occurrence as
+    /// skipped, so a step that read the schedule before it moved past cannot record a command for
+    /// the occurrence after its timer is gone.
+    async fn release(&self, board: &str, id: &str, due: u64) -> Result<bool> {
+        let lane = self.reactor.lane(board, id).await?;
+        if lane.pending.is_none()
+            && lane
+                .after
+                .as_deref()
+                .and_then(|step| step.parse::<u64>().ok())
+                .is_some_and(|after| after >= due)
+        {
+            return Ok(true);
+        }
+        let skipped = self
+            .reactor
+            .settle(
+                board,
+                id,
+                lane.after.as_deref(),
+                &due.to_string(),
+                StepOutcome::Skipped,
+                None,
+            )
+            .await?;
+        Ok(matches!(skipped, Ok(()) | Err(ReactorDecideError::Settled(_))))
     }
 
     pub(crate) async fn load(store: &Store, board: &str, id: &str) -> Result<ScheduleView> {

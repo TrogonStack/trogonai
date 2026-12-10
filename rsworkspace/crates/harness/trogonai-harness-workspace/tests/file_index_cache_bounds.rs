@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 //! Cache admission must use acquired bytes even when metadata is stale.
 
 use std::path::{Path, PathBuf};

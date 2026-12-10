@@ -512,11 +512,45 @@ impl ProvisionalToolStatuses {
         turn: TurnId,
         recovered_calls: &[ToolCall],
     ) -> Result<(), LifecycleDeliveryFailedError> {
+        self.finish_unmatched_starts(sink, registry, turn, recovered_calls, |detail| {
+            format!("Connection interrupted before {detail} ran")
+        })
+    }
+
+    /// Closes the rows of calls the stream started that its answer dropped,
+    /// such as the calls of a model another one took over from: nothing runs
+    /// them. The same exceptions as
+    /// [`Self::finish_unmatched_recovery_starts`] keep standing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LifecycleDeliveryFailedError`] when an ending could not be
+    /// published, leaving that row open for a later attempt.
+    pub fn finish_dropped_starts(
+        &mut self,
+        sink: &dyn ToolLifecycleSink,
+        registry: &Registry,
+        turn: TurnId,
+        answered_calls: &[ToolCall],
+    ) -> Result<(), LifecycleDeliveryFailedError> {
+        self.finish_unmatched_starts(sink, registry, turn, answered_calls, |detail| {
+            format!("{detail} did not run: the answer dropped it")
+        })
+    }
+
+    fn finish_unmatched_starts(
+        &mut self,
+        sink: &dyn ToolLifecycleSink,
+        registry: &Registry,
+        turn: TurnId,
+        kept_calls: &[ToolCall],
+        summary: fn(&str) -> String,
+    ) -> Result<(), LifecycleDeliveryFailedError> {
         let mut index = self.tracked.len();
         while index > 0 {
             index -= 1;
             let status = &self.tracked[index];
-            if status.matches_any(recovered_calls)
+            if status.matches_any(kept_calls)
                 || stream_start_may_have_executed_at_provider(registry, status.tool_name.as_str())
             {
                 continue;
@@ -531,7 +565,7 @@ impl ProvisionalToolStatuses {
                 self.forget(&id);
                 continue;
             }
-            let summary = format!("Connection interrupted before {} ran", encoded_detail(&detail));
+            let summary = summary(&encoded_detail(&detail));
             let published = sink.push(ToolLifecycleEvent::Terminal(FinishedTool {
                 id: ToolLifecycleId::new(turn, id.clone()),
                 outcome: ToolOutcome::new(ToolOutcomeKind::Failed, summary),

@@ -42,11 +42,70 @@ Set these variables using the service environment or credential manager.
 | `BOARD_WATCHER_NATS_PREFIXES` | Approved watcher delivery prefixes, default `board.watchers.targets` |
 | `BOARD_WATCHER_PRIVATE_HTTP_ORIGINS` | Exact internal HTTP origins approved for watcher delivery |
 | `BOARD_AUDIT_PROJECT` | Enables watcher egress decision records in the platform audit stream |
+| `BOARD_GATEWAY_INGRESS_BINDINGS` | JSON array of gateway streams this tenant consumes; unset disables gateway ingress |
+| `BOARD_GATEWAY_SLACK_TEAMS` | JSON array of Slack source settings, one per Slack team; required when a Slack binding is enabled |
+| `BOARD_TASK_CLAIM_RETENTION_SECS` | Optional age in seconds after which won task claims are purged; unset keeps every claim |
 
 From the repository root, build and run with the managed Rust toolchain and
 `buf`. To use a prebuilt Board protobuf descriptor instead, set
 `BOARD_PROTO_DESCRIPTOR` to its path. Terminate TLS at the ingress for
 remote clients.
+
+Each `BOARD_GATEWAY_INGRESS_BINDINGS` entry names one gateway integration and
+the connector workload that acts for it. The workload must be a current tenant
+member with the Board permissions the source commands require. The gateway
+provisions its own stream; Board binds a durable consumer to it.
+
+```json
+[
+  {
+    "source": "slack",
+    "integrationId": "support",
+    "streamName": "SLACK_support",
+    "subjectPrefix": "slack-support",
+    "consumerName": "board-slack-support",
+    "connectorWorkloadId": "board-slack-support",
+    "ackWaitSeconds": 30,
+    "maxDeliver": 5,
+    "nakDelaySeconds": 2
+  }
+]
+```
+
+`subjectPrefix` is the prefix configured on that gateway integration, not a
+wildcard. `consumerName` identifies Board's durable on the gateway stream.
+A Board manager must bind each provider location to a board before translated
+commands can write. The gateway stream and Board's own `BOARD_EVENTS` stream
+remain separate.
+
+Slack source settings name the connector key and Board's own bot identity for
+each team. `connectorKey` must match the key registered by the connector
+workload and granted through `SetConnectorSync`. Configure either `botUserId`
+or `botId`, or both, so Board can drop its own bot echoes before translation.
+
+```json
+[
+  {
+    "integrationId": "support",
+    "teamId": "T0123",
+    "connectorKey": "slack-support",
+    "botUserId": "U0BOT",
+    "botId": "B0BOT"
+  }
+]
+```
+
+The connector source binding for a Slack channel uses the team-qualified
+external channel `K:T:C`, where `K` is `connectorKey`, `T` is `teamId`, and
+`C` is the Slack channel id. For the example above, that value is
+`slack-support:T0123:C0123`. Imported Slack roots use the external thread
+`K:T:C:ts`, where `ts` is the root message timestamp. Board does not
+accept the older `K:C` channel or `K:C:ts` thread form, so a binding
+without the team id does not route Slack events.
+
+Before upgrading from the TypeScript connector's Slack reply path, drain the
+legacy queue by following
+[Drain the retired Slack reply queue](/how-to/board/protocol-compatibility#drain-the-retired-slack-reply-queue).
 
 ```sh
 mise exec -- cargo run --manifest-path rsworkspace/Cargo.toml --locked --bin board-server
@@ -79,6 +138,19 @@ an error to the request so it can retry against the same authority.
 Tenant-wide administration and background workers run against the local
 store. Configure the optional protocol compatibility mount on the gateway
 local to its board.
+
+## Connector location projection replay
+
+Connector location lookups use checkpoint `connector-checkpoint.v2.<board>`.
+The first start on this version replays the board's retained thread event
+stream from the beginning so channel and legacy Slack alias locations are
+indexed. Existing projection keys keep serving reads during the replay, and
+the replay is idempotent: recorded entries keep their original sequence and
+missing entries are added. No manual migration is required.
+
+Keep the shared connector projection keys. The old
+`connector-checkpoint.v1.<board>` checkpoint is no longer read and may be
+removed after verifying the new projection.
 
 ## Verify with an authenticated client
 

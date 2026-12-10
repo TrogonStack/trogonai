@@ -53,6 +53,14 @@ impl Bridge {
                 }}))
                 .await?;
         }
+        bridge
+            .http
+            .post(format!("{}/watchers", bridge.fixture.mount))
+            .bearer_auth(&bridge.token)
+            .json(&json!({"watch":{},"sync":[{"key":KEY,"platform":"slack"}]}))
+            .send()
+            .await?
+            .error_for_status()?;
         Ok(bridge)
     }
 

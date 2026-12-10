@@ -83,6 +83,7 @@ fn required_failure_message(server: &McpServer) -> String {
     let safe_name = terminal_safe_name(&server.config.name);
     let failure = health_failure_for_state(
         true,
+        server.config.uses_workload_grant(),
         connection_state(server.state),
         authentication_state(server),
         &server.config.name,

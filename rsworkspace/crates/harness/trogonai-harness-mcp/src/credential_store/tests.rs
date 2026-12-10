@@ -139,7 +139,7 @@ fn credentials(issuer: &str, token: &str) -> Credentials {
         endpoint: ENDPOINT.to_owned(),
         resource: "https://mcp.example/".to_owned(),
         issuer: issuer.to_owned(),
-        client_id: "client".to_owned(),
+        client_id: Some("client".to_owned()),
         client_secret: None,
         access_token: Credential::new(token).expect("a non-empty token"),
         refresh_token: Some(Credential::new("refresh").expect("a non-empty token")),
@@ -147,7 +147,7 @@ fn credentials(issuer: &str, token: &str) -> Credentials {
         token_type: "Bearer".to_owned(),
         token_endpoint_auth_method: "none".to_owned(),
         expires_at_ms: 123,
-        authorization_endpoint: "https://issuer.example/authorize".to_owned(),
+        authorization_endpoint: Some("https://issuer.example/authorize".to_owned()),
         token_endpoint: "https://issuer.example/token".to_owned(),
         revocation_endpoint: None,
     }
@@ -706,4 +706,23 @@ fn refresh_lock_identity_matches_storage_identity_without_secret_material() {
     }
     assert!(!base.as_str().contains("private-access-marker"));
     assert!(!base.as_str().contains(SERVER));
+}
+
+#[test]
+fn a_credential_that_names_no_client_is_read_back_without_one() {
+    let home = MemoryPrivateDir::new();
+    let store = on_file(&home);
+    let saved = Credentials {
+        client_id: None,
+        refresh_token: None,
+        authorization_endpoint: None,
+        ..credentials("https://issuer.example", "workload-token")
+    };
+
+    block_on(store.save(SERVER, &saved, &CancelToken::new())).expect("a writable home");
+
+    assert_eq!(
+        block_on(store.load(query(), &CancelToken::new())).expect("a readable store"),
+        Some(saved)
+    );
 }

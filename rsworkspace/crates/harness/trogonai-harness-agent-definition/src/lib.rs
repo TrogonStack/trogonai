@@ -7,8 +7,8 @@
 mod constants;
 
 pub use constants::{
-    IDENTITY_SECTION, INTERACTION_SECTION, MAX_DEFINITION_NAME_BYTES, SAFETY_SECTION, SOURCE_ROUTING_SECTION,
-    TOOLS_AND_VERIFICATION_SECTION, TURN_GUIDANCE, WORKSPACE_SECTION,
+    FINISH_REVIEW, IDENTITY_SECTION, INTERACTION_SECTION, MAX_DEFINITION_NAME_BYTES, SAFETY_SECTION,
+    SOURCE_ROUTING_SECTION, TOOLS_AND_VERIFICATION_SECTION, TURN_GUIDANCE, WORKSPACE_SECTION,
 };
 
 /// A named part of the agent definition.
@@ -31,11 +31,14 @@ pub enum DefinitionPart {
     ToolsAndVerification,
     /// Guidance attached to every user turn rather than to the system prompt.
     TurnGuidance,
+    /// What a headless run is asked before its final answer stands; blank
+    /// turns the review off.
+    FinishReview,
 }
 
 impl DefinitionPart {
     /// Every part, system prompt sections first in the order they are joined.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Identity,
         Self::Workspace,
         Self::SourceRouting,
@@ -43,6 +46,7 @@ impl DefinitionPart {
         Self::Safety,
         Self::ToolsAndVerification,
         Self::TurnGuidance,
+        Self::FinishReview,
     ];
 
     /// The name a host serves this part under.
@@ -56,6 +60,7 @@ impl DefinitionPart {
             Self::Safety => "safety",
             Self::ToolsAndVerification => "tools-and-verification",
             Self::TurnGuidance => "turn-guidance",
+            Self::FinishReview => "finish-review",
         }
     }
 
@@ -76,14 +81,15 @@ impl DefinitionPart {
             Self::Safety => SAFETY_SECTION,
             Self::ToolsAndVerification => TOOLS_AND_VERIFICATION_SECTION,
             Self::TurnGuidance => TURN_GUIDANCE,
+            Self::FinishReview => FINISH_REVIEW,
         }
     }
 
-    /// Whether this part joins the system prompt rather than riding each
-    /// user turn.
+    /// Whether this part joins the system prompt rather than riding a user
+    /// turn or a review.
     #[must_use]
     pub const fn is_system_prompt_section(self) -> bool {
-        !matches!(self, Self::TurnGuidance)
+        !matches!(self, Self::TurnGuidance | Self::FinishReview)
     }
 }
 

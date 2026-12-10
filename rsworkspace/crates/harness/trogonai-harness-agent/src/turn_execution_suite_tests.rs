@@ -371,7 +371,7 @@ fn a_recorded_turn_names_the_definition_its_instructions_came_from() {
     let screen = Screen::default();
     let catalog = Catalog::new();
     let surface = Surface;
-    let definition = trogonai_harness_config::PromptPolicy::new("system").digest();
+    let definition = trogonai_harness_config::PromptPolicy::new("system").shared().digest();
     let mut config = a_config();
     config.preamble.definition = Some(definition);
     config.cancel.cancel();
@@ -846,6 +846,94 @@ fn a_turn_whose_model_answers_ends_on_what_it_said() {
         rig.traced().contains("outcome_kind=assistant"),
         "the turn did not account for how it ended: {}",
         rig.traced()
+    );
+}
+
+fn bank_iban() -> crate::tool_contracts::SelectedDynamicTool {
+    crate::tool_contracts::SelectedDynamicTool {
+        name: "mcp_bank_get_iban".to_owned(),
+        schema_json:
+            r#"{"name":"mcp_bank_get_iban","description":"The account's IBAN.","inputSchema":{"type":"object"}}"#
+                .to_owned(),
+        mcp_binding: None,
+    }
+}
+
+/// The first request of a turn whose host offers `upfront` and registers both MCP search tools.
+fn first_request_offering(upfront: crate::tool_contracts::UpfrontMcpTools) -> ProviderRequest {
+    let mut rig = Rig::new();
+    for name in ["capability_search", "mcp_select_tool"] {
+        rig.registry
+            .register(crate::tool_batch::tests::Described::registered(
+                name,
+                trogonai_harness_types::ToolActivityKind::Read,
+            ))
+            .expect("distinct names");
+    }
+    let config = a_config();
+    let job = a_named_job();
+    let provider = Answering::with(vec![answering(Some("done"), FinishReason::Stop)]);
+    let serving = Serving(provider.clone());
+
+    crate::step_dispatch::tests::with_permissive_tools_offering(&config.cancel, upfront, |tools| {
+        rig.run_with_tools(&config, &job, &serving, &VerifiedAttachments::none(), Some(tools))
+    })
+    .expect("the turn answered");
+
+    provider
+        .requests()
+        .into_iter()
+        .next()
+        .expect("the turn asked the model")
+}
+
+fn offered_names(request: &ProviderRequest) -> Vec<&str> {
+    request.tools.iter().map(|tool| tool.name.as_str()).collect()
+}
+
+#[test]
+fn tools_the_host_offers_up_front_are_in_the_first_request() {
+    let first = first_request_offering(crate::tool_contracts::UpfrontMcpTools {
+        tools: vec![bank_iban()],
+        complete: false,
+    });
+
+    assert_eq!(
+        first
+            .selected_dynamic
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
+        ["mcp_bank_get_iban"]
+    );
+}
+
+#[test]
+fn a_turn_offering_every_mcp_tool_up_front_leaves_search_out() {
+    let first = first_request_offering(crate::tool_contracts::UpfrontMcpTools {
+        tools: vec![bank_iban()],
+        complete: true,
+    });
+
+    let offered = offered_names(&first);
+    assert!(
+        !offered.contains(&"capability_search") && !offered.contains(&"mcp_select_tool"),
+        "search has nothing left to find; offered={offered:?}"
+    );
+    assert!(offered.contains(&"read_file"), "other tools stay; offered={offered:?}");
+}
+
+#[test]
+fn a_turn_with_an_mcp_tool_left_behind_search_keeps_search() {
+    let first = first_request_offering(crate::tool_contracts::UpfrontMcpTools {
+        tools: vec![bank_iban()],
+        complete: false,
+    });
+
+    let offered = offered_names(&first);
+    assert!(
+        offered.contains(&"capability_search") && offered.contains(&"mcp_select_tool"),
+        "a deferred tool is only reachable through search; offered={offered:?}"
     );
 }
 

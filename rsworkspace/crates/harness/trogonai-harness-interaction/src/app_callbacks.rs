@@ -1,8 +1,5 @@
 //! Application callback behavior at the interaction boundary.
 
-use trogonai_harness_text::{
-    DiffEntryPayload, DiffStatOverflowError, FileChangeFullView, FileChangePreview, FormatStyles, format_change_payload,
-};
 use trogonai_harness_types::{
     NoticeTone, ProviderUsage, SemanticNotice, ToolCallId, ToolLifecycleEvent, ToolLifecycleId, ToolUsage, TurnId,
     WebFetchProgress, WebSearchProgress, context_notice_body,
@@ -156,24 +153,6 @@ pub trait AppCallbackHandler {
             SemanticNotice::new("context", NoticeTone::Warning, context_notice_body(text)).only_in_full(),
         )
     }
-}
-
-/// Prepares the compact and optional full rendering of a committed file diff.
-///
-/// The caller passes the owned handoff's semantic fields rather than coupling
-/// this crate to the concrete tooling handoff type.
-///
-/// # Errors
-///
-/// Returns [`DiffStatOverflow`] when either line count does not fit in the
-/// payload's wire width.
-pub fn prepared_diff_payload<T: AsRef<str>>(
-    preview: &FileChangePreview<T>,
-    previous_content: Option<&[u8]>,
-    full_view: Option<FileChangeFullView<'_>>,
-    styles: &FormatStyles<'_>,
-) -> Result<DiffEntryPayload, DiffStatOverflowError> {
-    format_change_payload(preview.lines(), preview.summary(), previous_content, full_view, styles)
 }
 
 #[cfg(test)]

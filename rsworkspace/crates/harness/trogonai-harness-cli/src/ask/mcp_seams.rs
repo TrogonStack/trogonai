@@ -617,7 +617,8 @@ impl AskMcpSeams {
         Self {
             leases: Arc::default(),
             attach: Arc::new(NativeProcessAttach::new()),
-            authorizer: Authorizer::new(Arc::clone(&http), clock.clone(), timer.clone(), entropy),
+            authorizer: Authorizer::new(Arc::clone(&http), clock.clone(), timer.clone(), entropy)
+                .with_process_spawn(Arc::new(trogonai_harness_host_native::NativeProcessSpawn::new())),
             credentials: CredentialStore::new(PrivateStore::new(home), secrets, clock.clone(), timer.clone()),
             credential_budget: Duration::from_secs(5),
             limits: Limits::default(),

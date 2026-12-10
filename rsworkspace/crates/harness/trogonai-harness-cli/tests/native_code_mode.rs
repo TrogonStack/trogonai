@@ -68,6 +68,8 @@ fn configure(profile: &terminal_acceptance_tests::Profile, allow_inner: bool) {
         permission["mcp_bulk_large"] = json!("allow");
     }
     settings["permission"] = permission;
+    // The programs here find their tools themselves; none is offered to the model up front.
+    settings["context_limits"] = json!({ "mcp_upfront_schema_bytes": 0 });
     std::fs::write(path, settings.to_string()).unwrap();
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_large_text_server.py");
     private_modes::write_private(
