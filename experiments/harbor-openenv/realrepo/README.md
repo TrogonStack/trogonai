@@ -96,6 +96,30 @@ tasks or fewer: `click-3769` and `tomlkit-677` each passed about half the
 time for the same agent. Token use between identical runs varied by up to
 35%.
 
+## Results
+
+A run directory holds every trial's trajectory, logs and Harbor config, and
+the config carries the capture proxy's address and session key, so it stays
+out of the repository. `export.py <out> results/<name>` keeps one row per
+trial with the outcome and the token counts the harness reported, and
+refuses to write a row that looks like it carries an address, a local path
+or a key. `summarize.py` reads those rows too and adds tokens per solved task
+and a same-trial input-token comparison with an exact sign test.
+
+Each `results/<name>/` directory holds the exported `results.jsonl` and a
+`run.json` with the settings that produced it: commit, model, harness
+versions, bench flags, time, trials that were thrown away and why, and
+caveats.
+
+| Run | What it is |
+| --- | --- |
+| `2026-12-09-qwen36` | The three agents on the sixteen-task suite of that commit, one attempt each, on qwen3.6-35b-a3b |
+| `2026-12-09-wiring` | One native trial checking the proxy wiring before that run; not a measurement |
+
+`2026-12-09-qwen36` predates the separate verifier container and the drop
+of `sqlglot-9330`; `summarize.py` leaves that task out, so its numbers differ
+from ones computed over all sixteen.
+
 ## Regenerating
 
 `generate.py` rewrites `tasks/` from the rig's task directories
