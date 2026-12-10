@@ -403,6 +403,13 @@ impl<Transport> AcpContext<Transport> {
         self.stop_reason = reason;
     }
 
+    /// Ends this copy the way `turn` is ending, provider failure included, so
+    /// what it keeps about the prompt matches what the client was told.
+    pub(crate) const fn take_ending_of(&mut self, turn: &Self) {
+        self.stop_reason = turn.stop_reason;
+        self.provider_failure = turn.provider_failure;
+    }
+
     /// Hears why the turn stopped, as its trace records it, and keeps it when
     /// the model provider failed the turn rather than the model refusing it.
     pub const fn record_stop(&mut self, outcome: PromptOutcome) {

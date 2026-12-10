@@ -94,6 +94,8 @@ pub enum ErrorData {
     UnsupportedProtocolVersion(UnsupportedProtocolVersionError),
     /// The model provider failed the turn, which the model did not refuse.
     ProviderFailure(ProviderFailure),
+    /// Data an earlier answer carried, repeated as it was to a retry of it.
+    Replayed(serde_json::Value),
 }
 
 impl ErrorData {
@@ -103,6 +105,7 @@ impl ErrorData {
             Self::Capability(rejection) => rejection.render(out),
             Self::SessionStore(failure) => failure.render(out),
             Self::ProviderFailure(failure) => failure.render(out),
+            Self::Replayed(value) => out.push_str(&value.to_string()),
             Self::UnsupportedProtocolVersion(refusal) => {
                 let supported: Vec<String> = refusal.supported.iter().map(u16::to_string).collect();
                 let _ = write!(
@@ -113,6 +116,14 @@ impl ErrorData {
                 );
             }
         }
+    }
+
+    /// This as the JSON value of an error's `data` member.
+    #[must_use]
+    pub fn to_value(&self) -> serde_json::Value {
+        let mut out = String::new();
+        self.render(&mut out);
+        serde_json::from_str(&out).unwrap_or(serde_json::Value::Null)
     }
 }
 

@@ -345,3 +345,35 @@ fn a_native_session_with_a_writable_log_commits_the_turn_to_it() {
         "the turn is in the runtime's own history regardless of the durable write"
     );
 }
+
+#[test]
+fn a_retry_of_a_prompt_the_provider_failed_is_not_stored_as_a_refusal() {
+    use crate::prompt::handle_prompt::SharedTurn;
+    use trogonai_harness_agent::finalization::{PromptOutcome, TurnClosing};
+    use trogonai_harness_types::{AssistantHistoryTurn, ContentHash, OperationId, TurnOperation};
+
+    let committer = Rc::new(RecordingCommitter::default());
+    let mut state = server_state_writing(Collected::default());
+    state.active_session = Some(wasm_session(committer.clone() as Rc<dyn HistoryTurnCommitter>));
+    let handles = state.prompt_handles().expect("a session to run in");
+    let mut context = AcpContext::new(handles, CapturedTurnPolicy::captured_from(&dispatched()));
+    context.handles().lifecycle.name(TurnOperation {
+        id: OperationId::new("op-1").expect("an operation id"),
+        fingerprint: ContentHash::of(b"prompt"),
+        answer: None,
+    });
+    context.finalize_turn(TurnId::new(1), Failed, None);
+    context.record_stop(PromptOutcome::HttpError);
+    let shared = SharedTurn::new(Rc::new(RefCell::new(context)));
+
+    block_on(shared.propagate_history_turn(AssistantHistoryTurn::new(UserTurn::new("hi"), "").into()))
+        .expect("the committer accepts the turn");
+
+    let calls = committer.calls.borrow();
+    let operations = &calls[0].user().expect("a turn with a user").operations;
+    assert_eq!(operations.len(), 1, "the prompt's operation is kept");
+    assert_eq!(
+        operations[0].answer, None,
+        "an error is not stored as a result: stored as a refusal it would answer the retry with one"
+    );
+}

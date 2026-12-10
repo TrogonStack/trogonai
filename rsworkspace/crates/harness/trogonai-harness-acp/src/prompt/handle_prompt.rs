@@ -589,7 +589,7 @@ impl<Transport> TurnClosing for SharedTurn<Transport> {
 
     async fn propagate_history_turn(&self, turn: HistoryTurn) -> Result<(), TurnClosingError> {
         let mut turn_ctx = self.detached();
-        turn_ctx.set_stop_reason(self.turn.borrow().stop_reason());
+        turn_ctx.take_ending_of(&self.turn.borrow());
         turn_ctx
             .propagate_history_turn(turn)
             .await
