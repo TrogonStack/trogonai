@@ -592,11 +592,12 @@ async fn a_successful_replay_runs_the_delivery_under_a_replay_command_id_and_res
     assert_eq!(outcome, GatewayPoisonReplayOutcome::Succeeded);
     let delivery = GatewayDeliveryId::new("Ev01")?;
     let calls = calls.lock().unwrap().calls.clone();
+    let records = store.gateway_poison_records(&integration()).await?;
+    let recorded_at_ms = records[0].recorded_at_ms;
     assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].1, gateway_replay_command_id(&integration(), &delivery, 1, 0));
+    assert_eq!(calls[0].1, gateway_replay_command_id(&integration(), &delivery, recorded_at_ms, 1, 0));
     assert_ne!(calls[0].1, gateway_command_id(&integration(), &delivery, 0));
     assert!(store.list_gateway_poison(&manager(), &integration()).await?.is_empty());
-    let records = store.gateway_poison_records(&integration()).await?;
     assert_eq!(
         records[0].resolution.as_known(),
         Some(GatewayPoisonResolution::GATEWAY_POISON_RESOLUTION_REPLAYED)
@@ -627,6 +628,7 @@ async fn a_failed_replay_keeps_the_record_open_and_the_next_attempt_gets_new_ids
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].replay_attempts, 1);
     assert!(listed[0].reason.starts_with("replay 1"));
+    let recorded_at_ms = listed[0].recorded_at_ms;
 
     state.lock().unwrap().poison_all = false;
     let outcome = replayer.replay(&Operator(manager()), &integration(), "Ev01", None).await?;
@@ -634,8 +636,8 @@ async fn a_failed_replay_keeps_the_record_open_and_the_next_attempt_gets_new_ids
     let delivery = GatewayDeliveryId::new("Ev01")?;
     let calls = state.lock().unwrap().calls.clone();
     assert_eq!(calls.len(), 2);
-    assert_eq!(calls[0].1, gateway_replay_command_id(&integration(), &delivery, 1, 0));
-    assert_eq!(calls[1].1, gateway_replay_command_id(&integration(), &delivery, 2, 0));
+    assert_eq!(calls[0].1, gateway_replay_command_id(&integration(), &delivery, recorded_at_ms, 1, 0));
+    assert_eq!(calls[1].1, gateway_replay_command_id(&integration(), &delivery, recorded_at_ms, 2, 0));
     assert!(store.list_gateway_poison(&manager(), &integration()).await?.is_empty());
     Ok(())
 }
@@ -799,6 +801,36 @@ async fn a_delivery_recorded_again_after_expiry_can_be_dismissed_again() -> Resu
         .await?;
 
     assert!(store.list_gateway_poison(&manager(), &integration()).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_delivery_recorded_again_after_expiry_replays_under_new_command_ids() -> Result<()> {
+    let (_broker, _js, store) = poison_store().await?;
+    record(&store, "Ev01", Duration::from_millis(300)).await?;
+    let executor = TestExecutor {
+        state: Arc::new(Mutex::new(ExecutorState {
+            poison_all: true,
+            ..ExecutorState::default()
+        })),
+    };
+    let state = executor.state.clone();
+    let replayer = ingress(&store, executor).replayer();
+    let outcome = replayer.replay(&Operator(manager()), &integration(), "Ev01", None).await?;
+    assert!(matches!(outcome, GatewayPoisonReplayOutcome::Failed { .. }));
+    sleep(Duration::from_millis(350)).await;
+
+    record(&store, "Ev01", Duration::from_secs(60)).await?;
+    state.lock().unwrap().poison_all = false;
+    let outcome = replayer.replay(&Operator(manager()), &integration(), "Ev01", None).await?;
+
+    assert_eq!(outcome, GatewayPoisonReplayOutcome::Succeeded);
+    let calls = state.lock().unwrap().calls.clone();
+    assert_eq!(calls.len(), 2);
+    assert_ne!(
+        calls[0].1, calls[1].1,
+        "the first attempt on the new record must not reuse the ids of the expired record's first attempt"
+    );
     Ok(())
 }
 

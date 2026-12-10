@@ -346,16 +346,20 @@ pub fn gateway_poison_command_id(
 
 /// Deterministic command id for one translated command of one poison replay
 /// attempt. A retried attempt reuses its ids, so commands it already applied
-/// are not applied twice.
+/// are not applied twice. `recorded_at_ms` names the record, so replaying a
+/// delivery recorded again after its earlier record expired does not reuse
+/// the ids of the earlier record's attempts.
 pub fn gateway_replay_command_id(
     integration: &GatewayIntegration,
     delivery_id: &GatewayDeliveryId,
+    recorded_at_ms: u64,
     attempt: u64,
     command_index: usize,
 ) -> CommandId {
     let mut key = Vec::new();
     integration_key(&mut key, integration);
     append_key(&mut key, delivery_id.as_str().as_bytes());
+    key.extend_from_slice(&recorded_at_ms.to_be_bytes());
     key.extend_from_slice(&attempt.to_be_bytes());
     key.extend_from_slice(&(command_index as u64).to_be_bytes());
     CommandId::derive(&REPLAY_NAMESPACE, &key)

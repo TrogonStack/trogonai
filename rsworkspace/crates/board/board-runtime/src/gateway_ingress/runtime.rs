@@ -186,7 +186,9 @@ where
                     &self.identity,
                     &delivery,
                     Some(operator),
-                    |index| gateway_replay_command_id(integration, &delivery.delivery_id, attempt, index),
+                    |index| {
+                        gateway_replay_command_id(integration, &delivery.delivery_id, record.recorded_at_ms, attempt, index)
+                    },
                 )
                 .await
             }
