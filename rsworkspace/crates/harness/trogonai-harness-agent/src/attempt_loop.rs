@@ -451,6 +451,9 @@ pub enum AttemptLoopEnd {
     Refused(Box<RefusedAttempt>),
     /// The turn is over, however it ended.
     Over,
+    /// A recovery request was due, but the turn's replies had already used its
+    /// token budget, so it was not sent.
+    TokenBudgetSpent,
     /// Steering cut the reply short, and the turn goes on with what it said.
     Steered {
         /// What the reply had said before it was cut short.
@@ -563,6 +566,11 @@ pub async fn run_attempt_loop(
 
     loop {
         if std::mem::take(&mut reopen_stream) {
+            // A reply earlier in this step may have used the rest of the
+            // budget; another request would spend past it.
+            if !turn.config.turn_tokens.allows_more(seams.state.reply_tokens_spent) {
+                return Ok(AttemptLoopEnd::TokenBudgetSpent);
+            }
             seams.stream.begin_recovery_attempt();
         }
 
