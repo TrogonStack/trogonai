@@ -1,4 +1,4 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -180,7 +180,8 @@ where
         let signing = select_keys(&versions, now).ok_or(IssueError::NoSigningKey)?.signing;
         let published = PublishedKey::new(signing)?;
 
-        let iat = now.duration_since(UNIX_EPOCH).map_err(|_| IssueError::Clock)?;
+        // Whole seconds, so `expires_at` is exactly the grant's `exp`.
+        let iat = Duration::from_secs(now.duration_since(UNIX_EPOCH).map_err(|_| IssueError::Clock)?.as_secs());
         let mut jti = [0u8; JTI_BYTES];
         SystemRandom::new().fill(&mut jti).map_err(|_| IssueError::Random)?;
         let header = Header {
@@ -216,7 +217,7 @@ where
         compact.push_str(&URL_SAFE_NO_PAD.encode(signature.as_bytes()));
         Ok(Grant {
             compact,
-            expires_at: now + GRANT_LIFETIME,
+            expires_at: UNIX_EPOCH + iat + GRANT_LIFETIME,
         })
     }
 
