@@ -1043,6 +1043,7 @@ async fn run_step_loop(
                             note
                         })
                     }),
+                    step_guidance: config.steps.step_guidance(&mut state.steps_told, step),
                     report_due: config.run_clock.is_some_and(|clock| clock.report_due(now)),
                 },
                 state,
@@ -1958,10 +1959,7 @@ async fn run_step_loop(
                     finish_review: config
                         .finish_review
                         .as_deref()
-                        .filter(|_| {
-                            opened.opening.last_word.is_none()
-                                && state.run_time_told != Some(crate::run_clock::RunPhase::WindingDown)
-                        })
+                        .filter(|_| opened.opening.last_word.is_none() && !state.told_to_wind_down())
                         .map(|guidance| (guidance, &mut state.finish_review)),
                     project_notes: state
                         .project_notes

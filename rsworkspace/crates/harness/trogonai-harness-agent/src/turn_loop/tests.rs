@@ -122,6 +122,7 @@ fn opened_with_time(
             surface: &machine,
             contract_guidance: None,
             time_guidance,
+            step_guidance: None,
             report_due: false,
         },
         state,

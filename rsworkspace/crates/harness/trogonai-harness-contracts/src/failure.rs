@@ -852,8 +852,13 @@ fn access_denied_suggestion() -> &'static str {
     "Do not retry this path unchanged or propose a symlink. trogonai-agent permissions cannot override the operating system. Ask the user to correct OS filesystem permissions or move/copy the project to an accessible location."
 }
 
+/// Reads only the body at the start of `output`: a runtime note the model is
+/// shown can follow it in the same text.
 fn error_type_is(output: &str, expected: &str) -> bool {
-    let Ok(root) = serde_json::from_str::<serde_json::Value>(output) else {
+    let Some(Ok(root)) = serde_json::Deserializer::from_str(output)
+        .into_iter::<serde_json::Value>()
+        .next()
+    else {
         return false;
     };
     root.get("error")

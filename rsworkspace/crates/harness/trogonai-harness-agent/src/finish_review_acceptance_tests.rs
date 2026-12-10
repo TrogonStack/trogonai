@@ -224,3 +224,20 @@ fn a_run_told_to_wind_down_ends_on_its_answer_without_a_review() {
     assert!(requests.iter().all(|request| reviews(request) == 0));
     assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
 }
+
+#[test]
+fn a_turn_whose_steps_wind_down_ends_on_its_answer_without_a_review() {
+    let mut config = reviewing();
+    // The answer falls in the last quarter of the limit, with steps still left for a review.
+    config.steps =
+        crate::runtime_config::StepBudget::of(trogonai_harness_config::MaxAgentSteps::from_count(WARM_UP + 7));
+    let (rig, requests) = run(&config, after_warm_up([changed(), done("all green")]));
+
+    assert_eq!(
+        requests.len(),
+        WARM_UP + 2,
+        "the wound-down answer ends the turn without a review"
+    );
+    assert!(requests.iter().all(|request| reviews(request) == 0));
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+}

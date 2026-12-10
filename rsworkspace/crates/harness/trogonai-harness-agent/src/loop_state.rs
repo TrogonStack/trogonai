@@ -572,6 +572,8 @@ pub struct TurnLoopState {
     pub request_byte_limit: Option<ModelRequestByteLimit>,
     /// The phase of the run's time the model was last told about.
     pub run_time_told: Option<crate::run_clock::RunPhase>,
+    /// The phase of the turn's step limit the model was last told about.
+    pub steps_told: Option<crate::run_clock::RunPhase>,
 }
 
 /// A request body limit learned from a provider's size rejection, scoped to
@@ -599,6 +601,13 @@ pub struct ModelRequestCalibration {
 }
 
 impl TurnLoopState {
+    /// Whether the model has been told to wind down, by its run's time or by
+    /// its turn's steps.
+    #[must_use]
+    pub fn told_to_wind_down(&self) -> bool {
+        [self.run_time_told, self.steps_told].contains(&Some(crate::run_clock::RunPhase::WindingDown))
+    }
+
     pub(crate) fn validate_recovery(job: &QueuedPrompt) -> Result<(), TurnLoopStartError> {
         if job.recovery.as_ref().is_some_and(|recovery| {
             recovery.checkpoint.disposition == trogonai_harness_session::RecoveryCheckpointDisposition::HistoryOnly
@@ -688,6 +697,7 @@ impl TurnLoopState {
             request_token_calibration: None,
             request_byte_limit: None,
             run_time_told: None,
+            steps_told: None,
         })
     }
 
