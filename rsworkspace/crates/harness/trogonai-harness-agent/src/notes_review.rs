@@ -20,9 +20,11 @@ use trogonai_harness_contracts::{ProviderRequest, StreamEvent, StreamProvider};
 use trogonai_harness_gateway::capabilities::Capabilities;
 use trogonai_harness_host::trace::{TraceContext, Tracer};
 use trogonai_harness_host::trace_event;
-use trogonai_harness_session::project_transcripts::{ProjectTranscript, Speaker, TranscriptTurn};
+use trogonai_harness_session::SessionStore;
+use trogonai_harness_session::project_transcripts::{ProjectTranscript, Speaker, TranscriptTurn, earlier_transcripts};
+use trogonai_harness_session::writable::SessionHost;
 use trogonai_harness_text::boundary::forward_boundary;
-use trogonai_harness_types::{FinishReason, Message, ModelId, ReasoningEffort, hex};
+use trogonai_harness_types::{FinishReason, Message, ModelId, ReasoningEffort, SessionId, UnixMillis, hex};
 
 use crate::constants::AGENT_TRACE_SCOPE;
 use crate::gateway_step::{GatewayStep, Watching, stream_gateway_completion};
@@ -45,14 +47,20 @@ use constants::{
 /// their count and a digest of all of them: when those no longer match, the
 /// whole session is checked again. A review shown something twice costs a
 /// call; one that skips it keeps a wrong note.
+///
+/// Each line also keeps when the session was last written as of the check, so
+/// a new session reads only the earlier sessions written since: reading every
+/// one of them costs seconds in a project with many.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Reviewed(BTreeMap<String, Checked>);
+pub(crate) struct Reviewed(BTreeMap<String, Checked>);
 
-/// The first `turns` turns of a session, and a digest of them.
+/// The first `turns` turns of a session, a digest of them, and when the
+/// session was last written as of the check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Checked {
     turns: usize,
     digest: String,
+    written: UnixMillis,
 }
 
 impl Reviewed {
@@ -61,10 +69,11 @@ impl Reviewed {
         Self(
             text.lines()
                 .filter_map(|line| match *line.split_whitespace().collect::<Vec<_>>() {
-                    [id, turns, digest] => {
+                    [id, turns, digest, written] => {
                         let checked = Checked {
                             turns: turns.parse().ok()?,
                             digest: digest.to_owned(),
+                            written: UnixMillis::new(written.parse().ok()?),
                         };
                         Some((id.to_owned(), checked))
                     }
@@ -74,10 +83,32 @@ impl Reviewed {
         )
     }
 
+    /// The record kept beside `notes`; empty when it cannot be read.
+    pub(crate) async fn read(notes: &ProjectNotes) -> Self {
+        match notes.read_at(REVIEWED_PATH).await {
+            Kept::Text(text) => Self::parse(&text),
+            Kept::Missing | Kept::Refused => Self::default(),
+        }
+    }
+
+    /// Whether the session `id`, last written at `updated_at`, was checked
+    /// whole and has not been written since.
+    pub(crate) fn unchanged(&self, id: &SessionId, updated_at: UnixMillis) -> bool {
+        self.0
+            .get(id.as_str())
+            .is_some_and(|checked| checked.written == updated_at)
+    }
+
     /// The record as the file holds it.
     fn render(&self) -> String {
         self.0.iter().fold(String::new(), |mut text, (id, checked)| {
-            let _ = writeln!(text, "{id} {} {}", checked.turns, checked.digest);
+            let _ = writeln!(
+                text,
+                "{id} {} {} {}",
+                checked.turns,
+                checked.digest,
+                checked.written.as_millis()
+            );
             text
         })
     }
@@ -102,20 +133,41 @@ impl Reviewed {
             .collect()
     }
 
-    /// Records `pending` as checked.
-    fn record(&mut self, pending: &[Pending<'_>]) {
-        for checked in pending {
-            let turns = &checked.session.turns;
-            let digest = turns_digest(turns);
-            self.0.insert(
-                checked.session.id.as_str().to_owned(),
-                Checked {
-                    turns: turns.len(),
-                    digest,
-                },
-            );
+    /// Records every turn of `earlier` as checked, with when each session was
+    /// last written; returns whether the record changed.
+    ///
+    /// Run once the turns [`Self::pending`] named were checked: every other
+    /// turn of them already was.
+    fn record(&mut self, earlier: &[ProjectTranscript]) -> bool {
+        let mut changed = false;
+        for session in earlier {
+            let checked = Checked {
+                turns: session.turns.len(),
+                digest: turns_digest(&session.turns),
+                written: session.updated_at,
+            };
+            let previous = self.0.insert(session.id.as_str().to_owned(), checked.clone());
+            changed |= previous.as_ref() != Some(&checked);
         }
+        changed
     }
+}
+
+/// The project's earlier sessions a review of `notes` would be shown,
+/// least recently used first: every one but `current`, leaving out those it
+/// checked whole and nobody has written since. Reading a session costs as
+/// much as it is long, and a project can hold hundreds.
+pub async fn unchecked_sessions(
+    notes: &ProjectNotes,
+    store: &SessionStore,
+    host: &SessionHost<'_>,
+    current: Option<&SessionId>,
+) -> Vec<ProjectTranscript> {
+    let reviewed = Reviewed::read(notes).await;
+    earlier_transcripts(store, host, current, |summary| {
+        reviewed.unchanged(&summary.id, summary.updated_at_ms)
+    })
+    .await
 }
 
 /// What a run of turns said and did, reduced to a short stable name for it.
@@ -342,6 +394,9 @@ async fn review(
     };
     let pending = reviewed.pending(earlier);
     if pending.is_empty() {
+        if reviewed.record(earlier) {
+            save_record(call.tracer, call.context, notes, &reviewed).await;
+        }
         return Outcome::NothingNew;
     }
     let sessions = shown_sessions(&pending);
@@ -390,19 +445,18 @@ async fn review(
     if changed && !notes.write(&rewritten).await {
         return Outcome::Failed("notes_unwritable");
     }
-    reviewed.record(&pending);
-    if !notes.write_at(REVIEWED_PATH, &reviewed.render()).await {
-        trace_event!(
-            call.tracer,
-            AGENT_TRACE_SCOPE,
-            "notes_review_record_unwritable",
-            call.context
-        );
-    }
+    reviewed.record(earlier);
+    save_record(call.tracer, call.context, notes, &reviewed).await;
     if changed {
         Outcome::Rewritten
     } else {
         Outcome::Unchanged
+    }
+}
+
+async fn save_record(tracer: &Tracer, context: TraceContext, notes: &ProjectNotes, reviewed: &Reviewed) {
+    if !notes.write_at(REVIEWED_PATH, &reviewed.render()).await {
+        trace_event!(tracer, AGENT_TRACE_SCOPE, "notes_review_record_unwritable", context);
     }
 }
 

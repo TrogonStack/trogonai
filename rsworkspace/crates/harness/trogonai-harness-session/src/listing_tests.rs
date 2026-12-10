@@ -893,3 +893,41 @@ fn a_page_of_turns_from_a_session_nobody_stored_is_not_found() {
         Err(LoadHistoryPageError::SessionNotFound)
     );
 }
+
+#[test]
+fn earlier_sessions_named_to_skip_are_not_read_and_the_rest_carry_their_listed_write_time() {
+    let home = spoken_home();
+    let harness = Harness::new();
+    let store = home.store();
+    let listed = block_on(list_for_workspace(&store, &harness.host()));
+
+    let all = block_on(crate::project_transcripts::earlier_transcripts(
+        &store,
+        &harness.host(),
+        None,
+        |_| false,
+    ));
+    let rest = block_on(crate::project_transcripts::earlier_transcripts(
+        &store,
+        &harness.host(),
+        None,
+        |summary| summary.id.as_str() == "s1",
+    ));
+
+    for transcript in &all {
+        let summary = listed.iter().find(|summary| summary.id == transcript.id);
+        assert_eq!(
+            summary.map(|summary| summary.updated_at_ms),
+            Some(transcript.updated_at),
+            "what the review records matches what a listing shows, so an unchanged session is skipped"
+        );
+    }
+    let ids = |transcripts: &[crate::project_transcripts::ProjectTranscript]| {
+        transcripts
+            .iter()
+            .map(|transcript| transcript.id.as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&all), ["s1", "s2"]);
+    assert_eq!(ids(&rest), ["s2"]);
+}

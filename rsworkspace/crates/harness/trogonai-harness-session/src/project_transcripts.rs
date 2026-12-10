@@ -6,7 +6,7 @@
 use crate::durable_state::{DurableSessionState, RecoveryCheckpoint};
 use crate::listing::list_for_workspace;
 use crate::store::SessionStore;
-use crate::store_types::ResumeOptions;
+use crate::store_types::{ResumeOptions, SessionSummary};
 use crate::writable::SessionHost;
 use trogonai_harness_types::history::HistoryTurn;
 use trogonai_harness_types::{ExecutionMemory, SessionId, UnixMillis, UserTurn};
@@ -84,17 +84,22 @@ fn transcript_of(state: &DurableSessionState) -> ProjectTranscript {
 /// Every other session filed under this store's project, least recently used
 /// first, so a rule restated in a resumed session comes after the ones it replaces.
 ///
-/// `current` is left out so a session never reads itself back. A session that
-/// cannot be read is skipped rather than failing the rest.
+/// `current` is left out so a session never reads itself back, and so is
+/// every session `skip` names: reading one costs as much as the session is
+/// long. A session that cannot be read is skipped rather than failing the rest.
 pub async fn earlier_transcripts(
     store: &SessionStore,
     host: &SessionHost<'_>,
     current: Option<&SessionId>,
+    skip: impl Fn(&SessionSummary) -> bool,
 ) -> Vec<ProjectTranscript> {
     let options = ResumeOptions::default();
     let mut transcripts = Vec::new();
     for summary in list_for_workspace(store, host).await {
         if current == Some(&summary.id) {
+            continue;
+        }
+        if skip(&summary) {
             continue;
         }
         if let Ok(state) = store.load_read_only(&summary.id, &options, host).await {
