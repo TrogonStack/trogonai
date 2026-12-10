@@ -133,7 +133,8 @@ section 4 for the operator surface):
 - Dismiss marks an open record resolved without running it.
 - Replay runs the kept delivery through the same translator, binding
   resolution, connector identity, and executor as live traffic. Each attempt
-  uses command ids derived from the record and its attempt number, so it never
+  uses command ids derived from the record, the time it was written, and its
+  attempt number, so it never
   collides with the original delivery's ids, and a replay interrupted before it
   settles reuses the same ids when it runs again. A successful attempt resolves
   the record. A failed attempt keeps the record open and replaces its reason
@@ -150,7 +151,8 @@ time too. A delivery recorded again after its earlier record expired is a new
 record, so its actions are not mistaken for repeats of the earlier record's
 actions, and an action that names the earlier record is refused as not
 recorded instead of resolving the newer one. An operator may pass the time a
-listed record was written to make sure the action lands on that record.
+listed record was written to make sure the action lands on that record, and a
+dismissal reports the time of the record it resolved.
 Events written before actions named their record carry zero and still apply
 to the open record.
 
@@ -184,16 +186,19 @@ A location is typed on the wire as either a Slack team and channel or a
 GitHub repository id, and every request names the integration it belongs to.
 The RPCs reuse the store's authorization: board management for the binding
 calls, and the directly held tenant management role for the poison calls,
-with replay also checking every board the delivery writes to.
+with replay also resolving the operator on every board the delivery writes to
+and checking board management there, the same way a binding change does, so
+a grant held through a group counts.
 
 Replay runs inside the Board process that consumes the integration. A running
 gateway ingress registers its replayer for each integration it consumes, and
-the registration ends when the ingress stops. A replay request for an
-integration that no running ingress consumes fails with a failed-precondition
-status and records nothing. Errors map to statuses by meaning: a missing
-binding or record is not found, a record that is resolved, expired,
-unreplayable, or whose recorded event is gone is a failed precondition, and a
-concurrent replay that lost the race is aborted.
+the registration ends when the ingress stops. While another running ingress
+still consumes the integration, replay goes through that one. A replay
+request for an integration that no running ingress consumes fails with a
+failed-precondition status and records nothing. Errors map to statuses by
+meaning: a missing binding or record is not found, a record that is resolved,
+expired, unreplayable, or whose recorded event is gone is a failed
+precondition, and a concurrent replay that lost the race is aborted.
 
 ### 5. Ordering is handled per source, not by shared keyed sequencing
 
