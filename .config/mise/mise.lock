@@ -569,6 +569,12 @@ url = "https://nodejs.org/dist/v26.3.0/node-v26.3.0-darwin-arm64.tar.gz"
 checksum = "sha256:7453bd54a17bdc656e2e784d702f6eeb224fb517965e6f8c5a31a88c83d3804c"
 url = "https://nodejs.org/dist/v26.3.0/node-v26.3.0-darwin-x64.tar.gz"
 
+[[tools."npm:skills"]]
+version = "1.10.1"
+aube = { path = "locks/npm-skills/1.10.1", digest = "sha256:ba1c271c03579543a79a5f4fe306496018ea6b198ac9827d11584331f124c272" }
+backend = "npm:skills"
+specifiers = ["1.10.1"]
+
 [[tools.pnpm]]
 version = "11.5.1"
 backend = "aqua:pnpm/pnpm"

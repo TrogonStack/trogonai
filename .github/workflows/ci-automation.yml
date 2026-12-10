@@ -12,6 +12,10 @@ on:
       - 'devops/docker/images/**/Dockerfile'
       - '.config/mise/config.toml'
       - '.config/mise/mise.lock'
+      - '.config/mise/locks/**'
+      - '.agents/**'
+      - '.claude/**'
+      - 'skills-lock.json'
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
@@ -23,6 +27,10 @@ on:
       - 'devops/docker/images/**/Dockerfile'
       - '.config/mise/config.toml'
       - '.config/mise/mise.lock'
+      - '.config/mise/locks/**'
+      - '.agents/**'
+      - '.claude/**'
+      - 'skills-lock.json'
 
 concurrency:
   group: ci-automation-${{ github.ref }}
@@ -46,7 +54,7 @@ jobs:
       - name: Install automation test tools
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          install_args: python node
+          install_args: python node npm:skills
           cache_save: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Checkout coverage tools
@@ -62,6 +70,9 @@ jobs:
         uses: insightsengineering/pip-action@905c7a9be173f62965b791e91d0079355d99f19b # v2.0.2
         with:
           packages: pycobertura==3.0.0
+
+      - name: Check shared agent skills against skills-lock.json
+        run: mise run --skip-tools github:workflows:ci-automation:skills
 
       # actionlint runs in Bazel.
       - name: Validate workflow selection and container artifact helpers
