@@ -1,7 +1,8 @@
 //! Drives the real `trogonai-agent ask` binary against the scripted provider and
 //! reads the first model request: a run with no MCP server configured is told
-//! nothing about MCP and offered none of its tools, while a run with one, or
-//! with skills the catalog had to leave out, keeps what it needs.
+//! nothing about MCP and offered none of its tools, while a run with one keeps
+//! search only when a tool was left out of the first request, and a run with
+//! skills the catalog had to leave out keeps `capability_search`.
 #![allow(clippy::expect_used)]
 
 use std::path::Path;
@@ -116,15 +117,34 @@ fn a_run_with_no_mcp_server_mentions_no_mcp_and_offers_no_mcp_tools() {
 }
 
 #[test]
-fn a_configured_server_keeps_the_catalog_and_its_tools() {
+fn a_server_whose_tools_all_fit_up_front_needs_no_search() {
     let request = first_request("mcp-present", &[], configure_a_server);
+    let tools = declared_tools(&request);
+
+    assert!(mentions_the_mcp_catalog(&request));
+    assert!(tools.iter().any(|tool| tool == "mcp_bulk_large"), "{tools:?}");
+    for name in ["mcp_select_tool", "capability_search"] {
+        assert!(
+            !tools.iter().any(|tool| tool == name),
+            "{name} is offered with nothing left to find: {tools:?}"
+        );
+    }
+}
+
+#[test]
+fn a_server_left_out_of_the_upfront_budget_keeps_search() {
+    let request = first_request(
+        "mcp-present-deferred",
+        &["--context-limit", "mcp_upfront_schema_bytes=0"],
+        configure_a_server,
+    );
     let tools = declared_tools(&request);
 
     assert!(mentions_the_mcp_catalog(&request));
     for name in ["mcp_select_tool", "capability_search"] {
         assert!(
             tools.iter().any(|tool| tool == name),
-            "{name} is missing with a server configured: {tools:?}"
+            "{name} is missing with a server's tools deferred: {tools:?}"
         );
     }
 }

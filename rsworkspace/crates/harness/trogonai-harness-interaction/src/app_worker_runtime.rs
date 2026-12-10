@@ -5,15 +5,11 @@
 //! while the eventual composition adapter translates concrete worker events
 //! into these calls.
 
-use std::collections::VecDeque;
-
 use trogonai_harness_text::clipped_label;
 use trogonai_harness_types::{
     FinishedPrompt, SemanticNotice, ToolLifecycleEvent, ToolLifecycleId, ToolOutcomeKind, TurnId,
     TurnPresentationOutcome, UserTurn, WebFetchProgress, WebSearchProgress,
 };
-
-use crate::runtime::Runtime;
 
 /// How an event from an interrupted turn enters the surface reducer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,60 +110,6 @@ pub enum AssistantTextDrainResult {
     Drained,
     /// Presentation cannot cross the boundary yet.
     Blocked,
-}
-
-/// An owned worker-event batch detached from its concurrent queue.
-///
-/// The batch keeps the most recently claimed event alongside the unvisited suffix so the
-/// complete suffix can be transferred back to the queue when a presentation boundary blocks
-/// reduction.
-#[derive(Debug)]
-pub struct DetachedWorkerEventBatch<T> {
-    claimed: Option<T>,
-    events: VecDeque<T>,
-}
-
-impl<T> DetachedWorkerEventBatch<T> {
-    /// Takes ownership of a detached event sequence.
-    #[must_use]
-    pub fn init(events: Vec<T>) -> Self {
-        Self {
-            claimed: None,
-            events: events.into(),
-        }
-    }
-
-    /// Advances to the next event and borrows it for reduction.
-    ///
-    /// Advancing releases the preceding claimed event. The batch retains the
-    /// new claim until the next advance, transfer, or drop.
-    pub fn claim(&mut self) -> Option<&T> {
-        self.claimed = self.events.pop_front();
-        self.claimed.as_ref()
-    }
-
-    /// Iterates over the current claim followed by the unvisited suffix.
-    pub fn claimed_and_remaining(&self) -> impl Iterator<Item = &T> {
-        assert!(
-            self.claimed.is_some(),
-            "claimed_and_remaining requires a successful claim"
-        );
-        self.claimed.iter().chain(self.events.iter())
-    }
-
-    /// Transfers the current claim and unvisited suffix out of this batch.
-    ///
-    /// The returned order is identical to the original detached sequence from
-    /// the current claim onward. Once transferred, dropping the batch cannot
-    /// release any of those events.
-    pub fn mark_claimed_and_remaining_transferred(&mut self) -> Vec<T> {
-        let mut transferred = Vec::with_capacity(usize::from(self.claimed.is_some()) + self.events.len());
-        if let Some(claimed) = self.claimed.take() {
-            transferred.push(claimed);
-        }
-        transferred.extend(self.events.drain(..));
-        transferred
-    }
 }
 
 /// Application behavior invoked while a detached worker-event batch is reduced.
@@ -275,21 +217,6 @@ pub trait WorkerEventHandler {
 
     /// Writes a terminal error notice.
     fn error_text(&mut self, notice: SemanticNotice) -> Result<(), Self::Error>;
-}
-
-/// Opens the worker-requested inline model picker only when the composer is not
-/// borrowed by the Ctrl+P catalog.
-///
-/// Returns whether the callback ran.
-///
-/// # Errors
-///
-/// Returns the callback's error.
-pub fn open_worker_model_picker<E>(runtime: &Runtime, open: impl FnOnce() -> Result<(), E>) -> Result<bool, E> {
-    if runtime.model_picker_draft_is_stashed() {
-        return Ok(false);
-    }
-    open().map(|()| true)
 }
 
 /// Formats web-search progress for the worker status row.

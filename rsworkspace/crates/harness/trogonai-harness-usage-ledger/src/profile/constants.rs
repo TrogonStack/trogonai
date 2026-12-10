@@ -35,14 +35,3 @@ pub const LOCK_DEADLINE: Duration = Duration::from_millis(LOCK_DEADLINE_MS);
 
 /// How much of the end of the file is looked at while hunting the last newline.
 pub(crate) const TAIL_WINDOW_BYTES: usize = 8 * 1024;
-
-pub(crate) const TRACE_SCOPE: &str = "usage";
-
-/// What every marker starts with, so a file from an older runtime is not misread.
-pub(crate) const MARKER_PREFIX: &str = "v1 ";
-
-/// The most a marker can hold: the prefix, a timestamp, and the newline.
-pub const MAX_USAGE_RECOVERY_MARKER_BYTES: usize = MARKER_PREFIX.len() + 20 + 1;
-
-/// The most markers the runtime will read out of the directory before refusing it.
-pub const MAX_USAGE_RECOVERY_SESSIONS: usize = 512;

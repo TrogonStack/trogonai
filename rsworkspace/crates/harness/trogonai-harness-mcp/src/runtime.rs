@@ -422,6 +422,17 @@ pub struct SelectedTool {
     pub mcp_binding: Option<McpToolBinding>,
 }
 
+/// The MCP tools a turn offers from its first request, and whether they are all of them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UpfrontTools {
+    /// The tools offered, selected, in catalog order.
+    pub tools: Vec<SelectedTool>,
+    /// Every tool search could find is in [`Self::tools`]: no server was over budget, still
+    /// connecting, failed or unreadable. Only then can a turn leave search out. The default,
+    /// for a catalog that could not be read, is `false`, so search stays.
+    pub complete: bool,
+}
+
 /// Whether a tool definition the caller already holds is still the one live.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum DefinitionSnapshot {

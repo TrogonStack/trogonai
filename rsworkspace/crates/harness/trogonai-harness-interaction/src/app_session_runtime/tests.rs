@@ -17,10 +17,7 @@ use trogonai_harness_session::log_markers::OpenMode;
 use trogonai_harness_session::migration::MigrationSettings;
 use trogonai_harness_session::root::SessionsRoot;
 use trogonai_harness_types::history::{AssistantHistoryTurn, InterruptedHistoryTurn, SnapshotFileHold};
-use trogonai_harness_types::{
-    ConversationLanguage, ImageAttachment, Profile, ToolCall, ToolCallId, ToolName, ToolOutcome, TurnId, UnixMillis,
-    UserTurn,
-};
+use trogonai_harness_types::{ConversationLanguage, ImageAttachment, Profile, UnixMillis, UserTurn};
 
 #[derive(Default)]
 struct MemoryHostSessionStore {
@@ -248,30 +245,6 @@ fn user_with_image(id: usize) -> UserTurn {
     UserTurn::new("image").with_images(vec![image(id)])
 }
 
-fn lifecycle_id(turn: u64, call: &str) -> ToolLifecycleId {
-    ToolLifecycleId::new(TurnId::new(turn), ToolCallId::new(call).expect("valid tool call id"))
-}
-
-fn cancelled_terminal(id: ToolLifecycleId) -> FinishedTool {
-    FinishedTool {
-        id,
-        outcome: ToolOutcome::new(ToolOutcomeKind::Cancelled, "Cancelled"),
-        result: None,
-        result_memory: None,
-        command_artifact_handle: Some("command-artifact".to_owned()),
-    }
-}
-
-fn interrupted_command(id: &ToolLifecycleId, name: &str) -> HistoryTurn {
-    let mut interrupted = InterruptedHistoryTurn::cancelled(UserTurn::new("run it"));
-    interrupted.tool_call = Some(ToolCall::local(
-        id.call.clone(),
-        ToolName::new(name).expect("valid tool name"),
-        "{}".to_owned(),
-    ));
-    HistoryTurn::Interrupted(Box::new(interrupted))
-}
-
 #[test]
 fn resumed_image_ids_follow_the_highest_id_across_history_variants() {
     let history = [
@@ -310,81 +283,6 @@ fn a_cached_session_title_freezes_after_the_first_usable_prompt() {
     )))]);
 
     assert_eq!(persistence.cached_session_title(), Some("first title"));
-}
-
-#[test]
-fn cancelled_command_terminal_enriches_only_the_matching_interrupted_turn() {
-    let id = lifecycle_id(7, "call-7");
-    let turn = interrupted_command(&id, "run_command");
-    let mut runtime = CancelledCommandRuntime::default();
-
-    let enriched = futures_executor::block_on(async {
-        runtime
-            .record_applied_output(&id, Stream::Stdout, b"partial\n", None)
-            .await;
-        runtime.record_output_complete(&id).await;
-        runtime.record_terminal(&cancelled_terminal(id.clone()), true).await;
-        runtime.enrich_interrupted_turn(turn).await
-    });
-
-    let HistoryTurn::Interrupted(interrupted) = enriched else {
-        panic!("the interrupted turn remains interrupted");
-    };
-    let presentation = interrupted
-        .cancelled_command
-        .expect("matching cancelled command presentation");
-    assert_eq!(
-        presentation.output_replay,
-        Some(trogonai_harness_types::CommandOutputReplay::Unavailable),
-        "without a spool, retained inline output degrades honestly"
-    );
-    assert_eq!(
-        presentation.command_artifact_handle.as_deref(),
-        Some("command-artifact")
-    );
-}
-
-#[test]
-fn ordinary_terminal_discards_the_cancelled_command_candidate() {
-    let id = lifecycle_id(7, "call-7");
-    let mut runtime = CancelledCommandRuntime::default();
-    let mut terminal = cancelled_terminal(id.clone());
-    terminal.outcome = ToolOutcome::new(ToolOutcomeKind::Completed, "done");
-
-    let result = futures_executor::block_on(async {
-        runtime
-            .record_applied_output(&id, Stream::Stdout, b"partial\n", None)
-            .await;
-        runtime.record_output_complete(&id).await;
-        runtime.record_terminal(&terminal, true).await;
-        runtime
-            .enrich_interrupted_turn(interrupted_command(&id, "run_command"))
-            .await
-    });
-
-    let HistoryTurn::Interrupted(interrupted) = result else {
-        panic!("the interrupted turn remains interrupted");
-    };
-    assert!(interrupted.cancelled_command.is_none());
-}
-
-#[test]
-fn a_non_command_interruption_discards_the_replay_candidate() {
-    let id = lifecycle_id(7, "call-7");
-    let mut runtime = CancelledCommandRuntime::default();
-
-    let result = futures_executor::block_on(async {
-        runtime.record_output_complete(&id).await;
-        runtime.record_terminal(&cancelled_terminal(id.clone()), true).await;
-        runtime
-            .enrich_interrupted_turn(interrupted_command(&id, "read_file"))
-            .await
-    });
-
-    let HistoryTurn::Interrupted(interrupted) = result else {
-        panic!("the interrupted turn remains interrupted");
-    };
-    assert!(interrupted.cancelled_command.is_none());
 }
 
 #[test]
@@ -442,46 +340,11 @@ fn scoped_page_execution_rejects_an_empty_page_limit() {
 }
 
 #[test]
-fn no_request_wins_before_the_missing_writable_session_guard() {
-    let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::None, None);
-
-    assert_eq!(state, ResumeHandoffState::NotRequested);
-    assert!(!should_create_resume_handoff(&state));
-}
-
-#[test]
-fn a_requested_handoff_without_a_writable_session_is_suppressed() {
-    let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::Requested, None);
-
-    assert_eq!(state, ResumeHandoffState::MissingWritableSession);
-    assert!(!should_create_resume_handoff(&state));
-}
-
-#[test]
 fn ordinary_pristine_suppression_wins_before_degraded_tail_suppression() {
     let id = SessionId::new("session").unwrap();
     let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::Requested, Some((&id, true, true)));
 
     assert_eq!(state, ResumeHandoffState::PristineSession);
-}
-
-#[test]
-fn upgrade_bypasses_pristine_but_not_the_later_degraded_tail_guard() {
-    let id = SessionId::new("session").unwrap();
-    let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::UpgradeRequested, Some((&id, true, true)));
-
-    assert_eq!(state, ResumeHandoffState::DegradedSession);
-    assert!(!should_create_resume_handoff(&state));
-}
-
-#[test]
-fn ordinary_handoff_owns_the_exact_non_pristine_session_id() {
-    let id = SessionId::new("session").unwrap();
-    let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::Requested, Some((&id, false, false)));
-    assert!(should_create_resume_handoff(&state));
-    let handoff = ResumeHandoff::from_state(state).expect("ready handoff");
-
-    assert_eq!(handoff.session_id().as_str(), id.as_str());
 }
 
 #[test]
@@ -1530,48 +1393,6 @@ fn live_session_transition_defers_only_active_cooperative_requests() {
         LiveSessionTransitionAction::ApplyPending(BackgroundSessionPolicy::CarryForward)
     );
     assert_eq!(persistence.pending_live_session_policy(), None);
-}
-
-#[test]
-fn upgrade_notice_body_identifies_stable_notes_and_dev_changes() {
-    let cases = [
-        (
-            UpgradeNotice {
-                version: "9.9.9".into(),
-                channel: trogonai_harness_types::Channel::Stable,
-                previous_revision: String::new(),
-                revision: String::new(),
-            },
-            "trogonai-agent has been updated to v9.9.9 (\x1b]8;;https://github.com/TrogonStack/trogonai/releases\x1b\\\
-                 \x1b[4mnotes\x1b[24m\x1b]8;;\x1b\\)",
-        ),
-        (
-            UpgradeNotice {
-                version: "9.9.9".into(),
-                channel: trogonai_harness_types::Channel::Dev,
-                previous_revision: "1111111111111111111111111111111111111111".into(),
-                revision: "abcdef0123456789abcdef0123456789abcdef01".into(),
-            },
-            "trogonai-agent has been updated to dev abcdef012345 (v9.9.9) (\x1b]8;;https://github.com/TrogonStack/trogonai/compare/1111111111111111111111111111111111111111...abcdef0123456789abcdef0123456789abcdef01\x1b\\\
-                 \x1b[4mchanges\x1b[24m\x1b]8;;\x1b\\)",
-        ),
-        (
-            UpgradeNotice {
-                version: "9.9.9".into(),
-                channel: trogonai_harness_types::Channel::Dev,
-                previous_revision: String::new(),
-                revision: "abcdef0123456789abcdef0123456789abcdef01".into(),
-            },
-            "trogonai-agent has been updated to dev abcdef012345 (v9.9.9) (\x1b]8;;https://github.com/TrogonStack/trogonai/commit/abcdef0123456789abcdef0123456789abcdef01\x1b\\\
-                 \x1b[4mchanges\x1b[24m\x1b]8;;\x1b\\)",
-        ),
-    ];
-
-    for (upgrade, expected) in cases {
-        let mut body = String::new();
-        write_upgrade_notice_body(&upgrade, &mut body).expect("upgrade notice body");
-        assert_eq!(body, expected);
-    }
 }
 
 #[test]

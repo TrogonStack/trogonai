@@ -252,6 +252,16 @@ pub struct SelectedDynamicTool {
     pub mcp_binding: Option<trogonai_harness_types::McpToolBinding>,
 }
 
+/// The MCP tools a turn offers from its first request, and whether they are all of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UpfrontMcpTools {
+    /// The tools offered, each already selected.
+    pub tools: Vec<SelectedDynamicTool>,
+    /// No MCP tool is left behind search, so the turn need not offer search for them. The
+    /// default is `false`: a host that cannot say keeps search.
+    pub complete: bool,
+}
+
 /// Everything one tool call produced.
 #[derive(Debug)]
 pub struct ToolExecutionResult {

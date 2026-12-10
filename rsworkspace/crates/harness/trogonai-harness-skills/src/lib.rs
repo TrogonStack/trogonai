@@ -80,7 +80,7 @@ pub use menu::{
 pub use preparation::{
     CallPreparation, MissingSkillLocation, MissingSkillLocationError, PreparedSkill, prepare_identity,
 };
-pub use prompt_section::{PromptSection, build_prompt_section};
+pub use prompt_section::{PromptSection, build_prompt_section, omits_skills};
 pub use reference::{ExplicitSelection, collect_explicit_skill_selections, match_explicit_skill_indices};
 pub use resource::{
     SkillResourceError, open_skill_resource, read_skill_resource, read_skill_resource_with_ceiling,

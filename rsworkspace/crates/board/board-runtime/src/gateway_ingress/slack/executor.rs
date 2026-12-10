@@ -9,7 +9,6 @@ use super::payload::SlackTimestamp;
 use super::translator::{SlackActor, SlackChangeCommand, SlackCommand, SlackPostCommand};
 use crate::access::actor_id;
 use crate::connector_change::{ConnectorChangeInput, ConnectorMutationInput, ConnectorReaction, ConnectorTargetInput};
-use crate::connector_identity::root_id;
 use crate::connector_import::ConnectorPostInput;
 use crate::gateway_ingress::{
     GatewayCommandContext, GatewayCommandError, GatewayCommandExecutor, is_duplicate_event_id,
@@ -21,8 +20,6 @@ pub struct SlackExecutor;
 struct RootTarget {
     thread: String,
     channel: ChannelPath,
-    external_channel: String,
-    external_thread: String,
 }
 
 impl SlackExecutor {
@@ -45,16 +42,8 @@ impl SlackExecutor {
         format!("{key}:{team}:{channel}")
     }
 
-    fn legacy_channel(key: &str, channel: &str) -> String {
-        format!("{key}:{channel}")
-    }
-
     fn external_thread(key: &str, team: &str, channel: &str, ts: &str) -> String {
         format!("{}:{ts}", Self::external_channel(key, team, channel))
-    }
-
-    fn legacy_thread(key: &str, channel: &str, ts: &str) -> String {
-        format!("{}:{ts}", Self::legacy_channel(key, channel))
     }
 
     fn actor(key: &str, actor: &SlackActor) -> (String, ConnectorActor) {
@@ -81,7 +70,7 @@ impl SlackExecutor {
     async fn resolve_channel(
         context: &GatewayCommandContext<'_>,
         key: &str,
-    ) -> Result<(ChannelPath, String), GatewayCommandError> {
+    ) -> Result<ChannelPath, GatewayCommandError> {
         let (team, channel) = Self::location(context.location)?;
         let Principal::Workload(workload) = &context.caller.access.principal else {
             return Err(GatewayCommandError::poison(anyhow!(
@@ -93,17 +82,14 @@ impl SlackExecutor {
             .board_state(context.board)
             .await
             .map_err(GatewayCommandError::from_anyhow)?;
-        for external in [
-            Self::external_channel(key, team, channel),
-            Self::legacy_channel(key, channel),
-        ] {
-            if let Some(channel) = state.connector_source_channel(workload, key, &external) {
-                return Ok((channel.clone(), external));
-            }
-        }
-        Err(GatewayCommandError::retry(anyhow!(
-            "Slack channel {team}/{channel} has no connector source binding"
-        )))
+        state
+            .connector_source_channel(workload, key, &Self::external_channel(key, team, channel))
+            .cloned()
+            .ok_or_else(|| {
+                GatewayCommandError::retry(anyhow!(
+                    "Slack channel {team}/{channel} has no connector source binding"
+                ))
+            })
     }
 
     async fn resolve_root(
@@ -112,78 +98,20 @@ impl SlackExecutor {
         thread_ts: &str,
     ) -> Result<Option<RootTarget>, GatewayCommandError> {
         let (team, channel) = Self::location(context.location)?;
-        let new_thread = Self::external_thread(key, team, channel, thread_ts);
-        if let Some((thread, _)) = context
+        let external_thread = Self::external_thread(key, team, channel, thread_ts);
+        let Some((thread, _)) = context
             .store
-            .find_connector_root(context.board, context.caller, &new_thread, None)
+            .find_connector_root(context.board, context.caller, &external_thread, None)
             .await
             .map_err(GatewayCommandError::from_anyhow)?
-        {
-            let state = context
-                .store
-                .thread_state(context.board, &thread)
-                .await
-                .map_err(GatewayCommandError::from_anyhow)?;
-            let channel_path = Self::channel_path(
-                state
-                    .channel
-                    .as_deref()
-                    .ok_or_else(|| GatewayCommandError::retry(anyhow!("Slack root has no channel")))?,
-            )?;
-            return Ok(Some(RootTarget {
-                thread,
-                channel: channel_path,
-                external_channel: Self::external_channel(key, team, channel),
-                external_thread: new_thread,
-            }));
-        }
-
-        let legacy_thread = Self::legacy_thread(key, channel, thread_ts);
-        if let Some((thread, _)) = context
-            .store
-            .find_connector_root(context.board, context.caller, &legacy_thread, None)
-            .await
-            .map_err(GatewayCommandError::from_anyhow)?
-        {
-            let state = context
-                .store
-                .thread_state(context.board, &thread)
-                .await
-                .map_err(GatewayCommandError::from_anyhow)?;
-            let channel_path = Self::channel_path(
-                state
-                    .channel
-                    .as_deref()
-                    .ok_or_else(|| GatewayCommandError::retry(anyhow!("Slack root has no channel")))?,
-            )?;
-            return Ok(Some(RootTarget {
-                thread,
-                channel: channel_path,
-                external_channel: Self::legacy_channel(key, channel),
-                external_thread: legacy_thread,
-            }));
-        }
-
-        let legacy_thread = Self::legacy_thread(key, channel, thread_ts);
-        let thread = root_id(context.caller, &legacy_thread).map_err(GatewayCommandError::from_anyhow)?;
+        else {
+            return Ok(None);
+        };
         let state = context
             .store
             .thread_state(context.board, &thread)
             .await
             .map_err(GatewayCommandError::from_anyhow)?;
-        let Some(root) = state.root().filter(|root| !root.is_deleted()) else {
-            return Ok(None);
-        };
-        let Some(metadata) = root.slack_origin.as_option() else {
-            return Ok(None);
-        };
-        let Some(origin) = metadata.origin.as_option() else {
-            return Ok(None);
-        };
-        if metadata.key != key || origin.channel != Self::legacy_channel(key, channel) || origin.thread != legacy_thread
-        {
-            return Ok(None);
-        }
         let channel_path = Self::channel_path(
             state
                 .channel
@@ -193,8 +121,6 @@ impl SlackExecutor {
         Ok(Some(RootTarget {
             thread,
             channel: channel_path,
-            external_channel: Self::legacy_channel(key, channel),
-            external_thread: legacy_thread,
         }))
     }
 
@@ -204,20 +130,17 @@ impl SlackExecutor {
         message_ts: &str,
     ) -> Result<Option<(String, String)>, GatewayCommandError> {
         let (team, channel) = Self::location(context.location)?;
-        for external in [
-            Self::external_channel(key, team, channel),
-            Self::legacy_channel(key, channel),
-        ] {
-            if let Some(found) = context
-                .store
-                .connector_claimed_channel_message(context.board, context.caller, key, &external, message_ts)
-                .await
-                .map_err(GatewayCommandError::from_anyhow)?
-            {
-                return Ok(Some(found));
-            }
-        }
-        Ok(None)
+        context
+            .store
+            .connector_claimed_channel_message(
+                context.board,
+                context.caller,
+                key,
+                &Self::external_channel(key, team, channel),
+                message_ts,
+            )
+            .await
+            .map_err(GatewayCommandError::from_anyhow)
     }
 
     fn import_input<'a>(
@@ -270,8 +193,8 @@ impl SlackExecutor {
                 )));
             };
             let origin = ConnectorOrigin {
-                channel: Some(root.external_channel),
-                thread: root.external_thread,
+                channel: Some(Self::external_channel(&post.key, team, channel)),
+                thread: Self::external_thread(&post.key, team, channel, thread_ts),
                 message: post.message_ts.clone(),
                 subthread: None,
                 context: Some(post.source_revision.clone()),
@@ -290,9 +213,9 @@ impl SlackExecutor {
                 .await
                 .map_err(Self::import_error)?;
         } else {
-            let (channel_path, external_channel) = Self::resolve_channel(&context, &post.key).await?;
+            let channel_path = Self::resolve_channel(&context, &post.key).await?;
             let origin = ConnectorOrigin {
-                channel: Some(external_channel),
+                channel: Some(Self::external_channel(&post.key, team, channel)),
                 thread: Self::external_thread(&post.key, team, channel, &post.message_ts),
                 message: post.message_ts.clone(),
                 subthread: None,
