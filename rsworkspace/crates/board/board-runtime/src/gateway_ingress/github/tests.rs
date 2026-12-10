@@ -1,4 +1,8 @@
 use board_domain::gateway_ingress::{GatewayIntegration, ProviderLocation};
+use trogonai_proto::board::threads::v1::{
+    __buffa::oneof::{attachment::Source, git_hub_user_attachment_ref::Container, provider_file_ref::Kind},
+    Attachment, AttachmentAvailability, GitHubUserAttachmentRef, ProviderSource,
+};
 
 use super::types::{GitHubChangeAction, GitHubTarget};
 use super::{GitHubCommand, GitHubTranslator};
@@ -271,4 +275,203 @@ async fn unknown_delivery_ids_and_malformed_payloads_are_poison() {
         .await
         .unwrap_err();
     assert_eq!(malformed.kind(), GatewayFailureKind::Poison);
+}
+
+fn with_body(name: &str, pointer: &str, body: &str) -> Vec<u8> {
+    let mut payload: serde_json::Value = serde_json::from_slice(&fixture(name)).unwrap();
+    *payload.pointer_mut(pointer).unwrap() = serde_json::Value::from(body);
+    serde_json::to_vec(&payload).unwrap()
+}
+
+const LINKING_BODY: &str = "See https://github.com/acme/platform/issues/17, \
+https://github.com/acme/platform/pull/17#issuecomment-555001, \
+https://github.com/Acme/Platform/pull/17/files#discussion_r777, \
+https://github.com/acme/platform/pull/17#pullrequestreview-888 and \
+https://github.com/other/repo/issues/3. Again https://github.com/acme/platform/issues/17.";
+
+#[tokio::test]
+async fn links_into_the_repository_name_board_threads_and_messages() {
+    let commands = translate(
+        "issue_comment",
+        with_body("issue_comment_created", "/comment/body", LINKING_BODY),
+    )
+    .await;
+    let links = &import(&commands[0]).links;
+    let urls: Vec<&str> = links.iter().map(|link| link.url.as_str()).collect();
+    assert_eq!(
+        urls,
+        vec![
+            "https://github.com/acme/platform/issues/17",
+            "https://github.com/acme/platform/pull/17#issuecomment-555001",
+            "https://github.com/Acme/Platform/pull/17/files#discussion_r777",
+            "https://github.com/acme/platform/pull/17#pullrequestreview-888",
+            "https://github.com/other/repo/issues/3",
+        ],
+        "repeated links are kept once"
+    );
+    let issue = "github:acme:repository:987654321:issue:17".to_owned();
+    let pull = "github:acme:repository:987654321:pull:17".to_owned();
+    let root = links[0].target.as_ref().unwrap();
+    assert_eq!(
+        root.threads,
+        vec![issue, pull.clone()],
+        "an issue URL can name a pull request"
+    );
+    assert_eq!(root.message, GitHubTarget::Root);
+    for (link, kind, id) in [
+        (&links[1], "comment", "555001"),
+        (&links[2], "review-comment", "777"),
+        (&links[3], "review", "888"),
+    ] {
+        let target = link.target.as_ref().unwrap();
+        assert_eq!(target.threads, vec![pull.clone()]);
+        assert_eq!(
+            target.message,
+            GitHubTarget::Reply {
+                message: format!("github:acme:{kind}:987654321:{id}")
+            }
+        );
+    }
+    assert_eq!(links[4].target, None, "another repository has no known Board thread");
+}
+
+/// The provider source of a provider attachment.
+fn provider(attachment: &Attachment) -> &ProviderSource {
+    let Some(Source::Provider(source)) = &attachment.source else {
+        panic!("expected a provider attachment: {attachment:?}");
+    };
+    assert_eq!(
+        attachment.availability,
+        Some(AttachmentAvailability::ATTACHMENT_AVAILABILITY_PENDING.into())
+    );
+    source
+}
+
+fn user_attachment(attachment: &Attachment) -> &GitHubUserAttachmentRef {
+    match &provider(attachment).r#ref.as_option().expect("provider file ref").kind {
+        Some(Kind::GithubUserAttachment(file)) => file,
+        other => panic!("expected a user attachment ref: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn issue_body_assets_become_pending_attachment_references() {
+    let body = "<img width=\"400\" alt=\"Failing page\" src=\"https://github.com/user-attachments/assets/asset-0f1e2d3c\" />\n\
+![](https://github.com/user-attachments/assets/asset-1a2b3c4d)\n\
+Again https://github.com/user-attachments/assets/asset-0f1e2d3c";
+    let commands = translate("issues", with_body("issues_opened", "/issue/body", body)).await;
+    let files = &import(&commands[0]).files;
+    assert_eq!(files.len(), 2, "an asset repeated in the body is kept once");
+    let first = user_attachment(&files[0]);
+    assert_eq!(first.installation_id, Some(12345));
+    assert_eq!(first.repository_id, 987654321);
+    assert_eq!(first.asset_uuid, "asset-0f1e2d3c");
+    assert_eq!(first.container, Some(Container::IssueNumber(17)));
+    assert_eq!(files[0].name, "Failing page", "an image is named by its alt text");
+    assert_eq!(files[0].content_type, "application/octet-stream");
+    assert_eq!(files[0].size, 0);
+    assert_eq!(
+        provider(&files[0])
+            .location
+            .as_option()
+            .map(|location| location.url.as_str()),
+        Some("https://github.com/user-attachments/assets/asset-0f1e2d3c")
+    );
+    assert_eq!(user_attachment(&files[1]).asset_uuid, "asset-1a2b3c4d");
+    assert_eq!(
+        files[1].name, "asset-1a2b3c4d",
+        "an unlabeled asset falls back to its id"
+    );
+    assert_ne!(files[0].id, files[1].id);
+    assert!(files.iter().all(crate::connector_import::valid_provider_attachment));
+}
+
+#[tokio::test]
+async fn comment_assets_name_the_comment_that_holds_them() {
+    let body = "Repro: ![trace](https://github.com/user-attachments/assets/asset-0f1e2d3c)";
+    let commands = translate(
+        "issue_comment",
+        with_body("issue_comment_created", "/comment/body", body),
+    )
+    .await;
+    let files = &import(&commands[0]).files;
+    assert_eq!(files.len(), 1);
+    assert_eq!(user_attachment(&files[0]).container, Some(Container::CommentId(555001)));
+    assert_eq!(files[0].name, "trace");
+}
+
+#[tokio::test]
+async fn release_assets_of_the_same_repository_become_references() {
+    let body = "Build: [platform.tar.gz](https://api.github.com/repos/acme/platform/releases/assets/4401)\n\
+Upstream: https://api.github.com/repos/other/repo/releases/assets/4402\n\
+Download page: https://github.com/acme/platform/releases/download/v1.0.0/platform.tar.gz";
+    let commands = translate("issues", with_body("issues_opened", "/issue/body", body)).await;
+    let files = &import(&commands[0]).files;
+    assert_eq!(
+        files.len(),
+        1,
+        "another repository's asset and a download URL without an asset id name nothing"
+    );
+    let Some(Kind::GithubReleaseAsset(asset)) = &provider(&files[0]).r#ref.as_option().expect("ref").kind else {
+        panic!("expected a release asset ref: {:?}", files[0]);
+    };
+    assert_eq!(asset.installation_id, Some(12345));
+    assert_eq!(asset.repository_id, 987654321);
+    assert_eq!(asset.asset_id, 4401);
+    assert_eq!(files[0].name, "platform.tar.gz");
+    assert!(crate::connector_import::valid_provider_attachment(&files[0]));
+}
+
+#[tokio::test]
+async fn a_retried_delivery_keeps_the_same_attachment_ids() {
+    let body = "![](https://github.com/user-attachments/assets/asset-1a2b3c4d)";
+    let first = translate("issues", with_body("issues_opened", "/issue/body", body)).await;
+    let again = translate("issues", with_body("issues_opened", "/issue/body", body)).await;
+    assert_eq!(import(&first[0]).files, import(&again[0]).files);
+}
+
+#[tokio::test]
+async fn imports_show_the_author_avatar() {
+    let commands = translate("issue_comment", fixture("issue_comment_created")).await;
+    let actor = import(&commands[0]).actor.connector_actor();
+    assert_eq!(
+        actor.profile.as_option().and_then(|profile| profile.avatar.as_deref()),
+        Some("https://avatars.githubusercontent.com/u/303?v=4")
+    );
+
+    let mut payload: serde_json::Value = serde_json::from_slice(&fixture("issue_comment_created")).unwrap();
+    payload["comment"]["user"]["avatar_url"] = serde_json::Value::from("http://example.com/avatar.png");
+    let commands = translate("issue_comment", serde_json::to_vec(&payload).unwrap()).await;
+    let actor = import(&commands[0]).actor.connector_actor();
+    assert_eq!(
+        actor.profile.as_option().and_then(|profile| profile.avatar.as_deref()),
+        None,
+        "only HTTPS avatars are shown"
+    );
+}
+
+#[tokio::test]
+async fn edits_restate_the_links_of_the_new_body() {
+    for (event, name, pointer) in [
+        ("issues", "issues_edited", "/issue/body"),
+        ("pull_request", "pull_request_edited", "/pull_request/body"),
+        ("issue_comment", "issue_comment_edited", "/comment/body"),
+        (
+            "pull_request_review_comment",
+            "pull_request_review_comment_edited",
+            "/comment/body",
+        ),
+    ] {
+        let commands = translate(event, with_body(name, pointer, LINKING_BODY)).await;
+        assert_eq!(commands.len(), 2, "{name}");
+        assert!(
+            matches!(&change(&commands[0]).action, GitHubChangeAction::Edit { .. }),
+            "{name}"
+        );
+        assert_eq!(change(&commands[0]).target, change(&commands[1]).target, "{name}");
+        let GitHubChangeAction::Links { links } = &change(&commands[1]).action else {
+            panic!("expected links for {name}");
+        };
+        assert_eq!(links.len(), 5, "{name}");
+    }
 }

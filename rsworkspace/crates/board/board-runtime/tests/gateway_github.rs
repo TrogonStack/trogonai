@@ -22,6 +22,10 @@ use board_runtime::test_support::Server;
 use board_runtime::{Store, access::Caller};
 use tokio::time::{sleep, timeout};
 use trogon_decider_runtime::CommandId;
+use trogonai_proto::board::threads::v1::{
+    __buffa::oneof::{attachment::Source, provider_file_ref::Kind},
+    AttachmentAvailability,
+};
 use uuid::Uuid;
 
 const BOARD: &str = "brd-01jd0000000000000000000000";
@@ -690,5 +694,96 @@ async fn replies_for_missing_roots_retry_then_poison_at_max_deliver() -> Result<
 
     assert!(reasons.iter().any(|reason| reason.contains("retry exhausted")));
     ingress.shutdown().await?;
+    Ok(())
+}
+
+fn with_body(name: &str, pointer: &str, body: &str) -> Vec<u8> {
+    let mut payload: serde_json::Value = serde_json::from_slice(&payload(name)).unwrap();
+    *payload.pointer_mut(pointer).unwrap() = serde_json::Value::from(body);
+    serde_json::to_vec(&payload).unwrap()
+}
+
+#[tokio::test]
+async fn links_resolve_to_imported_messages_and_uploads_are_kept_as_references() -> Result<()> {
+    let fixture = Fixture::start().await?;
+    let opened = translate("pull_request", payload("pull_request_opened")).await?;
+    execute(&fixture, opened[0].command.clone(), 60).await?;
+    let review = translate("pull_request_review", payload("pull_request_review_submitted")).await?;
+    execute(&fixture, review[0].command.clone(), 61).await?;
+    let pull = imported_thread(&fixture, "github:acme:repository:987654321:pull:23").await?;
+    let pull_root = fixture
+        .store
+        .thread_state(BOARD, &pull)
+        .await?
+        .root()
+        .unwrap()
+        .id
+        .clone();
+    let (_, review) = fixture
+        .store
+        .find_connector_post(BOARD, &fixture.connector, "github:acme:review:987654321:777001")
+        .await?
+        .unwrap();
+
+    let body = "Blocked by https://github.com/acme/platform/issues/23, see \
+https://github.com/acme/platform/pull/23#pullrequestreview-777001, \
+https://github.com/acme/platform/issues/99 and https://github.com/other/repo/issues/1.\n\
+![trace](https://github.com/user-attachments/assets/asset-0f1e2d3c)";
+    let issue = translate("issues", with_body("issues_opened", "/issue/body", body)).await?;
+    execute(&fixture, issue[0].command.clone(), 62).await?;
+    let thread = imported_thread(&fixture, "github:acme:repository:987654321:issue:17").await?;
+    let state = fixture.store.thread_state(BOARD, &thread).await?;
+    let root = state.root().unwrap();
+    let links: Vec<(&str, Option<&str>)> = root
+        .connector_links()
+        .iter()
+        .map(|link| (link.url.as_str(), link.message.as_deref()))
+        .collect();
+    assert_eq!(
+        links,
+        vec![
+            ("https://github.com/acme/platform/issues/23", Some(pull_root.as_str())),
+            (
+                "https://github.com/acme/platform/pull/23#pullrequestreview-777001",
+                Some(review.as_str())
+            ),
+            ("https://github.com/acme/platform/issues/99", None),
+            ("https://github.com/other/repo/issues/1", None),
+        ]
+    );
+    let files = &root.content.as_option().unwrap().attachments;
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].name, "trace");
+    assert_eq!(
+        files[0].availability,
+        Some(AttachmentAvailability::ATTACHMENT_AVAILABILITY_PENDING.into())
+    );
+    let Some(Source::Provider(source)) = &files[0].source else {
+        panic!("expected a provider attachment: {:?}", files[0]);
+    };
+    let Some(Kind::GithubUserAttachment(asset)) = &source.r#ref.as_option().expect("ref").kind else {
+        panic!("expected a user attachment ref: {source:?}");
+    };
+    assert_eq!(asset.asset_uuid, "asset-0f1e2d3c");
+
+    let edited = translate(
+        "issues",
+        with_body(
+            "issues_edited",
+            "/issue/body",
+            "Only https://github.com/acme/platform/pull/23 now",
+        ),
+    )
+    .await?;
+    assert_eq!(edited.len(), 2);
+    execute(&fixture, edited[0].command.clone(), 63).await?;
+    execute(&fixture, edited[1].command.clone(), 64).await?;
+    let state = fixture.store.thread_state(BOARD, &thread).await?;
+    let links = state.root().unwrap().connector_links();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].message.as_deref(), Some(pull_root.as_str()));
+
+    let again = execute(&fixture, edited[1].command.clone(), 65).await;
+    assert!(matches!(again, Err(GatewayCommandError::AlreadyApplied)), "{again:?}");
     Ok(())
 }

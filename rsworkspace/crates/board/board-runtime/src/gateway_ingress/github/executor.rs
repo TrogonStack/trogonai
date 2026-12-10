@@ -2,12 +2,13 @@ use std::collections::BTreeMap;
 
 use anyhow::anyhow;
 use board_domain::board::ChannelPath;
-use board_domain::thread::{ConnectorOrigin, Message, ThreadError, ThreadState};
+use board_domain::thread::{ConnectorLink, ConnectorOrigin, Message, ThreadError, ThreadState};
 use trogon_decider_runtime::StreamPosition;
 
 use super::constants::CONNECTOR_KEY;
 use super::types::{
-    GitHubChange, GitHubChangeAction, GitHubCommand, GitHubImport, GitHubTarget, GitHubVersion, labels_from_map,
+    GitHubChange, GitHubChangeAction, GitHubCommand, GitHubImport, GitHubLink, GitHubTarget, GitHubVersion,
+    labels_from_map,
 };
 use crate::connector_change::{ConnectorChangeInput, ConnectorMutationInput, ConnectorTargetInput};
 use crate::connector_identity::root_id;
@@ -49,6 +50,36 @@ impl GitHubCommandExecutor {
                     .is_some_and(|origin| origin.message == *message)
             }),
         }
+    }
+
+    /// The links as Board stores them, naming the Board message for each
+    /// linked item already imported from the same repository.
+    async fn resolve_links(
+        &self,
+        links: Vec<GitHubLink>,
+        context: &GatewayCommandContext<'_>,
+    ) -> Result<Vec<ConnectorLink>, GatewayCommandError> {
+        let mut resolved = Vec::with_capacity(links.len());
+        for link in links {
+            let mut message = None;
+            if let Some(target) = &link.target {
+                for external_thread in &target.threads {
+                    let thread = self.thread_id(external_thread, context)?;
+                    let state = self.state(&thread, context).await?;
+                    if let Some(found) = self.message(&state, &target.message) {
+                        message = Some(found.id.clone());
+                        break;
+                    }
+                }
+            }
+            resolved.push(ConnectorLink {
+                url: link.url,
+                message,
+                snapshot: Default::default(),
+                unavailable: None,
+            });
+        }
+        Ok(resolved)
     }
 
     fn version(&self, message: &Message) -> Option<GitHubVersion> {
@@ -112,6 +143,7 @@ impl GitHubCommandExecutor {
         let channel = admission.channel().clone();
         let author = import.actor.handle();
         let origin = self.origin(&import)?;
+        let links = self.resolve_links(import.links, context).await?;
         let input = ConnectorPostInput {
             channel: &channel,
             key: CONNECTOR_KEY,
@@ -125,13 +157,19 @@ impl GitHubCommandExecutor {
             origin: Some(origin),
             mentioned: BTreeMap::new(),
             attachments: Vec::new(),
-            links: Vec::new(),
+            links,
             reply_to: None,
             after: None,
         };
         match context
             .store
-            .import_connector_root_with_command_id(context.board, context.caller, input, context.command_id)
+            .import_connector_root_with_command_id(
+                context.board,
+                context.caller,
+                input,
+                import.files,
+                context.command_id,
+            )
             .await
         {
             Ok(_) => Ok(()),
@@ -173,6 +211,7 @@ impl GitHubCommandExecutor {
         }
         let author = import.actor.handle();
         let origin = self.origin(&import)?;
+        let links = self.resolve_links(import.links, context).await?;
         let input = ConnectorPostInput {
             channel: &channel,
             key: CONNECTOR_KEY,
@@ -186,13 +225,20 @@ impl GitHubCommandExecutor {
             origin: Some(origin),
             mentioned: BTreeMap::new(),
             attachments: Vec::new(),
-            links: Vec::new(),
+            links,
             reply_to: None,
             after: None,
         };
         match context
             .store
-            .import_connector_reply_with_command_id(context.board, context.caller, &thread, input, context.command_id)
+            .import_connector_reply_with_command_id(
+                context.board,
+                context.caller,
+                &thread,
+                input,
+                import.files,
+                context.command_id,
+            )
             .await
         {
             Ok(_) => Ok(()),
@@ -265,6 +311,22 @@ impl GitHubCommandExecutor {
                 self.write(
                     change,
                     ConnectorMutationInput::Labels { changes, expected },
+                    context,
+                    expected_position,
+                )
+                .await
+            }
+            GitHubChangeAction::Links { links } => {
+                let links = self.resolve_links(links.clone(), context).await?;
+                if message.connector_links() == links.as_slice() {
+                    if update_version {
+                        return self.touch(change, context, expected_position).await;
+                    }
+                    return Err(GatewayCommandError::AlreadyApplied);
+                }
+                self.write(
+                    change,
+                    ConnectorMutationInput::Links { links },
                     context,
                     expected_position,
                 )

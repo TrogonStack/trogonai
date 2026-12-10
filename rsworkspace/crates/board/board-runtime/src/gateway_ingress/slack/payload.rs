@@ -48,6 +48,83 @@ pub(crate) struct SlackMessageEvent {
     pub(crate) deleted_ts: Option<String>,
     #[serde(default)]
     pub(crate) event_ts: Option<String>,
+    #[serde(default)]
+    pub(crate) files: Vec<SlackFile>,
+    #[serde(default)]
+    pub(crate) attachments: Vec<SlackAttachment>,
+}
+
+/// A file a Slack message shares. Board keeps it as a reference only.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub(crate) struct SlackFile {
+    #[serde(default)]
+    pub(crate) id: Option<String>,
+    #[serde(default)]
+    pub(crate) name: Option<String>,
+    #[serde(default)]
+    pub(crate) title: Option<String>,
+    #[serde(default)]
+    pub(crate) mimetype: Option<String>,
+    #[serde(default)]
+    pub(crate) size: Option<u64>,
+    #[serde(default)]
+    pub(crate) url_private: Option<String>,
+    #[serde(default)]
+    pub(crate) permalink: Option<String>,
+    #[serde(default)]
+    pub(crate) mode: Option<String>,
+    /// Set for a link to a file kept outside Slack.
+    #[serde(default)]
+    pub(crate) is_external: bool,
+}
+
+impl SlackFile {
+    pub(crate) fn display_name(&self) -> &str {
+        [self.name.as_deref(), self.title.as_deref()]
+            .into_iter()
+            .flatten()
+            .find(|name| !name.is_empty())
+            .unwrap_or("file")
+    }
+}
+
+/// A legacy attachment: Slack uses these for message unfurls and forwards.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub(crate) struct SlackAttachment {
+    #[serde(default)]
+    pub(crate) is_msg_unfurl: bool,
+    #[serde(default)]
+    pub(crate) is_share: bool,
+    #[serde(default)]
+    pub(crate) from_url: Option<String>,
+    #[serde(default)]
+    pub(crate) original_url: Option<String>,
+    #[serde(default)]
+    pub(crate) channel_id: Option<String>,
+    #[serde(default, deserialize_with = "loose_ts")]
+    pub(crate) ts: Option<String>,
+    #[serde(default)]
+    pub(crate) author_name: Option<String>,
+    #[serde(default)]
+    pub(crate) author_subname: Option<String>,
+    #[serde(default)]
+    pub(crate) author_id: Option<String>,
+    #[serde(default)]
+    pub(crate) text: Option<String>,
+    #[serde(default)]
+    pub(crate) files: Vec<SlackFile>,
+}
+
+/// Slack writes an attachment's `ts` as a string or as a bare number.
+fn loose_ts<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(match Option::<serde_json::Value>::deserialize(deserializer)? {
+        Some(serde_json::Value::String(ts)) => Some(ts),
+        Some(serde_json::Value::Number(ts)) => Some(ts.to_string()),
+        _ => None,
+    })
 }
 
 impl SlackMessageEvent {
