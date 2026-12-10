@@ -35,6 +35,15 @@ pub enum CredentialAuditEvent {
         expires_at: SystemTime,
         at: SystemTime,
     },
+    /// A Workload Authorization Grant was signed for `subject`, the agent's WIMSE identifier.
+    GrantIssued {
+        tenant: TenantId,
+        subject: String,
+        resource: String,
+        audience: String,
+        expires_at: SystemTime,
+        at: SystemTime,
+    },
     Revoked {
         token_id: TokenId,
         reason: String,
