@@ -129,6 +129,7 @@ impl Machine {
                 _ if op & 0xffff_ffe0 == 0xd538_a200 => self.cpu.write(dst, false, self.cpu.translation.mair),
                 _ if matches!(op & 0xbf20_bc00, 0x0e00_1800 | 0x0e00_2800 | 0x0e00_3800) => self.permute_vector(op)?,
                 _ if op & 0x9f3f_fc00 == 0x0e20_0800 => self.rev64_vector(op)?,
+                _ if op & 0x9fe0_fc00 == 0x0e80_9400 => self.dot_product_vector(op)?,
                 _ if op & 0x9fbf_fc00 == 0x0ea0_f800 => self.vector_float_sign(op)?,
                 _ if op & 0xbfff_fc00 == 0x0e20_5800 => self.count_vector_bits(op)?,
                 _ if op & 0xbf3f_fc00 == 0x0e21_2800 => self.narrow_vector(op)?,

@@ -895,6 +895,36 @@ impl Machine {
         Ok(())
     }
 
+    pub(crate) fn dot_product_vector(&mut self, _op: u32) -> Result<(), Fault> {
+        self.cpu.require_simd()?;
+        let signed = _op & (1 << 29) == 0;
+        let vector_bits = if _op & (1 << 30) == 0 { 64 } else { 128 };
+        let source_n = self.cpu.vectors[((_op >> 5) & 31) as usize];
+        let source_m = self.cpu.vectors[((_op >> 16) & 31) as usize];
+        let destination = self.cpu.vectors[(_op & 31) as usize];
+        let mut result = 0;
+
+        for lane in 0..vector_bits / 32 {
+            let lane_shift = lane * 32;
+            let mut accumulator = (destination >> lane_shift) as u32;
+            for byte in 0..4 {
+                let shift = lane_shift + byte * 8;
+                let a = (source_n >> shift) as u8;
+                let b = (source_m >> shift) as u8;
+                if signed {
+                    let product = i32::from(a as i8).wrapping_mul(i32::from(b as i8));
+                    accumulator = accumulator.wrapping_add(product as u32);
+                } else {
+                    accumulator = accumulator.wrapping_add(u32::from(a) * u32::from(b));
+                }
+            }
+            result |= u128::from(accumulator) << lane_shift;
+        }
+
+        self.cpu.vectors[(_op & 31) as usize] = result;
+        Ok(())
+    }
+
     pub(crate) fn shift_vector(&mut self, op: u32) -> Result<(), Fault> {
         let lane_bits = 8 << ((op >> 22) & 3);
         let vector_bits = if op & (1 << 30) == 0 { 64 } else { 128 };
