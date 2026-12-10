@@ -86,10 +86,6 @@ impl KeyedStreams {
         }
     }
 
-    pub(crate) fn js(&self) -> &jetstream::Context {
-        &self.js
-    }
-
     pub(crate) fn store(&self) -> Result<JetStreamStore<KeyedResolver>, SubjectScopeError> {
         Ok(
             JetStreamStore::builder(self.js.clone(), self.stream.clone(), self.snapshots.clone())

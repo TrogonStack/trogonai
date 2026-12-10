@@ -43,7 +43,6 @@ pub mod handles;
 pub mod issue_relationships;
 pub mod issues;
 mod keyed_streams;
-mod legacy_bucket;
 mod legacy_projection;
 pub mod lookup;
 mod lookup_index;
