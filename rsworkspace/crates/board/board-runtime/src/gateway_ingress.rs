@@ -15,6 +15,7 @@ use trogon_decider_runtime::CommandId;
 use trogon_nats::{DottedNatsToken, NatsToken};
 mod binding_store;
 mod constants;
+pub mod github;
 mod runtime;
 pub mod slack;
 #[cfg(test)]

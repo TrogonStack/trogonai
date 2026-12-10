@@ -4,10 +4,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use board_runtime::gateway_ingress::{
-    GatewayIngress,
-    slack::{SlackExecutor, SlackTranslator},
-};
 use board_runtime::{Store, tasks::TaskQueue};
 use board_server::{Gateway, VercelBindings, VercelHttpWakeDelivery, VercelWakeCredential, auth::TenantAuthority};
 use serde::Deserialize;
@@ -130,17 +126,10 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
     let gateway_ingress = board_server::gateway_ingress::config_from_env(&env)?;
     let slack_config = board_server::gateway_ingress::slack_config_from_env(&env)?;
     board_server::gateway_ingress::validate_slack_config(&gateway_ingress, &slack_config)?;
-    let slack_ingress = board_server::gateway_ingress::slack_ingress_config(&gateway_ingress);
     if !gateway_ingress.is_empty() {
         tracing::info!(
             bindings = gateway_ingress.bindings.len(),
             "gateway ingress bindings loaded"
-        );
-    }
-    if slack_ingress.bindings.len() != gateway_ingress.bindings.len() {
-        tracing::warn!(
-            bindings = gateway_ingress.bindings.len() - slack_ingress.bindings.len(),
-            "gateway ingress bindings have no registered source runtime"
         );
     }
     let queue = TaskQueue::open(&store).await?;
@@ -149,23 +138,15 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
         store: store.clone(),
         auth: Arc::new(authority),
     });
-    let gateway_ingress_handle = if slack_ingress.is_empty() {
-        None
-    } else {
-        let identity = board_server::gateway_ingress::AuthorityGatewayIdentity::new(gateway.as_ref().clone());
-        Some(
-            GatewayIngress::new(
-                store.clone(),
-                slack_ingress,
-                SlackTranslator::new(slack_config),
-                SlackExecutor,
-                identity,
-            )
-            .start()
-            .await?,
-        )
-    };
     let _micro = gateway.micro(&nc).await?;
+    let gateway_ingress_handles =
+        board_server::gateway_ingress::start_sources(gateway.clone(), gateway_ingress, slack_config).await?;
+    if !gateway_ingress_handles.is_empty() {
+        tracing::info!(
+            sources = gateway_ingress_handles.len(),
+            "gateway ingress sources started"
+        );
+    }
     let wake_config = WakeConfig::read(&env)?;
     let compat_board = env.var("BOARD_VERCEL_COMPAT_BOARD");
     let (router, wakes) = match (compat_board, env.var("BOARD_VERCEL_COMPAT_URL")) {
@@ -267,15 +248,13 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
         }
     };
     let gateway_ingress_worker = async {
-        match gateway_ingress_handle {
-            Some(mut handle) => {
-                if let Err(error) = handle.wait().await {
-                    tracing::warn!(%error, "gateway ingress stopped");
-                }
-                std::future::pending::<()>().await
+        let waits = gateway_ingress_handles.into_iter().map(|mut handle| async move {
+            if let Err(error) = handle.wait().await {
+                tracing::warn!(%error, "gateway ingress stopped");
             }
-            None => std::future::pending().await,
-        }
+        });
+        futures_util::future::join_all(waits).await;
+        std::future::pending::<()>().await
     };
     tokio::select! {
         result=axum::serve(listener,router).with_graceful_shutdown(trogon_std::signal::shutdown_signal())=>result?,

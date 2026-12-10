@@ -41,6 +41,34 @@ fn binding_json_uses_gateway_names_and_defaults() {
 }
 
 #[test]
+fn github_binding_json_uses_gateway_names_and_defaults() {
+    let config = config_from_json(
+        r#"[{
+            "source":"github",
+            "integrationId":"platform",
+            "streamName":"GITHUB_platform",
+            "subjectPrefix":"github-platform",
+            "connectorWorkloadId":"board-github-platform"
+        }]"#,
+    )
+    .unwrap();
+
+    assert_eq!(config.bindings.len(), 1);
+    let binding = &config.bindings[0];
+    assert_eq!(binding.integration.source(), "github");
+    assert_eq!(binding.integration.integration_id(), "platform");
+    assert_eq!(binding.stream_name, "GITHUB_platform");
+    assert_eq!(binding.subject_prefix, "github-platform");
+    assert_eq!(binding.connector_workload_id.as_str(), "board-github-platform");
+    assert_eq!(binding.consumer_name, "board-github-platform");
+    assert_eq!(binding.ack_wait, Duration::from_secs(30));
+    assert_eq!(binding.max_deliver, 5);
+    assert_eq!(binding.nak_delay, Duration::from_secs(2));
+    assert!(binding.delivery_id_header.is_none());
+    assert_eq!(binding.subject_filter(), "github-platform.>");
+}
+
+#[test]
 fn binding_json_rejects_duplicate_integrations_and_bad_workloads() {
     let duplicate = r#"[
         {"source":"slack","integrationId":"support","streamName":"SLACK_support","subjectPrefix":"slack-support","connectorWorkloadId":"machine"},
