@@ -7,6 +7,8 @@ date: 2026-10-30
 
 # ADR#0083: Credential Material, Claim-Check Blobs, and Sensitive Tenant Streams Under a Customer Managed Key Are Sealed in an Owned AEAD Envelope, and Nothing Else Is
 
+> **Proposed Files refinement:** [ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md) remains a draft. For Files objects, a unique per-delivery name, `imports/{file_import_id}/{attempt}/{delivery_nonce}`, recorded exactly in the claim check, replaces Decision 6's keyed-digest naming, because a streamed object has no digest when it is named. It also proposes a chunked object layout whose chunks each name their data key, so a lease can renew and a generation can change within one object (Decision 7). This note does not change either ADR's status.
+
 > **Proposed connector refinement:** [ADR#0092](./0092-third-party-connection-model.md) remains a draft. Connector drafts name their sensitive streams and keep token material sealed for every tenant within the existing custody scope. This note does not change either ADR's status.
 
 

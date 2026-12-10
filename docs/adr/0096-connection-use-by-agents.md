@@ -9,9 +9,17 @@ date: 2026-11-03
 
 > **Amended by [ADR#0109](./0109-workload-held-connection-grants.md)
 > (2026-12-10).** A ConnectionGrant's holder is either a Session execution
-> attempt, as described here, or an attested platform workload acting for one
-> declared purpose, the first being a Files import. Decision 2's attempt-bound
-> rules apply to the first holder only.
+> attempt, as described here, or an attested platform workload acting for a
+> declared purpose, the first being Files' `FILE_IMPORT`. For a workload holder:
+> Decision 2's attempt binding, Session project `resource_parent` and Session
+> grant stream are replaced by a per-connection grant in the connection's
+> custody project, renewable while the workload's attestation holds; Decision 3
+> gains a workload `PolicySubject` with permit purposes; Decision 4 step 1
+> authenticates the workload and its grant instead of a Session, attempt and
+> plan digest; Decision 9's audit facts name the workload, purpose and
+> `file_import_id` instead of a Session and agent; and Decision 10's
+> confirmation key is held by the workload, with the relay loading grants per
+> request instead of holding one.
 
 > Contract status: the protobuf drafts now define the authenticated HTTPS
 > relay profile, binding, use modes and safe audit metadata described here.

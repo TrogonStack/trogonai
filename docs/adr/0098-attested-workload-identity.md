@@ -7,6 +7,13 @@ date: 2026-11-06
 
 # ADR#0098: Workload Identity Requires Attested Issuance, Rotating X.509 Credentials and Independent Authorization
 
+> **Amended by [ADR#0109](./0109-workload-held-connection-grants.md)
+> (2026-12-10).** Workload registration gains a `Files` role beside
+> `EgressProxy`, `Agent` and `Supervisor`. A workload with that role may hold
+> connection grants for the `FILE_IMPORT` purpose, renewable only while its
+> attested credential is valid; identity still confers no permission without a
+> live connection permit.
+
 > **Related proposals:** [Workload identity and portable trust](../architecture/workload-identity.md)
 > explains the foundation. The [federation proposal](../research/workload-identity/federation.md)
 > and [adapter roadmap](../research/workload-identity/adapter-roadmap.md) describe

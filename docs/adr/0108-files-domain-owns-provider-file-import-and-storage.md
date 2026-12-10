@@ -10,38 +10,38 @@ date: 2026-12-10
 ## Context
 
 Board ingests Slack and GitHub through `trogon-gateway`
-([ADR#0107](./0107-board-consumes-gateway-ingress-through-tenant-stream-bindings.md)).
-Provider messages carry attachments: a Slack message lists files, a GitHub
-release lists assets, and an issue or comment body links uploaded user
+([ADR#0107](./0107-board-consumes-gateway-ingress-through-tenant-stream-bindings.md)). Provider messages carry attachments: a Slack message lists files, a
+GitHub release lists assets, and an issue or comment body links uploaded user
 attachments. None of these arrive as bytes. Each is a provider handle that only
-a holder of the provider credential can redeem.
+a holder of the provider credential, or for public content an anonymous client,
+can redeem.
 
 Three constraints shape where redemption happens:
 
 1. **Board must not hold provider credentials.** Connections, custody and the
-   authorized relay ([ADR#0092](./0092-third-party-connection-model.md) to
-   [ADR#0096](./0096-connection-use-by-agents.md)) exist so that no business
-   service holds a provider token. A Board that fetched provider files would need
-   one.
+   authorized relay ([ADR#0092](./0092-third-party-connection-model.md) to [ADR#0096](./0096-connection-use-by-agents.md)) exist so that no business service
+   holds a provider token. A Board that fetched provider files would need one.
 2. **Board should not hold provider file bytes.** Board today stores direct
    uploads in its own object store bucket, `board-attachment-blobs`, keyed
    `{board}/{attachment_id}`, with a 4 MiB limit for inline attachments
    (`attachments/constants.rs`) and 100 MiB for direct uploads
-   (`attachments/direct/constants.rs`), and reads
-   them back through `readable_attachment`, which checks the caller and then
-   checks the stored object against the attachment record. That store was sized
-   for user uploads into a message, not for provider files that can be tens of
-   megabytes, need integrity checks against the provider, sealing, quota and
-   garbage collection.
-3. **The gateway stays a verbatim transport.**
-   [ADR#0044](./0044-inbound-media-fetch-out-of-band.md) already rejected
-   fetching in the gateway, and ADR#0107 keeps the gateway ignorant of boards.
+   (`attachments/direct/constants.rs`). It reads them back through
+   `readable_attachment`, which loads the attachment record, uploader included,
+   from the stored object's description and then authorizes the caller. That
+   store was sized for user uploads into a message, not for provider files that
+   need integrity checks against the provider, sealing and garbage collection.
+3. **The gateway stays a verbatim transport.** [ADR#0044](./0044-inbound-media-fetch-out-of-band.md) already rejected
+   fetching in the gateway, and [ADR#0107](./0107-board-consumes-gateway-ingress-through-tenant-stream-bindings.md) keeps the gateway ignorant of boards.
 
-ADR#0044 placed redemption in a per-platform downloader that holds the platform
+[ADR#0044](./0044-inbound-media-fetch-out-of-band.md) placed redemption in a per-platform downloader that holds the platform
 token. That fits a bot channel whose token the downloader already shares with
 the bridge. It does not fit a connected provider: the token lives in custody,
 and only the relay may inject it. A component that fetches provider files must
 therefore use the relay, under a grant, and never see the credential.
+
+Today the Slack and GitHub translators record no attachments at all: both build
+the Board message with an empty attachment list, and Slack's `file_share`
+subtype is ignored. Provider files are dropped, not fetched.
 
 The project has no deployments and no stored data, so the contracts can be
 chosen cleanly without migration.
@@ -52,10 +52,8 @@ chosen cleanly without migration.
 
 The new bounded context is **Files**. Its Rust crates live under
 `rsworkspace/crates/files/` and its protobuf packages under `trogonai/files/*`,
-following [ADR#0034](./0034-rust-crate-domain-grouping.md) and
-[ADR#0045](./0045-event-sourced-service-module-layout.md). The name "Media" is
-not used, because channel media
-([ADR#0044](./0044-inbound-media-fetch-out-of-band.md)) already owns it.
+following [ADR#0034](./0034-rust-crate-domain-grouping.md) and [ADR#0045](./0045-event-sourced-service-module-layout.md). The name "Media" is not used, because channel
+media ([ADR#0044](./0044-inbound-media-fetch-out-of-band.md)) already owns it.
 
 The first aggregate is `FileImport`: one provider file that a tenant asked to
 have imported. A later sibling aggregate, `FileUpload`, will cover bytes a
@@ -66,9 +64,8 @@ Files owns:
 
 - the import lifecycle of a provider file, from request to stored or failed;
 - fetching the bytes through the connector relay under a workload grant
-  ([ADR#0109](./0109-workload-held-connection-grants.md)), using the bounded
-  download profile ([ADR#0110](./0110-bounded-download-relay-transport-profile.md));
-- storing, sealing, deduplicating within a tenant, and serving those bytes.
+  ([ADR#0109](./0109-workload-held-connection-grants.md));
+- storing, sealing and serving those bytes.
 
 Files does not:
 
@@ -77,93 +74,94 @@ Files does not:
 - parse provider messages or webhooks; the Board translator does;
 - know about threads, issues, boards or any other caller concept;
 - scan content for malware;
-- deduplicate across tenants.
+- deduplicate content, within a tenant or across tenants (section 13).
 
-### 2. A FileImport is identified by its provider reference
+Version 1 covers Slack files, GitHub release assets and GitHub user
+attachments in public repositories. GitHub user attachments in private
+repositories are future work (section 13).
 
-`FileImportId` is a UUIDv5 under a fixed Files namespace over the canonical
-encoding of a `ProviderFileRef`. The canonical encoding is a domain-separated,
-length-prefixed sequence of the variant tag and its fields, the same technique
-ADR#0107 uses for command ids, so two refs that differ in any field never share
-an id.
+### 2. A FileImport is identified by its tenant and its provider reference
 
-`ProviderFileRef` is a oneof:
+`FileImportId` is a UUIDv5 under a fixed Files namespace over a canonical
+encoding of the tenant account id followed by the `ProviderFileRef`. The
+canonical encoding is a domain-separated, length-prefixed sequence of the
+tenant, the variant tag and the variant's identity fields, the same technique
+[ADR#0107](./0107-board-consumes-gateway-ingress-through-tenant-stream-bindings.md) uses for command ids, so two imports that differ in tenant or in any
+identity field never share an id.
 
-| Variant | Fields |
-| --- | --- |
-| Slack file | `team_id`, `file_id` |
-| GitHub release asset | `installation_id`, `repository_id`, `asset_id` |
-| GitHub user attachment | `installation_id`, `repository_id`, `asset_uuid`, and the container: `issue_number` or `comment_id` |
+The tenant is in the id, not only in the stream's location, because the id
+leaves the tenant account: it travels in download tickets (section 10), relay
+audit context ([ADR#0109](./0109-workload-held-connection-grants.md)) and platform logs, all of which are read by shared
+components. A globally unique id means that a ticket, a log line or a cache key
+can never name another tenant's import, even if a later bug drops a tenant
+check. The id still means nothing outside its tenant's stream.
 
-Each variant may carry an optional `provider_revision` for a provider that
-replaces content under a stable id. A different revision is a different import.
+`ProviderFileRef` is a oneof. Identity fields form the id; locator fields help
+the fetcher reach the file and are excluded from the id, because they can
+change while the file stays the same:
+
+| Variant | Identity fields | Locator fields |
+| --- | --- | --- |
+| Slack file | `team_id`, `file_id` | none |
+| GitHub release asset | `installation_id`, `repository_id`, `asset_id` | `owner`, `repo` |
+| GitHub user attachment | `installation_id`, `repository_id`, `asset_uuid`, and the container: `issue_number` or `comment_id` | `owner`, `repo`, `repository_visibility` |
+
+Each variant may carry an optional `provider_revision` identity field for a
+provider that replaces content under a stable id. A different revision is a
+different import.
 
 The ref includes the receiving installation: the Slack team, or the GitHub App
 installation. A provider handle is only meaningful to the credential that
-received it, for the reason ADR#0044 gives for keying readiness by account, so
+received it, for the reason [ADR#0044](./0044-inbound-media-fetch-out-of-band.md) gives for keying readiness by account, so
 the same file seen through two installations is two imports. A GitHub user
-attachment carries its container because the fresh download URL is obtained
-from that container's rendered body
-([ADR#0110](./0110-bounded-download-relay-transport-profile.md), section 6).
+attachment carries its container so that private-repository support can later
+find the attachment's fresh URL in that container without changing ids.
 
-The `FileImport` stream lives in the tenant's own NATS account. Tenant isolation
-comes from the account
-([ADR#0082](./0082-bus-principal-from-subject-and-edge-proof-of-possession.md))
-and the resolver declares the subject scope it writes into
-([ADR#0027](./0027-decider-multi-tenancy-primitive.md)). The stream name, for
-example `FILES_EVENTS`, is fixed by the wire contracts, not by this ADR.
+GitHub's release asset endpoint is addressed by owner and repository name
+(`/repos/{owner}/{repo}/releases/assets/{asset_id}`), so `repository_id` alone
+cannot build the path. The translator copies `owner` and `repo` from the
+webhook payload into the ref's locator. If the fetch answers `404` and the
+repository may have been renamed, the worker resolves the current name once
+with `GET /repositories/{repository_id}` and retries; the id is unaffected.
 
-### 3. Stored content is a claim check, and a per-tenant index lets imports reuse it
+The `FileImport` stream lives in the tenant's own NATS account. Tenant
+isolation comes from the account ([ADR#0082](./0082-bus-principal-from-subject-and-edge-proof-of-possession.md)) and the resolver declares the
+subject scope it writes into ([ADR#0027](./0027-decider-multi-tenancy-primitive.md)). The stream name, for example
+`FILES_EVENTS`, is fixed by the wire contracts, not by this ADR.
+
+### 3. Stored content is a claim check that names one exact object
 
 `FileStored` records a `ClaimCheck { StorageLocator storage_ref; Digest digest; }`
-in the shape [ADR#0068](./0068-reference-fields-say-they-are-references.md)
-requires, matching `trogonai.library.skills.v1alpha1.ClaimCheck` and
+in the shape [ADR#0068](./0068-reference-fields-say-they-are-references.md) requires, matching
+`trogonai.library.skills.v1alpha1.ClaimCheck` and
 `trogonai.connections.types.v1alpha1.Digest` (algorithm `sha256`, 32-byte
 value). Files declares its own copies in a Files types package, as each domain
-already does.
-
-A per-tenant JetStream KV bucket, the content index, maps a keyed digest to a
-claim check that already holds those bytes. The key is
-`HMAC-SHA256(tenant index key, sha256)`, with the index key derived from the
-tenant's sealing series
-([ADR#0083](./0083-sealed-content-envelope.md), section 3), so the key is no
-confirmation oracle for a reader of the bucket. After a fetch completes and its
-digest is known, the worker may look up the index and, on a hit whose object
-still exists and whose recorded digest matches, record `FileStored` with the
-existing claim check and delete the bytes it just wrote.
-
-The index is a hint only. An entry can be stale, missing or wrong, and the
-worker must verify before reuse. No decision depends on the index being
-complete, and losing the bucket costs storage, not correctness.
-
-Content is never shared across tenants. Each tenant's bytes live in its own
-account and are sealed under its own series, so a cross-tenant index would also
-be a cross-tenant confirmation channel.
+already does. The `StorageLocator` names the exact object the stored bytes were
+written to (section 7); a claim check never names a prefix or a "latest"
+object.
 
 ### 4. Events
 
-Package `trogonai.files.imports.v1alpha1`. Names follow
-[ADR#0014](./0014-command-and-query-naming.md) and field vocabulary follows
-[ADR#0040](./0040-contract-field-vocabulary.md); exact field numbers belong to
-the protobuf PR.
+Package `trogonai.files.imports.v1alpha1`. Names follow [ADR#0014](./0014-command-and-query-naming.md) and field
+vocabulary follows [ADR#0040](./0040-contract-field-vocabulary.md); exact field numbers belong to the protobuf PR.
 
 | Event | Fields | Meaning |
 | --- | --- | --- |
-| `FileImportRequested` | `provider_ref`, location hint, `declared { file_name, media_type, declared_size }`, `connection_ref`, `requested_by`, `max_bytes` | The import exists and attempt 1 is open |
-| `FileImportShared` | `requested_by` | Another principal asked for the same file |
+| `FileImportRequested` | `provider_ref`, location hint, `declared { file_name, media_type, declared_size }`, `connection_ref`, `requested_by`, `max_bytes`, `attempt_deadline` | The import exists and attempt 1 is open |
+| `FileImportShared` | `requested_by`, current `status` (`PENDING`, `STORED` or `FAILED` with its reason), `claim_check` when stored | Another principal asked for the same file |
+| `FileImportConnectionChanged` | `requested_by`, `connection_ref` | A later request replaced a connection that is no longer usable |
 | `FileStored` | `attempt`, `claim_check`, `size`, sniffed `media_type`, `stored_at` | Terminal success for the open attempt |
 | `FileFetchFailed` | `attempt`, `reason`, `retryable`, `detail` | Terminal failure for the open attempt |
-| `FileImportRetried` | `requested_by`, `retry_number` | A new attempt opens after a failure |
+| `FileImportRetried` | `requested_by`, `retry_number`, `attempt_deadline` | A new attempt opens after a failure |
 | `FileExpunged` | `reason` | Bytes are removed (later phase) |
 
 The location hint is provider metadata the fetcher may use to reach the file,
-for example a Slack `url_private_download` or a GitHub release asset API URL.
-It is never authority: the relay grant decides what may be fetched, and the
-hint is checked against the grant's path prefix.
+for example a Slack `url_private_download`. It is never authority: the grant's
+fixed ceiling decides what may be fetched ([ADR#0109](./0109-workload-held-connection-grants.md)), and the hint must match
+it.
 
 `requested_by` is the `CommandPrincipal` the decider host derived from the
-subject ([ADR#0082](./0082-bus-principal-from-subject-and-edge-proof-of-possession.md),
-section 2), never a payload field the caller chose.
+subject ([ADR#0082](./0082-bus-principal-from-subject-and-edge-proof-of-possession.md), section 2), never a payload field the caller chose.
 
 `FileFetchFailed.reason` is one of:
 
@@ -171,11 +169,12 @@ section 2), never a payload field the caller chose.
 | --- | --- | --- |
 | `NOT_FOUND` | Provider 404, deleted file | No |
 | `ACCESS_DENIED` | 401 or 403, Slack HTML sign-in page | No |
-| `TOO_LARGE` | Declared or streamed size over `max_bytes` | No |
-| `UNSUPPORTED_SOURCE` | A ref variant or host this deployment cannot fetch | No |
+| `TOO_LARGE` | Declared or received size over `max_bytes` | No |
+| `UNSUPPORTED_SOURCE` | A ref variant, visibility or host this deployment cannot fetch | No |
 | `INTEGRITY_MISMATCH` | Relay digest, local digest, or provider digest disagree | Yes |
 | `CONNECTION_UNAVAILABLE` | No permitted connection, reconnect required, grant refused | Yes |
-| `CREDENTIAL_ECHO` | The relay's verdict reports a credential in the body | No |
+| `CREDENTIAL_ECHO` | The relay found the credential in the response | No |
+| `ATTEMPT_ABANDONED` | The attempt passed its deadline with no recorded result (section 6) | Yes |
 | `PROVIDER_UNAVAILABLE` | 5xx, timeouts, or retry budget exhausted | Yes |
 
 `retryable` says whether a user retry can plausibly succeed. It does not cause
@@ -185,90 +184,156 @@ an automatic retry; transient retries happen before a failure is recorded
 ### 5. Commands go through CommandExecution with optimistic concurrency and command id dedup
 
 All commands run through `CommandExecution`, with the stream-version
-precondition and caller-supplied `command_id` deduplication of
-[ADR#0057](./0057-decider-command-nats-binding.md), section 6.
+precondition and caller-supplied `command_id` deduplication of [ADR#0057](./0057-decider-command-nats-binding.md),
+section 6.
 
-- `ImportFile` is idempotent. On a new id it emits `FileImportRequested`. On an
-  existing id from a principal already in the requester set it emits nothing.
-  From a new principal it emits `FileImportShared`, so every requester is on
-  record and can later read the file (section 9).
-- `RecordFileStored` requires the attempt named in the command to be the open
-  attempt. Recording the same digest again is a no-op. A different digest for an
-  attempt that already stored is a conflict and is refused.
-- `RecordFileFetchFailure` requires the open attempt and closes it.
-- `RetryFileImport` is accepted only after `FileFetchFailed` and opens the next
-  attempt with `FileImportRetried`. A retry after `FileStored` is a no-op.
+- `ImportFile` is accepted only from a principal on the Files host's
+  allowlist of requesting services, which holds Board's service principal and
+  nothing else for now. On a new id it emits `FileImportRequested`. On an
+  existing id from a new principal it emits `FileImportShared`, carrying the
+  import's current status and, when stored, its claim check, so every requester
+  is on record, can later read the file (section 10), and learns an outcome
+  that may have happened before it asked. On an existing id from a principal
+  already in the requester set it emits nothing. In every case the reply
+  carries the import's id, current status and, when stored, its claim check, so
+  a known requester asking again (Board attaching the same file to a second
+  message) also learns an outcome it will never see as a new event. If the
+  import's recorded
+  connection has been revoked or is no longer permitted, and the command names
+  a different connection for the same provider account, it also emits
+  `FileImportConnectionChanged`, so a later retry can succeed. A request never
+  replaces a connection that is still usable.
+- `RecordFileStored` names an attempt and a claim check. The decider accepts
+  exactly one per attempt: for the open attempt it emits `FileStored` and closes
+  the attempt. Any other `RecordFileStored` for that attempt, whatever its
+  digest, is refused, and so is one for a failed or superseded attempt. The
+  worker whose record was refused deletes its own object (section 6). A replay
+  of the accepted command itself is answered from `command_id` deduplication
+  with the original success, not refused.
+- `RecordFileFetchFailure` requires the named attempt to be open and closes it.
+  For a closed attempt it is refused.
+- `AbandonFileImportAttempt` records `FileFetchFailed` with reason
+  `ATTEMPT_ABANDONED` for the named attempt when it is still open and its
+  `attempt_deadline` has passed by the command's recorded time. For a closed
+  attempt, or one inside its deadline, it is refused.
+- `RetryFileImport` opens the next attempt with `FileImportRetried` only after
+  `FileFetchFailed`. While an attempt is open, or after `FileStored`, it is a
+  no-op.
 
-### 6. Transient retries stay in the worker; terminal failures are recorded before the ack
+### 6. Transient retries stay in the worker; the decider's answer, not the transport, settles a delivery
 
 A Files worker consumes `FileImportRequested` and `FileImportRetried` from the
-Files stream on its own durable consumer. A transient failure (a 429 or 5xx, a
-relay capacity refusal, a dropped connection) is negatively acknowledged with
-backoff, honoring a provider `Retry-After` within the consumer's bounds. Those
-retries never reach the stream.
+Files stream on its own durable consumer. For each delivery it:
+
+1. Reads the import's current state and stops, acknowledging the message, if
+   the attempt the message opened is no longer open. A closed attempt never
+   spends a fetch under a grant.
+2. Fetches under the connection's FILE_IMPORT grant ([ADR#0109](./0109-workload-held-connection-grants.md)) and writes the
+   bytes to an object named for this delivery (section 7).
+3. Records the outcome with `RecordFileStored` or `RecordFileFetchFailure`.
+
+A transient provider failure (a 429 or 5xx, a relay capacity refusal, a dropped
+connection) is negatively acknowledged with backoff, honoring a provider
+`Retry-After` within the consumer's bounds. Those retries never reach the
+stream.
 
 A terminal failure, or the last delivery the consumer allows, is recorded with
-`RecordFileFetchFailure` before the message is acknowledged, as ADR#0044
-requires of its downloader. If the record cannot be written, the message is not
-acknowledged and is redelivered. Readers never wait on absence alone: Board
-shows a pending attachment as pending, and a user retry or the next delivery
-moves it forward.
+`RecordFileFetchFailure` before the message is acknowledged, as [ADR#0044](./0044-inbound-media-fetch-out-of-band.md)
+requires of its downloader. Settling then depends on the decider's answer:
 
-### 7. Bytes live in a sealed tenant object store
+- **Transport error** (the decider cannot be reached or does not answer): the
+  message is negatively acknowledged and redelivered. This is the only case
+  that redelivers.
+- **Accepted:** the message is acknowledged.
+- **Refused:** the decider has a settled answer that a redelivery cannot
+  change. The message is acknowledged, and the worker deletes the object it
+  wrote, which no `FileStored` names.
+
+If even the last delivery cannot write its record, the consumer may never
+deliver the message again (as [ADR#0044](./0044-inbound-media-fetch-out-of-band.md) notes for an exhausted consumer), and
+the attempt would stay open, with `RetryFileImport` a no-op. Every attempt
+therefore carries an `attempt_deadline`, set when it opens to the consumer's
+whole delivery budget (deliveries times the longest backoff, plus the longest
+fetch) with a margin. A Files sweeper, woken by the stream's max-deliveries
+advisory and by a periodic scan of open attempts, sends
+`AbandonFileImportAttempt` for every open attempt past its deadline. The
+attempt then fails as `ATTEMPT_ABANDONED`, Board marks the attachment
+unavailable, and a user can retry.
+
+Abandonment is safe against a worker that is merely slow. The decider accepts
+one result per attempt, so a `RecordFileStored` arriving after the abandonment
+is refused, and that worker deletes its own object; a later retry opens a new
+attempt with new object names. The margin keeps abandonment rare for a worker
+still inside its budget.
+
+Readers never wait on absence alone: Board shows a pending attachment as
+pending, and a user retry, the next delivery or the abandonment sweep moves it
+forward.
+
+### 7. Bytes live in a sealed tenant object store, under a name unique to each delivery
 
 Bytes are written to a NATS object store in the tenant account, in the
-`OBJ_files` bucket series, and sealed under the tenant's series by
-[ADR#0083](./0083-sealed-content-envelope.md).
+`OBJ_files` bucket series, and sealed under the tenant's series by [ADR#0083](./0083-sealed-content-envelope.md).
 
-ADR#0083 today defines one object layout that seals a whole object in a single
-seal. A provider file of up to 100 MiB is streamed, not buffered, so Files needs
-a chunked object layout: each chunk is sealed on its own, and the AAD adds the
-chunk index and a final-chunk flag to the object layout's fields, so chunks
-cannot be reordered, dropped or truncated undetected. A 1 MiB chunk costs one
-unit of the generation's seal budget. Adding that layout to ADR#0083's table is
-part of this work (section 12) and lands before Files stores any bytes. Only
-ADR#0083's stream-event layout is implemented in code today; the whole-object
-layout is specified but unimplemented, so the chunked layout is new code either
-way.
+Each delivery writes a new object named
+`imports/{file_import_id}/{attempt}/{delivery_nonce}`, where `delivery_nonce` is
+a fresh UUIDv7. The claim check in `FileStored` records that exact name. An
+object a `FileStored` points to is never written again: names are unique per
+delivery, and a worker never writes to a name it did not generate. Two
+concurrent deliveries of one attempt therefore write two objects; at most one
+becomes the recorded claim check, and the other is deleted by its worker
+(section 6) or by the orphan sweeper.
 
-Objects are named per attempt, `imports/{file_import_id}/{attempt_id}`, where
-`attempt_id` derives deterministically from the import and attempt number, so a
-redelivered attempt overwrites its own partial object instead of leaking a new
-one. ADR#0083 section 6 names referenced bytes by a keyed digest; a streamed
-object cannot be named by a digest it does not have yet, and the attempt name
-derives from no content, so it is no confirmation oracle either. The keyed
-digest still names the bytes, in the content index.
+This replaces [ADR#0083](./0083-sealed-content-envelope.md) section 6's keyed-digest naming for Files objects. A
+streamed object cannot be named by a digest it does not have yet, and the name
+derives from no content, so it is no confirmation oracle for the bytes. It does
+reveal the `FileImportId`, which is a hash of the tenant and provider ref; that
+confirms a guessed (tenant, provider file) pair to a reader of object names, a
+weaker exposure than content confirmation and one the stream itself already
+carries.
 
-Size limits:
+An orphan sweeper deletes every object under `imports/` that no `FileStored`
+names and that is older than the longest fetch the worker allows. It covers
+failed, refused and superseded attempts and crashed workers, and it ships with
+the first worker, not with garbage collection of stored files.
 
-- 25 MiB per file by default, configurable per tenant up to a 100 MiB ceiling.
-  `max_bytes` on the import fixes the limit in force when it was requested.
-- A declared size over the limit fails as `TOO_LARGE` without a fetch. A
-  missing or false declared size is still caught by the relay's response cap.
-- A per-tenant storage quota is checked before a fetch starts, and the stored
-  size is charged when `FileStored` is recorded.
+Version 1 seals each object whole, with [ADR#0083](./0083-sealed-content-envelope.md)'s object layout, which is
+specified there but not yet implemented in code (only the stream-event layout
+is). Streaming downloads ([ADR#0110](./0110-bounded-download-relay-transport-profile.md)) later need a chunked object layout: each
+chunk sealed on its own, with the chunk index and a final-chunk flag in the
+AAD so chunks cannot be reordered, dropped or truncated undetected. Because a
+large object outlives a data-key lease of at most sixty seconds ([ADR#0083](./0083-sealed-content-envelope.md),
+section 7), the chunked layout must name the data key per chunk, so a writer
+can renew its lease, and a generation can change, in the middle of an object.
+
+Limits:
+
+- Version 1 caps a file at 8 MiB, the finite relay profile's response ceiling.
+  Under [ADR#0110](./0110-bounded-download-relay-transport-profile.md) the cap becomes 25 MiB by default, configurable per tenant up
+  to a 100 MiB ceiling. `max_bytes` on the import fixes the cap in force when
+  it was requested.
+- A declared size over the cap fails as `TOO_LARGE` without a fetch. A missing
+  or false declared size is still caught by the relay's response cap.
 - At most 4 concurrent fetches per tenant.
+- A per-tenant storage quota is deferred (section 13).
 
 `StorageLocator` is opaque, so an S3 backend remains possible later without a
 contract change.
 
-### 8. Integrity is checked twice, and against the provider where it can be
+### 8. Integrity is checked by Files, by the relay where it streams, and against the provider where it can be
 
-The relay computes a running SHA-256 over the body it streams and reports it in
-its verdict ([ADR#0110](./0110-bounded-download-relay-transport-profile.md)).
-Files computes its own SHA-256 over the bytes it receives. Both must match, and
-the stored `Digest` is that value. Where the provider publishes a digest, as
-GitHub does for release assets, it must match as well. Any disagreement is
-`INTEGRITY_MISMATCH` and nothing is stored. Every read verifies the claim
-check's digest on the opened bytes.
+Files computes SHA-256 over the bytes it receives, and the stored `Digest` is
+that value. Where the provider publishes a digest, as GitHub does for release
+assets, it must match. Under [ADR#0110](./0110-bounded-download-relay-transport-profile.md) the relay also reports a SHA-256 in its
+verdict, and that must match too. Any disagreement is `INTEGRITY_MISMATCH` and
+nothing is recorded. Every read verifies the claim check's digest on the
+opened bytes.
 
 ### 9. Board records provider attachments, and a process manager links them to Files
 
-The Board translator records only the provider reference for an attachment.
-That is new work: today the Slack and GitHub translators record no attachments
-at all (both build the message with an empty attachment list, and Slack's
-`file_share` subtype is ignored), so provider files are dropped rather than
-fetched.
+The Board translators record the provider reference for each attachment. This
+is new work: Slack `file_share` messages and GitHub release and body
+attachments become Board attachments instead of being dropped.
 
 Board's attachment value (`threads.v1.Attachment` today: `id`, `name`,
 `content_type`, `size`) gains:
@@ -280,57 +345,68 @@ Board's attachment value (`threads.v1.Attachment` today: `id`, `name`,
 An `AttachmentImports` process manager runs on Board's reactor infrastructure
 and records its steps on `BOARD_REACTORS`, in its own per-board stream keyed
 `{board}.attachment_imports` beside the existing `{board}.schedules` and
-`{board}.watchers`, recording the step before the command it issues and settling
-it after, as those reactors do:
+`{board}.watchers`, recording the step before the command it issues and
+settling it after, as those reactors do:
 
 1. For each provider attachment Board records, it sends `ImportFile` to Files
-   over the ADR#0057 decider binding: core request/reply on
+   over the decider binding of [ADR#0057](./0057-decider-command-nats-binding.md): core request/reply on
    `files.{kind}.{id}.DeciderService.Decide`, where `files` is the Files host's
-   prefix and `{kind}.{id}` is Board's service principal
-   ([ADR#0082](./0082-bus-principal-from-subject-and-edge-proof-of-possession.md),
+   prefix and `{kind}.{id}` is Board's `service` principal ([ADR#0082](./0082-bus-principal-from-subject-and-edge-proof-of-possession.md),
    section 2). The `command_id` is deterministic over the Board attachment and
-   the ref, so a redelivered step never imports twice.
+   the ref, so a redelivered step never imports twice. The reply's status
+   settles the attachment at once when the import already stored or failed.
 2. It consumes Files events durably, on its own consumer of the Files stream.
-3. On `FileStored` it sends Board's `LinkAttachmentFile`, which makes the
-   attachment `AVAILABLE`; on `FileFetchFailed` it sends
-   `MarkAttachmentUnavailable` with the reason.
+3. It resolves an attachment from whichever of these it sees first: the
+   `ImportFile` reply, a `FileImportShared` naming Board, `FileStored` or
+   `FileFetchFailed`. A stored outcome sends Board's `LinkAttachmentFile`, which
+   makes the attachment `AVAILABLE`; a failed outcome sends
+   `MarkAttachmentUnavailable` with the reason. Both are idempotent, so seeing
+   the same outcome twice is harmless.
 4. A user's `RetryAttachment` on an unavailable attachment becomes Files'
    `RetryFileImport`, and the attachment returns to `PENDING`.
 
 Each domain writes only its own streams. Board never appends to the Files stream
-and Files never appends to a Board stream
-([ADR#0024](./0024-agent-platform-stream-topology.md)): a fact is recorded once,
+and Files never appends to a Board stream ([ADR#0024](./0024-agent-platform-stream-topology.md)): a fact is recorded once,
 in the stream whose invariants need its order, and the other side reacts to it.
 
-### 10. Board authorizes the reader, Files issues a short ticket, and bytes come from a separate origin
+### 10. Board authorizes the reader, Files issues a tenant-bound single-use ticket, and bytes come from a separate origin
 
-1. Board authorizes the end user against the attachment, using the same rules
-   `readable_attachment` applies today (uploader, board-wide read, or a readable
-   referencing thread). Today `readable_attachment` couples that check to a
-   lookup of the stored object in Board's blob bucket, so it is split: the
-   authorization rules become their own check, and the blob lookup applies only
-   to direct uploads. For a provider attachment Board makes the check without
-   touching its own blob bucket.
-2. Board calls `FileDownloads.IssueFileDownload` with the `FileImportId`. Files
-   checks that the calling principal, derived from the subject, is in the
-   import's requester set, and returns a signed ticket valid for at most five
-   minutes, bound to the import, the claim check and the download audience.
-   Board passes the ticket to the client.
+1. Board authorizes the end user against the attachment with the rules
+   `readable_attachment` applies today: the uploader, a board-wide reader, or a
+   reader of a referencing thread. Today the uploader lives in the stored
+   object's description, so the check reads Board's blob bucket first. The
+   uploader moves into Board's attachment record, and the authorization rules
+   become a check of their own over Board state, so a provider attachment,
+   which has no blob in Board's bucket and no uploader, is authorized without
+   touching that bucket. The blob lookup stays for direct uploads only.
+2. Board calls `FileDownloads.IssueFileDownload` with the `FileImportId` and an
+   opaque viewer reference for audit. Files checks that the calling principal,
+   derived from the subject, is in the import's requester set, and returns a
+   ticket valid for at most five minutes. The ticket binds the tenant account,
+   the requesting service principal, the viewer reference, the import, the
+   exact claim check, the download audience and a single-use nonce. Files signs
+   it with a per-tenant ticket key, so a ticket signed for one tenant never
+   verifies as another's. Board passes the ticket to the client.
 3. A download service on a separate origin, never Board's web origin, verifies
-   the ticket, opens the sealed object, verifies its digest and streams it with
-   `X-Content-Type-Options: nosniff`, a `Content-Security-Policy` of `sandbox`
-   with no sources, and `Content-Disposition: attachment`. Only an allowlist of
-   raster image types (PNG, JPEG, GIF, WebP) may be served `inline`, and only
-   when the sniffed type agrees. SVG and HTML are never inline.
+   the ticket against the tenant's key, consumes its nonce atomically (a
+   create-if-absent in a per-tenant key-value bucket whose entries expire with
+   the ticket, the same consumption the relay applies to proof nonces under
+   [ADR#0096](./0096-connection-use-by-agents.md), Decision 10), opens the sealed object, verifies its digest and
+   streams it with `X-Content-Type-Options: nosniff`, a
+   `Content-Security-Policy` of `sandbox` with no sources, and
+   `Content-Disposition: attachment`. Only an allowlist of raster image types
+   (PNG, JPEG, GIF, WebP) may be served `inline`, and only when the sniffed type
+   agrees. SVG and HTML are never inline. A client that needs the bytes again
+   asks Board for a new ticket.
 
 Files never decides which person may see a file. It decides only which service
 principal may ask for a ticket.
 
-### 11. Relation to ADR#0044
+### 11. Files supersedes the downloader placement of [ADR#0044](./0044-inbound-media-fetch-out-of-band.md) for connected providers
 
-For connected providers this ADR supersedes ADR#0044's downloader placement:
+For connected providers this ADR supersedes [ADR#0044](./0044-inbound-media-fetch-out-of-band.md)'s downloader placement:
 the fetch moves to Files and the credential stays in custody, behind the relay.
-It keeps three things from ADR#0044:
+It keeps three things from [ADR#0044](./0044-inbound-media-fetch-out-of-band.md):
 
 - the rule that a terminal failure is recorded before the acknowledgement;
 - the readiness model: a reader treats "not yet known" as pending, bounded by
@@ -339,72 +415,87 @@ It keeps three things from ADR#0044:
   with HTML, which is `ACCESS_DENIED`, and credentials are dropped at a
   cross-host redirect.
 
-It drops ADR#0044's consequence that the downloader holds the provider token.
-ADR#0044 still governs bot channels such as Telegram, whose token is not a
+It drops [ADR#0044](./0044-inbound-media-fetch-out-of-band.md)'s consequence that the downloader holds the provider token.
+[ADR#0044](./0044-inbound-media-fetch-out-of-band.md) still governs bot channels such as Telegram, whose token is not a
 connection.
 
 ### 12. Delivery plan
 
-Each step is one pull request and leaves the repository working.
+Each step is one pull request and leaves the repository working. Version 1
+fetches over the existing finite relay profile, with its 8 MiB ceiling, and
+seals whole objects.
 
-1. These ADRs, the ADR#0044 and ADR#0096 notes, and no code.
+1. These ADRs and the notes on the ADRs they amend; no code.
 2. Contracts: `trogonai.files.imports.v1alpha1`, the Files types and
-   `FileDownloads` service, Board attachment source and availability, the grant
-   holder oneof of ADR#0109, and the `BOUNDED_DOWNLOAD_HTTPS_V1` profile value of
-   ADR#0110.
-3. Sealing: the chunked object layout added to ADR#0083 and its implementation.
-4. Files domain: the `FileImport` decider, its decider host binding and tests.
-5. Connector control: workload grant issuance and the `FILE_IMPORT` permission
-   purpose (ADR#0109).
-6. Relay: grant loading from grant state and the bounded download profile
-   (ADR#0110).
-7. Files worker for Slack files: grant request, relay fetch, chunked sealed
-   write, content index, quota and concurrency limits.
-8. Board: translator records provider refs, attachment source and availability,
-   the `AttachmentImports` process manager, `LinkAttachmentFile`,
-   `MarkAttachmentUnavailable` and `RetryAttachment`.
-9. Reads: `IssueFileDownload`, the download origin, Board read path and UI
-   states.
-10. GitHub release assets, then GitHub private user attachments.
-11. `FileExpunged` and garbage collection, then `FileUpload`.
+   `FileDownloads` service, Board attachment source and availability, and the
+   grant holder oneof, workload `PolicySubject` and Files `WorkloadRole` of
+   [ADR#0109](./0109-workload-held-connection-grants.md).
+3. Sealing: [ADR#0083](./0083-sealed-content-envelope.md)'s whole-object layout, implemented.
+4. Files domain: the `FileImport` decider, the requester allowlist, its decider
+   host binding and tests.
+5. Connector control: FILE_IMPORT workload grant issuance and renewal, the
+   provider-account check and the release FILE_IMPORT rules ([ADR#0109](./0109-workload-held-connection-grants.md)).
+6. Relay: per-request grant lookup and workload-holder audit ([ADR#0109](./0109-workload-held-connection-grants.md)), on the
+   finite profile.
+7. Files worker for Slack files: state read, grant use, relay fetch, sealed
+   write, per-delivery object names, the decider-answer settling rule, the
+   concurrency cap, the orphan sweeper and the abandonment sweeper.
+8. Board: translators record provider refs, attachment source and availability,
+   the uploader moved into the attachment record, the `AttachmentImports`
+   process manager, `LinkAttachmentFile`, `MarkAttachmentUnavailable` and
+   `RetryAttachment`.
+9. Reads: `IssueFileDownload`, tenant ticket keys, the download origin with
+   nonce consumption, Board read path and UI states.
+10. GitHub release assets and public-repository user attachments.
+11. [ADR#0110](./0110-bounded-download-relay-transport-profile.md): the bounded download profile in the relay, the chunked sealed
+    object layout, and the larger caps.
+12. `FileExpunged` and garbage collection of stored files, then `FileUpload`.
+
+### 13. Future work
+
+- **Content deduplication.** A per-tenant content index keyed by a keyed digest
+  could let imports of identical bytes share one object. It would need a keyed
+  derivation that is no confirmation oracle, a verify-before-reuse rule, and
+  reference counting before any object can be deleted. Version 1 stores every
+  import's bytes separately, so each object has exactly one owner.
+- **GitHub private user attachments.** These have no stable API; a fresh signed
+  URL comes only from the container's rendered `body_html`. Until a supported
+  path exists, a user attachment in a private repository fails as
+  `UNSUPPORTED_SOURCE`.
+- **Per-tenant storage quota.** Charged on `FileStored` and checked before a
+  fetch starts.
 
 ## Risks
 
 - **Workload grants weaken the session binding.** Grants were designed around a
-  Session attempt. A workload-held grant is narrower in purpose but has no
-  attempt end to revoke it. ADR#0109 bounds it by purpose, method, path prefix,
-  lifetime and confirmation key; the residual risk is a compromised Files worker
-  that can fetch any file its tenant's permitted connections can reach, for the
-  lifetime of its grants.
-- **Relay topology and grant issuance load.** One grant per fetch means grant
-  issuance scales with attachment volume, and the relay must load many grants
-  instead of one. A burst of attachments (a Slack channel import) can queue
-  behind connector control; the per-tenant concurrency cap of 4 bounds it.
+  Session attempt. A FILE_IMPORT grant has no attempt end and covers a whole
+  connection's file and metadata paths, not one file. [ADR#0109](./0109-workload-held-connection-grants.md) contains it with
+  fixed ceilings, the provider-account check, the requester allowlist, a short
+  renewable lifetime and the confirmation key. The residual risk is a
+  compromised Files worker that can read, within those ceilings, any file its
+  tenant's permitted connections can reach while its attestation holds.
+- **Relay topology and grant issuance load.** Grant issuance scales with the
+  number of connections Files uses and their renewals, not with attachment
+  volume, and the relay must look up grants per request instead of holding one.
+  A burst of attachments is bounded by the per-tenant concurrency cap of 4.
 - **Grant lifetime versus large files.** A grant lives at most five minutes and
-  the relay deadline is 120 seconds. A 100 MiB file needs about 0.9 MB/s to fit;
-  a slower provider fails as `PROVIDER_UNAVAILABLE`, and a retry gets a fresh
-  grant. Raising the ceiling needs resumable fetches, which this design does not
-  have.
-- **Fragile private GitHub attachment fetching.** Private user attachments have
-  no stable API; the fresh signed URL comes from the rendered `body_html`.
-  GitHub can change that markup at any time. This variant ships last and fails
-  as `UNSUPPORTED_SOURCE` when the URL cannot be found.
-- **Deletion and garbage collection with dedup.** Once two imports share one
-  object through the index, deleting one import cannot delete the object. GC
-  must count live references across the tenant's `FileStored` events, and
-  `FileExpunged` needs that rule before it ships.
-- **Concurrent deliveries of one attempt.** Two deliveries of the same attempt
-  write the same object name. If the provider content changed between them, the
-  object can end up holding bytes whose digest is not the recorded one. Readers
-  verify the digest and treat a mismatch as unavailable; the stream never
-  records two digests for one attempt.
+  is renewed between fetches, never extended during one. Under [ADR#0110](./0110-bounded-download-relay-transport-profile.md) the
+  relay deadline is 120 seconds, so a 100 MiB file needs about 0.9 MB/s; a
+  slower provider fails as `PROVIDER_UNAVAILABLE`. Raising the ceiling needs
+  resumable fetches, which this design does not have.
+- **Fragile private GitHub attachment fetching.** Deferred to future work
+  (section 13) for this reason.
+- **Deletion and garbage collection.** Without dedup each object has one owner,
+  so `FileExpunged` can delete it directly. Adding dedup later reintroduces
+  reference counting, and must land before dedup does.
 - **Serving untrusted content.** Provider files are attacker-controlled. The
   separate origin, `nosniff`, the sandbox CSP and attachment disposition are the
   defense; there is no malware scanning.
 - **Whether channel-downloader-slack moves onto Files later.** The bot channel
-  downloader still fetches Slack files with a bot token under ADR#0044. Moving it
-  onto Files would remove a token holder but couple channels to the connection
-  model. This ADR leaves it where it is and revisits it once Files has run.
+  downloader still fetches Slack files with a bot token under [ADR#0044](./0044-inbound-media-fetch-out-of-band.md). Moving
+  it onto Files would remove a token holder but couple channels to the
+  connection model. This ADR leaves it where it is and revisits it once Files
+  has run.
 
 ## Consequences
 
@@ -414,9 +505,11 @@ Each step is one pull request and leaves the repository working.
   direct upload store remains until `FileUpload` replaces it.
 - A provider attachment is visible in Board before its bytes exist, with an
   explicit availability, and a failure is legible and retryable by a user.
-- Files is reusable by any caller that has a provider reference, not only Board.
-- Files adds a stream, a KV bucket, an object store series, a worker, a decider
-  host and a download origin to each tenant.
+- Files is reusable by any caller on its allowlist that has a provider
+  reference, not only Board.
+- Files adds a stream, an object store series, a worker, orphan and
+  abandonment sweepers, a decider host, a ticket key per tenant and a download
+  origin.
 
 ## References
 
@@ -431,6 +524,7 @@ Each step is one pull request and leaves the repository working.
 - [ADR#0068: A Reference Field Says It Is a Reference](./0068-reference-fields-say-they-are-references.md)
 - [ADR#0082: Bus Principal from Subject](./0082-bus-principal-from-subject-and-edge-proof-of-possession.md)
 - [ADR#0083: Sealed Content Envelope](./0083-sealed-content-envelope.md)
+- [ADR#0092: Third-Party Connection Model](./0092-third-party-connection-model.md)
 - [ADR#0096: Connection Use by Agents](./0096-connection-use-by-agents.md)
 - [ADR#0107: Board Consumes Gateway Ingress](./0107-board-consumes-gateway-ingress-through-tenant-stream-bindings.md)
 - [ADR#0109: Workload-Held Connection Grants](./0109-workload-held-connection-grants.md)
