@@ -125,9 +125,7 @@ fn catalog_namespace(skills: &[&Skill]) -> u64 {
             hash.update(value.as_bytes());
         }
     }
-    let digest: [u8; 32] = hash.finalize().into();
-    let [b0, b1, b2, b3, b4, b5, b6, b7, ..] = digest;
-    u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7])
+    hash.finalize().first_chunk().copied().map_or(0, u64::from_le_bytes)
 }
 
 struct SkillPromptBudget {

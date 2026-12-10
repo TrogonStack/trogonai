@@ -5,6 +5,8 @@
 //! The message is written for a person and may quote back whatever was typed,
 //! which is why it goes through JSON escaping and not through concatenation.
 
+use crate::json::to_json;
+
 use serde::Serialize;
 
 /// A failed command, ready to be rendered.
@@ -31,12 +33,8 @@ impl<'a> CommandFailureSnapshot<'a> {
 
     /// The one JSON document a failed `--json` run prints.
     #[must_use]
-    #[expect(
-        clippy::expect_used,
-        reason = "serializing strings, numbers and flags into a string cannot fail"
-    )]
     pub fn render_json(&self) -> String {
-        serde_json::to_string(self).expect("a command failure is always serializable")
+        to_json(self)
     }
 }
 

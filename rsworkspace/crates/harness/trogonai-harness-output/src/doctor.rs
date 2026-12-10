@@ -5,6 +5,8 @@
 //! reading about any of them, and a script wants to branch on `fail_count`
 //! without walking the list.
 
+use crate::json::to_json;
+
 mod constants;
 pub use constants::DEFAULT_SESSION_DIAGNOSTICS_LIMIT;
 
@@ -229,10 +231,6 @@ impl<'a> DoctorSnapshot<'a> {
     }
 
     /// Every field of the doctor document, in the order a script reads them.
-    #[expect(
-        clippy::expect_used,
-        reason = "serializing strings, numbers and flags into a string cannot fail"
-    )]
     pub fn write_json(&self, out: &mut String) {
         let counts = CheckCounts::of(self.checks);
         let document = DoctorDocument {
@@ -259,7 +257,7 @@ impl<'a> DoctorSnapshot<'a> {
                 })
                 .collect(),
         };
-        let mut json = serde_json::to_string(&document).expect("a doctor document is always serializable");
+        let mut json = to_json(&document);
         if let Some(mcp) = &self.mcp {
             json.pop();
             json.push_str(",\"mcp\":");

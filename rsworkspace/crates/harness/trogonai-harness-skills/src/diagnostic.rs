@@ -263,21 +263,21 @@ impl SkillSource {
 fn write_cause(out: &mut String, cause: SkillDiagnosticCause) {
     match cause {
         SkillDiagnosticCause::InvalidMetadata(cause) => {
- let _ = write!(
-            out,
-            "its metadata is invalid ({}); use one safe name and an optional inline description or a >, >-, or | block, then reload skills",
-            cause.tag_name(),
-        );
- }
+            let _ = write!(
+                out,
+                "its metadata is invalid ({}); use one safe name and an optional inline description or a >, >-, or | block, then reload skills",
+                cause.tag_name(),
+            );
+        }
         SkillDiagnosticCause::Unreadable => out.push_str(
             "SKILL.md is unreadable or not a regular file; fix the file type or access, then reload skills",
         ),
         SkillDiagnosticCause::Oversized => {
- let _ = write!(
-            out,
-            "its frontmatter exceeds the supported {MAX_FRONTMATTER_BYTES}-byte metadata header; shorten the name/description header, then reload skills",
-        );
- }
+            let _ = write!(
+                out,
+                "its frontmatter exceeds the supported {MAX_FRONTMATTER_BYTES}-byte metadata header; shorten the name/description header, then reload skills",
+            );
+        }
         SkillDiagnosticCause::LinkedCandidateUnavailable => out.push_str(
             "its linked skill directory could not be resolved to an authorized readable directory; repair or remove the link, or authorize its external location, then reload skills",
         ),

@@ -1,5 +1,7 @@
 //! What an upgrade did, said the same way to a person and to a script.
 
+use crate::json::to_json;
+
 mod constants;
 pub use constants::SHORT_REVISION_CHARS;
 
@@ -165,10 +167,6 @@ impl<'a> UpgradeSnapshot<'a> {
 
     /// The document a `--json` caller was promised.
     #[must_use]
-    #[expect(
-        clippy::expect_used,
-        reason = "serializing strings, numbers and flags into a string cannot fail"
-    )]
     pub fn render_json(&self) -> String {
         let document = match self {
             Self::Failed { message } => UpgradeDocument {
@@ -191,7 +189,7 @@ impl<'a> UpgradeSnapshot<'a> {
                 }
             }
         };
-        serde_json::to_string(&document).expect("an upgrade document is always serializable")
+        to_json(&document)
     }
 }
 

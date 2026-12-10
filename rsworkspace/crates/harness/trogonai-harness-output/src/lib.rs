@@ -18,6 +18,7 @@ pub mod connected_providers;
 pub mod doctor;
 pub mod entry;
 pub mod full_transcript_metadata;
+mod json;
 pub mod mcp_local;
 pub mod release;
 pub mod session_event;

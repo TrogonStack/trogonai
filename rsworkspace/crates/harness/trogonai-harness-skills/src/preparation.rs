@@ -49,52 +49,41 @@ pub fn prepare_identity(
     location: Option<&Path>,
     max_tool_result_bytes: OutputLimit,
 ) -> Result<CallPreparation, MissingSkillLocationError> {
-    let resolution = match name {
-        Some(value) => resolve_skill(catalog.skills, value, location),
-        None => {
-            let path = location.ok_or(MissingSkillLocationError)?;
-            catalog
-                .skills
-                .iter()
-                .find(|skill| skill.path() == path)
-                .map_or(SkillResolution::NotFound, SkillResolution::Found)
-        }
+    let budget = || refusal_budget(catalog, max_tool_result_bytes);
+    let refuse = |output| {
+        Ok(CallPreparation::Failure(refusal_output(
+            catalog,
+            output,
+            max_tool_result_bytes,
+        )))
+    };
+    let select = |skill: &Skill| {
+        Ok(CallPreparation::Selected(PreparedSkill {
+            skill: skill.clone(),
+            diagnostics: catalog.diagnostics.to_vec(),
+        }))
     };
 
-    match (resolution, name, location) {
-        (SkillResolution::Found(selected), _, _) => Ok(CallPreparation::Selected(PreparedSkill {
-            skill: selected.clone(),
-            diagnostics: catalog.diagnostics.to_vec(),
-        })),
-        (SkillResolution::AmbiguousName, Some(value), _) => Ok(CallPreparation::Failure(refusal_output(
-            catalog,
-            ambiguous_skill(catalog.skills, value, refusal_budget(catalog, max_tool_result_bytes)),
-            max_tool_result_bytes,
-        ))),
-        (SkillResolution::NameLocationMismatch, Some(value), Some(path)) => {
-            Ok(CallPreparation::Failure(refusal_output(
-                catalog,
-                skill_location_mismatch(
-                    value,
-                    &path.to_string_lossy(),
-                    refusal_budget(catalog, max_tool_result_bytes),
-                ),
-                max_tool_result_bytes,
-            )))
+    let Some(name) = name else {
+        let path = location.ok_or(MissingSkillLocationError)?;
+        return match catalog.skills.iter().find(|skill| skill.path() == path) {
+            Some(skill) => select(skill),
+            None => refuse(exact_skill_not_found("", &path.to_string_lossy(), budget())),
+        };
+    };
+
+    match (resolve_skill(catalog.skills, name, location), location) {
+        (SkillResolution::Found(skill), _) => select(skill),
+        (SkillResolution::AmbiguousName, _) => refuse(ambiguous_skill(catalog.skills, name, budget())),
+        (SkillResolution::NameLocationMismatch, Some(path)) => {
+            refuse(skill_location_mismatch(name, &path.to_string_lossy(), budget()))
         }
-        (_, name, location) => Ok(CallPreparation::Failure(refusal_output(
-            catalog,
-            match (name, location) {
-                (_, Some(path)) => exact_skill_not_found(
-                    name.unwrap_or(""),
-                    &path.to_string_lossy(),
-                    refusal_budget(catalog, max_tool_result_bytes),
-                ),
-                (Some(value), None) => missing_skill(value, refusal_budget(catalog, max_tool_result_bytes)),
-                (None, None) => missing_skill("", refusal_budget(catalog, max_tool_result_bytes)),
-            },
-            max_tool_result_bytes,
-        ))),
+        (SkillResolution::NotFound, Some(path)) => {
+            refuse(exact_skill_not_found(name, &path.to_string_lossy(), budget()))
+        }
+        (SkillResolution::NotFound | SkillResolution::NameLocationMismatch, None) => {
+            refuse(missing_skill(name, budget()))
+        }
     }
 }
 

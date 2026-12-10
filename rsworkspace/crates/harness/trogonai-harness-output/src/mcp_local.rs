@@ -1,5 +1,7 @@
 //! What the runtime knows about locally configured MCP servers before anything connects.
 
+use crate::json::to_json;
+
 mod constants;
 use constants::TERMINAL_SAFE_NO_CEILING;
 
@@ -60,10 +62,6 @@ impl<'a> McpLocalSnapshot<'a> {
     }
 
     /// The document fragment a `--json` caller reads under `"mcp"`.
-    #[expect(
-        clippy::expect_used,
-        reason = "serializing strings, numbers and flags into a string cannot fail"
-    )]
     pub fn write_json(&self, out: &mut String) {
         let document = McpLocalDocument {
             connection_check: "not_checked",
@@ -88,7 +86,7 @@ impl<'a> McpLocalSnapshot<'a> {
                 .collect(),
             inspection_error: self.inspection_error,
         };
-        out.push_str(&serde_json::to_string(&document).expect("a local MCP document is always serializable"));
+        out.push_str(&to_json(&document));
     }
 }
 

@@ -4,6 +4,8 @@
 //! is reported to a shell and to a document, but not into an open session,
 //! which was told about it when it failed to load.
 
+use crate::json::to_json;
+
 mod constants;
 use constants::TERMINAL_SAFE_NO_CEILING;
 
@@ -363,7 +365,7 @@ impl<'a> StatusSnapshot<'a> {
             if let Some(warning) = self.mcp_config_warning {
                 let _ = write!(out, "{prefix}mcp_config_warning={}", warning.cause.label());
                 if let Some(key) = warning.key() {
-                    let _ = write!(out, " key=");
+                    out.push_str(" key=");
                     write_terminal_safe(out, key);
                 }
                 let _ = writeln!(out, " additional_matches={}", warning.additional_matches);
@@ -421,18 +423,10 @@ fn write_terminal_safe(out: &mut String, raw: &str) {
     out.push_str(&TerminalSafe::encode(raw.as_bytes(), TERMINAL_SAFE_NO_CEILING).into_string());
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "serializing strings, numbers and flags into a string cannot fail"
-)]
 fn write_json_string(out: &mut String, value: &str) {
-    out.push_str(&serde_json::to_string(value).expect("a status field is always serializable"));
+    out.push_str(&to_json(value));
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "serializing strings, numbers and flags into a string cannot fail"
-)]
 fn write_mcp_config_warning_json(out: &mut String, warning: &ProfileConfigWarning) {
     #[derive(Serialize)]
     struct WarningDocument<'a> {
@@ -446,7 +440,7 @@ fn write_mcp_config_warning_json(out: &mut String, warning: &ProfileConfigWarnin
         key: warning.key(),
         additional_matches: warning.additional_matches,
     };
-    out.push_str(&serde_json::to_string(&document).expect("an MCP config warning is always serializable"));
+    out.push_str(&to_json(&document));
 }
 
 #[cfg(test)]
