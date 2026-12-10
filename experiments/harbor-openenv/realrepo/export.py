@@ -38,6 +38,7 @@ agent timeout killed: unknown, not zero.
 from __future__ import annotations
 
 import argparse
+import base64
 import getpass
 import importlib.util
 import ipaddress
@@ -454,13 +455,17 @@ class Taint:
     number only as a whole number, so ``api`` does not match ``rapid``. An
     address also matches with any separators and as one number or hex word.
     ``terms`` come from the run and skip what this experiment already
-    publishes; ``strict`` terms, private and machine names, never do."""
+    publishes; ``strict`` terms, the machine's names, never do. ``private``
+    terms, the ones a person supplied, are never dropped for any reason: not
+    for being short, common or already public. Text is also read after
+    undoing base64 and hex, so an encoded term still reads as itself."""
 
     def __init__(
         self,
         terms: Iterable[str] = (),
         public: Iterable[str] = (),
         strict: Iterable[str] = (),
+        private: Iterable[str] = (),
     ) -> None:
         known = "\n".join([_public(), *public]).lower()
         known_numbers = set(re.findall(r"[0-9]+", known))
@@ -472,6 +477,8 @@ class Taint:
         self.words: set[str] = set()
         self.numbers: set[str] = set()
         self.patterns: list[re.Pattern[str]] = []
+        for raw in private:
+            self._always(normalize(raw).strip().lower())
         given = [*((t, True) for t in terms), *((t, False) for t in strict)]
         for raw, loose in given:
             term = normalize(raw).strip().lower()
@@ -497,6 +504,26 @@ class Taint:
                 pattern = rf"(?<![a-z0-9]){escaped}(?![a-z0-9])"
                 self.patterns.append(re.compile(pattern))
 
+    def _always(self, term: str) -> None:
+        """Screen ``term`` whatever it is; a term with no letters or digits
+        cannot be screened, so it is refused rather than dropped."""
+        folded = re.sub(r"[^a-z0-9]", "", term)
+        if not folded:
+            raise Leak("a private term has no letters or digits to screen for")
+        if IPV4.fullmatch(term):
+            self._address(term)
+        if term.isdigit():
+            self.numbers.add(term)
+        elif len(folded) >= 6:
+            self.folded.add(folded)
+        elif term.isalnum():
+            self.words.add(term)
+        else:
+            self.words.add(folded)
+            escaped = re.escape(term)
+            pattern = rf"(?<![a-z0-9]){escaped}(?![a-z0-9])"
+            self.patterns.append(re.compile(pattern))
+
     def _address(self, address: str) -> None:
         octets = address.split(".")
         value = int(ipaddress.IPv4Address(address))
@@ -509,8 +536,13 @@ class Taint:
         return bool(self.folded or self.words or self.numbers or self.patterns)
 
     def found(self, text: str) -> bool:
-        if any(term in fold(text) for term in self.folded):
-            return True
+        return any(self._found(v) for v in (text, *_decoded(text)))
+
+    def _found(self, text: str) -> bool:
+        if self.folded:
+            folded = fold(text)
+            if any(term in folded for term in self.folded):
+                return True
         for variant in dict.fromkeys((text, normalize(text))):
             lower = variant.lower()
             words = set(re.findall(r"[a-z0-9]+", lower)) | set(_words(variant))
@@ -526,6 +558,34 @@ class Taint:
         """Whether a short term hides anywhere inside ``word``."""
         lower = word.lower()
         return any(term in lower for term in self.words)
+
+
+ENCODED = re.compile(r"[A-Za-z0-9+/_-]{8,}={0,2}")
+
+
+def _readable(raw: bytes) -> str | None:
+    """``raw`` as text when nearly all of it is printable, else ``None``."""
+    text = raw.decode("utf-8", errors="replace")
+    printable = sum(c.isprintable() and c != "\ufffd" for c in text)
+    return text if text and printable >= 0.9 * len(text) else None
+
+
+def _decoded(text: str) -> Iterator[str]:
+    """What base64 or hex runs in ``text`` spell, when they spell text."""
+    for token in dict.fromkeys(ENCODED.findall(normalize(text))):
+        bare = token.rstrip("=")
+        candidates = []
+        if re.fullmatch(r"[0-9a-fA-F]+", bare) and len(bare) % 2 == 0:
+            candidates.append(bytes.fromhex(bare))
+        padded = bare + "=" * (-len(bare) % 4)
+        for alphabet in (b"+/", b"-_"):
+            try:
+                candidates.append(base64.b64decode(padded, altchars=alphabet))
+            except ValueError:
+                pass
+        for raw in candidates:
+            if (readable := _readable(raw)) is not None:
+                yield readable
 
 
 # --- reading a run ------------------------------------------------------------
@@ -559,7 +619,7 @@ def _child(root: Path, *parts: str) -> Path:
     return path
 
 
-def _bench_rows(run: Path) -> list[dict[str, Any]]:
+def _bench_rows(run: Path) -> list[tuple[int, dict[str, Any]]]:
     rows = []
     lines = (run / "results.jsonl").read_text().splitlines()
     for number, line in enumerate(lines, 1):
@@ -568,7 +628,7 @@ def _bench_rows(run: Path) -> list[dict[str, Any]]:
         row = _load(line)
         if not isinstance(row, dict) or not set(BENCH_FIELDS) <= set(row):
             raise Leak(f"results.jsonl line {number} is not a bench.py row")
-        rows.append(row)
+        rows.append((number, row))
     if not rows:
         raise Leak("results.jsonl has no rows")
     return rows
@@ -594,43 +654,63 @@ def row(bench: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     return {field: out[field] for field in SCHEMA}
 
 
-def _agrees(bench: dict[str, Any], result: dict[str, Any]) -> None:
-    """The trial's own result must describe the bench row that points at it."""
-    trial = _safe(bench["trial"])
+def _agrees(bench: dict[str, Any], result: dict[str, Any], where: str) -> None:
+    """The trial's own result must describe the bench row that points at it,
+    reward included, so a null reward cannot hide a solved trial."""
     if result.get("trial_name") != bench["trial"]:
-        raise Leak(f"{trial}: result.json names a different trial")
+        raise Leak(f"{where}: result.json names a different trial")
     rewards = (result.get("verifier_result") or {}).get("rewards") or {}
-    if bench["reward"] is not None and rewards.get("reward") != bench["reward"]:
-        raise Leak(f"{trial}: result.json reward differs from results.jsonl")
+    if rewards.get("reward") != bench["reward"]:
+        raise Leak(f"{where}: result.json reward differs from results.jsonl")
+
+
+def _distinct(rows: list[dict[str, Any]]) -> None:
+    """One row per trial, and per harness, task and attempt."""
+    trials = [r["trial"] for r in rows]
+    keys = [(r["harness"], r["task"], r["attempt"]) for r in rows]
+    if len(set(trials)) != len(trials):
+        raise Leak("results.jsonl names one trial twice")
+    if len(set(keys)) != len(keys):
+        raise Leak("results.jsonl has two rows for one harness, task and attempt")
 
 
 def export(run: Path) -> tuple[list[dict[str, Any]], set[str]]:
     """Rows for a run, and the sensitive terms its files hold."""
     run = run.resolve()
-    rows, seen = [], set()
-    for bench in _bench_rows(run):
-        harness, trial = bench["harness"], bench["trial"]
-        if harness not in HARNESSES or not TRIAL_SHAPE.fullmatch(str(trial)):
-            raise Leak("a results.jsonl row has an unknown harness or a bad trial")
-        if trial in seen:
-            raise Leak(f"{trial}: appears twice in results.jsonl")
-        seen.add(trial)
-        directory = _child(run, harness, trial)
+    rows = []
+    for number, bench in _bench_rows(run):
+        # Errors name the line, not the trial: a name is printed only once
+        # it has passed its full pattern, after this loop.
+        where = f"results.jsonl line {number}"
+        harness, trial, task = bench["harness"], bench["trial"], bench["task"]
+        attempt = bench["attempt"]
+        if (
+            harness not in HARNESSES
+            or type(task) is not str
+            or type(attempt) is not int
+            or type(trial) is not str
+            or not trial_name(task, attempt).fullmatch(trial)
+        ):
+            raise Leak(f"{where}: unknown harness or a trial name off its pattern")
+        directory = run / harness / trial
+        if directory.is_symlink() or not directory.is_dir():
+            raise Leak(f"{where}: trial directory is missing or a symlink")
+        _child(run, harness, trial)
         documents = {}
         for name in ("result.json", "config.json"):
+            if (directory / name).is_symlink():
+                raise Leak(f"{where}: {name} is a symlink, so its secrets are unknown")
             path = _child(directory, name)
             if not path.is_file():
-                raise Leak(f"{trial}: has no {name}, so its secrets are unknown")
+                raise Leak(f"{where}: has no {name}, so its secrets are unknown")
             documents[name] = _load(path.read_text())
             if not isinstance(documents[name], dict):
-                raise Leak(f"{trial}: {name} is not an object")
-        _agrees(bench, documents["result.json"])
+                raise Leak(f"{where}: {name} is not an object")
+        _agrees(bench, documents["result.json"], where)
         out = row(bench, documents["result.json"])
         validate(out)
         rows.append(out)
-    keys = [(r["harness"], r["task"], r["attempt"]) for r in rows]
-    if len(set(keys)) != len(keys):
-        raise Leak("results.jsonl has two rows for one harness, task and attempt")
+    _distinct(rows)
     return rows, run_terms(run)
 
 
@@ -642,12 +722,15 @@ def _row_public(rows: list[dict[str, Any]]) -> list[str]:
 
 
 def encode(
-    rows: list[dict[str, Any]], terms: Iterable[str] = (), strict: Iterable[str] = ()
+    rows: list[dict[str, Any]],
+    terms: Iterable[str] = (),
+    strict: Iterable[str] = (),
+    private: Iterable[str] = (),
 ) -> str:
     """One JSON line per row, after all three checks; raises on any failure."""
     for r in rows:
         validate(r)
-    taint = Taint(terms, _row_public(rows), strict)
+    taint = Taint(terms, _row_public(rows), strict, private)
     lines = []
     for r in rows:
         line = json.dumps(r, ensure_ascii=True, allow_nan=False)
@@ -674,7 +757,16 @@ def write(dest: Path, text: str, replace: bool) -> Path:
             f.flush()
             os.fsync(f.fileno())
         os.chmod(tmp, 0o644)
-        os.replace(tmp, target)
+        if replace:
+            os.replace(tmp, target)
+        else:
+            try:
+                os.link(tmp, target)  # fails if another writer got there first
+            except FileExistsError:
+                if target.is_symlink() or target.read_text() != text:
+                    raise Leak(
+                        f"{target.name} already exists with other rows; pass --replace"
+                    ) from None
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
@@ -694,12 +786,15 @@ def _git(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _known_commit(commit: str) -> bool:
-    """Whether git knows ``commit``; a shallow clone cannot tell, so it passes."""
+def _known_commit(commit: str) -> bool | None:
+    """``True`` when git has ``commit``, ``False`` when a full clone lacks it,
+    ``None`` when a shallow clone cannot tell."""
     if _git("cat-file", "-e", f"{commit}^{{commit}}").returncode == 0:
         return True
     shallow = _git("rev-parse", "--is-shallow-repository")
-    return shallow.returncode == 0 and shallow.stdout.strip() == "true"
+    if shallow.returncode == 0 and shallow.stdout.strip() == "true":
+        return None
+    return False
 
 
 def _hidden_text(commit: str) -> str | None:
@@ -717,6 +812,7 @@ def check_settings(
     terms: Iterable[str] = (),
     public: Iterable[str] = (),
     strict: Iterable[str] = (),
+    private: Iterable[str] = (),
 ) -> dict[str, Any]:
     """Check a hand-written ``run.json``: its shape, its commit, every key and
     every string."""
@@ -737,13 +833,23 @@ def check_settings(
         raise Leak(f"{name}: run.json commit is not a full commit hash")
     if _hidden_text(commit) is not None:
         raise Leak(f"{name}: run.json commit spells text, not a hash")
-    if not _known_commit(commit):
+    known = _known_commit(commit)
+    if known is False:
         raise Leak(f"{name}: run.json commit is not in this repository")
-    # The commit, verified above, is the one long hex string run.json holds.
+    # A verified commit is the one long hex string run.json may hold. One a
+    # shallow clone cannot verify stays screened, raw and as the bytes it spells.
     strings = [s for s in _strings(settings) if s != commit]
     if not all(s.isascii() for s in strings):
         raise Leak(f"{name}: run.json holds characters outside plain ASCII")
-    taint = Taint(terms, public, strict)
+    taint = Taint(terms, public, strict, private)
+    if known is None:
+        print(f"warning: {name}: commit unverified in a shallow clone", file=sys.stderr)
+        spelled = bytes.fromhex(commit).decode("latin-1")
+        spelled = "".join(
+            c if c.isascii() and c.isprintable() else " " for c in spelled
+        )
+        if taint.found(commit) or taint.found(spelled):
+            raise Leak(f"{name}: run.json holds a private term")
     numbers = [str(n) for n in _numbers(settings)]
     for s in strings:
         if broken := findings(s):
@@ -753,6 +859,11 @@ def check_settings(
         if taint.found(s):
             raise Leak(f"{name}: run.json holds a private term")
     return settings
+
+
+def _covers(settings: dict[str, Any], rows: list[dict[str, Any]], name: str) -> None:
+    if not {r["harness"] for r in rows} <= set(settings["harnesses"]):
+        raise Leak(f"{name}: run.json does not describe every harness")
 
 
 def _numbers(value: Any) -> Iterator[int | float]:
@@ -766,9 +877,11 @@ def _numbers(value: Any) -> Iterator[int | float]:
         yield value
 
 
-def check(results: Path, strict: Iterable[str] = ()) -> int:
+def check(
+    results: Path, strict: Iterable[str] = (), private: Iterable[str] = ()
+) -> int:
     """Check every ``results/<run>/`` directory; returns how many rows passed."""
-    strict = set(strict)
+    strict, private = set(strict), set(private)
     entries = sorted(results.iterdir())
     if any(p.is_symlink() or not p.is_dir() for p in entries):
         raise Leak("results holds an entry that is not a run directory")
@@ -784,25 +897,31 @@ def check(results: Path, strict: Iterable[str] = ()) -> int:
                 raise Leak(f"{run.name}: missing {name}")
         text = (run / "results.jsonl").read_text()
         rows = [_load(line) for line in text.splitlines()]
-        if not rows or encode(rows, strict=strict) != text:
+        if not rows or encode(rows, strict=strict, private=private) != text:
             raise Leak(f"{run.name}: results.jsonl is not a clean export")
-        settings = check_settings(run / "run.json", run.name, strict=strict)
-        if not {r["harness"] for r in rows} <= set(settings["harnesses"]):
-            raise Leak(f"{run.name}: run.json does not describe every harness")
+        _distinct(rows)
+        settings = check_settings(
+            run / "run.json", run.name, strict=strict, private=private
+        )
+        _covers(settings, rows, run.name)
         total += len(rows)
     return total
 
 
 def _export(args: argparse.Namespace, private: set[str]) -> int:
     rows, terms = export(args.run)
-    strict = machine_terms() | private
-    text = encode(rows, terms, strict)
+    strict = machine_terms()
+    text = encode(rows, terms, strict, private)
     settings = args.dest / "run.json"
-    if settings.exists():
-        check_settings(settings, args.dest.name, terms, _row_public(rows), strict)
+    if settings.exists() or settings.is_symlink():
+        public = _row_public(rows)
+        checked = check_settings(
+            settings, args.dest.name, terms, public, strict, private
+        )
+        _covers(checked, rows, args.dest.name)
     target = write(args.dest, text, args.replace)
     back = [_load(line) for line in target.read_text().splitlines()]
-    if encode(back, terms, strict) != text:
+    if encode(back, terms, strict, private) != text:
         target.unlink()
         raise Leak(f"{target.name} does not pass its checks once written")
     print(f"wrote {len(rows)} rows to {target.name}")
@@ -827,7 +946,7 @@ def main(argv: list[str] | None = None) -> int:
             print("warning: no private terms given", file=sys.stderr)
         if args.command == "export":
             return _export(args, private)
-        print(f"{check(args.results, private | machine_terms())} rows clean")
+        print(f"{check(args.results, machine_terms(), private)} rows clean")
     except Leak as error:
         print(f"refused: {error}", file=sys.stderr)
         return 1

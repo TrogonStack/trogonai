@@ -112,11 +112,11 @@ writes nothing unless every row passes three checks:
   key, URL, host, path or auth setting, every string in its configs,
   addresses and URLs in any of its text files, the machine's user and host
   names, or a private term. A term still counts when its case, separators or
-  encoding change, and an address still counts written as one number or in
-  hex.
+  escaping change or it is written in base64 or hex, and an address still
+  counts written as one number or in hex.
 
-Every trial must have its `result.json` and `config.json`, or the export
-stops, since its secrets would be unknown. Run terms that this experiment
+Every trial must have its `result.json` and `config.json` as plain files,
+not symlinks, or the export stops, since its secrets would be unknown. Run terms that this experiment
 already publishes, such as directory names or the model, do not count.
 Private terms go in `EXPORT_FORBIDDEN` or `--forbid-file`, never in the
 repository, and always count. Write `run.json` first, then export, so it is
@@ -128,11 +128,17 @@ EXPORT_FORBIDDEN=... python realrepo/export.py check realrepo/results
 
 The tests run the same check without private terms. It refuses anything in
 `results/` besides run directories holding `results.jsonl` and `run.json`, a
-`run.json` commit this repository lacks or whose hex spells text, characters
+`run.json` commit that a full clone lacks or whose hex spells text (a shallow
+clone cannot tell whether it has the commit, so it warns and screens the
+commit like any other string), characters
 outside plain ASCII in `run.json`, and any key or string there that fails the
 second or third check, alone or joined with the others.
 `summarize.py` reads those rows too and adds tokens per solved task and a
-same-trial input-token comparison with an exact sign test.
+same-trial input-token comparison with an exact sign test. A trial with no
+token count is left out of that figure, not read as zero, and each figure
+says how many trials it counted. In `2026-12-09-qwen36` the native
+`tomlkit-728` trial solved its task but timed out before reporting tokens, so
+the native agent's tokens per solve there leave that solve out.
 
 Each `results/<name>/` directory holds the exported `results.jsonl` and a
 `run.json` with the settings that produced it: commit, model, harness
