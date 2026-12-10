@@ -326,6 +326,10 @@ impl Decider for RecordAttempt<'_> {
             AdmissionEvent::Started(attempt) | AdmissionEvent::Cancelled(attempt) => attempt,
             _ => return Err(BatchAdmissionError::Conflict),
         };
+        // A start names its full plan digest, so a retry can match a partial chunk sequence to its plan.
+        if matches!(command.event, AdmissionEvent::Started(_)) && attempt.manifest.plan_digest.is_none() {
+            return Err(BatchAdmissionError::InvalidPlan);
+        }
         if let Some(prior) = state.cancelled.get(&attempt.attempt_id) {
             if prior != attempt {
                 return Err(BatchAdmissionError::Conflict);

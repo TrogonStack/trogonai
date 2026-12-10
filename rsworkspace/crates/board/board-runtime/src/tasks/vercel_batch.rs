@@ -174,17 +174,6 @@ impl Store {
                             continue;
                         }
                     }
-                    // Older starts have no full-plan digest. A partial chunk sequence cannot prove identity.
-                    if !recorded && prior.manifest.plan_digest.is_none() {
-                        let last = self.stream().get_last_raw_message_by_subject(&subject).await?;
-                        ensure!(
-                            !last
-                                .headers
-                                .get(trogon_decider_nats::TROGON_EVENT_TYPE)
-                                .is_some_and(|kind| kind.as_str() == constants::CHUNK),
-                            ThreadError::KeyConflict
-                        );
-                    }
                     ensure!(prior.manifest.request == manifest.request, ThreadError::KeyConflict);
                     ensure!(
                         prior.manifest.channel == input.channel.as_str()
@@ -248,7 +237,7 @@ impl Store {
             let digest = Sha256::digest(plan.encode_to_vec()).to_vec();
             if recorded {
                 ensure!(
-                    attempt.manifest.plan_digest.as_ref().is_none_or(|held| held == &digest),
+                    attempt.manifest.plan_digest.as_deref() == Some(digest.as_slice()),
                     ThreadError::KeyConflict
                 );
             } else {

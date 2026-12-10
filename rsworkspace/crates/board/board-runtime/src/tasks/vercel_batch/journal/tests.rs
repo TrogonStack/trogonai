@@ -16,6 +16,7 @@ use board_domain::reservation::ClaimAction;
 use board_domain::task::TaskCommand;
 use board_domain::thread::{ThreadAction, ThreadState};
 use buffa::Message;
+use sha2::Digest;
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::Barrier;
 use trogon_decider::EventEncode;
@@ -282,7 +283,7 @@ fn reservation_attempt() -> TaskBatchReservationAttempt {
         deadline_ms: 10,
         manifest: TaskBatchManifest {
             chunk_count: None,
-            plan_digest: None,
+            plan_digest: Some(vec![0; 32]),
             items: Vec::new(),
             quarantined_item_indexes: Vec::new(),
             request: "request".into(),
@@ -297,12 +298,34 @@ fn reservation_attempt() -> TaskBatchReservationAttempt {
     }
 }
 
+/// A live attempt that another admission of `batch(Some("race"), "request")` adopts, with that plan's digest.
+async fn racing_attempt(store: &Store, caller: &Caller) -> Result<TaskBatchReservationAttempt> {
+    let input = batch(Some("race"), "request")?;
+    let keys = input
+        .tasks
+        .iter()
+        .enumerate()
+        .filter_map(|(i, task)| task.key.as_deref().map(|key| (key, i)))
+        .collect();
+    let mut attempt = reservation_attempt();
+    attempt.deadline_ms = crate::clock::clock_ms()? + super::super::ADMISSION_TIMEOUT_MS;
+    let items = store
+        .validated_batch_items(BOARD, caller, &input, &keys, &attempt.manifest)
+        .await?;
+    let plan = trogonai_proto::board::threads::v1::BatchItemPlan { items };
+    attempt
+        .manifest
+        .as_option_mut()
+        .context("attempt manifest")?
+        .plan_digest = Some(sha2::Sha256::digest(plan.encode_to_vec()).to_vec());
+    Ok(attempt)
+}
+
 #[tokio::test]
 async fn batch_acceptance_and_expiry_order_on_the_batch_subject() -> Result<()> {
     let (_server, store, caller) = start().await?;
     let subject = receipt_subject(BOARD, &caller.actor(), Some("race"))?;
-    let mut attempt = reservation_attempt();
-    attempt.deadline_ms = crate::clock::clock_ms()? + super::super::ADMISSION_TIMEOUT_MS;
+    let attempt = racing_attempt(&store, &caller).await?;
     store.start_batch_attempt(BOARD, &subject, &attempt).await?;
     let barrier = Arc::new(Barrier::new(2));
     let (accepted, cancelled) = tokio::join!(
@@ -338,8 +361,7 @@ async fn batch_acceptance_and_expiry_order_on_the_batch_subject() -> Result<()> 
 async fn batch_admission_and_transfer_compete_for_the_same_root() -> Result<()> {
     let (_server, store, caller) = start().await?;
     let subject = receipt_subject(BOARD, &caller.actor(), Some("race"))?;
-    let mut attempt = reservation_attempt();
-    attempt.deadline_ms = crate::clock::clock_ms()? + super::super::ADMISSION_TIMEOUT_MS;
+    let attempt = racing_attempt(&store, &caller).await?;
     store.start_batch_attempt(BOARD, &subject, &attempt).await?;
     let root = &attempt.manifest.thread_ids[0];
     let key = thread_identity(root)?;
