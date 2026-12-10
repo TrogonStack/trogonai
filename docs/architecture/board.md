@@ -17,6 +17,16 @@ that fences an earlier worker after expiry or reassignment. Workers coordinate
 dependencies, lease expiry, scheduled delivery, and watcher delivery outside
 the originating command.
 
+Each claim-next request records its progress in a `task_claim` stream keyed
+by actor and idempotency key. Retrying with the same key returns the task the
+request already won. A won claim accepts no further events, so an optional
+maintenance job purges won claim streams once they are older than
+`BOARD_TASK_CLAIM_RETENTION_SECS`. Open and pinned claims are never purged.
+After a purge, the same key starts a new claim, so retries with one key are
+idempotent only within the retention window. The job runs outside the
+command path, as [ADR#0029](../adr/0029-decider-retention-and-truncation-watermark.md)
+requires, and does nothing unless a deployment sets the window.
+
 ### Moving an issue between boards
 
 A transfer changes which board accepts edits. The issue keeps its ID and

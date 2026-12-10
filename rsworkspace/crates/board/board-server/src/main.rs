@@ -13,10 +13,11 @@ fn required(env: &impl ReadEnv, name: &str) -> Result<String> {
     env.var(name).with_context(|| format!("missing {name}"))
 }
 
+mod claim_retention;
 mod constants;
 mod store_routes;
 mod transfer_worker;
-use constants::{VERCEL_WAKE_API_TOKEN, VERCEL_WAKE_PROJECTS};
+use constants::{TASK_CLAIM_RETENTION_SECS, VERCEL_WAKE_API_TOKEN, VERCEL_WAKE_PROJECTS};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -133,6 +134,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
         );
     }
     let queue = TaskQueue::open(&store).await?;
+    let claim_retention = claim_retention::window(env.var(TASK_CLAIM_RETENTION_SECS))?;
     let reactors = board_server::reactors::Reactors::open_with_env(&store, &env).await?;
     let gateway = Arc::new(Gateway {
         store: store.clone(),
@@ -234,6 +236,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
             }
         }
     };
+    let claim_retention_worker = claim_retention::run(&queue, claim_retention);
     let wake_worker = async {
         let Some(wakes) = wakes else {
             return std::future::pending().await;
@@ -260,6 +263,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
         result=axum::serve(listener,router).with_graceful_shutdown(trogon_std::signal::shutdown_signal())=>result?,
         ()=worker=>{},
         ()=transfer_worker=>{},
+        ()=claim_retention_worker=>{},
         ()=wake_worker=>{},
         ()=gateway_ingress_worker=>{},
     }
