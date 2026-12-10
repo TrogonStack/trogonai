@@ -25,6 +25,7 @@ pub enum ProvisionedStreamField {
     Subjects,
     DuplicateWindow,
     MaxAge,
+    NoAck,
 }
 
 impl ProvisionedStreamField {
@@ -33,6 +34,7 @@ impl ProvisionedStreamField {
             Self::Subjects => live.subjects.clone_from(&declared.subjects),
             Self::DuplicateWindow => live.duplicate_window = declared.duplicate_window,
             Self::MaxAge => live.max_age = declared.max_age,
+            Self::NoAck => live.no_ack = declared.no_ack,
         }
     }
 }
