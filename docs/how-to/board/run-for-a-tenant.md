@@ -103,10 +103,6 @@ external channel `K:T:C`, where `K` is `connectorKey`, `T` is `teamId`, and
 accept the older `K:C` channel or `K:C:ts` thread form, so a binding
 without the team id does not route Slack events.
 
-Before upgrading from the TypeScript connector's Slack reply path, drain the
-legacy queue by following
-[Drain the retired Slack reply queue](/how-to/board/protocol-compatibility#drain-the-retired-slack-reply-queue).
-
 ```sh
 mise exec -- cargo run --manifest-path rsworkspace/Cargo.toml --locked --bin board-server
 ```

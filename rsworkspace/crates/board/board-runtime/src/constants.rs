@@ -24,3 +24,6 @@ pub(crate) const KEYED_STREAM_KEY_LIMIT: usize = 256;
 /// Times an optimistic Thread write decides again after losing a revision race before it reports
 /// the conflict.
 pub(crate) const THREAD_WRITE_ATTEMPTS: usize = 16;
+
+/// Connectors register sync keys under this platform name when their copies are Slack messages.
+pub(crate) const SLACK_SYNC_PLATFORM: &str = "slack";

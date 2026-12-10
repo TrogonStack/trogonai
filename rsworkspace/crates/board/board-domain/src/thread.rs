@@ -660,6 +660,8 @@ pub trait ConnectorDeliveryStateExt {
         target: &ConnectorTarget,
     ) -> Option<&ConnectorFiles>;
     fn failures(&self, owner: &trogonai_proto::board::v1::PrincipalId, message: &str) -> BTreeMap<String, String>;
+    /// Returns the first recorded copy of `message` at `target`, whichever workload delivered it.
+    fn delivered_copy(&self, message: &str, target: &str) -> Option<&ConnectorCopy>;
     fn apply(&mut self, message: &str, delivery: &ConnectorDelivery) -> Result<bool, ThreadError>;
 }
 
@@ -776,6 +778,15 @@ impl ConnectorDeliveryStateExt for ConnectorDeliveryState {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    fn delivered_copy(&self, message: &str, target: &str) -> Option<&ConnectorCopy> {
+        self.owners
+            .iter()
+            .flat_map(|state| state.messages.iter().filter(|saved| saved.message_id == message))
+            .flat_map(|state| state.copies.iter())
+            .filter(|entry| entry.target.as_option().is_some_and(|saved| saved.value == target))
+            .find_map(|entry| entry.state.as_option()?.external.as_option())
     }
 
     fn apply(&mut self, message: &str, delivery: &ConnectorDelivery) -> Result<bool, ThreadError> {

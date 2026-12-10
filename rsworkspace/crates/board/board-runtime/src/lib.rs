@@ -52,7 +52,6 @@ mod reactors;
 mod requests;
 pub mod schedules;
 pub mod schema;
-pub mod slack_delivery;
 mod snapshot;
 mod state_cache;
 pub mod tasks;
@@ -253,7 +252,6 @@ pub struct Store {
     attachment_blobs: std::sync::Arc<tokio::sync::OnceCell<jetstream::object_store::ObjectStore>>,
     attachment_refs: std::sync::Arc<tokio::sync::OnceCell<kv::Store>>,
     pull_watchers: std::sync::Arc<tokio::sync::OnceCell<pull_watchers::PullWatchers>>,
-    slack_copies: std::sync::Arc<tokio::sync::OnceCell<kv::Store>>,
     pub handles: handles::Handles,
     js: jetstream::Context,
     stream: jetstream::stream::Stream,
@@ -302,7 +300,6 @@ impl Store {
             attachment_blobs: Default::default(),
             attachment_refs: Default::default(),
             pull_watchers: Default::default(),
-            slack_copies: Default::default(),
             access_cache: ensure_bucket(
                 &js,
                 kv::Config {

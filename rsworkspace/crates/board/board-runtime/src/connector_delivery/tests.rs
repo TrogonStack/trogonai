@@ -48,6 +48,11 @@ struct Fixture {
 
 impl Fixture {
     async fn start() -> Result<Self> {
+        Self::start_on("fixture").await
+    }
+
+    /// Registers the connector's sync key under `platform`.
+    async fn start_on(platform: &str) -> Result<Self> {
         let server = Server::start().await;
         let store = Store::open(server.jetstream().await).await?;
         let manager = caller(Principal::Person("manager".to_owned().try_into()?));
@@ -90,7 +95,7 @@ impl Fixture {
                 None,
                 vec![SyncRegistration {
                     key: KEY.into(),
-                    platform: "fixture".into(),
+                    platform: platform.into(),
                 }],
             )
             .await?;
@@ -351,5 +356,32 @@ async fn another_pending_receipt_keeps_its_shared_reservation() -> Result<()> {
     assert_eq!(fixture.holder(Location::Thread(external)).await?.as_deref(), Some(root));
     second.resume.notify_one();
     b.await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_slack_copy_with_a_malformed_timestamp_is_refused_without_blocking_the_corrected_one() -> Result<()> {
+    let fixture = Fixture::start_on("slack").await?;
+    let root = "thr-01jd0000000000000000000014";
+    fixture.attached_root(root).await?;
+    let thread = "delivery:destination:1730000000.000001";
+
+    let malformed = fixture.deliver(root, thread, "not-a-ts").await;
+    assert!(
+        matches!(
+            malformed
+                .err()
+                .as_ref()
+                .and_then(|error| error.downcast_ref::<ConnectorDeliveryError>()),
+            Some(ConnectorDeliveryError::Invalid)
+        ),
+        "a Slack copy must carry a Slack message timestamp"
+    );
+    assert_eq!(fixture.holder(Location::Message(thread, "not-a-ts")).await?, None);
+
+    fixture
+        .deliver(root, thread, "1730000000.000002")
+        .await
+        .expect("the corrected timestamp records the copy");
     Ok(())
 }

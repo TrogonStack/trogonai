@@ -258,19 +258,6 @@ an external origin may use null provenance. Existing plain Slack imports
 retain their IDs and retry behavior. The SDK worker suppresses provider
 echoes and `noSync` deliveries while retaining the native event history.
 
-### Drain the retired Slack reply queue
-
-Before deploying the version that removes `POST /sync/slack/replies`, stop
-sending replies to that route and leave the previous Board worker running.
-Wait until the `board-slack-inbound` bucket is empty, and review any
-`quarantine.*` keys left by malformed legacy entries. Confirm that the
-event-sourced `slack_inbound` queues have no pending replies before
-starting the new gateway. The new version has no Slack reply route or
-worker, so any remaining entry would be stranded.
-
-Keep `board-slack-copies` and its recorded copies. Their migration is a
-separate operation.
-
 ### Queue normalized connector events
 
 Use the inbox routes when a hosted SDK worker will process normalized

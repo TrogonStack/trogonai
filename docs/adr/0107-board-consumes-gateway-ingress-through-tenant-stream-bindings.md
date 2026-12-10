@@ -102,6 +102,16 @@ Board-to-provider delivery and compatibility reads, not inbound provider
 admission. Modules shared with outbound delivery are not removed merely
 because an inbound caller went away.
 
+### 4. Business facts go through deciders; job bookkeeping does not
+
+Every Board business fact goes through a decider, including connector
+delivery receipts such as the copy of a Board reply posted to Slack. A
+background job's own operational bookkeeping does not: scanner cursors and
+markers, short-lived locks, and quarantine of transport input the job could
+not parse may live in plain JetStream KV. That bookkeeping must never be the
+only record of something a Board read or decision depends on. Gateway poison
+records keep their decider from section 2 because operators audit them.
+
 ## Consequences
 
 - Board gains one generic ingress runtime and one binding decider instead of a

@@ -494,6 +494,54 @@ fn connector_receipt_replay_rejects_forged_identity_and_content_mutation() {
 }
 
 #[test]
+fn delivered_copy_reads_a_recorded_slack_copy_from_any_connector_owner() {
+    let mut state = ThreadState::default();
+    execute(&mut state, &post()).unwrap();
+    let target = "slack-support:C0123ABC:1730000000.000001";
+    let mut cmd = command(ThreadAction::RecordConnectorDelivery {
+        message: "thr-1".into(),
+        delivery: ConnectorDelivery {
+            owner: trogonai_proto::board::v1::PrincipalId {
+                value: "connector".into(),
+            }
+            .into(),
+            target: ConnectorTarget { value: target.into() }.into(),
+            action: Some(ConnectorDeliveryActionCase::Message(Box::new(
+                v1::ConnectorMessageDelivery {
+                    external: ConnectorCopy {
+                        thread: ConnectorTarget { value: target.into() }.into(),
+                        message: "1730000000.000002".into(),
+                    }
+                    .into(),
+                    files: ConnectorFiles {
+                        status: v1::connector_files::Status::Unspecified.into(),
+                        ids: Vec::new(),
+                    }
+                    .into(),
+                },
+            ))),
+        },
+    });
+    cmd.actor = "connector".into();
+    cmd.actor_is_workload = true;
+    assert_eq!(state.connector_delivery().delivered_copy("thr-1", target), None);
+    execute(&mut state, &cmd).unwrap();
+    let copy = state
+        .connector_delivery()
+        .delivered_copy("thr-1", target)
+        .expect("the receipt is decider state");
+    assert_eq!(copy.thread().value, target);
+    assert_eq!(copy.message(), "1730000000.000002");
+    assert_eq!(
+        state
+            .connector_delivery()
+            .delivered_copy("thr-1", "slack-support:C0123ABC:1730000000.000009"),
+        None
+    );
+    assert_eq!(state.connector_delivery().delivered_copy("msg-other", target), None);
+}
+
+#[test]
 fn closing_a_claim_attempt_preserves_a_receiver_receipt_that_rejects_a_delayed_grant() {
     let mut state = ThreadState::default();
     execute(

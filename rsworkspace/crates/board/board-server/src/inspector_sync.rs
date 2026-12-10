@@ -5,7 +5,10 @@ use axum::{
     extract::{Path, State},
     response::{IntoResponse, Response},
 };
-use board_domain::{board::ConnectorSyncGrant, thread::SlackImportOrigin};
+use board_domain::{
+    board::ConnectorSyncGrant,
+    thread::{ConnectorDeliveryStateExt, SlackImportOrigin},
+};
 use connectrpc::RequestContext;
 use http::{HeaderMap, header::CACHE_CONTROL};
 use serde::Serialize;
@@ -84,11 +87,6 @@ async fn project(
             url,
         })
     });
-    let copies = if origin.is_some() {
-        gateway.store.slack_copy_records(board, caller, thread).await?
-    } else {
-        Default::default()
-    };
     let messages = state
         .messages()
         .filter(|message| !message.is_deleted())
@@ -104,14 +102,15 @@ async fn project(
                     })
                     .and_then(|_| permalink(&metadata.key, metadata.origin.as_option()?))
             });
-            let copy_url = copies.get(&message.id).and_then(|copy| {
-                let metadata = linked?;
+            let copy_url = origin.as_ref().and(linked).and_then(|metadata| {
+                let root = metadata.origin.as_option()?;
+                let copy = state.connector_delivery().delivered_copy(&message.id, &root.thread)?;
                 permalink(
                     &metadata.key,
                     &SlackImportOrigin {
-                        channel: metadata.origin.channel.clone(),
-                        thread: copy.thread.clone(),
-                        message: copy.message.clone(),
+                        channel: root.channel.clone(),
+                        thread: copy.thread().value.clone(),
+                        message: copy.message().to_owned(),
                     },
                 )
             });
