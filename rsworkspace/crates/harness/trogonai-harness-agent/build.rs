@@ -38,6 +38,10 @@ fn main() -> io::Result<()> {
     );
     // Cargo reruns this on every build while a watched path is missing, so make
     // the directory exist. Failing to, in a read-only tree, only costs that.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "A build script runs on the build host, which has a file system even when the crate targets wasm32."
+    )]
     let _ = fs::create_dir_all(&directory);
 
     let mut directives = io::stdout().lock();
