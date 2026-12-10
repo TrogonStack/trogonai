@@ -13,7 +13,14 @@ date: 2026-11-02
 > exact connection that only the owner can create. Decision 4's rules carry
 > over: the owner can revoke it at any time, it lapses when the owner loses
 > access to the custody project, and a delegated call is attributed to both the
-> workload and the owning person.
+> workload and the owning person. Decision 5 gains the workload
+> `PolicySubject` and a set of workload purposes on `ConnectionPermit`; its
+> table's person-owned delegation cell also admits the workload subject. The
+> subject names the workload, never an individual replica, so one permit
+> covers every attested replica. Decision 8's Phase 1 row also admits the
+> Files workload as a permit subject on project-owned connections in the
+> custody project; its delegation of a person-owned connection arrives with
+> Phase 3, as an Agent's does.
 
 ## Context
 

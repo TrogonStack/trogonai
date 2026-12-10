@@ -12,7 +12,10 @@ date: 2026-11-06
 > `EgressProxy`, `Agent` and `Supervisor`. A workload with that role may hold
 > connection grants for the `FILE_IMPORT` purpose, renewable only while its
 > attested credential is valid; identity still confers no permission without a
-> live connection permit.
+> live connection permit. Each replica of such a workload generates its own
+> Ed25519 request confirmation key and registers the public key alongside its
+> attested registration. That key is not the replica's SVID key, and the relay
+> reads it from the registration, never from the caller.
 
 > **Related proposals:** [Workload identity and portable trust](../architecture/workload-identity.md)
 > explains the foundation. The [federation proposal](../research/workload-identity/federation.md)

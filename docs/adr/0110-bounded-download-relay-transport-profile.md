@@ -138,8 +138,9 @@ never moves to another origin.
 
 - **Same host.** The caller may re-invoke the relay on the same binding for the
   new path, which is checked against the grant's ceiling again.
-- **Another host.** The caller may follow the hop only to a host on the
-  release's approved storage list, through a binding that carries no
+- **Another host.** The caller may follow the hop, in version 1 only a GitHub
+  release asset's storage redirect, only to a host on the release's approved
+  storage list, through a binding that carries no
   credential role on the separate anonymous connection of the same release,
   under that binding's own FILE_IMPORT grant ([ADR#0109](./0109-workload-held-connection-grants.md), section 4). The
   credentialed connection has no anonymous binding, since a credential role is
@@ -178,11 +179,9 @@ limit and the same overall deadline.
   `302` to signed storage on another host; that hop is anonymous under section
   5. The asset's published digest, where present, is checked against the
   verdict ([ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md), section 8).
-- **GitHub user attachments in public repositories.** The attachment URL is
-  fetched anonymously, on the anonymous connection's binding for GitHub's
-  attachment host, and its storage redirect is followed under section 5.
-  Attachments in private repositories have no stable API and are future work
-  ([ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md), section 13); until then they fail as `UNSUPPORTED_SOURCE`.
+- **GitHub user attachments.** Not in scope. They have no stable API, in
+  public or private repositories, and are future work ([ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md), section 13),
+  which would first need the translator to extract a structured ref.
 
 ### 7. Failures map onto the Files reasons
 

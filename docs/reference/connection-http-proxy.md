@@ -6,7 +6,8 @@
 > connection's custody project; the relay checks the release's FILE_IMPORT
 > hosts and the workload role's egress policy instead of Session egress policy;
 > and the signed `ProxyRequestContext` also carries the `file_import_id` for
-> audit. Draft [ADR#0110](../adr/0110-bounded-download-relay-transport-profile.md) keeps proof validity at most 60 seconds but checks the
+> audit and the provider account of the file being fetched, which the relay
+> refuses unless it equals the account the grant records. Draft [ADR#0110](../adr/0110-bounded-download-relay-transport-profile.md) keeps proof validity at most 60 seconds but checks the
 > proof once at admission for its bounded download profile, whose transfer
 > then runs until the earlier of its ceiling and grant expiry. This contract
 > changes when those ADRs are accepted.

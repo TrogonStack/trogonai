@@ -72,7 +72,10 @@ code cannot express that:
 - `WorkloadHolder`:
   - the attested workload principal of [ADR#0098](./0098-attested-workload-identity.md), as the registration that
     authenticated it knows it, never a caller-supplied value;
-  - a `purpose`, whose only value is `FILE_IMPORT`.
+  - a `purpose`, whose only value is `FILE_IMPORT`;
+  - the `provider_account` connector control checked at issuance (section
+    3): the Slack team id or the GitHub App installation id. It is absent only
+    on a grant over an anonymous connection (section 4).
 
 The four flat fields move into `SessionAttemptHolder`. Their field numbers and
 names are reserved in `ConnectionGrantTerms`, per [ADR#0068](./0068-reference-fields-say-they-are-references.md)'s reservation rule,
@@ -113,11 +116,15 @@ through that connection:
 - A grant names one `proxy_binding`, so a connection whose FILE_IMPORT rules
   span several bindings (an API host and a file host) receives one grant per
   binding, issued together under the same checks.
-- Grants are per worker replica. Each replica holds its own attested key under
-  [ADR#0098](./0098-attested-workload-identity.md), and a grant's confirmation thumbprint names exactly one key, so
-  replicas never share a confirmation key; a deployment of N replicas holds up
-  to N grants per (connection, binding). The holder's workload principal is
-  the replica's attested identity.
+- Grants are per worker replica. Each replica generates its own Ed25519
+  confirmation key at start and registers the public key alongside its
+  attested [ADR#0098](./0098-attested-workload-identity.md) registration. It is not the replica's SVID key: the SVID
+  authenticates the replica to the platform, and the confirmation key only
+  signs relay requests, so neither key's rotation or exposure moves the other.
+  A grant's confirmation thumbprint names exactly one key, so replicas never
+  share a confirmation key; a deployment of N replicas holds up to N grants
+  per (connection, binding). The holder's workload principal is the replica's
+  attested identity.
 - Expiry is at most five minutes. The Files worker may renew a grant before it
   expires for as long as its [ADR#0098](./0098-attested-workload-identity.md) attestation holds; each renewal reruns
   every issuance check of section 3 and never extends a grant past the
@@ -128,10 +135,12 @@ through that connection:
   bounded-live rule of [ADR#0096](./0096-connection-use-by-agents.md); a grant's remaining lifetime cannot override
   them.
 
-The `file_import_id` a request serves travels in the signed
-`ProxyRequestContext` (`Trogon-Connection-Context`) of [ADR#0096](./0096-connection-use-by-agents.md) Decision 10,
-covered by the request signature. The relay records it in its audit facts. It
-is attribution, not authority: the relay does not check it against the path.
+The `file_import_id` a request serves, and the provider account of that
+import's `ProviderFileRef`, travel in the signed `ProxyRequestContext`
+(`Trogon-Connection-Context`) of [ADR#0096](./0096-connection-use-by-agents.md) Decision 10, covered by the request
+signature. The relay records both in its audit facts. The import id is
+attribution, not authority: the relay does not check it against the path. The
+provider account is checked (section 5).
 
 ### 3. Connector control issues a workload grant only under an explicit permit and a provider-account match
 
@@ -146,14 +155,32 @@ these hold:
   the `FILE_IMPORT` purpose;
 - the connection is Active, its authorization generation is current, and its
   release declares FILE_IMPORT rules for the binding;
-- the provider account Files names for the import, the Slack team or the GitHub
-  App installation from the `ProviderFileRef`, equals the connection's provider
-  account. Files asks for a connection's grant only together with that account,
-  and connector control refuses a mismatch, so a ref from one workspace or
-  installation can never be fetched through another's connection.
+- the provider account Files names, the Slack team or the GitHub App
+  installation from the `ProviderFileRef` it is serving, equals the
+  connection's provider account. Connector control refuses a mismatch and
+  records the checked account in the grant's `WorkloadHolder` terms.
+
+Because a grant is reused across imports (section 2), the issuance check alone
+covers only the import that caused the grant. Two further checks cover every
+later use:
+
+- the Files worker compares the grant's recorded provider account with the
+  account in the import's `ProviderFileRef` before every use, and refuses a
+  mismatch as `CONNECTION_UNAVAILABLE` without a fetch ([ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md), section 6);
+- the relay refuses a request whose signed context names a provider account
+  other than the one the grant records (section 5).
+
+A correctly behaving worker therefore never fetches a ref through a connection
+of another workspace or installation, and a request that names another account
+is refused at the relay. A compromised worker that signs a context with the
+grant's own account while fetching another ref still reaches only what that
+connection's account can read, the residual risk of section 4.
 
 `PolicySubject` gains a workload variant, and a connection permit gains a set
-of workload purposes. A permit whose subject is a workload must name at least
+of workload purposes. The workload subject names the Files workload of the
+tenant, as its `WorkloadRole`, never an individual replica: one permit covers
+every replica attested under that role, and a replica that comes or goes needs
+no permit change. A permit whose subject is a workload must name at least
 one purpose; a permit whose subject is an agent or node must name none. Absence
 is denial, as in [ADR#0096](./0096-connection-use-by-agents.md) Decision 3: no tenant permission, no grant.
 Person-owned connections keep [ADR#0093](./0093-connection-ownership-and-delegation.md)'s rule that only the owner's explicit
@@ -165,8 +192,8 @@ project.
 
 The permission is the tenant's decision that the Files workload may use a
 connection to import files. Which files, and on whose behalf, is decided by the
-caller of Files, which [ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md) limits to an allowlist of requesting services
-(Board for now), and is recorded on the import as `requested_by`.
+caller of Files, which [ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md) limits to Board's service principal, and is
+recorded on the import as the requesting Board attachment's `requester_ref`.
 
 ### 4. The authority ceiling is fixed by the release's FILE_IMPORT rules
 
@@ -182,27 +209,33 @@ as [ADR#0096](./0096-connection-use-by-agents.md) Decision 3 intersects release,
 | Slack | API host, finite profile | GET `/api/files.info` |
 | Slack | File host | GET `/files-pri/` |
 | GitHub | API host, finite profile | GET `/repos/` (release assets by owner and name), GET `/repositories/` (resolving a renamed repository) |
-| GitHub | Anonymous storage and attachment hosts, on the anonymous connection | GET under each approved host's download prefix |
+| GitHub | Anonymous release-asset storage hosts, on the anonymous connection | GET under each approved host's download prefix |
 
 Only GET is ever allowed.
 
 Anonymous hops never use a credentialed connection. A binding without a
 credential role exists only on a connection whose authentication is
-`Authentication.none` ([ADR#0096](./0096-connection-use-by-agents.md), Decision 2), so the GitHub storage and
-attachment hosts are served by a separate anonymous connection of the same
-release, in the same custody project, which the release explicitly supports.
-Files receives its own FILE_IMPORT workload grants on that connection, under a
-permit that names it, and custody is never contacted for them. Its ceiling
-lists only the release's approved public storage and attachment hosts, and it
-has no provider account, so the provider-account check of section 3 does not
-apply to it; the credentialed connection's check still decides which
-repository's files are requested. This keeps [ADR#0096](./0096-connection-use-by-agents.md)'s rule that a credential
+`Authentication.none` ([ADR#0096](./0096-connection-use-by-agents.md), Decision 2), so the storage host a GitHub
+release asset download redirects to is served by a separate anonymous
+connection of the same release, in the same custody project, which the release
+explicitly supports. It serves release-asset storage redirects only. There is
+one anonymous connection per custody project, and Files picks it by resolving
+it from the credentialed connection's project when it follows a redirect; the
+import records only the credentialed connection. Files receives its own
+FILE_IMPORT workload grants on that connection, under a permit that names it,
+and custody is never contacted for them. Its ceiling lists only the release's
+approved public storage hosts. It has no provider account, so its grants
+record none, and the provider-account checks of section 3 apply only to the
+credentialed hop, which already decided which repository's asset is
+requested. This keeps [ADR#0096](./0096-connection-use-by-agents.md)'s rule that a credential
 role is absent only for `Authentication.none`, at the price of a second
 connection per GitHub custody project. The download profile is the finite profile in
 version 1 and `BOUNDED_DOWNLOAD_HTTPS_V1` once [ADR#0110](./0110-bounded-download-relay-transport-profile.md) ships.
 
-Containment comes from these fixed ceilings, the provider-account check, the
-requester allowlist and the short renewable lifetime, not from per-file grants.
+Containment comes from these fixed ceilings, the provider account recorded in
+each grant and checked by the worker and the relay on every use, the Board-only
+command authorization of [ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md) and the short renewable lifetime, not from
+per-file grants.
 A FILE_IMPORT ceiling is broader than one file: GitHub's REST paths cannot be
 narrowed to release assets by a literal prefix, because the owner and repository
 come first. A compromised Files worker could read, by GET within these
@@ -222,6 +255,8 @@ request when:
   confirmation key thumbprint, with that key obtained from attested service
   state;
 - the request matches the grant's `authority_ceiling.http_requests`;
+- for a `WorkloadHolder` grant that records a provider account, the signed
+  context names that same account;
 - the live permit, connection standing and authorization generation checks of
   [ADR#0096](./0096-connection-use-by-agents.md) Decision 4 pass.
 
@@ -241,7 +276,8 @@ The per-process configuration (`RelayProcessConfig` today: `listen`, `tls`,
 | `confirmation_jwk` | Per grant holder, as below |
 
 The relay reads a workload holder's public confirmation key from attested
-service state, the [ADR#0098](./0098-attested-workload-identity.md) registration of the holder's workload principal, and
+service state, the Ed25519 public key registered with the [ADR#0098](./0098-attested-workload-identity.md)
+registration of the holder's replica (section 2), never the SVID key, and
 checks that its thumbprint equals the grant's. It never takes a key, or a key
 URL, from the caller. A Session holder's key comes from the same registration
 state for its supervisor.
@@ -292,8 +328,9 @@ five-minute lifetime for slow starts.
 ## Consequences
 
 - Workload grants bypass the Session attempt anchor. Their safety rests on the
-  tenant permit, the provider-account check, the fixed FILE_IMPORT ceilings, the
-  short renewable life and the confirmation key.
+  tenant permit, the provider account recorded in each grant and checked on
+  every use, the fixed FILE_IMPORT ceilings, the short renewable life and the
+  per-replica confirmation key.
 - Grant issuance load grows with the connections Files uses and their renewals,
   not with attachment volume.
 - The relay becomes a multi-grant server, so its admission path must load grant
@@ -301,10 +338,11 @@ five-minute lifetime for slow starts.
 - `PolicySubject`, the connection permit contract and `WorkloadRole` gain
   workload subjects, purposes and a Files role, which every reader must handle.
 - Connector releases gain FILE_IMPORT rules per binding.
-- A GitHub custody project whose files Files imports holds a second,
-  anonymous connection for storage and attachment hosts.
+- A GitHub custody project whose release assets Files imports holds a second,
+  anonymous connection for their storage hosts.
 - Grants scale with worker replicas as well as connections, since each replica
-  holds its own confirmation key.
+  holds its own confirmation key, and each replica registers that key with its
+  attested registration.
 
 ## References
 
