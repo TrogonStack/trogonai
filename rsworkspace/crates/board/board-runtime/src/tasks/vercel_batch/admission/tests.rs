@@ -100,3 +100,19 @@ fn completed_manifest_cannot_omit_an_accepted_item_to_skip_readiness() {
         .when(record(AdmissionEvent::Completed(empty)))
         .then_error(BatchAdmissionError::Conflict);
 }
+
+#[test]
+fn batch_start_without_a_plan_digest_is_refused() {
+    let mut started = attempt("one");
+    TestCase::new()
+        .given_state(AdmissionState::default())
+        .when(record(AdmissionEvent::Started(started.clone())))
+        .then_error(BatchAdmissionError::InvalidPlan);
+    if let Some(manifest) = started.manifest.as_option_mut() {
+        manifest.plan_digest = Some(vec![0; 32]);
+    }
+    TestCase::new()
+        .given_state(AdmissionState::default())
+        .when(record(AdmissionEvent::Started(started.clone())))
+        .then([AdmissionEvent::Started(started)]);
+}

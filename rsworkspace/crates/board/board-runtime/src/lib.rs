@@ -246,6 +246,8 @@ impl StreamSubjectResolver<str> for Resolver {
 pub struct Store {
     #[cfg(feature = "test-support")]
     skip_link_reconcile: bool,
+    #[cfg(feature = "test-support")]
+    fail_deletion_catch_up: bool,
     deletions: std::sync::Arc<issues::deletion::DeletionProjection>,
     board_stores: Option<std::sync::Arc<board_stores::BoardStores>>,
     lookup_buckets: std::sync::Arc<tokio::sync::OnceCell<lookup::LookupBuckets>>,
@@ -295,6 +297,8 @@ impl Store {
             )?),
             #[cfg(feature = "test-support")]
             skip_link_reconcile: false,
+            #[cfg(feature = "test-support")]
+            fail_deletion_catch_up: false,
             board_stores: None,
             lookup_buckets: Default::default(),
             attachment_blobs: Default::default(),

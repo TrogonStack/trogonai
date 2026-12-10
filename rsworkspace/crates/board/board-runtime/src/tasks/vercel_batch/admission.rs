@@ -183,6 +183,8 @@ impl Evolve<AdmissionEvent> for AdmissionState {
                 self.cancelled.insert(attempt.attempt_id.clone(), attempt.clone());
             }
             AdmissionEvent::Chunk(chunk) => {
+                #[cfg(all(test, feature = "test-support"))]
+                let _ = super::test_hook::CHUNK_EVOLUTIONS.try_with(|count| count.set(count.get() + 1));
                 if !self.current.as_ref().is_some_and(|a| a.attempt_id == chunk.attempt_id)
                     || self.chunks.len() != chunk.index as usize
                 {
@@ -324,6 +326,10 @@ impl Decider for RecordAttempt<'_> {
             AdmissionEvent::Started(attempt) | AdmissionEvent::Cancelled(attempt) => attempt,
             _ => return Err(BatchAdmissionError::Conflict),
         };
+        // A start names its full plan digest, so a retry can match a partial chunk sequence to its plan.
+        if matches!(command.event, AdmissionEvent::Started(_)) && attempt.manifest.plan_digest.is_none() {
+            return Err(BatchAdmissionError::InvalidPlan);
+        }
         if let Some(prior) = state.cancelled.get(&attempt.attempt_id) {
             if prior != attempt {
                 return Err(BatchAdmissionError::Conflict);
@@ -358,6 +364,8 @@ impl Store {
     ) -> Result<()> {
         let actor = manifest.items.first().context("empty batch plan")?.actor.as_str();
         let mut manifest = manifest.clone();
+        // Each write leaves its verified state here, so the next write reads only newer records.
+        let verified = crate::state_cache::StateCache::default();
         if manifest.encode_to_vec().len() > CHUNK_BYTES {
             let bytes = BatchItemPlan {
                 items: std::mem::take(&mut manifest.items),
@@ -376,7 +384,7 @@ impl Store {
                     index: index.try_into()?,
                     plan_fragment: fragment.to_vec(),
                 };
-                self.record_batch_attempt(board, subject, AdmissionEvent::Chunk(chunk), None)
+                self.record_batch_event(board, subject, AdmissionEvent::Chunk(chunk), None, None, &verified)
                     .await?;
                 #[cfg(all(test, feature = "test-support"))]
                 anyhow::ensure!(
@@ -393,7 +401,7 @@ impl Store {
             AdmissionEvent::Accepted(manifest),
             None,
             Some(actor),
-            &Default::default(),
+            &verified,
         )
         .await
     }
@@ -459,9 +467,7 @@ impl Store {
             .await
         {
             Ok(result) => {
-                if matches!(command.event, AdmissionEvent::Ready(_)) {
-                    progress.put(key, result.stream_position.as_u64(), std::sync::Arc::new(result.state));
-                }
+                progress.put(key, result.stream_position.as_u64(), std::sync::Arc::new(result.state));
                 Ok(())
             }
             Err(CommandError::Decide(BatchAdmissionError::AlreadyRecorded)) => Ok(()),
@@ -550,3 +556,6 @@ impl Store {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, feature = "test-support"))]
+mod chunk_write_tests;
