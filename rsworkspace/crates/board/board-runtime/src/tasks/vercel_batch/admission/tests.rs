@@ -1,4 +1,5 @@
 use super::*;
+use trogon_decider::testing::TestCase;
 use trogonai_proto::board::threads::v1::TaskBatchItem;
 
 fn attempt(id: &str) -> TaskBatchReservationAttempt {
@@ -14,18 +15,12 @@ fn attempt(id: &str) -> TaskBatchReservationAttempt {
     }
 }
 
-fn decide(
-    state: &AdmissionState,
-    event: AdmissionEvent,
-) -> Result<Decision<RecordAttempt<'static>>, BatchAdmissionError> {
-    RecordAttempt::decide(
-        state,
-        &RecordAttempt {
-            key: "batch",
-            event,
-            cancellation: None,
-        },
-    )
+fn record(event: AdmissionEvent) -> RecordAttempt<'static> {
+    RecordAttempt {
+        key: "batch",
+        event,
+        cancellation: None,
+    }
 }
 
 #[test]
@@ -50,12 +45,15 @@ fn batch_plan_acceptance_refuses_a_digest_mismatch() {
         .unwrap();
     manifest.chunk_count = Some(1);
     manifest.plan_digest = Some(vec![0; 32]);
-    assert!(matches!(
-        decide(&state, AdmissionEvent::Accepted(manifest.clone())),
-        Err(BatchAdmissionError::InvalidPlan)
-    ));
+    TestCase::new()
+        .given_state(state.clone())
+        .when(record(AdmissionEvent::Accepted(manifest.clone())))
+        .then_error(BatchAdmissionError::InvalidPlan);
     manifest.plan_digest = Some(Sha256::digest(bytes).to_vec());
-    assert!(decide(&state, AdmissionEvent::Accepted(manifest)).is_ok());
+    TestCase::new()
+        .given_state(state)
+        .when(record(AdmissionEvent::Accepted(manifest.clone())))
+        .then([AdmissionEvent::Accepted(manifest)]);
 }
 
 #[test]
@@ -77,10 +75,10 @@ fn cancelled_batch_plan_chunks_do_not_count_toward_a_new_attempt() {
         .evolve(&AdmissionEvent::Started(second))
         .unwrap();
     assert!(state.chunks.is_empty());
-    assert!(matches!(
-        decide(&state, AdmissionEvent::Chunk(chunk)),
-        Err(BatchAdmissionError::Cancelled)
-    ));
+    TestCase::new()
+        .given_state(state)
+        .when(record(AdmissionEvent::Chunk(chunk)))
+        .then_error(BatchAdmissionError::Cancelled);
 }
 
 #[test]
@@ -97,8 +95,8 @@ fn completed_manifest_cannot_omit_an_accepted_item_to_skip_readiness() {
         .unwrap()
         .evolve(&AdmissionEvent::Accepted(manifest))
         .unwrap();
-    assert!(matches!(
-        decide(&state, AdmissionEvent::Completed(empty)),
-        Err(BatchAdmissionError::Conflict)
-    ));
+    TestCase::new()
+        .given_state(state)
+        .when(record(AdmissionEvent::Completed(empty)))
+        .then_error(BatchAdmissionError::Conflict);
 }

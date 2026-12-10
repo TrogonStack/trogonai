@@ -14,13 +14,18 @@ use sha2::{Digest, Sha256};
 
 const BOARD: &str = "brd-01jd0000000000000000000000";
 
+/// A fixed expiry far in the future (2100-01-01 UTC). Deriving it from the clock on each call
+/// made two owners built a second apart compare unequal, so a repeated reservation or a
+/// resolved owner could mismatch the expected value.
+const DELEGATED_UNTIL: u64 = 4_102_444_800;
+
 fn owner(id: &str) -> Owner {
     Owner {
         principal: Principal::Person(id.to_owned().try_into().unwrap()),
         github: None,
         profile: None,
         delegated_cap: Some([Permission::Read].into()),
-        delegated_until: Some(handles::now().unwrap() + 600),
+        delegated_until: Some(DELEGATED_UNTIL),
     }
 }
 
@@ -132,4 +137,17 @@ async fn a_legacy_stored_handle_imports_once_and_never_returns_after_release() {
     store.handles.release(&token, holder("alice")).await.unwrap();
     assert_eq!(store.handles.resolve(&token, BOARD).await.unwrap(), None);
     assert_eq!(events(&js, &handle).await, 2, "a released handle is not imported again");
+}
+
+#[tokio::test]
+async fn an_expired_delegation_does_not_resolve() {
+    let broker = common::Server::start().await;
+    let js = broker.jetstream().await;
+    let store = Store::open(js.clone()).await.unwrap();
+    let expired = Owner {
+        delegated_until: Some(1),
+        ..owner("alice")
+    };
+    let token = store.handles.issue(BOARD, expired).await.unwrap();
+    assert_eq!(store.handles.resolve(&token, BOARD).await.unwrap(), None);
 }
