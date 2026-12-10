@@ -7,6 +7,13 @@ date: 2026-08-02
 
 # ADR#0044: Inbound Media Is Fetched Out of Band by a Dedicated Consumer
 
+> **Superseded in part by [ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md)
+> (2026-12-10).** For providers reached through a third-party connection, the
+> Files domain fetches attachments through the connector relay and no
+> downloader holds the provider token. The terminal-record-before-ack rule, the
+> readiness model and the Slack notes of this ADR still apply there. Bot
+> channels such as Telegram remain governed by this ADR.
+
 ## Context
 
 A chat platform does not deliver media inline. It delivers an opaque handle
