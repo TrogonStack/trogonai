@@ -480,6 +480,13 @@ subtle = "=2.6.1"
 # system zone, without unsafe or a libc lookup.
 jiff = { version = "=1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 
+# Dev and test builds are mostly compiled to be checked or tested, rarely to be
+# stepped through in a debugger. Line tables keep file and line numbers in
+# panics and backtraces, which is what a failing test needs, while dropping the
+# variable and type info that made each test crate's rustc several GB larger.
+[profile.dev]
+debug = "line-tables-only"
+
 # The harness host tests compile wasm components with Cranelift on every run.
 # Unoptimized, that takes long enough under load to outlast the tests'
 # readiness waits and deadlines, so the compiler and its parsers stay optimized
@@ -597,5 +604,9 @@ codegen-units = 1
 [profile.dev.package.trogonai-harness-text]
 opt-level = 3
 
+# opt-level 1, not 3: the override also applies to every integration test
+# crate in the package, and at 3 each one took up to 7 GB of rustc memory. Its
+# lib tests run in under a second at 1, with the hashing, parsing, and
+# compression dependencies above still at 3.
 [profile.dev.package.trogonai-harness-session]
-opt-level = 3
+opt-level = 1
