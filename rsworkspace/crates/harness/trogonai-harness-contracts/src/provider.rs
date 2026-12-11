@@ -550,7 +550,7 @@ impl ProviderError {
         if status == 429
             && serde_json::from_str::<serde_json::Value>(&message)
                 .ok()
-                .is_some_and(|value| structured_error_code(&value) == Some("insufficient_quota"))
+                .is_some_and(|value| names_quota_exhaustion(&value))
         {
             Self::QuotaExhausted
         } else {
@@ -575,6 +575,37 @@ impl ProviderError {
             | Self::Cancelled => false,
         }
     }
+}
+
+/// The error codes a provider sends with a 429 that no wait will clear: the
+/// account is out of credit or over a spend cap, not busy.
+///
+/// OpenAI documents its codes on its error-codes page; a plain rate or
+/// concurrency limit there is `rate_limit_exceeded` and stays retryable.
+/// Anthropic sends every 429 as `rate_limit_error` and marks a spend cap only
+/// with `error.details.error_code` (`enforced_spend_limit_reached`).
+const QUOTA_EXHAUSTED_CODES: &[&str] = &[
+    "insufficient_quota",
+    "credit_balance_exhausted",
+    "organization_spend_limit_exceeded",
+    "project_spend_limit_exceeded",
+    "api_key_spend_limit_exceeded",
+    "organization_usage_limit_exceeded",
+    "enforced_spend_limit_reached",
+];
+
+/// Whether a provider error code says the account is out of quota rather than busy.
+#[must_use]
+pub fn is_quota_exhausted_code(code: &str) -> bool {
+    QUOTA_EXHAUSTED_CODES.contains(&code)
+}
+
+fn names_quota_exhaustion(value: &serde_json::Value) -> bool {
+    structured_error_code(value).is_some_and(is_quota_exhausted_code)
+        || value
+            .pointer("/error/details/error_code")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(is_quota_exhausted_code)
 }
 
 fn structured_error_code(value: &serde_json::Value) -> Option<&str> {
