@@ -15,5 +15,5 @@ mod tests;
 
 pub use config::{SlackConfigError, SlackSourceConfig, SlackTeamConfig};
 pub use content::SlackLink;
-pub use executor::SlackExecutor;
+pub use executor::{SlackExecutor, SourceRevisions};
 pub use translator::{SlackActor, SlackChangeCommand, SlackCommand, SlackPostCommand, SlackTranslator};

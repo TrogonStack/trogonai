@@ -17,8 +17,8 @@ mod vercel_reads;
 mod vercel_wake_http;
 mod wire_error;
 pub use vercel_reads::{
-    VercelAppBinding, VercelBindings, VercelProjectBinding, VercelRepositoryBinding, VercelUserBinding,
-    VercelWakeDelivery, VercelWakeTarget, VercelWatcherWakes,
+    VercelAppBinding, VercelBindings, VercelProjectBinding, VercelRepositoryBinding, VercelSlackSources,
+    VercelUserBinding, VercelWakeDelivery, VercelWakeTarget, VercelWatcherWakes,
 };
 pub use vercel_wake_http::{VercelHttpWakeDelivery, VercelWakeCredential};
 

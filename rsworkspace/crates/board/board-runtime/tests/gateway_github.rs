@@ -11,7 +11,9 @@ use board_domain::board::{
     ConnectorSourceChange, ConnectorSyncGrant, ExternalChannel, Grant, Grantee, Permission, Principal,
 };
 use board_domain::gateway_ingress::{GatewayIntegration, ProviderLocation};
-use board_runtime::gateway_ingress::github::{GitHubCommand, GitHubCommandExecutor, GitHubTranslator};
+use board_runtime::gateway_ingress::github::{
+    GitHubChangeAction, GitHubCommand, GitHubCommandExecutor, GitHubTranslator, GitHubVersion,
+};
 use board_runtime::gateway_ingress::{
     GatewayCommandContext, GatewayCommandError, GatewayCommandExecutor, GatewayDelivery, GatewayDeliveryId,
     GatewayFailure, GatewayIdentityResolver, GatewayIngress, GatewayIngressConfig, GatewayStreamBinding,
@@ -771,5 +773,48 @@ https://github.com/acme/platform/issues/99 and https://github.com/other/repo/iss
 
     let again = execute(&fixture, edited[1].command.clone(), 65).await;
     assert!(matches!(again, Err(GatewayCommandError::AlreadyApplied)), "{again:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_link_change_persists_the_new_source_version() -> Result<()> {
+    let fixture = Fixture::start().await?;
+    let opened = translate("issues", payload("issues_opened")).await?;
+    execute(&fixture, opened[0].command.clone(), 1).await?;
+    let thread = imported_thread(&fixture, "github:acme:repository:987654321:issue:17").await?;
+
+    let edited = translate(
+        "issues",
+        with_body(
+            "issues_edited",
+            "/issue/body",
+            "See https://github.com/acme/platform/issues/18",
+        ),
+    )
+    .await?;
+    let links = edited
+        .into_iter()
+        .map(|translated| translated.command)
+        .find(|command| {
+            matches!(command, GitHubCommand::Change(change) if matches!(change.action, GitHubChangeAction::Links { .. }))
+        })
+        .expect("links command");
+    execute(&fixture, links, 2).await?;
+
+    let state = fixture.store.thread_state(BOARD, &thread).await?;
+    let root = state.root().unwrap();
+    assert_eq!(root.connector_links().len(), 1);
+    assert_eq!(
+        root.connector_links()[0].url,
+        "https://github.com/acme/platform/issues/18"
+    );
+    let context = root
+        .sync_import
+        .as_option()
+        .and_then(|metadata| metadata.origin.as_option())
+        .and_then(|origin| origin.context.as_deref())
+        .expect("source context");
+    let version = GitHubVersion::from_context(Some(context)).expect("version context");
+    assert_eq!(version.updated_at.to_rfc3339(), "2026-12-01T10:05:00+00:00");
     Ok(())
 }

@@ -11,7 +11,9 @@ use board_domain::board::{
     ConnectorSourceChange, ConnectorSyncGrant, ExternalChannel, Grant, Grantee, Permission, Principal,
 };
 use board_domain::gateway_ingress::{GatewayIntegration, ProviderLocation};
-use board_domain::thread::{ActorProfile, Content, SlackImportOrigin, ThreadAction, ThreadCommand, ThreadState};
+use board_domain::thread::{
+    ActorProfile, Content, Message, SlackImportOrigin, ThreadAction, ThreadCommand, ThreadState,
+};
 use tokio::time::{sleep, timeout};
 use trogonai_proto::board::threads::v1::{
     __buffa::oneof::attachment::Source, Attachment, AttachmentAvailability, ProviderSource,
@@ -21,9 +23,9 @@ use trogonai_proto::files::types_v1alpha1::{__buffa::oneof::provider_file_ref::K
 use crate::access::Caller;
 use crate::connector_identity::root_id;
 use crate::gateway_ingress::{
-    GatewayCommandContext, GatewayCommandExecutor, GatewayDelivery, GatewayDeliveryId, GatewayFailure,
-    GatewayIdentityResolver, GatewayIngress, GatewayIngressConfig, GatewayIngressHandle, GatewayStreamBinding,
-    GatewayTranslator, TranslatedCommand, gateway_command_id,
+    GatewayCommandContext, GatewayCommandError, GatewayCommandExecutor, GatewayDelivery, GatewayDeliveryId,
+    GatewayFailure, GatewayIdentityResolver, GatewayIngress, GatewayIngressConfig, GatewayIngressHandle,
+    GatewayStreamBinding, GatewayTranslator, TranslatedCommand, gateway_command_id,
 };
 use crate::pull_watchers::SyncRegistration;
 use crate::test_support::Server;
@@ -1592,5 +1594,156 @@ async fn a_stale_link_change_does_not_replace_newer_links() -> anyhow::Result<()
         .to_vec();
     assert_eq!(newest.len(), 1);
     assert!(!newest[0].snapshot.is_set(), "a newer change event replaces the links");
+    Ok(())
+}
+
+fn changed_payload(
+    base: &[u8],
+    event_ts: &str,
+    text: &str,
+    previous_text: &str,
+    attachments: serde_json::Value,
+    edited_ts: Option<&str>,
+) -> Vec<u8> {
+    let mut payload: serde_json::Value = serde_json::from_slice(base).unwrap();
+    payload["event"]["ts"] = event_ts.into();
+    payload["event"]["event_ts"] = event_ts.into();
+    payload["event"]["message"]["text"] = text.into();
+    payload["event"]["message"]["attachments"] = attachments;
+    match edited_ts {
+        Some(ts) => payload["event"]["message"]["edited"] = serde_json::json!({"user": "U0123", "ts": ts}),
+        None => {
+            payload["event"]["message"].as_object_mut().unwrap().remove("edited");
+        }
+    }
+    payload["event"]["previous_message"]["text"] = previous_text.into();
+    payload["event"]["previous_message"]
+        .as_object_mut()
+        .unwrap()
+        .remove("edited");
+    serde_json::to_vec(&payload).unwrap()
+}
+
+fn origin_context(message: &Message) -> Option<&str> {
+    message
+        .sync_import
+        .as_option()
+        .and_then(|metadata| metadata.origin.as_option())
+        .and_then(|origin| origin.context.as_deref())
+}
+
+#[tokio::test]
+async fn executor_equal_links_change_records_a_newer_links_revision() -> anyhow::Result<()> {
+    let server = Server::start().await;
+    let js = server.jetstream().await;
+    create_stream(&js).await?;
+    let store = crate::Store::open(js.clone()).await?;
+    let (_manager, connector) = fixture(&store).await?;
+    execute_once(
+        &store,
+        &connector,
+        "message",
+        include_bytes!("fixtures/message.json"),
+        "Ev-root",
+    )
+    .await
+    .unwrap();
+    let external = format!("{KEY}:{TEAM}:{CHANNEL}:{ROOT_TS}");
+    let (thread, _) = store
+        .find_connector_root(BOARD, &connector, &external, None)
+        .await?
+        .expect("root imported");
+
+    let removal = changed_payload(
+        include_bytes!("fixtures/message_changed.json"),
+        "1730000005.000000",
+        "hello from Slack",
+        "hello from Slack",
+        serde_json::json!([]),
+        None,
+    );
+    let applied = execute_once(&store, &connector, "message", &removal, "Ev-links-remove").await;
+    assert!(applied.is_ok(), "{applied:?}");
+    let root = store.thread_state(BOARD, &thread).await?.root().unwrap().clone();
+    assert!(root.connector_links().is_empty());
+    assert_eq!(origin_context(&root), Some("1730000000.000100/1730000005.000000"));
+
+    let addition = changed_payload(
+        include_bytes!("fixtures/message_changed.json"),
+        "1730000004.000000",
+        "hello from Slack",
+        "hello from Slack",
+        serde_json::json!([{
+            "is_msg_unfurl": true,
+            "channel_id": "C0123",
+            "ts": ROOT_TS,
+            "from_url": "https://example.slack.com/archives/C0123/p1730000000000100",
+            "author_id": "U0123",
+            "author_name": "Sam Example",
+            "text": "hello from Slack"
+        }]),
+        None,
+    );
+    let stale = execute_once(&store, &connector, "message", &addition, "Ev-links-add").await;
+    assert!(matches!(stale, Err(GatewayCommandError::AlreadyApplied)), "{stale:?}");
+    let root = store.thread_state(BOARD, &thread).await?.root().unwrap().clone();
+    assert!(root.connector_links().is_empty(), "the stale unfurl is not applied");
+    assert_eq!(origin_context(&root), Some("1730000000.000100/1730000005.000000"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn executor_equal_edit_records_a_newer_edit_revision() -> anyhow::Result<()> {
+    let server = Server::start().await;
+    let js = server.jetstream().await;
+    create_stream(&js).await?;
+    let store = crate::Store::open(js.clone()).await?;
+    let (_manager, connector) = fixture(&store).await?;
+    execute_once(
+        &store,
+        &connector,
+        "message",
+        include_bytes!("fixtures/message.json"),
+        "Ev-root",
+    )
+    .await
+    .unwrap();
+    let external = format!("{KEY}:{TEAM}:{CHANNEL}:{ROOT_TS}");
+    let (thread, _) = store
+        .find_connector_root(BOARD, &connector, &external, None)
+        .await?
+        .expect("root imported");
+
+    let equal = changed_payload(
+        include_bytes!("fixtures/message_changed.json"),
+        "1730000005.000000",
+        "hello from Slack",
+        "hello from Slack",
+        serde_json::json!([]),
+        Some("1730000005.000000"),
+    );
+    let applied = execute_once(&store, &connector, "message", &equal, "Ev-edit-equal").await;
+    assert!(applied.is_ok(), "{applied:?}");
+    let root = store.thread_state(BOARD, &thread).await?.root().unwrap().clone();
+    assert_eq!(root.content.as_option().unwrap().markdown, "hello from Slack");
+    assert_eq!(origin_context(&root), Some("1730000005.000000"));
+
+    let stale = changed_payload(
+        include_bytes!("fixtures/message_changed.json"),
+        "1730000004.000000",
+        "stale edit",
+        "hello from Slack",
+        serde_json::json!([]),
+        Some("1730000004.000000"),
+    );
+    let stale = execute_once(&store, &connector, "message", &stale, "Ev-edit-stale").await;
+    assert!(matches!(stale, Err(GatewayCommandError::AlreadyApplied)), "{stale:?}");
+    let root = store.thread_state(BOARD, &thread).await?.root().unwrap().clone();
+    assert_eq!(
+        root.content.as_option().unwrap().markdown,
+        "hello from Slack",
+        "the stale edit is not applied"
+    );
+    assert_eq!(origin_context(&root), Some("1730000005.000000"));
     Ok(())
 }

@@ -26,7 +26,7 @@ pub struct SlackExecutor;
 /// applied and, once its links changed, the revision of that change. Edits and
 /// link changes are ordered apart, since an unfurl moves the links without
 /// touching the edit time.
-struct SourceRevisions<'a> {
+pub struct SourceRevisions<'a> {
     edit: &'a str,
     links: Option<&'a str>,
 }
@@ -48,6 +48,28 @@ impl<'a> SourceRevisions<'a> {
                 links: None,
             },
         })
+    }
+
+    /// The edit revision of a Slack source context, for read models that must
+    /// not expose the links revision. A value that is not a Slack
+    /// `<edit ts>[/<links ts>]` context belongs to another connector and is
+    /// returned as `None`.
+    pub fn edit_revision(context: &'a str) -> Option<&'a str> {
+        let revisions = match context.split_once(LINKS_REVISION_SEPARATOR) {
+            Some((edit, links)) => Self {
+                edit,
+                links: Some(links),
+            },
+            None => Self {
+                edit: context,
+                links: None,
+            },
+        };
+        let valid = revisions.edit().is_some()
+            && revisions
+                .links
+                .is_none_or(|links| SlackTimestamp::parse(links).is_some());
+        valid.then_some(revisions.edit)
     }
 
     fn edit(&self) -> Option<SlackTimestamp> {
@@ -83,6 +105,16 @@ struct RootTarget {
 }
 
 impl SlackExecutor {
+    fn edit_revision_advances(message: &Message, source_revision: &str) -> bool {
+        let incoming = SlackTimestamp::parse(source_revision);
+        let stored = SourceRevisions::of(message).and_then(|revisions| revisions.edit());
+        match (incoming, stored) {
+            (Some(incoming), Some(stored)) => incoming > stored,
+            (Some(_), None) => true,
+            (None, _) => false,
+        }
+    }
+
     fn channel_path(value: &str) -> Result<ChannelPath, GatewayCommandError> {
         value
             .parse()
@@ -446,6 +478,7 @@ impl SlackExecutor {
                     .content
                     .as_option()
                     .is_some_and(|content| content.markdown == stored_text)
+                    && !Self::edit_revision_advances(current, &source_revision)
                 {
                     return Err(GatewayCommandError::AlreadyApplied);
                 }
@@ -513,7 +546,16 @@ impl SlackExecutor {
                 }
                 let links = Self::resolve_links(&context, &key, links).await?;
                 if current.connector_links() == links.as_slice() {
-                    return Err(GatewayCommandError::AlreadyApplied);
+                    // Equal links still advance the stored links revision, so a
+                    // retried older change cannot apply over it.
+                    let advances = match (incoming.as_ref(), stored.as_ref()) {
+                        (Some(incoming), Some(stored)) => incoming > stored,
+                        (Some(_), None) => revisions.is_some(),
+                        (None, _) => false,
+                    };
+                    if !advances {
+                        return Err(GatewayCommandError::AlreadyApplied);
+                    }
                 }
                 let source_context = revisions.map(|revisions| revisions.with_links(&source_revision));
                 let input = ConnectorChangeInput {
