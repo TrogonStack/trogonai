@@ -95,6 +95,10 @@ pub fn encode_state(out: &mut String, state: &DurableSessionState) -> Result<Enc
         out.push_str(",\"task_contract\":");
         push_value(out, &state.task_contract.json());
     }
+    if !state.adopted_transcript.is_empty() {
+        out.push_str(",\"adopted_transcript\":");
+        push_value(out, &state.adopted_transcript.json());
+    }
     out.push('}');
 
     Ok(EncodeSummary::of(&out.as_bytes()[start..]))
@@ -193,6 +197,12 @@ fn decode_state_impl(
         Some(value) => crate::task_contract::TaskContractState::parse(value).ok_or(SessionFormatError::Malformed)?,
         None => Default::default(),
     };
+    let adopted_transcript = match fields.take("adopted_transcript") {
+        Some(value) => {
+            crate::adopted_transcript::AdoptedTranscriptState::parse(value).ok_or(SessionFormatError::Malformed)?
+        }
+        None => Default::default(),
+    };
     fields.end()?;
 
     let state = DurableSessionState {
@@ -209,6 +219,7 @@ fn decode_state_impl(
         total_output_tokens,
         reply_usage,
         task_contract,
+        adopted_transcript,
         permission_state,
         last_subagent_work_id,
         subagent_child,

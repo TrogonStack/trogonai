@@ -588,7 +588,8 @@ impl ConversationWriter {
             match &decoded.event {
                 ConversationEvent::ComponentPublication
                 | ConversationEvent::ReplyUsage(_)
-                | ConversationEvent::TaskContract(_) => {
+                | ConversationEvent::TaskContract(_)
+                | ConversationEvent::TranscriptAdopted(_) => {
                     if open_turn_offset.is_some() {
                         return Err(ConversationWriterError::InvalidConversationFrame);
                     }
@@ -1131,6 +1132,7 @@ impl ConversationWriter {
             ConversationEvent::ComponentPublication
             | ConversationEvent::ReplyUsage(_)
             | ConversationEvent::TaskContract(_)
+            | ConversationEvent::TranscriptAdopted(_)
             | ConversationEvent::User(_)
             | ConversationEvent::Assistant(_)
             | ConversationEvent::ContextState(_)
@@ -1177,7 +1179,8 @@ pub(crate) fn next_conversation_turn_open(
     Ok(match event {
         ConversationEvent::ComponentPublication
         | ConversationEvent::ReplyUsage(_)
-        | ConversationEvent::TaskContract(_) => {
+        | ConversationEvent::TaskContract(_)
+        | ConversationEvent::TranscriptAdopted(_) => {
             if open {
                 return Err(ConversationWriterError::InvalidConversationFrame);
             }

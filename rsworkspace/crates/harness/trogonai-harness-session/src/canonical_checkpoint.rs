@@ -193,6 +193,7 @@ pub(crate) fn record(value: &Value) -> Result<Option<Record>, crate::conversatio
                 || !state.component_images.is_empty()
                 || !state.reply_usage.is_empty()
                 || !state.task_contract.is_empty()
+                || !state.adopted_transcript.is_empty()
                 || state.total_input_tokens != 0
                 || state.total_output_tokens != 0
             {

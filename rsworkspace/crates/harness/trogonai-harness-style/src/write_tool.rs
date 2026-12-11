@@ -1,0 +1,111 @@
+//! A `write` tool that writes a whole text file in the workspace.
+
+mod constants;
+
+use async_trait::async_trait;
+use serde_json::Value;
+use trogonai_harness_contracts::{
+    CallPresentation, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk, ToolSpec,
+};
+use trogonai_harness_host::FsError;
+use trogonai_harness_types::{ToolActivityKind, ToolName};
+
+use crate::file_tool::{
+    PATH_FIELD, fs_failure, object, object_schema, path, path_property, string, string_property, workspace_path,
+};
+
+pub use constants::WRITE_TOOL_NAME;
+use constants::{CONTENT_DESCRIPTION, CONTENT_FIELD, DESCRIPTION};
+
+/// Writes `content` as the whole of a file in the workspace, creating the
+/// file and its directories when they do not exist and replacing it when it
+/// does.
+#[derive(Debug, Clone)]
+pub struct WriteTool {
+    spec: ToolSpec,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WriteInput {
+    path: String,
+    content: String,
+}
+
+impl WriteTool {
+    /// The tool.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            spec: ToolSpec {
+                name: ToolName::from_static(WRITE_TOOL_NAME),
+                description: DESCRIPTION.to_owned(),
+                input_schema: object_schema(
+                    vec![path_property(), (CONTENT_FIELD, string_property(CONTENT_DESCRIPTION))],
+                    &[PATH_FIELD, CONTENT_FIELD],
+                ),
+                risk: ToolRisk::Reversible,
+                permission_target: PermissionTarget::ToolName,
+            },
+        }
+    }
+}
+
+impl Default for WriteTool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn decode(arguments: &Value) -> Result<WriteInput, String> {
+    let object = object(WRITE_TOOL_NAME, arguments)?;
+    Ok(WriteInput {
+        path: path(object)?,
+        content: string(object, CONTENT_FIELD)?,
+    })
+}
+
+#[async_trait(?Send)]
+impl Tool for WriteTool {
+    fn spec(&self) -> &ToolSpec {
+        &self.spec
+    }
+
+    fn validate(&self, arguments: &Value) -> Result<(), String> {
+        decode(arguments).map(|_| ())
+    }
+
+    fn requires_approval(&self) -> bool {
+        true
+    }
+
+    fn presentation(&self) -> CallPresentation {
+        CallPresentation::new(ToolActivityKind::Edit).labelled("Writing", "Wrote")
+    }
+
+    async fn call(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
+        let input = decode(&arguments).map_err(ToolError::InvalidArguments)?;
+        let resolved = workspace_path(context, &input.path)?;
+        let files = context.host.files();
+        match files.metadata(&resolved).await {
+            Ok(metadata) if metadata.is_dir => {
+                return Err(ToolError::Failed(format!("{} is a directory, not a file", input.path)));
+            }
+            Ok(_) | Err(FsError::NotFound(_)) => {}
+            Err(error) => return Err(fs_failure(&input.path, &error)),
+        }
+        if let Some(parent) = resolved.parent() {
+            files
+                .create_dir_all(parent)
+                .await
+                .map_err(|error| fs_failure(&input.path, &error))?;
+        }
+        files
+            .write(&resolved, input.content.as_bytes())
+            .await
+            .map_err(|error| fs_failure(&input.path, &error))?;
+        Ok(ToolOutcome::text(format!("Wrote {} bytes to {}.", input.content.len(), input.path)).touching(resolved))
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -387,6 +387,8 @@ impl ActiveAgent {
                 context: TraceContext::default(),
                 steering: None,
                 subagent_status_renderer: None,
+                model_call: None,
+                adoptions: None,
             };
             let result = run_prompt(
                 seams,

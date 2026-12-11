@@ -16,6 +16,7 @@
     )
 )]
 
+pub mod adopted_transcript;
 pub mod authority;
 mod canonical_checkpoint;
 pub mod catalog;

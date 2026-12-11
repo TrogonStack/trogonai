@@ -660,6 +660,7 @@ async fn scan_conversation_log_for_mtime(
             ConversationEventKind::ComponentPublication
             | ConversationEventKind::ReplyUsage
             | ConversationEventKind::TaskContract
+            | ConversationEventKind::TranscriptAdopted
             | ConversationEventKind::User
             | ConversationEventKind::Assistant
             | ConversationEventKind::ToolCall

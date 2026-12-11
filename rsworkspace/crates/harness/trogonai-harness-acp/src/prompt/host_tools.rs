@@ -61,6 +61,12 @@ impl ActiveToolSet {
                 Some(root) => handles.cfg.active_tools_at(root.as_path())?,
                 None => handles.cfg.active_tools().clone(),
             };
+            if handles.cfg.composed_tools_only {
+                return Ok(Self {
+                    registry,
+                    native_mcp: None,
+                });
+            }
             let native_mcp =
                 (handles.cfg.allow_native_tools && handles.mcp_broker.is_none() && handles.session.mcp.is_live())
                     .then(|| handles.session.mcp.clone());

@@ -428,6 +428,8 @@ pub struct DurableSessionState {
     pub reply_usage: crate::reply_usage::ReplyUsageState,
     /// The task contract the session is held to, its baseline and the claims spent.
     pub task_contract: crate::task_contract::TaskContractState,
+    /// The transcript the last accepted, hook-replaced model call was sent.
+    pub adopted_transcript: crate::adopted_transcript::AdoptedTranscriptState,
     /// What a person has agreed to for the rest of the session.
     pub permission_state: SessionPermissions,
     /// The last ordinary turn tied to durable work a manager owns.
@@ -477,6 +479,7 @@ impl DurableSessionState {
             total_output_tokens: 0,
             reply_usage: Default::default(),
             task_contract: Default::default(),
+            adopted_transcript: Default::default(),
             permission_state: SessionPermissions::new(),
             last_subagent_work_id: None,
             subagent_child: false,

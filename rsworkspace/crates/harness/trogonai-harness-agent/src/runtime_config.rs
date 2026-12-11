@@ -122,6 +122,21 @@ pub enum StepLimitPolicy {
     WrapUp,
 }
 
+/// Whether the model is told how many of its steps are left.
+///
+/// A bounded turn is paced by default: it hears its limit at the start, again
+/// halfway, and on every step of the last quarter. An agent that is meant to
+/// see only its own conversation stops at the limit all the same, but is never
+/// told about it beforehand.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StepPacing {
+    /// The model is told its remaining steps as the turn goes.
+    #[default]
+    Announced,
+    /// The model is told nothing about its remaining steps.
+    Silent,
+}
+
 /// How far a turn may go on its own, and what to say when it stops.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StepBudget {
@@ -131,6 +146,8 @@ pub struct StepBudget {
     pub notice: String,
     /// What the turn does with its last step.
     pub on_limit: StepLimitPolicy,
+    /// Whether the model hears how many steps are left before it gets there.
+    pub pacing: StepPacing,
 }
 
 impl Default for StepBudget {
@@ -139,6 +156,7 @@ impl Default for StepBudget {
             limit: MaxAgentSteps::default(),
             notice: DEFAULT_STEP_LIMIT_NOTICE.to_owned(),
             on_limit: StepLimitPolicy::default(),
+            pacing: StepPacing::default(),
         }
     }
 }
@@ -160,6 +178,12 @@ impl StepBudget {
             on_limit: StepLimitPolicy::WrapUp,
             ..self
         }
+    }
+
+    /// The same budget, paced as `pacing` says.
+    #[must_use]
+    pub fn paced(self, pacing: StepPacing) -> Self {
+        Self { pacing, ..self }
     }
 
     /// Whether step `step`, counting from zero, is the one spent wrapping up.
@@ -228,6 +252,33 @@ impl RootAuthority {
     }
 }
 
+/// How a turn keeps its conversation inside the model's context window.
+///
+/// Every strategy still refuses a request that cannot fit at all: the turn
+/// fails before it is sent and the person gets their prompt back.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HistoryStrategy {
+    /// The turn opens with as much of the conversation as a quarter of the
+    /// model's usable input holds, and drops older turns once when a request
+    /// reaches four fifths of it or the provider refuses one as too long.
+    #[default]
+    Shed,
+    /// The turn sends the whole conversation and never drops any of it.
+    Whole,
+    /// The turn sends the conversation while the request leaves this many
+    /// tokens of the window free, and drops older turns once when it does not.
+    ReserveTokens(u32),
+    /// The turn sends the whole conversation and never drops any of it. Once
+    /// a turn has ended, if its last request's input reached the window less
+    /// `reserve` tokens, the session summarizes its older turns the way a
+    /// requested compaction does.
+    Summarize {
+        /// The tokens of the window the conversation leaves free before it
+        /// is summarized.
+        reserve: u32,
+    },
+}
+
 /// Everything one agent runtime was configured with.
 ///
 /// Here that convention is the type: a caller cannot reach a chat URL without the retry budget
@@ -247,6 +298,8 @@ pub struct RuntimeConfig {
     /// How many tokens the whole session may spend, counted in the tally
     /// [`crate::turn_execution::TurnRunSeams::session_spent`] holds.
     pub session_tokens: trogonai_harness_config::MaxSessionTokens,
+    /// How the turn keeps its conversation inside the model's context window.
+    pub history: HistoryStrategy,
     /// Bounded observation of tool work, independent of the total step budget.
     pub tool_progress: ToolProgressPolicy,
     /// How the turn answers: how hard, how fast, how much it may be shown.
@@ -301,6 +354,7 @@ impl RuntimeConfig {
             steps: StepBudget::default(),
             turn_tokens: trogonai_harness_config::MaxTurnTokens::Unbounded,
             session_tokens: trogonai_harness_config::MaxSessionTokens::Unbounded,
+            history: HistoryStrategy::default(),
             tool_progress: ToolProgressPolicy::default(),
             settings: AgentTurnSettings::default(),
             cancel,

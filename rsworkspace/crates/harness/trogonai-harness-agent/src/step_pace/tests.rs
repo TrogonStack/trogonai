@@ -1,7 +1,7 @@
 use trogonai_harness_config::MaxAgentSteps;
 
 use crate::run_clock::RunPhase;
-use crate::runtime_config::StepBudget;
+use crate::runtime_config::{StepBudget, StepPacing};
 
 /// The note each step of a turn under `budget` gets, in order.
 fn notes(budget: &StepBudget, steps: usize) -> Vec<Option<String>> {
@@ -72,4 +72,24 @@ fn a_one_step_wrapping_up_turn_works_its_step_with_tools() {
     let note = budget.step_guidance(&mut None, 0);
 
     assert!(note.is_some_and(|note| note.starts_with("This turn has 1 step left, counting this one;")));
+}
+
+#[test]
+fn a_silently_paced_turn_is_told_nothing_at_any_step() {
+    let budget = StepBudget::of(MaxAgentSteps::from_count(8)).paced(StepPacing::Silent);
+    assert!(notes(&budget, 8).iter().all(Option::is_none));
+
+    let wrapping_up = StepBudget::of(MaxAgentSteps::from_count(1))
+        .wrapping_up()
+        .paced(StepPacing::Silent);
+    assert!(notes(&wrapping_up, 1).iter().all(Option::is_none));
+}
+
+#[test]
+fn a_budget_is_announced_unless_asked_otherwise() {
+    assert_eq!(StepBudget::default().pacing, StepPacing::Announced);
+    assert_eq!(
+        StepBudget::of(MaxAgentSteps::from_count(8)).pacing,
+        StepPacing::Announced
+    );
 }

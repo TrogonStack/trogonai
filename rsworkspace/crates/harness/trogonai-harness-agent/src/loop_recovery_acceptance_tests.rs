@@ -409,6 +409,8 @@ fn run_provider_controls(
                 context: TraceContext::default(),
                 steering: None,
                 subagent_status_renderer: None,
+                model_call: None,
+                adoptions: None,
             },
             TurnRun {
                 config,

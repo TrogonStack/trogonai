@@ -63,6 +63,7 @@ use crate::lifecycle::{LifecycleContext, TurnCancelledError};
 use crate::loop_state::{
     AbandonedToolStart, CommonStopState, LastWord, StepRequestInput, TurnLoopStart, TurnLoopStartError, TurnLoopState,
 };
+use crate::model_call_hook::{AdoptedTranscripts, ModelCallHook, ModelCallLedger, ModelCallSeam};
 use crate::parallel_execution::InnerToolUsageSink;
 use crate::permission_recovery::{ExhaustedTurn, exhausted_turn};
 use crate::prompt_queue::QueuedPrompt;
@@ -491,6 +492,11 @@ pub struct TurnRunSeams<'a, 'acct> {
     pub steering: Option<&'a mut dyn SteeringBoundarySource>,
     /// How live subagent status lines are rendered, when a surface supplies one.
     pub subagent_status_renderer: Option<&'a dyn trogonai_harness_types::SubagentStatusRenderer>,
+    /// What runs around each model call of the turn, when anything does.
+    pub model_call: Option<&'a dyn ModelCallHook>,
+    /// Where the replacements that hook makes are kept once the provider accepts them, when the
+    /// session keeps them.
+    pub adoptions: Option<&'a dyn AdoptedTranscripts>,
 }
 
 /// The prompt one run of this driver answers, and what it may send.
@@ -890,6 +896,12 @@ async fn run_step_loop(
 ) -> Result<(), TurnExecutionError> {
     let config = turn.config;
     let mut completed_reply_count = 0_u64;
+    // Only a turn with a hook replays what the session adopted; without one, every call carries
+    // the turn's own layout as it always has.
+    let mut model_calls = match (seams.model_call, seams.adoptions) {
+        (Some(_), Some(adoptions)) => ModelCallLedger::resuming(adoptions.latest().await),
+        _ => ModelCallLedger::default(),
+    };
     let turn_id = NonZeroU64::new(open.turn_id.get()).ok_or(TurnExecutionError::Unnamed)?;
     // A subagent's accounting already names the parent turn its calls count
     // against; the child's own turn number means nothing in the parent's trace.
@@ -1256,6 +1268,11 @@ async fn run_step_loop(
                     parent_delivery: seams.parent.map(|parent| ParentDelivery {
                         parent,
                         state: opened.parent_delivery,
+                    }),
+                    model_call: seams.model_call.map(|hook| ModelCallSeam {
+                        hook,
+                        ledger: &mut model_calls,
+                        adoptions: seams.adoptions,
                     }),
                 },
                 AttemptLoopTurn {

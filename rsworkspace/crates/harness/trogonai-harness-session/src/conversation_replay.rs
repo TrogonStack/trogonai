@@ -66,7 +66,8 @@ impl ConversationReplayScan {
         match event {
             ConversationEvent::ComponentPublication
             | ConversationEvent::ReplyUsage(_)
-            | ConversationEvent::TaskContract(_) => {
+            | ConversationEvent::TaskContract(_)
+            | ConversationEvent::TranscriptAdopted(_) => {
                 if self.active_user_offset.is_some() {
                     return Err(ConversationHistoryError::InvalidFrame);
                 }
@@ -142,6 +143,7 @@ impl ConversationReplayScan {
                     ConversationEvent::ComponentPublication
                     | ConversationEvent::ReplyUsage(_)
                     | ConversationEvent::TaskContract(_)
+                    | ConversationEvent::TranscriptAdopted(_)
                     | ConversationEvent::Assistant(_)
                     | ConversationEvent::ToolCall(_)
                     | ConversationEvent::ToolResult(_)
@@ -269,7 +271,8 @@ fn replay_projected_history_inner(
         let completed = match decoded.event {
             ConversationEvent::ComponentPublication
             | ConversationEvent::ReplyUsage(_)
-            | ConversationEvent::TaskContract(_) => None,
+            | ConversationEvent::TaskContract(_)
+            | ConversationEvent::TranscriptAdopted(_) => None,
             ConversationEvent::ExternalObservation(value) => {
                 builder.observe(ConversationEvent::ExternalObservation(value))?
             }
@@ -369,7 +372,8 @@ pub(crate) fn load_projected_conversation_archive_from_text(
         let completed = match decoded.event {
             ConversationEvent::ComponentPublication
             | ConversationEvent::ReplyUsage(_)
-            | ConversationEvent::TaskContract(_) => None,
+            | ConversationEvent::TaskContract(_)
+            | ConversationEvent::TranscriptAdopted(_) => None,
             ConversationEvent::ExternalObservation(value) => {
                 builder.observe(ConversationEvent::ExternalObservation(value))?
             }

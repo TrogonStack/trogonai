@@ -187,25 +187,35 @@ pub(crate) fn is_compaction_prompt(params: Option<&serde_json::Value>) -> bool {
 pub(crate) async fn compact_prompt<T: trogonai_harness_host::http::HttpTransport + Clone + 'static>(
     handles: crate::prompt_seam::PromptHandles<T>,
 ) -> crate::prompt_seam::TerminalOutcome {
-    let result = run_compaction(&handles).await;
-    match result {
-        Ok(summary) => {
-            if let Some(observer) = &handles.observation {
-                let turn = trogonai_harness_types::TurnId::new(handles.host.tracer.next_turn().get());
-                observer.observe(
-                    &handles.session.session_id,
-                    turn,
-                    trogonai_harness_output::session_event::SessionEvent::Compaction {
-                        summary: summary.summary,
-                        removed_turn_count: summary.removed_turn_count as u64,
-                        compaction_count: summary.compaction_count as u64,
-                    },
-                );
-            }
-            TerminalOutcome::StopReason(crate::wire::StopReason::EndTurn)
-        }
+    match summarize(&handles).await {
+        Ok(()) => TerminalOutcome::StopReason(crate::wire::StopReason::EndTurn),
         Err(error) => TerminalOutcome::RpcError(RpcError::new(error_code::INTERNAL_ERROR, error.to_string())),
     }
+}
+
+/// Summarizes every turn of the model's context but the last, commits the
+/// summary in their place, and tells the session's observer.
+///
+/// # Errors
+/// Returns why nothing was summarized: too few turns, an interrupted turn
+/// not yet resolved, or a summary request or commit that failed.
+pub(crate) async fn summarize<T: trogonai_harness_host::http::HttpTransport + Clone + 'static>(
+    handles: &crate::prompt_seam::PromptHandles<T>,
+) -> Result<(), CompactionCommitError> {
+    let summary = run_compaction(handles).await?;
+    if let Some(observer) = &handles.observation {
+        let turn = trogonai_harness_types::TurnId::new(handles.host.tracer.next_turn().get());
+        observer.observe(
+            &handles.session.session_id,
+            turn,
+            trogonai_harness_output::session_event::SessionEvent::Compaction {
+                summary: summary.summary,
+                removed_turn_count: summary.removed_turn_count as u64,
+                compaction_count: summary.compaction_count as u64,
+            },
+        );
+    }
+    Ok(())
 }
 
 async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 'static>(

@@ -100,6 +100,7 @@ impl ScanWriterState {
             ConversationEvent::ComponentPublication
             | ConversationEvent::ReplyUsage(_)
             | ConversationEvent::TaskContract(_)
+            | ConversationEvent::TranscriptAdopted(_)
             | ConversationEvent::User(_)
             | ConversationEvent::Assistant(_)
             | ConversationEvent::ContextState(_)

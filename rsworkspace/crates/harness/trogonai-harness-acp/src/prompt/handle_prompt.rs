@@ -1040,7 +1040,9 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
 
         let limits = handles.context_limits;
         let trace_log_path = handles.host.tracer.log_path();
-        let (skills_prompt_section, skills_snapshot, diagnostics_snapshot) = {
+        let (skills_prompt_section, skills_snapshot, diagnostics_snapshot) = if handles.cfg.composed_tools_only {
+            (String::new(), Vec::new(), Vec::new())
+        } else {
             let connection = handles.connection.borrow();
             let bounded = connection.skills.bounded_prompt_section(&limits, trace_log_path);
             (
@@ -1386,6 +1388,17 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             .is_writable()
             .then_some(&shared as &dyn SessionWriterCheck);
 
+        // A hook the embedding host gave this session wins over the launch's.
+        let mut model_call_hook = handles.cfg.model_call_hook.clone();
+        if let Some(hook) = handles.session.model_call_hook.borrow().clone() {
+            model_call_hook = Some(hook);
+        }
+        // Only a hook can send a conversation the turns would not lay out, and
+        // only a writable log has a place to keep it, so a session without
+        // both reads and writes nothing here.
+        let adopted_transcripts = (model_call_hook.is_some() && handles.session.log.is_writable()).then(|| {
+            crate::adopted_transcripts::SessionTranscripts::new(handles.session.log.clone(), Rc::clone(&handles.host))
+        });
         let seams = TurnRunSeams {
             capabilities: &shared,
             surface: &shared,
@@ -1433,6 +1446,10 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             context: TraceContext::default(),
             steering: Some(&mut steering),
             subagent_status_renderer,
+            model_call: model_call_hook.as_deref(),
+            adoptions: adopted_transcripts
+                .as_ref()
+                .map(|transcripts| transcripts as &dyn trogonai_harness_agent::model_call_hook::AdoptedTranscripts),
         };
         let turn_run = TurnRun {
             config: &config,
@@ -1521,6 +1538,8 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         }
 
         parsed.borrow_mut().retain_image_snapshots();
+        // A summary replaces the prefix the keep-alive would re-send.
+        super::history_summary::summarize_if_due(&handles, &ending).await;
         super::cache_keepalive::maybe_start(&handles);
 
         Ok(ending)
