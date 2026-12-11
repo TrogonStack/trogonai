@@ -9,7 +9,9 @@ use axum::{
     routing::{get, post},
 };
 use board_domain::thread::Message;
-use board_runtime::{access::Caller, board_schemas::BlockReader, thread_history::ThreadHistory};
+use board_runtime::{
+    access::Caller, board_schemas::BlockReader, gateway_ingress::slack::SourceRevisions, thread_history::ThreadHistory,
+};
 use connectrpc::{ErrorCode, RequestContext};
 use http::{HeaderMap, HeaderValue, StatusCode};
 use percent_encoding::percent_decode_str;
@@ -49,6 +51,8 @@ mod slack_delivery;
 mod synced;
 mod task_state;
 mod tasks;
+#[cfg(test)]
+mod tests;
 mod validation;
 mod watchers;
 mod writes;
@@ -968,12 +972,16 @@ fn labels_json(labels: Option<&trogonai_proto::board::threads::v1::Labels>) -> V
     )
 )]
 fn connector_origin_json(origin: &trogonai_proto::board::threads::v1::ConnectorOrigin) -> Value {
+    let context = origin
+        .context
+        .as_deref()
+        .map(|context| SourceRevisions::edit_revision(context).unwrap_or(context));
     json!({
         "channel": origin.channel,
         "thread": origin.thread,
         "message": origin.message,
         "subthread": origin.subthread,
-        "context": origin.context,
+        "context": context,
     })
 }
 
