@@ -14,6 +14,7 @@ fn pending(step: &str, command: StepCommand, failures: u32) -> Pending {
         failures,
         attempt: format!("attempt.{step}"),
         lease_until_ms: 50,
+        retry_floor: None,
     }
 }
 
