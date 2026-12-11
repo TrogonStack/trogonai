@@ -21,6 +21,7 @@
     feature = "policy",
     feature = "model-access",
     feature = "audit",
+    feature = "sealing",
     feature = "secrets-exchange",
     feature = "evaluation"
 ))]
@@ -99,6 +100,12 @@ pub use crate::r#gen::trogonai::model_access;
 
 #[cfg(any(feature = "audit", feature = "policy"))]
 pub use crate::r#gen::trogonai::platform;
+
+#[cfg(feature = "sealing")]
+pub use crate::r#gen::trogonai::platform::sealing;
+
+#[cfg(feature = "key-custody")]
+pub use crate::r#gen::trogonai::platform::key_custody;
 
 #[cfg(any(feature = "audit", feature = "credential-broker", feature = "evaluation"))]
 pub use crate::r#gen::trogonai::session;

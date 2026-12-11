@@ -1,0 +1,16 @@
+edition = "2024";
+
+package trogonai.platform.sealing.v1;
+
+// Names the layout of the associated data an opener builds for a sealed
+// payload. The opener derives the context from its configuration and the
+// message it holds, never from the envelope, and refuses an envelope whose
+// layout is not its store's (ADR#0083 Decision 3). Unspecified and unknown
+// values are invalid.
+enum AadLayout {
+  AAD_LAYOUT_UNSPECIFIED = 0;
+  AAD_LAYOUT_STREAM_EVENT = 1;
+  AAD_LAYOUT_KV_RECORD = 2;
+  AAD_LAYOUT_CLAIM_BLOB = 3;
+  AAD_LAYOUT_OBJECT = 4;
+}
