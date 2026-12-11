@@ -23,6 +23,10 @@ mod tests;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum WorkloadGrantError {
+    #[error("the requested connection does not match the authorized facts")]
+    ConnectionTargetMismatch,
+    #[error("the requested proxy binding does not match the authorized facts")]
+    BindingTargetMismatch,
     #[error("the workload registration is not live for the Files role")]
     RegistrationNotLive,
     #[error("the workload registration belongs to another tenant")]
@@ -93,6 +97,8 @@ pub struct WorkloadCaller {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FileImportGrantRequest {
     pub grant_id: types::ConnectionGrantId,
+    pub connection_ref: types::ConnectionRef,
+    pub proxy_binding_id: types::ProxyBindingId,
     pub purpose: WorkloadPurpose,
     pub provider_account: Option<ProviderAccountRef>,
     pub expires_at: Timestamp,
@@ -239,6 +245,8 @@ pub fn validate_file_import_grant(
     require_same_caller(existing, caller)?;
     let request = FileImportGrantRequest {
         grant_id: types::ConnectionGrantId::default(),
+        connection_ref: types::ConnectionRef::default(),
+        proxy_binding_id: types::ProxyBindingId::default(),
         purpose: holder.purpose.as_known().ok_or(WorkloadGrantError::WrongPurpose)?,
         provider_account: holder.provider_account.as_option().cloned(),
         expires_at: existing

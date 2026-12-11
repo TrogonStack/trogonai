@@ -77,6 +77,46 @@ impl WorkloadConnectionGrantAuthority for StaticWorkloadAuthority {
         &self,
         _scope: &ConnectionGrantScope,
         _caller: &WorkloadCaller,
+        request: &FileImportGrantRequest,
+    ) -> Result<WorkloadGrantFacts, ConnectionGrantAuthorityError> {
+        if request.connection_ref != self.0.connection.connection_ref
+            || self.0.proxy_binding.binding_id.as_option() != Some(&request.proxy_binding_id)
+        {
+            return Err(ConnectionGrantAuthorityError::Denied);
+        }
+        Ok(self.0.clone())
+    }
+
+    async fn authorize_workload_existing(
+        &self,
+        _scope: &ConnectionGrantScope,
+        _caller: &WorkloadCaller,
+        _request: ConnectionGrantAuthorityRequest,
+        grant: &state_v1::ConnectionGrant,
+    ) -> Result<WorkloadGrantFacts, ConnectionGrantAuthorityError> {
+        let terms = grant.terms.as_option().ok_or(ConnectionGrantAuthorityError::Denied)?;
+        if terms.connection_ref.as_option() != Some(&self.0.connection.connection_ref)
+            || terms
+                .proxy_binding
+                .as_option()
+                .and_then(|binding| binding.binding_id.as_option())
+                != self.0.proxy_binding.binding_id.as_option()
+        {
+            return Err(ConnectionGrantAuthorityError::Denied);
+        }
+        Ok(self.0.clone())
+    }
+}
+
+#[derive(Clone)]
+struct MismatchedWorkloadAuthority(WorkloadGrantFacts);
+
+#[async_trait]
+impl WorkloadConnectionGrantAuthority for MismatchedWorkloadAuthority {
+    async fn authorize_workload_prepare(
+        &self,
+        _scope: &ConnectionGrantScope,
+        _caller: &WorkloadCaller,
         _request: &FileImportGrantRequest,
     ) -> Result<WorkloadGrantFacts, ConnectionGrantAuthorityError> {
         Ok(self.0.clone())
@@ -274,6 +314,19 @@ fn workload_caller() -> WorkloadCaller {
         },
         registration_expires_at: timestamp(NOW + 10_000),
         confirmation_key_thumbprint: digest(9),
+    }
+}
+
+fn workload_request(grant_id: types::ConnectionGrantId, expires_at: Timestamp) -> FileImportGrantRequest {
+    FileImportGrantRequest {
+        grant_id,
+        connection_ref: workload_connection_ref(),
+        proxy_binding_id: types::ProxyBindingId {
+            value: "linear-api".to_owned(),
+        },
+        purpose: WorkloadPurpose::FileImport,
+        provider_account: Some(workload_provider_account("T123")),
+        expires_at,
     }
 }
 
@@ -996,12 +1049,7 @@ async fn workload_issuance_renewal_and_revocation_use_the_protected_reader() {
     let grant_id = types::ConnectionGrantId {
         value: "workload-grant-1".to_owned(),
     };
-    let request = FileImportGrantRequest {
-        grant_id: grant_id.clone(),
-        purpose: WorkloadPurpose::FileImport,
-        provider_account: Some(workload_provider_account("T123")),
-        expires_at: timestamp(NOW + 60),
-    };
+    let request = workload_request(grant_id.clone(), timestamp(NOW + 60));
     let command = WorkloadGrantCommand {
         grant_id: grant_id.clone(),
     };
@@ -1069,6 +1117,147 @@ async fn workload_issuance_renewal_and_revocation_use_the_protected_reader() {
 }
 
 #[tokio::test]
+async fn workload_prepare_refuses_target_mismatches_without_appending() {
+    let clock = TestClock::new(timestamp(NOW));
+    let (_server, writer, _js, _events, _snapshots) = fixture(
+        Arc::new(StaticAuthority(authority())),
+        Arc::new(clock),
+        Duration::from_secs(60),
+    )
+    .await;
+    let writer = writer.with_workload_authority(Arc::new(MismatchedWorkloadAuthority(workload_facts())));
+    let scope = workload_scope();
+    let caller = workload_caller();
+
+    let connection_request = workload_request(
+        types::ConnectionGrantId {
+            value: "workload-target-connection".to_owned(),
+        },
+        timestamp(NOW + 60),
+    );
+    let mut request = connection_request.clone();
+    request.connection_ref.configuration_digest = MessageField::some(digest(8));
+    assert!(matches!(
+        writer.prepare_workload(&scope, &caller, command_id(90), &request).await,
+        Err(ConnectionGrantWriteError::Workload(
+            WorkloadGrantError::ConnectionTargetMismatch
+        ))
+    ));
+    assert!(
+        writer
+            .read_history(&scope, &connection_request.grant_id.value)
+            .await
+            .unwrap()
+            .events
+            .is_empty()
+    );
+
+    let binding_request = workload_request(
+        types::ConnectionGrantId {
+            value: "workload-target-binding".to_owned(),
+        },
+        timestamp(NOW + 60),
+    );
+    let mut request = binding_request.clone();
+    request.proxy_binding_id.value = "other-binding".to_owned();
+    assert!(matches!(
+        writer.prepare_workload(&scope, &caller, command_id(91), &request).await,
+        Err(ConnectionGrantWriteError::Workload(
+            WorkloadGrantError::BindingTargetMismatch
+        ))
+    ));
+    assert!(
+        writer
+            .read_history(&scope, &binding_request.grant_id.value)
+            .await
+            .unwrap()
+            .events
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn workload_activation_and_renewal_refuse_changed_generation_and_binding() {
+    let clock = TestClock::new(timestamp(NOW));
+    let (_server, writer, _js, _events, _snapshots) = fixture(
+        Arc::new(StaticAuthority(authority())),
+        Arc::new(clock),
+        Duration::from_secs(60),
+    )
+    .await;
+    let writer = writer.with_workload_authority(Arc::new(StaticWorkloadAuthority(workload_facts())));
+    let scope = workload_scope();
+    let caller = workload_caller();
+    let request = workload_request(
+        types::ConnectionGrantId {
+            value: "workload-target-existing".to_owned(),
+        },
+        timestamp(NOW + 60),
+    );
+    let prepared = writer
+        .prepare_workload(&scope, &caller, command_id(92), &request)
+        .await
+        .unwrap();
+    let command = WorkloadGrantCommand {
+        grant_id: request.grant_id.clone(),
+    };
+
+    let mut changed_binding = workload_facts();
+    changed_binding.proxy_binding.binding_id = MessageField::some(types::ProxyBindingId {
+        value: "other-binding".to_owned(),
+    });
+    let changed_writer = writer
+        .clone()
+        .with_workload_authority(Arc::new(MismatchedWorkloadAuthority(changed_binding)));
+    assert!(matches!(
+        changed_writer
+            .activate_workload(&scope, &caller, command_id(93), &command, prepared.stream_revision)
+            .await,
+        Err(ConnectionGrantWriteError::Workload(
+            WorkloadGrantError::BindingTargetMismatch
+        ))
+    ));
+    assert_eq!(
+        writer
+            .read_history(&scope, &request.grant_id.value)
+            .await
+            .unwrap()
+            .stream_revision,
+        prepared.stream_revision
+    );
+
+    let activated = writer
+        .activate_workload(&scope, &caller, command_id(94), &command, prepared.stream_revision)
+        .await
+        .unwrap();
+    let renewal = WorkloadGrantRenewal {
+        grant_id: request.grant_id.clone(),
+        expires_at: timestamp(NOW + 120),
+    };
+    let mut changed_generation = workload_facts();
+    changed_generation.connection.authorization_generation += 1;
+    let changed_writer = writer
+        .clone()
+        .with_workload_authority(Arc::new(MismatchedWorkloadAuthority(changed_generation)));
+    assert!(matches!(
+        changed_writer
+            .renew_workload(&scope, &caller, command_id(95), &renewal, activated.stream_revision)
+            .await,
+        Err(ConnectionGrantWriteError::Workload(
+            WorkloadGrantError::RenewalChangedTerms
+        ))
+    ));
+    assert_eq!(
+        writer
+            .read_history(&scope, &request.grant_id.value)
+            .await
+            .unwrap()
+            .stream_revision,
+        activated.stream_revision
+    );
+}
+
+#[tokio::test]
 async fn workload_prepare_recovery_still_checks_caller_and_purpose() {
     let clock = TestClock::new(timestamp(NOW));
     let (_server, writer, _js, _events, _snapshots) = fixture(
@@ -1080,14 +1269,12 @@ async fn workload_prepare_recovery_still_checks_caller_and_purpose() {
     let writer = writer.with_workload_authority(Arc::new(StaticWorkloadAuthority(workload_facts())));
     let scope = workload_scope();
     let caller = workload_caller();
-    let request = FileImportGrantRequest {
-        grant_id: types::ConnectionGrantId {
+    let request = workload_request(
+        types::ConnectionGrantId {
             value: "workload-recovery-caller".to_owned(),
         },
-        purpose: WorkloadPurpose::FileImport,
-        provider_account: Some(workload_provider_account("T123")),
-        expires_at: timestamp(NOW + 60),
-    };
+        timestamp(NOW + 60),
+    );
     writer
         .prepare_workload(&scope, &caller, command_id(70), &request)
         .await
@@ -1127,12 +1314,7 @@ async fn workload_activation_and_renewal_recovery_require_the_same_caller() {
     let grant_id = types::ConnectionGrantId {
         value: "workload-recovery-existing".to_owned(),
     };
-    let request = FileImportGrantRequest {
-        grant_id: grant_id.clone(),
-        purpose: WorkloadPurpose::FileImport,
-        provider_account: Some(workload_provider_account("T123")),
-        expires_at: timestamp(NOW + 60),
-    };
+    let request = workload_request(grant_id.clone(), timestamp(NOW + 60));
     let prepared = writer
         .prepare_workload(&scope, &caller, command_id(71), &request)
         .await
@@ -1231,14 +1413,12 @@ async fn workload_system_lifecycle_requires_a_workload_holder_and_system_authori
     let writer = writer.with_workload_authority(Arc::new(StaticWorkloadAuthority(workload_facts())));
     let scope = workload_scope();
     let caller = workload_caller();
-    let request = FileImportGrantRequest {
-        grant_id: types::ConnectionGrantId {
+    let request = workload_request(
+        types::ConnectionGrantId {
             value: "workload-system-authority".to_owned(),
         },
-        purpose: WorkloadPurpose::FileImport,
-        provider_account: Some(workload_provider_account("T123")),
-        expires_at: timestamp(NOW + 60),
-    };
+        timestamp(NOW + 60),
+    );
     let prepared = writer
         .prepare_workload(&scope, &caller, command_id(77), &request)
         .await
@@ -1326,14 +1506,12 @@ async fn workload_system_recovery_still_requires_system_authority() {
         .with_workload_system_authority(Arc::new(StaticWorkloadSystemAuthority));
     let scope = workload_scope();
     let caller = workload_caller();
-    let request = FileImportGrantRequest {
-        grant_id: types::ConnectionGrantId {
+    let request = workload_request(
+        types::ConnectionGrantId {
             value: "workload-recovery-system".to_owned(),
         },
-        purpose: WorkloadPurpose::FileImport,
-        provider_account: Some(workload_provider_account("T123")),
-        expires_at: timestamp(NOW + 60),
-    };
+        timestamp(NOW + 60),
+    );
     let prepared = writer
         .prepare_workload(&scope, &caller, command_id(83), &request)
         .await
@@ -1375,12 +1553,7 @@ async fn workload_expiry_and_orphan_cleanup_use_system_authority() {
     let expiring = types::ConnectionGrantId {
         value: "workload-expiring".to_owned(),
     };
-    let request = FileImportGrantRequest {
-        grant_id: expiring.clone(),
-        purpose: WorkloadPurpose::FileImport,
-        provider_account: Some(workload_provider_account("T123")),
-        expires_at: timestamp(NOW + 60),
-    };
+    let request = workload_request(expiring.clone(), timestamp(NOW + 60));
     let prepared = writer
         .prepare_workload(&scope, &caller, command_id(20), &request)
         .await
@@ -1403,12 +1576,7 @@ async fn workload_expiry_and_orphan_cleanup_use_system_authority() {
     let orphan = types::ConnectionGrantId {
         value: "workload-orphan".to_owned(),
     };
-    let request = FileImportGrantRequest {
-        grant_id: orphan.clone(),
-        purpose: WorkloadPurpose::FileImport,
-        provider_account: Some(workload_provider_account("T123")),
-        expires_at: timestamp(NOW + 60),
-    };
+    let request = workload_request(orphan.clone(), timestamp(NOW + 60));
     let prepared = writer
         .prepare_workload(&scope, &caller, command_id(22), &request)
         .await
@@ -1470,12 +1638,7 @@ async fn workload_permit_and_connection_revocation_use_system_authority() {
         let grant_id = types::ConnectionGrantId {
             value: format!("workload-revoke-{index}"),
         };
-        let request = FileImportGrantRequest {
-            grant_id: grant_id.clone(),
-            purpose: WorkloadPurpose::FileImport,
-            provider_account: Some(workload_provider_account("T123")),
-            expires_at: timestamp(NOW + 60),
-        };
+        let request = workload_request(grant_id.clone(), timestamp(NOW + 60));
         let prepared = writer
             .prepare_workload(&scope, &caller, command_id(30 + index as u128), &request)
             .await

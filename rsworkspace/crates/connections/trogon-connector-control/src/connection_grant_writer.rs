@@ -822,6 +822,8 @@ impl ConnectionGrantWriter {
         let now = self.clock.now();
         let request = FileImportGrantRequest {
             grant_id: request.grant_id.clone(),
+            connection_ref: types::ConnectionRef::default(),
+            proxy_binding_id: types::ProxyBindingId::default(),
             purpose: holder.purpose.as_known().ok_or(WorkloadGrantError::WrongPurpose)?,
             provider_account: holder.provider_account.as_option().cloned(),
             expires_at: request.expires_at.clone(),

@@ -195,6 +195,10 @@ fn base_request() -> FileImportGrantRequest {
         grant_id: types::ConnectionGrantId {
             value: "grant-1".to_owned(),
         },
+        connection_ref: connection_ref(),
+        proxy_binding_id: ProxyBindingId {
+            value: "slack-api".to_owned(),
+        },
         purpose: WorkloadPurpose::FileImport,
         provider_account: Some(account("T123")),
         expires_at: timestamp(1_300),
@@ -223,6 +227,23 @@ fn issuance_binds_the_caller_and_release_rules() {
             .and_then(|ceiling| ceiling.http_requests.as_option())
             .map(|restrictions| restrictions.rules.as_slice()),
         Some(&[release_rule("/api/files.info")][..])
+    );
+}
+
+#[test]
+fn issuance_refuses_mismatched_connection_and_binding_targets() {
+    let mut request = base_request();
+    request.connection_ref.configuration_digest = MessageField::some(digest(8));
+    assert_eq!(
+        decide_file_import_grant(&base_facts(), &caller(), &request, &now()),
+        Err(WorkloadGrantError::ConnectionTargetMismatch)
+    );
+
+    let mut request = base_request();
+    request.proxy_binding_id.value = "other-binding".to_owned();
+    assert_eq!(
+        decide_file_import_grant(&base_facts(), &caller(), &request, &now()),
+        Err(WorkloadGrantError::BindingTargetMismatch)
     );
 }
 
@@ -360,6 +381,17 @@ fn refuses_a_missing_or_mismatched_permit() {
     permit.modes = Vec::new();
     facts.permit = Some(permit);
     assert!(decide_file_import_grant(&facts, &caller(), &base_request(), &now()).is_ok());
+
+    let mut facts = base_facts();
+    let mut permit = base_permit();
+    permit.rule_ref.subject = MessageField::some(PolicySubject {
+        subject: Some(policy_subject::Subject::Workload(WorkloadRole::Agent.into())),
+    });
+    facts.permit = Some(permit);
+    assert_eq!(
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
+        Err(WorkloadGrantError::PermitSubjectMismatch)
+    );
 }
 
 #[test]
@@ -719,6 +751,19 @@ fn validation_detects_stale_connection_facts() {
     assert_eq!(
         validate_file_import_grant(&existing, &facts, &caller(), &now()),
         Err(WorkloadGrantError::RenewalChangedTerms)
+    );
+}
+
+#[test]
+fn validation_refuses_a_changed_proxy_binding() {
+    let existing = decide_file_import_grant(&base_facts(), &caller(), &base_request(), &now()).unwrap();
+    let mut facts = base_facts();
+    facts.proxy_binding.binding_id = MessageField::some(ProxyBindingId {
+        value: "other-binding".to_owned(),
+    });
+    assert_eq!(
+        validate_file_import_grant(&existing, &facts, &caller(), &now()),
+        Err(WorkloadGrantError::BindingTargetMismatch)
     );
 }
 
