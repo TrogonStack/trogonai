@@ -15,7 +15,7 @@ use chrono::{DateTime, Utc};
 use futures::StreamExt as _;
 use tokio_util::sync::CancellationToken;
 use trogon_decider_nats::JetStreamStore;
-use trogon_decider_nats_server::{CommandEndpoint, PrincipalPrefix, SubjectPrefix, TenantPosition};
+use trogon_decider_nats_server::{CommandEndpoint, PrincipalPrefix, SubjectPrefix, TenantPosition, find_detail};
 use trogon_decider_runtime::CommandId;
 use trogon_files_domain::domain::RecordableFailureReason;
 use trogon_files_domain::domain::{
@@ -42,7 +42,7 @@ use trogon_identity_types::{PrincipalId, PrincipalKind};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_std::time::{EpochClock, SystemClock};
 use trogonai_proto::files::imports::{FileImportStatusKind, v1alpha1};
-use trogonai_proto::google::rpc::Code;
+use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
 use uuid::Uuid;
 
 const TENANT: &str = "tenant-a";
@@ -92,12 +92,15 @@ impl Harness {
         let subjects = FileImportSubjects::new().unwrap();
         let store = JetStreamStore::builder(js.clone(), files.events.clone(), files.snapshots.clone())
             .with_subject_resolver(subjects.clone());
+        let endpoint = CommandEndpoint::new(
+            SubjectPrefix::new(FILES_SUBJECT_PREFIX).unwrap(),
+            TenantPosition::Absent,
+        )
+        .unwrap();
+        let query_endpoint = FilesHost::query_endpoint_for(&endpoint).unwrap();
         let host = FilesHost::new(
-            CommandEndpoint::new(
-                SubjectPrefix::new(FILES_SUBJECT_PREFIX).unwrap(),
-                TenantPosition::Absent,
-            )
-            .unwrap(),
+            endpoint,
+            query_endpoint,
             store,
             FileImportReader::new(files.events.clone(), subjects),
             FileImportAuthorizer::new(FilesPrincipals {
@@ -319,6 +322,18 @@ impl Harness {
         }
     }
 
+    async fn lookup_as(
+        &self,
+        principal: &str,
+        file_import_id: &FileImportId,
+        requester: &RequesterRef,
+    ) -> ImportLookup {
+        self.client(principal)
+            .get_file_import(file_import_id, requester)
+            .await
+            .unwrap()
+    }
+
     /// Polls `GetFileImport` until the import leaves pending.
     async fn settled(&self, file_import_id: &FileImportId) -> v1alpha1::GetFileImportResponse {
         let deadline = tokio::time::Instant::now() + WAIT;
@@ -454,6 +469,69 @@ async fn an_import_is_pending_until_a_worker_takes_it() {
         panic!("expected pending, got {response:?}");
     };
     assert!(!pending.started);
+}
+
+#[tokio::test]
+async fn only_the_board_principal_may_read_an_import() {
+    let harness = Harness::start().await;
+    let file_import_id = harness.import("F0100", Some(4)).await;
+
+    let ImportLookup::Fault(status) = harness.lookup_as(WORKER, &file_import_id, &requester()).await else {
+        panic!("the Files worker must not read an import through GetFileImport");
+    };
+
+    assert_eq!(status.code, Code::PERMISSION_DENIED as i32);
+    let info = find_detail::<ErrorInfo>(&status).expect("an ErrorInfo");
+    assert_eq!(info.reason, "PRINCIPAL_UNAUTHORIZED");
+}
+
+#[tokio::test]
+async fn a_requester_outside_the_set_is_not_found() {
+    let harness = Harness::start().await;
+    let file_import_id = harness.import("F0101", Some(4)).await;
+    let other = RequesterRef::new("board:thread-2").unwrap();
+
+    assert_eq!(
+        harness.lookup_as(BOARD, &file_import_id, &other).await,
+        ImportLookup::NotFound
+    );
+}
+
+#[tokio::test]
+async fn a_malformed_query_payload_is_an_invalid_request() {
+    let harness = Harness::start().await;
+    let subject = format!("{FILES_SUBJECT_PREFIX}.service.{BOARD}.FileImportService.GetFileImport");
+
+    let message = harness
+        .nats
+        .request(subject, Bytes::from_static(b"\xff"))
+        .await
+        .unwrap();
+
+    let status = Status::decode_from_slice(&message.payload).expect("one complete Status");
+    assert_eq!(status.code, Code::INVALID_ARGUMENT as i32);
+    let info = find_detail::<ErrorInfo>(&status).expect("an ErrorInfo");
+    assert_eq!(info.reason, "QUERY_REQUEST_MALFORMED");
+}
+
+#[tokio::test]
+async fn a_shared_requester_reads_the_import_at_the_streams_current_position() {
+    let harness = Harness::start().await;
+    let first = requester();
+    let second = RequesterRef::new("board:thread-2").unwrap();
+    let (file_import_id, _) = harness
+        .request_import_as("F0102", Some(4), &first, &connection("connection-a"))
+        .await;
+
+    let (_, shared) = harness
+        .request_import_as("F0102", Some(4), &second, &connection("connection-a"))
+        .await;
+    assert!(matches!(shared, CommandOutcome::Accepted { .. }), "{shared:?}");
+    let ImportLookup::Found(response) = harness.lookup_as(BOARD, &file_import_id, &second).await else {
+        panic!("the requester the second ImportFile just added must be in the set");
+    };
+
+    assert_eq!(response.latest_attempt, 1);
 }
 
 #[tokio::test]

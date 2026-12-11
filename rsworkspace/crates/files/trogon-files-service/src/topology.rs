@@ -107,6 +107,11 @@ pub fn events_stream_config() -> Result<stream::Config, TopologyError> {
         allow_atomic_publish: true,
         deny_delete: true,
         deny_purge: true,
+        // The query reads the stream at its current position through the
+        // leader and an ordered replay. Direct gets and mirror direct reads
+        // could answer from a replica behind the stream.
+        allow_direct: false,
+        mirror_direct: false,
         ..Default::default()
     };
     Ok(apply_duplicate_window(
@@ -387,3 +392,6 @@ pub async fn open_sweeper(
         object_stream,
     })
 }
+
+#[cfg(test)]
+mod tests;

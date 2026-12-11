@@ -4,10 +4,11 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use async_nats::{Client, Message};
+use async_nats::{Client, HeaderMap, Message};
 use futures::{Stream, StreamExt as _};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
+use trogon_decider_nats_server::{QueryDispatcher, QueryReply};
 
 use crate::constants::{FILES_QUEUE_GROUP, MAX_IN_FLIGHT_REQUESTS, SHUTDOWN_DRAIN};
 use crate::host::FilesHost;
@@ -35,18 +36,21 @@ enum Endpoint {
 pub struct FilesServer {
     nats: Client,
     host: FilesHost,
+    query: QueryDispatcher,
     commands: async_nats::Subscriber,
     queries: async_nats::Subscriber,
 }
 
 impl FilesServer {
     pub async fn bind(nats: Client, host: FilesHost) -> Result<Self, ServeError> {
+        let query = host.query_dispatcher();
         let commands = subscribe(&nats, host.command_subscription().to_owned()).await?;
-        let queries = subscribe(&nats, FilesHost::query_subscription()).await?;
+        let queries = subscribe(&nats, query.endpoint().subscription().to_owned()).await?;
         nats.flush().await.map_err(ServeError::Flush)?;
         Ok(Self {
             nats,
             host,
+            query,
             commands,
             queries,
         })
@@ -62,6 +66,7 @@ impl FilesServer {
         let Self {
             nats,
             host,
+            query,
             commands,
             queries,
         } = self;
@@ -70,10 +75,31 @@ impl FilesServer {
             queries.map(|message| (Endpoint::GetFileImport, message)),
         );
         let handlers = admit(requests, MAX_IN_FLIGHT_REQUESTS, shutdown, |(endpoint, message)| {
-            answer(nats.clone(), host.clone(), endpoint, message)
+            answer(nats.clone(), host.clone(), query.clone(), endpoint, message)
         })
         .await;
         drain(SHUTDOWN_DRAIN, handlers, nats.flush()).await;
+    }
+}
+
+enum Reply {
+    Command(FilesReply),
+    Query(QueryReply),
+}
+
+impl Reply {
+    fn headers(&self) -> HeaderMap {
+        match self {
+            Self::Command(reply) => reply.headers(),
+            Self::Query(reply) => reply.headers(),
+        }
+    }
+
+    fn into_body(self) -> Vec<u8> {
+        match self {
+            Self::Command(reply) => reply.into_body(),
+            Self::Query(reply) => reply.into_body(),
+        }
     }
 }
 
@@ -153,14 +179,18 @@ async fn subscribe(nats: &Client, subject: String) -> Result<async_nats::Subscri
         .map_err(|source| ServeError::Subscribe { subject, source })
 }
 
-async fn answer(nats: Client, host: FilesHost, endpoint: Endpoint, message: Message) {
+async fn answer(nats: Client, host: FilesHost, query: QueryDispatcher, endpoint: Endpoint, message: Message) {
     let Some(reply_to) = message.reply.clone() else {
         tracing::debug!(subject = %message.subject, "dropping a files request without a reply subject");
         return;
     };
-    let reply: FilesReply = match endpoint {
-        Endpoint::Decide => host.decide(message.subject.as_str(), &message.payload).await,
-        Endpoint::GetFileImport => host.get_file_import(message.subject.as_str(), &message.payload).await,
+    let reply = match endpoint {
+        Endpoint::Decide => Reply::Command(host.decide(message.subject.as_str(), &message.payload).await),
+        Endpoint::GetFileImport => Reply::Query(
+            query
+                .dispatch(message.subject.as_str(), &message.payload, message.headers.as_ref())
+                .await,
+        ),
     };
     let headers = reply.headers();
     if let Err(error) = nats
