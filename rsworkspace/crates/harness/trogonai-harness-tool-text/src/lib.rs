@@ -22,13 +22,15 @@
 /// The sentence a tool that can reach approved external paths says about
 /// paths.
 ///
-/// The wording is the model's only account of what it may reach, so it is
-/// kept whole: shortening it to "a path" is what makes a model stop offering
-/// external reads the permission layer would have allowed.
+/// The wording is the model's only account of what it may reach, so it names
+/// every external form: shortening it to "a path" is what makes a model stop
+/// offering external reads the permission layer would have allowed. It is
+/// sent with every request by each tool that carries it, so it says that much
+/// and no more.
 #[macro_export]
 macro_rules! external_paths {
     () => {
-        "Paths may be workspace-relative or external using an absolute path, ~/..., or a relative workspace escape such as ../...; external access is subject to permission policy."
+        "Paths may be workspace-relative or external (absolute, ~/..., or ../...), subject to permission policy."
     };
 }
 
@@ -36,7 +38,7 @@ macro_rules! external_paths {
 #[macro_export]
 macro_rules! external_path_field {
     () => {
-        "File path relative to the workspace root, or an external path using an absolute path, ~/..., or a relative workspace escape such as ../...; external access is subject to permission policy."
+        "File path, workspace-relative or external (absolute, ~/..., or ../...), subject to permission policy."
     };
 }
 

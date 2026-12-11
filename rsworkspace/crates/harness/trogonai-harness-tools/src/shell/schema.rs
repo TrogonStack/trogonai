@@ -45,7 +45,7 @@ fn shell_executable_schema() -> ObjectSchema {
         properties: vec![
             Property::new("kind", PropertyValue::one_of(JsonType::String, ["executable"])),
             text("path").described("Absolute path to Bash or zsh."),
-            boolean("clean_start").described("Skip startup files when true."),
+            boolean("clean_start"),
         ],
         required: vec!["kind".to_owned(), "path".to_owned()],
         additional_properties: Some(false),
@@ -70,21 +70,21 @@ fn properties() -> Vec<Property> {
             "profile",
             PropertyValue::one_of(JsonType::String, ["clean", "user"]),
         )
-        .described("run: user (default) or clean, which skips startup files. Not with shell."),
+        .described("run: clean skips startup files; not with shell."),
         object("shell", shell_executable_schema()).described(
-            "run with tty=true only: the shell for an interactive terminal; omit it otherwise. Not with profile.",
+            "run with tty=true only: the terminal's shell.",
         ),
         boolean("tty").described(
             "run: a persistent TTY, only for interactive programs.",
         ),
         at_most("yield_time_ms", u64::from(MAX_WAIT_CEILING_MS)).described(
-            "run: how long to wait before returning, 0-30000 ms (default 30000). interact: how long to wait for output (default 5000). If the command is still running, interact again; never rerun it.",
+            "run: ms to wait before returning (default 30000); interact: ms to wait for output (default 5000). If still running, interact again; never rerun it.",
         ),
         at_least("timeout_ms", 1).described(
             "run: a deadline in ms, only when the user asks for one.",
         ),
         boolean("reload").described(
-            "run: reload the user's startup files first, for example after installing a tool.",
+            "run: reload startup files first, e.g. after installing a tool.",
         ),
         text("session_id").described("interact and stop: the handle run returned."),
         Property {
@@ -92,7 +92,7 @@ fn properties() -> Vec<Property> {
             ..text("chars")
         }
         .described(
-            "interact: exact characters to send to tty=true work; omit to only observe. Send Enter as a newline character and Ctrl-C as U+0003; a backslash and n are sent as two characters.",
+            "interact: exact characters for tty=true work; omit to only observe. Enter is a newline character, Ctrl-C is U+0003; backslash-n is two characters.",
         ),
         boolean("force").described("stop: terminate immediately when true."),
     ]
