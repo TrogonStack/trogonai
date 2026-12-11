@@ -9,12 +9,11 @@ use std::sync::LazyLock;
 
 use chrono::{DateTime, SecondsFormat};
 use regex::Regex;
-use trogonai_proto::board::threads::v1::{
-    __buffa::oneof::provider_file_ref::Kind, Attachment, ConnectorLinkFile, ConnectorLinkSnapshot, SlackFileRef,
-};
+use trogonai_proto::board::threads::v1::{Attachment, ConnectorLinkFile, ConnectorLinkSnapshot};
+use trogonai_proto::files::types_v1alpha1::{__buffa::oneof::provider_file_ref::Kind, SlackFileRef};
 
 use super::constants::{
-    MAX_AUTHOR, MAX_FILE_ID, MAX_FILE_NAME, MAX_LINK_FILES, MAX_LINKS, MAX_MENTIONED, MAX_TEXT, MAX_URL,
+    MAX_AUTHOR, MAX_FILE_ID, MAX_FILE_NAME, MAX_LINK_FILES, MAX_LINKS, MAX_MENTIONED, MAX_TEAM_ID, MAX_TEXT, MAX_URL,
 };
 use super::payload::{SlackAttachment, SlackFile, SlackMessageEvent};
 use crate::attachments::ATTACHMENTS_PER_MESSAGE_LIMIT;
@@ -258,6 +257,9 @@ fn opens_block(line: &str) -> bool {
 /// file (`tombstone`); and one past a free workspace's history limit
 /// (`hidden_by_limit`). None of them is a file Slack serves.
 pub(crate) fn attachments(team_id: &str, message: &SlackMessageEvent) -> Vec<Attachment> {
+    if team_id.is_empty() || team_id.len() > MAX_TEAM_ID {
+        return Vec::new();
+    }
     let scope = format!(
         "slack:{team_id}:{}:{}",
         message.channel.as_deref().unwrap_or_default(),
@@ -279,12 +281,13 @@ pub(crate) fn attachments(team_id: &str, message: &SlackMessageEvent) -> Vec<Att
                 .flatten()
                 .find(|url| !url.is_empty());
             let file_ref = SlackFileRef {
-                team_id: Some(team_id.to_owned()),
+                team_id: team_id.to_owned(),
                 file_id: id.to_owned(),
+                provider_revision: None,
             };
             Some(
                 ProviderFile {
-                    kind: Kind::Slack(Box::new(file_ref)),
+                    kind: Kind::SlackFile(Box::new(file_ref)),
                     url,
                     file_name: file.display_name(),
                     media_type: file.mimetype.as_deref(),

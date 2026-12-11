@@ -18,10 +18,8 @@ use crate::{
     connector_write::ConnectorWriteIds,
 };
 use trogon_decider_runtime::CommandId;
-use trogonai_proto::board::threads::v1::{
-    __buffa::oneof::{attachment::Source, provider_file_ref::Kind},
-    Attachment, AttachmentAvailability,
-};
+use trogonai_proto::board::threads::v1::{__buffa::oneof::attachment::Source, Attachment, AttachmentAvailability};
+use trogonai_proto::files::types_v1alpha1::__buffa::oneof::provider_file_ref::Kind;
 
 pub struct ConnectorPostInput<'a> {
     pub channel: &'a ChannelPath,
@@ -52,12 +50,13 @@ pub(crate) fn valid_provider_attachment(attachment: &Attachment) -> bool {
         return false;
     };
     let names_file = match &source.r#ref.kind {
-        Some(Kind::Slack(file)) => {
-            bounded(&file.file_id, 1, 256) && file.team_id.as_deref().is_none_or(|team| bounded(team, 1, 64))
-        }
-        Some(Kind::GithubReleaseAsset(asset)) => asset.repository_id > 0 && asset.asset_id > 0,
-        Some(Kind::GithubUserAttachment(upload)) => {
-            upload.repository_id > 0 && bounded(&upload.asset_uuid, 1, 128) && upload.container.is_some()
+        Some(Kind::SlackFile(file)) => bounded(&file.team_id, 1, 128) && bounded(&file.file_id, 1, 128),
+        Some(Kind::GithubReleaseAsset(asset)) => {
+            asset.installation_id > 0
+                && asset.repository_id > 0
+                && asset.asset_id > 0
+                && bounded(&asset.owner, 1, 128)
+                && bounded(&asset.repo, 1, 128)
         }
         None => false,
     };
@@ -75,7 +74,7 @@ pub(crate) fn valid_provider_attachment(attachment: &Attachment) -> bool {
         && source
             .location
             .as_option()
-            .is_none_or(|location| bounded(&location.url, 1, 4000))
+            .is_none_or(|location| bounded(&location.download_url, 1, 2048))
 }
 
 pub(crate) fn post_key(id: &str) -> String {

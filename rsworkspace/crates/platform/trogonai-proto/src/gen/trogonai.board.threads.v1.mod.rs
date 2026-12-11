@@ -46,12 +46,6 @@ pub mod __buffa {
         reg.register_json_any(super::__ATTACHMENT_JSON_ANY);
         reg.register_json_any(super::__UPLOADED_SOURCE_JSON_ANY);
         reg.register_json_any(super::__PROVIDER_SOURCE_JSON_ANY);
-        reg.register_json_any(super::__PROVIDER_FILE_REF_JSON_ANY);
-        reg.register_json_any(super::__SLACK_FILE_REF_JSON_ANY);
-        reg.register_json_any(super::__GIT_HUB_RELEASE_ASSET_REF_JSON_ANY);
-        reg.register_json_any(super::__GIT_HUB_USER_ATTACHMENT_REF_JSON_ANY);
-        reg.register_json_any(super::__PROVIDER_LOCATION_JSON_ANY);
-        reg.register_json_any(super::__DECLARED_FILE_JSON_ANY);
         reg.register_json_any(super::__CONTENT_JSON_ANY);
         reg.register_json_any(super::__SLACK_IMPORT_ORIGIN_JSON_ANY);
         reg.register_json_any(super::__SLACK_IMPORT_METADATA_JSON_ANY);
@@ -185,30 +179,6 @@ pub use self::__buffa::view::UploadedSourceOwnedView;
 pub use self::__buffa::view::ProviderSourceView;
 #[doc(inline)]
 pub use self::__buffa::view::ProviderSourceOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderFileRefView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderFileRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SlackFileRefView;
-#[doc(inline)]
-pub use self::__buffa::view::SlackFileRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GitHubReleaseAssetRefView;
-#[doc(inline)]
-pub use self::__buffa::view::GitHubReleaseAssetRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GitHubUserAttachmentRefView;
-#[doc(inline)]
-pub use self::__buffa::view::GitHubUserAttachmentRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderLocationView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderLocationOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DeclaredFileView;
-#[doc(inline)]
-pub use self::__buffa::view::DeclaredFileOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::ContentView;
 #[doc(inline)]

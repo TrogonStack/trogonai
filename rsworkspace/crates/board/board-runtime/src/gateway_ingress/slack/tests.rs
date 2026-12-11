@@ -14,9 +14,9 @@ use board_domain::gateway_ingress::{GatewayIntegration, ProviderLocation};
 use board_domain::thread::{ActorProfile, Content, SlackImportOrigin, ThreadAction, ThreadCommand, ThreadState};
 use tokio::time::{sleep, timeout};
 use trogonai_proto::board::threads::v1::{
-    __buffa::oneof::{attachment::Source, provider_file_ref::Kind},
-    Attachment, AttachmentAvailability, ProviderSource, SlackFileRef,
+    __buffa::oneof::attachment::Source, Attachment, AttachmentAvailability, ProviderSource,
 };
+use trogonai_proto::files::types_v1alpha1::{__buffa::oneof::provider_file_ref::Kind, SlackFileRef};
 
 use crate::access::Caller;
 use crate::connector_identity::root_id;
@@ -260,10 +260,13 @@ async fn translates_mentions_links_and_files_of_a_post() {
         Some(AttachmentAvailability::ATTACHMENT_AVAILABILITY_PENDING.into())
     );
     let (source, slack) = slack_file(file);
-    assert_eq!(slack.team_id.as_deref(), Some(TEAM));
+    assert_eq!(slack.team_id, TEAM);
     assert_eq!(slack.file_id, "F0123");
     assert_eq!(
-        source.location.as_option().map(|location| location.url.as_str()),
+        source
+            .location
+            .as_option()
+            .map(|location| location.download_url.as_str()),
         Some("https://files.example.com/files-pri/T0123-F0123/report.pdf")
     );
     let declared = source.declared.as_option().expect("declared file");
@@ -277,7 +280,7 @@ fn slack_file(attachment: &Attachment) -> (&ProviderSource, &SlackFileRef) {
     let Some(Source::Provider(source)) = &attachment.source else {
         panic!("expected a provider attachment: {attachment:?}");
     };
-    let Some(Kind::Slack(slack)) = &source.r#ref.as_option().expect("provider file ref").kind else {
+    let Some(Kind::SlackFile(slack)) = &source.r#ref.as_option().expect("provider file ref").kind else {
         panic!("expected a Slack file ref: {source:?}");
     };
     (source, slack)

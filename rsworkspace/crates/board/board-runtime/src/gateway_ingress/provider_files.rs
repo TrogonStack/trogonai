@@ -9,8 +9,10 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest, Sha256};
 use trogonai_proto::board::threads::v1::{
-    __buffa::oneof::{attachment::Source, provider_file_ref::Kind},
-    Attachment, AttachmentAvailability, DeclaredFile, ProviderFileRef, ProviderLocation, ProviderSource,
+    __buffa::oneof::attachment::Source, Attachment, AttachmentAvailability, ProviderSource,
+};
+use trogonai_proto::files::types_v1alpha1::{
+    __buffa::oneof::provider_file_ref::Kind, DeclaredFile, ProviderFileRef, ProviderLocation,
 };
 
 use super::constants::{MAX_PROVIDER_FILE_NAME, MAX_PROVIDER_FILE_URL, PROVIDER_FILE_MEDIA_TYPE, PROVIDER_FILE_NAME};
@@ -41,7 +43,9 @@ impl ProviderFile<'_> {
         let location = self
             .url
             .filter(|url| !url.is_empty() && url.encode_utf16().count() <= MAX_PROVIDER_FILE_URL)
-            .map(|url| ProviderLocation { url: url.to_owned() });
+            .map(|url| ProviderLocation {
+                download_url: url.to_owned(),
+            });
         Attachment {
             id: attachment_id(message, identity),
             name: file_name.clone(),

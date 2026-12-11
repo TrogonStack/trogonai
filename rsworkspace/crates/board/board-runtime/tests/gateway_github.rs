@@ -22,10 +22,8 @@ use board_runtime::test_support::Server;
 use board_runtime::{Store, access::Caller};
 use tokio::time::{sleep, timeout};
 use trogon_decider_runtime::CommandId;
-use trogonai_proto::board::threads::v1::{
-    __buffa::oneof::{attachment::Source, provider_file_ref::Kind},
-    AttachmentAvailability,
-};
+use trogonai_proto::board::threads::v1::{__buffa::oneof::attachment::Source, AttachmentAvailability};
+use trogonai_proto::files::types_v1alpha1::__buffa::oneof::provider_file_ref::Kind;
 use uuid::Uuid;
 
 const BOARD: &str = "brd-01jd0000000000000000000000";
@@ -728,7 +726,7 @@ async fn links_resolve_to_imported_messages_and_uploads_are_kept_as_references()
     let body = "Blocked by https://github.com/acme/platform/issues/23, see \
 https://github.com/acme/platform/pull/23#pullrequestreview-777001, \
 https://github.com/acme/platform/issues/99 and https://github.com/other/repo/issues/1.\n\
-![trace](https://github.com/user-attachments/assets/asset-0f1e2d3c)";
+[trace.log](https://api.github.com/repos/acme/platform/releases/assets/4401)";
     let issue = translate("issues", with_body("issues_opened", "/issue/body", body)).await?;
     execute(&fixture, issue[0].command.clone(), 62).await?;
     let thread = imported_thread(&fixture, "github:acme:repository:987654321:issue:17").await?;
@@ -753,7 +751,7 @@ https://github.com/acme/platform/issues/99 and https://github.com/other/repo/iss
     );
     let files = &root.content.as_option().unwrap().attachments;
     assert_eq!(files.len(), 1);
-    assert_eq!(files[0].name, "trace");
+    assert_eq!(files[0].name, "trace.log");
     assert_eq!(
         files[0].availability,
         Some(AttachmentAvailability::ATTACHMENT_AVAILABILITY_PENDING.into())
@@ -761,10 +759,10 @@ https://github.com/acme/platform/issues/99 and https://github.com/other/repo/iss
     let Some(Source::Provider(source)) = &files[0].source else {
         panic!("expected a provider attachment: {:?}", files[0]);
     };
-    let Some(Kind::GithubUserAttachment(asset)) = &source.r#ref.as_option().expect("ref").kind else {
-        panic!("expected a user attachment ref: {source:?}");
+    let Some(Kind::GithubReleaseAsset(asset)) = &source.r#ref.as_option().expect("ref").kind else {
+        panic!("expected a release asset ref: {source:?}");
     };
-    assert_eq!(asset.asset_uuid, "asset-0f1e2d3c");
+    assert_eq!((asset.repository_id, asset.asset_id), (987654321, 4401));
 
     let edited = translate(
         "issues",

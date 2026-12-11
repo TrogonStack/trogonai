@@ -4,6 +4,9 @@ package trogonai.board.threads.v1;
 
 import "trogonai/board/board/v1/values.proto";
 import "trogonai/connections/types/v1alpha1/reference.proto";
+import "trogonai/files/types/v1alpha1/declared_file.proto";
+import "trogonai/files/types/v1alpha1/provider_file_ref.proto";
+import "trogonai/files/types/v1alpha1/provider_location.proto";
 
 message Empty {}
 
@@ -66,56 +69,13 @@ message UploadedSource {}
 // reference only: it never downloads the bytes and holds no provider
 // credentials, so a later process resolves `ref` with the provider's access.
 message ProviderSource {
-  ProviderFileRef ref = 1 [features.field_presence = LEGACY_REQUIRED];
-  ProviderLocation location = 2;
+  trogonai.files.types.v1alpha1.ProviderFileRef ref = 1 [features.field_presence = LEGACY_REQUIRED];
+  // Where the source event said the provider serves the file. A hint only:
+  // a fetch resolves `ref` and never follows this URL blindly.
+  trogonai.files.types.v1alpha1.ProviderLocation location = 2;
   // The connection whose access resolves `ref`, when the source event names one.
   trogonai.connections.types.v1alpha1.ConnectionRef connection = 3;
-  DeclaredFile declared = 4 [features.field_presence = LEGACY_REQUIRED];
-}
-
-// Names one file by the provider's own ids, stable across message edits.
-message ProviderFileRef {
-  oneof kind {
-    SlackFileRef slack = 1;
-    GitHubReleaseAssetRef github_release_asset = 2;
-    GitHubUserAttachmentRef github_user_attachment = 3;
-  }
-}
-
-message SlackFileRef {
-  string team_id = 1;
-  string file_id = 2 [features.field_presence = LEGACY_REQUIRED];
-}
-
-message GitHubReleaseAssetRef {
-  uint64 installation_id = 1;
-  uint64 repository_id = 2 [features.field_presence = LEGACY_REQUIRED];
-  uint64 asset_id = 3 [features.field_presence = LEGACY_REQUIRED];
-}
-
-// A file uploaded into an issue, pull request or comment body.
-message GitHubUserAttachmentRef {
-  uint64 installation_id = 1;
-  uint64 repository_id = 2 [features.field_presence = LEGACY_REQUIRED];
-  string asset_uuid = 3 [features.field_presence = LEGACY_REQUIRED];
-  // The body that carries the file.
-  oneof container {
-    uint64 issue_number = 4;
-    uint64 comment_id = 5;
-  }
-}
-
-// Where the source event said the provider serves the file. A hint only:
-// a fetch resolves the reference and never follows this URL blindly.
-message ProviderLocation {
-  string url = 1 [features.field_presence = LEGACY_REQUIRED];
-}
-
-// What the source event said about the file, before anything fetched it.
-message DeclaredFile {
-  string file_name = 1 [features.field_presence = LEGACY_REQUIRED];
-  string media_type = 2;
-  uint64 declared_size = 3;
+  trogonai.files.types.v1alpha1.DeclaredFile declared = 4 [features.field_presence = LEGACY_REQUIRED];
 }
 
 message Content {

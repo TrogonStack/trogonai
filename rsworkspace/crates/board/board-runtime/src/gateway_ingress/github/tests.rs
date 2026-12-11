@@ -1,8 +1,8 @@
 use board_domain::gateway_ingress::{GatewayIntegration, ProviderLocation};
 use trogonai_proto::board::threads::v1::{
-    __buffa::oneof::{attachment::Source, git_hub_user_attachment_ref::Container, provider_file_ref::Kind},
-    Attachment, AttachmentAvailability, GitHubUserAttachmentRef, ProviderSource,
+    __buffa::oneof::attachment::Source, Attachment, AttachmentAvailability, ProviderSource,
 };
+use trogonai_proto::files::types_v1alpha1::{__buffa::oneof::provider_file_ref::Kind, GitHubReleaseAssetRef};
 
 use super::types::{GitHubChangeAction, GitHubTarget};
 use super::{GitHubCommand, GitHubTranslator};
@@ -347,48 +347,60 @@ fn provider(attachment: &Attachment) -> &ProviderSource {
     source
 }
 
-fn user_attachment(attachment: &Attachment) -> &GitHubUserAttachmentRef {
+fn release_asset(attachment: &Attachment) -> &GitHubReleaseAssetRef {
     match &provider(attachment).r#ref.as_option().expect("provider file ref").kind {
-        Some(Kind::GithubUserAttachment(file)) => file,
-        other => panic!("expected a user attachment ref: {other:?}"),
+        Some(Kind::GithubReleaseAsset(asset)) => asset,
+        other => panic!("expected a release asset ref: {other:?}"),
     }
 }
 
+const RELEASE_BODY: &str = "Build: [platform.tar.gz](https://api.github.com/repos/acme/platform/releases/assets/4401)\n\
+<img alt=\"Screenshot\" src=\"https://api.github.com/repos/Acme/Platform/releases/assets/4403\" />\n\
+Upstream: https://api.github.com/repos/other/repo/releases/assets/4402\n\
+Download page: https://github.com/acme/platform/releases/download/v1.0.0/platform.tar.gz\n\
+Again https://api.github.com/repos/acme/platform/releases/assets/4401";
+
 #[tokio::test]
-async fn issue_body_assets_become_pending_attachment_references() {
-    let body = "<img width=\"400\" alt=\"Failing page\" src=\"https://github.com/user-attachments/assets/asset-0f1e2d3c\" />\n\
-![](https://github.com/user-attachments/assets/asset-1a2b3c4d)\n\
-Again https://github.com/user-attachments/assets/asset-0f1e2d3c";
-    let commands = translate("issues", with_body("issues_opened", "/issue/body", body)).await;
+async fn release_assets_of_the_same_repository_become_references() {
+    let commands = translate("issues", with_body("issues_opened", "/issue/body", RELEASE_BODY)).await;
     let files = &import(&commands[0]).files;
-    assert_eq!(files.len(), 2, "an asset repeated in the body is kept once");
-    let first = user_attachment(&files[0]);
-    assert_eq!(first.installation_id, Some(12345));
-    assert_eq!(first.repository_id, 987654321);
-    assert_eq!(first.asset_uuid, "asset-0f1e2d3c");
-    assert_eq!(first.container, Some(Container::IssueNumber(17)));
-    assert_eq!(files[0].name, "Failing page", "an image is named by its alt text");
+    assert_eq!(
+        files.len(),
+        2,
+        "another repository's asset, a download URL without an asset id and a repeat name nothing new"
+    );
+    let asset = release_asset(&files[0]);
+    assert_eq!(asset.installation_id, 12345);
+    assert_eq!(asset.repository_id, 987654321);
+    assert_eq!(asset.asset_id, 4401);
+    assert_eq!((asset.owner.as_str(), asset.repo.as_str()), ("acme", "platform"));
+    assert_eq!(files[0].name, "platform.tar.gz", "a link is named by its label");
     assert_eq!(files[0].content_type, "application/octet-stream");
     assert_eq!(files[0].size, 0);
     assert_eq!(
         provider(&files[0])
             .location
             .as_option()
-            .map(|location| location.url.as_str()),
-        Some("https://github.com/user-attachments/assets/asset-0f1e2d3c")
+            .map(|location| location.download_url.as_str()),
+        Some("https://api.github.com/repos/acme/platform/releases/assets/4401")
     );
-    assert_eq!(user_attachment(&files[1]).asset_uuid, "asset-1a2b3c4d");
+    assert_eq!(release_asset(&files[1]).asset_id, 4403);
     assert_eq!(
-        files[1].name, "asset-1a2b3c4d",
-        "an unlabeled asset falls back to its id"
+        (
+            release_asset(&files[1]).owner.as_str(),
+            release_asset(&files[1]).repo.as_str()
+        ),
+        ("acme", "platform"),
+        "the reference names the repository as the webhook spells it"
     );
+    assert_eq!(files[1].name, "Screenshot", "an image is named by its alt text");
     assert_ne!(files[0].id, files[1].id);
     assert!(files.iter().all(crate::connector_import::valid_provider_attachment));
 }
 
 #[tokio::test]
-async fn comment_assets_name_the_comment_that_holds_them() {
-    let body = "Repro: ![trace](https://github.com/user-attachments/assets/asset-0f1e2d3c)";
+async fn comment_release_assets_become_references() {
+    let body = "Repro build: https://api.github.com/repos/acme/platform/releases/assets/4401";
     let commands = translate(
         "issue_comment",
         with_body("issue_comment_created", "/comment/body", body),
@@ -396,37 +408,34 @@ async fn comment_assets_name_the_comment_that_holds_them() {
     .await;
     let files = &import(&commands[0]).files;
     assert_eq!(files.len(), 1);
-    assert_eq!(user_attachment(&files[0]).container, Some(Container::CommentId(555001)));
-    assert_eq!(files[0].name, "trace");
+    assert_eq!(release_asset(&files[0]).asset_id, 4401);
+    assert_eq!(files[0].name, "4401", "an unlabeled asset falls back to its id");
 }
 
 #[tokio::test]
-async fn release_assets_of_the_same_repository_become_references() {
-    let body = "Build: [platform.tar.gz](https://api.github.com/repos/acme/platform/releases/assets/4401)\n\
-Upstream: https://api.github.com/repos/other/repo/releases/assets/4402\n\
-Download page: https://github.com/acme/platform/releases/download/v1.0.0/platform.tar.gz";
+async fn user_attachments_are_not_recorded() {
+    let body = "![trace](https://github.com/user-attachments/assets/asset-0f1e2d3c)\n\
+https://github.com/user-attachments/files/4405/trace.log";
     let commands = translate("issues", with_body("issues_opened", "/issue/body", body)).await;
-    let files = &import(&commands[0]).files;
-    assert_eq!(
-        files.len(),
-        1,
-        "another repository's asset and a download URL without an asset id name nothing"
+    assert!(
+        import(&commands[0]).files.is_empty(),
+        "a Files provider reference cannot name a body upload, which has no API to fetch it by"
     );
-    let Some(Kind::GithubReleaseAsset(asset)) = &provider(&files[0]).r#ref.as_option().expect("ref").kind else {
-        panic!("expected a release asset ref: {:?}", files[0]);
-    };
-    assert_eq!(asset.installation_id, Some(12345));
-    assert_eq!(asset.repository_id, 987654321);
-    assert_eq!(asset.asset_id, 4401);
-    assert_eq!(files[0].name, "platform.tar.gz");
-    assert!(crate::connector_import::valid_provider_attachment(&files[0]));
+}
+
+#[tokio::test]
+async fn a_webhook_without_an_installation_records_no_release_assets() {
+    let mut payload: serde_json::Value =
+        serde_json::from_slice(&with_body("issues_opened", "/issue/body", RELEASE_BODY)).unwrap();
+    payload.as_object_mut().unwrap().remove("installation");
+    let commands = translate("issues", serde_json::to_vec(&payload).unwrap()).await;
+    assert!(import(&commands[0]).files.is_empty());
 }
 
 #[tokio::test]
 async fn a_retried_delivery_keeps_the_same_attachment_ids() {
-    let body = "![](https://github.com/user-attachments/assets/asset-1a2b3c4d)";
-    let first = translate("issues", with_body("issues_opened", "/issue/body", body)).await;
-    let again = translate("issues", with_body("issues_opened", "/issue/body", body)).await;
+    let first = translate("issues", with_body("issues_opened", "/issue/body", RELEASE_BODY)).await;
+    let again = translate("issues", with_body("issues_opened", "/issue/body", RELEASE_BODY)).await;
     assert_eq!(import(&first[0]).files, import(&again[0]).files);
 }
 

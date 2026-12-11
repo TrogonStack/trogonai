@@ -3,7 +3,6 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use trogonai_proto::board::threads::v1::__buffa::oneof::git_hub_user_attachment_ref::Container;
 
 use super::constants::{DRAFT_LABEL, HEAD_LABEL, RESERVED_LABEL_PREFIX, STATE_LABEL};
 use super::content::{LinkScope, attachments, links};
@@ -239,7 +238,7 @@ fn issue(integration_id: &str, action: &str, payload: &[u8]) -> Result<Option<Pa
             labels,
             version,
             links: links(&scope, body),
-            files: attachments(&scope, Container::IssueNumber(event.issue.number), &thread, body),
+            files: attachments(&scope, &thread, body),
         })],
         "edited" => edited(
             external_channel,
@@ -307,7 +306,7 @@ fn pull_request(
             labels,
             version,
             links: links(&scope, body),
-            files: attachments(&scope, Container::IssueNumber(event.pull_request.number), &thread, body),
+            files: attachments(&scope, &thread, body),
         })],
         "edited" => edited(
             external_channel,
@@ -378,7 +377,7 @@ fn issue_comment(
             labels: BTreeMap::new(),
             version,
             links: links(&scope, body),
-            files: attachments(&scope, Container::CommentId(event.comment.id), &message, body),
+            files: attachments(&scope, &message, body),
         })],
         "edited" => edited(
             external_channel,
@@ -439,12 +438,7 @@ fn review(integration_id: &str, action: &str, payload: &[u8]) -> Result<Option<P
             labels: BTreeMap::new(),
             version: version(submitted_at, None)?,
             links: links(&scope, body),
-            files: attachments(
-                &scope,
-                Container::IssueNumber(event.pull_request.number),
-                &message,
-                body,
-            ),
+            files: attachments(&scope, &message, body),
         })],
     }))
 }
@@ -478,7 +472,7 @@ fn review_comment(
             labels: BTreeMap::new(),
             version,
             links: links(&scope, body),
-            files: attachments(&scope, Container::CommentId(event.comment.id), &message, body),
+            files: attachments(&scope, &message, body),
         })],
         "edited" => edited(
             external_channel,

@@ -18,39 +18,6 @@ pub mod attachment {
         ),
     }
 }
-pub mod provider_file_ref {
-    #[allow(unused_imports)]
-    use super::*;
-    #[derive(Clone, Debug)]
-    pub enum Kind<'a> {
-        Slack(
-            ::buffa::alloc::boxed::Box<
-                super::super::super::super::__buffa::view::SlackFileRefView<'a>,
-            >,
-        ),
-        GithubReleaseAsset(
-            ::buffa::alloc::boxed::Box<
-                super::super::super::super::__buffa::view::GitHubReleaseAssetRefView<'a>,
-            >,
-        ),
-        GithubUserAttachment(
-            ::buffa::alloc::boxed::Box<
-                super::super::super::super::__buffa::view::GitHubUserAttachmentRefView<
-                    'a,
-                >,
-            >,
-        ),
-    }
-}
-pub mod git_hub_user_attachment_ref {
-    #[allow(unused_imports)]
-    use super::*;
-    #[derive(Clone, Debug)]
-    pub enum Container {
-        IssueNumber(u64),
-        CommentId(u64),
-    }
-}
 pub mod connector_delivery {
     #[allow(unused_imports)]
     use super::*;

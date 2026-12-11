@@ -9,12 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
-use trogonai_proto::board::threads::v1::{
-    __buffa::oneof::{git_hub_user_attachment_ref::Container, provider_file_ref::Kind},
-    Attachment, GitHubReleaseAssetRef, GitHubUserAttachmentRef,
-};
+use trogonai_proto::board::threads::v1::Attachment;
+use trogonai_proto::files::types_v1alpha1::{__buffa::oneof::provider_file_ref::Kind, GitHubReleaseAssetRef};
 
-use super::constants::{MAX_LINKS, MAX_URL};
+use super::constants::{MAX_LINKS, MAX_REPOSITORY_PART, MAX_URL};
 use super::ids::{issue_thread, pull_thread};
 use super::types::{GitHubLink, GitHubLinkTarget, GitHubTarget};
 use crate::attachments::ATTACHMENTS_PER_MESSAGE_LIMIT;
@@ -26,10 +24,6 @@ static ITEM: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
         r#"https://github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)/([A-Za-z0-9._-]+)/(pull|issues)/(\d+)\b(?:/[^\s#)\]>"'<]*)?(?:#(issuecomment-|discussion_r|pullrequestreview-)(\d+))?"#,
     )
 });
-
-/// A file uploaded into a body: `user-attachments/assets/{uuid}`.
-static USER_ASSET: LazyLock<Result<Regex, regex::Error>> =
-    LazyLock::new(|| Regex::new(r#"https://github\.com/user-attachments/assets/([A-Za-z0-9-]+)"#));
 
 /// A release asset by its API URL, the only form that names the asset id.
 static RELEASE_ASSET: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
@@ -137,52 +131,48 @@ fn upload_labels(body: &str) -> BTreeMap<String, String> {
     labels
 }
 
-/// The files `body` carries that GitHub hosts, as pending attachments Board
-/// keeps without fetching: uploads into the body, and assets of a release in
-/// the webhook's own repository. A release asset in another repository is
-/// left out, since a webhook names no other repository's id, and so is a
-/// release download URL, which names no asset id.
-pub(crate) fn attachments(scope: &LinkScope<'_>, container: Container, message: &str, body: &str) -> Vec<Attachment> {
+/// The release assets `body` names in the webhook's own repository, as
+/// pending attachments Board keeps without fetching. Left out on purpose: a
+/// release asset in another repository, since a webhook names no other
+/// repository's id; a release download URL, which names no asset id; and a
+/// file uploaded into a body (`user-attachments`), which has no API to fetch
+/// it by, so a Files provider reference cannot name it (ADR#0108). Nothing is
+/// recorded when the webhook names no installation, since the reference needs one.
+pub(crate) fn attachments(scope: &LinkScope<'_>, message: &str, body: &str) -> Vec<Attachment> {
+    let (Ok(pattern), Some(installation_id), Some((owner, repo))) = (
+        RELEASE_ASSET.as_ref(),
+        scope.installation_id,
+        scope.full_name.and_then(|full_name| full_name.split_once('/')),
+    ) else {
+        return Vec::new();
+    };
+    if owner.len() > MAX_REPOSITORY_PART || repo.len() > MAX_REPOSITORY_PART {
+        return Vec::new();
+    }
     let labels = upload_labels(body);
     let mut found: Vec<(usize, String, Kind, String)> = Vec::new();
-    if let Ok(pattern) = USER_ASSET.as_ref() {
-        for upload in pattern.captures_iter(body) {
-            let asset = upload[1].to_owned();
-            let file_ref = GitHubUserAttachmentRef {
-                installation_id: scope.installation_id,
-                repository_id: scope.repository_id,
-                asset_uuid: asset.clone(),
-                container: Some(container.clone()),
-            };
-            found.push((
-                upload.get(0).map_or(0, |whole| whole.start()),
-                upload[0].to_owned(),
-                Kind::GithubUserAttachment(Box::new(file_ref)),
-                format!("user-attachment:{asset}"),
-            ));
+    for asset in pattern.captures_iter(body) {
+        let in_repository = owner.eq_ignore_ascii_case(&asset[1]) && repo.eq_ignore_ascii_case(&asset[2]);
+        let Ok(asset_id) = asset[3].parse::<u64>() else {
+            continue;
+        };
+        if !in_repository {
+            continue;
         }
-    }
-    if let (Ok(pattern), Some(full_name)) = (RELEASE_ASSET.as_ref(), scope.full_name) {
-        for asset in pattern.captures_iter(body) {
-            let in_repository = full_name.eq_ignore_ascii_case(&format!("{}/{}", &asset[1], &asset[2]));
-            let Ok(asset_id) = asset[3].parse::<u64>() else {
-                continue;
-            };
-            if !in_repository {
-                continue;
-            }
-            let file_ref = GitHubReleaseAssetRef {
-                installation_id: scope.installation_id,
-                repository_id: scope.repository_id,
-                asset_id,
-            };
-            found.push((
-                asset.get(0).map_or(0, |whole| whole.start()),
-                asset[0].to_owned(),
-                Kind::GithubReleaseAsset(Box::new(file_ref)),
-                format!("release-asset:{asset_id}"),
-            ));
-        }
+        let file_ref = GitHubReleaseAssetRef {
+            installation_id,
+            repository_id: scope.repository_id,
+            asset_id,
+            owner: owner.to_owned(),
+            repo: repo.to_owned(),
+            provider_revision: None,
+        };
+        found.push((
+            asset.get(0).map_or(0, |whole| whole.start()),
+            asset[0].to_owned(),
+            Kind::GithubReleaseAsset(Box::new(file_ref)),
+            format!("release-asset:{asset_id}"),
+        ));
     }
     found.sort_by_key(|(start, ..)| *start);
     let mut seen = BTreeSet::new();
