@@ -340,3 +340,35 @@ async fn leased_seal_surfaces_authority_failures() {
         .expect_err("authority failure must surface");
     assert!(matches!(error, LeasedSealError::Lease(Unavailable)), "{error:?}");
 }
+
+#[tokio::test]
+async fn leased_open_refuses_a_wrong_layout_before_requesting_a_lease() {
+    let context = files_context();
+    let wrong_layout = SealingContext::claim_blob(
+        tenant(),
+        "OBJ_files".parse::<ObjectStoreName>().expect("store"),
+        ObjectName::new("imports/abc/1/nonce").expect("object"),
+    );
+    assert_eq!(wrong_layout.series_id(), context.series_id());
+
+    let authority = Arc::new(FakeAuthority::new(context.series_id()));
+    let content = Sealer::new(generation(), keys().0, wraps())
+        .seal(&wrong_layout, b"file bytes")
+        .expect("seal");
+    let error = LeasedOpener::new(authority.clone())
+        .open(&content, &context)
+        .await
+        .expect_err("wrong layout must fail");
+
+    assert!(
+        matches!(
+            error,
+            LeasedOpenError::Open(OpenError::LayoutMismatch {
+                expected: AadLayout::Object,
+                found: AadLayout::ClaimBlob,
+            })
+        ),
+        "{error:?}"
+    );
+    assert_eq!(authority.open_count(), 0);
+}
