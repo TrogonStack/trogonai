@@ -8,6 +8,7 @@ use trogon_sandbox_contract::{
     CredentialIssueResponse, CredentialProvider, CredentialRevokeRequest, CredentialRotateRequest, CredentialScope,
     LeaseRecord, ShortLivedToken, TenantId, TokenId, WorkloadGrantRequest, WorkloadGrantResponse,
 };
+use trogon_workload_identity::ConfidentialHop;
 
 use crate::{
     AuditLogger, BrokerSetupError, CommittedPolicyStore, CredentialMaterial, CredentialStore, CredentialStoreError,
@@ -29,7 +30,7 @@ pub struct CredentialBroker {
     pub audit: Arc<dyn AuditLogger>,
     policies: Option<Arc<dyn CommittedPolicyStore>>,
     fence_mode: FenceMode,
-    grants: WorkloadGrants,
+    grants: Option<WorkloadGrants>,
 }
 
 impl CredentialBroker {
@@ -44,7 +45,7 @@ impl CredentialBroker {
             audit,
             policies: None,
             fence_mode: FenceMode::default(),
-            grants: WorkloadGrants::default(),
+            grants: None,
         }
     }
 
@@ -78,21 +79,26 @@ impl CredentialBroker {
 
     /// Signs Workload Authorization Grants with `grants`. Without it every grant request is refused.
     pub fn with_grants(mut self, grants: WorkloadGrants) -> Self {
-        self.grants = grants;
+        self.grants = Some(grants);
         self
     }
 
-    /// Signs a grant for `agent` of `tenant`. The caller must have authenticated the agent; see
-    /// [`BrokerService::grant`](crate::BrokerService::grant).
+    /// Signs a grant for `agent` of `tenant` once `identity`, the caller's JWT-SVID, attests that agent over `hop`;
+    /// see [`BrokerService::grant`](crate::BrokerService::grant).
     pub async fn grant(
         &self,
         tenant: &TenantId,
         agent: &str,
+        identity: Option<&str>,
+        hop: Option<&ConfidentialHop>,
         request: &WorkloadGrantRequest,
     ) -> Result<WorkloadGrantResponse, CredentialError> {
         let now = SystemTime::now();
-        let (subject, response) = self.grants.issue(tenant, agent, request, now).await?;
-        info!(%tenant, %subject, resource = %request.resource, "signed workload authorization grant");
+        let grants = self.grants.as_ref().ok_or_else(|| CredentialError::ScopeDenied {
+            message: "this broker signs no grants".to_string(),
+        })?;
+        let (spiffe_id, subject, response) = grants.issue(tenant, agent, identity, hop, request, now).await?;
+        info!(%tenant, %subject, %spiffe_id, resource = %request.resource, "signed workload authorization grant");
         self.audit(CredentialAuditEvent::GrantIssued {
             tenant: tenant.clone(),
             subject,

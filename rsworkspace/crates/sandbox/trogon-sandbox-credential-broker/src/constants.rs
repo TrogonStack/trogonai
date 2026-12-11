@@ -19,3 +19,13 @@ pub(crate) const PULL_SECRET_PREFIX: &str = "pull_secret.";
 
 /// How many times a commit retries after losing a race for the same lease.
 pub(crate) const DEFAULT_COMMIT_ATTEMPTS: usize = 8;
+
+/// Longest a grant request's JWT-SVID may still be valid for. SPIRE mints it per request when the agent's entry sets
+/// `jwt_svid_include_jti`; set the entry's `jwt_svid_ttl` to this or less.
+pub(crate) const ATTESTATION_MAX_LIFETIME: Duration = Duration::from_secs(60);
+
+/// Clock skew tolerated when checking a grant request's JWT-SVID.
+pub(crate) const ATTESTATION_LEEWAY: Duration = Duration::from_secs(5);
+
+/// Most JWT-SVIDs the replay cache holds at once. Past it, new grant requests are refused until tokens expire.
+pub(crate) const MAX_SEEN_WORKLOAD_IDENTITIES: usize = 65_536;

@@ -41,6 +41,8 @@
 //! 6. `exp` is present and in the future (within a bounded leeway), and no
 //!    further ahead than the lifetime ceiling; `nbf`, when present, has passed.
 //!    Both are judged against one reading of the clock, fractions included.
+//! 7. `jti`, when present, is a non-empty string of at most
+//!    [`MAX_JWT_ID_BYTES`](crate::constants::MAX_JWT_ID_BYTES); it is returned for replay checks.
 //!
 //! All nine algorithms verify. `jsonwebtoken` has no P-521 support, so ES512
 //! is verified with aws-lc-rs (`ECDSA_P521_SHA512_FIXED`, the 132-byte `R || S`
@@ -56,7 +58,8 @@ use serde_json::Value;
 use tokio::time::Instant;
 
 use crate::constants::{
-    DEFAULT_JWT_SVID_LEEWAY, DEFAULT_JWT_SVID_MAX_LIFETIME, MAX_JWT_SVID_LEEWAY, MAX_JWT_SVID_LIFETIME_CEILING,
+    DEFAULT_JWT_SVID_LEEWAY, DEFAULT_JWT_SVID_MAX_LIFETIME, MAX_JWT_ID_BYTES, MAX_JWT_SVID_LEEWAY,
+    MAX_JWT_SVID_LIFETIME_CEILING,
 };
 use crate::jwt_authority::JwtAuthority;
 use crate::jwt_token::ParsedToken;
@@ -146,10 +149,16 @@ impl JwtSvidVerifier {
 
         self.check_audience(parsed.claims.get("aud"))?;
         let expires_at = self.check_times(&parsed, now)?;
+        let jwt_id = match parsed.claims.get("jti") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(id)) if !id.is_empty() && id.len() <= MAX_JWT_ID_BYTES => Some(id.clone()),
+            Some(_) => return Err(JwtSvidError::MalformedClaims),
+        };
         Ok(VerifiedJwtSvid::new(
             workload_id,
             self.audience.as_str().to_owned(),
             expires_at,
+            jwt_id,
             hop.kind(),
         ))
     }

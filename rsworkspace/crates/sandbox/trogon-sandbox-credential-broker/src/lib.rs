@@ -53,6 +53,7 @@ mod token_record;
 mod token_store;
 mod token_store_error;
 mod when_missing;
+mod workload_attestation;
 mod workload_grants;
 
 pub use audit_error::AuditError;
@@ -101,4 +102,5 @@ pub use tenant_grant_issuer::TenantGrantIssuer;
 pub use token_record::{IssuedToken, TokenRecord};
 pub use token_store::TokenStore;
 pub use token_store_error::TokenStoreError;
+pub use workload_attestation::WorkloadAttestation;
 pub use workload_grants::WorkloadGrants;

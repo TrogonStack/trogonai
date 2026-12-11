@@ -6,6 +6,8 @@ use trogon_sandbox_contract::{
     CredentialRotateRequest, TenantId, WorkloadGrantOutcome, WorkloadGrantRequest,
 };
 
+use trogon_workload_identity::ConfidentialHop;
+
 use crate::constants::{GRANT_PREFIX, ISSUE_PREFIX, ROTATE_PREFIX};
 use crate::{CredentialBroker, ServiceError};
 
@@ -45,10 +47,18 @@ impl BrokerService {
     /// Signs a Workload Authorization Grant for the agent the subject names,
     /// `sandbox.credentials.grant.{tenant}.agent.{agent}` (the principal position of ADR#0082).
     ///
-    /// The agent comes from the subject alone. Deployments give each agent's NATS user publish permission on its
-    /// own subject only, so the server has authenticated it before the request arrives; the payload cannot name an
-    /// agent.
-    pub async fn grant(&self, subject: &str, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+    /// The agent comes from the subject alone; the payload cannot name one. Two checks must both pass before the
+    /// broker signs: deployments give each agent's NATS user publish permission on its own subject only, and
+    /// `identity`, the JWT-SVID from the [`WORKLOAD_IDENTITY_HEADER`](trogon_sandbox_contract::WORKLOAD_IDENTITY_HEADER)
+    /// header, must attest that agent (see [`WorkloadAttestation`](crate::WorkloadAttestation)). `hop` is the NATS
+    /// connection's [`ConfidentialHop::nats_tls_required`]; without it every grant is refused.
+    pub async fn grant(
+        &self,
+        subject: &str,
+        payload: &[u8],
+        identity: Option<&str>,
+        hop: Option<&ConfidentialHop>,
+    ) -> Result<Vec<u8>, ServiceError> {
         let rest = subject
             .strip_prefix(GRANT_PREFIX)
             .ok_or(ServiceError::UnexpectedSubject)?;
@@ -60,7 +70,7 @@ impl BrokerService {
         };
         let tenant = TenantId::new(tenant)?;
         let request: WorkloadGrantRequest = serde_json::from_slice(payload)?;
-        let outcome = match self.broker.grant(&tenant, agent, &request).await {
+        let outcome = match self.broker.grant(&tenant, agent, identity, hop, &request).await {
             Ok(response) => WorkloadGrantOutcome::Ok(response),
             Err(error) => WorkloadGrantOutcome::Err(error),
         };

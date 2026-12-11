@@ -1422,3 +1422,37 @@ fn a_signature_segment_that_is_not_a_base64url_encoding_is_a_malformed_segment()
     let unsigned = format!("{}.{}.A", b64(&json!({"alg": "none"})), b64(&claims()));
     assert_eq!(refused(&verifier, &unsigned), JwtSvidError::AlgorithmNotAllowed);
 }
+
+#[test]
+fn a_verified_token_returns_its_jti_and_refuses_a_malformed_one() {
+    let key = ec_key("ec-1");
+    let verifier = verifier_for(&[&key]);
+    let verified = verifier.verify(&ec_token(&key, &claims()), &hop()).unwrap();
+    assert_eq!(verified.jwt_id(), None);
+
+    let mut with_id = claims();
+    with_id["jti"] = json!("8f2c1b0e");
+    let verified = verifier.verify(&ec_token(&key, &with_id), &hop()).unwrap();
+    assert_eq!(verified.jwt_id(), Some("8f2c1b0e"));
+
+    for jti in [json!(""), json!(7), json!("x".repeat(257))] {
+        let mut malformed = claims();
+        malformed["jti"] = jti;
+        assert_eq!(
+            refused(&verifier, &ec_token(&key, &malformed)),
+            JwtSvidError::MalformedClaims
+        );
+    }
+}
+
+#[test]
+fn a_nats_hop_exists_only_when_the_server_requires_tls() {
+    assert!(ConfidentialHop::nats_tls_required(false).is_none());
+    let hop = ConfidentialHop::nats_tls_required(true).unwrap();
+    assert!(hop.peer_evidence().is_none());
+    assert!(hop.unix_peer().is_none());
+    let key = ec_key("ec-1");
+    let verified = verifier_for(&[&key]).verify(&ec_token(&key, &claims()), &hop).unwrap();
+    assert_eq!(verified.hop(), HopKind::NatsTls);
+    assert_eq!(verified.hop().as_str(), "nats_tls");
+}
