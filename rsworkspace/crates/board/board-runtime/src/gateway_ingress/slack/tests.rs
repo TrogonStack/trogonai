@@ -300,6 +300,85 @@ fn a_file_keeps_the_same_attachment_id_when_translated_again() {
 }
 
 #[tokio::test]
+async fn a_mention_glued_to_a_word_still_reads_as_a_mention() {
+    let commands = translate("message", &message_payload(None, "cc<@U0456> and (<@U0789>)")).await;
+    let SlackCommand::Post(post) = &commands[0].command else {
+        panic!("expected post");
+    };
+    assert_eq!(
+        post.text,
+        "cc @[slack-support:user:U0456] and (@[slack-support:user:U0789])"
+    );
+    assert_eq!(post.mentions, vec!["U0456".to_owned(), "U0789".to_owned()]);
+    assert_eq!(
+        board_domain::thread::mentioned_handles(&post.text).len(),
+        2,
+        "Board reads both as mentions"
+    );
+}
+
+#[tokio::test]
+async fn mentions_past_the_limit_stay_plain_text() {
+    let users: Vec<String> = (0..55).map(|n| format!("U{n:04}")).collect();
+    let text = users
+        .iter()
+        .chain(std::iter::once(&users[0]))
+        .map(|user| format!("<@{user}>"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let commands = translate("message", &message_payload(None, &text)).await;
+    let SlackCommand::Post(post) = &commands[0].command else {
+        panic!("expected post");
+    };
+    assert_eq!(post.mentions, users[..50].to_vec());
+    assert!(post.text.contains("@[slack-support:user:U0049]"));
+    assert!(post.text.contains(" @U0050 "), "{}", post.text);
+    assert!(!post.text.contains("@[slack-support:user:U0050]"));
+    assert!(
+        post.text.ends_with(" @[slack-support:user:U0000]"),
+        "a repeat of a mentioned user stays a mention"
+    );
+}
+
+#[tokio::test]
+async fn text_past_the_limit_after_mention_expansion_is_cut() {
+    let text = format!("{} <@U0456>", "a".repeat(9990));
+    let commands = translate("message", &message_payload(None, &text)).await;
+    let SlackCommand::Post(post) = &commands[0].command else {
+        panic!("expected post");
+    };
+    assert_eq!(post.text.encode_utf16().count(), 10000);
+    assert!(post.mentions.is_empty(), "a mention cut off is not recorded");
+
+    let text = format!("<@U0456> {}", "é".repeat(9980));
+    let commands = translate("message", &message_payload(None, &text)).await;
+    let SlackCommand::Post(post) = &commands[0].command else {
+        panic!("expected post");
+    };
+    assert_eq!(post.text.encode_utf16().count(), 10000);
+    assert_eq!(post.mentions, vec!["U0456".to_owned()]);
+}
+
+#[tokio::test]
+async fn a_malformed_file_or_attachment_is_skipped() {
+    let mut payload: serde_json::Value = serde_json::from_slice(include_bytes!("fixtures/message_rich.json")).unwrap();
+    let files = payload["event"]["files"].as_array_mut().unwrap();
+    files.push(serde_json::json!({"id": "F0999", "size": "large", "is_external": "no"}));
+    files.push(serde_json::json!("not a file"));
+    payload["event"]["attachments"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"is_share": "yes", "files": 3}));
+    let commands = translate("message", &serde_json::to_vec(&payload).unwrap()).await;
+    let SlackCommand::Post(post) = &commands[0].command else {
+        panic!("expected post");
+    };
+    assert_eq!(post.files.len(), 1, "only the well-formed file Slack hosts");
+    assert_eq!(slack_file(&post.files[0]).1.file_id, "F0123");
+    assert_eq!(post.links.len(), 2);
+}
+
+#[tokio::test]
 async fn quotes_a_forward_that_has_no_text_of_its_own() {
     let commands = translate("message", include_bytes!("fixtures/message_forward.json")).await;
     let SlackCommand::Post(post) = &commands[0].command else {
@@ -405,12 +484,15 @@ async fn an_unfurl_only_changes_links() {
 }
 
 #[tokio::test]
-async fn ignores_a_change_into_a_tombstone() {
-    assert!(
-        translate("message", include_bytes!("fixtures/message_changed_tombstone.json"))
-            .await
-            .is_empty()
-    );
+async fn a_change_into_a_tombstone_deletes_the_message() {
+    let commands = translate("message", include_bytes!("fixtures/message_changed_tombstone.json")).await;
+    assert_eq!(commands.len(), 1);
+    let SlackCommand::Change(SlackChangeCommand::Delete { key, message_ts, actor }) = &commands[0].command else {
+        panic!("expected delete");
+    };
+    assert_eq!(key, "slack-support");
+    assert_eq!(message_ts, ROOT_TS);
+    assert_eq!(actor.id, "U0123", "the author of the deleted message");
 }
 
 #[tokio::test]
@@ -1036,6 +1118,58 @@ async fn reaction_on_a_reply_resolves_through_the_channel_location_alias() -> an
             .is_ok_and(|state| reaction_present(&state, &reply, "party"))
     })
     .await?;
+    ingress.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_tombstone_deletes_the_root_and_keeps_its_replies() -> anyhow::Result<()> {
+    let server = Server::start().await;
+    let js = server.jetstream().await;
+    create_stream(&js).await?;
+    let store = crate::Store::open(js.clone()).await?;
+    let (_manager, connector) = fixture(&store).await?;
+    let ingress = start_ingress(store.clone(), connector.clone()).await?;
+    publish(&js, "message", "Ev-root", include_bytes!("fixtures/message.json")).await?;
+    let thread = wait_for_root(&store, &connector).await?;
+    publish(
+        &js,
+        "message",
+        "Ev-reply",
+        include_bytes!("fixtures/message_reply.json"),
+    )
+    .await?;
+    wait_for("reply imported", || async {
+        store
+            .thread_state(BOARD, &thread)
+            .await
+            .is_ok_and(|state| state.messages().count() == 2)
+    })
+    .await?;
+    publish(
+        &js,
+        "message",
+        "Ev-tombstone",
+        include_bytes!("fixtures/message_changed_tombstone.json"),
+    )
+    .await?;
+    wait_for("root deleted", || async {
+        store
+            .thread_state(BOARD, &thread)
+            .await
+            .is_ok_and(|state| state.root().is_some_and(|root| root.is_deleted()))
+    })
+    .await?;
+    let state = store.thread_state(BOARD, &thread).await?;
+    let root = state.root().unwrap();
+    assert!(
+        root.content
+            .as_option()
+            .is_none_or(|content| !content.markdown.contains("hello from Slack")),
+        "the original text is gone"
+    );
+    let reply = state.messages().find(|message| message.id != root.id).unwrap();
+    assert!(!reply.is_deleted());
     ingress.shutdown().await?;
     Ok(())
 }

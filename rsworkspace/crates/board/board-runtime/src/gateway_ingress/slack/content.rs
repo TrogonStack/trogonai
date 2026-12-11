@@ -4,7 +4,6 @@
 //! Everything here is a pure function of the event payload, so the translator
 //! stays deterministic and the executor only resolves Board ids.
 
-use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use chrono::{DateTime, SecondsFormat};
@@ -48,20 +47,50 @@ pub struct SlackLink {
 
 /// Rewrites Slack user mentions into Board mention ids under `key`, returning
 /// the text and the distinct mentioned Slack user ids in order of appearance.
+/// Only the first [`MAX_MENTIONED`] distinct users become mentions; the rest
+/// stay as `@U…` text. A mention glued to the word before it gets a space, so
+/// Board reads it as a mention. The text is cut to [`MAX_TEXT`] after the
+/// rewrite, which only lengthens it, and a mention cut off is dropped.
 pub(crate) fn mentions(key: &str, text: &str) -> (String, Vec<String>) {
     let Ok(mention) = MENTION.as_ref() else {
-        return (text.to_owned(), Vec::new());
+        return (truncate(text, MAX_TEXT), Vec::new());
     };
-    let mut users = Vec::new();
-    let mut seen = BTreeSet::new();
-    let rewritten = mention.replace_all(text, |captures: &regex::Captures<'_>| {
-        let user = &captures[1];
-        if users.len() < MAX_MENTIONED && seen.insert(user.to_owned()) {
+    let mut users: Vec<String> = Vec::new();
+    let mut rewritten = String::with_capacity(text.len());
+    let mut copied = 0;
+    for found in mention.captures_iter(text) {
+        let (Some(whole), Some(user)) = (found.get(0), found.get(1)) else {
+            continue;
+        };
+        rewritten.push_str(&text[copied..whole.start()]);
+        copied = whole.end();
+        let user = user.as_str();
+        let known = users.iter().any(|seen| seen == user);
+        if !known && users.len() == MAX_MENTIONED {
+            rewritten.push('@');
+            rewritten.push_str(user);
+            continue;
+        }
+        if !known {
             users.push(user.to_owned());
         }
-        format!("@[{key}:user:{user}]")
-    });
-    (rewritten.into_owned(), users)
+        if rewritten
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '@' | '\\'))
+        {
+            rewritten.push(' ');
+        }
+        rewritten.push_str(&mention_token(key, user));
+    }
+    rewritten.push_str(&text[copied..]);
+    let rewritten = truncate(&rewritten, MAX_TEXT);
+    users.retain(|user| rewritten.contains(&mention_token(key, user)));
+    (rewritten, users)
+}
+
+fn mention_token(key: &str, user: &str) -> String {
+    format!("@[{key}:user:{user}]")
 }
 
 fn truncate(value: &str, max: usize) -> String {

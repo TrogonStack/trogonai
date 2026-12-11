@@ -144,16 +144,37 @@ impl SlackTranslator {
                     .message
                     .as_deref()
                     .ok_or_else(|| GatewayFailure::poison(anyhow!("message_changed has no message")))?;
-                // Slack turns a deleted parent that still has replies into a tombstone; the
-                // message_deleted event already carries the deletion.
-                if message.subtype.as_deref() == Some("tombstone") {
-                    return Ok(Vec::new());
-                }
                 let channel = event
                     .channel
                     .as_deref()
                     .or(message.channel.as_deref())
                     .ok_or_else(|| GatewayFailure::poison(anyhow!("message_changed has no channel")))?;
+                // Slack deletes a parent that still has replies by turning it into a
+                // tombstone, and sends no message_deleted for it. Board deletes only that
+                // message, so its replies stay.
+                if message.subtype.as_deref() == Some("tombstone") {
+                    let actor = event
+                        .previous_message
+                        .as_deref()
+                        .and_then(|previous| Self::actor(previous.user.as_deref(), previous.bot_id.as_deref()))
+                        .or_else(|| Self::actor(message.user.as_deref(), message.bot_id.as_deref()))
+                        .ok_or_else(|| GatewayFailure::poison(anyhow!("tombstone has no author")))?;
+                    let message_ts = Self::timestamp(
+                        message
+                            .ts
+                            .as_deref()
+                            .ok_or_else(|| GatewayFailure::poison(anyhow!("tombstone has no ts")))?,
+                        "tombstone",
+                    )?;
+                    return Ok(vec![TranslatedCommand::new(
+                        Self::location(&team_id, channel)?,
+                        SlackCommand::Change(SlackChangeCommand::Delete {
+                            key,
+                            message_ts: message_ts.as_str().to_owned(),
+                            actor,
+                        }),
+                    )]);
+                }
                 let actor = Self::actor(message.user.as_deref(), message.bot_id.as_deref())
                     .ok_or_else(|| GatewayFailure::poison(anyhow!("message_changed has no author")))?;
                 let message_ts = Self::timestamp(

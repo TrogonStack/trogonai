@@ -48,9 +48,9 @@ pub(crate) struct SlackMessageEvent {
     pub(crate) deleted_ts: Option<String>,
     #[serde(default)]
     pub(crate) event_ts: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_items")]
     pub(crate) files: Vec<SlackFile>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_items")]
     pub(crate) attachments: Vec<SlackAttachment>,
 }
 
@@ -111,8 +111,25 @@ pub(crate) struct SlackAttachment {
     pub(crate) author_id: Option<String>,
     #[serde(default)]
     pub(crate) text: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_items")]
     pub(crate) files: Vec<SlackFile>,
+}
+
+/// The items of a list that read as `T`. Apps and bots write a message's
+/// files and attachments, so one malformed item is skipped rather than
+/// failing the whole message.
+fn lenient_items<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    Ok(match Option::<serde_json::Value>::deserialize(deserializer)? {
+        Some(serde_json::Value::Array(items)) => items
+            .into_iter()
+            .filter_map(|item| serde_json::from_value(item).ok())
+            .collect(),
+        _ => Vec::new(),
+    })
 }
 
 /// Slack writes an attachment's `ts` as a string or as a bare number.
