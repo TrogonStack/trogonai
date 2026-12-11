@@ -5,6 +5,9 @@
 //! see each other's data; an account is a separate JetStream and subject space, and a lease keeps it to one
 //! test at a time. A lease wipes the account's streams before it hands the account out again.
 //!
+//! Dropping a shared [`Server`] does NOT stop the broker; it only hands the account back. A test that needs a
+//! broker to be gone (a peer outage) must use [`Server::start_dedicated`], whose drop removes the container.
+//!
 //! A test that has to see its data survive a broker restart uses [`Server::start_restartable`], which gets a
 //! container of its own because restarting the shared one would pull the server out from under other tests.
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used, dead_code)]
@@ -98,16 +101,19 @@ impl Lease {
             .unwrap()
             .pop()
             .expect("a permit stands for a free account");
-        let client = connect(&shared.address, account).await;
-        let wiping = shared.used[account].swap(true, Ordering::SeqCst);
+        // The lease exists before anything can panic or be cancelled, so its drop gives the account back.
         let lease = Self {
             shared,
             account,
             _permit: permit,
         };
-        if wiping {
+        let client = connect(&lease.shared.address, account).await;
+        // Marked used only once connected: a failed connect leaves the slot as it was, and a failed wipe
+        // leaves it marked, so the next lease wipes again.
+        if lease.shared.used[account].load(Ordering::SeqCst) {
             wipe(&client).await;
         }
+        lease.shared.used[account].store(true, Ordering::SeqCst);
         (lease, client)
     }
 }
@@ -155,6 +161,13 @@ impl Server {
         }
     }
 
+    /// A server in a container of its own. Dropping it stops and removes the broker, so use it, and not
+    /// [`Self::start`], for a test that simulates an outage by dropping a server. Check it with
+    /// [`accepts_connections`].
+    pub async fn start_dedicated() -> Self {
+        Self::start_restartable().await
+    }
+
     /// A server in a container of its own, for a test that calls [`Self::restart`].
     pub async fn start_restartable() -> Self {
         let server = Box::pin(RestartableTestServer::start_with_jetstream()).await;
@@ -186,6 +199,22 @@ impl Server {
     pub async fn jetstream(&self) -> jetstream::Context {
         self.context.clone()
     }
+
+    /// The `host:port` of the broker. For a shared server it is the address every lease shares.
+    pub fn address(&self) -> String {
+        match &self.backing {
+            Backing::Shared(lease) => lease.shared.address.clone(),
+            Backing::Restartable(server) => server.address().to_owned(),
+        }
+    }
+}
+
+/// Whether something still accepts TCP connections at `address`, whatever the credentials.
+pub async fn accepts_connections(address: &str) -> bool {
+    matches!(
+        tokio::time::timeout(Duration::from_secs(2), tokio::net::TcpStream::connect(address)).await,
+        Ok(Ok(_))
+    )
 }
 
 /// The port answers before JetStream does after a restart, so wait for the account API.

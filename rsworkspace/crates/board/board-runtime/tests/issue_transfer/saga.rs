@@ -65,7 +65,7 @@ async fn event_types(stream: &Stream, subject: &str) -> Result<Vec<String>> {
 
 #[tokio::test]
 async fn destination_owns_edits_and_history_after_source_stops() -> Result<()> {
-    let source_server = common::Server::start().await;
+    let source_server = common::Server::start_dedicated().await;
     let target_server = common::Server::start().await;
     let target_js = target_server.jetstream().await;
     let source = Store::open(source_server.jetstream().await)
@@ -118,8 +118,10 @@ async fn destination_owns_edits_and_history_after_source_stops() -> Result<()> {
             .await
             .is_err()
     );
+    let source_address = source_server.address();
     drop(source);
     drop(source_server);
+    assert!(!common::accepts_connections(&source_address).await);
 
     let destination = Store::open(target_js).await?;
     let updated = destination

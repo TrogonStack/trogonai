@@ -109,8 +109,8 @@ fn assert_cursor_board(cursor: &Cursor, board: &str) {
 
 #[tokio::test]
 async fn independent_store_history_survives_source_loss_and_second_move() -> Result<()> {
-    let source_server = common::Server::start().await;
-    let middle_server = common::Server::start().await;
+    let source_server = common::Server::start_dedicated().await;
+    let middle_server = common::Server::start_dedicated().await;
     let destination_server = common::Server::start().await;
     let middle_js = middle_server.jetstream().await;
     let destination_js = destination_server.jetstream().await;
@@ -157,8 +157,10 @@ async fn independent_store_history_survives_source_loss_and_second_move() -> Res
     assert_cursor_board(&source_audit[0].cursor, A);
     let source_only = Credentials(who.clone(), Some(A));
     assert!(read(&source, A, &who, &source_only, &issue.id, &[]).await?.is_empty());
+    let source_address = source_server.address();
     drop(source);
     drop(source_server);
+    assert!(!common::accepts_connections(&source_address).await);
 
     let middle = Store::open(middle_js)
         .await?
@@ -198,8 +200,10 @@ async fn independent_store_history_survives_source_loss_and_second_move() -> Res
     assert_cursor_board(&middle_audit[0].cursor, B);
     let middle_only = Credentials(who.clone(), Some(B));
     assert!(read(&middle, B, &who, &middle_only, &issue.id, &[]).await?.is_empty());
+    let middle_address = middle_server.address();
     drop(middle);
     drop(middle_server);
+    assert!(!common::accepts_connections(&middle_address).await);
 
     let destination = Store::open(destination_js).await?;
     let history = read(&destination, C, &who, &callers, &issue.id, &[]).await?;
