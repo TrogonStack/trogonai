@@ -209,6 +209,7 @@ customer managed key tenants like the session streams.
 | `CREDENTIAL_ECHO` | The relay found the credential in the response | No |
 | `ATTEMPT_ABANDONED` | A started attempt passed its deadline, or an unstarted one ran out of deliveries, with no recorded result (section 6) | Yes |
 | `PROVIDER_UNAVAILABLE` | 5xx, timeouts, or retry budget exhausted | Yes |
+| `STORAGE_UNAVAILABLE` | The object store refused or timed out the write on the last delivery | Yes |
 
 `retryable` says whether a user retry can plausibly succeed. It does not cause
 an automatic retry; transient retries happen before a failure is recorded
@@ -274,11 +275,17 @@ deadlines against those values only.
   command. The decider cannot see a connection's live standing, so it replaces
   a connection only from recorded state, and only when the import's latest
   attempt failed with `CONNECTION_UNAVAILABLE` and the command names a
-  different connection. `ImportFile` then also emits
-  `FileImportConnectionChanged`, so a later retry fetches under the new
-  connection. While an attempt is open, after `FileStored`, or after a failure
-  with any other reason, the recorded connection stays and a different
-  `connection` is ignored. An `UpgradeConnector` keeps the connection's id
+  different connection. `ImportFile` replaces it only when it also adds a new
+  `requester_ref`, emitting `FileImportConnectionChanged` after
+  `FileImportShared` in the same append, so a later retry fetches under the
+  new connection. An `ImportFile` from a requester already in the set emits
+  nothing, whatever connection it names: it is the same request arriving
+  again, possibly after the stream's duplicate window, and deciding it anew
+  could put back a connection that a later command had already replaced. A
+  known requester changes the connection with `RetryFileImport`, whose floor
+  orders it against other commands. While an attempt is open, after
+  `FileStored`, or after a failure with any other reason, the recorded
+  connection stays and a different `connection` is ignored. An `UpgradeConnector` keeps the connection's id
   and needs no replacement, because the worker resolves the current
   `ConnectionRef` on every attempt (section 4). A replacement naming
   another provider account is caught before any fetch, by the worker's and the
@@ -382,7 +389,13 @@ value, never above it. For each delivery of an opening event the worker:
 4. Records the outcome with `RecordFileStored` or `RecordFileFetchFailure`.
 
 A transient provider failure (a 429 or 5xx, a relay capacity refusal, a dropped
-connection) is negatively acknowledged with a delay. The worker's consumer
+connection) is negatively acknowledged with a delay. A fetch or object write
+that has not finished by the delivery's work deadline, `ack_wait` less a
+reserve for the outcome record after the delivery arrived, counts as one: it is
+cut short and negatively acknowledged, so no delivery outlives its `ack_wait`
+and is handed to a second worker while the first still holds it. On the last
+delivery a fetch cut short is recorded as `PROVIDER_UNAVAILABLE`, and a write
+the object store refused or timed out as `STORAGE_UNAVAILABLE`. The worker's consumer
 keeps a fixed `ack_wait` and sets no JetStream `BackOff`, because a `BackOff`
 list replaces `ack_wait` with its first entry and would cut a slow fetch short.
 Instead the worker holds its own list of redelivery delays and sends the i-th
@@ -467,42 +480,55 @@ can keep being delivered after its first delivery:
   leader at the moment it is published, or was provisioned after the worker
   consumer, so it is never the only path.
 
-  The backstop: the periodic scan below compares, for each open attempt that
-  was never started, the stream sequence of the event that opened it with the
-  worker consumer's `delivered.stream_seq`, read from the consumer's info.
-  That value is the highest stream sequence the consumer has delivered for
-  the first time, and the consumer delivers every Files event, since it has
-  no type filter, so a value at or past the opening event's sequence proves
-  that the event was delivered at least once. The first time the scan sees
-  the sequence passed, it records its own clock reading as the attempt's
-  first-passed time, together with the consumer's creation timestamp, in a
-  per-tenant key-value bucket keyed `{file_import_id}.{attempt}`, with a
-  create-if-absent write, so the earliest observation stands and a restart of
-  the sweeper never moves it later. Once a scan at clock reading T finds the
-  attempt still open and unstarted, the same consumer still in place (same
-  creation timestamp), its `delivered.stream_seq` still at or past the
-  opening sequence, and T at or after the first-passed time plus
-  `delivery_budget`, it sends `AbandonFileImportAttempt` with
-  `DELIVERIES_EXHAUSTED` and T as `observed_at`. An entry is deleted, with an
-  expected-revision delete of the revision the scan read, once its attempt is
-  closed. If the consumer was recreated, the entry is replaced by a fresh
-  observation of the new consumer, because the event may be delivered again.
+  The sweeper's durable consumer on the advisory stream gives up on an
+  advisory after a bounded number of deliveries, so one advisory the
+  decider keeps faulting on cannot hold the consumer forever; the backstop
+  still covers that attempt.
 
-  The backstop is safe. The first delivery happened before the scan read the
-  consumer's info, so every delivery the consumer will ever make of that
-  event ends within `delivery_budget` of the recorded first-passed time; an
-  attempt still unstarted after it was never started by any delivery and
-  never will be. A slow or late `StartFileImportAttempt` against the
-  abandoned attempt is refused, because the attempt is closed, and the worker
-  then acknowledges without fetching (section 5). The two commands decide
-  under `StreamUnchanged`, so only one of them can append: if the start lands
+  The backstop: JetStream proves exhaustion only by publishing the advisory.
+  An exhausted message never advances the consumer's acknowledgement floor,
+  and the server registers exhaustion only when a worker pulls again, so
+  neither the floor nor the pending count can tell an exhausted event from
+  one a worker still holds. The evidence is therefore written by the worker
+  itself. When a delivery is the last one the consumer allows, the worker
+  first records its own clock reading as the delivery time in a per-tenant
+  key-value bucket keyed `{file_import_id}.{attempt}`, then handles the
+  delivery as usual. A failed write is logged and does not stop the
+  delivery; the advisory still covers that attempt.
+
+  The periodic scan below considers each open attempt that was never started
+  and whose opening event the worker consumer has delivered at least once:
+  the consumer's `delivered.stream_seq`, read from the consumer's info, is at
+  or past the opening event's stream sequence. That value is the highest
+  stream sequence the consumer has delivered for the first time, and the
+  consumer delivers every Files event, since it has no type filter. For such
+  an attempt the scan reads the last-delivery record. A record older than the
+  consumer's creation time was written for an earlier incarnation of the
+  consumer, which delivers the event again, and is deleted with an
+  expected-revision delete; so is a record that cannot be decoded. Once a
+  scan at clock reading T finds T past the recorded delivery time plus
+  `ack_wait` and the margin, and `read_stream` still shows the attempt open
+  and unstarted, it sends `AbandonFileImportAttempt` with
+  `DELIVERIES_EXHAUSTED` and T as `observed_at`. The record is deleted, with
+  an expected-revision delete, once its attempt is closed.
+
+  The backstop is safe. The last delivery is the last the consumer will make
+  of that event, and a delivery never outlives `ack_wait`, because the
+  worker cuts its work short before then, so once `ack_wait` and the margin
+  have passed since the last delivery began, no delivery can still start
+  the attempt. It does not depend on a worker still running: the record is
+  durable, and the scan reads only the record, the consumer's info and the
+  stream. A slow or late `StartFileImportAttempt` against the abandoned
+  attempt is refused, because the attempt is closed, and the worker then
+  acknowledges without fetching (section 5). The two commands decide under
+  `StreamUnchanged`, so only one of them can append: if the start lands
   first, the abandonment is refused, and the started attempt is left to its
-  deadline. An event still
-  waiting in the queue, behind the per-tenant concurrency cap or a backlog,
-  has a stream sequence past `delivered.stream_seq`, has not been delivered
-  yet, and is never abandoned, however long it waits; the scan only reports
-  unstarted attempts older than an operational threshold as an alert,
-  because waiting in the queue is not failure.
+  deadline. An event still waiting in the queue, behind the per-tenant
+  concurrency cap or a backlog, has a stream sequence past
+  `delivered.stream_seq`, has not been delivered yet, and is never
+  abandoned, however long it waits; the scan only reports unstarted attempts
+  older than the delivery budget as an alert, because waiting in the queue is
+  not failure.
 
 The periodic scan reads the Files stream's attempt events in order to find
 open attempts, started or not, and confirms each candidate with `read_stream`
@@ -566,6 +592,16 @@ stream (a worker that crashed before its first record, then a stream deletion)
 is reported, not deleted. The sweeper covers failed, refused and superseded
 attempts and crashed workers, and it ships with the first worker, not with
 garbage collection of stored files.
+
+An object store writes an object's chunks before the metadata that names
+them, and deletes an object by marking its metadata deleted before purging
+its chunks, so a write that fails midway or a deletion that stops after the
+mark leaves chunks no live object names. The orphan sweeper also reconciles
+chunks: it lists the chunk subjects of the object bucket and purges each
+chunk set that no live object names, at once when a deleted object names it,
+and otherwise only once its newest chunk is older than a whole delivery
+budget, so a write still in progress keeps its chunks. A failed purge is
+retried by the next pass.
 
 Version 1 seals each object whole, with [ADR#0083](./0083-sealed-content-envelope.md)'s object layout, which is
 specified there but not yet implemented in code (only the stream-event layout
@@ -923,7 +959,9 @@ seals whole objects.
    rule, the in-process event type filter, the concurrency cap, read-only
    stream access for the worker and sweeper principals, the orphan sweeper,
    and the abandonment sweeper with the advisory stream it reads and the
-   unstarted-attempt backstop and its observation bucket.
+   unstarted-attempt backstop with the worker's last-delivery bucket, which
+   the worker principal may write and the sweeper may read and delete from,
+   and the sweeper's purge of orphaned chunks in the object bucket.
 8. Board: translators record provider refs, attachment source and availability,
    the uploader moved into the attachment record, the `AttachmentImports`
    process manager with its index, index garbage collection, wake-up
