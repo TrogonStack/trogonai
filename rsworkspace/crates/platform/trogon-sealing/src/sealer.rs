@@ -5,14 +5,14 @@ use zeroize::Zeroizing;
 use crate::context::SealingContext;
 use crate::envelope::{EnvelopeError, SealedEnvelope};
 use crate::value::{
-    AadLayout, DataKey, GcmNonce, Generation, LengthPrefixError, SealTooLarge, SealedCiphertext, SealedCiphertextError,
-    SealingAlgorithm, SealingUnits, SeriesId, ShareWraps,
+    AadLayout, DataKey, GcmNonce, Generation, LengthPrefixError, SealTooLargeError, SealedCiphertext,
+    SealedCiphertextError, SealingAlgorithm, SealingUnits, SeriesId, ShareWraps,
 };
 
 #[derive(Debug, thiserror::Error)]
 pub enum SealError {
     #[error("plaintext is too large for one seal")]
-    TooLarge(#[from] SealTooLarge),
+    TooLarge(#[from] SealTooLargeError),
     #[error("associated data is too long")]
     Aad(#[from] LengthPrefixError),
     #[error("data key was rejected by the AEAD")]

@@ -7,7 +7,7 @@ use zeroize::Zeroizing;
 use crate::context::SealingContext;
 use crate::envelope::{EnvelopeError, SealedEnvelope};
 use crate::sealer::{OpenError, Opener, SealError, Sealer};
-use crate::value::{DataKey, DataKeyRef, Generation, NamingKey, SealTooLarge, SealingUnits, SeriesId, ShareWraps};
+use crate::value::{DataKey, DataKeyRef, Generation, NamingKey, SealTooLargeError, SealingUnits, SeriesId, ShareWraps};
 
 #[derive(Clone, Debug)]
 pub struct SealLease {
@@ -102,7 +102,7 @@ where
     #[error("sealing lease does not cover the requested context")]
     LeaseScope,
     #[error("plaintext is too large for one seal")]
-    Units(#[from] SealTooLarge),
+    Units(#[from] SealTooLargeError),
     #[error(transparent)]
     Seal(#[from] SealError),
 }

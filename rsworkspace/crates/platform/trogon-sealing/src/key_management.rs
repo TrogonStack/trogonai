@@ -16,14 +16,11 @@ use trogon_key_management::{
 };
 use zeroize::Zeroizing;
 
+use crate::constants::{SEALING_PURPOSE, SEALING_RESOURCE_TYPE, SECRET_LEN};
 use crate::lease::{LeaseForOpen, LeaseForSeal, OpenLease, SealLease};
 use crate::value::{
     DataKeyRef, Generation, KekRef, SealingAlgorithm, SeriesId, Share, ShareWrap, ShareWraps, WrappingAlgorithm,
 };
-
-const SEALING_PURPOSE: &str = "sealing";
-const SEALING_RESOURCE_TYPE: &str = "trogon.sealing/series";
-const KEY_LEN: usize = 32;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SealingKeySet {
@@ -175,7 +172,7 @@ where
         let mut shares = Vec::with_capacity(selection.wrapping_keys().len());
         let mut wraps = Vec::with_capacity(selection.wrapping_keys().len());
         for key in selection.wrapping_keys() {
-            let mut share = Zeroizing::new([0u8; KEY_LEN]);
+            let mut share = Zeroizing::new([0u8; SECRET_LEN]);
             SystemRandom::new()
                 .fill(share.as_mut_slice())
                 .map_err(|_| KeyManagementSealingError::Random)?;
@@ -246,7 +243,7 @@ where
                 .unwrap_dek(key, &wrapped, &binding)
                 .await
                 .map_err(KeyManagementSealingError::Unwrapping)?;
-            let mut share = Zeroizing::new([0u8; KEY_LEN]);
+            let mut share = Zeroizing::new([0u8; SECRET_LEN]);
             share.copy_from_slice(dek.expose());
             shares.push(Share::from_zeroizing(share));
         }

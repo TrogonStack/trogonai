@@ -9,6 +9,7 @@
 
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
+mod constants;
 mod context;
 mod derive;
 mod envelope;
@@ -32,9 +33,9 @@ pub use value::{
     EventType, EventTypeError, GcmNonce, GcmNonceError, Generation, GenerationError, KekRef, KekRefError, KvKey,
     KvKeyError, KvStoreName, KvStoreNameError, LengthPrefixError, LengthPrefixed, MessageFullName,
     MessageFullNameError, NamingKey, NamingKeyError, NatsMessageId, NatsMessageIdError, ObjectName, ObjectNameError,
-    ObjectStoreName, ObjectStoreNameError, SealTooLarge, SealedCiphertext, SealedCiphertextError, SealingAlgorithm,
-    SealingAlgorithmError, SealingUnits, SealingUnitsError, SeriesId, SeriesIdError, Share, ShareError, ShareWrap,
-    ShareWrapError, ShareWraps, ShareWrapsError, StoreName, StoreNameError, StoredSubject, StoredSubjectError,
-    StreamName, StreamNameError, TenantId, TenantIdError, WrappedDek, WrappedDekError, WrappingAlgorithm,
-    WrappingAlgorithmError,
+    ObjectStoreName, ObjectStoreNameError, SealTooLargeError, SealedCiphertext, SealedCiphertextError,
+    SealingAlgorithm, SealingAlgorithmError, SealingUnits, SealingUnitsError, SeriesId, SeriesIdError, Share,
+    ShareError, ShareWrap, ShareWrapError, ShareWraps, ShareWrapsError, StoreName, StoreNameError, StoredSubject,
+    StoredSubjectError, StreamName, StreamNameError, TenantId, TenantIdError, WrappedDek, WrappedDekError,
+    WrappingAlgorithm, WrappingAlgorithmError,
 };

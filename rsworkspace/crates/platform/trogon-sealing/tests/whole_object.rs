@@ -322,15 +322,15 @@ async fn leased_open_refuses_an_authority_lease_for_another_envelope() {
 async fn leased_seal_surfaces_authority_failures() {
     #[derive(Debug, thiserror::Error)]
     #[error("authority unavailable")]
-    struct Unavailable;
+    struct UnavailableError;
 
     struct Failing;
 
     impl LeaseForSeal for Failing {
-        type Error = Unavailable;
+        type Error = UnavailableError;
 
         async fn lease_for_seal(&self, _series: &SeriesId, _units: SealingUnits) -> Result<SealLease, Self::Error> {
-            Err(Unavailable)
+            Err(UnavailableError)
         }
     }
 
@@ -338,7 +338,7 @@ async fn leased_seal_surfaces_authority_failures() {
         .seal(&files_context(), b"file bytes")
         .await
         .expect_err("authority failure must surface");
-    assert!(matches!(error, LeasedSealError::Lease(Unavailable)), "{error:?}");
+    assert!(matches!(error, LeasedSealError::Lease(UnavailableError)), "{error:?}");
 }
 
 #[tokio::test]

@@ -1,12 +1,10 @@
 use aws_lc_rs::hkdf::{HKDF_SHA256, KeyType, Salt};
 use zeroize::Zeroizing;
 
+use crate::constants::{DEK_LABEL, NAMING_LABEL, SECRET_LEN};
 use crate::value::{
-    DataKey, Generation, LengthPrefixError, LengthPrefixed, NamingKey, SECRET_LEN, SealingAlgorithm, SeriesId, Share,
+    DataKey, Generation, LengthPrefixError, LengthPrefixed, NamingKey, SealingAlgorithm, SeriesId, Share,
 };
-
-const DEK_LABEL: &str = "trogon/sealing/dek/v1";
-const NAMING_LABEL: &str = "trogon/sealing/naming/v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum DeriveKeysError {

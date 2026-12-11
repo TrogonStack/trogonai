@@ -5,7 +5,7 @@ use buffa::EnumValue;
 use trogonai_proto::key_custody::v1alpha1::KeyRef as WireKeyRef;
 use trogonai_proto::sealing::v1 as wire;
 
-pub(crate) const SECRET_LEN: usize = 32;
+use crate::constants::{MAX_TEXT_LEN, SECRET_LEN};
 
 macro_rules! secret_bytes {
     ($(#[$meta:meta])* $name:ident, $error:ident) => {
@@ -67,8 +67,6 @@ macro_rules! secret_bytes {
         }
     };
 }
-
-pub(crate) const MAX_TEXT_LEN: usize = 4096;
 
 macro_rules! text_value_object {
     ($(#[$meta:meta])* $name:ident, $error:ident) => {
@@ -949,41 +947,17 @@ impl fmt::Display for DataKeyRef {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SealingUnits(u64);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("{units} sealing units exceed the {} unit cap of one generation", SealingUnits::GENERATION_CAP.get())]
 pub struct SealingUnitsError {
     pub units: u64,
 }
 
-impl fmt::Display for SealingUnitsError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{} sealing units exceed the {} unit cap of one generation",
-            self.units,
-            SealingUnits::GENERATION_CAP.get()
-        )
-    }
-}
-
-impl std::error::Error for SealingUnitsError {}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SealTooLarge {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("{units} sealing units exceed the {} unit cap of one seal", SealingUnits::SEAL_CAP.get())]
+pub struct SealTooLargeError {
     pub units: u64,
 }
-
-impl fmt::Display for SealTooLarge {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{} sealing units exceed the {} unit cap of one seal",
-            self.units,
-            SealingUnits::SEAL_CAP.get()
-        )
-    }
-}
-
-impl std::error::Error for SealTooLarge {}
 
 impl SealingUnits {
     pub const ZERO: Self = Self(0);
@@ -1002,11 +976,11 @@ impl SealingUnits {
         Self::new(len.div_ceil(1 << 20).max(1))
     }
 
-    pub fn for_seal(len: usize) -> Result<Self, SealTooLarge> {
+    pub fn for_seal(len: usize) -> Result<Self, SealTooLargeError> {
         let len = u64::try_from(len).unwrap_or(u64::MAX);
         let units = len.div_ceil(1 << 20).max(1);
         if units > Self::SEAL_CAP.0 {
-            return Err(SealTooLarge { units });
+            return Err(SealTooLargeError { units });
         }
         Ok(Self(units))
     }
