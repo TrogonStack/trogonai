@@ -15,19 +15,10 @@ include!("trogonai.board.reservations.state.v1.state.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.reservations.state.v1.state.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__RESERVATION_STATE_SNAPSHOT_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::ReservationStateSnapshotView;
-#[doc(inline)]
-pub use self::__buffa::view::ReservationStateSnapshotOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

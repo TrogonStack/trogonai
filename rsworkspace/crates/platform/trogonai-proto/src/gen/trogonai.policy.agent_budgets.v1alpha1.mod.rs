@@ -23,30 +23,6 @@ include!("trogonai.policy.agent_budgets.v1alpha1.set_agent_budget.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.policy.agent_budgets.v1alpha1.budget_policy.__view.rs");
-        include!(
-            "trogonai.policy.agent_budgets.v1alpha1.agent_budget_cleared.__view.rs"
-        );
-        include!(
-            "trogonai.policy.agent_budgets.v1alpha1.agent_budget_initialized.__view.rs"
-        );
-        include!("trogonai.policy.agent_budgets.v1alpha1.agent_budget_set.__view.rs");
-        include!("trogonai.policy.agent_budgets.v1alpha1.clear_agent_budget.__view.rs");
-        include!("trogonai.policy.agent_budgets.v1alpha1.events.__view.rs");
-        include!("trogonai.policy.agent_budgets.v1alpha1.faults.__view.rs");
-        include!(
-            "trogonai.policy.agent_budgets.v1alpha1.initialize_agent_budget.__view.rs"
-        );
-        include!("trogonai.policy.agent_budgets.v1alpha1.set_agent_budget.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.policy.agent_budgets.v1alpha1.events.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -70,61 +46,5 @@ pub mod __buffa {
         reg.register_json_any(super::__SET_AGENT_BUDGET_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetLimitView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetLimitOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetPolicyView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetPolicyOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetClearedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetClearedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetInitializedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetInitializedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetSetView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetSetOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ClearAgentBudgetView;
-#[doc(inline)]
-pub use self::__buffa::view::ClearAgentBudgetOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetEventView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetCommandInvalidErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetCommandInvalidErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetNotInitializedErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetNotInitializedErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetAlreadyInitializedErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetAlreadyInitializedErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetIdentityMismatchErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetIdentityMismatchErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetCurrencyMismatchErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentBudgetCurrencyMismatchErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::InitializeAgentBudgetView;
-#[doc(inline)]
-pub use self::__buffa::view::InitializeAgentBudgetOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SetAgentBudgetView;
-#[doc(inline)]
-pub use self::__buffa::view::SetAgentBudgetOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

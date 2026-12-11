@@ -907,8 +907,6 @@ pub mod qualification_status {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::qualification_status::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::qualification_status::Result as ResultView;
 }
 /// Authentication/authorization failures use a uniform transport refusal.
 /// Equal authorized retries inspect the original operation; a different
@@ -1303,6 +1301,4 @@ pub mod get_qualification_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::get_qualification_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::get_qualification_response::Result as ResultView;
 }

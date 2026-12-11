@@ -753,8 +753,6 @@ pub mod user_exchange_grant {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::user_exchange_grant::SubjectSource;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::user_exchange_grant::SubjectSource as SubjectSourceView;
 }
 /// A service account authenticates with a signed JWT assertion. Only the broker
 /// in custody signs it (R1); the private key is material behind a
@@ -1796,8 +1794,6 @@ pub mod authentication {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::authentication::Method;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::authentication::Method as MethodView;
 }
 /// The nonsecret configuration a connection commits at activation and replaces
 /// only through UpgradeConnector. It never holds material, a token-bearing URL

@@ -16,19 +16,6 @@ include!("trogonai.connections.admission.v1alpha1.resolve.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.connections.admission.v1alpha1.resolution.__view.rs");
-        include!("trogonai.connections.admission.v1alpha1.resolve.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!(
-                "trogonai.connections.admission.v1alpha1.resolution.__view_oneof.rs"
-            );
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -46,29 +33,5 @@ pub mod __buffa {
         );
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionResolutionFailureView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionResolutionFailureOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ResolvedConnectionUseView;
-#[doc(inline)]
-pub use self::__buffa::view::ResolvedConnectionUseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionResolutionView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionResolutionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ResolveConnectionDeclarationsRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::ResolveConnectionDeclarationsRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionBindingSelectionView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionBindingSelectionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ResolveConnectionDeclarationsResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::ResolveConnectionDeclarationsResponseOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

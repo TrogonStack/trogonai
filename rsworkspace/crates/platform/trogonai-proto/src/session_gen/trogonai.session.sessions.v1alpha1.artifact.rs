@@ -756,8 +756,6 @@ pub mod artifact_metadata {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::artifact_metadata::Source;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::artifact_metadata::Source as SourceView;
 }
 /// StoredArtifact is the source arm for an artifact whose bytes were durably stored.
 #[derive(Clone, PartialEq, Default)]

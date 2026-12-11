@@ -569,8 +569,6 @@ pub mod connector_credential_use {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::connector_credential_use::Binding;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::connector_credential_use::Binding as BindingView;
 }
 /// A newly admitted invocation can request ordinary acquisition or replace a
 /// credential the provider explicitly rejected during an earlier invocation.
@@ -839,8 +837,6 @@ pub mod acquisition_purpose {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::acquisition_purpose::Purpose;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::acquisition_purpose::Purpose as PurposeView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

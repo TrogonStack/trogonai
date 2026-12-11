@@ -2369,8 +2369,6 @@ pub mod connect_target {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::connect_target::Method;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::connect_target::Method as MethodView;
 }
 /// Transient sensitive reply only. Never part of an event, snapshot, request
 /// receipt, cache, trace, error, audit fact or status/list response.

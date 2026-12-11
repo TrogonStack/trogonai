@@ -18,14 +18,6 @@ include!("trogonai.decider.v1.faults.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.decider.v1.decide_request.__view.rs");
-        include!("trogonai.decider.v1.decided_event.__view.rs");
-        include!("trogonai.decider.v1.decide_response.__view.rs");
-        include!("trogonai.decider.v1.faults.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__DECIDE_REQUEST_JSON_ANY);
@@ -46,69 +38,5 @@ pub mod __buffa {
         reg.register_json_any(super::__PRINCIPAL_UNAUTHORIZED_ERROR_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::DecideRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::DecideRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DecidedEventView;
-#[doc(inline)]
-pub use self::__buffa::view::DecidedEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DecideResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::DecideResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CommandTypeUnroutableErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::CommandTypeUnroutableErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CommandRequestMalformedErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::CommandRequestMalformedErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::QueryUnroutableErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::QueryUnroutableErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::QueryRequestMalformedErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::QueryRequestMalformedErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ExpectedRevisionUnsatisfiableErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::ExpectedRevisionUnsatisfiableErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::StreamWriteConflictErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::StreamWriteConflictErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GuestFaultErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::GuestFaultErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GuestDeadlineExceededErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::GuestDeadlineExceededErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::StorageUnavailableErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::StorageUnavailableErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::HostInternalErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::HostInternalErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AdmissionLimitReachedErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::AdmissionLimitReachedErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PrincipalMissingErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::PrincipalMissingErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PrincipalUnauthorizedErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::PrincipalUnauthorizedErrorOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

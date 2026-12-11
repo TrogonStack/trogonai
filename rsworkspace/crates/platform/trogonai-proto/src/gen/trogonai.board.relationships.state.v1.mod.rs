@@ -15,11 +15,6 @@ include!("trogonai.board.relationships.state.v1.state.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.relationships.state.v1.state.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__ISSUE_GRAPH_SNAPSHOT_JSON_ANY);
@@ -29,25 +24,5 @@ pub mod __buffa {
         reg.register_json_any(super::__RELATED_ENTRY_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::IssueGraphSnapshotView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueGraphSnapshotOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ParentEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::ParentEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ChildrenEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::ChildrenEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::BlockerEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::BlockerEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RelatedEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::RelatedEntryOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

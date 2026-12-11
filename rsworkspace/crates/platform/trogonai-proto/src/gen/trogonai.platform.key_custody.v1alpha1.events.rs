@@ -570,8 +570,6 @@ pub mod key_backend_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::key_backend_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::key_backend_event::Event as EventView;
 }
 /// Genesis facts only. Fold starts the registration pending validation,
 /// ENABLED, with unknown health.
@@ -1959,8 +1957,6 @@ pub mod default_key_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::default_key_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::default_key_event::Event as EventView;
 }
 /// Policy for future envelopes of the purpose. Existing envelopes keep the KeyRef
 /// stored with them.

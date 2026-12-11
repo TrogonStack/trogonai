@@ -677,8 +677,6 @@ pub mod callback_handoff_reply {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::callback_handoff_reply::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::callback_handoff_reply::Result as ResultView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize)]
@@ -1162,8 +1160,6 @@ pub mod claimed_callback_handoff {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::claimed_callback_handoff::Outcome;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::claimed_callback_handoff::Outcome as OutcomeView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

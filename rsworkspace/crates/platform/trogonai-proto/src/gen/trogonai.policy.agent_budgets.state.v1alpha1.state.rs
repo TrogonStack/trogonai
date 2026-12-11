@@ -267,8 +267,6 @@ pub mod state {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::state::State;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::state::State as StateView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

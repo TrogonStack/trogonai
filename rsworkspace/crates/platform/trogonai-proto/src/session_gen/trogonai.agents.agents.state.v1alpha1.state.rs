@@ -269,8 +269,6 @@ pub mod state {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::state::State;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::state::State as StateView;
 }
 /// Retain every exact revision to prove revert targets and prevent a proposal
 /// from activating again after reverts or lifecycle changes. The highest key is

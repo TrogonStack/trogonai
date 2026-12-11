@@ -22,23 +22,6 @@ include!("trogonai.files.types.v1alpha1.viewer_ref.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.files.types.v1alpha1.digest.__view.rs");
-        include!("trogonai.files.types.v1alpha1.claim_check.__view.rs");
-        include!("trogonai.files.types.v1alpha1.declared_file.__view.rs");
-        include!("trogonai.files.types.v1alpha1.file_import_id.__view.rs");
-        include!("trogonai.files.types.v1alpha1.provider_file_ref.__view.rs");
-        include!("trogonai.files.types.v1alpha1.provider_location.__view.rs");
-        include!("trogonai.files.types.v1alpha1.requester_ref.__view.rs");
-        include!("trogonai.files.types.v1alpha1.viewer_ref.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.files.types.v1alpha1.provider_file_ref.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -59,49 +42,5 @@ pub mod __buffa {
         reg.register_json_any(super::__VIEWER_REF_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::DigestView;
-#[doc(inline)]
-pub use self::__buffa::view::DigestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::StorageLocatorView;
-#[doc(inline)]
-pub use self::__buffa::view::StorageLocatorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ClaimCheckView;
-#[doc(inline)]
-pub use self::__buffa::view::ClaimCheckOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DeclaredFileView;
-#[doc(inline)]
-pub use self::__buffa::view::DeclaredFileOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportIdView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderFileRefView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderFileRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SlackFileRefView;
-#[doc(inline)]
-pub use self::__buffa::view::SlackFileRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GitHubReleaseAssetRefView;
-#[doc(inline)]
-pub use self::__buffa::view::GitHubReleaseAssetRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderLocationView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderLocationOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RequesterRefView;
-#[doc(inline)]
-pub use self::__buffa::view::RequesterRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ViewerRefView;
-#[doc(inline)]
-pub use self::__buffa::view::ViewerRefOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

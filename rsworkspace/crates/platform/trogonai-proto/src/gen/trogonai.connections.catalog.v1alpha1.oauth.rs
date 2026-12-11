@@ -1858,8 +1858,6 @@ pub mod o_auth_profile {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::o_auth_profile::Endpoints;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::o_auth_profile::Endpoints as EndpointsView;
 }
 /// Endpoints a release declares. Each is an HTTPS URL with no user info, query
 /// or fragment, and each host must be among the release's egress hosts.

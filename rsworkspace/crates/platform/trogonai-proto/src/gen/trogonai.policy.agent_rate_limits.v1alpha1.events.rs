@@ -336,6 +336,4 @@ pub mod agent_rate_limit_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::agent_rate_limit_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::agent_rate_limit_event::Event as EventView;
 }

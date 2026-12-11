@@ -511,8 +511,6 @@ pub mod pull_watcher_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::pull_watcher_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::pull_watcher_event::Event as EventView;
 }
 /// Registered records a new or refreshed watcher registration.
 #[derive(Clone, PartialEq, Default)]
@@ -2360,8 +2358,6 @@ pub mod match_change {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::match_change::Change;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::match_change::Change as ChangeView;
 }
 /// WakeReserved defers the next wake attempt.
 #[derive(Clone, PartialEq, Default)]
@@ -3397,6 +3393,4 @@ pub mod inbox_change {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::inbox_change::Change;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::inbox_change::Change as ChangeView;
 }

@@ -264,8 +264,6 @@ pub mod state {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::state::State;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::state::State as StateView;
 }
 /// Every binding is retained, including revoked history, so IDs cannot be reused.
 /// At most one binding is active. Multiple draining bindings are legal after

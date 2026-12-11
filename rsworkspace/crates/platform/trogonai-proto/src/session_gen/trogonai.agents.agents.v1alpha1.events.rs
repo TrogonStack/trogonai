@@ -573,6 +573,4 @@ pub mod agent_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::agent_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::agent_event::Event as EventView;
 }

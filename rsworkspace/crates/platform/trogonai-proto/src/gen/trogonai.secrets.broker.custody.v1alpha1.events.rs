@@ -1303,6 +1303,4 @@ pub mod custody_operation_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::custody_operation_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::custody_operation_event::Event as EventView;
 }
