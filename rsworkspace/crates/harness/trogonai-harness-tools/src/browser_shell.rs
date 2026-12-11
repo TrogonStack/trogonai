@@ -120,6 +120,7 @@ impl BrowserWorkspaceShell {
                 input_schema: input_schema().to_json(),
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::CommandCwd,
+                permission_category: None,
             },
             commands,
         }

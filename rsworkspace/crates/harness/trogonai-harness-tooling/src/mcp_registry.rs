@@ -97,6 +97,7 @@ impl DynamicMcpTool {
                 input_schema: empty_object_schema(),
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::default(),
+                permission_category: None,
             },
             caller,
         }

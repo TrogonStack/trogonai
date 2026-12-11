@@ -69,6 +69,7 @@ fn registry() -> Registry {
             input_schema: serde_json::json!({}),
             risk: ToolRisk::Irreversible,
             permission_target: PermissionTarget::PathCreateParent,
+            permission_category: None,
         })))
         .expect("the registry is empty");
     registry
@@ -364,6 +365,7 @@ fn making() -> Making {
         input_schema: serde_json::json!({}),
         risk: ToolRisk::Reversible,
         permission_target: PermissionTarget::PathCreateParent,
+        permission_category: None,
     })
 }
 
@@ -401,6 +403,7 @@ fn a_tool_that_makes_no_directory_never_bypasses_a_reviewer() {
         input_schema: serde_json::json!({}),
         risk: ToolRisk::Irreversible,
         permission_target: PermissionTarget::PathCreateParent,
+        permission_category: None,
     });
 
     assert!(!bypasses(&writing, "build/artifacts"));

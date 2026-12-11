@@ -31,6 +31,7 @@ impl Installer {
                 input_schema: serde_json::json!({}),
                 permission_target: PermissionTarget::default(),
                 risk: ToolRisk::Irreversible,
+                permission_category: None,
             },
             fails,
         }

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::pattern::GlobPattern;
 pub use crate::permission_mode::PermissionMode;
+pub use crate::permission_name::{PermissionName, PermissionSubject};
 pub use crate::rule_decision::RuleDecision;
 use crate::tool_spec::{ToolContext, ToolSpec};
 

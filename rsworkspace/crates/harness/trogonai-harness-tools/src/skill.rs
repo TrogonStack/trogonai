@@ -209,6 +209,7 @@ impl SkillTool {
                 .to_value(),
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             managed_skills_dir: managed_skills_dir.into(),
             policy,

@@ -63,6 +63,7 @@ pub fn registry() -> Registry {
                 }),
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::PathCreateParent,
+                permission_category: None,
             },
         }))
         .expect("one tool cannot collide with itself")

@@ -350,6 +350,7 @@ fn a_second_tool_step_runs_while_the_first_successful_tail_is_stalled() {
         input_schema: serde_json::json!({"type":"object","properties":{"key":{"type":"string"}},"required":["key"]}),
         risk: ToolRisk::ReadOnly,
         permission_target: PermissionTarget::ToolName,
+        permission_category: None,
     });
     let mut first = block_on(provider.stream(request.clone())).unwrap();
     let completion = finish(&mut first);

@@ -143,15 +143,9 @@ impl RuleGate {
             let Some(root) = context.primary_root().and_then(|path| WorkspaceRoot::new(path).ok()) else {
                 return (RuleDecision::Deny, None);
             };
-            crate::rule_match::rule_for(
-                self.rules(),
-                &root,
-                &spec.name,
-                &crate::target::CallTarget::new(path),
-                kind,
-            )
+            crate::rule_match::rule_for(self.rules(), &root, spec, &crate::target::CallTarget::new(path), kind)
         } else {
-            self.rules().rule_for_tool(&spec.name, path)
+            self.rules().rule_for_tool(spec, path)
         };
         (rule.map_or(RuleDecision::None, PermissionRule::decision), rule)
     }
@@ -295,10 +289,7 @@ impl PermissionGate for RuleGate {
         if decision == RuleDecision::Deny {
             return Read::Deny;
         }
-        if decision == RuleDecision::Allow
-            || self.grants.allows(&spec.name, path)
-            || self.local_grants.allows(&spec.name, path)
-        {
+        if decision == RuleDecision::Allow || self.grants.allows(spec, path) || self.local_grants.allows(spec, path) {
             return Read::Allow;
         }
         match decision {
@@ -363,7 +354,7 @@ impl PermissionGate for RuleGate {
                 RuleDecision::Allow => {}
                 // A grant answers an `ask` rule for the target it names, and only
                 // for that one. Another target still has to earn its own answer.
-                RuleDecision::Ask if self.grants.allows(&spec.name, target) => {}
+                RuleDecision::Ask if self.grants.allows(spec, target) => {}
                 RuleDecision::Ask => needs_asking = needs_asking.or(Some(target.to_owned())),
                 RuleDecision::None => authorized_by_rule = false,
             }
@@ -384,7 +375,7 @@ impl PermissionGate for RuleGate {
         }
         if targets
             .iter()
-            .all(|entry| self.grants.allows(&spec.name, entry.target.as_str()))
+            .all(|entry| self.grants.allows(spec, entry.target.as_str()))
         {
             return PermissionDecision::allow(format!(
                 "approved earlier this session for {}",

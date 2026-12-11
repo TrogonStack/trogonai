@@ -74,6 +74,7 @@ fn spec(name: &str, schema: Value) -> ToolSpec {
         input_schema: schema,
         risk: trogonai_harness_contracts::ToolRisk::ReadOnly,
         permission_target: trogonai_harness_contracts::PermissionTarget::ToolName,
+        permission_category: None,
     }
 }
 

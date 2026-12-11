@@ -609,6 +609,7 @@ fn empty_tool_failure_reaches_the_next_provider_request_with_meaningful_text() {
             input_schema: serde_json::json!({"type":"object"}),
             risk: trogonai_harness_contracts::ToolRisk::ReadOnly,
             permission_target: trogonai_harness_contracts::PermissionTarget::ToolName,
+            permission_category: None,
         })))
         .unwrap();
     let agent = Agent::new(

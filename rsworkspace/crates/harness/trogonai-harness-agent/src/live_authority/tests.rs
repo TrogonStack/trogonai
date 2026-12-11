@@ -91,6 +91,7 @@ fn any_other_call_is_read_under_the_target_its_tool_declares() {
         &CallPermissionIdentity::Named {
             name: ToolName::new("read_file").expect("a static tool name"),
             target: PermissionTarget::PathExisting,
+            category: None,
         },
         "/w/note.txt",
     );

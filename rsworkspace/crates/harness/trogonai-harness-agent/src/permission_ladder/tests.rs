@@ -102,6 +102,7 @@ fn registry() -> Registry {
                 input_schema: serde_json::json!({}),
                 permission_target: PermissionTarget::PathCreateParent,
                 risk: ToolRisk::Irreversible,
+                permission_category: None,
             },
         }))
         .expect("a distinct name");
@@ -113,6 +114,7 @@ fn registry() -> Registry {
                 input_schema: serde_json::json!({}),
                 permission_target: PermissionTarget::PathExisting,
                 risk: ToolRisk::ReadOnly,
+                permission_category: None,
             },
         }))
         .expect("a distinct name");

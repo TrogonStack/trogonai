@@ -113,6 +113,7 @@ fn advertised_tools_drop_the_nested_subagent_entry() {
             input_schema: serde_json::json!({}),
             risk: ToolRisk::ReadOnly,
             permission_target: PermissionTarget::ToolName,
+            permission_category: None,
         },
         ToolSpec {
             name: ToolName::new("subagent").expect("name"),
@@ -120,6 +121,7 @@ fn advertised_tools_drop_the_nested_subagent_entry() {
             input_schema: serde_json::json!({}),
             risk: ToolRisk::ReadOnly,
             permission_target: PermissionTarget::ToolName,
+            permission_category: None,
         },
     ];
     assert_eq!(without_subagent_tools(&tools).len(), 1);

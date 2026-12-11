@@ -37,6 +37,7 @@ impl Described {
                 input_schema: json!({}),
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             presentation,
             commands: false,

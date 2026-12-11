@@ -185,6 +185,7 @@ fn progress_snapshot_reopen_delivers_each_original_tool_image_to_the_fresh_provi
             input_schema: serde_json::json!({"type":"object"}),
             risk: ToolRisk::ReadOnly,
             permission_target: PermissionTarget::default(),
+            permission_category: None,
         },
         calls: AtomicUsize::new(0),
         store: store.clone(),

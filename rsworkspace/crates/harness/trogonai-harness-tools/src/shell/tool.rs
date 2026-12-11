@@ -74,6 +74,7 @@ impl ShellTool {
                 input_schema: schema::input_schema().to_json(),
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             runtime: None,
             authority: None,
@@ -330,6 +331,7 @@ pub fn shell_process_only_spec() -> ToolSpec {
         input_schema: schema::process_input_schema().to_json(),
         risk: ToolRisk::Reversible,
         permission_target: PermissionTarget::ToolName,
+        permission_category: None,
     }
 }
 

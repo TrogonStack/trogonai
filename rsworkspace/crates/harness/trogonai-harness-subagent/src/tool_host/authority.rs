@@ -111,10 +111,11 @@ pub fn capture_host_authority(policy: CapabilityPolicy<'_>, capabilities: HostCa
 pub fn admitted_tool_names(policy: CapabilityPolicy<'_>, rules: &PermissionRuleSet) -> Vec<ToolName> {
     policy
         .tools
-        .names()
-        .filter(|name| policy.mode.allows(policy.tools, name))
-        .filter(|name| !rules.denies_all_targets_for_tool(name))
-        .cloned()
+        .tools()
+        .map(|tool| tool.spec())
+        .filter(|spec| policy.mode.allows(policy.tools, &spec.name))
+        .filter(|spec| !rules.denies_all_targets_for_tool(*spec))
+        .map(|spec| spec.name.clone())
         .collect()
 }
 

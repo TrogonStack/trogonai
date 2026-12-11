@@ -58,6 +58,7 @@ fn declared(name: &str, commands: bool) -> Arc<dyn Tool> {
             } else {
                 PermissionTarget::ToolName
             },
+            permission_category: None,
         },
         commands,
     })
