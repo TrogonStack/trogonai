@@ -103,7 +103,16 @@ local_path_override(
 # Bazel resolves a tool only when a target uses it.
 mise = use_extension("@mise-bazel//mise:extensions.bzl", "mise")
 mise.config(file = "//.config/mise:config.toml")
-use_repo(mise, "mise", "mise_go", "mise_node", "mise_rust")
+
+# The Dylint driver links rustc_private crates, which only a nightly toolchain
+# with rustc-dev ships. It is selected by --@rules_rust//rust/toolchain/channel
+# and never replaces the default toolchain.
+mise.rust_channel(
+    name = "mise_rust_nightly",
+    channel = "nightly",
+    version = "nightly-2026-04-16",
+)
+use_repo(mise, "mise", "mise_go", "mise_node", "mise_rust", "mise_rust_nightly")
 
 # Registered before the toolchains that rules_nodejs declares for itself, so
 # Bazel resolves Node.js to the mise install and never downloads one.
@@ -114,6 +123,12 @@ register_toolchains(
 
 rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
 rust.toolchain(versions = [])
+
+# Listed first so that it wins under the nightly channel; it matches no other.
+register_toolchains(
+    "@mise_rust_nightly//:rust_toolchain",
+    "@mise_rust_nightly//:cargo_toolchain",
+)
 
 register_toolchains(
     "@mise_rust//:rust_toolchain",
@@ -349,6 +364,40 @@ crate.from_cargo(
     ],
 )
 
+# The shared policy lints and the Dylint driver they link into, for the
+# //.config/bazel:dylint.bzl aspect. Its manifest lists the lint library's own
+# dependencies at the versions its tag pins.
+crate.from_cargo(
+    name = "dylint_crates",
+    cargo_lockfile = "//rsworkspace/dylints/driver:Cargo.lock",
+    host_tools = "@mise_rust//:ROOT",
+    manifests = ["//rsworkspace/dylints/driver:Cargo.toml"],
+    skip_cargo_lockfile_overwrite = True,
+    supported_platform_triples = [
+        "aarch64-apple-darwin",
+        "x86_64-unknown-linux-gnu",
+    ],
+)
+
+# dylint_internal's build script asks `rustc` on PATH whether it is a nightly,
+# which a Bazel action's PATH does not hold. The driver toolchain always is one.
+crate.annotation(
+    crate = "dylint_internal",
+    gen_build_script = "off",
+    repositories = ["dylint_crates"],
+    rustc_flags = ["--cfg=nightly"],
+)
+
+# The lint library at the tag rsworkspace/Cargo.toml names under
+# [workspace.metadata.dylint], built as an rlib instead of the cdylib Dylint loads.
+http_archive(
+    name = "trogon_dylint_lints",
+    build_file = "//rsworkspace/dylints/driver:trogon_dylint_lints.BUILD.bazel",
+    sha256 = "3674b6af0bd26945a8a18fe048cf0c20d4ce2466e03cff7caa467b68b29c03ae",
+    strip_prefix = "rusty-monorepo-trogon_dylint_lints-v0.1.0",
+    urls = ["https://github.com/TrogonStack/rusty-monorepo/archive/refs/tags/trogon_dylint_lints%40v0.1.0.tar.gz"],
+)
+
 # The decider components under rsworkspace/wasm-components build for wasm32,
 # where the workspace resolution above does not fit: it unifies features across
 # every member, which pulls host-only dependencies into the guest. This one
@@ -519,7 +568,7 @@ crate.spec(
     repositories = ["crates_wasm"],
     version = "=1.8.2",
 )
-use_repo(crate, "crates", "crates_wasm")
+use_repo(crate, "crates", "crates_wasm", "dylint_crates")
 
 # Every Rust BUILD.bazel calls workspace_crate(), which reads its targets,
 # features, and workspace dependencies from this repository. It runs

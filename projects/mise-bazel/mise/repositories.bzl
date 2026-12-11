@@ -214,6 +214,8 @@ def _mise_rust_impl(rctx):
     rctx.file("ROOT", "rust{}\n".format(version))
     rctx.template("BUILD.bazel", rctx.attr._build, substitutions = {
         "%{rust_version}": version,
+        "%{channel}": rctx.attr.channel,
+        "%{target_settings}": repr([] if rctx.attr.channel == "stable" else ["@rules_rust//rust/toolchain/channel:" + rctx.attr.channel]),
         "%{rust_triple}": host.triple,
         "%{constraints}": repr(host.constraints),
         "%{dylib_ext}": host.dylib_ext,
@@ -266,6 +268,7 @@ mise_rust = repository_rule(
     implementation = _mise_rust_impl,
     attrs = _INSTALLED | {
         "targets": attr.string_list(),
+        "channel": attr.string(default = "stable", values = ["stable", "beta", "nightly"]),
         "_build": attr.label(default = Label("//mise/private:rust.BUILD.bazel.tpl")),
     },
     environ = _ENVIRON,

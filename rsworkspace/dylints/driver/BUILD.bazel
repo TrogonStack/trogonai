@@ -1,0 +1,15 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+
+exports_files(["trogon_dylint_lints.BUILD.bazel"])
+
+# Built only under --config=dylint, which selects the nightly toolchain with
+# rustc-dev that `extern crate rustc_driver` needs.
+rust_binary(
+    name = "driver",
+    srcs = ["driver.rs"],
+    crate_name = "trogonai_dylint_driver",
+    edition = "2024",
+    tags = ["manual"],
+    visibility = ["//visibility:public"],
+    deps = ["@trogon_dylint_lints//:trogon_dylint_lints"],
+)

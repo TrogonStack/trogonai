@@ -44,6 +44,14 @@ build:lint --@rules_rust//rust/settings:clippy.toml=//rsworkspace:clippy.toml
 # Crate lint levels replace the aspect's default of denying warnings.
 build:lint --@rules_rust//rust/settings:clippy_flag=-Dwarnings
 
+# The Trogon policy lints (CI Dylint's lints) as a per-crate aspect. The driver
+# links rustc_private crates, so the whole graph builds with the nightly
+# toolchain that carries rustc-dev; it is cached separately from stable builds.
+build:dylint --keep_going
+build:dylint --aspects=//.config/bazel:dylint.bzl%dylint_aspect
+build:dylint --output_groups=dylint_checks
+build:dylint --@rules_rust//rust/toolchain/channel=nightly
+
 # CI runs the tests through `bazel coverage`, which also builds every target
 # that is not a test, so one command and one configuration cover both. Only the
 # repository's own Rust crates are instrumented, as `cargo cov` measures only
