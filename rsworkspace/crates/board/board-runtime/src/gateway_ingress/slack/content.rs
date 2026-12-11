@@ -4,6 +4,7 @@
 //! Everything here is a pure function of the event payload, so the translator
 //! stays deterministic and the executor only resolves Board ids.
 
+use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use chrono::{DateTime, SecondsFormat};
@@ -296,7 +297,8 @@ fn opens_block(line: &str) -> bool {
 /// fetching. Left out on purpose: a link to a file kept elsewhere
 /// (`is_external` or `mode: external`), whose bytes are not Slack's; a deleted
 /// file (`tombstone`); and one past a free workspace's history limit
-/// (`hidden_by_limit`). None of them is a file Slack serves.
+/// (`hidden_by_limit`). None of them is a file Slack serves. A file listed
+/// twice is kept once.
 pub(crate) fn attachments(team_id: &str, message: &SlackMessageEvent) -> Vec<Attachment> {
     if team_id.is_empty() || team_id.len() > MAX_TEAM_ID {
         return Vec::new();
@@ -306,6 +308,7 @@ pub(crate) fn attachments(team_id: &str, message: &SlackMessageEvent) -> Vec<Att
         message.channel.as_deref().unwrap_or_default(),
         message.ts.as_deref().unwrap_or_default()
     );
+    let mut seen = BTreeSet::new();
     message
         .files
         .iter()
@@ -317,6 +320,10 @@ pub(crate) fn attachments(team_id: &str, message: &SlackMessageEvent) -> Vec<Att
                 .id
                 .as_deref()
                 .filter(|id| valid_file_id(id))?;
+            // The same file listed twice is one attachment, kept where it first appears.
+            if !seen.insert(id) {
+                return None;
+            }
             let url = [file.url_private.as_deref(), file.permalink.as_deref()]
                 .into_iter()
                 .flatten()
