@@ -1,0 +1,43 @@
+edition = "2024";
+
+package trogonai.files.downloads.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "trogon/nats/micro/v1alpha1/options.proto";
+import "trogonai/files/types/v1alpha1/file_import_id.proto";
+import "trogonai/files/types/v1alpha1/requester_ref.proto";
+import "trogonai/files/types/v1alpha1/viewer_ref.proto";
+
+// Asks Files for a single-use ticket that lets a client read one stored
+// import from the download origin.
+message IssueFileDownloadRequest {
+  trogonai.files.types.v1alpha1.FileImportId file_import_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  // Board's attachment reference, which has to be in the import's requester
+  // set. Files does not decide whether the viewer may read it.
+  trogonai.files.types.v1alpha1.RequesterRef requester_ref = 2 [features.field_presence = LEGACY_REQUIRED];
+  // The person Board authorized, recorded in the ticket for audit.
+  trogonai.files.types.v1alpha1.ViewerRef viewer_ref = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// The ticket is a compact JWS (RFC 7515) with alg EdDSA over Ed25519. It is
+// valid until expires_at, for at most five minutes, and is single use.
+message IssueFileDownloadResponse {
+  string ticket = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1
+  ];
+  google.protobuf.Timestamp expires_at = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// The ticket-issuing surface. It is reached over the Files service's NATS
+// request/reply subject, not the download origin.
+service FileDownloads {
+  option (trogon.nats.micro.v1alpha1.service) = {
+    version: "0.1.0"
+    description: "Issues single-use file download tickets"
+    content_type: CONTENT_TYPE_PROTOBUF
+  };
+
+  rpc IssueFileDownload(IssueFileDownloadRequest) returns (IssueFileDownloadResponse);
+}

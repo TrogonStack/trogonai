@@ -2,4 +2,5 @@
 
 pub mod imports;
 
+pub use crate::r#gen::trogonai::files::downloads::v1alpha1 as downloads_v1alpha1;
 pub use crate::r#gen::trogonai::files::types::v1alpha1 as types_v1alpha1;

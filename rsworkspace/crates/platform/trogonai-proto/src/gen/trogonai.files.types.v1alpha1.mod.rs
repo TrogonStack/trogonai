@@ -3,10 +3,11 @@
 include!("trogonai.files.types.v1alpha1.declared_file.rs");
 include!("trogonai.files.types.v1alpha1.provider_file_ref.rs");
 include!("trogonai.files.types.v1alpha1.provider_location.rs");
-include!("trogonai.files.types.v1alpha1.digest.rs");
-include!("trogonai.files.types.v1alpha1.claim_check.rs");
 include!("trogonai.files.types.v1alpha1.file_import_id.rs");
 include!("trogonai.files.types.v1alpha1.requester_ref.rs");
+include!("trogonai.files.types.v1alpha1.viewer_ref.rs");
+include!("trogonai.files.types.v1alpha1.digest.rs");
+include!("trogonai.files.types.v1alpha1.claim_check.rs");
 #[allow(
     non_camel_case_types,
     dead_code,
@@ -27,10 +28,11 @@ pub mod __buffa {
         include!("trogonai.files.types.v1alpha1.declared_file.__view.rs");
         include!("trogonai.files.types.v1alpha1.provider_file_ref.__view.rs");
         include!("trogonai.files.types.v1alpha1.provider_location.__view.rs");
-        include!("trogonai.files.types.v1alpha1.digest.__view.rs");
-        include!("trogonai.files.types.v1alpha1.claim_check.__view.rs");
         include!("trogonai.files.types.v1alpha1.file_import_id.__view.rs");
         include!("trogonai.files.types.v1alpha1.requester_ref.__view.rs");
+        include!("trogonai.files.types.v1alpha1.viewer_ref.__view.rs");
+        include!("trogonai.files.types.v1alpha1.digest.__view.rs");
+        include!("trogonai.files.types.v1alpha1.claim_check.__view.rs");
         pub mod oneof {
             #[allow(unused_imports)]
             use super::*;
@@ -49,11 +51,12 @@ pub mod __buffa {
         reg.register_json_any(super::__SLACK_FILE_REF_JSON_ANY);
         reg.register_json_any(super::__GIT_HUB_RELEASE_ASSET_REF_JSON_ANY);
         reg.register_json_any(super::__PROVIDER_LOCATION_JSON_ANY);
+        reg.register_json_any(super::__FILE_IMPORT_ID_JSON_ANY);
+        reg.register_json_any(super::__REQUESTER_REF_JSON_ANY);
+        reg.register_json_any(super::__VIEWER_REF_JSON_ANY);
         reg.register_json_any(super::__DIGEST_JSON_ANY);
         reg.register_json_any(super::__STORAGE_LOCATOR_JSON_ANY);
         reg.register_json_any(super::__CLAIM_CHECK_JSON_ANY);
-        reg.register_json_any(super::__FILE_IMPORT_ID_JSON_ANY);
-        reg.register_json_any(super::__REQUESTER_REF_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -77,6 +80,18 @@ pub use self::__buffa::view::ProviderLocationView;
 #[doc(inline)]
 pub use self::__buffa::view::ProviderLocationOwnedView;
 #[doc(inline)]
+pub use self::__buffa::view::FileImportIdView;
+#[doc(inline)]
+pub use self::__buffa::view::FileImportIdOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::RequesterRefView;
+#[doc(inline)]
+pub use self::__buffa::view::RequesterRefOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ViewerRefView;
+#[doc(inline)]
+pub use self::__buffa::view::ViewerRefOwnedView;
+#[doc(inline)]
 pub use self::__buffa::view::DigestView;
 #[doc(inline)]
 pub use self::__buffa::view::DigestOwnedView;
@@ -88,13 +103,5 @@ pub use self::__buffa::view::StorageLocatorOwnedView;
 pub use self::__buffa::view::ClaimCheckView;
 #[doc(inline)]
 pub use self::__buffa::view::ClaimCheckOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportIdView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RequesterRefView;
-#[doc(inline)]
-pub use self::__buffa::view::RequesterRefOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;
