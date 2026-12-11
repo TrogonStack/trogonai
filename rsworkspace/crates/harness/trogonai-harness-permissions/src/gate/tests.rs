@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
-use trogonai_harness_contracts::{PermissionAction, PermissionTarget, ToolRisk};
+use trogonai_harness_contracts::mutation::MutationInput;
+use trogonai_harness_contracts::{PermissionAction, PermissionTarget, ToolError, ToolRisk};
 use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
 use trogonai_harness_types::{SessionId, ToolCallId, ToolName};
 use trogonai_harness_workspace::PathResolver;
@@ -219,8 +220,9 @@ fn full_gate(entries: &[(&str, &str, PermissionAction)], files: MemoryFileSystem
 /// `terminal` and `subagent` tools the composition layer adds), judged by a `full_gate` with no rule and no grant, so
 /// only each tool's own `requires_approval` answer decides it: a row is admitted exactly
 /// when it declares `requires_approval: false`. `write_file` and `edit_file` are covered
-/// too, even though they bypass the fallback entirely (`is_mutation_tool` routes them to
-/// `decide_mutation` instead, per `evaluate`'s own doc comment).
+/// too, even though they bypass the fallback entirely: they declare a file mutation, so
+/// dispatch asks [`PermissionGate::evaluate_file_mutation`], which judges the change in
+/// `decide_mutation` instead.
 #[test]
 fn the_shipped_registry_moves_exactly_skill_and_subagent() {
     fn files() -> MemoryFileSystem {
@@ -294,12 +296,17 @@ fn the_shipped_registry_moves_exactly_skill_and_subagent() {
     let mut admitted_despite_non_read_only_risk = Vec::new();
     for (name, risk, requires_approval, arguments) in cases {
         let gate = full_gate(&[], files());
-        let decision = futures_executor::block_on(gate.evaluate(
-            &spec(name, *risk),
-            *requires_approval,
-            arguments,
-            &context(PermissionMode::Auto),
-        ));
+        let spec = spec(name, *risk);
+        let context = context(PermissionMode::Auto);
+        let decision = futures_executor::block_on(async {
+            match declaration(name) {
+                Some(mutation) => {
+                    gate.evaluate_file_mutation(&spec, mutation, *requires_approval, arguments, &context)
+                        .await
+                }
+                None => gate.evaluate(&spec, *requires_approval, arguments, &context).await,
+            }
+        });
         // The fallback answers to `requires_approval` alone; every row's
         // expectation is exactly its own declared answer, not a
         // hand-picked subset.
@@ -360,13 +367,72 @@ fn mutation_gate(entries: &[(&str, &str, PermissionAction)], files: MemoryFileSy
     gate(entries).with_mutations(FileTargetPreparer::new(Arc::new(files)))
 }
 
-fn write(gate: &RuleGate, mode: PermissionMode, path: &str) -> PermissionDecision {
-    futures_executor::block_on(gate.evaluate(
-        &spec("write_file", ToolRisk::Irreversible),
+/// A tool's declaration that its calls replace a file's contents.
+struct DeclaresWrite;
+
+impl FileMutationTool for DeclaresWrite {
+    fn mutation_input(&self, arguments: &serde_json::Value) -> Result<MutationInput, ToolError> {
+        Ok(MutationInput::Write {
+            path: argument(arguments, "path")?,
+            content: argument(arguments, "content")?,
+        })
+    }
+}
+
+/// A tool's declaration that its calls replace one span of a file.
+struct DeclaresEdit;
+
+impl FileMutationTool for DeclaresEdit {
+    fn mutation_input(&self, arguments: &serde_json::Value) -> Result<MutationInput, ToolError> {
+        Ok(MutationInput::Edit {
+            path: argument(arguments, "path")?,
+            old_string: argument(arguments, "old_string")?,
+            new_string: argument(arguments, "new_string")?,
+        })
+    }
+}
+
+fn argument(arguments: &serde_json::Value, key: &str) -> Result<String, ToolError> {
+    arguments
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| ToolError::InvalidArguments(format!("missing `{key}`")))
+}
+
+/// What the shipped tools of these names declare.
+fn declaration(name: &str) -> Option<&'static dyn FileMutationTool> {
+    match name {
+        "write_file" => Some(&DeclaresWrite),
+        "edit_file" => Some(&DeclaresEdit),
+        _ => None,
+    }
+}
+
+fn mutate(
+    gate: &RuleGate,
+    name: &str,
+    mutation: &dyn FileMutationTool,
+    mode: PermissionMode,
+    arguments: serde_json::Value,
+) -> PermissionDecision {
+    futures_executor::block_on(gate.evaluate_file_mutation(
+        &spec(name, ToolRisk::Irreversible),
+        mutation,
         true,
-        &serde_json::json!({"path": path, "content": "hello"}),
+        &arguments,
         &context(mode),
     ))
+}
+
+fn write(gate: &RuleGate, mode: PermissionMode, path: &str) -> PermissionDecision {
+    mutate(
+        gate,
+        "write_file",
+        &DeclaresWrite,
+        mode,
+        serde_json::json!({"path": path, "content": "hello"}),
+    )
 }
 
 #[test]
@@ -474,12 +540,13 @@ fn a_write_missing_what_it_would_write_is_refused() {
         &[("edit", "**", PermissionAction::Allow)],
         MemoryFileSystem::new().with_file("/w/src/lib.rs", ""),
     );
-    let decision = futures_executor::block_on(gate.evaluate(
-        &spec("write_file", ToolRisk::Irreversible),
-        true,
-        &serde_json::json!({"path": "src/lib.rs"}),
-        &context(PermissionMode::Auto),
-    ));
+    let decision = mutate(
+        &gate,
+        "write_file",
+        &DeclaresWrite,
+        PermissionMode::Auto,
+        serde_json::json!({"path": "src/lib.rs"}),
+    );
     assert!(
         matches!(&decision, PermissionDecision::Deny { reason, .. } if reason.contains("`content`")),
         "{decision:?}"
@@ -492,12 +559,95 @@ fn an_edit_is_judged_by_the_file_it_replaces_a_span_of() {
         &[("edit", "src/**", PermissionAction::Allow)],
         MemoryFileSystem::new().with_file("/w/src/lib.rs", "hello"),
     );
+    let decision = mutate(
+        &gate,
+        "edit_file",
+        &DeclaresEdit,
+        PermissionMode::Auto,
+        serde_json::json!({"path": "src/lib.rs", "old_string": "hello", "new_string": "world"}),
+    );
+    assert!(decision.is_allowed(), "{decision:?}");
+}
+
+/// The declaration, not the name, is what the gate judges a change by: a host
+/// tool that declares an edit under another name answers to the same `edit`
+/// rules, over the same file, as `edit_file` does.
+#[test]
+fn a_tool_declaring_an_edit_under_another_name_is_judged_like_edit_file() {
+    let files = || MemoryFileSystem::new().with_file("/w/src/lib.rs", "hello");
+    let arguments = || serde_json::json!({"path": "src/lib.rs", "old_string": "hello", "new_string": "world"});
+
+    let allowed = mutation_gate(&[("edit", "src/**", PermissionAction::Allow)], files());
+    let decision = mutate(&allowed, "patch_file", &DeclaresEdit, PermissionMode::Auto, arguments());
+    assert!(decision.is_allowed(), "{decision:?}");
+
+    let denied = mutation_gate(&[("edit", "src/**", PermissionAction::Deny)], files());
+    let decision = mutate(&denied, "patch_file", &DeclaresEdit, PermissionMode::Auto, arguments());
+    assert!(
+        matches!(&decision, PermissionDecision::Deny { reason, .. } if reason.contains("patch_file on /w/src/lib.rs")),
+        "{decision:?}"
+    );
+
+    let unanswered = mutation_gate(&[], files());
+    let decision = mutate(
+        &unanswered,
+        "patch_file",
+        &DeclaresEdit,
+        PermissionMode::Auto,
+        arguments(),
+    );
+    assert!(
+        matches!(&decision, PermissionDecision::Ask { reason, .. } if reason.contains("/w/src/lib.rs")),
+        "{decision:?}"
+    );
+}
+
+/// A tool that declares no file mutation is judged as an ordinary call, even
+/// when it carries a mutation tool's name and the gate could judge changes: a
+/// change nobody answered would be asked about, while an ordinary call nobody
+/// answered falls back to the tool's own posture.
+#[test]
+fn a_tool_named_like_a_mutation_without_declaring_one_is_an_ordinary_call() {
+    let gate = mutation_gate(&[], MemoryFileSystem::new().with_file("/w/src/lib.rs", ""));
     let decision = futures_executor::block_on(gate.evaluate(
-        &spec("edit_file", ToolRisk::Irreversible),
+        &spec("write_file", ToolRisk::Irreversible),
         true,
-        &serde_json::json!({"path": "src/lib.rs", "old_string": "hello", "new_string": "world"}),
+        &serde_json::json!({"path": "src/lib.rs", "content": "hello"}),
         &context(PermissionMode::Auto),
     ));
+    assert!(
+        matches!(&decision, PermissionDecision::Deny { reason, .. } if reason.contains("no rule permits it")),
+        "{decision:?}"
+    );
+}
+
+/// Without a preparer there is no proof to judge a declared change against, so
+/// the gate refuses it as needing the contract, which is what admits it once
+/// the exact change has been prepared and approved.
+#[test]
+fn a_declared_change_a_gate_cannot_prepare_needs_the_mutation_contract() {
+    let gate = gate(&[("edit", "**", PermissionAction::Allow)]);
+    let arguments = || serde_json::json!({"path": "src/lib.rs", "old_string": "a", "new_string": "b"});
+
+    let decision = mutate(&gate, "patch_file", &DeclaresEdit, PermissionMode::Auto, arguments());
+    assert!(
+        matches!(
+            &decision,
+            PermissionDecision::Deny { reason, denial: DenialReason::PermissionRequired, rule: None }
+                if reason == "patch_file is authorized through the file mutation contract, not by target"
+        ),
+        "{decision:?}"
+    );
+    let decision = futures_executor::block_on(gate.evaluate_file_mutation_execution(
+        &spec("patch_file", ToolRisk::Irreversible),
+        &DeclaresEdit,
+        true,
+        &arguments(),
+        &context(PermissionMode::Auto),
+    ));
+    assert!(!decision.is_allowed(), "{decision:?}");
+
+    let decision = mutate(&gate, "patch_file", &DeclaresEdit, PermissionMode::Yolo, arguments());
     assert!(decision.is_allowed(), "{decision:?}");
 }
 

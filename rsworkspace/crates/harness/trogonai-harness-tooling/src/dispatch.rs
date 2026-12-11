@@ -17,8 +17,8 @@ use trogonai_harness_host::claim_guard::{ClaimWait, GuardError, retain_current};
 use trogonai_harness_host::handoff::{HandoffError, HandoffStore, WorkerClaim};
 
 use trogonai_harness_contracts::{
-    AdmittedToolInvocation, DenialReason, PermissionDecision, PermissionDenied, PermissionGate, PermissionMode,
-    ReadTracker, Tool, ToolContext, ToolError, ToolObservations, ToolOutcome, ToolSpec,
+    AdmittedToolInvocation, DenialReason, FileMutationTool, PermissionDecision, PermissionDenied, PermissionGate,
+    PermissionMode, ReadTracker, Tool, ToolContext, ToolError, ToolObservations, ToolOutcome, ToolSpec,
 };
 use trogonai_harness_types::{
     DurableToolText, ToolCall, ToolCallId, ToolImage, ToolOutputFragment, ToolReadEvidence, ToolResultMemory,
@@ -29,7 +29,7 @@ use trogonai_harness_types::ToolName;
 
 use trogonai_harness_host::trace::{TraceContext, Tracer, terminal_preview};
 use trogonai_harness_host::trace_event;
-use trogonai_harness_permissions::{WEB_SEARCH_PERMISSION, mutates_the_filesystem};
+use trogonai_harness_permissions::WEB_SEARCH_PERMISSION;
 use trogonai_harness_text::mask_secrets;
 
 use crate::limits::OutputLimit;
@@ -145,6 +145,36 @@ impl PermissionGate for AdmittedCallGate {
         let decision = self
             .inner
             .evaluate_execution(spec, requires_approval, arguments, context)
+            .await;
+        self.settle(decision, spec, arguments, context)
+    }
+
+    async fn evaluate_file_mutation(
+        &self,
+        spec: &ToolSpec,
+        mutation: &dyn FileMutationTool,
+        requires_approval: bool,
+        arguments: &serde_json::Value,
+        context: &ToolContext,
+    ) -> PermissionDecision {
+        let decision = self
+            .inner
+            .evaluate_file_mutation(spec, mutation, requires_approval, arguments, context)
+            .await;
+        self.settle(decision, spec, arguments, context)
+    }
+
+    async fn evaluate_file_mutation_execution(
+        &self,
+        spec: &ToolSpec,
+        mutation: &dyn FileMutationTool,
+        requires_approval: bool,
+        arguments: &serde_json::Value,
+        context: &ToolContext,
+    ) -> PermissionDecision {
+        let decision = self
+            .inner
+            .evaluate_file_mutation_execution(spec, mutation, requires_approval, arguments, context)
             .await;
         self.settle(decision, spec, arguments, context)
     }
@@ -407,15 +437,24 @@ impl Dispatcher {
             )));
         }
 
-        let decision = match self
-            .permission_decision(
-                &call.name,
-                context,
-                self.gate
-                    .evaluate(tool.spec(), tool.requires_approval(), &arguments, context),
-            )
-            .await
-        {
+        // The tool's declaration, never its name, is what makes this call a
+        // change to a file, so it is what the gate is asked to judge.
+        let mutation = tool.file_mutation();
+        let admitted = async {
+            match mutation {
+                Some(mutation) => {
+                    self.gate
+                        .evaluate_file_mutation(tool.spec(), mutation, tool.requires_approval(), &arguments, context)
+                        .await
+                }
+                None => {
+                    self.gate
+                        .evaluate(tool.spec(), tool.requires_approval(), &arguments, context)
+                        .await
+                }
+            }
+        };
+        let decision = match self.permission_decision(&call.name, context, admitted).await {
             Ok(decision) => decision,
             Err(refusal) => return Admission::Refused(refusal),
         };
@@ -423,13 +462,18 @@ impl Dispatcher {
             return Admission::Refused(Box::new(refusal));
         }
 
-        if mutates_the_filesystem(call.name.as_str()) {
+        if let Some(mutation) = mutation {
             let decision = match self
                 .permission_decision(
                     &call.name,
                     context,
-                    self.gate
-                        .evaluate_execution(tool.spec(), tool.requires_approval(), &arguments, context),
+                    self.gate.evaluate_file_mutation_execution(
+                        tool.spec(),
+                        mutation,
+                        tool.requires_approval(),
+                        &arguments,
+                        context,
+                    ),
                 )
                 .await
             {

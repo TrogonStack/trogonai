@@ -252,8 +252,8 @@ impl TurnCallPermission<'_> {
         let target = judgement.target(&call.name, &arguments).await;
         let workspace_root = self.scope.primary().as_path();
         let target_class = match &target {
-            Ok(resolved) => classify_permission_target(&call.name, Ok(resolved.as_str()), workspace_root),
-            Err(CallTargetError::Target(error)) => classify_permission_target(&call.name, Err(error), workspace_root),
+            Ok(resolved) => classify_permission_target(Ok(resolved.as_str()), workspace_root),
+            Err(CallTargetError::Target(error)) => classify_permission_target(Err(error), workspace_root),
             Err(_) => TargetClass::Unknown,
         };
         let (grants_snapshot, local_grant_count) = {

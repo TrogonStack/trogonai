@@ -373,11 +373,15 @@ fn deny_covers_pattern(deny: &GlobPattern, exception: &GlobPattern) -> bool {
         })
 }
 
-/// Whether calls to this tool change what is on disk.
+/// Whether the reference's name rule calls this tool one that changes what is on disk.
 ///
 /// Keyed on the advertised tool name rather than on a tool's risk classification, because the
 /// question is narrower than "does this have effects": a tool that posts to the network is
 /// irreversible and changes nothing a person can look at afterwards in their editor.
+///
+/// Kept so the parity fixtures can pin the reference's answer. No gate decision reads it:
+/// dispatch asks the tool's [`file_mutation`](trogonai_harness_contracts::Tool::file_mutation)
+/// declaration, so a host tool that declares a change under another name is judged as one.
 #[must_use]
 pub fn mutates_the_filesystem(tool: &str) -> bool {
     matches!(tool, "write_file" | "edit_file")

@@ -115,6 +115,8 @@ fn registry() -> Registry {
         Declared::new("run_command", PermissionTarget::CommandCwd).running_commands(),
         Declared::new("write_file", PermissionTarget::PathCreateParent).writing_files(),
         Declared::new("list_files", PermissionTarget::PathExisting).named_by_a_path(),
+        Declared::new("save_note", PermissionTarget::PathCreateParent).writing_files(),
+        Declared::new("edit_file", PermissionTarget::PathExisting).named_by_a_path(),
     ] {
         registry
             .register(Arc::new(tool) as Arc<dyn Tool>)
@@ -263,6 +265,25 @@ fn a_change_to_a_file_is_keyed_by_the_change_and_not_by_the_call() {
         line.contains("preimage=") && line.contains("after="),
         "the line names both sides of the change: {line}"
     );
+}
+
+#[test]
+fn a_tool_declaring_a_change_under_another_name_is_keyed_by_the_change() {
+    let action = unruled("save_note", &writing("after\n"));
+
+    assert_eq!(action.key.kind(), RuleKind::FileMutation);
+    let line = shown(&action);
+    assert!(
+        line.contains("preimage=") && line.contains("after="),
+        "the line names both sides of the change: {line}"
+    );
+}
+
+#[test]
+fn a_tool_named_like_a_change_without_declaring_one_is_keyed_by_what_it_names() {
+    let action = unruled("edit_file", &serde_json::json!({ "path": "note.txt" }));
+
+    assert_eq!(action.key.kind(), RuleKind::StructuredTool);
 }
 
 #[test]

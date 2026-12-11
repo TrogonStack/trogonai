@@ -68,6 +68,16 @@ impl Registry {
         self.tools.get(name)
     }
 
+    /// Whether the tool registered under this name declares its calls a change to a file.
+    ///
+    /// The declaration is the only thing that makes a call a file mutation. A tool's name
+    /// says nothing either way: a host tool may declare an edit under any name, and a tool
+    /// that happens to be called `write_file` without declaring one is an ordinary call.
+    #[must_use]
+    pub fn declares_file_mutation(&self, name: &ToolName) -> bool {
+        self.get(name).is_some_and(|tool| tool.file_mutation().is_some())
+    }
+
     /// Makes a local call explicit before it is stored or admitted.
     ///
     /// Provider-executed and malformed calls retain their original evidence.

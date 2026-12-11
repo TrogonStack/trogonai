@@ -136,6 +136,43 @@ impl FileMutationTool for Writing {
     }
 }
 
+/// A tool that declares an edit to a file under a name the harness does not ship.
+struct Patching {
+    spec: ToolSpec,
+}
+
+#[async_trait(?Send)]
+impl Tool for Patching {
+    fn spec(&self) -> &ToolSpec {
+        &self.spec
+    }
+
+    async fn call(&self, _arguments: serde_json::Value, _context: &ToolContext) -> Result<ToolOutcome, ToolError> {
+        Ok(ToolOutcome::text(""))
+    }
+
+    fn file_mutation(&self) -> Option<&dyn FileMutationTool> {
+        Some(self)
+    }
+}
+
+impl FileMutationTool for Patching {
+    fn mutation_input(&self, arguments: &serde_json::Value) -> Result<MutationInput, ToolError> {
+        let text = |field: &str| {
+            arguments
+                .get(field)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| ToolError::InvalidArguments(format!("{field} is required")))
+        };
+        Ok(MutationInput::Edit {
+            path: text("path")?,
+            old_string: text("old_string")?,
+            new_string: text("new_string")?,
+        })
+    }
+}
+
 /// The answers a loop gives about a call.
 #[derive(Default)]
 struct Answers {
@@ -230,6 +267,11 @@ pub(crate) fn registry() -> Registry {
     registry
         .register(Arc::new(Writing {
             spec: spec("write_file", PermissionTarget::PathCreateParent),
+        }) as Arc<dyn Tool>)
+        .expect("distinct names");
+    registry
+        .register(Arc::new(Patching {
+            spec: spec("patch_file", PermissionTarget::PathExisting),
         }) as Arc<dyn Tool>)
         .expect("distinct names");
     registry

@@ -9,7 +9,6 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use serde_json::Value;
-use trogonai_harness_contracts::mutation::is_mutation_tool;
 use trogonai_harness_contracts::{LabelArgKind, Tool};
 use trogonai_harness_text::{TerminalSafe, clipped_label};
 use trogonai_harness_types::{ResolvedDisplayTarget, ToolCall, ToolName, WebFetchProgress, WebSearchProgress};
@@ -136,10 +135,9 @@ impl<'a> ActionInput<'a> {
             return Ok(line);
         }
 
-        if is_mutation_tool(name) {
-            let Some(tool) = self.registry.get(&call.name) else {
-                return Ok(working_on(name));
-            };
+        if let Some(tool) = self.registry.get(&call.name)
+            && tool.file_mutation().is_some()
+        {
             let presentation = tool.presentation();
             let path = self.file_display_path.unwrap_or(&presentation.label_arg_default);
             return Ok(format!("{} {path}", presentation.action_label));
@@ -312,7 +310,7 @@ impl Registry {
             return Ok(name.to_owned());
         };
         let presentation = tool.presentation();
-        if is_mutation_tool(name) {
+        if tool.file_mutation().is_some() {
             return Ok(format!("{name} {}", presentation.label_arg_default));
         }
         if let Some(value) = copy_rename_label(name, &arguments) {

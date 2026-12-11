@@ -115,7 +115,7 @@ pub use shell_invocation::{
     profile_shell, resolve as resolve_shell, shell_environment_for_spec, shell_word, terminal_command_invocation,
 };
 pub use snapshot::PermissionsSnapshot;
-pub use suggestion::{GrantBreadth, PATH_ALWAYS_PERMISSIONS, suggested_grants};
+pub use suggestion::{GrantBreadth, PATH_ALWAYS_PERMISSIONS, suggested_file_mutation_grants, suggested_grants};
 pub use target::{
     ArgumentTargets, CallTarget, CallTargets, RoleTarget, TargetError, TargetKind, TargetResolver, TargetRole,
     WorkspaceTargets, reaches_outside_the_workspace,

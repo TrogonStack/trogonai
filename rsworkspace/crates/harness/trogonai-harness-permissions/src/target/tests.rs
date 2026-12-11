@@ -142,14 +142,16 @@ fn a_missing_required_argument_is_named() {
     ));
 }
 
+/// Whether a tool is a file mutation is read from its declaration by the caller
+/// holding the tool, so planning never refuses a call for what it is named.
 #[test]
-fn a_typed_mutation_is_never_reduced_to_the_path_it_names() {
+fn a_mutation_name_alone_is_planned_like_any_other_tool() {
     let target = from_workspace(
         "write_file",
         PermissionTarget::PathCreateParent,
         serde_json::json!({"path": "src/lib.rs"}),
     );
-    assert!(matches!(target, Err(TargetError::TypedMutationRequired(_))));
+    assert_eq!(target.expect("resolved").as_str(), "/w/src");
 }
 
 #[test]
@@ -266,13 +268,13 @@ fn a_call_that_names_one_thing_is_still_answered_with_a_list() {
 }
 
 #[test]
-fn a_typed_mutation_names_nothing_even_when_every_target_is_asked_for() {
+fn a_mutation_name_alone_names_its_targets_like_any_other_tool() {
     let targets = every_target(
         "write_file",
         PermissionTarget::PathCreateParent,
         serde_json::json!({"path": "src/lib.rs"}),
     );
-    assert!(matches!(targets, Err(TargetError::TypedMutationRequired(_))));
+    assert!(targets.is_ok(), "{targets:?}");
 }
 
 #[test]
