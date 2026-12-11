@@ -53,6 +53,29 @@ fn a_denial_carries_one_status_in_headers_and_body() {
 }
 
 #[test]
+fn a_multiline_query_error_keeps_its_full_status_without_a_message_header() {
+    let message = "bad\r\npayload";
+    let reply = QueryReply::invalid_request(&std::io::Error::other(message));
+
+    let headers = reply.headers();
+    assert_eq!(
+        headers
+            .get(NATS_SERVICE_ERROR_CODE_HEADER)
+            .expect("the error code header")
+            .as_str(),
+        (Code::INVALID_ARGUMENT as i32).to_string()
+    );
+    assert!(headers.get(NATS_SERVICE_ERROR_HEADER).is_none());
+    let status = Status::decode_from_slice(&reply.into_body()).expect("one complete Status");
+    assert_eq!(status.message, message);
+    assert_eq!(status.code, Code::INVALID_ARGUMENT as i32);
+    assert_eq!(
+        find_detail::<ErrorInfo>(&status).expect("an ErrorInfo").reason,
+        "QUERY_REQUEST_MALFORMED"
+    );
+}
+
+#[test]
 fn a_query_fault_names_the_query_reason_space() {
     let reply = QueryReply::invalid_request(&std::io::Error::other("bad payload"));
 

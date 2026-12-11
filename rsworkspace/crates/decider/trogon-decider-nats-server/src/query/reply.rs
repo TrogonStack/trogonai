@@ -89,7 +89,9 @@ impl QueryReply {
         headers.insert(CONTENT_TYPE_HEADER, PROTOBUF_CONTENT_TYPE);
         if let Some(status) = self.status() {
             headers.insert(NATS_SERVICE_ERROR_CODE_HEADER, status.code.to_string());
-            headers.insert(NATS_SERVICE_ERROR_HEADER, status.message.replace(['\r', '\n'], " "));
+            if let Ok(message) = status.message.parse::<async_nats::HeaderValue>() {
+                headers.insert(NATS_SERVICE_ERROR_HEADER, message);
+            }
         }
         headers
     }
