@@ -82,6 +82,8 @@ fn acp_chat_requests_repeat_the_one_before_across_tool_turns_and_a_restart() {
 fn acp_chat_requests_keep_their_prefix_with_notes_session_history_and_a_skill() {
     let provider = Provider::new(vec![
         Reply::Text("An earlier session."),
+        // The notes review that runs before the next new session's first turn.
+        Reply::Text("Run the tests.\n"),
         Reply::Text("The notes say to run the tests."),
         Reply::Tool {
             id: "call_notes",
