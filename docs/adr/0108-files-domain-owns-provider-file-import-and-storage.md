@@ -372,7 +372,10 @@ value, never above it. For each delivery of an opening event the worker:
 
 1. Reads the import's current state with `read_stream` (section 5) and stops,
    acknowledging the message, if the attempt the message opened is no longer
-   open. A closed attempt never spends a fetch under a grant.
+   open. A closed attempt never spends a fetch under a grant. A failed read
+   of the store is negatively acknowledged and redelivered; a stream that
+   holds an event the worker cannot decode or fold is acknowledged and
+   reported, because every delivery would read it the same way.
 2. Sends `StartFileImportAttempt` with its own clock reading as `started_at`,
    which starts the attempt's deadline on its first delivery and leaves it
    unchanged on later ones.
@@ -491,10 +494,15 @@ can keep being delivered after its first delivery:
   neither the floor nor the pending count can tell an exhausted event from
   one a worker still holds. The evidence is therefore written by the worker
   itself. When a delivery is the last one the consumer allows, the worker
-  first records its own clock reading as the delivery time in a per-tenant
+  first records the delivery count JetStream reported in a per-tenant
   key-value bucket keyed `{file_import_id}.{attempt}`, then handles the
-  delivery as usual. A failed write is logged and does not stop the
-  delivery; the advisory still covers that attempt.
+  delivery as usual. The record holds no clock reading of the worker: the
+  delivery time is the NATS server's timestamp on the bucket entry. A
+  failed write is logged and does not stop the delivery. Stopping would not
+  help: a negative acknowledgement of the last delivery is never
+  redelivered, and only leaves the attempt unstarted with no record, while
+  going on lets the delivery start the attempt and hand it to the deadline
+  pass, and the advisory still covers the case where it cannot.
 
   The periodic scan below considers each open attempt that was never started
   and whose opening event the worker consumer has delivered at least once:
@@ -502,15 +510,27 @@ can keep being delivered after its first delivery:
   or past the opening event's stream sequence. That value is the highest
   stream sequence the consumer has delivered for the first time, and the
   consumer delivers every Files event, since it has no type filter. For such
-  an attempt the scan reads the last-delivery record. A record older than the
-  consumer's creation time was written for an earlier incarnation of the
-  consumer, which delivers the event again, and is deleted with an
-  expected-revision delete; so is a record that cannot be decoded. Once a
-  scan at clock reading T finds T past the recorded delivery time plus
-  `ack_wait` and the margin, and `read_stream` still shows the attempt open
-  and unstarted, it sends `AbandonFileImportAttempt` with
-  `DELIVERIES_EXHAUSTED` and T as `observed_at`. The record is deleted, with
-  an expected-revision delete, once its attempt is closed.
+  an attempt the scan reads the last-delivery record. A record is trusted
+  only while the consumer it describes is the current one with the same
+  limit. A record older than the consumer's creation time was written for
+  an earlier incarnation of the consumer, which delivers the event again.
+  Provisioning can also update the consumer in place, which keeps its
+  creation time, so a record whose delivery count is below the consumer's
+  current `max_deliver` was written under a lower limit, and the consumer
+  delivers the event again too. Both are deleted with an expected-revision
+  delete; so is a record that cannot be decoded. This assumes `max_deliver`
+  is the only setting that changes how many deliveries an event gets, and
+  that it is only raised or kept by provisioning: a record written under a
+  higher limit than the current one is still trusted, which is safe,
+  because that consumer has no delivery left either. Once a scan at clock
+  reading T finds T past the recorded delivery time plus `ack_wait` and the
+  margin, and `read_stream` still shows the attempt open and unstarted, it
+  sends `AbandonFileImportAttempt` with `DELIVERIES_EXHAUSTED` and T as
+  `observed_at`. The record is deleted, with an expected-revision delete,
+  once its attempt is closed. The delivery time is server time and T is the
+  sweeper's, so the sweeper's clock must stay within the margin of the NATS
+  server's: a sweeper running ahead by less than the margin still waits
+  past the full `ack_wait` after the delivery began.
 
   The backstop is safe. The last delivery is the last the consumer will make
   of that event, and a delivery never outlives `ack_wait`, because the
@@ -529,6 +549,12 @@ can keep being delivered after its first delivery:
   abandoned, however long it waits; the scan only reports unstarted attempts
   older than the delivery budget as an alert, because waiting in the queue is
   not failure.
+
+  An unstarted attempt older than the delivery budget with no record is
+  also checked against `read_stream`. A sweeper that replays old events
+  after another one projected them can recreate the row of an attempt that
+  has since closed; the check finds it closed and drops the row, and adds
+  the deadline of an attempt it finds started.
 
 The periodic scan reads the Files stream's attempt events in order to find
 open attempts, started or not, and confirms each candidate with `read_stream`
@@ -597,11 +623,16 @@ An object store writes an object's chunks before the metadata that names
 them, and deletes an object by marking its metadata deleted before purging
 its chunks, so a write that fails midway or a deletion that stops after the
 mark leaves chunks no live object names. The orphan sweeper also reconciles
-chunks: it lists the chunk subjects of the object bucket and purges each
-chunk set that no live object names, at once when a deleted object names it,
-and otherwise only once its newest chunk is older than a whole delivery
-budget, so a write still in progress keeps its chunks. A failed purge is
-retried by the next pass.
+chunks. It reads the newest metadata entry of every object directly from the
+bucket's stream, deleted ones included, since the object store's own listing
+skips deleted objects and so cannot show a deletion whose purge stopped. It
+then lists the chunk subjects of the object bucket and purges each chunk set
+that no live object names: at once when a deleted object names it, and
+otherwise only once its newest chunk is older than a whole delivery budget,
+so a write still in progress keeps its chunks. A pass that cannot read some
+metadata entry does not know every live object, so it purges only the chunk
+sets of deleted objects and leaves the rest to the next pass. A failed purge
+is retried by the next pass.
 
 Version 1 seals each object whole, with [ADR#0083](./0083-sealed-content-envelope.md)'s object layout, which is
 specified there but not yet implemented in code (only the stream-event layout
