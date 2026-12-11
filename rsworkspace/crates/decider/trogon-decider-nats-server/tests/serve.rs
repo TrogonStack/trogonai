@@ -26,8 +26,8 @@ use trogon_decider_nats_server::constants::{
 };
 use trogon_decider_nats_server::{
     CommandEndpoint, DeciderHost, FaultClass, FileModuleSource, ModuleReference, ModuleStore, PrincipalPrefix,
-    QueryEndpoint, QueryHandler, QueryReply, QueryRequest, ServerConfig, StartupError, SubjectPrefix, TenantPosition,
-    find_detail, serve_until,
+    QueryEndpoint, QueryHandler, QueryReply, QueryRequest, ServeError, ServerConfig, StartupError, SubjectPrefix,
+    TenantPosition, find_detail, serve_until,
 };
 use trogon_decider_runtime::{
     AdmissionLimit, AuthorizationDeniedError, CommandAuthorizer, CommandPrincipal, PrincipalId, PrincipalKind,
@@ -624,7 +624,7 @@ async fn serving_refuses_query_endpoints_outside_the_command_scope() {
         let error = serve_until(Arc::new(host), server.client().await, &config, shutdown)
             .await
             .expect_err("reject a query endpoint outside the command endpoint scope");
-        assert!(error.to_string().contains("same prefix and tenant position"), "{error}");
+        assert!(matches!(error, ServeError::QueryScope { .. }), "{error:?}");
     }
 }
 
