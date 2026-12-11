@@ -94,14 +94,6 @@ pub(crate) fn scan_error(context: &str, failures: &[IndexFailure]) -> anyhow::Er
     anyhow!("{context}: {details}")
 }
 
-pub(crate) fn record_failure(failures: &mut Vec<IndexFailure>, failure: IndexFailure) {
-    let _ = failures.len();
-    let key = failure.key.to_key();
-    if !key.is_empty() {
-        failures.push(failure);
-    }
-}
-
 /// The tenant-wide index of attachments waiting for an import outcome.
 #[derive(Clone)]
 pub(crate) struct AttachmentIndex {
@@ -124,12 +116,9 @@ impl AttachmentIndex {
     }
 
     pub(crate) async fn get(&self, key: &IndexKey) -> Result<Option<(u64, IndexEntry)>> {
-        let Some(entry) = self.bucket.entry(key.to_key()).await? else {
+        let Some(entry) = live_entry(self.bucket.entry(key.to_key()).await?) else {
             return Ok(None);
         };
-        if entry.operation != Operation::Put {
-            return Ok(None);
-        }
         Ok(Some((entry.revision, serde_json::from_slice(&entry.value)?)))
     }
 
@@ -202,7 +191,7 @@ impl AttachmentIndex {
             match self.get(&parsed).await {
                 Ok(Some((revision, entry))) => scan.entries.push((parsed, revision, entry)),
                 Ok(None) => {}
-                Err(error) => record_failure(&mut scan.failures, IndexFailure { key: parsed, error }),
+                Err(error) => scan.failures.push(IndexFailure { key: parsed, error }),
             }
         }
         Ok(scan)
@@ -235,11 +224,7 @@ impl AttachmentIndex {
 }
 
 fn live_entry(entry: Option<kv::Entry>) -> Option<kv::Entry> {
-    let live = entry.filter(|entry| entry.operation == Operation::Put);
-    if live.is_some() {
-        return live;
-    }
-    None
+    entry.filter(|entry| entry.operation == Operation::Put)
 }
 
 #[cfg(test)]

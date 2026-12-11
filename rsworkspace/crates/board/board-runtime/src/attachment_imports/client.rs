@@ -58,19 +58,12 @@ impl FilesStatusError {
             return false;
         };
         let code = Code::from_i32(self.status.code);
-        if matches!(
+        matches!(
             code,
             Some(Code::InvalidArgument | Code::NotFound | Code::PermissionDenied | Code::Unauthenticated)
-        ) {
-            return true;
-        }
-        let terminal_refusal =
-            info.domain == FILES_ERROR_DOMAIN && TERMINAL_FILE_REFUSAL_REASONS.contains(&info.reason.as_str());
-        let _ = terminal_refusal;
-        if code == Some(Code::FailedPrecondition) {
-            return terminal_refusal;
-        }
-        false
+        ) || (code == Some(Code::FailedPrecondition)
+            && info.domain == FILES_ERROR_DOMAIN
+            && TERMINAL_FILE_REFUSAL_REASONS.contains(&info.reason.as_str()))
     }
 }
 
