@@ -15,8 +15,9 @@ use board_domain::{
 };
 
 pub use board_domain::thread::Attachment;
-use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
+use trogonai_proto::board::threads::v1::__buffa::oneof::attachment::Source;
+use trogonai_proto::board::v1::__buffa::oneof::principal::Kind;
 
 use crate::{
     Store,
@@ -24,7 +25,7 @@ use crate::{
     board_id,
 };
 
-mod constants;
+pub(crate) mod constants;
 use constants::BLOB_BUCKET;
 pub use constants::{ATTACHMENT_LIMIT, ATTACHMENTS_PER_MESSAGE_LIMIT};
 
@@ -44,10 +45,15 @@ pub enum AttachmentError {
     InvisibleName,
 }
 
-#[derive(Deserialize, Serialize)]
-struct StoredAttachment {
-    attachment: Attachment,
-    uploader: Principal,
+fn principal_to_proto(value: &Principal) -> trogonai_proto::board::v1::Principal {
+    let principal_id = |id: &board_domain::board::PrincipalId| trogonai_proto::board::v1::PrincipalId {
+        value: id.as_str().to_owned(),
+    };
+    let kind = match value {
+        Principal::Person(id) => Kind::Person(Box::new(principal_id(id))),
+        Principal::Workload(id) => Kind::Workload(Box::new(principal_id(id))),
+    };
+    trogonai_proto::board::v1::Principal { kind: Some(kind) }
 }
 
 impl Store {
@@ -88,27 +94,25 @@ impl Store {
                 Ok(_) => continue,
             }
         };
-        let stored = StoredAttachment {
-            attachment: Attachment {
-                id,
-                name,
-                content_type,
-                size: bytes.len() as u64,
-                ..Default::default()
-            },
-            uploader: caller.access.principal.clone(),
+        let attachment = Attachment {
+            id,
+            name,
+            content_type,
+            size: bytes.len() as u64,
+            uploader: principal_to_proto(&caller.access.principal).into(),
+            ..Default::default()
         };
         store
             .put(
                 ObjectMetadata {
                     name: key,
-                    description: Some(serde_json::to_string(&stored)?),
+                    description: Some(serde_json::to_string(&attachment)?),
                     ..Default::default()
                 },
                 &mut Cursor::new(bytes),
             )
             .await?;
-        Ok(stored.attachment)
+        Ok(attachment)
     }
 
     pub async fn download_attachment(&self, board: &str, caller: &Caller, id: &str) -> Result<(Attachment, Vec<u8>)> {
@@ -133,6 +137,9 @@ impl Store {
         scope: Option<&GrantScope>,
     ) -> Result<(Attachment, Object)> {
         let (attachment, key) = self.readable_attachment(board, caller, id, None, scope).await?;
+        let Some(key) = key else {
+            return Err(AttachmentError::Missing.into());
+        };
         let object = match self.attachment_blobs().await?.get(key).await {
             Ok(object) => object,
             Err(error) if error.kind() == GetErrorKind::NotFound => {
@@ -183,7 +190,13 @@ impl Store {
         id: &str,
         channel: Option<&ChannelPath>,
         scope: Option<&GrantScope>,
-    ) -> Result<(Attachment, String)> {
+    ) -> Result<(Attachment, Option<String>)> {
+        if let Some(attachment) = self
+            .readable_provider_attachment(board, caller, id, channel, scope)
+            .await?
+        {
+            return Ok((attachment, None));
+        }
         let mut key = attachment_key(board, id)?;
         let state = self.board_state(board).await?;
         let access = state.access_summary(&caller.access);
@@ -203,8 +216,7 @@ impl Store {
             }
             Err(error) => return Err(error),
         };
-        let stored: StoredAttachment =
-            serde_json::from_str(info.description.as_deref().context("attachment record is missing")?)?;
+        let attachment = attachment_from_info(&info)?;
         let scope_reads_all = scope.is_none_or(|scope| {
             scope
                 .get(&ChannelPattern::Everywhere)
@@ -222,19 +234,70 @@ impl Store {
                 .values()
                 .all(|permissions| permissions.contains(&Permission::Read));
         ensure!(
-            stored.uploader == caller.access.principal
+            attachment.uploader.as_option() == Some(&principal_to_proto(&caller.access.principal))
                 || reads_all
                 || self.has_readable_reference(board, caller, id, channel, scope).await?,
             AttachmentError::Missing
         );
-        let attachment = stored.attachment;
         ensure!(
             attachment.id == id
                 && attachment.size == info.size as u64
                 && attachment.size <= DIRECT_ATTACHMENT_LIMIT as u64,
             "attachment record does not match stored bytes"
         );
-        Ok((attachment, key))
+        Ok((attachment, Some(key)))
+    }
+
+    /// Finds a provider attachment in Board state and authorizes it without
+    /// opening the blob bucket, which holds direct uploads only.
+    async fn readable_provider_attachment(
+        &self,
+        board: &str,
+        caller: &Caller,
+        id: &str,
+        channel: Option<&ChannelPath>,
+        scope: Option<&GrantScope>,
+    ) -> Result<Option<Attachment>> {
+        let state = self.board_state(board).await?;
+        let access = state.access_summary(&caller.access);
+        ensure!(
+            state.name().is_some() && access.values().any(|permissions| !permissions.is_empty()),
+            AttachmentError::Missing
+        );
+        for thread in crate::lookup_index::attachments::thread_candidates(self, board, id).await? {
+            let state = match self.read_thread(board, caller, &thread).await {
+                Ok(state) => state,
+                Err(error)
+                    if matches!(error.downcast_ref::<AccessError>(), Some(AccessError::Denied))
+                        || matches!(error.downcast_ref::<ThreadError>(), Some(ThreadError::NoThread)) =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            if !channel.is_none_or(|expected| state.channel.as_deref() == Some(expected.as_str()))
+                || !scope.is_none_or(|scope| {
+                    state
+                        .channel
+                        .as_deref()
+                        .and_then(|channel| channel.parse().ok())
+                        .is_some_and(|channel| scope_reads_channel(scope, channel))
+                })
+            {
+                continue;
+            }
+            let found = state.messages().find_map(|message| {
+                message
+                    .content
+                    .as_option()
+                    .and_then(|content| content.attachments.iter().find(|file| file.id == id))
+                    .filter(|file| matches!(file.source.as_ref(), Some(Source::Provider(_))))
+            });
+            if let Some(attachment) = found {
+                return Ok(Some(attachment.clone()));
+            }
+        }
+        Ok(None)
     }
 
     async fn has_readable_reference(
@@ -304,19 +367,16 @@ impl Store {
             }
             Err(error) => return Err(error),
         };
-        let stored = stored_attachment(&source_info)?;
-        ensure!(
-            stored.attachment.id == id,
-            "attachment record does not match stored bytes"
-        );
+        let stored = attachment_from_info(&source_info)?;
+        ensure!(stored.id == id, "attachment record does not match stored bytes");
         let bytes = read_blob(source_store, &source_key, source_info.size).await?;
         let destination_store = self.attachment_blobs().await?;
         match attachment_info(destination_store, &destination_key).await {
             Ok(info) => {
-                let existing = stored_attachment(&info)?;
+                let existing = attachment_from_info(&info)?;
                 let existing_bytes = read_blob(destination_store, &destination_key, info.size).await?;
                 ensure!(
-                    existing.attachment == stored.attachment && existing_bytes == bytes,
+                    existing == stored && existing_bytes == bytes,
                     "attachment identifier collision"
                 );
                 return Ok(false);
@@ -342,14 +402,14 @@ fn missing_attachment(error: &anyhow::Error) -> bool {
     matches!(error.downcast_ref::<AttachmentError>(), Some(AttachmentError::Missing))
 }
 
-fn stored_attachment(info: &ObjectInfo) -> Result<StoredAttachment> {
-    let stored: StoredAttachment =
+fn attachment_from_info(info: &ObjectInfo) -> Result<Attachment> {
+    let attachment: Attachment =
         serde_json::from_str(info.description.as_deref().context("attachment record is missing")?)?;
     ensure!(
-        stored.attachment.size == info.size as u64,
+        attachment.size == info.size as u64,
         "attachment record does not match stored bytes"
     );
-    Ok(stored)
+    Ok(attachment)
 }
 
 async fn read_blob(store: &ObjectStore, key: &str, size: usize) -> Result<Vec<u8>> {

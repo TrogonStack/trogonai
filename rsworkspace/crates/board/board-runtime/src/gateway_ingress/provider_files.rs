@@ -62,8 +62,10 @@ impl ProviderFile<'_> {
                     declared_size: self.size,
                 }
                 .into(),
+                ..Default::default()
             }))),
             availability: Some(AttachmentAvailability::ATTACHMENT_AVAILABILITY_PENDING.into()),
+            ..Default::default()
         }
     }
 }

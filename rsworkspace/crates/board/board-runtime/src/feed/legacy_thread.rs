@@ -630,6 +630,9 @@ fn change(change: Option<&v1::ThreadChange>) -> Value {
         Some(ThreadChangeCase::LabelsChanged(_)) => Value::String("labels_changed".into()),
         Some(ThreadChangeCase::TaskCreated(_)) => Value::String("task_created".into()),
         Some(ThreadChangeCase::TaskAttached(_)) => Value::String("task_attached".into()),
+        Some(ThreadChangeCase::AttachmentLinked(_)) => Value::String("attachment_linked".into()),
+        Some(ThreadChangeCase::AttachmentUnavailable(_)) => Value::String("attachment_unavailable".into()),
+        Some(ThreadChangeCase::AttachmentRetried(_)) => Value::String("attachment_retried".into()),
         Some(ThreadChangeCase::Collaboration(collaboration)) => object([(
             "collaboration",
             collaboration
