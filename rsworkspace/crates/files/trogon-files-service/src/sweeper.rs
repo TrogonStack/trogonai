@@ -23,7 +23,7 @@ use std::time::Duration;
 use async_nats::jetstream::AckKind;
 use async_nats::jetstream::consumer::PullConsumer;
 use async_nats::jetstream::kv;
-use async_nats::jetstream::object_store::ObjectStore;
+use async_nats::jetstream::object_store::{ObjectInfo, ObjectStore};
 use async_nats::jetstream::stream;
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
@@ -39,7 +39,7 @@ use crate::constants::{
     ADVISORY_RETRY, FILES_OBJECT_BUCKET, OBJECT_SUBJECT_PREFIX, PROJECTION_BATCH, PROJECTION_ROW_RETRIES,
     SWEEP_CURSOR_KEY, SWEEP_OPEN_KEY_PREFIX,
 };
-use crate::last_delivery::{self, LastDelivery};
+use crate::last_delivery::{self, RecordedLastDelivery};
 use crate::lifecycle::AttemptEvent;
 use crate::reader::{FileImportReader, ReadImportError};
 use crate::redelivery::RedeliveryPolicy;
@@ -130,6 +130,33 @@ pub struct Sweeper<C> {
     object_stream: stream::Stream,
     policy: RedeliveryPolicy,
     clock: C,
+}
+
+/// The worker consumer as the backstop reads it.
+struct WorkerConsumer {
+    created: DateTime<Utc>,
+    /// `None` when the consumer delivers without limit.
+    max_deliver: Option<u64>,
+}
+
+/// The object bucket's newest metadata, deleted objects included.
+struct ObjectListing {
+    names: Vec<String>,
+    live: HashSet<String>,
+    tombstoned: HashSet<String>,
+    /// Whether every metadata entry could be read.
+    complete: bool,
+}
+
+impl Default for ObjectListing {
+    fn default() -> Self {
+        Self {
+            names: Vec::new(),
+            live: HashSet::new(),
+            tombstoned: HashSet::new(),
+            complete: true,
+        }
+    }
 }
 
 /// What one import's stream says about one of its attempts.
@@ -390,6 +417,10 @@ impl<C: EpochClock> Sweeper<C> {
     /// ran out of deliveries even if its advisory was lost or no worker is
     /// left to pull. The evidence is the worker's last-delivery record, so
     /// the backstop fires whether or not a worker still runs.
+    ///
+    /// A row past the budget with no record is checked against its stream:
+    /// a sweeper replaying old events can recreate the row of an attempt
+    /// that already closed, and only the stream tells.
     async fn backstop(&self, open: &[OpenRow], report: &mut SweepReport) -> Result<(), SweepError> {
         let mut worker = self.worker.clone();
         let info = worker
@@ -398,44 +429,28 @@ impl<C: EpochClock> Sweeper<C> {
             .map_err(|error| SweepError::Consumer(error.to_string()))?
             .clone();
         let now = self.now();
-        let consumer_created = DateTime::<Utc>::from(std::time::SystemTime::from(info.created));
+        let consumer = WorkerConsumer {
+            created: DateTime::<Utc>::from(std::time::SystemTime::from(info.created)),
+            max_deliver: u64::try_from(info.config.max_deliver).ok(),
+        };
         let passed_seq = info.delivered.stream_sequence;
         let budget = self.policy.budget().as_duration();
         let settle_window = self.policy.ack_wait().saturating_add(self.policy.margin());
         for row in open.iter().filter(|row| row.open.deadline.is_none()) {
             let candidate = &row.open;
-            if passed_seq < candidate.opened_seq {
+            let queued = passed_seq < candidate.opened_seq;
+            let recorded = if queued {
+                None
+            } else {
+                self.last_delivery(candidate, &consumer).await?
+            };
+            let Some(recorded) = recorded else {
                 if elapsed(candidate.opened_at, now) > budget {
-                    tracing::warn!(
-                        file_import_id = %candidate.file_import_id,
-                        attempt = candidate.attempt,
-                        "attempt is still queued behind the worker consumer"
-                    );
-                    report
-                        .queued_too_long
-                        .push((candidate.file_import_id.clone(), candidate.attempt));
+                    self.reconcile_unrecorded(row, queued, report).await?;
                 }
                 continue;
-            }
-            let key = last_delivery::key(&candidate.file_import_id, candidate.attempt);
-            let Some(entry) = self.live_entry(&self.last_deliveries, &key).await? else {
-                continue;
             };
-            let record = match LastDelivery::decode(&entry.value) {
-                Ok(record) => record,
-                Err(error) => {
-                    tracing::warn!(%error, key, "dropping a malformed last-delivery record");
-                    self.invalidate(&key, entry.revision).await;
-                    continue;
-                }
-            };
-            if record.delivered_at < consumer_created {
-                // An older incarnation of the consumer took that delivery;
-                // the current one delivers the event again.
-                self.invalidate(&key, entry.revision).await;
-                continue;
-            }
-            if elapsed(record.delivered_at, now) <= settle_window {
+            if elapsed(recorded.recorded_at, now) <= settle_window {
                 continue;
             }
             let Some((file_import_id, attempt)) = candidate_ids(candidate, report) else {
@@ -471,29 +486,89 @@ impl<C: EpochClock> Sweeper<C> {
         Ok(())
     }
 
+    /// The last-delivery record of `candidate`, if the current worker
+    /// consumer has no delivery of it left. A record the consumer outlived
+    /// is dropped: one older than the consumer, or one written under a lower
+    /// `max_deliver` than the consumer has now.
+    async fn last_delivery(
+        &self,
+        candidate: &OpenAttempt,
+        consumer: &WorkerConsumer,
+    ) -> Result<Option<RecordedLastDelivery>, SweepError> {
+        let key = last_delivery::key(&candidate.file_import_id, candidate.attempt);
+        let Some(entry) = self.live_entry(&self.last_deliveries, &key).await? else {
+            return Ok(None);
+        };
+        let recorded = match RecordedLastDelivery::from_entry(&entry) {
+            Ok(recorded) => recorded,
+            Err(error) => {
+                tracing::warn!(%error, key, "dropping a malformed last-delivery record");
+                self.invalidate(&key, entry.revision).await;
+                return Ok(None);
+            }
+        };
+        let exhausted = consumer
+            .max_deliver
+            .is_some_and(|max_deliver| recorded.record.delivered >= max_deliver);
+        if !exhausted || recorded.recorded_at < consumer.created {
+            // The consumer the record names is gone or was given more
+            // deliveries; the current one delivers the event again.
+            self.invalidate(&key, entry.revision).await;
+            return Ok(None);
+        }
+        Ok(Some(recorded))
+    }
+
+    /// Checks a row past the budget that no last-delivery record explains.
+    async fn reconcile_unrecorded(
+        &self,
+        row: &OpenRow,
+        queued: bool,
+        report: &mut SweepReport,
+    ) -> Result<(), SweepError> {
+        let candidate = &row.open;
+        let Some((file_import_id, attempt)) = candidate_ids(candidate, report) else {
+            return Ok(());
+        };
+        match self.attempt_view(&file_import_id, attempt).await? {
+            AttemptView::Unknown | AttemptView::Closed { .. } => {
+                self.forget(&file_import_id, attempt, row.revision).await?;
+            }
+            AttemptView::Open {
+                deadline: Some(deadline),
+            } => {
+                self.set_deadline(&candidate.file_import_id, candidate.attempt, deadline)
+                    .await?;
+            }
+            AttemptView::Unreadable => report.unreadable.push(candidate.file_import_id.clone()),
+            AttemptView::Open { deadline: None } if queued => {
+                tracing::warn!(
+                    file_import_id = %candidate.file_import_id,
+                    attempt = candidate.attempt,
+                    "attempt is still queued behind the worker consumer"
+                );
+                report
+                    .queued_too_long
+                    .push((candidate.file_import_id.clone(), candidate.attempt));
+            }
+            AttemptView::Open { deadline: None } => {
+                tracing::warn!(
+                    file_import_id = %candidate.file_import_id,
+                    attempt = candidate.attempt,
+                    "attempt is unstarted past its budget and no last delivery was recorded"
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Deletes every object whose attempt the stream shows closed without
     /// naming it, then purges chunks no live object names. Objects of open,
     /// unknown or unreadable attempts stay and are reported.
     pub async fn sweep_objects(&self, report: &mut SweepReport) -> Result<(), SweepError> {
-        let mut objects = self
-            .objects
-            .list()
-            .await
-            .map_err(|error| SweepError::Objects(error.to_string()))?;
-        let mut names = Vec::new();
-        let mut live = HashSet::new();
-        let mut tombstoned = HashSet::new();
-        while let Some(object) = objects.next().await {
-            let object = object.map_err(|error| SweepError::Objects(error.to_string()))?;
-            if object.deleted {
-                tombstoned.insert(object.nuid);
-            } else {
-                live.insert(object.nuid);
-                names.push(object.name);
-            }
-        }
+        let listing = self.list_objects().await?;
         let mut views: HashMap<(String, u32), AttemptView> = HashMap::new();
-        for name in names {
+        for name in listing.names.iter().cloned() {
             let Some((file_import_id, attempt)) = object_attempt(&name) else {
                 report.retained_objects.push(name);
                 continue;
@@ -524,19 +599,60 @@ impl<C: EpochClock> Sweeper<C> {
             tracing::info!(object = %name, "deleted an object its closed attempt never recorded");
             report.deleted_objects.push(name);
         }
-        self.sweep_chunks(&live, &tombstoned, report).await
+        self.sweep_chunks(&listing, report).await
+    }
+
+    /// Reads the newest metadata entry of every object, deleted ones
+    /// included. The object store's own listing skips deleted objects, so it
+    /// cannot show a deletion whose chunk purge failed.
+    async fn list_objects(&self) -> Result<ObjectListing, SweepError> {
+        let prefix = format!("{OBJECT_SUBJECT_PREFIX}.{FILES_OBJECT_BUCKET}.M.");
+        let mut subjects = self
+            .object_stream
+            .info_with_subjects(format!("{prefix}>"))
+            .await
+            .map_err(|error| SweepError::Objects(error.to_string()))?;
+        let mut meta_subjects = Vec::new();
+        while let Some(subject) = subjects.next().await {
+            let (subject, _) = subject.map_err(|error| SweepError::Objects(error.to_string()))?;
+            meta_subjects.push(subject);
+        }
+        let mut listing = ObjectListing::default();
+        for subject in meta_subjects {
+            let message = match self.object_stream.get_last_raw_message_by_subject(&subject).await {
+                Ok(message) => message,
+                Err(error) if error.kind() == stream::LastRawMessageErrorKind::NoMessageFound => continue,
+                Err(error) => {
+                    tracing::warn!(%error, %subject, "cannot read object metadata; unnamed chunks wait a pass");
+                    listing.complete = false;
+                    continue;
+                }
+            };
+            let object = match serde_json::from_slice::<ObjectInfo>(&message.payload) {
+                Ok(object) => object,
+                Err(error) => {
+                    tracing::warn!(%error, %subject, "malformed object metadata; unnamed chunks wait a pass");
+                    listing.complete = false;
+                    continue;
+                }
+            };
+            if object.deleted {
+                listing.tombstoned.insert(object.nuid);
+            } else {
+                listing.live.insert(object.nuid);
+                listing.names.push(object.name);
+            }
+        }
+        Ok(listing)
     }
 
     /// Purges chunk sets no live object names: those a deletion marked
     /// deleted but failed to purge, at once, and those a put left behind
     /// before publishing its object, once their newest chunk is older than a
-    /// whole delivery budget so a put still running keeps its chunks.
-    async fn sweep_chunks(
-        &self,
-        live: &HashSet<String>,
-        tombstoned: &HashSet<String>,
-        report: &mut SweepReport,
-    ) -> Result<(), SweepError> {
+    /// whole delivery budget so a put still running keeps its chunks. Only a
+    /// complete metadata listing can show a chunk set unnamed, so an
+    /// unreadable entry holds the second kind back for the pass.
+    async fn sweep_chunks(&self, listing: &ObjectListing, report: &mut SweepReport) -> Result<(), SweepError> {
         let prefix = format!("{OBJECT_SUBJECT_PREFIX}.{FILES_OBJECT_BUCKET}.C.");
         let mut subjects = self
             .object_stream
@@ -553,10 +669,13 @@ impl<C: EpochClock> Sweeper<C> {
         let now = self.now();
         let grace = self.policy.budget().as_duration();
         for (subject, nuid) in chunk_sets {
-            if live.contains(&nuid) {
+            if listing.live.contains(&nuid) {
                 continue;
             }
-            if !tombstoned.contains(&nuid) {
+            if !listing.tombstoned.contains(&nuid) {
+                if !listing.complete {
+                    continue;
+                }
                 let newest = match self.object_stream.get_last_raw_message_by_subject(&subject).await {
                     Ok(message) => DateTime::<Utc>::from(std::time::SystemTime::from(message.time)),
                     Err(error) => {

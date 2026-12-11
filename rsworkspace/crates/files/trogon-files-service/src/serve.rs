@@ -2,9 +2,10 @@
 
 use std::future::Future;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_nats::{Client, Message};
-use futures::StreamExt as _;
+use futures::{Stream, StreamExt as _};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
@@ -64,36 +65,55 @@ impl FilesServer {
             commands,
             queries,
         } = self;
-        let mut requests = futures::stream::select(
+        let requests = futures::stream::select(
             commands.map(|message| (Endpoint::Decide, message)),
             queries.map(|message| (Endpoint::GetFileImport, message)),
         );
-        let limit = Arc::new(Semaphore::new(MAX_IN_FLIGHT_REQUESTS));
-        let mut handlers = JoinSet::new();
-        tokio::pin!(shutdown);
-        loop {
-            let permit = tokio::select! {
-                biased;
-                () = &mut shutdown => break,
-                permit = Arc::clone(&limit).acquire_owned() => permit,
-            };
-            let Ok(permit) = permit else { break };
-            let next = tokio::select! {
-                biased;
-                () = &mut shutdown => break,
-                next = requests.next() => next,
-            };
-            let Some((endpoint, message)) = next else { break };
-            let (nats, host) = (nats.clone(), host.clone());
-            handlers.spawn(async move {
-                answer(nats, host, endpoint, message).await;
-                drop(permit);
-            });
-            while handlers.try_join_next().is_some() {}
-        }
-        drop(requests);
-        drain(&nats, handlers).await;
+        let handlers = admit(requests, MAX_IN_FLIGHT_REQUESTS, shutdown, |(endpoint, message)| {
+            answer(nats.clone(), host.clone(), endpoint, message)
+        })
+        .await;
+        drain(SHUTDOWN_DRAIN, handlers, nats.flush()).await;
     }
+}
+
+/// Spawns `handle` for every request until `requests` ends or `shutdown`
+/// resolves, with at most `limit` handlers running at once. Requests past
+/// that wait in `requests`, which is dropped before this returns so intake
+/// stops ahead of the drain.
+async fn admit<T, Fut>(
+    mut requests: impl Stream<Item = T> + Unpin,
+    limit: usize,
+    shutdown: impl Future<Output = ()>,
+    handle: impl Fn(T) -> Fut,
+) -> JoinSet<()>
+where
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    let limit = Arc::new(Semaphore::new(limit));
+    let mut handlers = JoinSet::new();
+    tokio::pin!(shutdown);
+    loop {
+        let permit = tokio::select! {
+            biased;
+            () = &mut shutdown => break,
+            permit = Arc::clone(&limit).acquire_owned() => permit,
+        };
+        let Ok(permit) = permit else { break };
+        let next = tokio::select! {
+            biased;
+            () = &mut shutdown => break,
+            next = requests.next() => next,
+        };
+        let Some(request) = next else { break };
+        let handler = handle(request);
+        handlers.spawn(async move {
+            handler.await;
+            drop(permit);
+        });
+        while handlers.try_join_next().is_some() {}
+    }
+    handlers
 }
 
 /// Binds both endpoints and serves them until `shutdown` resolves.
@@ -102,10 +122,16 @@ pub async fn serve(nats: Client, host: FilesHost, shutdown: impl Future<Output =
     Ok(())
 }
 
-async fn drain(nats: &Client, mut handlers: JoinSet<()>) {
-    let finished = tokio::time::timeout(SHUTDOWN_DRAIN, async {
+/// Waits up to `period` for the admitted handlers and then `flush`, and
+/// abandons the handlers still running after it.
+async fn drain<E: std::fmt::Display>(
+    period: Duration,
+    mut handlers: JoinSet<()>,
+    flush: impl Future<Output = Result<(), E>>,
+) {
+    let finished = tokio::time::timeout(period, async {
         while handlers.join_next().await.is_some() {}
-        nats.flush().await
+        flush.await
     })
     .await;
     match finished {
@@ -144,3 +170,6 @@ async fn answer(nats: Client, host: FilesHost, endpoint: Endpoint, message: Mess
         tracing::warn!(%error, "failed to answer a files request");
     }
 }
+
+#[cfg(test)]
+mod tests;

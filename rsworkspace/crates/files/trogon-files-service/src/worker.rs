@@ -2,7 +2,8 @@
 //! start it, fetch the file, put it in the object store and record the result.
 //!
 //! A module refusal acks the message, because another delivery would be
-//! refused the same way. A host fault or a transport error naks it with at
+//! refused the same way, and so does an event stream no read can fold. A
+//! host fault, a store error or a transport error naks it with at
 //! most the policy's backoff, so the attempt stays inside its budget. The last
 //! delivery records the failure before acking, and nothing here deletes an
 //! object: an object no stored outcome names is the orphan sweeper's.
@@ -182,6 +183,10 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
             return;
         };
         let ack = match &disposition {
+            Disposition::Ack(Handled::Unreadable(cause)) => {
+                tracing::warn!(subject = %message.subject, %cause, "acking an import event no delivery can handle");
+                AckKind::Ack
+            }
             Disposition::Ack(handled) => {
                 tracing::debug!(subject = %message.subject, ?handled, "acking import event");
                 AckKind::Ack
@@ -214,10 +219,12 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
             Ok(id) => id,
             Err(error) => return Disposition::Ack(Handled::Unreadable(error.to_string())),
         };
+        // Best effort: a delivery whose record is missing still starts its
+        // attempt, which hands it to the deadline pass, and JetStream still
+        // raises its max-deliveries advisory. Naking here would only leave
+        // the attempt unstarted, with no record either.
         if self.policy.is_last_delivery(delivered) {
-            let record = LastDelivery {
-                delivered_at: self.now(),
-            };
+            let record = LastDelivery { delivered };
             if let Err(error) = record.record(&self.last_deliveries, &file_import_id, attempt).await {
                 tracing::warn!(%error, "the backstop cannot see this last delivery");
             }
@@ -236,7 +243,8 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
     ) -> Step<FetchRequest> {
         let loaded = match self.reader.load(file_import_id).await {
             Ok(loaded) => loaded,
-            Err(error) => return Step::Done(self.nak(delivered, &error)),
+            Err(error) if error.is_transient() => return Step::Done(self.nak(delivered, &error)),
+            Err(error) => return Step::Done(Disposition::Ack(Handled::Unreadable(error.to_string()))),
         };
         let Some(recorded) = loaded.state.attempts.iter().find(|known| known.number == attempt.get()) else {
             return Step::Done(self.nak(delivered, &format!("attempt {attempt:?} is not on the stream yet")));

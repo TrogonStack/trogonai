@@ -246,6 +246,17 @@ impl Harness {
 
     /// Sends `ImportFile` under a fresh command id and returns the host's answer.
     async fn request_import(&self, file_id: &str, declared_size: Option<u64>) -> (FileImportId, CommandOutcome) {
+        self.request_import_as(file_id, declared_size, &requester(), &connection("connection-a"))
+            .await
+    }
+
+    async fn request_import_as(
+        &self,
+        file_id: &str,
+        declared_size: Option<u64>,
+        requester: &RequesterRef,
+        connection: &ConnectionResourceName,
+    ) -> (FileImportId, CommandOutcome) {
         let provider_ref = ProviderFileRef::SlackFile(SlackFileRef::new("T0001", file_id, None).unwrap());
         let file_import_id = FileImportId::derive(&tenant(), &provider_ref);
         let command = v1alpha1::ImportFile {
@@ -256,11 +267,8 @@ impl Harness {
                 .unwrap()
                 .to_proto()
                 .into(),
-            connection: ConnectionResourceName::new("project-a", "connection-a")
-                .unwrap()
-                .to_proto()
-                .into(),
-            requester_ref: requester().to_proto().into(),
+            connection: connection.to_proto().into(),
+            requester_ref: requester.to_proto().into(),
         };
         let outcome = self
             .client(BOARD)
@@ -366,6 +374,10 @@ fn tenant() -> TenantAccount {
 
 fn requester() -> RequesterRef {
     RequesterRef::new("board:thread-1").unwrap()
+}
+
+fn connection(name: &str) -> ConnectionResourceName {
+    ConnectionResourceName::new("project-a", name).unwrap()
 }
 
 fn status(response: &v1alpha1::GetFileImportResponse) -> &FileImportStatusKind {
@@ -867,12 +879,10 @@ async fn the_backstop_abandons_a_last_delivery_no_worker_settled() {
     let file_import_id = harness.import("F0022", Some(4)).await;
     harness.take_worker_delivery().await;
     let clock = MovableClock::now();
-    LastDelivery {
-        delivered_at: DateTime::<Utc>::from(clock.system_time()),
-    }
-    .record(&harness.last_deliveries().await, &file_import_id, AttemptNumber::FIRST)
-    .await
-    .unwrap();
+    LastDelivery { delivered: LAST }
+        .record(&harness.last_deliveries().await, &file_import_id, AttemptNumber::FIRST)
+        .await
+        .unwrap();
     let sweeper = harness.sweeper(clock.clone()).await;
 
     let early = sweeper.tick().await.unwrap();
@@ -894,17 +904,24 @@ async fn the_backstop_abandons_a_last_delivery_no_worker_settled() {
 async fn the_backstop_drops_a_record_older_than_the_consumer() {
     let harness = Harness::start().await;
     let file_import_id = harness.import("F0023", Some(4)).await;
+    let bucket = harness.last_deliveries().await;
+    LastDelivery { delivered: LAST }
+        .record(&bucket, &file_import_id, AttemptNumber::FIRST)
+        .await
+        .unwrap();
+    let js = harness.js();
+    harness
+        .files
+        .events
+        .delete_consumer(FILES_WORKER_CONSUMER)
+        .await
+        .unwrap();
+    topology::provision(&js, &harness.policy).await.unwrap();
     harness.take_worker_delivery().await;
     let clock = MovableClock::now();
-    let bucket = harness.last_deliveries().await;
-    LastDelivery {
-        delivered_at: DateTime::<Utc>::from(clock.system_time()) - chrono::Duration::hours(1),
-    }
-    .record(&bucket, &file_import_id, AttemptNumber::FIRST)
-    .await
-    .unwrap();
     let sweeper = harness.sweeper(clock.clone()).await;
 
+    clock.advance(harness.policy.ack_wait() + harness.policy.margin() + Duration::from_secs(1));
     let report = sweeper.tick().await.unwrap();
 
     assert!(report.abandoned.is_empty(), "{report:?}");
@@ -913,6 +930,212 @@ async fn the_backstop_drops_a_record_older_than_the_consumer() {
         .await
         .unwrap();
     assert!(record.is_none());
+}
+
+#[tokio::test]
+async fn the_backstop_drops_a_record_written_under_a_lower_max_deliver() {
+    let harness = Harness::start().await;
+    let file_import_id = harness.import("F0026", Some(4)).await;
+    let bucket = harness.last_deliveries().await;
+    LastDelivery { delivered: LAST }
+        .record(&bucket, &file_import_id, AttemptNumber::FIRST)
+        .await
+        .unwrap();
+    let raised = RedeliveryPolicy::new(
+        harness.policy.backoffs().to_vec(),
+        MAX_DELIVER + 1,
+        harness.policy.ack_wait(),
+        harness.policy.margin(),
+    )
+    .unwrap();
+    let js = harness.js();
+    topology::provision(&js, &raised).await.unwrap();
+    harness.take_worker_delivery().await;
+    let opened = topology::open_sweeper(&js, &harness.files, &raised, ConsumerDrift::Refuse)
+        .await
+        .unwrap();
+    let clock = MovableClock::now();
+    let sweeper = Sweeper::new(
+        harness.client(SWEEPER),
+        harness.reader(),
+        &opened,
+        harness.files.objects.clone(),
+        raised.clone(),
+        clock.clone(),
+    );
+
+    clock.advance(raised.ack_wait() + raised.margin() + Duration::from_secs(1));
+    let report = sweeper.tick().await.unwrap();
+
+    assert!(report.abandoned.is_empty(), "{report:?}");
+    let record = bucket
+        .get(last_delivery::key(file_import_id.as_str(), 1))
+        .await
+        .unwrap();
+    assert!(record.is_none());
+}
+
+#[tokio::test]
+async fn the_backstop_abandons_after_the_worker_records_its_last_delivery() {
+    let harness = Harness::start().await;
+    let file_import_id = file_import_id("F0027");
+    // Under the board's principal every worker command is denied, so the
+    // last delivery is recorded and naked with the attempt still unstarted.
+    let worker = harness
+        .worker_with(FakeFetcher::new(), harness.files.objects.clone(), BOARD)
+        .await;
+    harness.import("F0027", Some(4)).await;
+    harness.take_worker_delivery().await;
+
+    let last = harness.deliver(&worker, &file_import_id, delivery(LAST)).await;
+    let clock = MovableClock::now();
+    let sweeper = harness.sweeper(clock.clone()).await;
+    let early = sweeper.tick().await.unwrap();
+    clock.advance(harness.policy.ack_wait() + harness.policy.margin() + Duration::from_secs(1));
+    let late = sweeper.tick().await.unwrap();
+
+    assert!(matches!(last, Disposition::Nak { .. }), "{last:?}");
+    assert!(early.abandoned.is_empty(), "{early:?}");
+    assert_eq!(
+        late.abandoned,
+        vec![(
+            file_import_id.as_str().to_owned(),
+            1,
+            AbandonmentCause::DeliveriesExhausted
+        )]
+    );
+}
+
+#[tokio::test]
+async fn a_lagging_sweeper_forgets_the_row_it_recreated_for_a_closed_attempt() {
+    let harness = Harness::start().await;
+    let file_import_id = harness.import("F0028", Some(4)).await;
+    let opening = harness.opening(&file_import_id).await;
+    start(&harness, &file_import_id).await;
+    let failure = wire::record_failure(
+        &file_import_id,
+        AttemptNumber::FIRST,
+        recordable(FetchFailureReason::NotFound),
+        None,
+    );
+    let outcome = harness.client(WORKER).send(&failure).await.unwrap();
+    assert!(matches!(outcome, CommandOutcome::Accepted { .. }), "{outcome:?}");
+    let clock = MovableClock::now();
+    let sweeper = harness.sweeper(clock.clone()).await;
+    sweeper.project().await.unwrap();
+
+    assert!(sweeper.fold(opening.sequence).await.unwrap());
+    let recreated = projected(&sweeper, &file_import_id).await;
+    clock.advance(harness.policy.budget().as_duration() + Duration::from_secs(1));
+    let report = sweeper.tick().await.unwrap();
+
+    assert!(recreated, "the lagging fold recreates the row");
+    assert!(report.queued_too_long.is_empty(), "{report:?}");
+    assert!(!projected(&sweeper, &file_import_id).await);
+}
+
+async fn projected<C: EpochClock>(sweeper: &Sweeper<C>, file_import_id: &FileImportId) -> bool {
+    sweeper
+        .open_attempts(&mut Default::default())
+        .await
+        .unwrap()
+        .iter()
+        .any(|row| row.open.file_import_id == file_import_id.as_str())
+}
+
+#[tokio::test]
+async fn a_delivery_whose_stream_cannot_be_folded_is_acked_as_unreadable() {
+    let harness = Harness::start().await;
+    let file_import_id = harness.import("F0029", Some(4)).await;
+    publish_undecodable(&harness, &file_import_id).await;
+    let worker = harness
+        .worker_with(FakeFetcher::new(), harness.files.objects.clone(), WORKER)
+        .await;
+
+    let disposition = harness.deliver(&worker, &file_import_id, delivery(1)).await;
+
+    assert!(
+        matches!(disposition, Disposition::Ack(Handled::Unreadable(_))),
+        "{disposition:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_repeated_import_from_a_known_requester_keeps_the_newer_connection() {
+    let harness = Harness::start().await;
+    let first_requester = requester();
+    let second_requester = RequesterRef::new("board:thread-2").unwrap();
+    let (file_import_id, first) = harness
+        .request_import_as("F0030", Some(4), &first_requester, &connection("connection-a"))
+        .await;
+    assert!(matches!(first, CommandOutcome::Accepted { .. }), "{first:?}");
+    start(&harness, &file_import_id).await;
+    let failure = wire::record_failure(
+        &file_import_id,
+        AttemptNumber::FIRST,
+        recordable(FetchFailureReason::ConnectionUnavailable),
+        None,
+    );
+    let outcome = harness.client(WORKER).send(&failure).await.unwrap();
+    assert!(matches!(outcome, CommandOutcome::Accepted { .. }), "{outcome:?}");
+    let (_, changed) = harness
+        .request_import_as("F0030", Some(4), &second_requester, &connection("connection-b"))
+        .await;
+    let CommandOutcome::Accepted {
+        stream_position: Some(position),
+    } = changed
+    else {
+        panic!("expected the connection change to append, got {changed:?}");
+    };
+
+    let (_, repeated) = harness
+        .request_import_as("F0030", Some(4), &first_requester, &connection("connection-a"))
+        .await;
+
+    let CommandOutcome::Accepted {
+        stream_position: Some(unchanged),
+    } = repeated
+    else {
+        panic!("expected the repeated import to be accepted, got {repeated:?}");
+    };
+    assert_eq!(unchanged, position);
+    let loaded = harness.reader().load(&file_import_id).await.unwrap();
+    assert_eq!(loaded.position, Some(position));
+    assert_eq!(
+        loaded.state.connection.as_option(),
+        Some(&connection("connection-b").to_proto())
+    );
+}
+
+#[tokio::test]
+async fn the_sweeper_purges_at_once_the_chunks_of_a_deleted_object() {
+    let harness = Harness::start().await;
+    let objects = &harness.files.objects;
+    objects.put("stray", &mut &b"stray"[..]).await.unwrap();
+    let mut deleted = objects.info("stray").await.unwrap();
+    deleted.deleted = true;
+    // A deletion whose chunk purge failed: the tombstone is written and the
+    // chunks are left behind.
+    let js = harness.js();
+    let object_stream = js.get_stream("OBJ_files").await.unwrap();
+    let mut metadata = object_stream.info_with_subjects("$O.files.M.>").await.unwrap();
+    let (subject, _) = metadata.next().await.expect("object metadata").unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert("Nats-Rollup", "sub");
+    js.publish_with_headers(subject, headers, serde_json::to_vec(&deleted).unwrap().into())
+        .await
+        .unwrap()
+        .await
+        .unwrap();
+
+    let report = harness.sweeper(SystemClock).await.tick().await.unwrap();
+
+    assert_eq!(report.purged_chunks, vec![deleted.nuid.clone()]);
+    let mut chunks = object_stream
+        .info_with_subjects(format!("$O.files.C.{}", deleted.nuid))
+        .await
+        .unwrap();
+    assert!(chunks.next().await.is_none());
 }
 
 #[tokio::test]
@@ -959,17 +1182,7 @@ async fn the_sweeper_purges_chunks_no_object_names_after_a_budget() {
 async fn an_unreadable_import_does_not_fail_the_tick() {
     let harness = Harness::start().await;
     let file_import_id = harness.import("F0025", Some(4)).await;
-    let subject = FileImportSubjects::new().unwrap().subject(&file_import_id).unwrap();
-    let mut headers = HeaderMap::new();
-    headers.insert(trogon_decider_nats::TROGON_EVENT_TYPE, v1alpha1::FileStored::FULL_NAME);
-    headers.insert(async_nats::header::NATS_MESSAGE_ID, Uuid::now_v7().to_string().as_str());
-    harness
-        .js()
-        .publish_with_headers(subject.to_string(), headers, Bytes::from_static(b"\xff\xff\xff"))
-        .await
-        .unwrap()
-        .await
-        .unwrap();
+    publish_undecodable(&harness, &file_import_id).await;
     let stray = format!("imports/{}/1/{}", file_import_id.as_str(), Uuid::now_v7());
     harness
         .files
@@ -997,4 +1210,19 @@ async fn start(harness: &Harness, file_import_id: &FileImportId) {
     .unwrap();
     let outcome = harness.client(WORKER).send(&started).await.unwrap();
     assert!(matches!(outcome, CommandOutcome::Accepted { .. }), "{outcome:?}");
+}
+
+/// Appends an event the reader cannot decode to the import's stream.
+async fn publish_undecodable(harness: &Harness, file_import_id: &FileImportId) {
+    let subject = FileImportSubjects::new().unwrap().subject(file_import_id).unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert(trogon_decider_nats::TROGON_EVENT_TYPE, v1alpha1::FileStored::FULL_NAME);
+    headers.insert(async_nats::header::NATS_MESSAGE_ID, Uuid::now_v7().to_string().as_str());
+    harness
+        .js()
+        .publish_with_headers(subject.to_string(), headers, Bytes::from_static(b"\xff\xff\xff"))
+        .await
+        .unwrap()
+        .await
+        .unwrap();
 }

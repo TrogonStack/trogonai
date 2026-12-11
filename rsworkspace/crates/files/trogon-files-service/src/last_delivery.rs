@@ -6,6 +6,9 @@
 //! JetStream reports no exhausted delivery while no worker pulls, and an
 //! exhausted message never moves the consumer's ack floor, so the record is
 //! the only durable evidence that no delivery is left.
+//!
+//! The record carries no time of its own: the backstop dates it by the
+//! server's timestamp on the bucket entry, so no worker clock is involved.
 
 use async_nats::jetstream::kv;
 use bytes::Bytes;
@@ -15,8 +18,18 @@ use trogon_files_domain::domain::{AttemptNumber, FileImportId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastDelivery {
-    /// When the worker took the last delivery, by the worker's clock.
-    pub delivered_at: DateTime<Utc>,
+    /// The delivery count JetStream reported for the delivery the worker
+    /// took. The backstop trusts the record only while it is at least the
+    /// worker consumer's live `max_deliver`, so raising that limit in place
+    /// voids the records written under the old one.
+    pub delivered: u64,
+}
+
+/// A last-delivery record with the server time its entry was written at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordedLastDelivery {
+    pub record: LastDelivery,
+    pub recorded_at: DateTime<Utc>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -53,5 +66,15 @@ impl LastDelivery {
 
     pub fn decode(value: &[u8]) -> Result<Self, LastDeliveryError> {
         Ok(serde_json::from_slice(value)?)
+    }
+}
+
+impl RecordedLastDelivery {
+    /// Reads a bucket entry, dated by the server time it was stored at.
+    pub fn from_entry(entry: &kv::Entry) -> Result<Self, LastDeliveryError> {
+        Ok(Self {
+            record: LastDelivery::decode(&entry.value)?,
+            recorded_at: DateTime::<Utc>::from(std::time::SystemTime::from(entry.created)),
+        })
     }
 }
