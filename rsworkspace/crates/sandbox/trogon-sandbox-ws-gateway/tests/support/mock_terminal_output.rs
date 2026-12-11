@@ -1,8 +1,17 @@
 use std::sync::atomic::Ordering;
 
 use serde_json::json;
+use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
+use trogon_sandbox_ws_gateway::EventSender;
 
 use super::{MockSandboxBackend, TerminalCall, TerminalFault, locked};
+
+pub(super) struct TerminalOutput {
+    pub(super) tx: EventSender,
+    pub(super) stop: CancellationToken,
+    pub(super) completed: oneshot::Sender<()>,
+}
 
 impl MockSandboxBackend {
     pub fn burst_terminal_output_on_close(&self) {
@@ -12,11 +21,11 @@ impl MockSandboxBackend {
     pub fn terminal_queue_capacity(&self, terminal_id: &str) -> Option<usize> {
         locked(&self.terminal_outputs)
             .get(terminal_id)
-            .map(|(tx, _, _)| tx.max_capacity())
+            .map(|output| output.tx.max_capacity())
     }
 
     pub(super) fn release_terminal_exit_after_burst(&self, terminal_id: &str) -> bool {
-        let Some((tx, stop, completed)) = locked(&self.terminal_outputs).remove(terminal_id) else {
+        let Some(TerminalOutput { tx, stop, completed }) = locked(&self.terminal_outputs).remove(terminal_id) else {
             return false;
         };
         let count = tx.max_capacity();
@@ -54,7 +63,7 @@ impl MockSandboxBackend {
     }
 
     pub fn release_terminal_exit(&self, terminal_id: &str) -> bool {
-        let Some((tx, stop, completed)) = locked(&self.terminal_outputs).remove(terminal_id) else {
+        let Some(TerminalOutput { tx, stop, completed }) = locked(&self.terminal_outputs).remove(terminal_id) else {
             return false;
         };
         if stop.is_cancelled()
