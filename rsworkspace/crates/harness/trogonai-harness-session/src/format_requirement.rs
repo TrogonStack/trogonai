@@ -94,12 +94,15 @@ impl FormatRequirement {
     }
 
     pub(crate) fn state(state: &DurableSessionState) -> Self {
-        let floor =
-            if !state.reply_usage.is_empty() || !state.task_contract.is_empty() || !state.component_images.is_empty() {
-                Self::ExtendedExecution
-            } else {
-                Self::Base
-            };
+        let floor = if !state.reply_usage.is_empty()
+            || !state.task_contract.is_empty()
+            || !state.adopted_transcript.is_empty()
+            || !state.component_images.is_empty()
+        {
+            Self::ExtendedExecution
+        } else {
+            Self::Base
+        };
         state
             .history
             .turns()

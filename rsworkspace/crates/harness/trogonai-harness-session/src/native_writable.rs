@@ -360,6 +360,7 @@ fn event_to_session_update(event: Event) -> Result<SessionUpdate, CommitError> {
         Event::HistoryTurnCommitted(payload) => Ok(SessionUpdate::HistoryTurnCommitted(payload)),
         Event::ReplyUsageRecorded(payload) => Ok(SessionUpdate::ReplyUsageRecorded(payload)),
         Event::TaskContractRecorded(payload) => Ok(SessionUpdate::TaskContractRecorded(payload)),
+        Event::TranscriptAdopted(payload) => Ok(SessionUpdate::TranscriptAdopted(payload)),
         Event::PreferencesChanged(payload) => Ok(SessionUpdate::PreferencesChanged(payload)),
         Event::WorkspaceRebound(payload) => Ok(SessionUpdate::WorkspaceRebound(payload)),
         Event::RecoveryCheckpointSet(payload) => Ok(SessionUpdate::RecoveryCheckpointSet(*payload)),

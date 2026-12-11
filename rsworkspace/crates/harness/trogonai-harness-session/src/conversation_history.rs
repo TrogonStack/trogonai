@@ -264,7 +264,8 @@ impl ConversationTurnBuilder {
             }
             ConversationEvent::ComponentPublication
             | ConversationEvent::ReplyUsage(_)
-            | ConversationEvent::TaskContract(_) => {
+            | ConversationEvent::TaskContract(_)
+            | ConversationEvent::TranscriptAdopted(_) => {
                 if self.user.is_some() {
                     return Err(ConversationHistoryError::InvalidFrame);
                 }
