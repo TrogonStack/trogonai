@@ -67,7 +67,6 @@ fn ask(profile: &Profile, resume: Option<&str>) -> Value {
 #[test]
 fn a_resumed_ask_executes_a_remembered_mcp_tool_without_another_selection() {
     let provider = Provider::new(vec![
-        select(),
         echo("first"),
         Reply::Text("FIRST_DONE"),
         echo("remembered"),
@@ -79,15 +78,18 @@ fn a_resumed_ask_executes_a_remembered_mcp_tool_without_another_selection() {
     let session = first["session_id"].as_str().expect("saved session");
     let _ = ask(&profile, Some(session));
     let requests = provider.requests();
-    assert_eq!(requests.len(), 5);
+    assert_eq!(requests.len(), 4);
+    let resumed_tools: Vec<_> = requests[2]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .collect();
     assert!(
-        !requests[3]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|tool| tool["function"]["name"] == "mcp_wire_echo_0")
+        resumed_tools.contains(&"mcp_wire_echo_0") && !resumed_tools.contains(&"mcp_select_tool"),
+        "{resumed_tools:?}"
     );
-    let output = pty_harness::tool_result(&requests[4], "remembered");
+    let output = pty_harness::tool_result(&requests[3], "remembered");
     assert!(!output.contains("not selected"), "{output}");
     assert_eq!(
         stale_tool_scenarios::executions(&wire),
