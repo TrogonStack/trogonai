@@ -197,11 +197,12 @@ fn lay_out(head: &str, marker: &str) -> String {
 
 /// A read's coverage after a shape cut its result.
 ///
-/// The model no longer saw all of it, so a whole-file view becomes a partial
-/// one. Other coverage is left as it was.
+/// The model no longer saw all of it, but the digest still describes the
+/// whole file, so a whole-file view becomes a hashed one. Other coverage is
+/// left as it was.
 pub(crate) fn narrowed_coverage(coverage: ReadCoverage) -> ReadCoverage {
     match coverage {
-        ReadCoverage::FileShown => ReadCoverage::Partial,
+        ReadCoverage::FileShown => ReadCoverage::FileHashed,
         other => other,
     }
 }

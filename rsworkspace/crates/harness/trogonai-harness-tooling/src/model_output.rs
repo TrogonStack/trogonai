@@ -1,6 +1,6 @@
 //! Tool output prepared for the model.
 
-use trogonai_harness_text::ModelText;
+use trogonai_harness_text::{ModelText, is_model_safe};
 use trogonai_harness_types::{ToolName, ToolResultMemory};
 
 use crate::clamp_policy::OutputShape;
@@ -58,7 +58,7 @@ impl ModelOutput {
     /// Prepares one tool's result.
     #[must_use]
     pub fn prepare(tool: &ToolName, raw: &str, limit: OutputLimit) -> Self {
-        Self::prepare_shaped(tool, raw, None, limit)
+        Self::from_sanitized(tool, ModelText::sanitized(raw), raw.len(), limit)
     }
 
     /// Prepares a result that is not known to be text.
@@ -73,22 +73,23 @@ impl ModelOutput {
     /// Prepares one tool's result, cutting it by the tool's own shape before
     /// the cap.
     ///
-    /// The shape sees the sanitized text, so it never cuts a substitution
-    /// apart. The cap still applies to what the shape kept, so no shape can
-    /// raise the ceiling. Without a shape this is [`Self::prepare`].
+    /// A result that has to be described rather than sent keeps its whole
+    /// description, so the shape never cuts it apart. The cap still applies to
+    /// what the shape kept, so no shape can raise the ceiling. Without a shape
+    /// this is [`Self::prepare`].
     #[must_use]
     pub fn prepare_shaped(tool: &ToolName, raw: &str, shape: Option<OutputShape>, limit: OutputLimit) -> Self {
-        let sanitized = ModelText::sanitized(raw);
-        let Some(shaped) = shape.and_then(|shape| shape.apply_clamped(sanitized.as_str())) else {
-            return Self::from_sanitized(tool, sanitized, raw.len(), limit);
-        };
-        let capped = limit.apply_for(tool, shaped);
+        match shaped(raw, shape) {
+            Some(shaped) => Self::prepare_cut(tool, &shaped, raw.len(), limit),
+            None => Self::prepare(tool, raw, limit),
+        }
+    }
+
+    /// Prepares a result the tool's own shape already cut from `raw_bytes`.
+    pub(crate) fn prepare_cut(tool: &ToolName, shaped: &str, raw_bytes: usize, limit: OutputLimit) -> Self {
         Self {
-            text: capped.text,
-            raw_bytes: raw.len(),
-            dropped_bytes: capped.dropped_bytes,
-            was_replaced: sanitized.was_replaced(),
             was_clamped: true,
+            ..Self::from_sanitized(tool, ModelText::sanitized(shaped), raw_bytes, limit)
         }
     }
 
@@ -151,6 +152,18 @@ impl ModelOutput {
     pub fn was_replaced(&self) -> bool {
         self.was_replaced
     }
+}
+
+/// `raw` as the tool's own shape keeps it, or `None` when the shape kept all of
+/// it.
+///
+/// Text that cannot go to the model as it is gets described instead, and the
+/// description is never cut.
+pub(crate) fn shaped(raw: &str, shape: Option<OutputShape>) -> Option<String> {
+    if !is_model_safe(raw.as_bytes()) {
+        return None;
+    }
+    shape?.apply_clamped(raw)
 }
 
 /// Whether the model projection of `raw` is byte-identical to `raw`.

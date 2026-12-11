@@ -33,9 +33,9 @@ use trogonai_harness_host::trace_event;
 use trogonai_harness_permissions::WEB_SEARCH_PERMISSION;
 use trogonai_harness_text::mask_secrets;
 
-use crate::clamp_policy::narrowed_coverage;
+use crate::clamp_policy::{OutputShape, narrowed_coverage};
 use crate::limits::OutputLimit;
-use crate::model_output::ModelOutput;
+use crate::model_output::{ModelOutput, shaped};
 use crate::registry::Registry;
 
 mod constants;
@@ -679,9 +679,18 @@ impl Dispatcher {
                     artifacts,
                 } = outcome;
                 let durable_text = durable_text.or_else(|| truncated_text(&content, self.limit));
-                let (content, output_fragments) = retain_output_fragments(content, output_fragments, self.limit);
-                let mut output =
-                    ModelOutput::prepare_shaped(name, &content, self.registry.output_shape(name), self.limit);
+                // The tool's own shape sees the whole result, before the
+                // fragment budget trims its end and adds a notice of its own.
+                let raw_bytes = content.len();
+                let shaped = shaped(&content, self.registry.output_shape(name));
+                let was_shaped = shaped.is_some();
+                let (content, output_fragments) =
+                    retain_output_fragments(shaped.unwrap_or(content), output_fragments, self.limit);
+                let mut output = if was_shaped {
+                    ModelOutput::prepare_cut(name, &content, raw_bytes, self.limit)
+                } else {
+                    ModelOutput::prepare(name, &content, self.limit)
+                };
                 if is_error && output.as_str().trim().is_empty() {
                     output = ModelOutput::prepare(name, &empty_failure_message(name), self.limit);
                 }
@@ -752,14 +761,14 @@ impl Dispatcher {
                 // Read as a plain failure would be: reporting what the call
                 // cost does not change what it said went wrong.
                 let detail = tool.failure_detail(&message);
-                let mut outcome = self.failure(name, ToolStatus::Error, message);
+                let mut outcome = self.reported_failure(name, message);
                 outcome.status_detail = detail;
                 outcome.observations = Some(observations);
                 outcome
             }
             Err(ToolError::Failed(body)) => {
                 let detail = tool.failure_detail(&body);
-                let mut outcome = self.failure(name, ToolStatus::Error, body);
+                let mut outcome = self.reported_failure(name, body);
                 outcome.status_detail = detail;
                 outcome
             }
@@ -924,8 +933,27 @@ impl Dispatcher {
     /// reports why, and the why is assembled from the same command lines and
     /// responses its output would have been, so an unmasked error is the same
     /// leak as an unmasked result.
+    ///
+    /// A message the dispatcher wrote, such as a structured permission refusal,
+    /// is not the tool's output, so the tool's shape never cuts it.
     fn failure(&self, tool: &ToolName, status: ToolStatus, message: String) -> DispatchOutcome {
-        let mut output = ModelOutput::prepare_shaped(tool, &message, self.registry.output_shape(tool), self.limit);
+        self.failure_shaped(tool, status, message, None)
+    }
+
+    /// Reports a failure in the tool's own words, cut by the tool's own shape
+    /// as its output would have been.
+    fn reported_failure(&self, tool: &ToolName, message: String) -> DispatchOutcome {
+        self.failure_shaped(tool, ToolStatus::Error, message, self.registry.output_shape(tool))
+    }
+
+    fn failure_shaped(
+        &self,
+        tool: &ToolName,
+        status: ToolStatus,
+        message: String,
+        shape: Option<OutputShape>,
+    ) -> DispatchOutcome {
+        let mut output = ModelOutput::prepare_shaped(tool, &message, shape, self.limit);
         if output.as_str().trim().is_empty() {
             output = ModelOutput::prepare(tool, &empty_failure_message(tool), self.limit);
         }

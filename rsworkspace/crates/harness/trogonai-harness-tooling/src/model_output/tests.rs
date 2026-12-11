@@ -158,3 +158,18 @@ fn a_shape_prepares_the_same_text_and_remembers_the_cut() {
     assert!(output.was_truncated());
     assert!(output.memory().was_truncated());
 }
+
+#[test]
+fn a_shape_never_cuts_the_description_of_output_it_could_not_send() {
+    let raw = format!("abc\0{}", "d".repeat(60));
+    let output = ModelOutput::prepare_shaped(
+        &tool("read_file"),
+        &raw,
+        Some(OutputShape::head(10)),
+        OutputLimit::DEFAULT,
+    );
+
+    assert_eq!(output.as_str(), "binary or non-utf8 tool output omitted (64 bytes)");
+    assert!(output.was_replaced());
+    assert!(!output.was_clamped());
+}

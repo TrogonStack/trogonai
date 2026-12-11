@@ -140,7 +140,7 @@ fn a_tail_with_no_whole_line_room_keeps_the_end_of_the_last_line() {
 
 #[test]
 fn only_a_whole_file_view_is_narrowed() {
-    assert_eq!(narrowed_coverage(ReadCoverage::FileShown), ReadCoverage::Partial);
+    assert_eq!(narrowed_coverage(ReadCoverage::FileShown), ReadCoverage::FileHashed);
     assert_eq!(narrowed_coverage(ReadCoverage::FileHashed), ReadCoverage::FileHashed);
     assert_eq!(narrowed_coverage(ReadCoverage::Partial), ReadCoverage::Partial);
 }
