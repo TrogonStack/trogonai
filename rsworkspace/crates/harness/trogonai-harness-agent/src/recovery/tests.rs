@@ -128,15 +128,16 @@ fn a_wait_the_provider_asked_for_is_honoured_up_to_the_ceiling() {
     assert_eq!(inside.delay, MAX_RETRY_AFTER);
 
     let over = decide(limited.with_retry_after(MAX_RETRY_AFTER + Duration::from_secs(1)));
-    assert_eq!(over.delay, MAX_RETRY_AFTER);
+    assert_eq!(
+        over.delay,
+        MAX_RETRY_AFTER + Duration::from_secs(1),
+        "a busy provider's wait is believed, not cut short into another refusal"
+    );
     assert!(!over.reserve_provider_attempt);
 
     let longest_retried = decide(limited.with_retry_after(PAUSE_RETRY_AFTER));
     assert_eq!(longest_retried.strategy, Strategy::RetryRequest);
-    assert_eq!(
-        longest_retried.delay, MAX_RETRY_AFTER,
-        "a wait still worth retrying through is capped, not believed"
-    );
+    assert_eq!(longest_retried.delay, PAUSE_RETRY_AFTER);
     assert!(!longest_retried.reserve_provider_attempt);
 }
 

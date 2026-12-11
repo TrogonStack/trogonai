@@ -265,6 +265,11 @@ fn gateway_structured_failure_precedence_is_bounded_and_preserves_finish_authori
             r#"{"error":{"type":"error","error":{"type":"invalid_request_error"}}}"#,
             Some(NonRetryable),
         ),
+        (
+            r#"{"error":{"type":"rate_limit_error","details":{"error_code":"enforced_spend_limit_reached"}}}"#,
+            Some(NonRetryable),
+        ),
+        (r#"{"error":{"type":"rate_limit_error"}}"#, Some(RateLimited)),
         (r#"{"error":{"code":"rate_limit_exceeded"}}"#, Some(RateLimited)),
         (r#"{"statusCode":429}"#, Some(RateLimited)),
         (r#"{"error":{"type":"AI_APICallError"}}"#, None),

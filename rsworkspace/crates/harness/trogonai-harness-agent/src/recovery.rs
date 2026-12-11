@@ -658,13 +658,16 @@ pub fn decide(evidence: Evidence) -> Decision {
     let delay = match evidence.retry_after {
         Some(asked_for) if asked_for.is_zero() => retry_delay(next_pacing.attempt_number()),
         Some(asked_for) => {
-            let hinted = asked_for.min(MAX_RETRY_AFTER);
-            // A rate limit has no request budget behind it, so a short hint
-            // cannot be allowed to undercut the backoff.
+            // A hint on a failure that spends the prompt's requests is capped.
+            // A rate limit has no request budget behind it: its hint is believed
+            // up to the pause threshold checked above, and a short one cannot
+            // undercut the backoff.
             let hinted = if evidence.cause.spends_provider_attempts() {
-                hinted
+                asked_for.min(MAX_RETRY_AFTER)
             } else {
-                hinted.max(retry_delay(next_pacing.attempt_number()))
+                asked_for
+                    .min(PAUSE_RETRY_AFTER)
+                    .max(retry_delay(next_pacing.attempt_number()))
             };
             if throttled {
                 hinted.max(THROTTLED_RETRY_DELAY)
