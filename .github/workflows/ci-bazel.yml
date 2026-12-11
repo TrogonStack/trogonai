@@ -150,6 +150,12 @@ jobs:
         if: ${{ !cancelled() && (steps.bazel-cache.outcome == 'success' || steps.cache-config.outputs.remote == 'true') }}
         run: mise run --skip-tools github:workflows:ci-bazel:lint
 
+      # The Trogon policy lints as a cached per-crate aspect, alongside CI
+      # Dylint, which runs the same lints through Cargo.
+      - name: Dylint Bazel targets
+        if: ${{ !cancelled() && (steps.bazel-cache.outcome == 'success' || steps.cache-config.outputs.remote == 'true') }}
+        run: mise run --skip-tools github:workflows:ci-bazel:dylint
+
       - name: Upload Bazel profiles
         if: ${{ !cancelled() && (steps.bazel-cache.outcome == 'success' || steps.cache-config.outputs.remote == 'true') }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

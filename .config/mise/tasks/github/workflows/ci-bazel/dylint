@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+#MISE description="Run the Trogon policy lints as a Bazel aspect over every target using the runner's Bazel cache"
+set -euo pipefail
+
+mkdir -p "${RUNNER_TEMP:?}/bazel-profiles"
+health="$RUNNER_TEMP/bazel-cache-health"
+mkdir -p "$health"
+
+# --keep_going (from --config=dylint) reports every crate's findings at once.
+bazel build \
+  --config=ci \
+  --config=dylint \
+  --profile="$RUNNER_TEMP/bazel-profiles/dylint.profile.gz" \
+  --build_event_json_file="$health/dylint.bep.json" \
+  //... 2>&1 | tee "$health/dylint.log"
