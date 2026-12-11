@@ -106,7 +106,7 @@ fn proxy_binding() -> types::ProxyBinding {
 fn release_rule(path_prefix: &str) -> types::HttpRequestRule {
     types::HttpRequestRule {
         host: MessageField::some(upstream()),
-        methods: vec![HttpMethod::Get.into()],
+        methods: vec![types::HttpMethod::Get.into()],
         path_prefix: path_prefix.to_owned(),
     }
 }
@@ -572,7 +572,7 @@ fn refuses_missing_or_invalid_release_rules() {
 
     let mut facts = base_facts();
     facts.release.file_import_rules = vec![types::HttpRequestRule {
-        methods: vec![HttpMethod::Post.into()],
+        methods: vec![types::HttpMethod::Post.into()],
         ..release_rule("/api/files.info")
     }];
     assert_eq!(
@@ -649,10 +649,7 @@ fn refuses_mismatched_connection_release_and_binding() {
 #[test]
 fn the_permit_ceiling_narrows_the_release_rules() {
     let mut facts = base_facts();
-    facts.release.file_import_rules = vec![
-        release_rule("/api/files.info"),
-        release_rule("/api/conversations.history"),
-    ];
+    facts.release.file_import_rules = vec![release_rule("/api/"), release_rule("/api/conversations.history")];
     let mut permit = base_permit();
     permit.ceiling = Some(ConnectionCeiling {
         connector_id: MessageField::some(types::ConnectorId {

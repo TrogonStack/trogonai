@@ -8,7 +8,7 @@ use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
 use trogonai_proto::connections::grants::v1alpha1 as v1;
 use trogonai_proto::connections::types::v1alpha1::{
-    self as types, ConnectionOwner, ConnectionUseMode, HttpMethod, ProviderAccountRef,
+    self as types, ConnectionOwner, ConnectionUseMode, ProviderAccountRef,
 };
 use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
 use trogonai_proto::policy::connection_permissions::v1alpha1::{
@@ -255,14 +255,13 @@ pub fn validate_file_import_grant(
 }
 
 pub fn validate_workload_revocation(reason: v1::ConnectionGrantRevocationReason) -> Result<(), WorkloadGrantError> {
-    if matches!(
+    if !matches!(
         reason,
         v1::ConnectionGrantRevocationReason::ConnectionRevoked | v1::ConnectionGrantRevocationReason::PermitRemoved
     ) {
-        Ok(())
-    } else {
-        Err(WorkloadGrantError::InvalidRevocationReason)
+        return Err(WorkloadGrantError::InvalidRevocationReason);
     }
+    Ok(())
 }
 
 pub(crate) fn require_same_caller(
@@ -520,7 +519,7 @@ fn validate_release_rules(
     if rules.iter().any(|rule| {
         rule.host.as_option() != Some(upstream)
             || rule.methods.len() != 1
-            || rule.methods[0].as_known() != Some(HttpMethod::Get)
+            || rule.methods[0].as_known() != Some(types::HttpMethod::Get)
             || !rule.path_prefix.starts_with('/')
             || rule.path_prefix.contains('?')
             || rule.path_prefix.contains('#')
