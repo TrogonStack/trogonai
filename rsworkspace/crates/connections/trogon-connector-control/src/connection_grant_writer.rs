@@ -658,22 +658,23 @@ impl ConnectionGrantWriter {
         let grant_id = request.grant_id.value.as_str();
         self.require_command_scope(scope, Some(scope.resource_parent()), grant_id)?;
         let history = self.read_history(scope, grant_id).await?;
-        if let Some(existing) = history.state.present() {
-            let terms = existing
-                .terms
-                .as_option()
-                .ok_or(ConnectionGrantWriteError::StreamIdentityMismatch)?;
-            let holder = workload::workload_holder(terms).ok_or(WorkloadGrantError::NotWorkloadHeld)?;
-            workload::require_same_caller(terms, caller)?;
+        if history.state.present().is_some() {
+            let terms = recorded_prepared_terms(&history)?.ok_or(ConnectionGrantWriteError::StreamIdentityMismatch)?;
+            let holder = workload::workload_holder(&terms).ok_or(WorkloadGrantError::NotWorkloadHeld)?;
+            workload::require_same_caller(&terms, caller)?;
+            let (connection_ref, proxy_binding_id) =
+                workload::request_target(&terms).map_err(|_| ConnectionGrantWriteError::StreamIdentityMismatch)?;
             if holder.purpose.as_known() != Some(WorkloadPurpose::FileImport)
                 || holder.provider_account.as_option() != request.provider_account.as_ref()
                 || terms.expires_at.as_option() != Some(&request.expires_at)
+                || request.connection_ref != connection_ref
+                || request.proxy_binding_id != proxy_binding_id
             {
                 return Err(ConnectionGrantWriteError::CommandIdConflict);
             }
             let command = PrepareConnectionGrant(v1::PrepareConnectionGrant {
                 grant_id: request.grant_id.clone().into(),
-                terms: MessageField::some(terms.clone()),
+                terms: MessageField::some(terms),
                 resource_parent: MessageField::some(scope.resource_parent().clone()),
             });
             if let Some(write) = self
@@ -2331,6 +2332,20 @@ fn require_ready_attempt_fields<'a>(
         return Err(ConnectionGrantCommandError::IssuanceRefused.into());
     }
     Ok((attempt, attempt_ends_at))
+}
+
+fn recorded_prepared_terms(
+    history: &ConnectionGrantHistory,
+) -> Result<Option<v1::ConnectionGrantTerms>, ConnectionGrantWriteError> {
+    for event in &history.events {
+        let EventDecodeOutcome::Decoded(event) = event.decode::<ConnectionGrantEvent>()? else {
+            continue;
+        };
+        if let Some(v1::connection_grant_event::Event::Prepared(prepared)) = event.0.event {
+            return Ok(prepared.terms.as_option().cloned());
+        }
+    }
+    Ok(None)
 }
 
 fn replay(events: &[StreamEvent]) -> Result<ConnectionGrantState, ConnectionGrantWriteError> {
