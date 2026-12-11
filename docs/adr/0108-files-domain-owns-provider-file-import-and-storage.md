@@ -368,7 +368,20 @@ message, ignored types included, not only fetches. It is set to the fetch cap,
 fetches; an ignored event holds a slot only until its immediate
 acknowledgement, so it can briefly lower the number of fetches in flight but
 never raise it. Raising the fetch cap raises `max_ack_pending` to the same
-value, never above it. For each delivery of an opening event the worker:
+value, never above it.
+
+A running worker or sweeper refuses to start against a worker consumer whose
+policy drifted from what it expects, and names the field. Provisioning
+updates the fields NATS can change in place, such as `max_deliver`,
+`ack_wait`, `max_ack_pending`, the backoff, the subject filter and
+`headers_only`. NATS cannot change `deliver_policy` or `ack_policy` in place,
+so provisioning refuses those too, with a recovery that recreates the
+consumer instead: delete it and provision again. The new consumer delivers
+the Files stream from the start, the worker acknowledges every delivery of an
+attempt that already closed, and the backstop and the advisory path ignore
+evidence the old consumer left (below).
+
+For each delivery of an opening event the worker:
 
 1. Reads the import's current state with `read_stream` (section 5) and stops,
    acknowledging the message, if the attempt the message opened is no longer
@@ -483,6 +496,14 @@ can keep being delivered after its first delivery:
   leader at the moment it is published, or was provisioned after the worker
   consumer, so it is never the only path.
 
+  The advisory stream outlives the consumer it reports on, so the sweeper
+  acts on an advisory only when it describes the current worker consumer:
+  the server raised it at or after that consumer's creation time, and its
+  delivery count is at least that consumer's current `max_deliver`. Any other
+  advisory is stale, because the consumer it names was replaced or given
+  more deliveries, and delivers the event again; the sweeper acknowledges it
+  and does nothing.
+
   The sweeper's durable consumer on the advisory stream gives up on an
   advisory after a bounded number of deliveries, so one advisory the
   decider keeps faulting on cannot hold the consumer forever; the backstop
@@ -526,8 +547,14 @@ can keep being delivered after its first delivery:
   reading T finds T past the recorded delivery time plus `ack_wait` and the
   margin, and `read_stream` still shows the attempt open and unstarted, it
   sends `AbandonFileImportAttempt` with `DELIVERIES_EXHAUSTED` and T as
-  `observed_at`. The record is deleted, with an expected-revision delete,
-  once its attempt is closed. The delivery time is server time and T is the
+  `observed_at`. Records never expire: the bucket has no age limit, since a
+  record may be the only evidence left after the advisory was lost and the
+  sweeper was down. The record is deleted once its attempt is closed: when
+  the sweeper folds the closing event, whether or not it still holds a row
+  for the attempt, and when a worker takes the last delivery of an attempt
+  that already closed, since the sweeper may have folded the closing event
+  before that record was written. Provisioning removes an age limit from an
+  existing bucket, and a running worker or sweeper refuses to start on one. The delivery time is server time and T is the
   sweeper's, so the sweeper's clock must stay within the margin of the NATS
   server's: a sweeper running ahead by less than the margin still waits
   past the full `ack_wait` after the delivery began.
@@ -554,7 +581,12 @@ can keep being delivered after its first delivery:
   also checked against `read_stream`. A sweeper that replays old events
   after another one projected them can recreate the row of an attempt that
   has since closed; the check finds it closed and drops the row, and adds
-  the deadline of an attempt it finds started.
+  the deadline of an attempt it finds started. An attempt it finds open and
+  unstarted, with its opening event delivered, is reported for an operator:
+  a worker died holding its last delivery before writing the record, or no
+  worker pulled since. Age alone never closes it, since the event may still
+  be eligible for delivery, and JetStream raises its advisory as soon as a
+  worker pulls again.
 
 The periodic scan reads the Files stream's attempt events in order to find
 open attempts, started or not, and confirms each candidate with `read_stream`
@@ -628,11 +660,14 @@ bucket's stream, deleted ones included, since the object store's own listing
 skips deleted objects and so cannot show a deletion whose purge stopped. It
 then lists the chunk subjects of the object bucket and purges each chunk set
 that no live object names: at once when a deleted object names it, and
-otherwise only once its newest chunk is older than a whole delivery budget,
-so a write still in progress keeps its chunks. A pass that cannot read some
-metadata entry does not know every live object, so it purges only the chunk
-sets of deleted objects and leaves the rest to the next pass. A failed purge
-is retried by the next pass.
+otherwise only once its newest chunk is a whole delivery budget older than
+the moment the pass began reading metadata, so a write still in progress
+keeps its chunks. Before purging chunk sets no object names, the pass reads
+the metadata again and keeps any set a live object now names, so a write
+that published its object after the first read keeps its chunks. A pass
+that cannot read some metadata entry, on either read, does not know every
+live object, so it purges only the chunk sets of deleted objects and leaves
+the rest to the next pass. A failed purge is retried by the next pass.
 
 Version 1 seals each object whole, with [ADR#0083](./0083-sealed-content-envelope.md)'s object layout, which is
 specified there but not yet implemented in code (only the stream-event layout
