@@ -51,7 +51,7 @@ pub enum EnvelopeDecodeError {
 }
 
 impl SealedEnvelope {
-    pub fn new(
+    pub(crate) fn new(
         algorithm: SealingAlgorithm,
         series_id: SeriesId,
         generation: Generation,

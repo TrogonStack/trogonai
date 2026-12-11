@@ -6,10 +6,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use buffa::Message as _;
 use trogon_sealing::{
-    AadLayout, DataKey, DataKeyRef, Generation, KekRef, LeaseForOpen, LeaseForSeal, LeasedOpenError, LeasedOpener,
-    LeasedSealError, LeasedSealer, MessageFullName, NamingKey, ObjectName, ObjectStoreName, OpenError, OpenLease,
-    Opener, SealError, SealLease, SealedEnvelope, Sealer, SealingAlgorithm, SealingContext, SealingUnits, SeriesId,
-    Share, ShareWrap, ShareWraps, WrappedDek, WrappingAlgorithm, derive_data_key, derive_keys,
+    AadLayout, DataKey, DataKeyRef, EventType, Generation, KekRef, KvKey, LeaseForOpen, LeaseForSeal, LeasedOpenError,
+    LeasedOpener, LeasedSealError, LeasedSealer, MessageFullName, NamingKey, NatsMessageId, ObjectName,
+    ObjectStoreName, OpenError, OpenLease, Opener, SealError, SealLease, SealedEnvelope, Sealer, SealingAlgorithm,
+    SealingContext, SealingUnits, SeriesId, Share, ShareWrap, ShareWraps, StoredSubject, StreamName, WrappedDek,
+    WrappingAlgorithm, derive_data_key, derive_keys,
 };
 use trogonai_proto::sealing::v1::SealedContent;
 
@@ -80,6 +81,92 @@ fn object_aad_matches_the_adr_vector() {
     assert_eq!(hex::encode(context().aad().expect("aad")), OBJECT_AAD);
     assert_eq!(context().layout(), AadLayout::Object);
     assert_eq!(context().series_id().to_string(), format!("{TENANT}.OBJ_artifacts"));
+}
+
+fn assert_layout_round_trips(context: &SealingContext, wire_layout: i32, aad_fields: &[&str]) {
+    let mut expected_aad = Vec::new();
+    for field in aad_fields {
+        let len = u32::try_from(field.len()).expect("field length");
+        expected_aad.extend_from_slice(&len.to_be_bytes());
+        expected_aad.extend_from_slice(field.as_bytes());
+    }
+    assert_eq!(context.aad().expect("associated data"), expected_aad);
+
+    let data_key = keys(&context.series_id()).0;
+    let plaintext = b"stored record";
+    let content = Sealer::new(data_key.clone(), wraps())
+        .seal(context, plaintext)
+        .expect("seal");
+    let content = SealedContent::decode_from_slice(&content.encode_to_vec()).expect("decode");
+    let descriptor = content.aad_descriptor.as_option().expect("AAD descriptor");
+    assert_eq!(descriptor.layout.to_i32(), wire_layout);
+
+    let opened = Opener::new(data_key).open(&content, context).expect("open");
+    assert_eq!(opened.as_slice(), plaintext);
+}
+
+#[test]
+fn published_layout_stream_event_round_trips() {
+    let subject = format!("{TENANT}.files.stored");
+    let context = SealingContext::stream_event(
+        tenant(),
+        StreamName::new("FILES").expect("stream"),
+        StoredSubject::new(subject.clone()).expect("subject"),
+        NatsMessageId::new("msg-1").expect("message id"),
+        EventType::new("FileStored").expect("event type"),
+    );
+    assert_layout_round_trips(
+        &context,
+        1,
+        &[
+            "trogon/sealing/stream-event/v1",
+            TENANT,
+            "FILES",
+            &subject,
+            "msg-1",
+            "FileStored",
+        ],
+    );
+}
+
+#[test]
+fn published_layout_kv_record_round_trips() {
+    let context = SealingContext::kv_record(
+        tenant(),
+        "KV_creds".parse().expect("store"),
+        KvKey::new("credential-1").expect("key"),
+        MessageFullName::new("example.CredentialRecord").expect("message"),
+    );
+    assert_layout_round_trips(
+        &context,
+        2,
+        &[
+            "trogon/sealing/kv-record/v1",
+            TENANT,
+            "KV_creds",
+            "credential-1",
+            "example.CredentialRecord",
+        ],
+    );
+}
+
+#[test]
+fn published_layout_claim_blob_round_trips() {
+    let context = SealingContext::claim_blob(
+        tenant(),
+        "OBJ_artifacts".parse().expect("store"),
+        ObjectName::new("claims/artifact-1").expect("object"),
+    );
+    assert_layout_round_trips(
+        &context,
+        3,
+        &[
+            "trogon/sealing/claim-blob/v1",
+            TENANT,
+            "OBJ_artifacts",
+            "claims/artifact-1",
+        ],
+    );
 }
 
 #[test]
