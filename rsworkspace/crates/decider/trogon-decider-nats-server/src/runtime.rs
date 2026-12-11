@@ -18,7 +18,7 @@ use std::error::Error as StdError;
 use std::sync::Arc;
 
 use async_nats::{Client, HeaderMap, Message, SubscribeError, jetstream};
-use futures::StreamExt as _;
+use futures::{StreamExt as _, stream::BoxStream};
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
 use trogon_decider_nats::{
@@ -46,6 +46,7 @@ use crate::event_subject::{EventSubjectError, ModuleEventSubjects};
 use crate::module_reference::ModuleReference;
 use crate::module_source::ModuleSource;
 use crate::outcome::CommandReply;
+use crate::query::{QueryDispatcher, QueryHandler};
 use crate::request::CommandRequest;
 use crate::tenant_position::TenantPosition;
 
@@ -158,6 +159,7 @@ pub struct DeciderHost {
     snapshots: DrainableSnapshotTaskScheduler,
     admission: ConcurrencyAdmission,
     replay_limit: Option<ReplayLimit>,
+    queries: Vec<QueryDispatcher>,
 }
 
 impl DeciderHost {
@@ -209,6 +211,7 @@ impl DeciderHost {
             snapshots: DrainableSnapshotTaskScheduler::new(),
             admission: ConcurrencyAdmission::new(config.admission_limit),
             replay_limit: config.replay_limit,
+            queries: Vec::new(),
         })
     }
 
@@ -223,6 +226,33 @@ impl DeciderHost {
     {
         self.authorizer = Box::new(authorizer);
         self
+    }
+
+    /// Adds a query endpoint this host answers alongside `Decide`.
+    ///
+    /// The handler owns its service and method, so each registered query has
+    /// one subscription. Other deciders expose queries by registering their
+    /// own handlers; the host supplies the subject principal and the transport
+    /// reply shape.
+    #[must_use]
+    pub fn with_query_handler<H>(mut self, handler: H) -> Self
+    where
+        H: QueryHandler + 'static,
+    {
+        self.queries.push(QueryDispatcher::new(Arc::new(handler)));
+        self
+    }
+
+    /// Adds a query handler that is already shared.
+    #[must_use]
+    pub fn with_shared_query_handler(mut self, handler: Arc<dyn QueryHandler>) -> Self {
+        self.queries.push(QueryDispatcher::new(handler));
+        self
+    }
+
+    /// The query endpoints this host serves.
+    pub fn query_dispatchers(&self) -> &[QueryDispatcher] {
+        &self.queries
     }
 
     /// The router this host dispatches through.
@@ -289,7 +319,7 @@ pub async fn serve_until(
     shutdown: CancellationToken,
 ) -> Result<(), ServeError> {
     let subscription = host.router.endpoint().subscription().to_owned();
-    let mut ingress = client
+    let commands = client
         .queue_subscribe(subscription.clone(), config.queue_group.clone())
         .await
         .map_err(|source| ServeError::Subscribe {
@@ -297,10 +327,31 @@ pub async fn serve_until(
             source,
         })?;
 
+    let mut streams: Vec<BoxStream<'static, Ingress>> = Vec::with_capacity(1 + host.queries.len());
+    streams.push(commands.map(Ingress::Command).boxed());
+    for query in &host.queries {
+        let pattern = query.endpoint().subscription().to_owned();
+        let subscriber = client
+            .queue_subscribe(pattern.clone(), config.queue_group.clone())
+            .await
+            .map_err(|source| ServeError::Subscribe {
+                pattern: pattern.clone(),
+                source,
+            })?;
+        let query = query.clone();
+        streams.push(
+            subscriber
+                .map(move |message| Ingress::Query(query.clone(), message))
+                .boxed(),
+        );
+    }
+    let mut ingress = futures::stream::select_all(streams);
+
     info!(
         subject = %subscription,
         queue_group = %config.queue_group,
         routes = host.router.registry().routes().len(),
+        queries = host.queries.len(),
         "decider host subscribed",
     );
 
@@ -311,13 +362,21 @@ pub async fn serve_until(
                 break;
             }
             incoming = ingress.next() => {
-                let Some(message) = incoming else {
+                let Some(incoming) = incoming else {
                     warn!("decider host ingress subscription closed");
                     break;
                 };
-                let host = Arc::clone(&host);
-                let client = client.clone();
-                drop(tokio::spawn(async move { handle(&host, &client, message).await }));
+                match incoming {
+                    Ingress::Command(message) => {
+                        let host = Arc::clone(&host);
+                        let client = client.clone();
+                        drop(tokio::spawn(async move { handle(&host, &client, message).await }));
+                    }
+                    Ingress::Query(query, message) => {
+                        let client = client.clone();
+                        drop(tokio::spawn(async move { handle_query(query, &client, message).await }));
+                    }
+                }
             }
         }
     }
@@ -326,6 +385,37 @@ pub async fn serve_until(
     host.drain().await;
     info!("decider host shutdown complete");
     Ok(())
+}
+
+/// One delivery on one of the host's subscriptions.
+enum Ingress {
+    Command(Message),
+    Query(QueryDispatcher, Message),
+}
+
+async fn handle_query(query: QueryDispatcher, client: &Client, message: Message) {
+    let Message {
+        subject,
+        payload,
+        reply,
+        headers,
+        ..
+    } = message;
+
+    let Some(reply_subject) = reply else {
+        warn!(%subject, "dropped a query sent with no reply subject");
+        return;
+    };
+
+    let reply = query.dispatch(subject.as_str(), &payload, headers.as_ref()).await;
+    let headers = reply.headers();
+
+    if let Err(error) = client
+        .publish_with_headers(reply_subject, headers, reply.into_body().into())
+        .await
+    {
+        error!(%subject, %error, "failed to publish a query reply");
+    }
 }
 
 async fn handle(host: &DeciderHost, client: &Client, message: Message) {
@@ -431,6 +521,11 @@ fn events_stream_config(
         // The append path publishes every command's events as one atomic
         // batch, so a stream without it cannot store a multi-event decision.
         allow_atomic_publish: true,
+        // Reads resolve the stream's current position from the stream leader
+        // and replay it in order. A query must never be answered from a direct
+        // get or from a mirror that may lag the stream.
+        allow_direct: false,
+        mirror_direct: false,
         ..Default::default()
     };
 

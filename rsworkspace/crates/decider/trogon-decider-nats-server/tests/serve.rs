@@ -13,6 +13,7 @@ use async_nats::jetstream::{self, message::StreamMessage};
 use async_nats::{HeaderMap, RequestError, RequestErrorKind};
 use buffa::Message as _;
 use futures::TryStreamExt as _;
+use futures::future::BoxFuture;
 use grpc_nats_micro::{
     ContentType, DiscoveryMetadata, EndpointBinding, MethodName, MethodNameInput, ServiceName, ServiceNameInput,
     SubjectPrefix as MicroSubjectPrefix, SubjectPrefixInput,
@@ -25,7 +26,8 @@ use trogon_decider_nats_server::constants::{
 };
 use trogon_decider_nats_server::{
     CommandEndpoint, DeciderHost, FaultClass, FileModuleSource, ModuleReference, ModuleStore, PrincipalPrefix,
-    ServerConfig, StartupError, SubjectPrefix, TenantPosition, find_detail, serve_until,
+    QueryEndpoint, QueryHandler, QueryReply, QueryRequest, ServerConfig, StartupError, SubjectPrefix, TenantPosition,
+    find_detail, serve_until,
 };
 use trogon_decider_runtime::{
     AdmissionLimit, AuthorizationDeniedError, CommandAuthorizer, CommandPrincipal, PrincipalId, PrincipalKind,
@@ -44,6 +46,7 @@ const SCHEDULE_ID: &str = "0198be07a38479e1a376f250f9181bec";
 const ALICE: &str = "alice";
 const ALICE_SUBJECT: &str = "decider.agent.alice.DeciderService.Decide";
 const MALLORY_SUBJECT: &str = "decider.agent.mallory.DeciderService.Decide";
+const QUERY_SUBJECT: &str = "decider.agent.alice.TestService.GetThing";
 const FORGED_PRINCIPAL_HEADER: &str = "X-A2a-Caller-Id";
 const UNDECODABLE_PAYLOAD: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 
@@ -174,6 +177,39 @@ fn protobuf_headers() -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert(CONTENT_TYPE_HEADER, PROTOBUF_CONTENT_TYPE);
     headers
+}
+
+struct TestQuery {
+    endpoint: QueryEndpoint,
+}
+
+impl TestQuery {
+    fn new() -> Self {
+        Self {
+            endpoint: QueryEndpoint::new(
+                SubjectPrefix::new(DEFAULT_SUBJECT_PREFIX).expect("the default prefix is a token"),
+                TenantPosition::Absent,
+                "TestService",
+                "GetThing",
+            )
+            .expect("the test query subject is conformant"),
+        }
+    }
+}
+
+impl QueryHandler for TestQuery {
+    fn endpoint(&self) -> &QueryEndpoint {
+        &self.endpoint
+    }
+
+    fn answer<'a>(&'a self, _principal: &'a CommandPrincipal, request: QueryRequest) -> BoxFuture<'a, QueryReply> {
+        Box::pin(async move {
+            QueryReply::response(&decider_v1::DecideResponse {
+                stream_position: request.payload().len() as u64,
+                events: Vec::new(),
+            })
+        })
+    }
 }
 
 struct RunningHost {
@@ -554,6 +590,67 @@ async fn a_client_whose_prefix_ends_in_its_principal_reaches_the_host() {
 
     assert_eq!(binding.subject().as_str(), ALICE_SUBJECT);
     assert_eq!(accepted.stream_position, 1);
+
+    host.stop().await;
+}
+
+#[tokio::test]
+async fn a_registered_query_is_answered_on_its_own_subject() {
+    let host = RunningHost::start_with(|host| host.with_query_handler(TestQuery::new())).await;
+
+    let reply = host
+        .request_on(QUERY_SUBJECT, b"hello".to_vec(), protobuf_headers())
+        .await;
+
+    assert_eq!(error_code(&reply), None);
+    let response = decider_v1::DecideResponse::decode_from_slice(&reply.payload).expect("the query's method response");
+    assert_eq!(response.stream_position, 5);
+
+    host.stop().await;
+}
+
+#[tokio::test]
+async fn a_query_subject_without_principal_tokens_reaches_no_handler() {
+    let host = RunningHost::start_with(|host| host.with_query_handler(TestQuery::new())).await;
+
+    let error = host
+        .try_request_on("decider.TestService.GetThing", b"hello".to_vec(), protobuf_headers())
+        .await
+        .expect_err("no subscription matches a query subject that names nobody");
+
+    assert!(reached_no_handler(&error), "{error}");
+
+    host.stop().await;
+}
+
+#[tokio::test]
+async fn a_query_with_an_unreadable_principal_is_refused_before_its_payload() {
+    let host = RunningHost::start_with(|host| host.with_query_handler(TestQuery::new())).await;
+
+    let reply = host
+        .request_on(
+            "decider.robot.alice.TestService.GetThing",
+            UNDECODABLE_PAYLOAD.to_vec(),
+            protobuf_headers(),
+        )
+        .await;
+
+    assert_eq!(fault_reason(&reply), "PRINCIPAL_MISSING");
+    assert_eq!(error_code(&reply), Some((Code::UNAUTHENTICATED as i32).to_string()));
+
+    host.stop().await;
+}
+
+#[tokio::test]
+async fn a_query_with_a_foreign_content_type_is_an_invalid_request() {
+    let host = RunningHost::start_with(|host| host.with_query_handler(TestQuery::new())).await;
+    let mut headers = HeaderMap::new();
+    headers.insert(CONTENT_TYPE_HEADER, "application/json");
+
+    let reply = host.request_on(QUERY_SUBJECT, b"{}".to_vec(), headers).await;
+
+    assert_eq!(fault_reason(&reply), "QUERY_REQUEST_MALFORMED");
+    assert_eq!(error_code(&reply), Some((Code::INVALID_ARGUMENT as i32).to_string()));
 
     host.stop().await;
 }

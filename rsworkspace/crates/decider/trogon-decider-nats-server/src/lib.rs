@@ -10,6 +10,12 @@
 //! the endpoint subject carries the caller's principal, the host reads it from
 //! the delivered subject before it decodes anything, and every execution goes
 //! through an authorizer.
+//!
+//! A decider may also expose query methods. Each query endpoint has its own
+//! `{prefix}.{kind}.{id}.{service}.{method}` subject and a registered
+//! [`QueryHandler`]. The host derives the principal the same way it does for a
+//! command, and the handler answers from the decider's stream at its current
+//! position rather than from a decider reply or a projection.
 
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
@@ -22,6 +28,7 @@ pub mod module_reference;
 pub mod module_source;
 pub mod outcome;
 pub mod principal_prefix;
+pub mod query;
 pub mod request;
 pub mod runtime;
 pub mod status;
@@ -38,6 +45,7 @@ pub use module_source::{
 };
 pub use outcome::CommandReply;
 pub use principal_prefix::{PrincipalPrefix, PrincipalPrefixError};
+pub use query::{QueryDispatcher, QueryEndpoint, QueryEndpointError, QueryHandler, QueryReply, QueryRequest};
 pub use request::{CommandRequest, CommandRequestError};
 pub use runtime::{CommandRouter, DeciderHost, RoutedCommand, ServeError, StartupError, serve, serve_until};
 pub use status::{FaultClass, find_detail};

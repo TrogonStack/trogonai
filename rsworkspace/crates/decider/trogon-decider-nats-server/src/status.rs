@@ -12,7 +12,9 @@
 //! and a rejection differs only in naming the module as its `ErrorInfo.domain`
 //! because the code it carries is the module's and not the host's.
 
-use crate::constants::{CONCURRENCY_QUOTA_METRIC, DECIDER_ERROR_DOMAIN};
+use crate::constants::{
+    CONCURRENCY_QUOTA_METRIC, DECIDER_ERROR_DOMAIN, QUERY_REQUEST_MALFORMED_REASON, QUERY_UNROUTABLE_REASON,
+};
 use buffa_types::google::protobuf::Any;
 use std::error::Error as StdError;
 use trogon_decider_runtime::{OverloadedError, UnauthorizedError};
@@ -86,6 +88,27 @@ pub fn faulted(class: FaultClass, error: &dyn StdError) -> Status {
         error.to_string(),
         [
             Some(error_info(class.reason(), DECIDER_ERROR_DOMAIN)),
+            debug_info(causal_chain(error.source())),
+        ],
+    )
+}
+
+/// Builds a query fault's status.
+///
+/// A query has no command type to be unroutable for, and its malformed request
+/// is not a command request, so those two classes name query-specific reasons.
+/// Every other class keeps the reason the command binding already publishes.
+pub fn query_faulted(class: FaultClass, error: &dyn StdError) -> Status {
+    let reason = match class {
+        FaultClass::Unroutable => QUERY_UNROUTABLE_REASON,
+        FaultClass::InvalidRequest => QUERY_REQUEST_MALFORMED_REASON,
+        _ => class.reason(),
+    };
+    status(
+        class.code(),
+        error.to_string(),
+        [
+            Some(error_info(reason, DECIDER_ERROR_DOMAIN)),
             debug_info(causal_chain(error.source())),
         ],
     )
