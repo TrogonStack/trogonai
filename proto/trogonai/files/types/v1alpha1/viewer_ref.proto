@@ -1,0 +1,16 @@
+edition = "2024";
+
+package trogonai.files.types.v1alpha1;
+
+import "buf/validate/validate.proto";
+
+// ViewerRef is the opaque reference of the person a download ticket is issued
+// for. Files records it in the ticket for audit and compares it for equality
+// only; Board decides which person it names.
+message ViewerRef {
+  string value = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1,
+    (buf.validate.field).string.max_len = 256
+  ];
+}
