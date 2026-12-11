@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use clap::{Args, Parser, Subcommand};
+use tokio_util::sync::CancellationToken;
 use trogon_decider_nats::JetStreamStore;
 use trogon_decider_nats_server::{CommandEndpoint, PrincipalPrefix, SubjectPrefix, TenantPosition};
 use trogon_files_domain::domain::TenantAccount;
@@ -150,9 +151,10 @@ async fn run(cli: Cli) -> Result<()> {
                 policy,
                 SystemClock,
             ));
-            let mut advisories = tokio::spawn(Arc::clone(&sweeper).run_advisories(opened.advisories, async {
-                let _ = tokio::signal::ctrl_c().await;
-            }));
+            let stop_advisories = CancellationToken::new();
+            let mut advisories = tokio::spawn(
+                Arc::clone(&sweeper).run_advisories(opened.advisories, stop_advisories.clone().cancelled_owned()),
+            );
             let passes = async {
                 let mut interval = tokio::time::interval(Duration::from_secs(args.interval_secs.max(1)));
                 loop {
@@ -171,6 +173,7 @@ async fn run(cli: Cli) -> Result<()> {
                     anyhow::bail!("the advisory consumer stopped before shutdown");
                 }
             }
+            stop_advisories.cancel();
             advisories.await??;
         }
     }
