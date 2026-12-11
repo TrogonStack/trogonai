@@ -12650,6 +12650,7 @@ dependencies = [
  "trogon-key-management",
  "trogon-key-management-openbao",
  "trogon-nats",
+ "trogon-sealing",
  "trogon-std",
  "trogonai-proto",
  "wiremock",
