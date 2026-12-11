@@ -593,8 +593,8 @@ fn a_provider_that_cannot_describe_the_model_does_not_stop_the_turn() {
     let seen = server.seen.lock().unwrap();
     assert_eq!(seen.len(), 3);
     assert!(seen[0].head.starts_with("get /v1/models/claude-broken-1 "));
-    // With nothing known about the model, the request falls back to defaults.
-    assert_eq!(seen[1].body["max_tokens"], 64_000);
+    // With nothing known about the model, the reply is capped at the bounded default.
+    assert_eq!(seen[1].body["max_tokens"], 32_768);
     assert!(seen[1].body.get("output_config").is_none());
 }
 
@@ -1600,8 +1600,8 @@ fn a_session_loaded_again_with_its_mcp_server_keeps_its_cached_prefix() {
         .filter_map(|tool| tool["name"].as_str())
         .collect();
     assert!(
-        names.contains(&"capability_search"),
-        "the client's MCP tools must be on offer: {names:?}"
+        names.contains(&"mcp_client-tools_echo_0") && !names.contains(&"capability_search"),
+        "the client's MCP tools must be offered directly, with no search tool: {names:?}"
     );
     for field in ["tools", "system", "model", "thinking", "cache_control"] {
         assert_eq!(
