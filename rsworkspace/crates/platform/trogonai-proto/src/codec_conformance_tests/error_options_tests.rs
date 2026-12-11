@@ -523,6 +523,8 @@ fn public_decider_registry_retains_the_schema_fault_type_names() {
     for name in [
         "CommandTypeUnroutableError",
         "CommandRequestMalformedError",
+        "QueryUnroutableError",
+        "QueryRequestMalformedError",
         "ExpectedRevisionUnsatisfiableError",
         "StreamWriteConflictError",
         "GuestFaultError",

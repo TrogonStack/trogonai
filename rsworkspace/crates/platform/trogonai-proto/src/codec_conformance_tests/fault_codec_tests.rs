@@ -72,6 +72,18 @@ fault_codec!(
     CommandRequestMalformedErrorView
 );
 fault_codec!(
+    unroutable_query_marker_codec_preserves_future_wire,
+    QueryUnroutableError,
+    QueryUnroutableErrorOwnedView,
+    QueryUnroutableErrorView
+);
+fault_codec!(
+    malformed_query_marker_codec_preserves_future_wire,
+    QueryRequestMalformedError,
+    QueryRequestMalformedErrorOwnedView,
+    QueryRequestMalformedErrorView
+);
+fault_codec!(
     unsatisfiable_revision_marker_codec_preserves_future_wire,
     ExpectedRevisionUnsatisfiableError,
     ExpectedRevisionUnsatisfiableErrorOwnedView,
