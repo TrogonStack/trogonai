@@ -23,6 +23,11 @@ struct Callbacks;
 
 impl rustc_driver::Callbacks for Callbacks {
     fn config(&mut self, config: &mut rustc_interface::Config) {
+        // clippy_utils::sym names symbols rustc does not predefine, and indexes
+        // them past its own. Without them registered, a lint that asks for a
+        // diagnostic item by one of those names finds the wrong item or none,
+        // and silently never fires.
+        config.extra_symbols = clippy_utils::sym::EXTRA_SYMBOLS.into();
         let previous = config.register_lints.take();
         config.register_lints = Some(Box::new(move |sess, lint_store| {
             if let Some(previous) = &previous {

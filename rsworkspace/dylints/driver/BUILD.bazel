@@ -11,5 +11,8 @@ rust_binary(
     edition = "2024",
     tags = ["manual"],
     visibility = ["//visibility:public"],
-    deps = ["@trogon_dylint_lints//:trogon_dylint_lints"],
+    deps = [
+        "@dylint_crates//:clippy_utils",
+        "@trogon_dylint_lints//:trogon_dylint_lints",
+    ],
 )
