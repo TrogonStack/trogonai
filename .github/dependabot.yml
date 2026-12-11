@@ -8,6 +8,9 @@ updates:
       # kube pins the k8s-openapi minor it builds against; move both together.
       - dependency-name: "k8s-openapi"
         update-types: ["version-update:semver-minor"]
+      # A transitive 3.0 prerelease makes Dependabot write an unresolvable `=3.0.0-rc` pin.
+      - dependency-name: "ed25519-dalek"
+        update-types: ["version-update:semver-major"]
     groups:
       rust-dependencies:
         patterns:
