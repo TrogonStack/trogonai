@@ -700,10 +700,7 @@ async fn retry_uses_the_floor_the_query_chose_and_settles_above_it() {
         )),
     ]);
     let pending = attachment_of(&store.thread_state(BOARD, THREAD).await.unwrap(), THREAD, ATTACHMENT);
-    imports
-        .retry_requested(BOARD, THREAD, THREAD, &pending, retried.revision)
-        .await
-        .unwrap();
+    imports.retry_requested(BOARD, THREAD, THREAD, &pending).await.unwrap();
     let retries = files.retries();
     assert_eq!(retries.len(), 1);
     assert_eq!(retries[0].1.failed_attempt, 3);
@@ -736,7 +733,7 @@ async fn a_retry_over_a_stored_or_pending_import_sends_no_retry_command() {
             .attachment_recorded(BOARD, THREAD, THREAD, &attachment)
             .await
             .unwrap();
-        let retried = store
+        store
             .retry_attachment(BOARD, &who, THREAD, THREAD, ATTACHMENT)
             .await
             .unwrap();
@@ -745,10 +742,7 @@ async fn a_retry_over_a_stored_or_pending_import_sends_no_retry_command() {
             Some(response(&import_id, latest, status.clone())),
             Some(response(&import_id, latest, status)),
         ]);
-        imports
-            .retry_requested(BOARD, THREAD, THREAD, &pending, retried.revision)
-            .await
-            .unwrap();
+        imports.retry_requested(BOARD, THREAD, THREAD, &pending).await.unwrap();
         assert!(files.retries().is_empty());
     }
 }
@@ -1650,7 +1644,7 @@ async fn a_terminal_retry_refusal_settles_the_real_failure_and_stops_redelivery(
         .attachment_recorded(BOARD, THREAD, THREAD, &attachment)
         .await
         .unwrap();
-    let retried = store
+    store
         .retry_attachment(BOARD, &who, THREAD, THREAD, ATTACHMENT)
         .await
         .unwrap();
@@ -1669,10 +1663,7 @@ async fn a_terminal_retry_refusal_settles_the_real_failure_and_stops_redelivery(
         FakeFilesStatus::files(Code::FailedPrecondition, "ATTEMPTS_EXHAUSTED"),
     );
 
-    imports
-        .retry_requested(BOARD, THREAD, THREAD, &pending, retried.revision)
-        .await
-        .unwrap();
+    imports.retry_requested(BOARD, THREAD, THREAD, &pending).await.unwrap();
 
     let lane = imports.reactor.lane(BOARD, ATTACHMENT).await.unwrap();
     assert!(lane.pending.is_none());
@@ -1746,16 +1737,16 @@ async fn a_sibling_attachment_update_does_not_retry_an_earlier_attachment() {
         .await
         .unwrap();
 
-    let first_retry = store
+    store
         .retry_attachment(BOARD, &who, THREAD, THREAD, ATTACHMENT)
         .await
         .unwrap();
     let first_pending = attachment_of(&store.thread_state(BOARD, THREAD).await.unwrap(), THREAD, ATTACHMENT);
     imports
-        .retry_requested(BOARD, THREAD, THREAD, &first_pending, first_retry.revision)
+        .retry_requested(BOARD, THREAD, THREAD, &first_pending)
         .await
         .unwrap();
-    let second_retry = store
+    store
         .retry_attachment(BOARD, &who, THREAD, THREAD, OTHER_ATTACHMENT)
         .await
         .unwrap();
@@ -1765,7 +1756,7 @@ async fn a_sibling_attachment_update_does_not_retry_an_earlier_attachment() {
         OTHER_ATTACHMENT,
     );
     imports
-        .retry_requested(BOARD, THREAD, THREAD, &second_pending, second_retry.revision)
+        .retry_requested(BOARD, THREAD, THREAD, &second_pending)
         .await
         .unwrap();
     assert_eq!(files.retry_attempts().len(), 2);

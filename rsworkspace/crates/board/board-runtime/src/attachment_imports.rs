@@ -149,14 +149,21 @@ impl AttachmentImports {
         thread: &str,
         message: &str,
         attachment: &Attachment,
-        revision: u64,
     ) -> Result<()> {
         if !self.store.is_tenant_local_board(board) || !is_provider(attachment) {
             return Ok(());
         }
-        let file_import_id = self.file_import_id(attachment)?;
-        let step = format!("{file_import_id}.retry.{revision}");
-        self.run_retry_step(board, thread, message, &attachment.id, &step).await
+        let Some(current) = self.attachment(board, thread, message, &attachment.id).await? else {
+            return Ok(());
+        };
+        if availability(&current) != Some(AttachmentAvailability::ATTACHMENT_AVAILABILITY_PENDING)
+            || current.retry_floor == 0
+        {
+            return Ok(());
+        }
+        let file_import_id = self.file_import_id(&current)?;
+        let step = format!("{file_import_id}.retry.{}", current.retry_floor);
+        self.run_retry_step(board, thread, message, &current.id, &step).await
     }
 
     /// Reconcile walks the whole index, then resumes steps whose outcome is
@@ -290,7 +297,7 @@ impl AttachmentImports {
         if availability(&attachment) == Some(AttachmentAvailability::ATTACHMENT_AVAILABILITY_PENDING)
             && attachment.retry_floor > 0
         {
-            let step = format!("{}.retry.{}", key.file_import_id, message.revision);
+            let step = format!("{}.retry.{}", key.file_import_id, attachment.retry_floor);
             if lane.after.as_deref() != Some(step.as_str()) {
                 self.run_retry_step(&key.board, &thread, &message.id, &attachment.id, &step)
                     .await?;
@@ -848,7 +855,7 @@ impl AttachmentImports {
             .flat_map(|content| content.attachments.iter())
         {
             if retried_attachment == Some(attachment.id.as_str()) && is_provider(attachment) {
-                self.retry_requested(board, &event.thread_id, &saved.id, attachment, saved.revision)
+                self.retry_requested(board, &event.thread_id, &saved.id, attachment)
                     .await?;
             } else {
                 self.attachment_recorded(board, &event.thread_id, &saved.id, attachment)
@@ -1007,7 +1014,7 @@ impl crate::Store {
             {
                 if retried_attachment == Some(attachment.id.as_str()) && is_provider(attachment) {
                     imports
-                        .retry_requested(board, &event.thread_id, &message.id, attachment, message.revision)
+                        .retry_requested(board, &event.thread_id, &message.id, attachment)
                         .await?;
                 } else {
                     imports
