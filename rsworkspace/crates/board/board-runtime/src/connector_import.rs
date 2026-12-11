@@ -184,7 +184,9 @@ pub(crate) fn rewrite_mentions(
             end = token.start;
         }
         output.truncate(end);
-        actors.retain(|actor, _| output.contains(&format!("@[{actor}]")));
+        // An escaped `\@[...]` stays literal text, so only a live mention keeps its actor.
+        let kept = mentioned_handles(&output);
+        actors.retain(|actor, _| kept.contains(actor));
     }
     Ok((output, actors))
 }

@@ -54,3 +54,20 @@ fn expansion_past_the_limit_is_cut_before_a_mention_and_never_keeps_raw_tokens()
         "a mention cut off is not recorded"
     );
 }
+
+#[test]
+fn an_escaped_literal_left_after_the_cut_does_not_keep_the_actor() {
+    let markdown = format!(
+        "{} \\@[connector+generic:user:last] @[generic:user:last]",
+        "a".repeat(9947)
+    );
+    assert_eq!(markdown.encode_utf16().count(), 10000);
+    let candidates = BTreeMap::from([("generic:user:last".to_owned(), profile("Last"))]);
+    let (output, actors) = rewrite_mentions(&connector(), "generic", &markdown, candidates).unwrap();
+    assert_eq!(
+        output,
+        format!("{} \\@[connector+generic:user:last] ", "a".repeat(9947)),
+        "the live mention is cut and the escaped literal stays"
+    );
+    assert!(actors.is_empty(), "an escaped literal is not a mention: {actors:?}");
+}
