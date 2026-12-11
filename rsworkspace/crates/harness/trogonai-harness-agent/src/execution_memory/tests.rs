@@ -2,8 +2,10 @@ use super::*;
 use trogonai_harness_contracts::failure::ToolPermissionDenialReason;
 use trogonai_harness_host::memory::FixedClock;
 use trogonai_harness_types::chat::ToolStatus;
+use trogonai_harness_types::hash::ContentHash;
 use trogonai_harness_types::reads::ReadCoverage;
 use trogonai_harness_types::result::{CommittedFileContent, CommittedFileKind, CommittedFileLine, DiffStat};
+use trogonai_harness_types::tool_output::{ToolReadEvidence, ToolResultObservations};
 use trogonai_harness_types::{ToolName, TurnId};
 
 fn clock() -> FixedClock {
@@ -717,4 +719,249 @@ fn display_masking_preserves_benign_secret_like_words() {
             A cookie policy can be public.";
     let masked = mask_text_for_display(input);
     assert_eq!(masked, input);
+}
+
+fn reported_read(path: &str) -> ToolResultMemory {
+    ToolResultMemory::inline(10, 10, false)
+        .covering(ReadCoverage::FileShown)
+        .observing(ToolResultObservations {
+            coverage: Some(ReadCoverage::FileShown),
+            read: Some(ToolReadEvidence {
+                path: path.into(),
+                modified: None,
+                content_hash: ContentHash::from_bytes([7; 32]),
+            }),
+            ..ToolResultObservations::default()
+        })
+}
+
+fn declared_change(path: &str, kind: CommittedFileKind) -> ToolResultMemory {
+    ToolResultMemory::inline(10, 10, false).committing(CommittedFilePresentation::new(
+        path,
+        kind,
+        Vec::new(),
+        DiffStat::default(),
+    ))
+}
+
+fn asking(calls: Vec<ToolCall>) -> Message {
+    Message::Assistant {
+        content: None,
+        tool_calls: calls,
+        provider_replay: None,
+        standalone_response: false,
+    }
+}
+
+fn evidence(
+    path: &str,
+    name: &str,
+    action: FileEvidenceAction,
+    status: PersistedToolStatus,
+    whole_file: bool,
+) -> FileEvidence {
+    let mut evidence = FileEvidence::new(path, call_id("c1"), tool(name), action);
+    evidence.status = status;
+    evidence.model_view_covers_full_file = whole_file;
+    evidence
+}
+
+#[test]
+fn a_reader_with_another_name_that_reports_a_read_records_read_evidence() {
+    let memory = reported_read("/workspace/src/lib.rs");
+
+    let named = file_evidence_for_tool(
+        &call("c1", "peek_source", r#"{"path":"src/lib.rs"}"#),
+        PersistedToolStatus::Success,
+        Some(&memory),
+    );
+    let unnamed = file_evidence_for_tool(
+        &call("c1", "peek_source", r#"{"file":"src/lib.rs"}"#),
+        PersistedToolStatus::Success,
+        Some(&memory),
+    );
+
+    assert_eq!(
+        named,
+        Some(evidence(
+            "src/lib.rs",
+            "peek_source",
+            FileEvidenceAction::Read,
+            PersistedToolStatus::Success,
+            true,
+        ))
+    );
+    assert_eq!(
+        unnamed,
+        Some(evidence(
+            "/workspace/src/lib.rs",
+            "peek_source",
+            FileEvidenceAction::Read,
+            PersistedToolStatus::Success,
+            true,
+        ))
+    );
+}
+
+#[test]
+fn a_writer_with_another_name_that_declares_a_mutation_records_change_evidence() {
+    for (kind, action) in [
+        (CommittedFileKind::Added, FileEvidenceAction::Write),
+        (CommittedFileKind::Edited, FileEvidenceAction::Edit),
+    ] {
+        let memory = declared_change("notes/today.md", kind);
+
+        let named = file_evidence_for_tool(
+            &call("c1", "save_note", r#"{"path":"notes/today.md"}"#),
+            PersistedToolStatus::Success,
+            Some(&memory),
+        );
+        let unnamed = file_evidence_for_tool(
+            &call("c1", "save_note", r#"{"target":"notes/today.md"}"#),
+            PersistedToolStatus::Success,
+            Some(&memory),
+        );
+
+        let expected = evidence(
+            "notes/today.md",
+            "save_note",
+            action,
+            PersistedToolStatus::Success,
+            false,
+        );
+        assert_eq!(named, Some(expected.clone()), "for {kind:?}");
+        assert_eq!(unnamed, Some(expected), "for {kind:?}");
+    }
+}
+
+#[test]
+fn the_result_declaration_decides_the_action_over_the_calls_name() {
+    let written = file_evidence_for_tool(
+        &call("c1", "read_file", r#"{"path":"src/lib.rs"}"#),
+        PersistedToolStatus::Success,
+        Some(&declared_change("src/lib.rs", CommittedFileKind::Added)),
+    )
+    .expect("a declared write is evidence whatever the call is named");
+    let read = file_evidence_for_tool(
+        &call("c1", "write_file", r#"{"path":"src/lib.rs"}"#),
+        PersistedToolStatus::Success,
+        Some(&reported_read("/workspace/src/lib.rs")),
+    )
+    .expect("a reported read is evidence whatever the call is named");
+
+    assert_eq!(written.action, FileEvidenceAction::Write);
+    assert_eq!(read.action, FileEvidenceAction::Read);
+}
+
+#[test]
+fn a_change_declared_under_another_name_makes_an_earlier_read_stale() {
+    let read = call("c1", "peek_source", r#"{"path":"src/lib.rs"}"#);
+    let change = call("c2", "save_note", r#"{"path":"src/lib.rs"}"#);
+    let answered = |call: &ToolCall, memory: ToolResultMemory| Message::ToolResult {
+        tool_call_id: call.id.clone(),
+        tool_name: call.name.clone(),
+        content: "done".to_owned(),
+        status: ToolStatus::Success,
+        memory: Some(memory),
+        created_at: None,
+    };
+    let messages = [
+        asking(vec![read.clone()]),
+        answered(&read, reported_read("/workspace/src/lib.rs")),
+        asking(vec![change.clone()]),
+        answered(&change, declared_change("src/lib.rs", CommittedFileKind::Edited)),
+    ];
+
+    let memory = build_execution_memory(&clock(), &messages).expect("a turn with no feedback");
+
+    let actions: Vec<_> = memory.files.iter().map(|file| (file.action, file.stale)).collect();
+    assert_eq!(
+        actions,
+        [(FileEvidenceAction::Read, true), (FileEvidenceAction::Edit, false)]
+    );
+}
+
+#[test]
+fn paths_a_call_only_touched_leave_no_evidence() {
+    let memory = ToolResultMemory::inline(10, 10, false).observing(ToolResultObservations {
+        touched_paths: vec!["build".into()],
+        ..ToolResultObservations::default()
+    });
+
+    let evidence = file_evidence_for_tool(
+        &call("c1", "create_folder", r#"{"path":"build"}"#),
+        PersistedToolStatus::Success,
+        Some(&memory),
+    );
+
+    assert_eq!(evidence, None);
+}
+
+#[test]
+fn builtin_evidence_is_the_same_whether_or_not_the_result_reports_it() {
+    let success = PersistedToolStatus::Success;
+    let failure = PersistedToolStatus::Failure;
+    let cases = [
+        (
+            "read_file",
+            r#"{"path":"a.rs"}"#,
+            success,
+            Some(reported_read("/workspace/a.rs")),
+            evidence("a.rs", "read_file", FileEvidenceAction::Read, success, true),
+        ),
+        (
+            "read_file",
+            r#"{"path":"a.rs"}"#,
+            failure,
+            None,
+            evidence("a.rs", "read_file", FileEvidenceAction::Read, failure, false),
+        ),
+        (
+            "write_file",
+            r#"{"path":"a.rs","content":"x"}"#,
+            success,
+            Some(declared_change("a.rs", CommittedFileKind::Added)),
+            evidence("a.rs", "write_file", FileEvidenceAction::Write, success, false),
+        ),
+        (
+            "write_file",
+            r#"{"path":"a.rs","content":"x"}"#,
+            failure,
+            None,
+            evidence("a.rs", "write_file", FileEvidenceAction::Write, failure, false),
+        ),
+        (
+            "edit_file",
+            r#"{"path":"a.rs","old_string":"x","new_string":"y"}"#,
+            success,
+            Some(declared_change("a.rs", CommittedFileKind::Edited)),
+            evidence("a.rs", "edit_file", FileEvidenceAction::Edit, success, false),
+        ),
+        (
+            "edit_file",
+            r#"{"path":"a.rs","old_string":"x","new_string":"y"}"#,
+            failure,
+            None,
+            evidence("a.rs", "edit_file", FileEvidenceAction::Edit, failure, false),
+        ),
+        (
+            "grep_files",
+            r#"{"pattern":"x","path":"src"}"#,
+            success,
+            Some(ToolResultMemory::inline(10, 10, false)),
+            evidence("src", "grep_files", FileEvidenceAction::Search, success, false),
+        ),
+        (
+            "glob_files",
+            r#"{"pattern":"*.rs"}"#,
+            success,
+            None,
+            evidence(".", "glob_files", FileEvidenceAction::Search, success, false),
+        ),
+    ];
+
+    for (name, arguments, status, memory, expected) in cases {
+        let recorded = file_evidence_for_tool(&call("c1", name, arguments), status, memory.as_ref());
+        assert_eq!(recorded, Some(expected), "for {name} {arguments} {status:?}");
+    }
 }
