@@ -700,7 +700,7 @@ fn with_body(name: &str, pointer: &str, body: &str) -> Vec<u8> {
 }
 
 #[tokio::test]
-async fn links_resolve_to_imported_messages_and_uploads_are_kept_as_references() -> Result<()> {
+async fn links_resolve_to_imported_messages_and_release_asset_urls_stay_text() -> Result<()> {
     let fixture = Fixture::start().await?;
     let opened = translate("pull_request", payload("pull_request_opened")).await?;
     execute(&fixture, opened[0].command.clone(), 60).await?;
