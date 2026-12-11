@@ -164,6 +164,37 @@ fn validate_definition(definition: &v1::ConnectorDefinition) -> Result<(), Conne
             ));
         }
     }
+    validate_file_import_rules(definition)?;
+    Ok(())
+}
+
+fn validate_file_import_rules(definition: &v1::ConnectorDefinition) -> Result<(), ConnectorReleaseDecideError> {
+    let Some(proxy) = definition.proxy.as_option() else {
+        return Ok(());
+    };
+    for destination in &proxy.api_destinations {
+        let Some(restrictions) = destination.file_import_rules.as_option() else {
+            continue;
+        };
+        if restrictions.rules.is_empty() {
+            return Err(ConnectorReleaseDecideError::InvalidDefinition(
+                "FILE_IMPORT rules must carry at least one request rule".to_owned(),
+            ));
+        }
+        for request in &restrictions.rules {
+            if request.host.as_option() != destination.upstream.as_option()
+                || request.methods.len() != 1
+                || request.methods[0].as_known() != Some(types::HttpMethod::Get)
+                || !request.path_prefix.starts_with('/')
+                || request.path_prefix.contains('?')
+                || request.path_prefix.contains('#')
+            {
+                return Err(ConnectorReleaseDecideError::InvalidDefinition(
+                    "FILE_IMPORT rules must be GET-only on the binding host".to_owned(),
+                ));
+            }
+        }
+    }
     Ok(())
 }
 

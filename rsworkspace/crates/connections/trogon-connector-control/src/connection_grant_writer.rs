@@ -33,9 +33,15 @@ use trogonai_proto::connections::admission::v1alpha1::ResolvedConnectionUse;
 use trogonai_proto::connections::grants::state::v1alpha1 as state_v1;
 use trogonai_proto::connections::grants::v1alpha1 as v1;
 use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode};
+use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
+use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleKind;
 use trogonai_proto::session::sessions::v1alpha1::SessionId;
 
+use crate::connection_grants::workload::{
+    self, FileImportGrantRequest, WorkloadCaller, WorkloadGrantCommand, WorkloadGrantError, WorkloadGrantFacts,
+    WorkloadGrantRenewal,
+};
 use crate::connection_grants::{
     ConnectionGrantEvent, ConnectionGrantEvolveError, ConnectionGrantState, ConnectionGrantSubjectError,
     ConnectionGrantSubjects,
@@ -352,6 +358,50 @@ pub trait ConnectionGrantAuthority: Send + Sync {
     ) -> Result<AuthoritativeConnectionGrant, ConnectionGrantAuthorityError>;
 }
 
+/// External authority for a workload-held grant. Implementations return the
+/// live registration, connection, permit, and release facts connector control
+/// checks; they never return caller-supplied authority.
+#[async_trait]
+pub trait WorkloadConnectionGrantAuthority: Send + Sync {
+    async fn authorize_workload_prepare(
+        &self,
+        scope: &ConnectionGrantScope,
+        caller: &WorkloadCaller,
+        request: &FileImportGrantRequest,
+    ) -> Result<WorkloadGrantFacts, ConnectionGrantAuthorityError>;
+
+    async fn authorize_workload_existing(
+        &self,
+        scope: &ConnectionGrantScope,
+        caller: &WorkloadCaller,
+        request: ConnectionGrantAuthorityRequest,
+        grant: &state_v1::ConnectionGrant,
+    ) -> Result<WorkloadGrantFacts, ConnectionGrantAuthorityError>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkloadSystemAction {
+    Expire,
+    ReconcileOrphan,
+    RevokeConnectionStanding,
+    RevokeAuthorizationGeneration,
+    RevokePermit,
+    RevokeRegistration,
+}
+
+/// Independent authority for lifecycle actions that do not belong to the
+/// workload holder, such as registration-ended revocation after the
+/// registration is gone.
+#[async_trait]
+pub trait WorkloadConnectionGrantSystemAuthority: Send + Sync {
+    async fn authorize_system_action(
+        &self,
+        scope: &ConnectionGrantScope,
+        action: WorkloadSystemAction,
+        grant: &state_v1::ConnectionGrant,
+    ) -> Result<(), ConnectionGrantAuthorityError>;
+}
+
 /// Fail-closed authority for deployments that have not supplied a real one.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DenyAllConnectionGrantAuthority;
@@ -434,6 +484,8 @@ pub enum ConnectionGrantWriteError {
     TooManyEvents,
     #[error("connection grant command was rejected: {0}")]
     Command(#[from] ConnectionGrantCommandError),
+    #[error("workload grant decision failed: {0}")]
+    Workload(#[from] WorkloadGrantError),
     #[error("connection grant command execution failed: {0}")]
     Execute(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
@@ -458,6 +510,8 @@ pub struct ConnectionGrantWriter {
     snapshots: kv::Store,
     prefix: String,
     authority: Arc<dyn ConnectionGrantAuthority>,
+    workload_authority: Option<Arc<dyn WorkloadConnectionGrantAuthority>>,
+    workload_system_authority: Option<Arc<dyn WorkloadConnectionGrantSystemAuthority>>,
     clock: Arc<dyn ConnectionGrantClock>,
     orphan_timeout: Duration,
     max_events: u64,
@@ -491,10 +545,25 @@ impl ConnectionGrantWriter {
             snapshots,
             prefix,
             authority,
+            workload_authority: None,
+            workload_system_authority: None,
             clock,
             orphan_timeout,
             max_events: crate::connection_grants::DEFAULT_MAX_GRANT_EVENTS,
         })
+    }
+
+    pub fn with_workload_authority(mut self, authority: Arc<dyn WorkloadConnectionGrantAuthority>) -> Self {
+        self.workload_authority = Some(authority);
+        self
+    }
+
+    pub fn with_workload_system_authority(
+        mut self,
+        authority: Arc<dyn WorkloadConnectionGrantSystemAuthority>,
+    ) -> Self {
+        self.workload_system_authority = Some(authority);
+        self
     }
 
     pub fn with_max_events(mut self, max_events: u64) -> Self {
@@ -574,6 +643,411 @@ impl ConnectionGrantWriter {
             return Err(ConnectionGrantCommandError::IssuanceRefused.into());
         }
         self.execute(scope, command_id, command, Some(expected_revision)).await
+    }
+
+    pub async fn prepare_workload(
+        &self,
+        scope: &ConnectionGrantScope,
+        caller: &WorkloadCaller,
+        command_id: CommandId,
+        request: &FileImportGrantRequest,
+    ) -> Result<ConnectionGrantWrite, ConnectionGrantWriteError> {
+        if request.purpose != WorkloadPurpose::FileImport {
+            return Err(WorkloadGrantError::WrongPurpose.into());
+        }
+        let grant_id = request.grant_id.value.as_str();
+        self.require_command_scope(scope, Some(scope.resource_parent()), grant_id)?;
+        let history = self.read_history(scope, grant_id).await?;
+        if history.state.present().is_some() {
+            let terms = recorded_prepared_terms(&history)?.ok_or(ConnectionGrantWriteError::StreamIdentityMismatch)?;
+            let holder = workload::workload_holder(&terms).ok_or(WorkloadGrantError::NotWorkloadHeld)?;
+            workload::require_same_caller(&terms, caller)?;
+            let (connection_ref, proxy_binding_id) =
+                workload::request_target(&terms).map_err(|_| ConnectionGrantWriteError::StreamIdentityMismatch)?;
+            if holder.purpose.as_known() != Some(WorkloadPurpose::FileImport)
+                || holder.provider_account.as_option() != request.provider_account.as_ref()
+                || terms.expires_at.as_option() != Some(&request.expires_at)
+                || request.connection_ref != connection_ref
+                || request.proxy_binding_id != proxy_binding_id
+            {
+                return Err(ConnectionGrantWriteError::CommandIdConflict);
+            }
+            let command = PrepareConnectionGrant(v1::PrepareConnectionGrant {
+                grant_id: request.grant_id.clone().into(),
+                terms: MessageField::some(terms),
+                resource_parent: MessageField::some(scope.resource_parent().clone()),
+            });
+            if let Some(write) = self
+                .recover_from_history(scope, &history, command_id, &command, None)
+                .await?
+            {
+                return Ok(write);
+            }
+            return Err(ConnectionGrantCommandError::AlreadyExists.into());
+        }
+        let authority = self
+            .workload_authority
+            .as_ref()
+            .ok_or(ConnectionGrantAuthorityError::Denied)?;
+        let facts = authority.authorize_workload_prepare(scope, caller, request).await?;
+        self.require_workload_facts_scope(scope, &facts)?;
+        let now = self.clock.now();
+        let terms = workload::decide_file_import_grant(&facts, caller, request, &now)?;
+        let command = PrepareConnectionGrant(v1::PrepareConnectionGrant {
+            grant_id: MessageField::some(request.grant_id.clone()),
+            terms: MessageField::some(terms),
+            resource_parent: MessageField::some(scope.resource_parent().clone()),
+        });
+        self.validate_workload_terms_for_command(&command.0)?;
+        match self.execute(scope, command_id, &command, None).await {
+            Err(ConnectionGrantWriteError::RevisionConflict)
+                if self.read_history(scope, grant_id).await?.state.present().is_some() =>
+            {
+                Err(ConnectionGrantCommandError::AlreadyExists.into())
+            }
+            result => result,
+        }
+    }
+
+    pub async fn activate_workload(
+        &self,
+        scope: &ConnectionGrantScope,
+        caller: &WorkloadCaller,
+        command_id: CommandId,
+        request: &WorkloadGrantCommand,
+        expected_revision: u64,
+    ) -> Result<ConnectionGrantWrite, ConnectionGrantWriteError> {
+        self.require_expected_revision(expected_revision)?;
+        self.require_command_scope(scope, Some(scope.resource_parent()), request.grant_id.value.as_str())?;
+        let grant_id = request.grant_id.value.as_str();
+        let history = self.read_history(scope, grant_id).await?;
+        if let Some(existing) = history.state.present() {
+            let terms = existing
+                .terms
+                .as_option()
+                .ok_or(ConnectionGrantWriteError::StreamIdentityMismatch)?;
+            workload::require_same_caller(terms, caller)?;
+        }
+        let command = ActivateConnectionGrant(v1::ActivateConnectionGrant {
+            grant_id: MessageField::some(request.grant_id.clone()),
+            resource_parent: MessageField::some(scope.resource_parent().clone()),
+        });
+        if let Some(write) = self
+            .recover_from_history(scope, &history, command_id, &command, Some(expected_revision))
+            .await?
+        {
+            return Ok(write);
+        }
+        let grant = history.state.present().ok_or(ConnectionGrantCommandError::NotFound)?;
+        match grant.lifecycle.as_known() {
+            Some(v1::ConnectionGrantLifecycle::Activated) => {
+                return Ok(unchanged(history.stream_revision));
+            }
+            Some(v1::ConnectionGrantLifecycle::Prepared) => {}
+            _ => return Err(ConnectionGrantCommandError::LifecycleConflict.into()),
+        }
+        let terms = grant
+            .terms
+            .as_option()
+            .ok_or(ConnectionGrantWriteError::StreamIdentityMismatch)?;
+        let authority = self
+            .workload_authority
+            .as_ref()
+            .ok_or(ConnectionGrantAuthorityError::Denied)?;
+        let facts = authority
+            .authorize_workload_existing(
+                scope,
+                caller,
+                ConnectionGrantAuthorityRequest::new(ConnectionGrantOperation::Activate),
+                grant,
+            )
+            .await?;
+        self.require_workload_facts_scope(scope, &facts)?;
+        let now = self.clock.now();
+        workload::validate_file_import_grant(terms, &facts, caller, &now)?;
+        self.execute(scope, command_id, &command, Some(expected_revision)).await
+    }
+
+    pub async fn renew_workload(
+        &self,
+        scope: &ConnectionGrantScope,
+        caller: &WorkloadCaller,
+        command_id: CommandId,
+        request: &WorkloadGrantRenewal,
+        expected_revision: u64,
+    ) -> Result<ConnectionGrantWrite, ConnectionGrantWriteError> {
+        self.require_expected_revision(expected_revision)?;
+        self.require_command_scope(scope, Some(scope.resource_parent()), request.grant_id.value.as_str())?;
+        let grant_id = request.grant_id.value.as_str();
+        let history = self.read_history(scope, grant_id).await?;
+        if let Some(existing) = history.state.present() {
+            let terms = existing
+                .terms
+                .as_option()
+                .ok_or(ConnectionGrantWriteError::StreamIdentityMismatch)?;
+            workload::require_same_caller(terms, caller)?;
+        }
+        let command = RenewConnectionGrant(v1::RenewConnectionGrant {
+            grant_id: MessageField::some(request.grant_id.clone()),
+            expires_at: MessageField::some(request.expires_at.clone()),
+            resource_parent: MessageField::some(scope.resource_parent().clone()),
+        });
+        if let Some(write) = self
+            .recover_from_history(scope, &history, command_id, &command, Some(expected_revision))
+            .await?
+        {
+            return Ok(write);
+        }
+        let grant = history.state.present().ok_or(ConnectionGrantCommandError::NotFound)?;
+        if grant.lifecycle.as_known() != Some(v1::ConnectionGrantLifecycle::Activated) {
+            return Err(ConnectionGrantCommandError::LifecycleConflict.into());
+        }
+        let terms = grant
+            .terms
+            .as_option()
+            .ok_or(ConnectionGrantWriteError::StreamIdentityMismatch)?;
+        let holder = workload::workload_holder(terms).ok_or(WorkloadGrantError::NotWorkloadHeld)?;
+        let authority = self
+            .workload_authority
+            .as_ref()
+            .ok_or(ConnectionGrantAuthorityError::Denied)?;
+        let facts = authority
+            .authorize_workload_existing(
+                scope,
+                caller,
+                ConnectionGrantAuthorityRequest::new(ConnectionGrantOperation::Renew),
+                grant,
+            )
+            .await?;
+        self.require_workload_facts_scope(scope, &facts)?;
+        let now = self.clock.now();
+        let (connection_ref, proxy_binding_id) = workload::request_target(terms)?;
+        let request = FileImportGrantRequest {
+            grant_id: request.grant_id.clone(),
+            connection_ref,
+            proxy_binding_id,
+            purpose: holder.purpose.as_known().ok_or(WorkloadGrantError::WrongPurpose)?,
+            provider_account: holder.provider_account.as_option().cloned(),
+            expires_at: request.expires_at.clone(),
+        };
+        workload::renew_file_import_grant(terms, &facts, caller, &request, &now)?;
+        self.execute(scope, command_id, &command, Some(expected_revision)).await
+    }
+
+    pub async fn revoke_workload_for_connection(
+        &self,
+        scope: &ConnectionGrantScope,
+        command_id: CommandId,
+        request: &WorkloadGrantCommand,
+        expected_revision: u64,
+    ) -> Result<ConnectionGrantWrite, ConnectionGrantWriteError> {
+        self.revoke_workload_system(
+            scope,
+            command_id,
+            request,
+            v1::ConnectionGrantRevocationReason::ConnectionRevoked,
+            WorkloadSystemAction::RevokeConnectionStanding,
+            expected_revision,
+        )
+        .await
+    }
+
+    pub async fn revoke_workload_for_generation(
+        &self,
+        scope: &ConnectionGrantScope,
+        command_id: CommandId,
+        request: &WorkloadGrantCommand,
+        expected_revision: u64,
+    ) -> Result<ConnectionGrantWrite, ConnectionGrantWriteError> {
+        self.revoke_workload_system(
+            scope,
+            command_id,
+            request,
+            v1::ConnectionGrantRevocationReason::ConnectionRevoked,
+            WorkloadSystemAction::RevokeAuthorizationGeneration,
+            expected_revision,
+        )
+        .await
+    }
+
+    pub async fn revoke_workload_for_permit(
+        &self,
+        scope: &ConnectionGrantScope,
+        command_id: CommandId,
+        request: &WorkloadGrantCommand,
+        expected_revision: u64,
+    ) -> Result<ConnectionGrantWrite, ConnectionGrantWriteError> {
+        self.revoke_workload_system(
+            scope,
+            command_id,
+            request,
+            v1::ConnectionGrantRevocationReason::PermitRemoved,
+            WorkloadSystemAction::RevokePermit,
+            expected_revision,
+        )
+        .await
+    }
+
+    pub async fn revoke_workload_for_registration(
+        &self,
+        scope: &ConnectionGrantScope,
+        command_id: CommandId,
+        request: &WorkloadGrantCommand,
+        expected_revision: u64,
+    ) -> Result<ConnectionGrantWrite, ConnectionGrantWriteError> {
+        self.revoke_workload_system(
+            scope,
+            command_id,
+            request,
+            v1::ConnectionGrantRevocationReason::ConnectionRevoked,
+            WorkloadSystemAction::RevokeRegistration,
+            expected_revision,
+        )
+        .await
+    }
+
+    async fn revoke_workload_system(
+        &self,
+        scope: &ConnectionGrantScope,
+        command_id: CommandId,
+        request: &WorkloadGrantCommand,
+        reason: v1::ConnectionGrantRevocationReason,
+        action: WorkloadSystemAction,
+        expected_revision: u64,
+    ) -> Result<ConnectionGrantWrite, ConnectionGrantWriteError> {
+        self.require_expected_revision(expected_revision)?;
+        workload::validate_workload_revocation(reason)?;
+        self.require_command_scope(scope, Some(scope.resource_parent()), request.grant_id.value.as_str())?;
+        let grant_id = request.grant_id.value.as_str();
+        let history = self.read_history(scope, grant_id).await?;
+        let command = RevokeConnectionGrant(v1::RevokeConnectionGrant {
+            grant_id: MessageField::some(request.grant_id.clone()),
+            reason: reason.into(),
+            resource_parent: MessageField::some(scope.resource_parent().clone()),
+        });
+        let grant = history.state.present().ok_or(ConnectionGrantCommandError::NotFound)?;
+        workload::workload_holder(
+            grant
+                .terms
+                .as_option()
+                .ok_or(ConnectionGrantWriteError::StreamIdentityMismatch)?,
+        )
+        .ok_or(WorkloadGrantError::NotWorkloadHeld)?;
+        if let Err(error) = self
+            .workload_system_authority
+            .as_ref()
+            .ok_or(ConnectionGrantAuthorityError::Denied)?
+            .authorize_system_action(scope, action, grant)
+            .await
+        {
+            return Err(error.into());
+        }
+        if let Some(write) = self
+            .recover_from_history(scope, &history, command_id, &command, Some(expected_revision))
+            .await?
+        {
+            return Ok(write);
+        }
+        if is_terminal(grant) {
+            return Ok(unchanged(history.stream_revision));
+        }
+        self.execute(scope, command_id, &command, Some(expected_revision)).await
+    }
+
+    pub async fn expire_workload(
+        &self,
+        scope: &ConnectionGrantScope,
+        command_id: CommandId,
+        request: &WorkloadGrantCommand,
+        expected_revision: u64,
+    ) -> Result<ConnectionGrantWrite, ConnectionGrantWriteError> {
+        self.require_expected_revision(expected_revision)?;
+        self.require_command_scope(scope, Some(scope.resource_parent()), request.grant_id.value.as_str())?;
+        let grant_id = request.grant_id.value.as_str();
+        let history = self.read_history(scope, grant_id).await?;
+        let command = ExpireConnectionGrant(v1::ExpireConnectionGrant {
+            grant_id: MessageField::some(request.grant_id.clone()),
+            resource_parent: MessageField::some(scope.resource_parent().clone()),
+        });
+        let grant = history.state.present().ok_or(ConnectionGrantCommandError::NotFound)?;
+        workload::workload_holder(
+            grant
+                .terms
+                .as_option()
+                .ok_or(ConnectionGrantWriteError::StreamIdentityMismatch)?,
+        )
+        .ok_or(WorkloadGrantError::NotWorkloadHeld)?;
+        let authority = self
+            .workload_system_authority
+            .as_ref()
+            .ok_or(ConnectionGrantAuthorityError::Denied)?;
+        authority
+            .authorize_system_action(scope, WorkloadSystemAction::Expire, grant)
+            .await?;
+        if let Some(write) = self
+            .recover_from_history(scope, &history, command_id, &command, Some(expected_revision))
+            .await?
+        {
+            return Ok(write);
+        }
+        if is_terminal(grant) {
+            return Ok(unchanged(history.stream_revision));
+        }
+        if timestamp_gt(grant_expiry(grant)?, &self.clock.now()) {
+            return Err(ConnectionGrantCommandError::NotYetExpired.into());
+        }
+        self.execute(scope, command_id, &command, Some(expected_revision)).await
+    }
+
+    pub async fn revoke_orphaned_workload(
+        &self,
+        scope: &ConnectionGrantScope,
+        command_id: CommandId,
+        request: &WorkloadGrantCommand,
+        expected_revision: u64,
+    ) -> Result<ConnectionGrantWrite, ConnectionGrantWriteError> {
+        self.require_expected_revision(expected_revision)?;
+        self.require_command_scope(scope, Some(scope.resource_parent()), request.grant_id.value.as_str())?;
+        let grant_id = request.grant_id.value.as_str();
+        let history = self.read_history(scope, grant_id).await?;
+        let command = RevokeOrphanedConnectionGrant(v1::RevokeOrphanedConnectionGrant {
+            grant_id: MessageField::some(request.grant_id.clone()),
+            resource_parent: MessageField::some(scope.resource_parent().clone()),
+        });
+        let grant = history.state.present().ok_or(ConnectionGrantCommandError::NotFound)?;
+        workload::workload_holder(
+            grant
+                .terms
+                .as_option()
+                .ok_or(ConnectionGrantWriteError::StreamIdentityMismatch)?,
+        )
+        .ok_or(WorkloadGrantError::NotWorkloadHeld)?;
+        let authority = self
+            .workload_system_authority
+            .as_ref()
+            .ok_or(ConnectionGrantAuthorityError::Denied)?;
+        authority
+            .authorize_system_action(scope, WorkloadSystemAction::ReconcileOrphan, grant)
+            .await?;
+        if let Some(write) = self
+            .recover_from_history(scope, &history, command_id, &command, Some(expected_revision))
+            .await?
+        {
+            return Ok(write);
+        }
+        if is_terminal(grant) {
+            return Ok(unchanged(history.stream_revision));
+        }
+        if grant.lifecycle.as_known() != Some(v1::ConnectionGrantLifecycle::Prepared) {
+            return Err(ConnectionGrantCommandError::LifecycleConflict.into());
+        }
+        let genesis = history
+            .genesis_recorded_at
+            .ok_or(ConnectionGrantWriteError::StreamIdentityMismatch)?;
+        if !orphan_timeout_elapsed(genesis, self.orphan_timeout, &self.clock.now()) {
+            return Err(ConnectionGrantCommandError::NotOrphaned.into());
+        }
+        self.execute(scope, command_id, &command, Some(expected_revision)).await
     }
 
     pub async fn renew(
@@ -843,7 +1317,22 @@ impl ConnectionGrantWriter {
             .terms
             .as_option()
             .ok_or(ConnectionGrantCommandError::Invalid("terms are missing"))?;
-        validate_terms(terms, parent).map_err(ConnectionGrantWriteError::Command)
+        validate_session_terms(terms, parent).map_err(ConnectionGrantWriteError::Command)
+    }
+
+    fn validate_workload_terms_for_command(
+        &self,
+        command: &v1::PrepareConnectionGrant,
+    ) -> Result<(), ConnectionGrantWriteError> {
+        let parent = command
+            .resource_parent
+            .as_option()
+            .ok_or(ConnectionGrantCommandError::Invalid("resource_parent is missing"))?;
+        let terms = command
+            .terms
+            .as_option()
+            .ok_or(ConnectionGrantCommandError::Invalid("terms are missing"))?;
+        validate_workload_terms(terms, parent).map_err(ConnectionGrantWriteError::Command)
     }
 
     fn validate_prepare(
@@ -935,6 +1424,20 @@ impl ConnectionGrantWriter {
             return Err(ConnectionGrantWriteError::AuthorityMismatch("plan digest"));
         }
         validate_terms_match_resolved_use(terms, authority.resolved_use())?;
+        Ok(())
+    }
+
+    fn require_workload_facts_scope(
+        &self,
+        scope: &ConnectionGrantScope,
+        facts: &WorkloadGrantFacts,
+    ) -> Result<(), ConnectionGrantWriteError> {
+        if facts.tenant_id != scope.tenant_id().as_str() {
+            return Err(ConnectionGrantWriteError::AuthorityMismatch("tenant"));
+        }
+        if &facts.resource_parent != scope.resource_parent() {
+            return Err(ConnectionGrantWriteError::AuthorityMismatch("custody project"));
+        }
         Ok(())
     }
 
@@ -1461,9 +1964,33 @@ fn validate_terms(
     if terms.resource_parent.as_option() != Some(parent) {
         return Err(ConnectionGrantCommandError::IdentityMismatch);
     }
+    match terms.holder.as_ref() {
+        Some(v1::connection_grant_terms::Holder::SessionAttempt(holder)) => {
+            validate_session_holder(holder)?;
+        }
+        Some(v1::connection_grant_terms::Holder::Workload(holder)) => {
+            validate_workload_holder(terms, holder)?;
+        }
+        None => return Err(ConnectionGrantCommandError::Invalid("grant holder is missing")),
+    }
+    validate_common_terms(terms)
+}
+
+fn validate_session_terms(
+    terms: &v1::ConnectionGrantTerms,
+    parent: &types::ProjectResourceParent,
+) -> Result<(), ConnectionGrantCommandError> {
+    if terms.resource_parent.as_option() != Some(parent) {
+        return Err(ConnectionGrantCommandError::IdentityMismatch);
+    }
     let holder = session_attempt_holder(terms).ok_or(ConnectionGrantCommandError::Invalid(
         "workload grants are not issued by Session admission",
     ))?;
+    validate_session_holder(holder)?;
+    validate_common_terms(terms)
+}
+
+fn validate_session_holder(holder: &v1::SessionAttemptHolder) -> Result<(), ConnectionGrantCommandError> {
     if holder
         .session_id
         .as_option()
@@ -1483,6 +2010,62 @@ fn validate_terms(
         .ok_or(ConnectionGrantCommandError::Invalid("plan digest is missing"))?;
     require_digest(plan_digest, "plan digest")
         .map_err(|_| ConnectionGrantCommandError::Invalid("plan digest is invalid"))?;
+    Ok(())
+}
+
+fn validate_workload_terms(
+    terms: &v1::ConnectionGrantTerms,
+    parent: &types::ProjectResourceParent,
+) -> Result<(), ConnectionGrantCommandError> {
+    if terms.resource_parent.as_option() != Some(parent) {
+        return Err(ConnectionGrantCommandError::IdentityMismatch);
+    }
+    let holder =
+        workload::workload_holder(terms).ok_or(ConnectionGrantCommandError::Invalid("grant is not workload-held"))?;
+    validate_workload_holder(terms, holder)?;
+    validate_common_terms(terms)
+}
+
+fn validate_workload_holder(
+    terms: &v1::ConnectionGrantTerms,
+    holder: &v1::WorkloadHolder,
+) -> Result<(), ConnectionGrantCommandError> {
+    let principal = holder
+        .principal
+        .as_option()
+        .ok_or(ConnectionGrantCommandError::Invalid("workload principal is missing"))?;
+    if principal.spiffe_id.is_empty()
+        || principal.tenant.is_empty()
+        || principal.project.is_empty()
+        || principal.role.as_known() != Some(WorkloadRole::Files)
+        || principal.application_id.is_some()
+    {
+        return Err(ConnectionGrantCommandError::Invalid("workload principal is invalid"));
+    }
+    if holder.purpose.as_known() != Some(WorkloadPurpose::FileImport) {
+        return Err(ConnectionGrantCommandError::Invalid("workload purpose is invalid"));
+    }
+    let credential_role = terms
+        .proxy_binding
+        .as_option()
+        .and_then(|binding| binding.credential_role.as_option());
+    if credential_role.is_some_and(|role| role.value.is_empty()) {
+        return Err(ConnectionGrantCommandError::Invalid("credential role is invalid"));
+    }
+    if holder.provider_account.is_set() != credential_role.is_some() {
+        return Err(ConnectionGrantCommandError::Invalid(
+            "provider account does not match the binding's credential role",
+        ));
+    }
+    if let Some(account) = holder.provider_account.as_option()
+        && !workload::provider_account_ref_is_valid(account)
+    {
+        return Err(ConnectionGrantCommandError::Invalid("provider account is invalid"));
+    }
+    Ok(())
+}
+
+fn validate_common_terms(terms: &v1::ConnectionGrantTerms) -> Result<(), ConnectionGrantCommandError> {
     let connection = terms
         .connection_ref
         .as_option()
@@ -1749,6 +2332,20 @@ fn require_ready_attempt_fields<'a>(
         return Err(ConnectionGrantCommandError::IssuanceRefused.into());
     }
     Ok((attempt, attempt_ends_at))
+}
+
+fn recorded_prepared_terms(
+    history: &ConnectionGrantHistory,
+) -> Result<Option<v1::ConnectionGrantTerms>, ConnectionGrantWriteError> {
+    for event in &history.events {
+        let EventDecodeOutcome::Decoded(event) = event.decode::<ConnectionGrantEvent>()? else {
+            continue;
+        };
+        if let Some(v1::connection_grant_event::Event::Prepared(prepared)) = event.0.event {
+            return Ok(prepared.terms.as_option().cloned());
+        }
+    }
+    Ok(None)
 }
 
 fn replay(events: &[StreamEvent]) -> Result<ConnectionGrantState, ConnectionGrantWriteError> {
