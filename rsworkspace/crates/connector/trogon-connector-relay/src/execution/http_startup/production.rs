@@ -6,6 +6,7 @@
 //! from its own typed configuration. There is no default authority and no
 //! in-memory substitute in this module.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_nats::jetstream::{self, kv};
@@ -16,7 +17,7 @@ use trogon_connector_control::runtime::{ConnectorRuntime, RuntimeError};
 use trogon_nats::{NatsConfig, RequestClient};
 use trogonai_proto::connections::types::v1alpha1::ProxyBinding;
 
-use super::super::http_admission::ConfirmationKeyring;
+use super::super::http_admission::{ConfirmationKeyring, WorkloadConfirmationKeySource};
 use super::{LiveAuthority, LiveAuthorityInputs, ProtectedBroker, RelayStartupError, ValidatedRelayStartup};
 use crate::acquisition::{BrokerAcquisitionClient, BrokerAcquisitionConfig};
 use crate::execution::ingress_admission::{
@@ -258,6 +259,47 @@ impl ConnectorAuthorityConfig {
         js: &jetstream::Context,
         keys: ConfirmationKeyring,
         bindings: Vec<ProxyBinding>,
+        tenant: impl Into<String>,
+    ) -> Result<
+        LiveAuthority<
+            ProductionConnectorAdmission,
+            ProductionConnectorAdmission,
+            ConnectorHttpGrantResolver<ConnectionGrantReader>,
+        >,
+        ConnectorAuthorityConfigError,
+    > {
+        self.live_authority_inner(js, keys, bindings, tenant, None).await
+    }
+
+    /// Builds the live authority with the attested-registration key source
+    /// required for workload-held grants. Without it, workload grants fail
+    /// closed and Session grants keep their existing key path.
+    pub async fn live_authority_with_workload_keys(
+        &self,
+        js: &jetstream::Context,
+        keys: ConfirmationKeyring,
+        bindings: Vec<ProxyBinding>,
+        tenant: impl Into<String>,
+        workload_keys: Arc<dyn WorkloadConfirmationKeySource>,
+    ) -> Result<
+        LiveAuthority<
+            ProductionConnectorAdmission,
+            ProductionConnectorAdmission,
+            ConnectorHttpGrantResolver<ConnectionGrantReader>,
+        >,
+        ConnectorAuthorityConfigError,
+    > {
+        self.live_authority_inner(js, keys, bindings, tenant, Some(workload_keys))
+            .await
+    }
+
+    async fn live_authority_inner(
+        &self,
+        js: &jetstream::Context,
+        keys: ConfirmationKeyring,
+        bindings: Vec<ProxyBinding>,
+        tenant: impl Into<String>,
+        workload_keys: Option<Arc<dyn WorkloadConfirmationKeySource>>,
     ) -> Result<
         LiveAuthority<
             ProductionConnectorAdmission,
@@ -267,7 +309,11 @@ impl ConnectorAuthorityConfig {
         ConnectorAuthorityConfigError,
     > {
         let admission = self.connect(js).await?;
-        let resolver = ConnectorHttpGrantResolver::new(self.grant_reader(js).await?, bindings, keys)?;
+        let mut resolver =
+            ConnectorHttpGrantResolver::new(self.grant_reader(js).await?, bindings, keys)?.with_tenant(tenant);
+        if let Some(workload_keys) = workload_keys {
+            resolver = resolver.with_workload_keys(workload_keys);
+        }
         let inputs = LiveAuthorityInputs::new(admission.clone(), admission, resolver);
         Ok(LiveAuthority::Connected(Box::new(inputs)))
     }
@@ -466,7 +512,7 @@ impl ValidatedRelayStartup {
             .await
             .map_err(ConnectorAuthorityConfigError::from)?;
         let authority = authority
-            .live_authority(&authority_js, confirmation_keys, bindings)
+            .live_authority(&authority_js, confirmation_keys, bindings, self.config.tenant.clone())
             .await?;
         let broker = ProtectedBroker::from_acquisition_config(broker_nats, broker);
         let subject_prefix = journal.subject_prefix.clone();

@@ -61,7 +61,8 @@ pub use execution::{
     McpRevalidatedAuthority, McpSendAuthorization, McpSignedRequestIdentity, McpToolExecutor, McpToolRequest,
     McpToolResponse, McpUnknownOutcomeReason, ProviderResponseObservation, RelayJournalCorrelation, ReplayStatus,
     ResolvedHttpGrant, RevalidatedAuthority, RevalidationRequest, SendAuthorization, StaticHttpGrantResolver,
-    TransportError, TransportLimits, VerifiedHttpInvocation,
+    TransportError, TransportLimits, VerifiedHttpInvocation, WorkloadConfirmationKeyError,
+    WorkloadConfirmationKeyFuture, WorkloadConfirmationKeySource,
 };
 pub use journal::{
     ClaimInvocation, DeciderJournal, FenceOwner, JetStreamRelayJournal, JournalError, RecordAcceptance,

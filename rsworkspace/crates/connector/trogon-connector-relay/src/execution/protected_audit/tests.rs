@@ -18,7 +18,7 @@ use trogon_secrets_service::broker::admission::{
     InvocationQuery,
 };
 use trogonai_proto::connections::audit::v1alpha1::{
-    ConnectionAuditFact, ConnectionUseAccepted, GrantedUse, ProviderRequestAbsence, connection_audit_fact,
+    ConnectionAuditFact, ConnectionUseAccepted, GrantedUse, ProviderRequestAbsence, WorkloadUse, connection_audit_fact,
     connection_use_completed,
 };
 use trogonai_proto::connections::grants::state::v1alpha1::ConnectionGrant;
@@ -26,9 +26,12 @@ use trogonai_proto::connections::grants::v1alpha1::{ConnectionGrantLifecycle, Co
 use trogonai_proto::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantId, ConnectionGrantRef, ConnectionId, ConnectionRef, ConnectionUseMode,
     ConnectionUseResult, ConnectorId, ConnectorReleaseId, ConnectorReleaseRef, Digest, InvocationId, McpBindingId,
-    McpToolName, PrincipalId, ProjectResourceParent, ProxyBindingId,
+    McpToolName, PrincipalId, ProjectResourceParent, ProviderAccountRef, ProxyBindingId, provider_account_ref,
 };
+use trogonai_proto::files::types_v1alpha1::FileImportId;
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
+use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
+use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::session::sessions::v1alpha1::SessionId;
 
@@ -96,6 +99,26 @@ fn grant_ref() -> ConnectionGrantRef {
             value: GRANT_ID.to_owned(),
         }),
         resource_parent: MessageField::some(project(GRANT_PROJECT)),
+    }
+}
+
+fn workload_use() -> WorkloadUse {
+    WorkloadUse {
+        grant_ref: MessageField::some(grant_ref()),
+        principal: MessageField::some(WorkloadPrincipal {
+            spiffe_id: "spiffe://example.test/files/replica-1".to_owned(),
+            tenant: TENANT.to_owned(),
+            project: "files".to_owned(),
+            role: WorkloadRole::Files.into(),
+            application_id: None,
+        }),
+        purpose: WorkloadPurpose::FileImport.into(),
+        file_import_id: MessageField::some(FileImportId {
+            value: "3f8f0e0a-8c52-5c2e-9e42-d0c2c0e6b1a0".to_owned(),
+        }),
+        provider_account: MessageField::some(ProviderAccountRef {
+            account: Some(provider_account_ref::Account::SlackTeamId("T123".to_owned())),
+        }),
     }
 }
 
@@ -421,6 +444,28 @@ async fn journal_with_acceptance(event_id: &str, stream: &str, sequence: u64) ->
         .await
         .unwrap();
     journal
+}
+
+#[tokio::test]
+async fn workload_acceptance_state_retains_the_exact_audit_authorization() {
+    let journal = DeciderJournal::new(InMemoryStore::new());
+    let key = journal_key();
+    journal
+        .claim(ClaimInvocation::new(key.clone(), "binding-1", 7).with_workload(true))
+        .await
+        .unwrap();
+    let acknowledgement =
+        AcceptanceAcknowledgement::from_durable_ack("event-1", "CONNECTION_AUDIT", 1, invocation(), correlation())
+            .unwrap();
+    let workload = workload_use();
+    journal
+        .record_acceptance(RecordAcceptance::new(key.clone(), 7, acknowledgement).with_workload_use(workload.clone()))
+        .await
+        .unwrap();
+
+    let state = journal.load(&key).await.unwrap();
+    assert!(state.is_workload());
+    assert_eq!(state.workload_use(), Some(&workload));
 }
 
 #[derive(Clone)]

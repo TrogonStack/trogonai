@@ -13,8 +13,9 @@ use trogonai_proto::connections::catalog::v1alpha1::{ResponsePolicyId, ResponseP
 use trogonai_proto::connections::types::v1alpha1::{HttpMethod, HttpRequestRestrictions, HttpRequestRule};
 
 use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use buffa::Message as _;
+use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
 use nkeys::XKey;
 use serde_json::Value;
@@ -24,8 +25,10 @@ use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
 use trogonai_proto::connections::types::v1alpha1::access_expiry::Evidence as AccessExpiryEvidence;
 use trogonai_proto::connections::types::v1alpha1::{
     AccessExpiry, ApiDestinationId, AuditCorrelationId, ConnectionGrantId, ConnectionGrantRef, CredentialRoleName,
-    Digest, HttpTransportProfile, InvocationId, ProjectResourceParent, ProxyBinding, ProxyBindingId, ProxyBindingRef,
+    Digest, HttpTransportProfile, InvocationId, ProjectResourceParent, ProviderAccountRef, ProxyBinding,
+    ProxyBindingId, ProxyBindingRef, provider_account_ref,
 };
+use trogonai_proto::files::types_v1alpha1::FileImportId;
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
@@ -48,6 +51,44 @@ use crate::journal::{DeciderJournal, RelayPhase};
 
 const RELAY_ORIGIN: &str = "https://relay.example.invalid";
 const TENANT: &str = "fixture-tenant";
+
+#[test]
+fn signed_workload_context_round_trips_through_the_strict_descriptor() {
+    let context = ProxyRequestContext {
+        binding_ref: MessageField::some(ProxyBindingRef {
+            grant_ref: MessageField::some(ConnectionGrantRef {
+                grant_id: MessageField::some(ConnectionGrantId {
+                    value: "grant-1".to_owned(),
+                }),
+                resource_parent: MessageField::some(ProjectResourceParent {
+                    project_id: MessageField::some(ProjectId {
+                        value: "custody".to_owned(),
+                    }),
+                }),
+            }),
+            binding_id: MessageField::some(ProxyBindingId {
+                value: "binding-1".to_owned(),
+            }),
+        }),
+        invocation_id: MessageField::some(InvocationId {
+            value: "invocation-1".to_owned(),
+        }),
+        file_import_id: MessageField::some(FileImportId {
+            value: "3f8f0e0a-8c52-5c2e-9e42-d0c2c0e6b1a0".to_owned(),
+        }),
+        provider_account: MessageField::some(ProviderAccountRef {
+            account: Some(provider_account_ref::Account::SlackTeamId("T123".to_owned())),
+        }),
+    };
+    let encoded = URL_SAFE_NO_PAD.encode(context.encode_to_vec());
+
+    let decoded = super::context::ContextDecoder::new()
+        .expect("descriptor")
+        .decode_header(&encoded)
+        .expect("workload context");
+
+    assert_eq!(decoded, context);
+}
 
 struct FixedClock(i64);
 

@@ -1159,11 +1159,13 @@ struct MapResolver {
 }
 
 impl HttpGrantResolver for MapResolver {
-    async fn resolve(
-        &self,
-        grant_ref: &ConnectionGrantRef,
-        binding_id: &ProxyBindingId,
-    ) -> Result<ResolvedHttpGrant, HttpGrantError> {
+    async fn resolve(&self, context: &ProxyRequestContext) -> Result<ResolvedHttpGrant, HttpGrantError> {
+        let binding_ref = context.binding_ref.as_option().ok_or(HttpGrantError::UnknownGrant)?;
+        let grant_ref = binding_ref.grant_ref.as_option().ok_or(HttpGrantError::UnknownGrant)?;
+        let binding_id = binding_ref
+            .binding_id
+            .as_option()
+            .ok_or(HttpGrantError::BindingMismatch)?;
         let (_, binding, key) = self
             .entries
             .iter()
@@ -1180,11 +1182,7 @@ impl HttpGrantResolver for MapResolver {
 struct FailingResolver(HttpGrantError);
 
 impl HttpGrantResolver for FailingResolver {
-    async fn resolve(
-        &self,
-        _grant_ref: &ConnectionGrantRef,
-        _binding_id: &ProxyBindingId,
-    ) -> Result<ResolvedHttpGrant, HttpGrantError> {
+    async fn resolve(&self, _context: &ProxyRequestContext) -> Result<ResolvedHttpGrant, HttpGrantError> {
         Err(self.0.clone())
     }
 }
@@ -1232,6 +1230,8 @@ fn signed_request(
         invocation_id: MessageField::some(InvocationId {
             value: invocation.to_owned(),
         }),
+        file_import_id: MessageField::none(),
+        provider_account: MessageField::none(),
     };
     let context = URL_SAFE_NO_PAD.encode(context.encode_to_vec());
     let body = br#"{"query":"{ viewer { id } }"}"#;

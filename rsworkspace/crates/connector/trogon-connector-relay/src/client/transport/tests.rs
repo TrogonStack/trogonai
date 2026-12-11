@@ -83,7 +83,10 @@ async fn an_unknown_length_response_stops_at_the_streaming_limit() {
             "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\ncontent-type: application/octet-stream\r\n\r\n{:X}\r\n",
             body.len()
         );
-        if tls.write_all(head.as_bytes()).await.is_err() || tls.write_all(&body).await.is_err() {
+        if tls.write_all(head.as_bytes()).await.is_err()
+            || tls.write_all(&body).await.is_err()
+            || tls.write_all(b"\r\n0\r\n\r\n").await.is_err()
+        {
             return;
         }
         tokio::time::sleep(Duration::from_secs(30)).await;

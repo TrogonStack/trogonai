@@ -1,12 +1,64 @@
+use buffa::MessageField;
 use trogon_connection_audit::relay_journal::RelayAuditAcknowledgement;
-use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
+use trogonai_proto::connections::audit::v1alpha1::{GrantedUse, WorkloadUse as AuditWorkloadUse};
+use trogonai_proto::connections::types::v1alpha1::ProviderAccountRef;
 use trogonai_proto::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantRef, InvocationId, ProxyBinding,
 };
+use trogonai_proto::files::types_v1alpha1::FileImportId;
+use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
+use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::secrets::broker::v1alpha1::{
     AcquireCredentialRequest, AcquisitionPurpose, ConnectorCredentialUse, connector_credential_use,
 };
 use trogonai_proto::secrets::exchange::v1alpha1::McpGrantRef;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorkloadUse {
+    pub grant_ref: ConnectionGrantRef,
+    pub principal: WorkloadPrincipal,
+    pub purpose: WorkloadPurpose,
+    pub file_import_id: FileImportId,
+    pub provider_account: Option<ProviderAccountRef>,
+}
+
+impl WorkloadUse {
+    #[must_use]
+    pub fn to_audit(&self) -> AuditWorkloadUse {
+        AuditWorkloadUse {
+            grant_ref: MessageField::some(self.grant_ref.clone()),
+            principal: MessageField::some(self.principal.clone()),
+            purpose: self.purpose.into(),
+            file_import_id: MessageField::some(self.file_import_id.clone()),
+            provider_account: match self.provider_account.clone() {
+                Some(provider_account) => MessageField::some(provider_account),
+                None => MessageField::none(),
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum AuthorizedUse {
+    Session(GrantedUse),
+    Workload(WorkloadUse),
+}
+
+impl AuthorizedUse {
+    #[must_use]
+    pub fn grant_ref(&self) -> Option<&ConnectionGrantRef> {
+        match self {
+            Self::Session(granted) => granted.grant_ref.as_option(),
+            Self::Workload(workload) => Some(&workload.grant_ref),
+        }
+    }
+}
+
+impl From<GrantedUse> for AuthorizedUse {
+    fn from(granted: GrantedUse) -> Self {
+        Self::Session(granted)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AcceptanceAcknowledgement(RelayAuditAcknowledgement);
@@ -56,7 +108,7 @@ impl From<AcceptanceAcknowledgement> for RelayAuditAcknowledgement {
 /// select a secret, key, host, scope, or reply key.
 #[derive(Clone, Debug)]
 pub struct AdmittedInvocation {
-    granted_use: GrantedUse,
+    authorized_use: AuthorizedUse,
     credential_use: ConnectorCredentialUse,
     invocation_id: InvocationId,
     correlation_id: AuditCorrelationId,
@@ -73,26 +125,61 @@ impl AdmittedInvocation {
         purpose: AcquisitionPurpose,
         acceptance: AcceptanceAcknowledgement,
     ) -> Result<Self, AdmissionError> {
+        Self::from_authorized(
+            AuthorizedUse::Session(granted_use),
+            credential_use,
+            invocation_id,
+            correlation_id,
+            purpose,
+            acceptance,
+        )
+    }
+
+    pub fn from_authorized(
+        authorized_use: AuthorizedUse,
+        credential_use: ConnectorCredentialUse,
+        invocation_id: InvocationId,
+        correlation_id: AuditCorrelationId,
+        purpose: AcquisitionPurpose,
+        acceptance: AcceptanceAcknowledgement,
+    ) -> Result<Self, AdmissionError> {
         if invocation_id.value.is_empty() {
             return Err(AdmissionError::MissingInvocation);
         }
         if correlation_id.value.is_empty() {
             return Err(AdmissionError::MissingCorrelation);
         }
-        if !granted_use.session_id.is_set() {
-            return Err(AdmissionError::MissingSession);
-        }
-        if granted_use.execution_attempt_id.is_empty() {
-            return Err(AdmissionError::MissingAttempt);
-        }
-        if !granted_use.plan_digest.is_set() {
-            return Err(AdmissionError::MissingPlan);
+        match &authorized_use {
+            AuthorizedUse::Session(granted) => {
+                if !granted.session_id.is_set() {
+                    return Err(AdmissionError::MissingSession);
+                }
+                if granted.execution_attempt_id.is_empty() {
+                    return Err(AdmissionError::MissingAttempt);
+                }
+                if !granted.plan_digest.is_set() {
+                    return Err(AdmissionError::MissingPlan);
+                }
+            }
+            AuthorizedUse::Workload(workload) => {
+                if workload.principal.spiffe_id.is_empty()
+                    || workload.principal.tenant.is_empty()
+                    || workload.principal.project.is_empty()
+                    || workload.principal.role.as_known() != Some(WorkloadRole::WORKLOAD_ROLE_FILES)
+                    || workload.purpose != WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT
+                {
+                    return Err(AdmissionError::MissingUse);
+                }
+                if workload.file_import_id.value.is_empty() {
+                    return Err(AdmissionError::MissingFileImport);
+                }
+            }
         }
         if acceptance.invocation_id() != &invocation_id || acceptance.correlation_id() != &correlation_id {
             return Err(AdmissionError::AcceptanceMismatch);
         }
         let invocation = Self {
-            granted_use,
+            authorized_use,
             credential_use,
             invocation_id,
             correlation_id,
@@ -107,8 +194,25 @@ impl AdmittedInvocation {
         &self.acceptance
     }
 
+    #[allow(clippy::panic)]
     pub const fn granted_use(&self) -> &GrantedUse {
-        &self.granted_use
+        match &self.authorized_use {
+            AuthorizedUse::Session(granted) => granted,
+            AuthorizedUse::Workload(_) => panic!("workload use has no Session GrantedUse"),
+        }
+    }
+
+    #[must_use]
+    pub const fn workload_use(&self) -> Option<&WorkloadUse> {
+        match &self.authorized_use {
+            AuthorizedUse::Workload(workload) => Some(workload),
+            AuthorizedUse::Session(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn authorized_use(&self) -> &AuthorizedUse {
+        &self.authorized_use
     }
 
     pub const fn purpose(&self) -> &AcquisitionPurpose {
@@ -152,7 +256,7 @@ impl AdmittedInvocation {
         if use_ref.grant_ref.as_option() != Some(grant) {
             return Err(AdmissionError::GrantMismatch);
         }
-        if !binding.credential_role.is_set() {
+        if !binding.credential_role.is_set() && !matches!(self.authorized_use, AuthorizedUse::Workload(_)) {
             return Err(AdmissionError::AnonymousBinding);
         }
         self.require_grant_match()
@@ -173,11 +277,7 @@ impl AdmittedInvocation {
     }
 
     fn require_grant_match(&self) -> Result<(), AdmissionError> {
-        let granted = self
-            .granted_use
-            .grant_ref
-            .as_option()
-            .ok_or(AdmissionError::MissingGrant)?;
+        let granted = self.authorized_use.grant_ref().ok_or(AdmissionError::MissingGrant)?;
         let used = match self.credential_use.binding.as_ref() {
             Some(connector_credential_use::Binding::HttpProxy(binding)) => {
                 binding.grant_ref.as_option().ok_or(AdmissionError::MissingGrant)?
@@ -222,6 +322,8 @@ pub enum AdmissionError {
     AcceptanceMismatch,
     #[error("the binding is anonymous and must not acquire a credential")]
     AnonymousBinding,
+    #[error("admitted workload use is missing its file import")]
+    MissingFileImport,
     #[error("the invocation is not for this executor's use mode")]
     WrongUseMode,
 }

@@ -71,8 +71,9 @@ use trogonai_proto::connections::access::v1alpha1::ConnectionProxyFailure;
 use trogonai_proto::connections::audit::v1alpha1::{DelegatedUse, GrantedUse};
 use trogonai_proto::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionRateLimitSource, ConnectionRef, ConnectionUseMode, ConnectionUseResult, InvocationId,
-    PrincipalId, ProxyBindingRef,
+    PrincipalId, ProviderAccountRef, ProxyBindingRef,
 };
+use trogonai_proto::files::types_v1alpha1::FileImportId;
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleRef;
 use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionPurpose, ConnectorCredentialUse, connector_credential_use};
@@ -86,7 +87,7 @@ use super::journaled_http::{
     AdmittedHttpBinding, HttpEffectResponse, HttpInvocationDenial, HttpResponseRejection, JournaledHttpError,
     JournaledHttpExecutor, JournaledHttpOutcome, NotSentReason, UnknownOutcomeReason,
 };
-use super::{AcceptanceAcknowledgement, AdmissionError};
+use super::{AcceptanceAcknowledgement, AdmissionError, AuthorizedUse, WorkloadUse};
 use crate::journal::RelayJournal;
 
 /// Why a request or ingress configuration was refused.
@@ -615,7 +616,7 @@ impl AuthoritativeAttribution {
 /// Live authoritative state for the verified invocation.
 #[derive(Clone, Debug)]
 pub struct AuthoritativeAdmission {
-    granted_use: GrantedUse,
+    authorized_use: AuthorizedUse,
     credential_use: ConnectorCredentialUse,
     correlation_id: AuditCorrelationId,
     purpose: AcquisitionPurpose,
@@ -631,7 +632,23 @@ impl AuthoritativeAdmission {
         purpose: AcquisitionPurpose,
     ) -> Self {
         Self {
-            granted_use,
+            authorized_use: AuthorizedUse::Session(granted_use),
+            credential_use,
+            correlation_id,
+            purpose,
+            attribution: None,
+        }
+    }
+
+    #[must_use]
+    pub const fn new_workload(
+        workload_use: WorkloadUse,
+        credential_use: ConnectorCredentialUse,
+        correlation_id: AuditCorrelationId,
+        purpose: AcquisitionPurpose,
+    ) -> Self {
+        Self {
+            authorized_use: AuthorizedUse::Workload(workload_use),
             credential_use,
             correlation_id,
             purpose,
@@ -651,8 +668,25 @@ impl AuthoritativeAdmission {
     }
 
     #[must_use]
+    #[allow(clippy::panic)]
     pub const fn granted_use(&self) -> &GrantedUse {
-        &self.granted_use
+        match &self.authorized_use {
+            AuthorizedUse::Session(granted) => granted,
+            AuthorizedUse::Workload(_) => panic!("workload admission has no Session GrantedUse"),
+        }
+    }
+
+    #[must_use]
+    pub const fn workload_use(&self) -> Option<&WorkloadUse> {
+        match &self.authorized_use {
+            AuthorizedUse::Workload(workload) => Some(workload),
+            AuthorizedUse::Session(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn authorized_use(&self) -> &AuthorizedUse {
+        &self.authorized_use
     }
 
     #[must_use]
@@ -671,7 +705,7 @@ impl AuthoritativeAdmission {
     }
 
     fn validate(&self, context: &IngressAdmissionContext<'_>) -> Result<(), IngressFailure> {
-        let Some(grant) = self.granted_use.grant_ref.as_option() else {
+        let Some(grant) = self.authorized_use.grant_ref() else {
             return Err(IngressFailure::GrantMismatch);
         };
         if context.binding_ref().grant_ref.as_option() != Some(grant) {
@@ -693,6 +727,12 @@ impl AuthoritativeAdmission {
         {
             return Err(IngressFailure::GrantMismatch);
         }
+        if let AuthorizedUse::Workload(workload) = &self.authorized_use
+            && (context.file_import_id() != Some(&workload.file_import_id)
+                || context.provider_account() != workload.provider_account.as_ref())
+        {
+            return Err(IngressFailure::GrantMismatch);
+        }
         Ok(())
     }
 }
@@ -708,6 +748,8 @@ pub struct IngressAdmissionContext<'a> {
     request_bytes: u64,
     method: &'a str,
     target_uri: &'a str,
+    file_import_id: Option<&'a FileImportId>,
+    provider_account: Option<&'a ProviderAccountRef>,
 }
 
 impl<'a> IngressAdmissionContext<'a> {
@@ -751,6 +793,28 @@ impl<'a> IngressAdmissionContext<'a> {
         self.target_uri
     }
 
+    #[must_use]
+    pub const fn file_import_id(&self) -> Option<&'a FileImportId> {
+        self.file_import_id
+    }
+
+    #[must_use]
+    pub const fn provider_account(&self) -> Option<&'a ProviderAccountRef> {
+        self.provider_account
+    }
+
+    #[must_use]
+    pub const fn with_file_import_id(mut self, file_import_id: &'a FileImportId) -> Self {
+        self.file_import_id = Some(file_import_id);
+        self
+    }
+
+    #[must_use]
+    pub const fn with_provider_account(mut self, provider_account: &'a ProviderAccountRef) -> Self {
+        self.provider_account = Some(provider_account);
+        self
+    }
+
     #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     #[must_use]
@@ -773,6 +837,8 @@ impl<'a> IngressAdmissionContext<'a> {
             request_bytes,
             method,
             target_uri,
+            file_import_id: None,
+            provider_account: None,
         }
     }
 }
@@ -1271,6 +1337,8 @@ where
             request_bytes: u64::try_from(request.body().len()).unwrap_or(u64::MAX),
             method: request.method(),
             target_uri: request.target_uri(),
+            file_import_id: claimed.file_import_id(),
+            provider_account: claimed.provider_account(),
         };
         let authoritative = match admission
             .deadline
@@ -1297,7 +1365,7 @@ where
         };
         let invocation = claimed
             .admit_invocation(
-                authoritative.granted_use().clone(),
+                authoritative.authorized_use().clone(),
                 authoritative.credential_use().clone(),
                 authoritative.correlation_id().clone(),
                 authoritative.purpose().clone(),
@@ -1342,8 +1410,13 @@ fn map_proof_failure(error: HttpProofError) -> IngressFailure {
         HttpProofError::Grant(super::http_admission::HttpGrantError::GrantUnavailable) => {
             IngressFailure::ConnectionUnavailable
         }
+        HttpProofError::Grant(super::http_admission::HttpGrantError::PurposeMismatch)
+        | HttpProofError::Grant(super::http_admission::HttpGrantError::ProviderAccountMismatch) => {
+            IngressFailure::NotPermitted
+        }
         HttpProofError::Grant(
             super::http_admission::HttpGrantError::ConfirmationKeyUnavailable
+            | super::http_admission::HttpGrantError::WorkloadKeyAuthorityUnavailable
             | super::http_admission::HttpGrantError::LookupFailed,
         ) => IngressFailure::InternalConnectionFailure,
         HttpProofError::HeaderFormat

@@ -2,7 +2,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use buffa::{Message as _, MessageField};
 use ed25519_dalek::{Signer as _, SigningKey};
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use trogon_aauth_verify::jwk_thumbprint;
 use trogonai_proto::connections::access::v1alpha1::ProxyRequestContext;
@@ -10,6 +11,13 @@ use trogonai_proto::connections::types::v1alpha1::ProxyBindingRef;
 
 use super::RelayFetch;
 use super::constants::{MAX_PROOF_LIFETIME_SECS, RELAY_PATH_PREFIX};
+
+#[derive(Serialize)]
+struct PublicJwk {
+    crv: &'static str,
+    kty: &'static str,
+    x: String,
+}
 
 #[derive(Clone)]
 pub struct RelayConfirmationKey {
@@ -30,11 +38,12 @@ impl std::fmt::Debug for RelayConfirmationKey {
 impl RelayConfirmationKey {
     pub fn from_seed(seed: [u8; 32]) -> Result<Self, RelayRequestError> {
         let signing = SigningKey::from_bytes(&seed);
-        let public_jwk = json!({
-            "crv": "Ed25519",
-            "kty": "OKP",
-            "x": URL_SAFE_NO_PAD.encode(signing.verifying_key().to_bytes()),
-        });
+        let public_jwk = serde_json::to_value(PublicJwk {
+            crv: "Ed25519",
+            kty: "OKP",
+            x: URL_SAFE_NO_PAD.encode(signing.verifying_key().to_bytes()),
+        })
+        .map_err(|_| RelayRequestError::Signing)?;
         let key_id = jwk_thumbprint(&public_jwk).map_err(|_| RelayRequestError::Signing)?;
         Ok(Self {
             signing,
@@ -134,6 +143,18 @@ pub(crate) fn sign_fetch(
     if fetch.content_type.is_empty() || fetch.content_type.contains(['\r', '\n']) {
         return Err(RelayRequestError::InvalidRequest("content type"));
     }
+    if fetch
+        .file_import_id
+        .as_ref()
+        .is_some_and(|file_import_id| file_import_id.value.is_empty())
+        || (fetch.provider_account.is_some() && fetch.file_import_id.is_none())
+        || fetch
+            .provider_account
+            .as_ref()
+            .is_some_and(|account| account.account.is_none())
+    {
+        return Err(RelayRequestError::InvalidRequest("workload context"));
+    }
 
     let mut extra_headers = fetch.headers.clone();
     extra_headers.sort_by(|left, right| left.0.cmp(&right.0));
@@ -155,6 +176,14 @@ pub(crate) fn sign_fetch(
             binding_id: MessageField::some(fetch.binding_id.clone()),
         }),
         invocation_id: MessageField::some(fetch.invocation_id.clone()),
+        file_import_id: match fetch.file_import_id.clone() {
+            Some(file_import_id) => MessageField::some(file_import_id),
+            None => MessageField::none(),
+        },
+        provider_account: match fetch.provider_account.clone() {
+            Some(provider_account) => MessageField::some(provider_account),
+            None => MessageField::none(),
+        },
     };
     let context = URL_SAFE_NO_PAD.encode(context.encode_to_vec());
     let digest = format!("sha-256=:{}:", STANDARD.encode(Sha256::digest(&fetch.body)));

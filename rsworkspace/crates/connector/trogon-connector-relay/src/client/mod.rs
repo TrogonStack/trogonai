@@ -20,9 +20,9 @@
 //!    `Trogon-Connection-Response: proxy` header and an empty body; a
 //!    provider response has `Trogon-Connection-Response: upstream`.
 //!
-//! The context currently carries only the grant, binding and invocation. When
-//! the ADR 0109 contract additions land, `sign_fetch` is the single place that
-//! must also encode `file_import_id` and the provider account.
+//! For a FILE_IMPORT fetch, set `file_import_id` and, on a credentialed
+//! provider account hop, `provider_account`. Anonymous hops carry the import
+//! id and leave the account unset.
 
 mod constants;
 mod signing;
@@ -31,7 +31,10 @@ mod transport;
 pub use signing::{RelayConfirmationKey, RelayRequestError, SignedRelayRequest};
 pub use transport::{HttpsRelayTransport, RelayFetchResponse, RelayTransport, RelayTransportError};
 
-use trogonai_proto::connections::types::v1alpha1::{ConnectionGrantRef, InvocationId, ProxyBindingId};
+use trogonai_proto::connections::types::v1alpha1::{
+    ConnectionGrantRef, InvocationId, ProviderAccountRef, ProxyBindingId,
+};
+use trogonai_proto::files::types_v1alpha1::FileImportId;
 
 /// One provider request to send through the relay under a workload grant.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +49,8 @@ pub struct RelayFetch {
     pub body: Vec<u8>,
     pub created_at: i64,
     pub expires_at: i64,
+    pub file_import_id: Option<FileImportId>,
+    pub provider_account: Option<ProviderAccountRef>,
 }
 
 impl RelayFetch {
@@ -70,7 +75,21 @@ impl RelayFetch {
             body: Vec::new(),
             created_at,
             expires_at,
+            file_import_id: None,
+            provider_account: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_file_import_id(mut self, file_import_id: FileImportId) -> Self {
+        self.file_import_id = Some(file_import_id);
+        self
+    }
+
+    #[must_use]
+    pub fn with_provider_account(mut self, provider_account: ProviderAccountRef) -> Self {
+        self.provider_account = Some(provider_account);
+        self
     }
 }
 

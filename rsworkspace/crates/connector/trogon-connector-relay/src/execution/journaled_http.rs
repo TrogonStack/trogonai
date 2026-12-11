@@ -22,7 +22,7 @@ use crate::journal::{
     RelayInvocationState, RelayJournal, RelayPhase, TerminalOutcome,
 };
 
-/// The immutable HTTP binding selected by Session admission.
+/// The immutable HTTP binding selected by grant admission.
 ///
 /// A request cannot replace its destination, credential role, grant, or
 /// authorization generation. The value must come from the admission result,
@@ -37,6 +37,7 @@ pub struct AdmittedHttpBinding {
     authorization_generation: u64,
     grant_expires_at: Option<i64>,
     restrictions: Vec<HttpRequestRestrictions>,
+    workload: bool,
 }
 
 impl AdmittedHttpBinding {
@@ -96,6 +97,7 @@ impl AdmittedHttpBinding {
             authorization_generation,
             grant_expires_at: None,
             restrictions: Vec::new(),
+            workload: false,
         })
     }
 
@@ -111,6 +113,12 @@ impl AdmittedHttpBinding {
     #[must_use]
     pub fn with_restrictions(mut self, restrictions: Vec<HttpRequestRestrictions>) -> Self {
         self.restrictions = restrictions;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_workload(mut self, workload: bool) -> Self {
+        self.workload = workload;
         self
     }
 
@@ -140,6 +148,11 @@ impl AdmittedHttpBinding {
 
     pub fn restrictions(&self) -> &[HttpRequestRestrictions] {
         &self.restrictions
+    }
+
+    #[must_use]
+    pub const fn is_workload(&self) -> bool {
+        self.workload
     }
 
     pub fn authorize(&self, invocation: &AdmittedInvocation) -> Result<(), AdmissionError> {
@@ -681,6 +694,7 @@ impl<J, P, A, E> JournaledHttpExecutor<J, P, A, E> {
             Some(expiry) => command.with_max_acknowledged_expiry(expiry),
             None => command,
         }
+        .with_workload(binding.is_workload())
     }
 }
 
@@ -766,6 +780,10 @@ where
         let key = binding.journal_key(&self.tenant, invocation.invocation_id())?;
         let input_rejected = self.effect.validate_request(binding, &request).is_err();
         let acceptance = RecordAcceptance::new(key.clone(), owner_fence, invocation.acceptance().clone());
+        let acceptance = match invocation.workload_use() {
+            Some(workload) => acceptance.with_workload_use(workload.to_audit()),
+            None => acceptance,
+        };
         let acceptance = if input_rejected {
             acceptance.with_input_rejection()
         } else {

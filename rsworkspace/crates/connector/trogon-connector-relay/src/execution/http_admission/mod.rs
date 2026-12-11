@@ -15,18 +15,24 @@ mod signature;
 use std::{fmt, sync::Arc};
 
 use trogon_aauth_verify::{SystemTimeSource, TimeSource};
-use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
-use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, Digest, InvocationId, ProxyBindingRef};
+use trogonai_proto::connections::access::v1alpha1::ProxyRequestContext;
+use trogonai_proto::connections::types::v1alpha1::{
+    AuditCorrelationId, Digest, InvocationId, ProviderAccountRef, ProxyBindingRef,
+};
+use trogonai_proto::files::types_v1alpha1::FileImportId;
 use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionPurpose, ConnectorCredentialUse};
 
 pub(crate) use super::journaled_http::ReplayStatus;
 pub use attested_key::{AttestedConfirmationKey, AttestedKeyError, ConfirmationKeyring, ConfirmationKeyringError};
 pub use context::ContextDecoderError;
 pub use error::{HttpAdmissionFailure, HttpAdmissionSetupError, HttpProofError};
-pub use resolver::{HttpGrantError, HttpGrantResolver, ResolvedHttpGrant, StaticHttpGrantResolver};
+pub use resolver::{
+    HttpGrantError, HttpGrantResolver, ResolvedHttpGrant, StaticHttpGrantResolver, WorkloadConfirmationKeyError,
+    WorkloadConfirmationKeyFuture, WorkloadConfirmationKeySource,
+};
 
 use super::journaled_http::AdmittedHttpBinding;
-use super::{AcceptanceAcknowledgement, AdmissionError, AdmittedInvocation};
+use super::{AcceptanceAcknowledgement, AdmissionError, AdmittedInvocation, AuthorizedUse};
 use crate::journal::{ClaimInvocation, RelayInvocationKey, RelayJournal};
 
 /// Transport-neutral view of one inbound relay request.
@@ -87,18 +93,18 @@ impl<'a> HttpAdmissionRequest<'a> {
 /// A request whose proof, context and content binding have all verified.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VerifiedHttpInvocation {
+    context: ProxyRequestContext,
     invocation_id: InvocationId,
     binding_ref: ProxyBindingRef,
     binding: AdmittedHttpBinding,
 }
 
 impl VerifiedHttpInvocation {
-    pub(crate) const fn new(
-        invocation_id: InvocationId,
-        binding_ref: ProxyBindingRef,
-        binding: AdmittedHttpBinding,
-    ) -> Self {
+    pub(crate) fn new(context: ProxyRequestContext, binding: AdmittedHttpBinding) -> Self {
+        let invocation_id = context.invocation_id.as_option().cloned().unwrap_or_default();
+        let binding_ref = context.binding_ref.as_option().cloned().unwrap_or_default();
         Self {
+            context,
             invocation_id,
             binding_ref,
             binding,
@@ -116,6 +122,21 @@ impl VerifiedHttpInvocation {
     }
 
     #[must_use]
+    pub const fn context(&self) -> &ProxyRequestContext {
+        &self.context
+    }
+
+    #[must_use]
+    pub fn file_import_id(&self) -> Option<&FileImportId> {
+        self.context.file_import_id.as_option()
+    }
+
+    #[must_use]
+    pub fn provider_account(&self) -> Option<&ProviderAccountRef> {
+        self.context.provider_account.as_option()
+    }
+
+    #[must_use]
     pub const fn binding(&self) -> &AdmittedHttpBinding {
         &self.binding
     }
@@ -130,6 +151,7 @@ impl VerifiedHttpInvocation {
 #[derive(Debug)]
 pub struct AdmittedHttpRequest<'request> {
     key: RelayInvocationKey,
+    context: ProxyRequestContext,
     invocation_id: InvocationId,
     binding_ref: ProxyBindingRef,
     binding: AdmittedHttpBinding,
@@ -146,6 +168,16 @@ impl<'request> AdmittedHttpRequest<'request> {
     #[must_use]
     pub const fn binding_ref(&self) -> &ProxyBindingRef {
         &self.binding_ref
+    }
+
+    #[must_use]
+    pub fn file_import_id(&self) -> Option<&FileImportId> {
+        self.context.file_import_id.as_option()
+    }
+
+    #[must_use]
+    pub fn provider_account(&self) -> Option<&ProviderAccountRef> {
+        self.context.provider_account.as_option()
     }
 
     #[must_use]
@@ -169,16 +201,16 @@ impl<'request> AdmittedHttpRequest<'request> {
     /// evidence required by broker-exclusive execution.
     pub fn admit_invocation(
         &self,
-        granted_use: GrantedUse,
+        authorized_use: impl Into<AuthorizedUse>,
         credential_use: ConnectorCredentialUse,
         correlation_id: AuditCorrelationId,
         purpose: AcquisitionPurpose,
         acceptance: AcceptanceAcknowledgement,
     ) -> Result<AdmittedInvocation, AdmissionError> {
-        let invocation = AdmittedInvocation::from_acknowledged(
-            granted_use,
+        let invocation = AdmittedInvocation::from_authorized(
+            authorized_use.into(),
             credential_use,
-            self.invocation_id.clone(),
+            self.invocation_id().clone(),
             correlation_id,
             purpose,
             acceptance,
@@ -235,17 +267,7 @@ where
     /// Verifies the proof without consuming the invocation nonce.
     pub async fn verify(&self, request: &HttpAdmissionRequest<'_>) -> Result<VerifiedHttpInvocation, HttpProofError> {
         let parsed = signature::parse_request(request, &self.context)?;
-        let grant_ref = parsed
-            .binding_ref()
-            .grant_ref
-            .as_option()
-            .ok_or(HttpProofError::ContextMissingField)?;
-        let binding_id = parsed
-            .binding_ref()
-            .binding_id
-            .as_option()
-            .ok_or(HttpProofError::ContextMissingField)?;
-        let resolved = self.grants.resolve(grant_ref, binding_id).await?;
+        let resolved = self.grants.resolve(parsed.context()).await?;
         let grant_expires_at = resolved
             .binding()
             .grant_expires_at()
@@ -278,18 +300,20 @@ where
         let verified = self.verify(request).await?;
         let binding = verified.binding().clone();
         let key = binding
-            .journal_key(&self.tenant, &verified.invocation_id)
+            .journal_key(&self.tenant, verified.invocation_id())
             .map_err(|_| HttpAdmissionFailure::InvalidInvocation)?;
         let grant_expires_at = binding
             .grant_expires_at()
             .ok_or(HttpAdmissionFailure::InvalidInvocation)?;
         let claim = ClaimInvocation::new(key.clone(), binding.binding_id().value.as_str(), owner_fence)
-            .with_max_acknowledged_expiry(grant_expires_at);
+            .with_max_acknowledged_expiry(grant_expires_at)
+            .with_workload(binding.is_workload());
         match self.journal.claim(claim).await {
             Ok(()) => Ok(AdmittedHttpRequest {
                 key,
-                invocation_id: verified.invocation_id,
-                binding_ref: verified.binding_ref,
+                context: verified.context().clone(),
+                invocation_id: verified.invocation_id().clone(),
+                binding_ref: verified.binding_ref().clone(),
                 binding,
                 owner_fence,
                 request: *request,

@@ -12,8 +12,9 @@ use trogon_connector_relay::{
 use trogon_decider_runtime::InMemoryStore;
 use trogonai_proto::connections::types::v1alpha1::{
     ApiDestinationId, ConnectionGrantId, ConnectionGrantRef, CredentialRoleName, Digest, HttpTransportProfile,
-    InvocationId, ProjectResourceParent, ProxyBinding, ProxyBindingId,
+    InvocationId, ProjectResourceParent, ProviderAccountRef, ProxyBinding, ProxyBindingId, provider_account_ref,
 };
+use trogonai_proto::files::types_v1alpha1::FileImportId;
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 
@@ -192,5 +193,51 @@ fn the_signed_request_keeps_the_context_binding() {
         Some(&ProxyBindingId {
             value: "binding-a".to_owned(),
         })
+    );
+}
+
+#[test]
+fn the_signed_request_carries_file_import_attribution() {
+    let key = RelayConfirmationKey::from_seed([10; 32]).unwrap();
+    let client = RelayFetchClient::new(RELAY_ORIGIN, key, UnusedTransport).unwrap();
+    let fetch = RelayFetch::get(
+        grant_ref(),
+        ProxyBindingId {
+            value: "binding-a".to_owned(),
+        },
+        InvocationId {
+            value: "invocation-a".to_owned(),
+        },
+        "/api/files.info?file=F1",
+        1_000,
+        1_030,
+    )
+    .with_file_import_id(FileImportId {
+        value: "3f8f0e0a-8c52-5c2e-9e42-d0c2c0e6b1a0".to_owned(),
+    })
+    .with_provider_account(ProviderAccountRef {
+        account: Some(provider_account_ref::Account::SlackTeamId("T123".to_owned())),
+    });
+
+    let signed = client.sign(&fetch).unwrap();
+    let context = signed
+        .headers()
+        .iter()
+        .find(|(name, _)| name == "trogon-connection-context")
+        .map(|(_, value)| URL_SAFE_NO_PAD.decode(value).unwrap())
+        .unwrap();
+    let context =
+        trogonai_proto::connections::access::v1alpha1::ProxyRequestContext::decode_from_slice(&context).unwrap();
+
+    assert_eq!(
+        context.file_import_id.as_option().map(|id| id.value.as_str()),
+        Some("3f8f0e0a-8c52-5c2e-9e42-d0c2c0e6b1a0")
+    );
+    assert_eq!(
+        context
+            .provider_account
+            .as_option()
+            .and_then(|account| account.account.as_ref()),
+        Some(&provider_account_ref::Account::SlackTeamId("T123".to_owned()))
     );
 }

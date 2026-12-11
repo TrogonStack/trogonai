@@ -29,23 +29,27 @@ use trogonai_proto::connections::catalog::v1alpha1::ConnectorReleaseStanding;
 use trogonai_proto::connections::connections::v1alpha1::{
     CommittedConfiguration, ConnectionConfiguration, ConnectionLifecycle,
 };
+use trogonai_proto::connections::grants::v1alpha1::WorkloadHolder;
 use trogonai_proto::connections::grants::v1alpha1::{
     ConnectionGrantAudience, ConnectionGrantLifecycle, ConnectionGrantTerms, connection_grant_terms,
 };
 use trogonai_proto::connections::provider_apps::v1alpha1::ProviderAppLifecycle;
 use trogonai_proto::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantRef, ConnectionOwner, ConnectionRef, ConnectionUseMode, ConnectorId,
-    ConnectorReleaseRef, CredentialRoleName, Digest, PrincipalId, ProviderScope, ProxyBinding, ProxyBindingId,
-    ProxyBindingRef,
+    ConnectorReleaseRef, CredentialRoleName, Digest, PrincipalId, ProviderScope, ProxyBinding, ProxyBindingRef,
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::connection_permissions::v1alpha1::{ConnectionPermit, connection_target};
+use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
+use trogonai_proto::policy::connection_permissions::v1alpha1::{ConnectionPermit, WorkloadPurpose, connection_target};
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, policy_subject};
 use trogonai_proto::secrets::broker::v1alpha1::{
     AcquisitionPurpose, ConnectorCredentialUse, acquisition_purpose, connector_credential_use,
 };
 
-use super::http_admission::{ConfirmationKeyring, HttpGrantError, HttpGrantResolver, ResolvedHttpGrant};
+use super::http_admission::{
+    ConfirmationKeyring, HttpGrantError, HttpGrantResolver, ResolvedHttpGrant, WorkloadConfirmationKeyError,
+    WorkloadConfirmationKeySource,
+};
 use super::http_ingress::{
     AuthoritativeAdmission, AuthoritativeAttribution, IngressAdmissionContext, IngressAdmissionError,
     IngressAdmissionPort,
@@ -54,7 +58,7 @@ use super::http_transport::{RELAY_PATH_PREFIX, TransportError, enforce_restricti
 use super::journaled_http::{
     AdmittedHttpBinding, HttpInvocationRevalidator, RevalidatedAuthority, RevalidationRequest,
 };
-use super::{AcceptanceAcknowledgement, AdmissionError};
+use super::{AcceptanceAcknowledgement, AdmissionError, AuthorizedUse, WorkloadUse};
 
 /// Durable acknowledgement coordinates for one accepted invocation.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -337,9 +341,16 @@ fn map_runtime_error(error: RuntimeError) -> IngressAdmissionError {
 }
 
 struct ObservedAdmission {
+    holder: connection_grant_terms::Holder,
     terms: ConnectionGrantTerms,
     permit_ref: PolicyRuleRef,
     delegation: Option<DelegatedUse>,
+}
+
+#[derive(Clone, Copy)]
+enum PermitUse {
+    Session,
+    Workload(WorkloadPurpose),
 }
 
 /// Real [`IngressAdmissionPort`] and [`HttpInvocationRevalidator`] over the
@@ -420,16 +431,31 @@ where
         if expires_at.seconds <= self.clock.now() {
             return Err(IngressAdmissionError::ConnectionUnavailable);
         }
-        let Some(connection_grant_terms::Holder::SessionAttempt(holder)) = terms.holder.as_ref() else {
-            return Err(IngressAdmissionError::GrantMismatch);
-        };
-        if holder.session_id.as_option().is_none()
-            || holder.execution_attempt_id.is_empty()
-            || holder.plan_digest.as_option().is_none()
-            || terms.authority_ceiling.as_option().is_none()
-        {
+        if terms.authority_ceiling.as_option().is_none() {
             return Err(IngressAdmissionError::GrantMismatch);
         }
+        let holder = terms
+            .holder
+            .as_ref()
+            .cloned()
+            .ok_or(IngressAdmissionError::GrantMismatch)?;
+        let permit_use = match &holder {
+            connection_grant_terms::Holder::SessionAttempt(holder) => {
+                if context.file_import_id().is_some() || context.provider_account().is_some() {
+                    return Err(IngressAdmissionError::GrantMismatch);
+                }
+                if holder.session_id.as_option().is_none()
+                    || holder.execution_attempt_id.is_empty()
+                    || holder.plan_digest.as_option().is_none()
+                {
+                    return Err(IngressAdmissionError::GrantMismatch);
+                }
+                PermitUse::Session
+            }
+            connection_grant_terms::Holder::Workload(holder) => {
+                workload_permit_use(holder, context, context.binding().binding())?
+            }
+        };
         let connection_ref = terms
             .connection_ref
             .as_option()
@@ -472,14 +498,58 @@ where
             context.binding().binding(),
             &admitted_permit,
             Some((context.method(), path)),
+            permit_use,
         )?;
         let delegation = delegation_for(&connection, &admitted_permit)?;
         Ok(ObservedAdmission {
+            holder,
             terms,
             permit_ref,
             delegation,
         })
     }
+}
+
+fn workload_permit_use(
+    holder: &WorkloadHolder,
+    context: &IngressAdmissionContext<'_>,
+    binding: &ProxyBinding,
+) -> Result<PermitUse, IngressAdmissionError> {
+    let principal = holder
+        .principal
+        .as_option()
+        .ok_or(IngressAdmissionError::GrantMismatch)?;
+    if principal.spiffe_id.is_empty()
+        || principal.tenant.is_empty()
+        || principal.project.is_empty()
+        || principal.role.as_known() != Some(WorkloadRole::WORKLOAD_ROLE_FILES)
+        || principal.tenant != context.tenant()
+    {
+        return Err(IngressAdmissionError::GrantMismatch);
+    }
+    if holder.purpose.as_known() != Some(WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT) {
+        return Err(IngressAdmissionError::NotPermitted);
+    }
+    if context
+        .file_import_id()
+        .is_none_or(|file_import_id| file_import_id.value.is_empty())
+    {
+        return Err(IngressAdmissionError::GrantMismatch);
+    }
+    let credentialed = binding
+        .credential_role
+        .as_option()
+        .is_some_and(|role| !role.value.is_empty());
+    match (
+        credentialed,
+        holder.provider_account.as_option(),
+        context.provider_account(),
+    ) {
+        (true, Some(granted), Some(requested)) if granted == requested => {}
+        (false, None, None) => {}
+        _ => return Err(IngressAdmissionError::NotPermitted),
+    }
+    Ok(PermitUse::Workload(WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT))
 }
 
 fn validate_connection_standing(
@@ -526,6 +596,7 @@ fn evaluate_permits(
     binding: &ProxyBinding,
     admitted_ref: &PolicyRuleRef,
     request: Option<(&str, &str)>,
+    permit_use: PermitUse,
 ) -> Result<PolicyRuleRef, IngressAdmissionError> {
     let observed = read.policy_ref();
     if observed.kind.as_known() != Some(PolicyRuleKind::ConnectionPermission)
@@ -547,7 +618,15 @@ fn evaluate_permits(
         .ok_or(IngressAdmissionError::Internal)?;
     let upstream = binding.upstream.as_option().ok_or(IngressAdmissionError::Internal)?;
     for permit in &policy.permitted {
-        if permit_admits(permit, connection, &observed, connector_id, upstream, request)? {
+        if permit_admits(
+            permit,
+            connection,
+            &observed,
+            connector_id,
+            upstream,
+            request,
+            permit_use,
+        )? {
             return Ok(observed);
         }
     }
@@ -561,6 +640,7 @@ fn permit_admits(
     connector_id: &ConnectorId,
     upstream: &trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost,
     request: Option<(&str, &str)>,
+    permit_use: PermitUse,
 ) -> Result<bool, IngressAdmissionError> {
     let Some(target) = permit.target.as_option().and_then(|target| target.target.as_ref()) else {
         return Ok(false);
@@ -619,18 +699,39 @@ fn permit_admits(
             None => {}
         }
     }
-    if person.is_some() {
-        if !matches!(target, connection_target::Target::ConnectionId(_)) {
-            return Ok(false);
+    let subject = policy_ref
+        .subject
+        .as_option()
+        .and_then(|subject| subject.subject.as_ref());
+    let subject_is_agent = matches!(subject, Some(policy_subject::Subject::AgentId(_)));
+    let subject_is_node = matches!(subject, Some(policy_subject::Subject::Node(_)));
+    let subject_is_files = matches!(
+        subject,
+        Some(policy_subject::Subject::Workload(role))
+            if role.as_known() == Some(WorkloadRole::WORKLOAD_ROLE_FILES)
+    );
+    match permit_use {
+        PermitUse::Session => {
+            if !permit.workload_purposes.is_empty() || (!subject_is_agent && !subject_is_node) {
+                return Ok(false);
+            }
+            if person.is_some() && (!matches!(target, connection_target::Target::ConnectionId(_)) || !subject_is_agent)
+            {
+                return Ok(false);
+            }
         }
-        if !matches!(
-            policy_ref
-                .subject
-                .as_option()
-                .and_then(|subject| subject.subject.as_ref()),
-            Some(policy_subject::Subject::AgentId(_))
-        ) {
-            return Ok(false);
+        PermitUse::Workload(purpose) => {
+            if !subject_is_files
+                || !permit
+                    .workload_purposes
+                    .iter()
+                    .any(|candidate| candidate.as_known() == Some(purpose))
+            {
+                return Ok(false);
+            }
+            if person.is_some() && !matches!(target, connection_target::Target::ConnectionId(_)) {
+                return Ok(false);
+            }
         }
     }
     Ok(true)
@@ -710,26 +811,10 @@ where
     ) -> Result<AuthoritativeAdmission, IngressAdmissionError> {
         let observed = self.observe(&context).await?;
         let grant_ref = context.binding().grant().clone();
-        let holder = match observed.terms.holder.as_ref() {
-            Some(connection_grant_terms::Holder::SessionAttempt(holder)) => holder,
-            _ => return Err(IngressAdmissionError::Internal),
-        };
-        let agent_id = holder
-            .agent_revision_ref
-            .as_option()
-            .map(|reference| reference.agent_id.clone())
-            .filter(|agent_id| !agent_id.is_empty())
-            .ok_or(IngressAdmissionError::Internal)?;
-        let granted_use = GrantedUse {
-            session_id: holder.session_id.clone(),
-            execution_attempt_id: holder.execution_attempt_id.clone(),
-            plan_digest: holder.plan_digest.clone(),
-            grant_ref: MessageField::some(grant_ref.clone()),
-        };
         let credential_use = ConnectorCredentialUse {
             binding: Some(connector_credential_use::Binding::HttpProxy(Box::new(
                 ProxyBindingRef {
-                    grant_ref: MessageField::some(grant_ref),
+                    grant_ref: MessageField::some(grant_ref.clone()),
                     binding_id: context.binding().binding_id().clone().into(),
                 },
             ))),
@@ -740,27 +825,75 @@ where
         let purpose = AcquisitionPurpose {
             purpose: Some(acquisition_purpose::Purpose::Initial(Box::default())),
         };
-        let attribution = AuthoritativeAttribution::new(
-            observed
-                .terms
-                .connection_ref
-                .as_option()
-                .cloned()
-                .ok_or(IngressAdmissionError::Internal)?,
-            PrincipalId { value: agent_id },
-            NodeId {
-                value: context.tenant().to_owned(),
-            },
-            observed.permit_ref,
-            observed.delegation,
-            ConnectionUseMode::HttpProxy,
-            observed.terms.authorization_generation,
-            context.request_bytes(),
-        );
-        Ok(
-            AuthoritativeAdmission::new(granted_use, credential_use, correlation_id, purpose)
-                .with_attribution(attribution),
-        )
+        let ObservedAdmission {
+            holder,
+            terms,
+            permit_ref,
+            delegation,
+        } = observed;
+        let connection_ref = terms
+            .connection_ref
+            .as_option()
+            .cloned()
+            .ok_or(IngressAdmissionError::Internal)?;
+        let attribution = |principal: PrincipalId| {
+            AuthoritativeAttribution::new(
+                connection_ref.clone(),
+                principal,
+                NodeId {
+                    value: context.tenant().to_owned(),
+                },
+                permit_ref,
+                delegation,
+                ConnectionUseMode::HttpProxy,
+                terms.authorization_generation,
+                context.request_bytes(),
+            )
+        };
+        match holder {
+            connection_grant_terms::Holder::SessionAttempt(holder) => {
+                let agent_id = holder
+                    .agent_revision_ref
+                    .as_option()
+                    .map(|reference| reference.agent_id.clone())
+                    .filter(|agent_id| !agent_id.is_empty())
+                    .ok_or(IngressAdmissionError::Internal)?;
+                let granted_use = GrantedUse {
+                    session_id: holder.session_id.clone(),
+                    execution_attempt_id: holder.execution_attempt_id.clone(),
+                    plan_digest: holder.plan_digest.clone(),
+                    grant_ref: MessageField::some(grant_ref.clone()),
+                };
+                Ok(
+                    AuthoritativeAdmission::new(granted_use, credential_use, correlation_id, purpose)
+                        .with_attribution(attribution(PrincipalId { value: agent_id })),
+                )
+            }
+            connection_grant_terms::Holder::Workload(holder) => {
+                let principal = holder
+                    .principal
+                    .as_option()
+                    .cloned()
+                    .ok_or(IngressAdmissionError::Internal)?;
+                let file_import_id = context
+                    .file_import_id()
+                    .cloned()
+                    .ok_or(IngressAdmissionError::Internal)?;
+                let workload_use = WorkloadUse {
+                    grant_ref,
+                    principal: principal.clone(),
+                    purpose: holder.purpose.as_known().ok_or(IngressAdmissionError::Internal)?,
+                    file_import_id,
+                    provider_account: context.provider_account().cloned(),
+                };
+                Ok(
+                    AuthoritativeAdmission::new_workload(workload_use, credential_use, correlation_id, purpose)
+                        .with_attribution(attribution(PrincipalId {
+                            value: principal.spiffe_id,
+                        })),
+                )
+            }
+        }
     }
 
     async fn record_acceptance(
@@ -770,6 +903,37 @@ where
     ) -> Result<AcceptanceAcknowledgement, IngressAdmissionError> {
         let attribution = admission.attribution().ok_or(IngressAdmissionError::Internal)?;
         let tenant = attribution.tenant().clone();
+        let (authorization, key) = match admission.authorized_use() {
+            AuthorizedUse::Session(granted) => {
+                let key = AuditFactKey::granted(
+                    tenant.clone(),
+                    attribution.connection_ref().clone(),
+                    context.invocation_id().clone(),
+                    context.binding().grant().clone(),
+                    admission.correlation_id().clone(),
+                )
+                .map_err(|_| IngressAdmissionError::Internal)?;
+                (
+                    connection_audit_fact::Authorization::Granted(Box::new(granted.clone())),
+                    key,
+                )
+            }
+            AuthorizedUse::Workload(workload) => {
+                let audit_workload = workload.to_audit();
+                let key = AuditFactKey::workload(
+                    tenant.clone(),
+                    attribution.connection_ref().clone(),
+                    context.invocation_id().clone(),
+                    audit_workload.clone(),
+                    admission.correlation_id().clone(),
+                )
+                .map_err(|_| IngressAdmissionError::Internal)?;
+                (
+                    connection_audit_fact::Authorization::Workload(Box::new(audit_workload)),
+                    key,
+                )
+            }
+        };
         let fact = ConnectionAuditFact {
             connection_ref: MessageField::some(attribution.connection_ref().clone()),
             tenant: MessageField::some(tenant.clone()),
@@ -790,9 +954,7 @@ where
             proxy_binding_id: MessageField::some(context.binding().binding_id().clone()),
             mode: Some(attribution.mode().into()),
             authorization_generation: Some(attribution.authorization_generation()),
-            authorization: Some(connection_audit_fact::Authorization::Granted(Box::new(
-                admission.granted_use().clone(),
-            ))),
+            authorization: Some(authorization),
             fact: Some(connection_audit_fact::Fact::Accepted(Box::new(ConnectionUseAccepted {
                 request_bytes: attribution.request_bytes(),
                 budget_decisions: Vec::new(),
@@ -806,14 +968,6 @@ where
             .and_then(|parent| parent.project_id.as_option())
             .map(|project| project.value.as_str())
             .ok_or(IngressAdmissionError::Internal)?;
-        let key = AuditFactKey::granted(
-            tenant,
-            attribution.connection_ref().clone(),
-            context.invocation_id().clone(),
-            context.binding().grant().clone(),
-            admission.correlation_id().clone(),
-        )
-        .map_err(|_| IngressAdmissionError::Internal)?;
         let event_id = relay_audit_event_id(
             context.tenant(),
             grant_project,
@@ -849,6 +1003,7 @@ where
     type Error = IngressAdmissionError;
 
     async fn revalidate(&self, request: RevalidationRequest) -> Result<RevalidatedAuthority, Self::Error> {
+        let tenant = request.tenant().to_owned();
         let read = self.grants.load(request.grant()).await?;
         if read.stream_revision == 0 {
             return Err(IngressAdmissionError::ConnectionUnavailable);
@@ -912,7 +1067,43 @@ where
             }
             None => None,
         };
-        evaluate_permits(&permit_read, &connection, binding, &admitted_permit, request)?;
+        let permit_use = match terms.holder.as_ref() {
+            Some(connection_grant_terms::Holder::SessionAttempt(_)) => PermitUse::Session,
+            Some(connection_grant_terms::Holder::Workload(holder)) => {
+                let principal = holder
+                    .principal
+                    .as_option()
+                    .ok_or(IngressAdmissionError::GrantMismatch)?;
+                if principal.spiffe_id.is_empty()
+                    || principal.tenant.is_empty()
+                    || principal.project.is_empty()
+                    || principal.role.as_known() != Some(WorkloadRole::WORKLOAD_ROLE_FILES)
+                    || principal.tenant != tenant
+                {
+                    return Err(IngressAdmissionError::GrantMismatch);
+                }
+                if holder.purpose.as_known() != Some(WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT) {
+                    return Err(IngressAdmissionError::NotPermitted);
+                }
+                let credentialed = binding
+                    .credential_role
+                    .as_option()
+                    .is_some_and(|role| !role.value.is_empty());
+                if credentialed != holder.provider_account.is_set() {
+                    return Err(IngressAdmissionError::NotPermitted);
+                }
+                PermitUse::Workload(WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT)
+            }
+            None => return Err(IngressAdmissionError::GrantMismatch),
+        };
+        evaluate_permits(
+            &permit_read,
+            &connection,
+            binding,
+            &admitted_permit,
+            request,
+            permit_use,
+        )?;
         Ok(RevalidatedAuthority::new(connection.authorization_generation))
     }
 }
@@ -927,6 +1118,8 @@ pub struct ConnectorHttpGrantResolver<G> {
     grants: G,
     bindings: Arc<Vec<ProxyBinding>>,
     keys: ConfirmationKeyring,
+    tenant: String,
+    workload_keys: Option<Arc<dyn WorkloadConfirmationKeySource>>,
     clock: Arc<dyn TimeSource>,
 }
 
@@ -947,8 +1140,22 @@ impl<G> ConnectorHttpGrantResolver<G> {
             grants,
             bindings: Arc::new(bindings),
             keys,
+            tenant: String::new(),
+            workload_keys: None,
             clock: Arc::new(SystemTimeSource),
         })
+    }
+
+    #[must_use]
+    pub fn with_tenant(mut self, tenant: impl Into<String>) -> Self {
+        self.tenant = tenant.into();
+        self
+    }
+
+    #[must_use]
+    pub fn with_workload_keys(mut self, keys: Arc<dyn WorkloadConfirmationKeySource>) -> Self {
+        self.workload_keys = Some(keys);
+        self
     }
 
     #[must_use]
@@ -962,15 +1169,17 @@ impl<G> HttpGrantResolver for ConnectorHttpGrantResolver<G>
 where
     G: ConnectionGrantSource,
 {
-    async fn resolve(
-        &self,
-        grant_ref: &ConnectionGrantRef,
-        binding_id: &ProxyBindingId,
-    ) -> Result<ResolvedHttpGrant, HttpGrantError> {
+    async fn resolve(&self, context: &ProxyRequestContext) -> Result<ResolvedHttpGrant, HttpGrantError> {
+        let binding_ref = context.binding_ref.as_option().ok_or(HttpGrantError::BindingMismatch)?;
+        let grant_ref = binding_ref.grant_ref.as_option().ok_or(HttpGrantError::UnknownGrant)?;
+        let binding_id = binding_ref
+            .binding_id
+            .as_option()
+            .ok_or(HttpGrantError::BindingMismatch)?;
         let binding = self
             .bindings
             .iter()
-            .find(|binding| binding.binding_id.as_option() == Some(binding_id))
+            .find(|candidate| candidate.binding_id.as_option() == Some(binding_id))
             .ok_or(HttpGrantError::BindingMismatch)?;
         let read = self.grants.load(grant_ref).await.map_err(map_resolver_grant_error)?;
         if read.stream_revision == 0 {
@@ -998,16 +1207,6 @@ where
         if expires_at.seconds <= self.clock.now() {
             return Err(HttpGrantError::GrantUnavailable);
         }
-        if terms.session_id.as_option().is_none()
-            || terms.execution_attempt_id.is_empty()
-            || terms
-                .agent_revision_ref
-                .as_option()
-                .is_none_or(|reference| reference.agent_id.is_empty())
-            || terms.plan_digest.as_option().is_none()
-        {
-            return Err(HttpGrantError::UnsupportedHolder);
-        }
         if terms.authority_ceiling.as_option().is_none() {
             return Err(HttpGrantError::BindingMismatch);
         }
@@ -1015,10 +1214,79 @@ where
             .confirmation_key_thumbprint
             .as_option()
             .ok_or(HttpGrantError::BindingMismatch)?;
-        let key = self
-            .keys
-            .key_for(thumbprint)
-            .ok_or(HttpGrantError::ConfirmationKeyUnavailable)?;
+        let mut workload = false;
+        let key = match terms.holder.as_ref() {
+            Some(connection_grant_terms::Holder::SessionAttempt(holder)) => {
+                if context.file_import_id.is_set() || context.provider_account.is_set() {
+                    return Err(HttpGrantError::UnsupportedHolder);
+                }
+                if holder.session_id.as_option().is_none()
+                    || holder.execution_attempt_id.is_empty()
+                    || holder
+                        .agent_revision_ref
+                        .as_option()
+                        .is_none_or(|reference| reference.agent_id.is_empty())
+                    || holder.plan_digest.as_option().is_none()
+                {
+                    return Err(HttpGrantError::UnsupportedHolder);
+                }
+                self.keys
+                    .key_for(thumbprint)
+                    .ok_or(HttpGrantError::ConfirmationKeyUnavailable)?
+                    .clone()
+            }
+            Some(connection_grant_terms::Holder::Workload(holder)) => {
+                let principal = holder.principal.as_option().ok_or(HttpGrantError::UnsupportedHolder)?;
+                if principal.spiffe_id.is_empty()
+                    || principal.tenant.is_empty()
+                    || principal.project.is_empty()
+                    || principal.role.as_known() != Some(WorkloadRole::WORKLOAD_ROLE_FILES)
+                    || self.tenant.is_empty()
+                    || principal.tenant != self.tenant
+                {
+                    return Err(HttpGrantError::UnsupportedHolder);
+                }
+                if holder.purpose.as_known() != Some(WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT) {
+                    return Err(HttpGrantError::PurposeMismatch);
+                }
+                if context
+                    .file_import_id
+                    .as_option()
+                    .is_none_or(|file_import_id| file_import_id.value.is_empty())
+                {
+                    return Err(HttpGrantError::FileImportRequired);
+                }
+                let credentialed = binding
+                    .credential_role
+                    .as_option()
+                    .is_some_and(|role| !role.value.is_empty());
+                match (
+                    credentialed,
+                    holder.provider_account.as_option(),
+                    context.provider_account.as_option(),
+                ) {
+                    (true, Some(granted), Some(requested)) if granted == requested => {}
+                    (false, None, None) => {}
+                    _ => return Err(HttpGrantError::ProviderAccountMismatch),
+                }
+                let source = self
+                    .workload_keys
+                    .as_ref()
+                    .ok_or(HttpGrantError::WorkloadKeyAuthorityUnavailable)?;
+                let key = source
+                    .key_for(principal, thumbprint)
+                    .await
+                    .map_err(|error| match error {
+                        WorkloadConfirmationKeyError::NotFound => HttpGrantError::ConfirmationKeyUnavailable,
+                        WorkloadConfirmationKeyError::Unavailable => HttpGrantError::WorkloadKeyAuthorityUnavailable,
+                    })?;
+                key.require_grant_thumbprint(thumbprint)
+                    .map_err(|_| HttpGrantError::ConfirmationKeyUnavailable)?;
+                workload = true;
+                key
+            }
+            None => return Err(HttpGrantError::UnsupportedHolder),
+        };
         let restrictions = terms
             .authority_ceiling
             .as_option()
@@ -1028,8 +1296,9 @@ where
         let admitted = AdmittedHttpBinding::new(binding.clone(), grant_ref.clone(), terms.authorization_generation)
             .map_err(|_| HttpGrantError::LookupFailed)?
             .with_grant_expiry(expires_at.seconds)
-            .with_restrictions(restrictions);
-        Ok(ResolvedHttpGrant::new(admitted, key.clone()))
+            .with_restrictions(restrictions)
+            .with_workload(workload);
+        Ok(ResolvedHttpGrant::new(admitted, key))
     }
 }
 
@@ -1049,3 +1318,4 @@ pub enum ConnectorHttpGrantResolverError {
 
 #[cfg(test)]
 mod tests;
+use trogonai_proto::connections::access::v1alpha1::ProxyRequestContext;

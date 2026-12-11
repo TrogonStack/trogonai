@@ -2,7 +2,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use ed25519_dalek::Signature;
 use sha2::{Digest as _, Sha256};
-use trogonai_proto::connections::types::v1alpha1::{InvocationId, ProxyBindingRef};
+use trogonai_proto::connections::access::v1alpha1::ProxyRequestContext;
 
 use super::super::journaled_http::AdmittedHttpBinding;
 use super::attested_key::AttestedConfirmationKey;
@@ -15,13 +15,12 @@ pub(crate) struct ParsedRequest {
     input: SignatureInput,
     signature: Signature,
     base: String,
-    invocation_id: InvocationId,
-    binding_ref: ProxyBindingRef,
+    context: ProxyRequestContext,
 }
 
 impl ParsedRequest {
-    pub(crate) const fn binding_ref(&self) -> &ProxyBindingRef {
-        &self.binding_ref
+    pub(crate) const fn context(&self) -> &ProxyRequestContext {
+        &self.context
     }
 }
 
@@ -49,23 +48,14 @@ pub(crate) fn parse_request(
             .get(CONNECTION_CONTEXT_HEADER)
             .ok_or(HttpProofError::UnsignedComponent)?,
     )?;
-    let invocation_id = context
-        .invocation_id
-        .as_option()
-        .cloned()
-        .ok_or(HttpProofError::ContextMissingField)?;
-    let binding_ref = context
-        .binding_ref
-        .as_option()
-        .cloned()
-        .ok_or(HttpProofError::ContextMissingField)?;
-
+    if context.invocation_id.as_option().is_none() || context.binding_ref.as_option().is_none() {
+        return Err(HttpProofError::ContextMissingField);
+    }
     Ok(ParsedRequest {
         input,
         signature,
         base,
-        invocation_id,
-        binding_ref,
+        context,
     })
 }
 
@@ -81,8 +71,7 @@ pub(crate) fn verify_parsed(
         input,
         signature,
         base,
-        invocation_id,
-        binding_ref,
+        context,
     } = parsed;
     if !key.verify(base.as_bytes(), &signature) {
         return Err(HttpProofError::SignatureInvalid);
@@ -97,6 +86,14 @@ pub(crate) fn verify_parsed(
     }
     check_freshness(&input, now, grant_expires_at)?;
     verify_content_digest(&headers, request.body)?;
+    let invocation_id = context
+        .invocation_id
+        .as_option()
+        .ok_or(HttpProofError::ContextMissingField)?;
+    let binding_ref = context
+        .binding_ref
+        .as_option()
+        .ok_or(HttpProofError::ContextMissingField)?;
     if input.nonce != invocation_id.value {
         return Err(HttpProofError::NonceMismatch);
     }
@@ -108,7 +105,7 @@ pub(crate) fn verify_parsed(
     validate_method(request.method)?;
     validate_target(request.target_uri, &binding.binding().relay_origin)?;
     verify_transport_profile(&headers)?;
-    Ok(VerifiedHttpInvocation::new(invocation_id, binding_ref, binding.clone()))
+    Ok(VerifiedHttpInvocation::new(context, binding.clone()))
 }
 
 struct NormalizedHeaders {

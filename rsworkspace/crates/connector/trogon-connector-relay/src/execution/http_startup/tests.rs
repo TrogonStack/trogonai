@@ -921,7 +921,12 @@ async fn live_authority_uses_the_real_adapter_for_admission_and_revalidation() {
     let bindings = vec![admitted_binding(&artifact, 9).binding().clone()];
     let LiveAuthority::Connected(inputs) = authority
         .config()
-        .live_authority(&authority.js, ConfirmationKeyring::new(vec![key]).unwrap(), bindings)
+        .live_authority(
+            &authority.js,
+            ConfirmationKeyring::new(vec![key]).unwrap(),
+            bindings,
+            "tenant-a",
+        )
         .await
         .expect("live authority")
     else {
