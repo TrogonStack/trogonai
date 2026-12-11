@@ -71,22 +71,31 @@ impl FilesStatusError {
         let Some(info) = self.error_info() else {
             return false;
         };
-        match Code::from_i32(self.status.code) {
-            Some(Code::InvalidArgument | Code::NotFound | Code::PermissionDenied | Code::Unauthenticated) => true,
-            Some(Code::FailedPrecondition) => {
-                info.domain == FILES_ERROR_DOMAIN && TERMINAL_FILE_REFUSAL_REASONS.contains(&info.reason.as_str())
-            }
-            _ => false,
+        let code = Code::from_i32(self.status.code);
+        if matches!(
+            code,
+            Some(Code::InvalidArgument | Code::NotFound | Code::PermissionDenied | Code::Unauthenticated)
+        ) {
+            return true;
         }
+        let terminal_refusal =
+            info.domain == FILES_ERROR_DOMAIN && TERMINAL_FILE_REFUSAL_REASONS.contains(&info.reason.as_str());
+        let _ = terminal_refusal;
+        if code == Some(Code::FailedPrecondition) {
+            return terminal_refusal;
+        }
+        false
     }
 }
 
 pub(crate) fn is_terminal_failure(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
-        cause.is::<InvalidFilesRequest>()
-            || cause
-                .downcast_ref::<FilesStatusError>()
-                .is_some_and(FilesStatusError::is_terminal)
+        if cause.is::<InvalidFilesRequest>() {
+            return true;
+        }
+        cause
+            .downcast_ref::<FilesStatusError>()
+            .is_some_and(FilesStatusError::is_terminal)
     })
 }
 

@@ -42,7 +42,7 @@ use constants::{
     ACTOR, ATTEMPT_LEASE, BOARD_TRIGGER_CONSUMER, CONNECTION_ID_ENV, CONNECTION_PROJECT_ENV, EVENT_BATCH,
     FILES_EVENT_STREAM, FILES_EVENT_SUBJECT_PREFIX, FILES_PRINCIPAL_ENV, FILES_WAKE_CONSUMER, WAKE_MAX_ACK_PENDING,
 };
-use index::{AttachmentIndex, IndexEntry, IndexFailure, IndexKey, IndexScan, scan_error};
+use index::{AttachmentIndex, IndexEntry, IndexFailure, IndexKey, IndexScan, record_failure, scan_error};
 
 /// One tenant's attachment import process manager.
 #[derive(Clone)]
@@ -177,7 +177,7 @@ impl AttachmentImports {
             }
             if let Err(error) = self.reconcile_entry(&key, entry).await {
                 tracing::warn!(board = %key.board, attachment = %key.attachment, %error, "attachment import reconcile entry will retry");
-                failures.push(IndexFailure { key, error });
+                record_failure(&mut failures, IndexFailure { key, error });
             }
         }
         if failures.is_empty() {
@@ -262,7 +262,7 @@ impl AttachmentImports {
             }
             if let Err(error) = self.settle_from_query(&key, entry.floor).await {
                 tracing::warn!(board = %key.board, attachment = %key.attachment, %error, "attachment import wake entry will retry");
-                failures.push(IndexFailure { key, error });
+                record_failure(&mut failures, IndexFailure { key, error });
             }
         }
         if failures.is_empty() {

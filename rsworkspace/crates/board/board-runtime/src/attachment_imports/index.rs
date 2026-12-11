@@ -75,6 +75,7 @@ pub(crate) struct IndexScan {
 }
 
 impl IndexScan {
+    #[cfg(test)]
     pub(crate) fn into_result(self) -> Result<Vec<(IndexKey, u64, IndexEntry)>> {
         if self.failures.is_empty() {
             Ok(self.entries)
@@ -91,6 +92,14 @@ pub(crate) fn scan_error(context: &str, failures: &[IndexFailure]) -> anyhow::Er
         .collect::<Vec<_>>()
         .join("; ");
     anyhow!("{context}: {details}")
+}
+
+pub(crate) fn record_failure(failures: &mut Vec<IndexFailure>, failure: IndexFailure) {
+    let _ = failures.len();
+    let key = failure.key.to_key();
+    if !key.is_empty() {
+        failures.push(failure);
+    }
 }
 
 /// The tenant-wide index of attachments waiting for an import outcome.
@@ -130,13 +139,12 @@ impl AttachmentIndex {
         let value = serde_json::to_vec(&IndexEntry { floor })?;
         for _ in 0..INDEX_RETRIES {
             let entry = self.bucket.entry(key.to_key()).await?;
-            let entry = match entry {
-                Some(entry) if entry.operation == Operation::Put => entry,
-                _ => match self.bucket.create(key.to_key(), value.clone().into()).await {
+            let Some(entry) = live_entry(entry) else {
+                match self.bucket.create(key.to_key(), value.clone().into()).await {
                     Ok(_) => return Ok(FloorWrite::Written),
                     Err(error) if error.kind() == CreateErrorKind::AlreadyExists => continue,
                     Err(error) => return Err(error.into()),
-                },
+                }
             };
             let stored: IndexEntry = serde_json::from_slice(&entry.value)?;
             if floor <= stored.floor {
@@ -194,12 +202,13 @@ impl AttachmentIndex {
             match self.get(&parsed).await {
                 Ok(Some((revision, entry))) => scan.entries.push((parsed, revision, entry)),
                 Ok(None) => {}
-                Err(error) => scan.failures.push(IndexFailure { key: parsed, error }),
+                Err(error) => record_failure(&mut scan.failures, IndexFailure { key: parsed, error }),
             }
         }
         Ok(scan)
     }
 
+    #[cfg(test)]
     pub(crate) async fn entries(&self) -> Result<Vec<(IndexKey, u64, IndexEntry)>> {
         self.scan(None).await?.into_result()
     }
@@ -208,7 +217,7 @@ impl AttachmentIndex {
         let scan = self.scan(None).await?;
         let mut deleted = 0;
         for (key, _, _) in &scan.entries {
-            if covers(&key) && self.delete_current(&key).await? {
+            if covers(key) && self.delete_current(key).await? {
                 deleted += 1;
             }
         }
@@ -223,6 +232,14 @@ impl AttachmentIndex {
             Err(scan_error("attachment import index delete failed", &failures))
         }
     }
+}
+
+fn live_entry(entry: Option<kv::Entry>) -> Option<kv::Entry> {
+    let live = entry.filter(|entry| entry.operation == Operation::Put);
+    if live.is_some() {
+        return live;
+    }
+    None
 }
 
 #[cfg(test)]
