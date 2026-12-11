@@ -34,7 +34,7 @@ use trogon_files_service::last_delivery::{self, LastDelivery};
 use trogon_files_service::reader::FileImportReader;
 use trogon_files_service::redelivery::RedeliveryPolicy;
 use trogon_files_service::subjects::FileImportSubjects;
-use trogon_files_service::sweeper::{AdvisoryOutcome, Sweeper};
+use trogon_files_service::sweeper::{AdvisoryOutcome, SweepError, Sweeper};
 use trogon_files_service::topology::{ConsumerDrift, TopologyError};
 use trogon_files_service::worker::{Delivery, Disposition, Handled, ImportWorker};
 use trogon_files_service::{serve, topology, wire};
@@ -1099,6 +1099,25 @@ async fn an_advisory_abandons_an_unstarted_attempt() {
     assert!(
         matches!(status(&response), FileImportStatusKind::Failed(_)),
         "{response:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_advisory_for_a_stream_the_sweeper_cannot_fold_is_retried() {
+    let harness = Harness::start().await;
+    let file_import_id = harness.import("F0039", Some(4)).await;
+    let opening = harness.opening(&file_import_id).await;
+    publish_undecodable(&harness, &file_import_id).await;
+
+    let outcome = harness
+        .sweeper(SystemClock)
+        .await
+        .handle_advisory(&advisory(opening.sequence))
+        .await;
+
+    assert!(
+        matches!(outcome, Err(SweepError::Read(_))),
+        "the advisory must be naked, not acked: {outcome:?}"
     );
 }
 

@@ -387,10 +387,11 @@ For each delivery of an opening event the worker:
    acknowledging the message, if the attempt the message opened is no longer
    open. A closed attempt never spends a fetch under a grant. A failed read
    of the store is negatively acknowledged and redelivered, and so is a
-   stream that holds an event the worker cannot decode or fold: the event may
-   come from a newer format, which a newer worker can read during a rollout,
-   and exhaustion and the advisory close the attempt otherwise. Only an
-   import subject no version can read is acknowledged and reported.
+   stream that holds an event the worker cannot decode or fold, or an import
+   field it cannot turn into a fetch request: the event may come from a newer
+   format, which a newer worker can read during a rollout, and exhaustion and
+   the advisory close the attempt otherwise. Only an import subject no
+   version can read is acknowledged and reported.
 2. Sends `StartFileImportAttempt` with its own clock reading as `started_at`,
    which starts the attempt's deadline on its first delivery and leaves it
    unchanged on later ones.
@@ -507,10 +508,16 @@ can keep being delivered after its first delivery:
   has now still counts: raising the limit in place never redelivers a
   message that was already exhausted.
 
+  The sweeper reads the import's stream for an advisory the way the worker
+  does. A failed read of the store, or a stream that holds an event the
+  sweeper cannot decode or fold, is negatively acknowledged and redelivered,
+  so a newer sweeper can close the attempt during a rollout. Only an import
+  subject no version can read is acknowledged and reported.
+
   The sweeper's durable consumer on the advisory stream gives up on an
   advisory after a bounded number of deliveries, so one advisory the
-  decider keeps faulting on cannot hold the consumer forever; the backstop
-  still covers that attempt.
+  decider keeps faulting on, or whose stream no running sweeper can fold,
+  cannot hold the consumer forever; the backstop still covers that attempt.
 
   The backstop: JetStream proves exhaustion only by publishing the advisory.
   An exhausted message never advances the consumer's acknowledgement floor,

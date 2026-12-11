@@ -90,7 +90,8 @@ pub enum AdvisoryOutcome {
     Abandoned(AbandonmentCause),
     /// The Files module refused the abandonment with this code.
     Refused(String),
-    /// The import's stream cannot be folded; no redelivery changes that.
+    /// The import's subject cannot be read by any version; no redelivery
+    /// changes that.
     Unreadable(String),
 }
 
@@ -369,8 +370,18 @@ impl<C: EpochClock> Sweeper<C> {
         let Ok(file_import_id) = self.reader.subjects().file_import_id(message.subject.as_str()) else {
             return Ok(AdvisoryOutcome::Ignored);
         };
+        // Only an import subject no version can read is acked away. A store
+        // failure may pass and a newer sweeper may fold a stream this one
+        // cannot, so the advisory is retried, within its own `max_deliver`.
+        let view = match self.reader.load(&file_import_id).await {
+            Ok(loaded) => view_of(&loaded.state, attempt),
+            Err(error) if error.is_permanent() => {
+                return Ok(AdvisoryOutcome::Unreadable(file_import_id.as_str().to_owned()));
+            }
+            Err(error) => return Err(SweepError::Read(error)),
+        };
         let now = self.now();
-        let cause = match self.attempt_view(&file_import_id, attempt).await? {
+        let cause = match view {
             AttemptView::Unknown | AttemptView::Closed { .. } => return Ok(AdvisoryOutcome::Ignored),
             AttemptView::Unreadable => {
                 return Ok(AdvisoryOutcome::Unreadable(file_import_id.as_str().to_owned()));
