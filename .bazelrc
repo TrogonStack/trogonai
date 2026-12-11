@@ -24,6 +24,9 @@ common:ci --noshow_loading_progress
 common:ci --show_progress_rate_limit=60
 build:ci --show_result=0
 test:ci --test_summary=terse
+# The NATS role fixture refuses to start unless DOCKER_HOST names the local
+# Docker socket explicitly, and Bazel gives tests no such variable.
+test:ci --test_env=DOCKER_HOST=unix:///var/run/docker.sock
 
 # The GitHub Actions cache has a 10 GB quota per repository, shared with the
 # Cargo, pnpm and mise caches, and a restored disk cache only ever grew. Bazel
