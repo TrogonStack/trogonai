@@ -1493,6 +1493,29 @@ fn propagates_decision_failures() {
 }
 
 #[test]
+fn reports_the_observed_position_with_a_decision_failure() {
+    let runtime = FakeRuntime {
+        snapshot: Some(Snapshot::new(position(3), TestState::Present { enabled: true })),
+        current_position: Some(position(3)),
+        ..Default::default()
+    };
+    let command = TestCommand::new("alpha", TestAction::Register);
+
+    let observed = block_on(
+        CommandExecution::new(&runtime, &command)
+            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .execute_observed(),
+    );
+
+    assert!(matches!(
+        observed.result,
+        Err(CommandError::Decide(TestDecisionError::AlreadyRegistered))
+    ));
+    assert_eq!(observed.observed, Some(position(3)));
+    assert!(runtime.appended_events.lock().unwrap().is_empty());
+}
+
+#[test]
 fn propagates_missing_decision_failures() {
     let runtime = FakeRuntime {
         stream_position: position(1),
