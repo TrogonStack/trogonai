@@ -15,6 +15,8 @@ use std::{
     sync::Arc,
 };
 use tokio::sync::Barrier;
+use trogon_decider_runtime::CommandId;
+use uuid::Uuid;
 
 use board_domain::{
     board::{
@@ -30,6 +32,13 @@ use board_domain::{
 use board_runtime::{
     Store, access::Caller, connector_import::ConnectorPostInput, lookup::Lookups, pull_watchers::SyncRegistration,
     test_support::Server,
+};
+
+use trogonai_proto::board::threads::v1::{
+    __buffa::oneof::attachment::Source, Attachment, AttachmentAvailability, ProviderSource,
+};
+use trogonai_proto::files::types_v1alpha1::{
+    __buffa::oneof::provider_file_ref::Kind, DeclaredFile, ProviderFileRef, ProviderLocation, SlackFileRef,
 };
 
 use board_runtime::connector_delivery::{
@@ -1510,13 +1519,7 @@ impl BoardCallers for BothBoards {
     }
 }
 
-fn slack_file() -> trogonai_proto::board::threads::v1::Attachment {
-    use trogonai_proto::board::threads::v1::{
-        __buffa::oneof::attachment::Source, Attachment, AttachmentAvailability, ProviderSource,
-    };
-    use trogonai_proto::files::types_v1alpha1::{
-        __buffa::oneof::provider_file_ref::Kind, DeclaredFile, ProviderFileRef, ProviderLocation, SlackFileRef,
-    };
+fn slack_file() -> Attachment {
     Attachment {
         id: "AbCdEfGhIjKlMnOpQrSt-_".to_owned(),
         name: "report.pdf".to_owned(),
@@ -1592,7 +1595,7 @@ async fn transfer_keeps_a_provider_attachment_as_a_reference_without_copying_byt
             &issue.id,
             input,
             vec![file.clone()],
-            trogon_decider_runtime::CommandId::new(uuid::Uuid::from_u128(1)),
+            CommandId::new(Uuid::from_u128(1)),
         )
         .await?;
 
