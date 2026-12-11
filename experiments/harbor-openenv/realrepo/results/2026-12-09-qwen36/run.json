@@ -26,7 +26,9 @@
   ],
   "caveats": [
     "One attempt per task, so no gap here is beyond run-to-run noise.",
-    "Token counts come from each harness's own report through Harbor; two native trials timed out and report none, which is unknown, not zero.",
+    "Token counts come from each harness's own report through Harbor; two native trials timed out and report none, which is unknown, not zero. One of them, tomlkit-728, still solved its task, so per-solve token figures leave that solve out.",
+    "tomlkit-728 mixes passes: pi ran in the first pass, while opencode and the native agent ran in the rerun about six hours later, so its pairs compare trials from different passes.",
+    "The vLLM version and serving options were not recorded.",
     "The model server was shared by all four concurrent trials, so wall-clock time depends on which trials overlapped."
   ]
 }

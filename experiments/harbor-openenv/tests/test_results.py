@@ -155,7 +155,23 @@ def test_export_refuses_a_symlinked_trial_that_escapes_the_run(tmp_path: Path) -
     outside = tmp_path / "elsewhere"
     shutil.move(run / "pi" / TRIAL, outside)
     (run / "pi" / TRIAL).symlink_to(outside)
-    assert "escapes" in refused(export.export, run)
+    assert "symlink" in refused(export.export, run)
+
+
+@pytest.mark.parametrize("name", ["result.json", "config.json"])
+def test_export_refuses_a_symlinked_trial_document(tmp_path: Path, name: str) -> None:
+    run = make_run(tmp_path)
+    document = run / "pi" / TRIAL / name
+    document.rename(document.with_name("real.data"))
+    document.symlink_to("real.data")
+    assert "symlink" in refused(export.export, run)
+
+
+def test_refusals_name_the_line_not_an_unchecked_trial(tmp_path: Path) -> None:
+    run = make_run(tmp_path)
+    (run / "pi" / TRIAL / "config.json").unlink()
+    message = refused(export.export, run)
+    assert "line 1" in message and TRIAL not in message
 
 
 @pytest.mark.parametrize(
@@ -169,6 +185,14 @@ def test_export_refuses_a_result_that_disagrees_with_its_row(
     tmp_path: Path, result: dict
 ) -> None:
     refused(export.export, make_run(tmp_path, result=result))
+
+
+def test_export_refuses_a_null_reward_that_hides_a_solve(tmp_path: Path) -> None:
+    bench = {**BENCH, "reward": None}
+    refused(export.export, make_run(tmp_path, bench=[bench]))
+    unsolved = {**RESULT, "verifier_result": None}
+    [row], _ = export.export(make_run(tmp_path / "b", [bench], unsolved))
+    assert row["reward"] is None
 
 
 def test_export_refuses_duplicate_and_empty_runs(tmp_path: Path) -> None:
@@ -327,7 +351,7 @@ def test_private_terms_come_from_the_environment_and_a_file(
     private = export.private_terms(None)
     for exception in ("AlphaCorpError", "BetaError"):
         row = {**ROW, "exception": exception}
-        refused(export.encode, [row], (), private, secret="alpha-corp")
+        refused(export.encode, [row], (), (), private, secret="alpha-corp")
 
 
 @pytest.mark.parametrize(
@@ -355,7 +379,7 @@ def test_taint_matching(terms: list[str], text: str, found: bool) -> None:
 def test_a_short_term_inside_an_exception_name_is_refused() -> None:
     row = {**ROW, "exception": "BoxError"}
     export.validate(row)
-    refused(export.encode, [row], (), {"box"}, secret="box")
+    refused(export.encode, [row], (), (), {"box"}, secret="box")
 
 
 @pytest.mark.parametrize("exception", ["Down", "Error!", "Gpu-Error", "Gpu9Error"])
@@ -375,6 +399,44 @@ def test_numbers_include_listen_ports_and_whole_floats() -> None:
     config = {"listen": 18711, "pin": 18712.0, "timeout": 30.0}
     assert {"18711", "18712"} <= set(export._sensitive(config))
     assert "30" not in set(export._sensitive(config))
+
+
+@pytest.mark.parametrize(
+    ("term", "text"),
+    [
+        ("ab", "on ab today"),
+        ("local", "a local run"),
+        ("pi", "pi"),
+        ("realrepo", "realrepo"),
+        ("a-b", "the a-b box"),
+        ("a-b", "the a b box"),
+        ("a-b", "the a_b box"),
+        ("ab", "YWI="),
+        ("ab", "YWI"),
+        ("ab", "model 6162"),
+        ("ab", "QUI="),
+        ("a-b", "YS1i"),
+        ("gpubox", "Z3B1Ym94"),
+        ("gpubox", "seen as 677075626f78"),
+        ("alpha-corp", "YWxwaGEtY29ycA"),
+    ],
+)
+def test_private_terms_are_never_dropped(term: str, text: str) -> None:
+    assert export.Taint(private=[term]).found(text)
+
+
+@pytest.mark.parametrize("text", ["xa-by", "a-bc", "cab", "YWIx", "616263"])
+def test_short_private_terms_still_match_only_whole(text: str) -> None:
+    assert not export.Taint(private=["a-b"]).found(text)
+
+
+def test_a_private_term_with_nothing_to_screen_is_refused() -> None:
+    refused(export.Taint, (), (), (), ["--"])
+
+
+def test_decoding_does_not_flag_ordinary_rows() -> None:
+    taint = export.Taint(private=["gpubox", "alpha-corp"])
+    assert not taint.found(json.dumps(ROW))
 
 
 def test_run_terms_already_published_are_no_taint_but_private_ones_are() -> None:
@@ -445,7 +507,12 @@ def test_main_writes_nothing_when_a_row_is_refused(tmp_path: Path) -> None:
     assert not (dest / "results.jsonl").exists()
 
 
-def test_main_checks_run_json_against_the_runs_secrets(tmp_path: Path) -> None:
+def test_main_checks_run_json_against_the_runs_secrets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.delenv("EXPORT_FORBIDDEN", raising=False)
     run = make_run(tmp_path)
     dest = tmp_path / "out"
     dest.mkdir()
@@ -453,9 +520,37 @@ def test_main_checks_run_json_against_the_runs_secrets(tmp_path: Path) -> None:
     settings = json.loads(committed.read_text())
     (dest / "run.json").write_text(json.dumps({**settings, "model": "on gpubox"}))
     assert export.main(["export", str(run), str(dest)]) == 1
+    assert "run.json holds a private term" in capsys.readouterr().err
     assert not (dest / "results.jsonl").exists()
     (dest / "run.json").write_text(json.dumps(settings))
     assert export.main(["export", str(run), str(dest)]) == 0
+
+
+def test_main_checks_harness_coverage_before_writing(tmp_path: Path) -> None:
+    run = make_run(tmp_path)
+    dest = tmp_path / "out"
+    dest.mkdir()
+    committed = min((REALREPO / "results").iterdir()) / "run.json"
+    settings = json.loads(committed.read_text())
+    settings["harnesses"] = {"opencode": "1.19.6"}
+    (dest / "run.json").write_text(json.dumps(settings))
+    assert export.main(["export", str(run), str(dest)]) == 1
+    assert not (dest / "results.jsonl").exists()
+
+
+def test_write_never_clobbers_another_writers_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "results.jsonl"
+    real_link = export.os.link
+
+    def racing_link(src: str, dst: str) -> None:
+        target.write_text("theirs\n")  # another export lands first
+        real_link(src, dst)
+
+    monkeypatch.setattr(export.os, "link", racing_link)
+    refused(export.write, tmp_path, "ours\n", False)
+    assert target.read_text() == "theirs\n"
 
 
 def test_main_turns_any_error_into_a_refusal(
@@ -506,7 +601,7 @@ def test_check_refuses_private_terms_in_run_json(results: Path) -> None:
     data = json.loads(settings.read_text())
     data["caveats"] = ["ran on the AlphaCorp cluster"]
     settings.write_text(json.dumps(data))
-    refused(export.check, results, {"alpha-corp"}, secret="alpha-corp")
+    refused(export.check, results, (), {"alpha-corp"}, secret="alpha-corp")
 
 
 def shallow() -> bool:
@@ -557,7 +652,7 @@ def test_check_refuses_a_private_term_split_across_fields(results: Path) -> None
     data = json.loads(settings.read_text())
     data["caveats"] = ["alpha", "corp"]
     settings.write_text(json.dumps(data))
-    refused(export.check, results, {"alpha-corp"}, secret="alpha-corp")
+    refused(export.check, results, (), {"alpha-corp"}, secret="alpha-corp")
 
 
 def test_check_refuses_a_short_commit(results: Path) -> None:
@@ -566,6 +661,24 @@ def test_check_refuses_a_short_commit(results: Path) -> None:
     data["commit"] = data["commit"][:10]
     settings.write_text(json.dumps(data))
     assert "commit" in refused(export.check, results)
+
+
+def test_check_refuses_a_duplicated_row(results: Path) -> None:
+    rows = first_run(results) / "results.jsonl"
+    text = rows.read_text()
+    rows.write_text(text + text.splitlines(keepends=True)[0])
+    refused(export.check, results)
+
+
+def test_an_unverified_commit_stays_screened(
+    results: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(export, "_known_commit", lambda commit: None)
+    settings = first_run(results) / "run.json"
+    data = json.loads(settings.read_text())
+    data["commit"] = b"gpubox".hex() + "00" * 14
+    settings.write_text(json.dumps(data))
+    refused(export.check, results, (), {"gpubox"}, secret="gpubox")
 
 
 def test_check_refuses_a_hand_edited_row(results: Path) -> None:
@@ -590,5 +703,21 @@ def test_paired_input_skips_pairs_without_counts_and_counts_ties() -> None:
         "b": {("t1", 1): (100, 1, True), ("t2", 1): (80, 1, True), ("t3", 1): (7, 1, False)},
     }  # fmt: skip
     assert summarize.paired_input(usage) == {
-        ("a", "b"): summarize.Paired(2, 0.75, 1, 0, 1, 1.0)
+        ("a", "b"): summarize.Paired(2, 0.75, 1, 0, 1, 1.0, 2)
     }
+
+
+def test_paired_input_keeps_a_zero_count_without_its_ratio() -> None:
+    usage = {
+        "a": {("t1", 1): (5, 1, True), ("t2", 1): (3, 1, True)},
+        "b": {("t1", 1): (0, 1, True), ("t2", 1): (6, 1, True)},
+    }
+    paired = summarize.paired_input(usage)[("a", "b")]
+    assert (paired.pairs, paired.ratios, paired.median_ratio) == (2, 1, 0.5)
+    assert (paired.fewer, paired.more) == (1, 1)
+
+
+def test_token_report_keeps_unknown_counts_out_of_each_figure() -> None:
+    usage = {"a": {("t1", 1): (10, None, True), ("t2", 1): (None, None, True)}}
+    report = summarize.token_report(usage)
+    assert "a  2/2  10  (1 counted, 1 solved)  -  (0 counted, 0 solved)" in report
