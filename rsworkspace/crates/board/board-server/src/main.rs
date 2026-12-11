@@ -109,6 +109,7 @@ async fn main() -> Result<()> {
 
 async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<()> {
     let audience = required(&env, "BOARD_OIDC_AUDIENCE")?;
+    let store = store.with_tenant_id(required(&env, "BOARD_TENANT")?);
     let authority = TenantAuthority::discover(
         &required(&env, "BOARD_OIDC_ISSUER")?,
         &audience,
