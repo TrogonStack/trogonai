@@ -4,6 +4,7 @@ use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use buffa::{Enumeration as _, Message, MessageField, MessageName};
 use buffa_types::google::protobuf::Any;
+use trogon_files_domain::constants::FILES_ERROR_DOMAIN;
 use trogon_files_domain::domain::{ConnectionResourceName, ProviderFileRef};
 use trogon_std::env::ReadEnv;
 use trogonai_proto::decider::v1::DecideRequest;
@@ -16,6 +17,7 @@ use uuid::Uuid;
 use super::constants::{
     CONNECTION_ID_ENV, CONNECTION_PROJECT_ENV, DECIDE_METHOD, DECIDER_SERVICE, FILE_IMPORT_SERVICE,
     FILES_PRINCIPAL_ENV, FILES_PRINCIPAL_KIND, FILES_SUBJECT_ENV, FILES_SUBJECT_PREFIX, GET_FILE_IMPORT_METHOD,
+    TERMINAL_FILE_REFUSAL_REASONS,
 };
 
 /// The Files commands and query the process manager needs. Tests provide a
@@ -55,6 +57,51 @@ impl std::fmt::Display for FilesStatusError {
 }
 
 impl std::error::Error for FilesStatusError {}
+
+impl FilesStatusError {
+    fn error_info(&self) -> Option<ErrorInfo> {
+        self.status
+            .details
+            .iter()
+            .find_map(|detail| detail.unpack_if::<ErrorInfo>(ErrorInfo::TYPE_URL).ok().flatten())
+    }
+
+    /// Whether redelivering the same command or query can make progress.
+    pub(crate) fn is_terminal(&self) -> bool {
+        let Some(info) = self.error_info() else {
+            return false;
+        };
+        match Code::from_i32(self.status.code) {
+            Some(Code::InvalidArgument | Code::NotFound | Code::PermissionDenied | Code::Unauthenticated) => true,
+            Some(Code::FailedPrecondition) => {
+                info.domain == FILES_ERROR_DOMAIN && TERMINAL_FILE_REFUSAL_REASONS.contains(&info.reason.as_str())
+            }
+            _ => false,
+        }
+    }
+}
+
+pub(crate) fn is_terminal_failure(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause.is::<InvalidFilesRequest>()
+            || cause
+                .downcast_ref::<FilesStatusError>()
+                .is_some_and(FilesStatusError::is_terminal)
+    })
+}
+
+/// A request Board cannot encode validly. Retrying the identical request
+/// cannot succeed, so the caller must settle or acknowledge it as terminal.
+#[derive(Debug)]
+pub(crate) struct InvalidFilesRequest(pub(crate) anyhow::Error);
+
+impl std::fmt::Display for InvalidFilesRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "invalid Files request: {:#}", self.0)
+    }
+}
+
+impl std::error::Error for InvalidFilesRequest {}
 
 #[derive(Debug, thiserror::Error)]
 #[error("Files returned a malformed status body on '{subject}' with code {code}: {source}")]
@@ -189,6 +236,10 @@ impl ConfiguredConnectionResolver {
             _ => bail!("{CONNECTION_PROJECT_ENV} and {CONNECTION_ID_ENV} must be set together"),
         };
         Ok(Self { connection })
+    }
+
+    pub(crate) fn is_configured(&self) -> bool {
+        self.connection.is_some()
     }
 }
 

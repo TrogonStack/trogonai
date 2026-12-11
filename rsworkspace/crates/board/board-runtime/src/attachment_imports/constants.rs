@@ -31,6 +31,16 @@ pub(crate) const DECIDE_METHOD: &str = "Decide";
 pub(crate) const FILE_IMPORT_SERVICE: &str = "FileImportService";
 pub(crate) const GET_FILE_IMPORT_METHOD: &str = "GetFileImport";
 
+/// Files refusals after which redelivering the same command cannot make
+/// progress. `FILE_IMPORT_STATE_CORRUPT` is deliberately absent: it is a
+/// storage fault and stays retryable.
+pub(crate) const TERMINAL_FILE_REFUSAL_REASONS: &[&str] = &[
+    "ATTEMPTS_EXHAUSTED",
+    "FILE_IMPORT_NOT_FOUND",
+    "PROVIDER_REF_MISMATCH",
+    "UNKNOWN_REQUESTER",
+];
+
 /// Environment that names Board's service principal to Files and the
 /// connection Board resolves for provider files.
 pub(crate) const FILES_PRINCIPAL_ENV: &str = "BOARD_FILES_PRINCIPAL_ID";

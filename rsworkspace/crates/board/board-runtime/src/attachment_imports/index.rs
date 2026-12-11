@@ -1,5 +1,5 @@
 use anyhow::{Result, anyhow};
-use async_nats::jetstream::kv::{self, CreateErrorKind, UpdateErrorKind};
+use async_nats::jetstream::kv::{self, CreateErrorKind, Operation, UpdateErrorKind};
 use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use trogon_decider_nats::ensure_bucket;
@@ -63,6 +63,36 @@ pub(crate) enum FloorWrite {
     Unchanged,
 }
 
+pub(crate) struct IndexFailure {
+    pub(crate) key: IndexKey,
+    pub(crate) error: anyhow::Error,
+}
+
+#[derive(Default)]
+pub(crate) struct IndexScan {
+    pub(crate) entries: Vec<(IndexKey, u64, IndexEntry)>,
+    pub(crate) failures: Vec<IndexFailure>,
+}
+
+impl IndexScan {
+    pub(crate) fn into_result(self) -> Result<Vec<(IndexKey, u64, IndexEntry)>> {
+        if self.failures.is_empty() {
+            Ok(self.entries)
+        } else {
+            Err(scan_error("attachment import index read failed", &self.failures))
+        }
+    }
+}
+
+pub(crate) fn scan_error(context: &str, failures: &[IndexFailure]) -> anyhow::Error {
+    let details = failures
+        .iter()
+        .map(|failure| format!("{}: {:#}", failure.key.to_key(), failure.error))
+        .collect::<Vec<_>>()
+        .join("; ");
+    anyhow!("{context}: {details}")
+}
+
 /// The tenant-wide index of attachments waiting for an import outcome.
 #[derive(Clone)]
 pub(crate) struct AttachmentIndex {
@@ -88,6 +118,9 @@ impl AttachmentIndex {
         let Some(entry) = self.bucket.entry(key.to_key()).await? else {
             return Ok(None);
         };
+        if entry.operation != Operation::Put {
+            return Ok(None);
+        }
         Ok(Some((entry.revision, serde_json::from_slice(&entry.value)?)))
     }
 
@@ -96,12 +129,14 @@ impl AttachmentIndex {
     pub(crate) async fn write_floor(&self, key: &IndexKey, floor: u32) -> Result<FloorWrite> {
         let value = serde_json::to_vec(&IndexEntry { floor })?;
         for _ in 0..INDEX_RETRIES {
-            let Some(entry) = self.bucket.entry(key.to_key()).await? else {
-                match self.bucket.create(key.to_key(), value.clone().into()).await {
+            let entry = self.bucket.entry(key.to_key()).await?;
+            let entry = match entry {
+                Some(entry) if entry.operation == Operation::Put => entry,
+                _ => match self.bucket.create(key.to_key(), value.clone().into()).await {
                     Ok(_) => return Ok(FloorWrite::Written),
                     Err(error) if error.kind() == CreateErrorKind::AlreadyExists => continue,
                     Err(error) => return Err(error.into()),
-                }
+                },
             };
             let stored: IndexEntry = serde_json::from_slice(&entry.value)?;
             if floor <= stored.floor {
@@ -145,28 +180,48 @@ impl AttachmentIndex {
         Err(anyhow!("attachment import index delete kept conflicting"))
     }
 
-    pub(crate) async fn entries(&self) -> Result<Vec<(IndexKey, u64, IndexEntry)>> {
-        let keys: Vec<String> = self.bucket.keys().await?.try_collect().await?;
-        let mut entries = Vec::new();
+    pub(crate) async fn scan(&self, file_import_id: Option<&str>) -> Result<IndexScan> {
+        let mut keys: Vec<String> = self.bucket.keys().await?.try_collect().await?;
+        keys.sort();
+        let mut scan = IndexScan::default();
         for key in keys {
             let Some(parsed) = IndexKey::parse(&key) else {
                 continue;
             };
-            if let Some((revision, entry)) = self.get(&parsed).await? {
-                entries.push((parsed, revision, entry));
+            if file_import_id.is_some_and(|file_import_id| parsed.file_import_id != file_import_id) {
+                continue;
+            }
+            match self.get(&parsed).await {
+                Ok(Some((revision, entry))) => scan.entries.push((parsed, revision, entry)),
+                Ok(None) => {}
+                Err(error) => scan.failures.push(IndexFailure { key: parsed, error }),
             }
         }
-        Ok(entries)
+        Ok(scan)
+    }
+
+    pub(crate) async fn entries(&self) -> Result<Vec<(IndexKey, u64, IndexEntry)>> {
+        self.scan(None).await?.into_result()
     }
 
     pub(crate) async fn delete_where(&self, mut covers: impl FnMut(&IndexKey) -> bool) -> Result<u64> {
+        let scan = self.scan(None).await?;
         let mut deleted = 0;
-        for (key, _, _) in self.entries().await? {
+        for (key, _, _) in &scan.entries {
             if covers(&key) && self.delete_current(&key).await? {
                 deleted += 1;
             }
         }
-        Ok(deleted)
+        let failures: Vec<_> = scan
+            .failures
+            .into_iter()
+            .filter(|failure| covers(&failure.key))
+            .collect();
+        if failures.is_empty() {
+            Ok(deleted)
+        } else {
+            Err(scan_error("attachment import index delete failed", &failures))
+        }
     }
 }
 

@@ -36,13 +36,13 @@ mod index;
 #[cfg(test)]
 mod tests;
 
-use client::{ConfiguredConnectionResolver, NatsFileImportClient};
+use client::{ConfiguredConnectionResolver, InvalidFilesRequest, NatsFileImportClient, is_terminal_failure};
 pub(crate) use client::{SharedConnectionResolver, SharedFileImportClient};
 use constants::{
     ACTOR, ATTEMPT_LEASE, BOARD_TRIGGER_CONSUMER, CONNECTION_ID_ENV, CONNECTION_PROJECT_ENV, EVENT_BATCH,
     FILES_EVENT_STREAM, FILES_EVENT_SUBJECT_PREFIX, FILES_PRINCIPAL_ENV, FILES_WAKE_CONSUMER, WAKE_MAX_ACK_PENDING,
 };
-use index::{AttachmentIndex, IndexEntry, IndexKey};
+use index::{AttachmentIndex, IndexEntry, IndexFailure, IndexKey, IndexScan, scan_error};
 
 /// One tenant's attachment import process manager.
 #[derive(Clone)]
@@ -66,19 +66,32 @@ pub(crate) struct AttachmentSettle<'a> {
     pub(crate) attempt: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettleProgress {
+    Settled,
+    Pending,
+    Terminal,
+}
+
 impl AttachmentImports {
     /// Opens the production process manager when the deployment configured
     /// the Files principal or connection. Returns `None` without creating
     /// reactor or index state when Files is not configured.
     pub async fn open(store: &crate::Store, env: &impl ReadEnv) -> Result<Option<Self>> {
         let enabled = env.var(FILES_PRINCIPAL_ENV).is_ok()
-            || (env.var(CONNECTION_PROJECT_ENV).is_ok() && env.var(CONNECTION_ID_ENV).is_ok());
+            || env.var(CONNECTION_PROJECT_ENV).is_ok()
+            || env.var(CONNECTION_ID_ENV).is_ok();
         if !enabled {
             return Ok(None);
         }
         let tenant = TenantAccount::new(store.tenant_id())?;
-        let files = Arc::new(NatsFileImportClient::from_env(store.tenant_store().js.client(), env)?);
         let connections = Arc::new(ConfiguredConnectionResolver::from_env(env)?);
+        if !connections.is_configured() {
+            anyhow::bail!(
+                "{CONNECTION_PROJECT_ENV} and {CONNECTION_ID_ENV} must be set when Files imports are enabled"
+            );
+        }
+        let files = Arc::new(NatsFileImportClient::from_env(store.tenant_store().js.client(), env)?);
         Ok(Some(Self::open_with(store, tenant, files, connections).await?))
     }
 
@@ -117,8 +130,14 @@ impl AttachmentImports {
         if !self.store.is_tenant_local_board(board) || !is_new_provider_attachment(attachment) {
             return Ok(());
         }
-        let file_import_id = self.file_import_id(attachment)?;
-        self.run_import_step(board, thread, message, &attachment.id, file_import_id.as_str())
+        let Some(current) = self.attachment(board, thread, message, &attachment.id).await? else {
+            return Ok(());
+        };
+        if !is_new_provider_attachment(&current) {
+            return Ok(());
+        }
+        let file_import_id = self.file_import_id(&current)?;
+        self.run_import_step(board, thread, message, &current.id, file_import_id.as_str())
             .await
     }
 
@@ -144,13 +163,21 @@ impl AttachmentImports {
     /// still open. A missing Files event cannot strand an entry.
     pub async fn reconcile(&self) -> Result<()> {
         self.drain_board_events().await?;
-        for (key, _, entry) in self.index.entries().await? {
+        let IndexScan { entries, mut failures } = self.index.scan(None).await?;
+        for (key, _, entry) in entries {
             if !self.store.is_tenant_local_board(&key.board) {
                 continue;
             }
-            self.reconcile_entry(&key, entry).await?;
+            if let Err(error) = self.reconcile_entry(&key, entry).await {
+                tracing::warn!(board = %key.board, attachment = %key.attachment, %error, "attachment import reconcile entry will retry");
+                failures.push(IndexFailure { key, error });
+            }
         }
-        Ok(())
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(scan_error("attachment import reconcile failed", &failures))
+        }
     }
 
     /// Consumes Files outcome events as wake-ups. Every answer still comes
@@ -217,13 +244,25 @@ impl AttachmentImports {
             .rsplit('.')
             .next()
             .context("Files event subject has no import id")?;
-        FileImportId::parse(file_import_id)?;
-        for (key, _, entry) in self.index.entries().await? {
-            if key.file_import_id == file_import_id && self.store.is_tenant_local_board(&key.board) {
-                self.settle_from_query(&key, entry.floor).await?;
+        if let Err(error) = FileImportId::parse(file_import_id) {
+            tracing::warn!(%error, subject = %message.subject, "ignoring a Files event with an invalid import id");
+            return Ok(());
+        }
+        let IndexScan { entries, mut failures } = self.index.scan(Some(file_import_id)).await?;
+        for (key, _, entry) in entries {
+            if !self.store.is_tenant_local_board(&key.board) {
+                continue;
+            }
+            if let Err(error) = self.settle_from_query(&key, entry.floor).await {
+                tracing::warn!(board = %key.board, attachment = %key.attachment, %error, "attachment import wake entry will retry");
+                failures.push(IndexFailure { key, error });
             }
         }
-        Ok(())
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(scan_error("attachment import wake failed", &failures))
+        }
     }
 
     async fn reconcile_entry(&self, key: &IndexKey, entry: IndexEntry) -> Result<()> {
@@ -258,10 +297,7 @@ impl AttachmentImports {
                 return Ok(());
             }
         }
-        let answer = self.query(&key.board, &attachment.id, &key.file_import_id).await?;
-        if answer.is_some() {
-            self.settle_from_query(key, entry.floor).await?;
-        }
+        self.settle_from_query(key, entry.floor).await?;
         Ok(())
     }
 
@@ -346,13 +382,31 @@ impl AttachmentImports {
             requester_ref: MessageField::some(requester(board, attachment_id)?.to_proto()),
         };
         let command_id = Uuid::parse_str(&pending.command_id)?;
-        self.files.import_file(command_id, request).await?;
-        self.settle_from_query(&key, 0).await?;
+        match self.files.import_file(command_id, request).await {
+            Ok(()) => {}
+            Err(error) if is_terminal_failure(&error) => {
+                self.settle_step(
+                    board,
+                    attachment_id,
+                    &pending.step,
+                    StepOutcome::DeadLettered,
+                    Some(&pending.attempt),
+                )
+                .await?;
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        }
+        let progress = self.settle_from_query(&key, 0).await?;
         self.settle_step(
             board,
             attachment_id,
             &pending.step,
-            StepOutcome::Delivered,
+            if progress == SettleProgress::Terminal {
+                StepOutcome::DeadLettered
+            } else {
+                StepOutcome::Delivered
+            },
             Some(&pending.attempt),
         )
         .await
@@ -436,20 +490,21 @@ impl AttachmentImports {
         let file_import_id = pending.step.split('.').next().context("retry step has no import id")?;
         let key = IndexKey::new(file_import_id, board, message, attachment_id);
         let floor = pending.retry_floor.unwrap_or_default();
+        self.index.write_floor(&key, floor).await?;
+        let Some(attachment) = self.attachment(board, thread, message, attachment_id).await? else {
+            self.index.delete_current(&key).await?;
+            return self
+                .settle_step(
+                    board,
+                    attachment_id,
+                    &pending.step,
+                    StepOutcome::Skipped,
+                    Some(&pending.attempt),
+                )
+                .await;
+        };
+        let board_floor = attachment.retry_floor;
         if pending.command == StepCommand::RetryAttachment {
-            self.index.write_floor(&key, floor).await?;
-            let Some(attachment) = self.attachment(board, thread, message, attachment_id).await? else {
-                self.index.delete_current(&key).await?;
-                return self
-                    .settle_step(
-                        board,
-                        attachment_id,
-                        &pending.step,
-                        StepOutcome::Skipped,
-                        Some(&pending.attempt),
-                    )
-                    .await;
-            };
             let source = provider_source(&attachment)?;
             let provider_ref =
                 ProviderFileRef::try_from(source.r#ref.as_option().context("provider attachment has no ref")?)?;
@@ -461,16 +516,33 @@ impl AttachmentImports {
                 connection: MessageField::some(connection.to_proto()),
             };
             let command_id = Uuid::parse_str(&pending.command_id)?;
-            self.files.retry_file_import(command_id, request).await?;
-        } else {
-            self.index.write_floor(&key, floor).await?;
+            match self.files.retry_file_import(command_id, request).await {
+                Ok(()) => {}
+                Err(error) if is_terminal_failure(&error) => {
+                    self.settle_step(
+                        board,
+                        attachment_id,
+                        &pending.step,
+                        StepOutcome::DeadLettered,
+                        Some(&pending.attempt),
+                    )
+                    .await?;
+                    self.settle_terminal_from_query(&key, board_floor).await?;
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            }
         }
-        self.settle_from_query(&key, floor).await?;
+        let progress = self.settle_from_query(&key, floor).await?;
         self.settle_step(
             board,
             attachment_id,
             &pending.step,
-            StepOutcome::Delivered,
+            if progress == SettleProgress::Terminal {
+                StepOutcome::DeadLettered
+            } else {
+                StepOutcome::Delivered
+            },
             Some(&pending.attempt),
         )
         .await
@@ -528,24 +600,42 @@ impl AttachmentImports {
         }
     }
 
-    async fn settle_from_query(&self, key: &IndexKey, floor: u32) -> Result<()> {
-        let Some((thread, message, _)) = self.locate(key).await? else {
-            self.index.delete_current(key).await?;
-            return Ok(());
-        };
-        let Some(answer) = self.query(&key.board, &key.attachment, &key.file_import_id).await? else {
-            return Ok(());
-        };
+    async fn settle_from_query(&self, key: &IndexKey, floor: u32) -> Result<SettleProgress> {
         let floor = self
             .index
             .get(key)
             .await?
             .map_or(floor, |(_, entry)| entry.floor.max(floor));
+        self.settle_from_query_at_floor(key, floor).await
+    }
+
+    /// A terminal command refusal did not open a Files attempt. Its real
+    /// latest answer may still be above the floor Board guarded when the user
+    /// asked for the retry, so settle against that floor rather than the
+    /// chosen floor the refused command would have used.
+    async fn settle_terminal_from_query(&self, key: &IndexKey, floor: u32) -> Result<SettleProgress> {
+        self.settle_from_query_at_floor(key, floor).await
+    }
+
+    async fn settle_from_query_at_floor(&self, key: &IndexKey, floor: u32) -> Result<SettleProgress> {
+        let Some((thread, message, _)) = self.locate(key).await? else {
+            self.index.delete_current(key).await?;
+            return Ok(SettleProgress::Settled);
+        };
+        let answer = match self.query(&key.board, &key.attachment, &key.file_import_id).await {
+            Ok(Some(answer)) => answer,
+            Ok(None) => return Ok(SettleProgress::Pending),
+            Err(error) if is_terminal_failure(&error) => {
+                tracing::warn!(board = %key.board, attachment = %key.attachment, %error, "Files refusal ended the attachment import query");
+                return Ok(SettleProgress::Terminal);
+            }
+            Err(error) => return Err(error),
+        };
         if !is_decisive(&answer, floor) {
-            return Ok(());
+            return Ok(SettleProgress::Pending);
         }
         let Some(status) = answer.status.as_option().and_then(|status| status.kind.as_ref()) else {
-            return Ok(());
+            return Ok(SettleProgress::Pending);
         };
         match status {
             StatusKind::Stored(stored) => {
@@ -583,9 +673,9 @@ impl AttachmentImports {
                     .await?;
                 self.after_failure(key, answer.latest_attempt, outcome).await?;
             }
-            StatusKind::Pending(_) | StatusKind::Failed(_) => {}
+            StatusKind::Pending(_) | StatusKind::Failed(_) => return Ok(SettleProgress::Pending),
         }
-        Ok(())
+        Ok(SettleProgress::Settled)
     }
 
     async fn after_settle(&self, key: &IndexKey, outcome: AttachmentSettleOutcome) -> Result<()> {
@@ -637,9 +727,12 @@ impl AttachmentImports {
         attachment: &str,
         file_import_id: &str,
     ) -> Result<Option<GetFileImportResponse>> {
+        let file_import_id = FileImportId::parse(file_import_id)
+            .map_err(|error| InvalidFilesRequest(anyhow::Error::new(error).context("invalid file import id")))?;
+        let requester = requester(board, attachment).map_err(InvalidFilesRequest)?;
         let request = GetFileImportRequest {
-            file_import_id: MessageField::some(FileImportId::parse(file_import_id)?.to_proto()),
-            requester_ref: MessageField::some(requester(board, attachment)?.to_proto()),
+            file_import_id: MessageField::some(file_import_id.to_proto()),
+            requester_ref: MessageField::some(requester.to_proto()),
         };
         self.files.get_file_import(request).await
     }
