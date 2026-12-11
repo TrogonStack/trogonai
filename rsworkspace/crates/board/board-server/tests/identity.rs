@@ -849,6 +849,7 @@ async fn vercel_provider_grants_follow_current_membership_of_signed_workloads() 
                     principal_id: subjects[1].clone(),
                 },
             ],
+            ..Default::default()
         },
     )?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });

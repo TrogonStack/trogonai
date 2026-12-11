@@ -10,7 +10,13 @@ use axum::{
 };
 use board_domain::thread::Message;
 use board_runtime::{
-    access::Caller, board_schemas::BlockReader, gateway_ingress::slack::SourceRevisions, thread_history::ThreadHistory,
+    access::Caller,
+    board_schemas::BlockReader,
+    gateway_ingress::{
+        GatewayIngressConfig,
+        slack::{SlackSourceConfig, SourceRevisions},
+    },
+    thread_history::ThreadHistory,
 };
 use connectrpc::{ErrorCode, RequestContext};
 use http::{HeaderMap, HeaderValue, StatusCode};
@@ -21,7 +27,9 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
-use trogonai_proto::board::threads::v1::{Attachment, ConnectorLink, ConnectorLinkFile, ConnectorLinkSnapshot};
+use trogonai_proto::board::threads::v1::{
+    Attachment, ConnectorLink, ConnectorLinkFile, ConnectorLinkSnapshot, ConnectorOrigin,
+};
 use url::Url;
 
 use crate::{
@@ -159,6 +167,38 @@ pub struct VercelBindings {
     pub projects: Vec<VercelProjectBinding>,
     pub users: Vec<VercelUserBinding>,
     pub repositories: Vec<VercelRepositoryBinding>,
+    pub slack_sources: VercelSlackSources,
+}
+
+#[derive(Default)]
+pub struct VercelSlackSources {
+    ingress: GatewayIngressConfig,
+    teams: SlackSourceConfig,
+}
+
+impl VercelSlackSources {
+    pub fn from_ingress(ingress: &GatewayIngressConfig, teams: &SlackSourceConfig) -> Self {
+        Self {
+            ingress: crate::gateway_ingress::slack_ingress_config(ingress),
+            teams: teams.clone(),
+        }
+    }
+
+    fn matches(&self, author: &str, key: Option<&str>, channel: Option<&str>) -> bool {
+        let Some(key) = key else { return false };
+        let Some((team, _)) = channel.and_then(|channel| channel.strip_prefix(key)?.strip_prefix(':')?.split_once(':'))
+        else {
+            return false;
+        };
+        let (workload, _) = author_parts(author);
+        self.ingress.bindings.iter().any(|binding| {
+            binding.connector_workload_id.as_str() == workload
+                && self
+                    .teams
+                    .team(&binding.integration, team)
+                    .is_some_and(|team| team.connector_key() == key)
+        })
+    }
 }
 
 pub use board_runtime::pull_watchers::VercelWakeTarget;
@@ -217,6 +257,7 @@ struct Reads {
     projects: Vec<VercelProjectBinding>,
     users: Vec<VercelUserBinding>,
     repositories: Vec<VercelRepositoryBinding>,
+    slack_sources: VercelSlackSources,
 }
 
 impl Reads {
@@ -365,6 +406,7 @@ impl Gateway {
             projects,
             mut users,
             repositories,
+            slack_sources,
         } = bindings;
         let mut user_ids = std::collections::BTreeSet::new();
         let mut emails = std::collections::BTreeSet::new();
@@ -487,6 +529,7 @@ impl Gateway {
             projects,
             users,
             repositories,
+            slack_sources,
             wake_delivery,
             discovery,
         });
@@ -924,7 +967,14 @@ fn message_view(
             .from
             .as_option()
             .map_or(Value::Null, |key| Value::String(key.value.clone()));
-        view["origin"] = import.origin.as_option().map_or(Value::Null, connector_origin_json);
+        let source_key = import
+            .key
+            .as_option()
+            .filter(|_| metadata.author_is_workload == Some(true))
+            .map(|key| key.value.as_str());
+        view["origin"] = import.origin.as_option().map_or(Value::Null, |origin| {
+            connector_origin_json(origin, &reads.slack_sources, &message.author, source_key)
+        });
         if let Some(author) = import.author.as_option() {
             identity::connector_actor_view(&mut view["author"], author, &message.author);
         }
@@ -971,11 +1021,18 @@ fn labels_json(labels: Option<&trogonai_proto::board::threads::v1::Labels>) -> V
         reason = "Compatibility views preserve the pre-migration wire shape."
     )
 )]
-fn connector_origin_json(origin: &trogonai_proto::board::threads::v1::ConnectorOrigin) -> Value {
-    let context = origin
-        .context
-        .as_deref()
-        .map(|context| SourceRevisions::edit_revision(context).unwrap_or(context));
+fn connector_origin_json(
+    origin: &ConnectorOrigin,
+    slack_sources: &VercelSlackSources,
+    author: &str,
+    source_key: Option<&str>,
+) -> Value {
+    let context = origin.context.as_deref().map(|context| {
+        if !slack_sources.matches(author, source_key, origin.channel.as_deref()) {
+            return context;
+        }
+        SourceRevisions::edit_revision(context).unwrap_or(context)
+    });
     json!({
         "channel": origin.channel,
         "thread": origin.thread,
