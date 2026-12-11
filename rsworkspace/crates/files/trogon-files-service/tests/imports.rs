@@ -1206,6 +1206,43 @@ async fn the_backstop_keeps_but_does_not_act_on_a_record_written_under_a_lower_m
         .record(&bucket, &file_import_id, AttemptNumber::FIRST)
         .await
         .unwrap();
+    let (sweeper, clock, raised) = sweeper_after_raising_max_deliver(&harness).await;
+
+    clock.advance(raised.ack_wait() + raised.margin() + Duration::from_secs(1));
+    let report = sweeper.tick().await.unwrap();
+
+    assert!(report.abandoned.is_empty(), "{report:?}");
+    let record = bucket
+        .get(last_delivery::key(file_import_id.as_str(), 1))
+        .await
+        .unwrap();
+    assert!(record.is_some());
+}
+
+#[tokio::test]
+async fn the_backstop_reports_an_attempt_recorded_under_a_lower_max_deliver_apart() {
+    let harness = Harness::start().await;
+    let file_import_id = harness.import("F0040", Some(4)).await;
+    let bucket = harness.last_deliveries().await;
+    last_delivery_record()
+        .record(&bucket, &file_import_id, AttemptNumber::FIRST)
+        .await
+        .unwrap();
+    let (sweeper, clock, raised) = sweeper_after_raising_max_deliver(&harness).await;
+
+    clock.advance(raised.budget().as_duration() + Duration::from_secs(1));
+    let report = sweeper.tick().await.unwrap();
+
+    assert!(report.abandoned.is_empty(), "{report:?}");
+    assert!(report.unrecorded.is_empty(), "{report:?}");
+    assert_eq!(report.stale_limit, vec![(file_import_id.as_str().to_owned(), 1)]);
+}
+
+/// Raises the worker consumer's `max_deliver` in place, takes a worker
+/// delivery, and opens a sweeper under the raised policy.
+async fn sweeper_after_raising_max_deliver(
+    harness: &Harness,
+) -> (Sweeper<MovableClock>, MovableClock, RedeliveryPolicy) {
     let raised = RedeliveryPolicy::new(
         harness.policy.backoffs().to_vec(),
         MAX_DELIVER + 1,
@@ -1228,16 +1265,7 @@ async fn the_backstop_keeps_but_does_not_act_on_a_record_written_under_a_lower_m
         raised.clone(),
         clock.clone(),
     );
-
-    clock.advance(raised.ack_wait() + raised.margin() + Duration::from_secs(1));
-    let report = sweeper.tick().await.unwrap();
-
-    assert!(report.abandoned.is_empty(), "{report:?}");
-    let record = bucket
-        .get(last_delivery::key(file_import_id.as_str(), 1))
-        .await
-        .unwrap();
-    assert!(record.is_some());
+    (sweeper, clock, raised)
 }
 
 #[tokio::test]

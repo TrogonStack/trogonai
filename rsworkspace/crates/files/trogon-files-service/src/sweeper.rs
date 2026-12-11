@@ -109,6 +109,11 @@ pub struct SweepReport {
     /// delivery, or no worker pulled since. JetStream raises their advisory
     /// once a worker pulls again; until then they need an operator.
     pub unrecorded: Vec<(String, u32)>,
+    /// Attempts unstarted past the budget whose last-delivery record was
+    /// written under a lower `max_deliver` than the worker consumer has now.
+    /// Raising the limit in place never redelivers an exhausted message, so
+    /// if its advisory was lost they need an operator.
+    pub stale_limit: Vec<(String, u32)>,
     /// Imports whose stream or projection row cannot be read, skipped.
     pub unreadable: Vec<String>,
     /// Chunk sets no live object names, purged from the object bucket.
@@ -143,6 +148,28 @@ pub struct Sweeper<C> {
     object_stream: stream::Stream,
     policy: RedeliveryPolicy,
     clock: C,
+}
+
+/// What an attempt's last-delivery record shows the backstop.
+enum LastDeliveryEvidence {
+    /// No record the current worker consumer could have written.
+    Missing,
+    /// A record written under a lower `max_deliver` than the consumer has
+    /// now, kept but not acted on.
+    BelowLimit { delivered: u64, max_deliver: Option<u64> },
+    /// The current worker consumer has no delivery of the attempt left.
+    Exhausted(RecordedLastDelivery),
+}
+
+/// Why no last-delivery record explains a row past the budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EvidenceGap {
+    /// The worker consumer has not delivered the opening event yet.
+    Queued,
+    /// The opening event was delivered, but no record was written.
+    Unrecorded,
+    /// The record was written under a lower `max_deliver`.
+    BelowLimit { delivered: u64, max_deliver: Option<u64> },
 }
 
 /// The worker consumer as the backstop reads it.
@@ -492,16 +519,31 @@ impl<C: EpochClock> Sweeper<C> {
         for row in open.iter().filter(|row| row.open.deadline.is_none()) {
             let candidate = &row.open;
             let queued = passed_seq < candidate.opened_seq;
-            let recorded = if queued {
-                None
+            let evidence = if queued {
+                LastDeliveryEvidence::Missing
             } else {
                 self.last_delivery(candidate, &consumer).await?
             };
-            let Some(recorded) = recorded else {
-                if elapsed(candidate.opened_at, now) > budget {
-                    self.reconcile_unrecorded(row, queued, report).await?;
+            let recorded = match evidence {
+                LastDeliveryEvidence::Exhausted(recorded) => recorded,
+                LastDeliveryEvidence::BelowLimit { delivered, max_deliver } => {
+                    if elapsed(candidate.opened_at, now) > budget {
+                        let gap = EvidenceGap::BelowLimit { delivered, max_deliver };
+                        self.reconcile_unrecorded(row, gap, report).await?;
+                    }
+                    continue;
                 }
-                continue;
+                LastDeliveryEvidence::Missing => {
+                    if elapsed(candidate.opened_at, now) > budget {
+                        let gap = if queued {
+                            EvidenceGap::Queued
+                        } else {
+                            EvidenceGap::Unrecorded
+                        };
+                        self.reconcile_unrecorded(row, gap, report).await?;
+                    }
+                    continue;
+                }
             };
             if elapsed(recorded.recorded_at, now) <= settle_window {
                 continue;
@@ -538,8 +580,8 @@ impl<C: EpochClock> Sweeper<C> {
         Ok(())
     }
 
-    /// The last-delivery record of `candidate`, if the current worker
-    /// consumer has no delivery of it left. A record a replaced consumer
+    /// What the last-delivery record of `candidate` shows: whether the
+    /// current worker consumer has no delivery of it left. A record a replaced consumer
     /// left is dropped: one older than the current consumer, or one naming a
     /// delivery the current consumer never made. A record written under a
     /// lower `max_deliver` than the consumer has now is kept but not acted
@@ -550,22 +592,22 @@ impl<C: EpochClock> Sweeper<C> {
         &self,
         candidate: &OpenAttempt,
         consumer: &WorkerConsumer,
-    ) -> Result<Option<RecordedLastDelivery>, SweepError> {
+    ) -> Result<LastDeliveryEvidence, SweepError> {
         let key = last_delivery::key(&candidate.file_import_id, candidate.attempt);
         let Some(entry) = self.live_entry(&self.last_deliveries, &key).await? else {
-            return Ok(None);
+            return Ok(LastDeliveryEvidence::Missing);
         };
         let recorded = match RecordedLastDelivery::from_entry(&entry) {
             Ok(recorded) => recorded,
             Err(error) => {
                 tracing::warn!(%error, key, "dropping a malformed last-delivery record");
                 self.invalidate(&key, entry.revision).await;
-                return Ok(None);
+                return Ok(LastDeliveryEvidence::Missing);
             }
         };
         if consumer.predates(recorded.recorded_at) {
             self.invalidate(&key, entry.revision).await;
-            return Ok(None);
+            return Ok(LastDeliveryEvidence::Missing);
         }
         // The consumer is read again before dropping the record: a worker of
         // the current consumer may have written it after `consumer` was read.
@@ -576,12 +618,15 @@ impl<C: EpochClock> Sweeper<C> {
                 .never_delivered(recorded.record.consumer_seq)
         {
             self.invalidate(&key, entry.revision).await;
-            return Ok(None);
+            return Ok(LastDeliveryEvidence::Missing);
         }
         if !consumer.exhausted_by(recorded.record.delivered) {
-            return Ok(None);
+            return Ok(LastDeliveryEvidence::BelowLimit {
+                delivered: recorded.record.delivered,
+                max_deliver: consumer.max_deliver,
+            });
         }
-        Ok(Some(recorded))
+        Ok(LastDeliveryEvidence::Exhausted(recorded))
     }
 
     async fn worker_consumer(&self) -> Result<WorkerConsumer, SweepError> {
@@ -598,11 +643,12 @@ impl<C: EpochClock> Sweeper<C> {
         })
     }
 
-    /// Checks a row past the budget that no last-delivery record explains.
+    /// Checks a row past the budget that no last-delivery record explains,
+    /// and reports it under `gap` if the attempt is still open and unstarted.
     async fn reconcile_unrecorded(
         &self,
         row: &OpenRow,
-        queued: bool,
+        gap: EvidenceGap,
         report: &mut SweepReport,
     ) -> Result<(), SweepError> {
         let candidate = &row.open;
@@ -619,7 +665,7 @@ impl<C: EpochClock> Sweeper<C> {
                 self.set_deadline(candidate, deadline).await?;
             }
             AttemptView::Unreadable => report.unreadable.push(candidate.file_import_id.clone()),
-            AttemptView::Open { deadline: None } if queued => {
+            AttemptView::Open { deadline: None } if gap == EvidenceGap::Queued => {
                 tracing::warn!(
                     file_import_id = %candidate.file_import_id,
                     attempt = candidate.attempt,
@@ -630,6 +676,19 @@ impl<C: EpochClock> Sweeper<C> {
                     .push((candidate.file_import_id.clone(), candidate.attempt));
             }
             AttemptView::Open { deadline: None } => {
+                if let EvidenceGap::BelowLimit { delivered, max_deliver } = gap {
+                    tracing::warn!(
+                        file_import_id = %candidate.file_import_id,
+                        attempt = candidate.attempt,
+                        delivered,
+                        ?max_deliver,
+                        "attempt is unstarted past its budget and its last delivery was recorded under a lower max_deliver"
+                    );
+                    report
+                        .stale_limit
+                        .push((candidate.file_import_id.clone(), candidate.attempt));
+                    return Ok(());
+                }
                 tracing::warn!(
                     file_import_id = %candidate.file_import_id,
                     attempt = candidate.attempt,

@@ -559,7 +559,10 @@ can keep being delivered after its first delivery:
   kept but not acted on. If its message is still in flight, the consumer
   delivers it again and the worker overwrites the record at the new last
   delivery. If the message was already exhausted, raising the limit never
-  redelivers it, and its advisory closes the attempt. This assumes
+  redelivers it, and its advisory closes the attempt. If that advisory was
+  lost, nothing else will: once the attempt is older than the delivery
+  budget, the scan reports it for an operator, apart from attempts with no
+  record, with the recorded delivery count and the current limit. This assumes
   `max_deliver` is the only setting that changes how many deliveries an
   event gets: a record written under a higher limit than the current one is
   still trusted, which is safe, because that consumer has no delivery left
