@@ -169,3 +169,6 @@ impl AttachmentIndex {
         Ok(deleted)
     }
 }
+
+#[cfg(test)]
+mod tests;

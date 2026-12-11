@@ -5,11 +5,13 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use board_domain::board::{AccessContext, BoardAction, Grant, Grantee, Permission, Principal};
-use board_domain::reactor::{ReactorEventCase, v1 as reactor_v1};
+use board_domain::reactor::{ReactorEventCase, StepOutcome, v1 as reactor_v1};
 use board_domain::thread::{Attachment, Content, Labels, ThreadAction, ThreadCommand, ThreadState};
 use buffa::{MessageField, MessageName};
+use buffa_types::google::protobuf::Any;
 use trogon_decider_nats::JetStreamStore;
 use trogon_decider_nats_server::{CommandEndpoint, SubjectPrefix, TenantPosition};
+use trogon_files_domain::constants::FILES_ERROR_DOMAIN;
 use trogon_files_domain::domain::{ConnectionResourceName, FileImportId, ProviderFileRef, RequesterRef, TenantAccount};
 use trogon_files_domain::{FileImportAuthorizer, FilesPrincipals};
 use trogon_files_service::host::FilesHost;
@@ -31,9 +33,11 @@ use trogonai_proto::files::types_v1alpha1::__buffa::oneof::provider_file_ref::Ki
 use trogonai_proto::files::types_v1alpha1::{
     ClaimCheck, DeclaredFile, ProviderFileRef as ProtoProviderFileRef, SlackFileRef,
 };
+use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
 use uuid::Uuid;
 
 use super::client::{ConnectionResolver, FileImportClient, FilesStatusError, NatsFileImportClient};
+use super::constants::{FILES_EVENT_SUBJECT_PREFIX, INDEX_BUCKET};
 use super::index::{FloorWrite, IndexKey};
 use super::{AttachmentImports, AttachmentSettle, is_decisive, provider_source};
 use crate::Store;
@@ -171,9 +175,50 @@ struct FakeFiles {
 struct FakeState {
     imports: Vec<(Uuid, ImportFile)>,
     retries: Vec<(Uuid, RetryFileImport)>,
+    import_attempts: Vec<(Uuid, ImportFile)>,
+    retry_attempts: Vec<(Uuid, RetryFileImport)>,
     answers: BTreeMap<String, GetFileImportResponse>,
     sequence: VecDeque<Option<GetFileImportResponse>>,
     fail_imports: bool,
+    import_refusals: BTreeMap<String, FakeFilesStatus>,
+    retry_refusals: BTreeMap<String, FakeFilesStatus>,
+    query_refusals: BTreeMap<String, FakeFilesStatus>,
+    query_failures: BTreeSet<String>,
+    queries: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+struct FakeFilesStatus {
+    code: Code,
+    reason: &'static str,
+    domain: &'static str,
+}
+
+impl FakeFilesStatus {
+    fn files(code: Code, reason: &'static str) -> Self {
+        Self {
+            code,
+            reason,
+            domain: FILES_ERROR_DOMAIN,
+        }
+    }
+
+    fn error(&self) -> anyhow::Error {
+        let info = ErrorInfo {
+            reason: self.reason.to_owned(),
+            domain: self.domain.to_owned(),
+            ..ErrorInfo::default()
+        };
+        FilesStatusError {
+            subject: "files.service.board.FileImportService.GetFileImport".to_owned(),
+            status: Status {
+                code: self.code as i32,
+                message: self.reason.to_owned(),
+                details: vec![Any::pack(&info, ErrorInfo::TYPE_URL)],
+            },
+        }
+        .into()
+    }
 }
 
 impl FakeFiles {
@@ -196,12 +241,65 @@ impl FakeFiles {
     fn retries(&self) -> Vec<(Uuid, RetryFileImport)> {
         self.state.lock().unwrap().retries.clone()
     }
+
+    fn import_attempts(&self) -> Vec<(Uuid, ImportFile)> {
+        self.state.lock().unwrap().import_attempts.clone()
+    }
+
+    fn retry_attempts(&self) -> Vec<(Uuid, RetryFileImport)> {
+        self.state.lock().unwrap().retry_attempts.clone()
+    }
+
+    fn queries(&self) -> Vec<String> {
+        self.state.lock().unwrap().queries.clone()
+    }
+
+    fn refuse_import(&self, requester: &str, status: FakeFilesStatus) {
+        self.state
+            .lock()
+            .unwrap()
+            .import_refusals
+            .insert(requester.to_owned(), status);
+    }
+
+    fn refuse_retry(&self, requester: &str, status: FakeFilesStatus) {
+        self.state
+            .lock()
+            .unwrap()
+            .retry_refusals
+            .insert(requester.to_owned(), status);
+    }
+
+    fn refuse_query(&self, requester: &str, status: FakeFilesStatus) {
+        self.state
+            .lock()
+            .unwrap()
+            .query_refusals
+            .insert(requester.to_owned(), status);
+    }
+
+    fn fail_query(&self, requester: &str) {
+        self.state
+            .lock()
+            .unwrap()
+            .query_failures
+            .insert(requester.to_owned());
+    }
 }
 
 #[async_trait]
 impl FileImportClient for FakeFiles {
     async fn import_file(&self, command_id: Uuid, request: ImportFile) -> anyhow::Result<()> {
         let mut state = self.state.lock().unwrap();
+        let requester = request
+            .requester_ref
+            .as_option()
+            .map_or("", |requester| requester.value.as_str())
+            .to_owned();
+        state.import_attempts.push((command_id, request.clone()));
+        if let Some(status) = state.import_refusals.get(&requester) {
+            return Err(status.error());
+        }
         if state.fail_imports {
             anyhow::bail!("import failed");
         }
@@ -210,12 +308,34 @@ impl FileImportClient for FakeFiles {
     }
 
     async fn retry_file_import(&self, command_id: Uuid, request: RetryFileImport) -> anyhow::Result<()> {
-        self.state.lock().unwrap().retries.push((command_id, request));
+        let mut state = self.state.lock().unwrap();
+        let requester = request
+            .requester_ref
+            .as_option()
+            .map_or("", |requester| requester.value.as_str())
+            .to_owned();
+        state.retry_attempts.push((command_id, request.clone()));
+        if let Some(status) = state.retry_refusals.get(&requester) {
+            return Err(status.error());
+        }
+        state.retries.push((command_id, request));
         Ok(())
     }
 
     async fn get_file_import(&self, request: GetFileImportRequest) -> anyhow::Result<Option<GetFileImportResponse>> {
         let mut state = self.state.lock().unwrap();
+        let requester = request
+            .requester_ref
+            .as_option()
+            .map_or("", |requester| requester.value.as_str())
+            .to_owned();
+        state.queries.push(requester.clone());
+        if let Some(status) = state.query_refusals.get(&requester) {
+            return Err(status.error());
+        }
+        if state.query_failures.remove(&requester) {
+            anyhow::bail!("transient query failure");
+        }
         if let Some(answer) = state.sequence.pop_front() {
             return Ok(answer);
         }
@@ -266,6 +386,16 @@ async fn harness() -> (Server, Store, Caller, AttachmentImports, FakeFiles) {
 }
 
 async fn add_attachment(store: &Store, who: &Caller, board: &str, thread: &str, attachment: &Attachment) {
+    add_attachments(store, who, board, thread, vec![attachment.clone()]).await;
+}
+
+async fn add_attachments(
+    store: &Store,
+    who: &Caller,
+    board: &str,
+    thread: &str,
+    attachments: Vec<Attachment>,
+) {
     let command = ThreadCommand {
         can_write_locked: false,
         actor_is_workload: false,
@@ -278,7 +408,7 @@ async fn add_attachment(store: &Store, who: &Caller, board: &str, thread: &str, 
             content: Content {
                 markdown: "a provider file".into(),
                 blocks: Vec::new(),
-                attachments: vec![attachment.clone()],
+                attachments,
             },
             labels: Labels::default(),
         },
@@ -301,6 +431,33 @@ fn availability(attachment: &Attachment) -> AttachmentAvailability {
         .as_ref()
         .and_then(|value| value.as_known())
         .unwrap()
+}
+
+async fn drain_triggers(imports: &AttachmentImports) {
+    imports.drain_board_events().await.unwrap();
+    for board in [BOARD, OTHER_BOARD] {
+        imports.gc_board(board).await.unwrap();
+    }
+}
+
+fn wake_message(store: &Store, import_id: &str) -> async_nats::jetstream::Message {
+    let mut headers = async_nats::HeaderMap::new();
+    headers.insert(
+        trogon_decider_nats::TROGON_EVENT_TYPE,
+        trogonai_proto::files::imports::v1alpha1::FileStored::FULL_NAME,
+    );
+    async_nats::jetstream::Message {
+        message: async_nats::Message {
+            subject: async_nats::Subject::from(format!("{FILES_EVENT_SUBJECT_PREFIX}.{import_id}").as_str()),
+            reply: None,
+            payload: Default::default(),
+            headers: Some(headers),
+            status: None,
+            description: None,
+            length: 0,
+        },
+        context: store.tenant_store().js.clone(),
+    }
 }
 
 #[test]
@@ -1298,4 +1455,396 @@ async fn board_commands_and_queries_interoperate_with_the_files_host() {
         trogonai_proto::google::rpc::Code::PermissionDenied as i32
     );
     assert!(status.to_string().contains("PRINCIPAL_UNAUTHORIZED"));
+}
+
+#[tokio::test]
+async fn reconcile_continues_after_a_malformed_index_entry() {
+    let (_server, store, who, imports, files) = harness().await;
+    let attachment = provider_attachment(ATTACHMENT, "F1");
+    add_attachment(&store, &who, BOARD, THREAD, &attachment).await;
+    drain_triggers(&imports).await;
+    let import_id = file_import_id("F1").to_string();
+    let key = IndexKey::new(&import_id, BOARD, THREAD, ATTACHMENT);
+    imports.index.write_floor(&key, 0).await.unwrap();
+    files.answer(
+        &import_id,
+        &requester(BOARD, ATTACHMENT),
+        response(&import_id, 1, stored_status()),
+    );
+    let bucket = store
+        .tenant_store()
+        .js
+        .get_key_value(INDEX_BUCKET)
+        .await
+        .unwrap();
+    bucket
+        .put(
+            format!("a-import.{BOARD}.{THREAD}.{ATTACHMENT}"),
+            "not-json".into(),
+        )
+        .await
+        .unwrap();
+
+    let error = imports.reconcile().await.unwrap_err();
+
+    assert!(format!("{error:#}").contains("a-import"));
+    assert_eq!(
+        availability(&attachment_of(
+            &store.thread_state(BOARD, THREAD).await.unwrap(),
+            THREAD,
+            ATTACHMENT
+        )),
+        AttachmentAvailability::ATTACHMENT_AVAILABILITY_AVAILABLE
+    );
+}
+
+#[tokio::test]
+async fn reconcile_continues_after_a_transient_entry_failure() {
+    let (_server, store, who, imports, files) = harness().await;
+    let first = provider_attachment(ATTACHMENT, "F1");
+    let second = provider_attachment(OTHER_ATTACHMENT, "F2");
+    add_attachments(&store, &who, BOARD, THREAD, vec![first, second]).await;
+    drain_triggers(&imports).await;
+    let failing_key = IndexKey::new("a-import", BOARD, THREAD, ATTACHMENT);
+    let good_key = IndexKey::new("z-import", BOARD, THREAD, OTHER_ATTACHMENT);
+    imports.index.write_floor(&failing_key, 0).await.unwrap();
+    imports.index.write_floor(&good_key, 0).await.unwrap();
+    files.fail_query(&requester(BOARD, ATTACHMENT));
+    files.answer(
+        "z-import",
+        &requester(BOARD, OTHER_ATTACHMENT),
+        response("z-import", 1, stored_status()),
+    );
+
+    let error = imports.reconcile().await.unwrap_err();
+
+    assert!(format!("{error:#}").contains("a-import"));
+    let state = store.thread_state(BOARD, THREAD).await.unwrap();
+    assert_eq!(
+        availability(&attachment_of(&state, THREAD, ATTACHMENT)),
+        AttachmentAvailability::ATTACHMENT_AVAILABILITY_PENDING
+    );
+    assert_eq!(
+        availability(&attachment_of(&state, THREAD, OTHER_ATTACHMENT)),
+        AttachmentAvailability::ATTACHMENT_AVAILABILITY_AVAILABLE
+    );
+    let queries = files.queries();
+    assert!(queries.contains(&requester(BOARD, ATTACHMENT)));
+    assert!(queries.contains(&requester(BOARD, OTHER_ATTACHMENT)));
+}
+
+#[tokio::test]
+async fn a_wake_continues_after_a_malformed_index_entry_and_requests_redelivery() {
+    let (_server, store, who, imports, files) = harness().await;
+    let first = provider_attachment(ATTACHMENT, "F1");
+    let second = provider_attachment(OTHER_ATTACHMENT, "F1");
+    add_attachments(&store, &who, BOARD, THREAD, vec![first, second]).await;
+    drain_triggers(&imports).await;
+    let import_id = file_import_id("F1").to_string();
+    let good_key = IndexKey::new(&import_id, BOARD, THREAD, OTHER_ATTACHMENT);
+    imports.index.write_floor(&good_key, 0).await.unwrap();
+    files.answer(
+        &import_id,
+        &requester(BOARD, OTHER_ATTACHMENT),
+        response(&import_id, 1, stored_status()),
+    );
+    let bucket = store
+        .tenant_store()
+        .js
+        .get_key_value(INDEX_BUCKET)
+        .await
+        .unwrap();
+    bucket
+        .put(
+            format!("{import_id}.{BOARD}.{THREAD}.{ATTACHMENT}"),
+            "not-json".into(),
+        )
+        .await
+        .unwrap();
+
+    let result = imports.wake_message(&wake_message(&store, &import_id)).await;
+
+    assert!(result.is_err());
+    assert_eq!(
+        availability(&attachment_of(
+            &store.thread_state(BOARD, THREAD).await.unwrap(),
+            THREAD,
+            OTHER_ATTACHMENT
+        )),
+        AttachmentAvailability::ATTACHMENT_AVAILABILITY_AVAILABLE
+    );
+}
+
+#[tokio::test]
+async fn a_wake_continues_after_a_transient_entry_failure_and_requests_redelivery() {
+    let (_server, store, who, imports, files) = harness().await;
+    let first = provider_attachment(ATTACHMENT, "F1");
+    let second = provider_attachment(OTHER_ATTACHMENT, "F1");
+    add_attachments(&store, &who, BOARD, THREAD, vec![first, second]).await;
+    drain_triggers(&imports).await;
+    let import_id = file_import_id("F1").to_string();
+    let failing_key = IndexKey::new(&import_id, BOARD, THREAD, ATTACHMENT);
+    let good_key = IndexKey::new(&import_id, BOARD, THREAD, OTHER_ATTACHMENT);
+    imports.index.write_floor(&failing_key, 0).await.unwrap();
+    imports.index.write_floor(&good_key, 0).await.unwrap();
+    files.fail_query(&requester(BOARD, ATTACHMENT));
+    files.answer(
+        &import_id,
+        &requester(BOARD, OTHER_ATTACHMENT),
+        response(&import_id, 1, stored_status()),
+    );
+
+    let result = imports.wake_message(&wake_message(&store, &import_id)).await;
+
+    assert!(result.is_err());
+    assert_eq!(
+        availability(&attachment_of(
+            &store.thread_state(BOARD, THREAD).await.unwrap(),
+            THREAD, OTHER_ATTACHMENT
+        )),
+        AttachmentAvailability::ATTACHMENT_AVAILABILITY_AVAILABLE
+    );
+    let queries = files.queries();
+    assert!(queries.contains(&requester(BOARD, ATTACHMENT)));
+    assert!(queries.contains(&requester(BOARD, OTHER_ATTACHMENT)));
+}
+
+#[tokio::test]
+async fn a_terminal_import_refusal_dead_letters_the_step_without_a_files_outcome() {
+    let (_server, store, who, imports, files) = harness().await;
+    let attachment = provider_attachment(ATTACHMENT, "F1");
+    add_attachment(&store, &who, BOARD, THREAD, &attachment).await;
+    files.refuse_import(
+        &requester(BOARD, ATTACHMENT),
+        FakeFilesStatus::files(Code::FailedPrecondition, "PROVIDER_REF_MISMATCH"),
+    );
+
+    imports
+        .attachment_recorded(BOARD, THREAD, THREAD, &attachment)
+        .await
+        .unwrap();
+
+    let lane = imports.reactor.lane(BOARD, ATTACHMENT).await.unwrap();
+    assert!(lane.pending.is_none());
+    assert_eq!(lane.outcome, Some(StepOutcome::DeadLettered));
+    assert_eq!(files.import_attempts().len(), 1);
+    assert!(files.imports().is_empty());
+    assert_eq!(
+        availability(&attachment_of(
+            &store.thread_state(BOARD, THREAD).await.unwrap(),
+            THREAD,
+            ATTACHMENT
+        )),
+        AttachmentAvailability::ATTACHMENT_AVAILABILITY_PENDING
+    );
+
+    imports
+        .attachment_recorded(BOARD, THREAD, THREAD, &attachment)
+        .await
+        .unwrap();
+    assert_eq!(files.import_attempts().len(), 1);
+}
+
+#[tokio::test]
+async fn a_terminal_retry_refusal_settles_the_real_failure_and_stops_redelivery() {
+    let (_server, store, who, imports, files) = harness().await;
+    let attachment = provider_attachment(ATTACHMENT, "F1");
+    add_attachment(&store, &who, BOARD, THREAD, &attachment).await;
+    let import_id = file_import_id("F1").to_string();
+    files.answer(
+        &import_id,
+        &requester(BOARD, ATTACHMENT),
+        response(
+            &import_id,
+            1,
+            failed_status(FetchFailureReason::FETCH_FAILURE_REASON_PROVIDER_UNAVAILABLE),
+        ),
+    );
+    imports
+        .attachment_recorded(BOARD, THREAD, THREAD, &attachment)
+        .await
+        .unwrap();
+    let retried = store
+        .retry_attachment(BOARD, &who, THREAD, THREAD, ATTACHMENT)
+        .await
+        .unwrap();
+    let pending = attachment_of(&store.thread_state(BOARD, THREAD).await.unwrap(), THREAD, ATTACHMENT);
+    files.answer(
+        &import_id,
+        &requester(BOARD, ATTACHMENT),
+        response(
+            &import_id,
+            2,
+            failed_status(FetchFailureReason::FETCH_FAILURE_REASON_PROVIDER_UNAVAILABLE),
+        ),
+    );
+    files.refuse_retry(
+        &requester(BOARD, ATTACHMENT),
+        FakeFilesStatus::files(Code::FailedPrecondition, "ATTEMPTS_EXHAUSTED"),
+    );
+
+    imports
+        .retry_requested(BOARD, THREAD, THREAD, &pending, retried.revision)
+        .await
+        .unwrap();
+
+    let lane = imports.reactor.lane(BOARD, ATTACHMENT).await.unwrap();
+    assert!(lane.pending.is_none());
+    assert_eq!(lane.outcome, Some(StepOutcome::DeadLettered));
+    assert!(files.retries().is_empty());
+    assert_eq!(files.retry_attempts().len(), 1);
+    let saved = attachment_of(&store.thread_state(BOARD, THREAD).await.unwrap(), THREAD, ATTACHMENT);
+    assert_eq!(
+        availability(&saved),
+        AttachmentAvailability::ATTACHMENT_AVAILABILITY_UNAVAILABLE
+    );
+    assert_eq!(saved.settled_attempt, 2);
+    assert_eq!(imports.index.entries().await.unwrap()[0].2.floor, 2);
+
+    imports.reconcile().await.unwrap();
+    assert_eq!(files.retry_attempts().len(), 1);
+}
+
+#[tokio::test]
+async fn a_terminal_query_refusal_is_acknowledged_without_a_board_outcome() {
+    let (_server, store, who, imports, files) = harness().await;
+    let attachment = provider_attachment(ATTACHMENT, "F1");
+    add_attachment(&store, &who, BOARD, THREAD, &attachment).await;
+    drain_triggers(&imports).await;
+    let import_id = file_import_id("F1").to_string();
+    let key = IndexKey::new(&import_id, BOARD, THREAD, ATTACHMENT);
+    imports.index.write_floor(&key, 0).await.unwrap();
+    files.refuse_query(
+        &requester(BOARD, ATTACHMENT),
+        FakeFilesStatus::files(Code::InvalidArgument, "QUERY_REQUEST_MALFORMED"),
+    );
+
+    imports
+        .wake_message(&wake_message(&store, &import_id))
+        .await
+        .unwrap();
+    imports.reconcile().await.unwrap();
+
+    assert_eq!(
+        availability(&attachment_of(
+            &store.thread_state(BOARD, THREAD).await.unwrap(),
+            THREAD,
+            ATTACHMENT
+        )),
+        AttachmentAvailability::ATTACHMENT_AVAILABILITY_PENDING
+    );
+}
+
+#[tokio::test]
+async fn a_sibling_attachment_update_does_not_retry_an_earlier_attachment() {
+    let (_server, store, who, imports, files) = harness().await;
+    let first = provider_attachment(ATTACHMENT, "F1");
+    let second = provider_attachment(OTHER_ATTACHMENT, "F2");
+    add_attachments(&store, &who, BOARD, THREAD, vec![first.clone(), second.clone()]).await;
+    let first_import = file_import_id("F1").to_string();
+    let second_import = file_import_id("F2").to_string();
+    for (import_id, attachment) in [
+        (&first_import, ATTACHMENT),
+        (&second_import, OTHER_ATTACHMENT),
+    ] {
+        files.answer(
+            import_id,
+            &requester(BOARD, attachment),
+            response(
+                import_id,
+                1,
+                failed_status(FetchFailureReason::FETCH_FAILURE_REASON_PROVIDER_UNAVAILABLE),
+            ),
+        );
+    }
+    imports
+        .attachment_recorded(BOARD, THREAD, THREAD, &first)
+        .await
+        .unwrap();
+    imports
+        .attachment_recorded(BOARD, THREAD, THREAD, &second)
+        .await
+        .unwrap();
+
+    let first_retry = store
+        .retry_attachment(BOARD, &who, THREAD, THREAD, ATTACHMENT)
+        .await
+        .unwrap();
+    let first_pending = attachment_of(
+        &store.thread_state(BOARD, THREAD).await.unwrap(),
+        THREAD,
+        ATTACHMENT,
+    );
+    imports
+        .retry_requested(BOARD, THREAD, THREAD, &first_pending, first_retry.revision)
+        .await
+        .unwrap();
+    let second_retry = store
+        .retry_attachment(BOARD, &who, THREAD, THREAD, OTHER_ATTACHMENT)
+        .await
+        .unwrap();
+    let second_pending = attachment_of(
+        &store.thread_state(BOARD, THREAD).await.unwrap(),
+        THREAD,
+        OTHER_ATTACHMENT,
+    );
+    imports
+        .retry_requested(BOARD, THREAD, THREAD, &second_pending, second_retry.revision)
+        .await
+        .unwrap();
+    assert_eq!(files.retry_attempts().len(), 2);
+
+    files.answer(
+        &first_import,
+        &requester(BOARD, ATTACHMENT),
+        response(
+            &first_import,
+            2,
+            failed_status(FetchFailureReason::FETCH_FAILURE_REASON_PROVIDER_UNAVAILABLE),
+        ),
+    );
+    imports.reconcile().await.unwrap();
+
+    assert_eq!(files.retry_attempts().len(), 2);
+    let saved = attachment_of(
+        &store.thread_state(BOARD, THREAD).await.unwrap(),
+        THREAD,
+        ATTACHMENT,
+    );
+    assert_eq!(
+        availability(&saved),
+        AttachmentAvailability::ATTACHMENT_AVAILABILITY_UNAVAILABLE
+    );
+    assert_eq!(saved.settled_attempt, 2);
+}
+
+#[tokio::test]
+async fn incomplete_files_configuration_fails_startup() {
+    let server = Server::start().await;
+    let store = Store::open(server.jetstream().await).await.unwrap();
+    let cases = [
+        BTreeMap::from([(super::constants::FILES_PRINCIPAL_ENV.to_owned(), "board".to_owned())]),
+        BTreeMap::from([(
+            super::constants::CONNECTION_PROJECT_ENV.to_owned(),
+            "custody".to_owned(),
+        )]),
+        BTreeMap::from([(
+            super::constants::CONNECTION_ID_ENV.to_owned(),
+            "connection".to_owned(),
+        )]),
+        BTreeMap::from([
+            (super::constants::FILES_PRINCIPAL_ENV.to_owned(), "board".to_owned()),
+            (
+                super::constants::CONNECTION_PROJECT_ENV.to_owned(),
+                "custody".to_owned(),
+            ),
+        ]),
+    ];
+
+    for env in cases {
+        match AttachmentImports::open(&store, &TestEnv(env)).await {
+            Ok(_) => panic!("incomplete Files configuration must fail startup"),
+            Err(error) => assert!(error.to_string().contains("BOARD_FILES_CONNECTION")),
+        }
+    }
 }
