@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use async_nats::HeaderMap;
 use async_nats::jetstream::object_store::{self, ObjectStore};
-use buffa::MessageName as _;
+use buffa::{Message as _, MessageName as _};
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use futures::StreamExt as _;
@@ -1301,6 +1301,42 @@ async fn a_delivery_whose_stream_this_version_cannot_fold_is_naked() {
     let disposition = harness.deliver(&worker, &file_import_id, delivery(1)).await;
 
     assert!(matches!(disposition, Disposition::Nak { .. }), "{disposition:?}");
+}
+
+#[tokio::test]
+async fn a_delivery_whose_import_fields_this_version_cannot_read_is_naked() {
+    let harness = Harness::start().await;
+    let source = harness.import("F0037", Some(4)).await;
+    let file_import_id = file_import_id("F0038");
+    publish_unreadable_request(&harness, &source, &file_import_id).await;
+    let worker = harness
+        .worker_with(FakeFetcher::new(), harness.files.objects.clone(), WORKER)
+        .await;
+
+    let disposition = harness.deliver(&worker, &file_import_id, delivery(1)).await;
+
+    assert!(matches!(disposition, Disposition::Nak { .. }), "{disposition:?}");
+}
+
+/// Opens `file_import_id` with a copy of the opening of `source` whose
+/// declared file has no name, which folds but no fetch request can carry.
+async fn publish_unreadable_request(harness: &Harness, source: &FileImportId, file_import_id: &FileImportId) {
+    let opening = harness.opening(source).await;
+    let mut requested = v1alpha1::FileImportRequested::decode_from_slice(&opening.payload).unwrap();
+    let mut declared = requested.declared.as_option().unwrap().clone();
+    declared.file_name = String::new();
+    requested.declared = declared.into();
+    requested.file_import_id = file_import_id.to_proto().into();
+    let mut headers = opening.headers.clone();
+    headers.insert(async_nats::header::NATS_MESSAGE_ID, Uuid::now_v7().to_string().as_str());
+    let subject = FileImportSubjects::new().unwrap().subject(file_import_id).unwrap();
+    harness
+        .js()
+        .publish_with_headers(subject.to_string(), headers, Bytes::from(requested.encode_to_vec()))
+        .await
+        .unwrap()
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

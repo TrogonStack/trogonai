@@ -3,8 +3,8 @@
 //!
 //! A module refusal acks the message, because another delivery would be
 //! refused the same way, and so does an import subject no version can read.
-//! A host fault, a store error, a transport error or an event stream this
-//! version cannot fold naks it with at most the policy's backoff, so the
+//! A host fault, a store error, a transport error, or an event stream or
+//! import field this version cannot read naks it with at most the policy's backoff, so the
 //! attempt stays inside its budget and a newer worker can still take it
 //! during a rollout. The last
 //! delivery records the failure before acking, and nothing here deletes an
@@ -282,9 +282,11 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
         if recorded.outcome.is_set() {
             return Step::Done(Disposition::Ack(Handled::AttemptClosed));
         }
+        // A field this version cannot read may come from a newer event
+        // format, so a newer worker may still take the delivery.
         let request = match fetch_request(file_import_id, &loaded.state) {
             Ok(request) => request,
-            Err(error) => return Step::Done(Disposition::Ack(Handled::Unreadable(error.to_string()))),
+            Err(error) => return Step::Done(self.nak(delivered, &error)),
         };
         let now = self.now();
         if recorded.started_at.is_set() {
