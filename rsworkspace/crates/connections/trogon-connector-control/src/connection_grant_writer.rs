@@ -820,10 +820,11 @@ impl ConnectionGrantWriter {
             .await?;
         self.require_workload_facts_scope(scope, &facts)?;
         let now = self.clock.now();
+        let (connection_ref, proxy_binding_id) = workload::request_target(terms)?;
         let request = FileImportGrantRequest {
             grant_id: request.grant_id.clone(),
-            connection_ref: types::ConnectionRef::default(),
-            proxy_binding_id: types::ProxyBindingId::default(),
+            connection_ref,
+            proxy_binding_id,
             purpose: holder.purpose.as_known().ok_or(WorkloadGrantError::WrongPurpose)?,
             provider_account: holder.provider_account.as_option().cloned(),
             expires_at: request.expires_at.clone(),

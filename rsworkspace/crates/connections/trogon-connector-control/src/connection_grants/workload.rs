@@ -169,6 +169,7 @@ pub fn decide_file_import_grant(
     }
     validate_caller(facts, caller, now)?;
     validate_connection(facts)?;
+    validate_request_target(facts, request)?;
     let provider_account = checked_provider_account(facts, request)?;
     let permit = facts.permit.as_ref().ok_or(WorkloadGrantError::PermitMissing)?;
     validate_permit(facts, permit)?;
@@ -243,10 +244,11 @@ pub fn validate_file_import_grant(
 ) -> Result<(), WorkloadGrantError> {
     let holder = workload_holder(existing).ok_or(WorkloadGrantError::NotWorkloadHeld)?;
     require_same_caller(existing, caller)?;
+    let (connection_ref, proxy_binding_id) = request_target(existing)?;
     let request = FileImportGrantRequest {
         grant_id: types::ConnectionGrantId::default(),
-        connection_ref: types::ConnectionRef::default(),
-        proxy_binding_id: types::ProxyBindingId::default(),
+        connection_ref,
+        proxy_binding_id,
         purpose: holder.purpose.as_known().ok_or(WorkloadGrantError::WrongPurpose)?,
         provider_account: holder.provider_account.as_option().cloned(),
         expires_at: existing
@@ -290,6 +292,36 @@ pub(crate) fn workload_holder(terms: &v1::ConnectionGrantTerms) -> Option<&v1::W
         Some(v1::connection_grant_terms::Holder::Workload(holder)) => Some(holder),
         _ => None,
     }
+}
+
+pub(crate) fn request_target(
+    terms: &v1::ConnectionGrantTerms,
+) -> Result<(types::ConnectionRef, types::ProxyBindingId), WorkloadGrantError> {
+    let connection_ref = terms
+        .connection_ref
+        .as_option()
+        .cloned()
+        .ok_or(WorkloadGrantError::ConnectionTargetMismatch)?;
+    let proxy_binding_id = terms
+        .proxy_binding
+        .as_option()
+        .and_then(|binding| binding.binding_id.as_option())
+        .cloned()
+        .ok_or(WorkloadGrantError::BindingTargetMismatch)?;
+    Ok((connection_ref, proxy_binding_id))
+}
+
+fn validate_request_target(
+    facts: &WorkloadGrantFacts,
+    request: &FileImportGrantRequest,
+) -> Result<(), WorkloadGrantError> {
+    if facts.connection.connection_ref != request.connection_ref {
+        return Err(WorkloadGrantError::ConnectionTargetMismatch);
+    }
+    if facts.proxy_binding.binding_id.as_option() != Some(&request.proxy_binding_id) {
+        return Err(WorkloadGrantError::BindingTargetMismatch);
+    }
+    Ok(())
 }
 
 fn validate_caller(
@@ -379,6 +411,9 @@ fn validate_connection(facts: &WorkloadGrantFacts) -> Result<(), WorkloadGrantEr
 fn validate_permit(facts: &WorkloadGrantFacts, permit: &WorkloadPermitFacts) -> Result<(), WorkloadGrantError> {
     validate_owner(facts)?;
     if !permit_names_files(permit) {
+        return Err(WorkloadGrantError::PermitSubjectMismatch);
+    }
+    if permit.rule_ref.subject.as_option() != Some(&permit.subject) {
         return Err(WorkloadGrantError::PermitSubjectMismatch);
     }
     if !permit.purposes.contains(&WorkloadPurpose::FileImport) {
