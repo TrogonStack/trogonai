@@ -25,8 +25,8 @@ use trogon_files_domain::domain::{
 use trogon_files_domain::{FileImportAuthorizer, FilesPrincipals};
 use trogon_files_service::client::{CommandOutcome, FilesClient, ImportLookup};
 use trogon_files_service::constants::{
-    FILES_EVENTS_STREAM, FILES_LAST_DELIVERY_BUCKET, FILES_SUBJECT_PREFIX, FILES_WORKER_CONSUMER, MAX_DELIVER,
-    SWEEP_OPEN_KEY_PREFIX,
+    FILES_EVENT_SUBJECT_PREFIX, FILES_EVENTS_STREAM, FILES_LAST_DELIVERY_BUCKET, FILES_SUBJECT_PREFIX,
+    FILES_WORKER_CONSUMER, MAX_DELIVER, SWEEP_OPEN_KEY_PREFIX,
 };
 use trogon_files_service::fetcher::{FakeFetcher, FetchError, FetchRequest, FetchedFile, Fetcher};
 use trogon_files_service::host::FilesHost;
@@ -512,6 +512,38 @@ async fn a_malformed_query_payload_is_an_invalid_request() {
     assert_eq!(status.code, Code::INVALID_ARGUMENT as i32);
     let info = find_detail::<ErrorInfo>(&status).expect("an ErrorInfo");
     assert_eq!(info.reason, "QUERY_REQUEST_MALFORMED");
+}
+
+#[tokio::test]
+async fn a_files_stream_that_permits_direct_reads_is_refused() {
+    let server = JetStreamTestServer::start_with_atomic_batches().await;
+    let js = async_nats::jetstream::new(server.client().await);
+    js.create_stream(async_nats::jetstream::stream::Config {
+        name: FILES_EVENTS_STREAM.to_owned(),
+        subjects: vec![format!("{FILES_EVENT_SUBJECT_PREFIX}.>")],
+        allow_atomic_publish: true,
+        allow_direct: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let policy = RedeliveryPolicy::v1().unwrap();
+
+    let Err(error) = topology::provision(&js, &policy).await else {
+        panic!("a stream that permits direct reads must not open");
+    };
+
+    assert!(
+        matches!(
+            error,
+            TopologyError::DirectReadsEnabled {
+                allow_direct: true,
+                mirror_direct: false,
+                ..
+            }
+        ),
+        "{error}"
+    );
 }
 
 #[tokio::test]

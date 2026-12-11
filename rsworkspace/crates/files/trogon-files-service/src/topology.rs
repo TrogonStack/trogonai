@@ -92,6 +92,15 @@ pub enum TopologyError {
         expected: String,
         actual: String,
     },
+    #[error(
+        "events stream '{stream}' permits direct reads (allow_direct={allow_direct}, mirror_direct={mirror_direct}); \
+         GetFileImport must read the stream leader at its current position"
+    )]
+    DirectReadsEnabled {
+        stream: &'static str,
+        allow_direct: bool,
+        mirror_direct: bool,
+    },
 }
 
 /// The subject JetStream publishes a worker consumer's max-deliveries
@@ -118,6 +127,25 @@ pub fn events_stream_config() -> Result<stream::Config, TopologyError> {
         config,
         DuplicateWindow::try_new(EVENTS_DUPLICATE_WINDOW)?,
     )?)
+}
+
+/// Refuses an existing Files stream that would let a query read a replica.
+///
+/// `ensure_stream` checks the fields append correctness needs; a direct read
+/// is a query-correctness field, so the Files topology checks it here. A
+/// stream provisioned with `allow_direct` or `mirror_direct` could answer
+/// from a replica behind the leader, which is exactly what the query's
+/// current-position guarantee rules out.
+fn ensure_leader_only_reads(events: &stream::Stream) -> Result<(), TopologyError> {
+    let config = &events.cached_info().config;
+    if config.allow_direct || config.mirror_direct {
+        return Err(TopologyError::DirectReadsEnabled {
+            stream: FILES_EVENTS_STREAM,
+            allow_direct: config.allow_direct,
+            mirror_direct: config.mirror_direct,
+        });
+    }
+    Ok(())
 }
 
 pub fn worker_consumer_config(policy: &RedeliveryPolicy) -> consumer::pull::Config {
@@ -268,6 +296,7 @@ async fn open_last_deliveries(js: &jetstream::Context, drift: ConsumerDrift) -> 
 /// creating whatever is missing.
 pub async fn open_files(js: &jetstream::Context) -> Result<FilesTopology, TopologyError> {
     let events = ensure_stream(js, events_stream_config()?).await?;
+    ensure_leader_only_reads(&events)?;
     let snapshots = ensure_bucket(
         js,
         kv::Config {
