@@ -151,6 +151,8 @@ struct WorkerConsumer {
     max_deliver: Option<u64>,
     /// The stream sequence of the last event the consumer delivered.
     passed_seq: u64,
+    /// The consumer sequence of the last delivery the consumer made.
+    delivered_seq: u64,
 }
 
 impl WorkerConsumer {
@@ -159,6 +161,11 @@ impl WorkerConsumer {
     /// from under a lower `max_deliver` than it has now, is not.
     fn exhausted_by(&self, delivered: u64, at: DateTime<Utc>) -> bool {
         at >= self.created && self.max_deliver.is_some_and(|max_deliver| delivered >= max_deliver)
+    }
+
+    /// Whether this consumer never made the delivery with `consumer_seq`.
+    fn never_delivered(&self, consumer_seq: u64) -> bool {
+        consumer_seq > self.delivered_seq
     }
 }
 
@@ -516,7 +523,8 @@ impl<C: EpochClock> Sweeper<C> {
 
     /// The last-delivery record of `candidate`, if the current worker
     /// consumer has no delivery of it left. A record the consumer outlived
-    /// is dropped: one older than the consumer, or one written under a lower
+    /// is dropped: one naming a delivery the current consumer never made,
+    /// one older than the consumer, or one written under a lower
     /// `max_deliver` than the consumer has now.
     async fn last_delivery(
         &self,
@@ -535,6 +543,17 @@ impl<C: EpochClock> Sweeper<C> {
                 return Ok(None);
             }
         };
+        // The consumer is read again before dropping the record: a worker of
+        // the current consumer may have written it after `consumer` was read.
+        if consumer.never_delivered(recorded.record.consumer_seq)
+            && self
+                .worker_consumer()
+                .await?
+                .never_delivered(recorded.record.consumer_seq)
+        {
+            self.invalidate(&key, entry.revision).await;
+            return Ok(None);
+        }
         if !consumer.exhausted_by(recorded.record.delivered, recorded.recorded_at) {
             // The consumer the record names is gone or was given more
             // deliveries; the current one delivers the event again.
@@ -554,6 +573,7 @@ impl<C: EpochClock> Sweeper<C> {
             created: DateTime::<Utc>::from(std::time::SystemTime::from(info.created)),
             max_deliver: u64::try_from(info.config.max_deliver).ok(),
             passed_seq: info.delivered.stream_sequence,
+            delivered_seq: info.delivered.consumer_sequence,
         })
     }
 

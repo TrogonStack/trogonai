@@ -19,10 +19,13 @@ use trogon_files_domain::domain::{AttemptNumber, FileImportId};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastDelivery {
     /// The delivery count JetStream reported for the delivery the worker
-    /// took. The backstop trusts the record only while it is at least the
-    /// worker consumer's live `max_deliver`, so raising that limit in place
-    /// voids the records written under the old one.
+    /// took. The backstop acts on the record only while it is at least the
+    /// worker consumer's live `max_deliver`.
     pub delivered: u64,
+    /// The consumer sequence of that delivery. A record whose sequence the
+    /// live worker consumer never reached was written for a consumer it
+    /// replaced.
+    pub consumer_seq: u64,
 }
 
 /// A last-delivery record with the server time its entry was written at.

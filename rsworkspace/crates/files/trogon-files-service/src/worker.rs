@@ -87,6 +87,8 @@ pub struct ImportWorker<F, C> {
 pub struct Delivery {
     /// How many times JetStream delivered the message, this one included.
     pub delivered: u64,
+    /// The consumer sequence JetStream gave this delivery.
+    pub consumer_seq: u64,
     /// When fetching and storing must be done by.
     pub work_deadline: Instant,
 }
@@ -158,8 +160,11 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
 
     async fn process(&self, message: async_nats::jetstream::Message) {
         let received = Instant::now();
-        let delivered = match message.info() {
-            Ok(info) => u64::try_from(info.delivered).unwrap_or(u64::MAX),
+        let (delivered, consumer_seq) = match message.info() {
+            Ok(info) => (
+                u64::try_from(info.delivered).unwrap_or(u64::MAX),
+                info.consumer_sequence,
+            ),
             Err(error) => {
                 tracing::warn!(%error, "worker message carries no delivery info");
                 return;
@@ -168,6 +173,7 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
         let ack_wait = self.policy.ack_wait();
         let delivery = Delivery {
             delivered,
+            consumer_seq,
             work_deadline: received + ack_wait.saturating_sub(DELIVERY_RECORD_RESERVE),
         };
         let handled = tokio::time::timeout_at(
@@ -232,7 +238,10 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
         // raises its max-deliveries advisory. Naking here would only leave
         // the attempt unstarted, with no record either.
         if self.policy.is_last_delivery(delivered) {
-            let record = LastDelivery { delivered };
+            let record = LastDelivery {
+                delivered,
+                consumer_seq: delivery.consumer_seq,
+            };
             if let Err(error) = record.record(&self.last_deliveries, &file_import_id, attempt).await {
                 tracing::warn!(%error, "the backstop cannot see this last delivery");
             }

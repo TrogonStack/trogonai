@@ -398,9 +398,14 @@ fn transient() -> FetchError {
     }
 }
 
+/// The tests pull one worker delivery at most, so a delivery is the worker
+/// consumer's first.
+const CONSUMER_SEQ: u64 = 1;
+
 fn delivery(delivered: u64) -> Delivery {
     Delivery {
         delivered,
+        consumer_seq: CONSUMER_SEQ,
         work_deadline: tokio::time::Instant::now() + Duration::from_secs(30),
     }
 }
@@ -867,6 +872,7 @@ async fn a_fetch_that_outlives_the_ack_wait_naks_until_the_last_delivery_records
     harness.import("F0016", Some(4)).await;
     let short = |delivered| Delivery {
         delivered,
+        consumer_seq: CONSUMER_SEQ,
         work_deadline: tokio::time::Instant::now() + Duration::from_millis(300),
     };
 
@@ -904,6 +910,13 @@ async fn a_stored_outcome_after_another_one_is_acked_as_refused() {
         panic!("expected failed, got {response:?}");
     };
     assert_eq!(failed.reason, FetchFailureReason::NotFound.to_proto());
+}
+
+fn last_delivery_record() -> LastDelivery {
+    LastDelivery {
+        delivered: LAST,
+        consumer_seq: CONSUMER_SEQ,
+    }
 }
 
 fn advisory(stream_seq: u64) -> Vec<u8> {
@@ -973,7 +986,7 @@ async fn closing_an_attempt_drops_its_last_delivery_record_without_a_row() {
     let sweeper = harness.sweeper(SystemClock).await;
     sweeper.project().await.unwrap();
     let bucket = harness.last_deliveries().await;
-    LastDelivery { delivered: LAST }
+    last_delivery_record()
         .record(&bucket, &file_import_id, AttemptNumber::FIRST)
         .await
         .unwrap();
@@ -1112,7 +1125,7 @@ async fn the_backstop_abandons_a_last_delivery_no_worker_settled() {
     let file_import_id = harness.import("F0022", Some(4)).await;
     harness.take_worker_delivery().await;
     let clock = MovableClock::now();
-    LastDelivery { delivered: LAST }
+    last_delivery_record()
         .record(&harness.last_deliveries().await, &file_import_id, AttemptNumber::FIRST)
         .await
         .unwrap();
@@ -1138,7 +1151,7 @@ async fn the_backstop_drops_a_record_older_than_the_consumer() {
     let harness = Harness::start().await;
     let file_import_id = harness.import("F0023", Some(4)).await;
     let bucket = harness.last_deliveries().await;
-    LastDelivery { delivered: LAST }
+    last_delivery_record()
         .record(&bucket, &file_import_id, AttemptNumber::FIRST)
         .await
         .unwrap();
@@ -1170,7 +1183,7 @@ async fn the_backstop_drops_a_record_written_under_a_lower_max_deliver() {
     let harness = Harness::start().await;
     let file_import_id = harness.import("F0026", Some(4)).await;
     let bucket = harness.last_deliveries().await;
-    LastDelivery { delivered: LAST }
+    last_delivery_record()
         .record(&bucket, &file_import_id, AttemptNumber::FIRST)
         .await
         .unwrap();
@@ -1455,4 +1468,31 @@ async fn publish_undecodable(harness: &Harness, file_import_id: &FileImportId) {
         .unwrap()
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn the_backstop_drops_a_record_naming_a_delivery_the_consumer_never_made() {
+    let harness = Harness::start().await;
+    let file_import_id = harness.import("F0036", Some(4)).await;
+    harness.take_worker_delivery().await;
+    let bucket = harness.last_deliveries().await;
+    LastDelivery {
+        delivered: LAST,
+        consumer_seq: CONSUMER_SEQ + 1,
+    }
+    .record(&bucket, &file_import_id, AttemptNumber::FIRST)
+    .await
+    .unwrap();
+    let clock = MovableClock::now();
+    let sweeper = harness.sweeper(clock.clone()).await;
+
+    clock.advance(harness.policy.ack_wait() + harness.policy.margin() + Duration::from_secs(1));
+    let report = sweeper.tick().await.unwrap();
+
+    assert!(report.abandoned.is_empty(), "{report:?}");
+    let record = bucket
+        .get(last_delivery::key(file_import_id.as_str(), 1))
+        .await
+        .unwrap();
+    assert!(record.is_none());
 }
