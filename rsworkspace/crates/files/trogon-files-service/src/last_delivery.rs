@@ -10,21 +10,41 @@
 //! The record carries no time of its own: the backstop dates it by the
 //! server's timestamp on the bucket entry, so no worker clock is involved.
 
-use async_nats::jetstream::kv;
+use async_nats::jetstream::{consumer, kv};
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use trogon_files_domain::domain::{AttemptNumber, FileImportId};
 
+/// Which worker consumer made a delivery, told apart by when it was created:
+/// a recreated consumer restarts its sequences at 1, so only its creation
+/// time separates its deliveries from the ones of the consumer it replaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ConsumerIncarnation(DateTime<Utc>);
+
+impl ConsumerIncarnation {
+    pub fn of(info: &consumer::Info) -> Self {
+        Self(DateTime::<Utc>::from(std::time::SystemTime::from(info.created)))
+    }
+
+    pub fn created(&self) -> DateTime<Utc> {
+        self.0
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastDelivery {
+    /// The worker consumer that made the delivery. A record naming another
+    /// consumer than the live one was written for a consumer it replaced.
+    pub consumer: ConsumerIncarnation,
     /// The delivery count JetStream reported for the delivery the worker
     /// took. The backstop acts on the record only while it is at least the
     /// worker consumer's live `max_deliver`.
     pub delivered: u64,
     /// The consumer sequence of that delivery. A record whose sequence the
     /// live worker consumer never reached was written for a consumer it
-    /// replaced.
+    /// replaced, even when it names the live consumer.
     pub consumer_seq: u64,
 }
 

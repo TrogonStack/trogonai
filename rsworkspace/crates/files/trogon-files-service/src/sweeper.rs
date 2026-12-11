@@ -39,7 +39,7 @@ use crate::constants::{
     ADVISORY_RETRY, FILES_EVENTS_STREAM, FILES_OBJECT_BUCKET, FILES_WORKER_CONSUMER, OBJECT_SUBJECT_PREFIX,
     PROJECTION_BATCH, PROJECTION_ROW_RETRIES, SWEEP_CURSOR_KEY, SWEEP_OPEN_KEY_PREFIX,
 };
-use crate::last_delivery::{self, RecordedLastDelivery};
+use crate::last_delivery::{self, ConsumerIncarnation, RecordedLastDelivery};
 use crate::lifecycle::AttemptEvent;
 use crate::reader::{FileImportReader, ReadImportError};
 use crate::redelivery::RedeliveryPolicy;
@@ -174,7 +174,7 @@ enum EvidenceGap {
 
 /// The worker consumer as the backstop reads it.
 struct WorkerConsumer {
-    created: DateTime<Utc>,
+    incarnation: ConsumerIncarnation,
     /// `None` when the consumer delivers without limit.
     max_deliver: Option<u64>,
     /// The stream sequence of the last event the consumer delivered.
@@ -187,7 +187,7 @@ impl WorkerConsumer {
     /// Whether evidence reported at `at` predates this consumer, and so
     /// belongs to a consumer it replaced.
     fn predates(&self, at: DateTime<Utc>) -> bool {
-        at < self.created
+        at < self.incarnation.created()
     }
 
     /// Whether this consumer never made the delivery with `consumer_seq`.
@@ -582,8 +582,9 @@ impl<C: EpochClock> Sweeper<C> {
 
     /// What the last-delivery record of `candidate` shows: whether the
     /// current worker consumer has no delivery of it left. A record a replaced consumer
-    /// left is dropped: one older than the current consumer, or one naming a
-    /// delivery the current consumer never made. A record written under a
+    /// left is dropped: one older than the current consumer, one naming
+    /// another consumer, or one naming a delivery the current consumer never
+    /// made. A record written under a
     /// lower `max_deliver` than the consumer has now is kept but not acted
     /// on: if its message is still in flight, the worker overwrites it at
     /// the new last delivery, and if it was exhausted, raising the limit
@@ -609,14 +610,14 @@ impl<C: EpochClock> Sweeper<C> {
             self.invalidate(&key, entry.revision).await;
             return Ok(LastDeliveryEvidence::Missing);
         }
-        // The consumer is read again before dropping the record: a worker of
-        // the current consumer may have written it after `consumer` was read.
-        if consumer.never_delivered(recorded.record.consumer_seq)
-            && self
-                .worker_consumer()
-                .await?
-                .never_delivered(recorded.record.consumer_seq)
-        {
+        // A recreated consumer restarts its sequences at 1, so a sequence
+        // alone cannot tell its deliveries from the replaced consumer's. The
+        // consumer is read again before dropping the record: a worker of the
+        // current consumer may have written it after `consumer` was read.
+        let replaced = |live: &WorkerConsumer| {
+            live.never_delivered(recorded.record.consumer_seq) || live.incarnation != recorded.record.consumer
+        };
+        if replaced(consumer) && replaced(&self.worker_consumer().await?) {
             self.invalidate(&key, entry.revision).await;
             return Ok(LastDeliveryEvidence::Missing);
         }
@@ -636,7 +637,7 @@ impl<C: EpochClock> Sweeper<C> {
             .await
             .map_err(|error| SweepError::Consumer(error.to_string()))?;
         Ok(WorkerConsumer {
-            created: DateTime::<Utc>::from(std::time::SystemTime::from(info.created)),
+            incarnation: ConsumerIncarnation::of(info),
             max_deliver: u64::try_from(info.config.max_deliver).ok(),
             passed_seq: info.delivered.stream_sequence,
             delivered_seq: info.delivered.consumer_sequence,

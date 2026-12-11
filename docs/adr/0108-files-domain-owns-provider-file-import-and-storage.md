@@ -526,7 +526,8 @@ can keep being delivered after its first delivery:
   one a worker still holds. The evidence is therefore written by the worker
   itself. When a delivery is the last one the consumer allows, the worker
   first records the delivery count and the consumer sequence JetStream
-  reported in a per-tenant key-value bucket keyed
+  reported, and the creation time of the consumer it pulls from, in a
+  per-tenant key-value bucket keyed
   `{file_import_id}.{attempt}`, then handles the
   delivery as usual. The record holds no clock reading of the worker: the
   delivery time is the NATS server's timestamp on the bucket entry. A
@@ -546,12 +547,17 @@ can keep being delivered after its first delivery:
   replaced consumer is deleted with an expected-revision delete, and so is a
   record that cannot be decoded. A record older than the consumer's creation
   time was written for an earlier incarnation of the consumer, which
-  delivers the event again. A record whose consumer sequence is past the
-  last one the current consumer delivered names a delivery that consumer
-  never made: a worker still holding a delivery of a deleted consumer wrote
-  it after the new one was created. The scan reads the consumer again
-  before deleting such a record, since a worker of the current consumer may
-  have written it after the first read.
+  delivers the event again. A record naming another creation time than the
+  current consumer's was written after the consumer was recreated, by a
+  worker that started before: a recreated consumer restarts its sequences at
+  1, so only that creation time tells its deliveries apart. Such a worker
+  keeps naming the consumer it started with until it restarts, so its
+  records are all deleted and the max-deliveries advisory alone closes those
+  attempts. A record whose consumer sequence is past the last one the
+  current consumer delivered names a delivery that consumer never made, and
+  is deleted too. The scan reads the consumer again before deleting either
+  record, since a worker of the current consumer may have written it after
+  the first read.
 
   Provisioning can also update the consumer in place, which keeps its
   creation time and sequences. A record whose delivery count is below the

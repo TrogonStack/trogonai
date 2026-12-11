@@ -39,7 +39,7 @@ use trogonai_proto::files::imports::state_v1alpha1 as state;
 use crate::client::{ClientError, CommandOutcome, FilesClient};
 use crate::constants::{DELIVERY_RECORD_RESERVE, FETCH_CAP};
 use crate::fetcher::{FetchError, FetchRequest, FetchedFile, Fetcher};
-use crate::last_delivery::{self, LastDelivery};
+use crate::last_delivery::{self, ConsumerIncarnation, LastDelivery};
 use crate::lifecycle::AttemptEvent;
 use crate::reader::FileImportReader;
 use crate::redelivery::RedeliveryPolicy;
@@ -85,6 +85,8 @@ pub struct ImportWorker<F, C> {
 /// One delivery of an event, as the worker handles it.
 #[derive(Debug, Clone, Copy)]
 pub struct Delivery {
+    /// The worker consumer that made the delivery.
+    pub consumer: ConsumerIncarnation,
     /// How many times JetStream delivered the message, this one included.
     pub delivered: u64,
     /// The consumer sequence JetStream gave this delivery.
@@ -142,6 +144,10 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
         consumer: PullConsumer,
         shutdown: impl Future<Output = ()>,
     ) -> Result<(), WorkerError> {
+        // A worker that outlives a recreate of its consumer keeps stamping
+        // the old incarnation, so the backstop drops its records and the
+        // max-deliveries advisory alone closes those attempts.
+        let incarnation = ConsumerIncarnation::of(consumer.cached_info());
         let messages = consumer.stream().max_messages_per_batch(FETCH_CAP).messages().await?;
         messages
             .take_until(shutdown)
@@ -149,7 +155,7 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
                 let worker = Arc::clone(&self);
                 async move {
                     match message {
-                        Ok(message) => worker.process(message).await,
+                        Ok(message) => worker.process(message, incarnation).await,
                         Err(error) => tracing::warn!(%error, "worker consumer delivered an error"),
                     }
                 }
@@ -158,7 +164,7 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
         Ok(())
     }
 
-    async fn process(&self, message: async_nats::jetstream::Message) {
+    async fn process(&self, message: async_nats::jetstream::Message, consumer: ConsumerIncarnation) {
         let received = Instant::now();
         let (delivered, consumer_seq) = match message.info() {
             Ok(info) => (
@@ -172,6 +178,7 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
         };
         let ack_wait = self.policy.ack_wait();
         let delivery = Delivery {
+            consumer,
             delivered,
             consumer_seq,
             work_deadline: received + ack_wait.saturating_sub(DELIVERY_RECORD_RESERVE),
@@ -239,6 +246,7 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
         // the attempt unstarted, with no record either.
         if self.policy.is_last_delivery(delivered) {
             let record = LastDelivery {
+                consumer: delivery.consumer,
                 delivered,
                 consumer_seq: delivery.consumer_seq,
             };

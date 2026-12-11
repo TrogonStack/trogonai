@@ -30,7 +30,7 @@ use trogon_files_service::constants::{
 };
 use trogon_files_service::fetcher::{FakeFetcher, FetchError, FetchRequest, FetchedFile, Fetcher};
 use trogon_files_service::host::FilesHost;
-use trogon_files_service::last_delivery::{self, LastDelivery};
+use trogon_files_service::last_delivery::{self, ConsumerIncarnation, LastDelivery};
 use trogon_files_service::reader::FileImportReader;
 use trogon_files_service::redelivery::RedeliveryPolicy;
 use trogon_files_service::subjects::FileImportSubjects;
@@ -234,6 +234,32 @@ impl Harness {
 
     /// Pulls the next worker delivery without settling it, the way a worker
     /// that took a message and then died leaves it.
+    /// The live worker consumer, as deliveries and records name it.
+    async fn worker_incarnation(&self) -> ConsumerIncarnation {
+        let mut consumer: async_nats::jetstream::consumer::PullConsumer =
+            self.files.events.get_consumer(FILES_WORKER_CONSUMER).await.unwrap();
+        ConsumerIncarnation::of(consumer.info().await.unwrap())
+    }
+
+    /// A delivery the live worker consumer made.
+    async fn delivery(&self, delivered: u64) -> Delivery {
+        Delivery {
+            consumer: self.worker_incarnation().await,
+            delivered,
+            consumer_seq: CONSUMER_SEQ,
+            work_deadline: tokio::time::Instant::now() + Duration::from_secs(30),
+        }
+    }
+
+    /// The record of the live worker consumer's last delivery.
+    async fn last_delivery_record(&self) -> LastDelivery {
+        LastDelivery {
+            consumer: self.worker_incarnation().await,
+            delivered: LAST,
+            consumer_seq: CONSUMER_SEQ,
+        }
+    }
+
     async fn take_worker_delivery(&self) {
         let consumer: async_nats::jetstream::consumer::PullConsumer =
             self.files.events.get_consumer(FILES_WORKER_CONSUMER).await.unwrap();
@@ -401,14 +427,6 @@ fn transient() -> FetchError {
 /// The tests pull one worker delivery at most, so a delivery is the worker
 /// consumer's first.
 const CONSUMER_SEQ: u64 = 1;
-
-fn delivery(delivered: u64) -> Delivery {
-    Delivery {
-        delivered,
-        consumer_seq: CONSUMER_SEQ,
-        work_deadline: tokio::time::Instant::now() + Duration::from_secs(30),
-    }
-}
 
 fn file_import_id(file_id: &str) -> FileImportId {
     let provider_ref = ProviderFileRef::SlackFile(SlackFileRef::new("T0001", file_id, None).unwrap());
@@ -751,8 +769,12 @@ async fn a_transient_fetch_failure_naks_until_the_last_delivery_records_it() {
         .await;
     harness.import("F0011", Some(4)).await;
 
-    let early = harness.deliver(&worker, &file_import_id, delivery(1)).await;
-    let last = harness.deliver(&worker, &file_import_id, delivery(LAST)).await;
+    let early = harness
+        .deliver(&worker, &file_import_id, harness.delivery(1).await)
+        .await;
+    let last = harness
+        .deliver(&worker, &file_import_id, harness.delivery(LAST).await)
+        .await;
 
     assert!(matches!(early, Disposition::Nak { .. }), "{early:?}");
     assert_eq!(
@@ -780,7 +802,9 @@ async fn an_early_delivery_leaves_no_last_delivery_record() {
         .await;
     harness.import("F0012", Some(4)).await;
 
-    harness.deliver(&worker, &file_import_id, delivery(1)).await;
+    harness
+        .deliver(&worker, &file_import_id, harness.delivery(1).await)
+        .await;
 
     let record = harness
         .last_deliveries()
@@ -802,8 +826,12 @@ async fn a_delivery_of_a_stored_attempt_is_acked_as_closed() {
         .await;
     harness.import("F0013", Some(4)).await;
 
-    let first = harness.deliver(&worker, &file_import_id, delivery(1)).await;
-    let duplicate = harness.deliver(&worker, &file_import_id, delivery(2)).await;
+    let first = harness
+        .deliver(&worker, &file_import_id, harness.delivery(1).await)
+        .await;
+    let duplicate = harness
+        .deliver(&worker, &file_import_id, harness.delivery(2).await)
+        .await;
 
     assert!(matches!(first, Disposition::Ack(Handled::Stored(_))), "{first:?}");
     assert_eq!(duplicate, Disposition::Ack(Handled::AttemptClosed));
@@ -823,8 +851,12 @@ async fn an_integrity_mismatch_naks_until_the_last_delivery_records_it() {
         .await;
     harness.import("F0014", Some(4)).await;
 
-    let early = harness.deliver(&worker, &file_import_id, delivery(1)).await;
-    let last = harness.deliver(&worker, &file_import_id, delivery(LAST)).await;
+    let early = harness
+        .deliver(&worker, &file_import_id, harness.delivery(1).await)
+        .await;
+    let last = harness
+        .deliver(&worker, &file_import_id, harness.delivery(LAST).await)
+        .await;
 
     assert!(matches!(early, Disposition::Nak { .. }), "{early:?}");
     assert_eq!(
@@ -852,8 +884,12 @@ async fn a_failed_put_naks_until_the_last_delivery_records_storage_unavailable()
     let worker = harness.worker_with(fetcher, gone, WORKER).await;
     harness.import("F0015", Some(4)).await;
 
-    let early = harness.deliver(&worker, &file_import_id, delivery(1)).await;
-    let last = harness.deliver(&worker, &file_import_id, delivery(LAST)).await;
+    let early = harness
+        .deliver(&worker, &file_import_id, harness.delivery(1).await)
+        .await;
+    let last = harness
+        .deliver(&worker, &file_import_id, harness.delivery(LAST).await)
+        .await;
 
     assert!(matches!(early, Disposition::Nak { .. }), "{early:?}");
     assert_eq!(
@@ -870,7 +906,9 @@ async fn a_fetch_that_outlives_the_ack_wait_naks_until_the_last_delivery_records
         .worker_with(HangingFetcher, harness.files.objects.clone(), WORKER)
         .await;
     harness.import("F0016", Some(4)).await;
+    let consumer = harness.worker_incarnation().await;
     let short = |delivered| Delivery {
+        consumer,
         delivered,
         consumer_seq: CONSUMER_SEQ,
         work_deadline: tokio::time::Instant::now() + Duration::from_millis(300),
@@ -899,7 +937,9 @@ async fn a_stored_outcome_after_another_one_is_acked_as_refused() {
         .await;
     harness.import("F0017", Some(4)).await;
 
-    let disposition = harness.deliver(&worker, &file_import_id, delivery(1)).await;
+    let disposition = harness
+        .deliver(&worker, &file_import_id, harness.delivery(1).await)
+        .await;
 
     assert!(
         matches!(disposition, Disposition::Ack(Handled::Refused(_))),
@@ -910,13 +950,6 @@ async fn a_stored_outcome_after_another_one_is_acked_as_refused() {
         panic!("expected failed, got {response:?}");
     };
     assert_eq!(failed.reason, FetchFailureReason::NotFound.to_proto());
-}
-
-fn last_delivery_record() -> LastDelivery {
-    LastDelivery {
-        delivered: LAST,
-        consumer_seq: CONSUMER_SEQ,
-    }
 }
 
 fn advisory(stream_seq: u64) -> Vec<u8> {
@@ -986,7 +1019,9 @@ async fn closing_an_attempt_drops_its_last_delivery_record_without_a_row() {
     let sweeper = harness.sweeper(SystemClock).await;
     sweeper.project().await.unwrap();
     let bucket = harness.last_deliveries().await;
-    last_delivery_record()
+    harness
+        .last_delivery_record()
+        .await
         .record(&bucket, &file_import_id, AttemptNumber::FIRST)
         .await
         .unwrap();
@@ -1017,9 +1052,13 @@ async fn the_worker_drops_the_last_delivery_record_of_a_closed_attempt() {
         .worker_with(fetcher, harness.files.objects.clone(), WORKER)
         .await;
     harness.import("F0032", Some(4)).await;
-    let first = harness.deliver(&worker, &file_import_id, delivery(1)).await;
+    let first = harness
+        .deliver(&worker, &file_import_id, harness.delivery(1).await)
+        .await;
 
-    let last = harness.deliver(&worker, &file_import_id, delivery(LAST)).await;
+    let last = harness
+        .deliver(&worker, &file_import_id, harness.delivery(LAST).await)
+        .await;
 
     assert!(matches!(first, Disposition::Ack(Handled::Stored(_))), "{first:?}");
     assert_eq!(last, Disposition::Ack(Handled::AttemptClosed));
@@ -1144,7 +1183,9 @@ async fn the_backstop_abandons_a_last_delivery_no_worker_settled() {
     let file_import_id = harness.import("F0022", Some(4)).await;
     harness.take_worker_delivery().await;
     let clock = MovableClock::now();
-    last_delivery_record()
+    harness
+        .last_delivery_record()
+        .await
         .record(&harness.last_deliveries().await, &file_import_id, AttemptNumber::FIRST)
         .await
         .unwrap();
@@ -1170,7 +1211,9 @@ async fn the_backstop_drops_a_record_older_than_the_consumer() {
     let harness = Harness::start().await;
     let file_import_id = harness.import("F0023", Some(4)).await;
     let bucket = harness.last_deliveries().await;
-    last_delivery_record()
+    harness
+        .last_delivery_record()
+        .await
         .record(&bucket, &file_import_id, AttemptNumber::FIRST)
         .await
         .unwrap();
@@ -1202,7 +1245,9 @@ async fn the_backstop_keeps_but_does_not_act_on_a_record_written_under_a_lower_m
     let harness = Harness::start().await;
     let file_import_id = harness.import("F0026", Some(4)).await;
     let bucket = harness.last_deliveries().await;
-    last_delivery_record()
+    harness
+        .last_delivery_record()
+        .await
         .record(&bucket, &file_import_id, AttemptNumber::FIRST)
         .await
         .unwrap();
@@ -1224,7 +1269,9 @@ async fn the_backstop_reports_an_attempt_recorded_under_a_lower_max_deliver_apar
     let harness = Harness::start().await;
     let file_import_id = harness.import("F0040", Some(4)).await;
     let bucket = harness.last_deliveries().await;
-    last_delivery_record()
+    harness
+        .last_delivery_record()
+        .await
         .record(&bucket, &file_import_id, AttemptNumber::FIRST)
         .await
         .unwrap();
@@ -1280,7 +1327,9 @@ async fn the_backstop_abandons_after_the_worker_records_its_last_delivery() {
     harness.import("F0027", Some(4)).await;
     harness.take_worker_delivery().await;
 
-    let last = harness.deliver(&worker, &file_import_id, delivery(LAST)).await;
+    let last = harness
+        .deliver(&worker, &file_import_id, harness.delivery(LAST).await)
+        .await;
     let clock = MovableClock::now();
     let sweeper = harness.sweeper(clock.clone()).await;
     let early = sweeper.tick().await.unwrap();
@@ -1345,8 +1394,12 @@ async fn a_delivery_whose_stream_this_version_cannot_fold_is_naked() {
         .worker_with(FakeFetcher::new(), harness.files.objects.clone(), WORKER)
         .await;
 
-    let early = harness.deliver(&worker, &file_import_id, delivery(1)).await;
-    let last = harness.deliver(&worker, &file_import_id, delivery(LAST)).await;
+    let early = harness
+        .deliver(&worker, &file_import_id, harness.delivery(1).await)
+        .await;
+    let last = harness
+        .deliver(&worker, &file_import_id, harness.delivery(LAST).await)
+        .await;
 
     assert!(matches!(early, Disposition::Nak { .. }), "{early:?}");
     assert!(matches!(last, Disposition::Nak { .. }), "{last:?}");
@@ -1370,7 +1423,9 @@ async fn a_delivery_whose_import_fields_this_version_cannot_read_is_naked() {
         .worker_with(FakeFetcher::new(), harness.files.objects.clone(), WORKER)
         .await;
 
-    let disposition = harness.deliver(&worker, &file_import_id, delivery(1)).await;
+    let disposition = harness
+        .deliver(&worker, &file_import_id, harness.delivery(1).await)
+        .await;
 
     assert!(matches!(disposition, Disposition::Nak { .. }), "{disposition:?}");
 }
@@ -1605,8 +1660,48 @@ async fn the_backstop_drops_a_record_naming_a_delivery_the_consumer_never_made()
     harness.take_worker_delivery().await;
     let bucket = harness.last_deliveries().await;
     LastDelivery {
+        consumer: harness.worker_incarnation().await,
         delivered: LAST,
         consumer_seq: CONSUMER_SEQ + 1,
+    }
+    .record(&bucket, &file_import_id, AttemptNumber::FIRST)
+    .await
+    .unwrap();
+    let clock = MovableClock::now();
+    let sweeper = harness.sweeper(clock.clone()).await;
+
+    clock.advance(harness.policy.ack_wait() + harness.policy.margin() + Duration::from_secs(1));
+    let report = sweeper.tick().await.unwrap();
+
+    assert!(report.abandoned.is_empty(), "{report:?}");
+    let record = bucket
+        .get(last_delivery::key(file_import_id.as_str(), 1))
+        .await
+        .unwrap();
+    assert!(record.is_none());
+}
+
+#[tokio::test]
+async fn the_backstop_drops_a_record_a_replaced_consumer_wrote_after_the_recreate() {
+    let harness = Harness::start().await;
+    let file_import_id = harness.import("F0041", Some(4)).await;
+    let replaced = harness.worker_incarnation().await;
+    let js = harness.js();
+    harness
+        .files
+        .events
+        .delete_consumer(FILES_WORKER_CONSUMER)
+        .await
+        .unwrap();
+    topology::provision(&js, &harness.policy).await.unwrap();
+    harness.take_worker_delivery().await;
+    // A worker that outlived the recreate records its own last delivery under
+    // a consumer sequence the new consumer has reached too.
+    let bucket = harness.last_deliveries().await;
+    LastDelivery {
+        consumer: replaced,
+        delivered: LAST,
+        consumer_seq: CONSUMER_SEQ,
     }
     .record(&bucket, &file_import_id, AttemptNumber::FIRST)
     .await
