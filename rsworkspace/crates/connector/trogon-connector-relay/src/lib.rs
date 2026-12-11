@@ -15,9 +15,15 @@
 //! key, admission proof, or broker response fails closed.
 
 pub mod acquisition;
+pub mod client;
 pub mod execution;
 pub mod journal;
 pub mod linear;
+
+pub use client::{
+    HttpsRelayTransport, RelayClientError, RelayConfirmationKey, RelayFetch, RelayFetchClient, RelayFetchResponse,
+    RelayRequestError, RelayTransport, RelayTransportError, SignedRelayRequest,
+};
 
 pub use acquisition::{
     AcquireCredentialRequest, AcquisitionClientError, AcquisitionOutcome, BrokerAcquisitionClient,
