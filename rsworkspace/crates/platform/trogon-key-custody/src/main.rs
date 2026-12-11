@@ -1,5 +1,3 @@
-#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
-
 //! Standalone Key Custody process.
 
 use std::path::PathBuf;
