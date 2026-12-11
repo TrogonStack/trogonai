@@ -1,7 +1,7 @@
 use buffa::MessageField;
 use trogonai_proto::connections::types::v1alpha1::{ApiDestinationId, ProjectOwner, ProxyBindingId};
 use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
-use trogonai_proto::policy::connection_permissions::v1alpha1::{ConnectionCeiling, connection_target};
+use trogonai_proto::policy::connection_permissions::v1alpha1::{ConnectionCeiling, WorkloadPurpose, connection_target};
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, policy_subject};
 
@@ -21,9 +21,9 @@ fn digest(byte: u8) -> types::Digest {
     }
 }
 
-fn account(value: &str) -> ProviderIdentityComponent {
-    ProviderIdentityComponent {
-        value: value.to_owned(),
+fn account(value: &str) -> ProviderAccountRef {
+    ProviderAccountRef {
+        account: Some(types::provider_account_ref::Account::SlackTeamId(value.to_owned())),
     }
 }
 
@@ -36,8 +36,8 @@ fn parent() -> types::ProjectResourceParent {
     }
 }
 
-fn registration() -> RegistrationBinding {
-    RegistrationBinding {
+fn principal() -> WorkloadPrincipal {
+    WorkloadPrincipal {
         spiffe_id: "spiffe://example.test/ns/files/sa/worker".to_owned(),
         tenant: "tenant-a".to_owned(),
         project: "files-project".to_owned(),
@@ -48,7 +48,7 @@ fn registration() -> RegistrationBinding {
 
 fn caller() -> WorkloadCaller {
     WorkloadCaller {
-        registration: registration(),
+        principal: principal(),
         registration_expires_at: timestamp(10_000),
         confirmation_key_thumbprint: digest(9),
     }
@@ -147,7 +147,7 @@ fn person_owner() -> ConnectionOwner {
 fn base_permit() -> WorkloadPermitFacts {
     WorkloadPermitFacts {
         subject: PolicySubject {
-            subject: Some(policy_subject::Subject::WorkloadRole(WorkloadRole::Files.into())),
+            subject: Some(policy_subject::Subject::Workload(WorkloadRole::Files.into())),
         },
         target: ConnectionTarget {
             target: Some(connection_target::Target::ConnectionId(Box::new(types::ConnectionId {
@@ -160,7 +160,7 @@ fn base_permit() -> WorkloadPermitFacts {
         rule_ref: PolicyRuleRef {
             kind: PolicyRuleKind::ConnectionPermission.into(),
             subject: MessageField::some(PolicySubject {
-                subject: Some(policy_subject::Subject::WorkloadRole(WorkloadRole::Files.into())),
+                subject: Some(policy_subject::Subject::Workload(WorkloadRole::Files.into())),
             }),
             stream_revision: 7,
         },
@@ -208,8 +208,8 @@ fn now() -> Timestamp {
 #[test]
 fn issuance_binds_the_caller_and_release_rules() {
     let terms = decide_file_import_grant(&base_facts(), &caller(), &base_request(), &now()).unwrap();
-    let holder = terms.workload_holder().unwrap();
-    assert_eq!(holder.workload.as_option(), Some(&registration()));
+    let holder = workload_holder(&terms).unwrap();
+    assert_eq!(holder.principal.as_option(), Some(&principal()));
     assert_eq!(holder.purpose.as_known(), Some(WorkloadPurpose::FileImport));
     assert_eq!(holder.provider_account.as_option(), Some(&account("T123")));
     assert_eq!(terms.confirmation_key_thumbprint.as_option(), Some(&digest(9)));
@@ -237,7 +237,7 @@ fn renewal_extends_expiry_and_refuses_another_replica() {
     assert_eq!(renewed.expires_at.as_option(), Some(&timestamp(1_400)));
 
     let mut other = caller();
-    other.registration.spiffe_id = "spiffe://example.test/ns/files/sa/worker-2".to_owned();
+    other.principal.spiffe_id = "spiffe://example.test/ns/files/sa/worker-2".to_owned();
     assert_eq!(
         renew_file_import_grant(&existing, &base_facts(), &other, &renewal, &timestamp(1_100)),
         Err(WorkloadGrantError::CallerMismatch)
@@ -299,7 +299,7 @@ fn anonymous_connections_carry_no_provider_account() {
         ..base_request()
     };
     let terms = decide_file_import_grant(&facts, &caller(), &request, &now()).unwrap();
-    assert!(terms.workload_holder().unwrap().provider_account.is_unset());
+    assert!(workload_holder(&terms).unwrap().provider_account.is_unset());
 
     facts.connection.provider_account = Some(account("T123"));
     assert_eq!(
@@ -329,7 +329,7 @@ fn refuses_a_missing_or_mismatched_permit() {
     let mut facts = base_facts();
     let mut permit = base_permit();
     permit.subject = PolicySubject {
-        subject: Some(policy_subject::Subject::WorkloadRole(WorkloadRole::Agent.into())),
+        subject: Some(policy_subject::Subject::Workload(WorkloadRole::Agent.into())),
     };
     facts.permit = Some(permit);
     assert_eq!(
@@ -685,7 +685,7 @@ fn a_permit_ceiling_without_overlap_refuses_issuance() {
 }
 
 #[test]
-fn expiry_is_bounded_by_five_minutes_and_the_registration() {
+fn expiry_is_bounded_by_five_minutes_and_the_principal() {
     let mut request = base_request();
     request.expires_at = timestamp(1_301);
     assert_eq!(
@@ -717,7 +717,6 @@ fn only_workload_reasons_revoke_a_workload_grant() {
     for reason in [
         v1::ConnectionGrantRevocationReason::ConnectionRevoked,
         v1::ConnectionGrantRevocationReason::PermitRemoved,
-        v1::ConnectionGrantRevocationReason::WorkloadRegistrationEnded,
     ] {
         assert_eq!(validate_workload_revocation(reason), Ok(()));
     }

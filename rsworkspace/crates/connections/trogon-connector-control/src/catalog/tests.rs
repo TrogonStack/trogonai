@@ -1,5 +1,6 @@
 use super::*;
 use buffa::MessageField;
+use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 
 fn digest(bytes: &[u8]) -> types::Digest {
     types::Digest {
@@ -27,7 +28,7 @@ fn definition() -> v1::ConnectorDefinition {
     }
 }
 
-fn file_import_definition(method: types::HttpMethod, destination_id: &str) -> v1::ConnectorDefinition {
+fn file_import_definition(method: types::HttpMethod) -> v1::ConnectorDefinition {
     let upstream = trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost {
         host: "api.example.invalid".to_owned(),
         port: 443,
@@ -41,21 +42,16 @@ fn file_import_definition(method: types::HttpMethod, destination_id: &str) -> v1
         authentication: Some(v1::__buffa::oneof::api_destination::Authentication::Anonymous(
             Box::default(),
         )),
+        file_import_rules: MessageField::some(types::HttpRequestRestrictions {
+            rules: vec![types::HttpRequestRule {
+                host: MessageField::some(upstream),
+                methods: vec![method.into()],
+                path_prefix: "/api/".to_owned(),
+            }],
+        }),
     };
     let proxy = v1::ProxyProfile {
         api_destinations: vec![destination],
-        file_import_rules: vec![v1::FileImportRules {
-            api_destination_id: MessageField::some(types::ApiDestinationId {
-                value: destination_id.to_owned(),
-            }),
-            http_requests: MessageField::some(types::HttpRequestRestrictions {
-                rules: vec![types::HttpRequestRule {
-                    host: MessageField::some(upstream),
-                    methods: vec![method.into()],
-                    path_prefix: "/api/".to_owned(),
-                }],
-            }),
-        }],
         ..Default::default()
     };
     v1::ConnectorDefinition {
@@ -67,15 +63,32 @@ fn file_import_definition(method: types::HttpMethod, destination_id: &str) -> v1
 #[test]
 fn file_import_rules_require_a_declared_get_only_destination() {
     assert_eq!(
-        validate_file_import_rules(&file_import_definition(types::HttpMethod::Get, "api")),
+        validate_file_import_rules(&file_import_definition(types::HttpMethod::Get)),
         Ok(())
     );
     assert!(matches!(
-        validate_file_import_rules(&file_import_definition(types::HttpMethod::Post, "api")),
+        validate_file_import_rules(&file_import_definition(types::HttpMethod::Post)),
         Err(ConnectorReleaseDecideError::InvalidDefinition(_))
     ));
+
+    let mut definition = file_import_definition(types::HttpMethod::Get);
+    let destination = definition
+        .proxy
+        .as_option_mut()
+        .and_then(|proxy| proxy.api_destinations.first_mut())
+        .unwrap();
+    destination.file_import_rules = MessageField::some(types::HttpRequestRestrictions {
+        rules: vec![types::HttpRequestRule {
+            host: MessageField::some(EgressHost {
+                host: "evil.example.invalid".to_owned(),
+                port: 443,
+            }),
+            methods: vec![types::HttpMethod::Get.into()],
+            path_prefix: "/api/".to_owned(),
+        }],
+    });
     assert!(matches!(
-        validate_file_import_rules(&file_import_definition(types::HttpMethod::Get, "missing")),
+        validate_file_import_rules(&definition),
         Err(ConnectorReleaseDecideError::InvalidDefinition(_))
     ));
 }

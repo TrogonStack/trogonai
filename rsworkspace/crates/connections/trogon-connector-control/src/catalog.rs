@@ -172,41 +172,22 @@ fn validate_file_import_rules(definition: &v1::ConnectorDefinition) -> Result<()
     let Some(proxy) = definition.proxy.as_option() else {
         return Ok(());
     };
-    let mut destinations = std::collections::BTreeSet::new();
-    for rule in &proxy.file_import_rules {
-        let destination_id = rule
-            .api_destination_id
-            .as_option()
-            .map(|id| id.value.as_str())
-            .unwrap_or_default();
-        if destination_id.is_empty() || !destinations.insert(destination_id.to_owned()) {
+    for destination in &proxy.api_destinations {
+        let Some(restrictions) = destination.file_import_rules.as_option() else {
+            continue;
+        };
+        if restrictions.rules.is_empty() {
             return Err(ConnectorReleaseDecideError::InvalidDefinition(
-                "FILE_IMPORT rules must name unique, nonempty API destinations".to_owned(),
+                "FILE_IMPORT rules must carry at least one request rule".to_owned(),
             ));
         }
-        let destination = proxy
-            .api_destinations
-            .iter()
-            .find(|destination| destination.id.as_option() == rule.api_destination_id.as_option())
-            .ok_or_else(|| {
-                ConnectorReleaseDecideError::InvalidDefinition(
-                    "FILE_IMPORT rules must name a declared API destination".to_owned(),
-                )
-            })?;
-        let restrictions = rule
-            .http_requests
-            .as_option()
-            .filter(|restrictions| !restrictions.rules.is_empty())
-            .ok_or_else(|| {
-                ConnectorReleaseDecideError::InvalidDefinition(
-                    "FILE_IMPORT rules must carry at least one request rule".to_owned(),
-                )
-            })?;
         for request in &restrictions.rules {
             if request.host.as_option() != destination.upstream.as_option()
                 || request.methods.len() != 1
                 || request.methods[0].as_known() != Some(types::HttpMethod::Get)
                 || !request.path_prefix.starts_with('/')
+                || request.path_prefix.contains('?')
+                || request.path_prefix.contains('#')
             {
                 return Err(ConnectorReleaseDecideError::InvalidDefinition(
                     "FILE_IMPORT rules must be GET-only on the binding host".to_owned(),

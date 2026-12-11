@@ -8,11 +8,11 @@ use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
 use trogonai_proto::connections::grants::v1alpha1 as v1;
 use trogonai_proto::connections::types::v1alpha1::{
-    self as types, ConnectionOwner, ConnectionUseMode, HttpMethod, ProviderIdentityComponent, WorkloadPurpose,
+    self as types, ConnectionOwner, ConnectionUseMode, HttpMethod, ProviderAccountRef,
 };
-use trogonai_proto::platform::workload_identity::v1alpha1::{RegistrationBinding, WorkloadRole};
+use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
 use trogonai_proto::policy::connection_permissions::v1alpha1::{
-    ConnectionCeiling, ConnectionTarget, connection_target,
+    ConnectionCeiling, ConnectionTarget, WorkloadPurpose, connection_target,
 };
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleRef, PolicySubject, policy_subject};
 
@@ -85,7 +85,7 @@ pub enum WorkloadGrantError {
 /// proof key registered with it. It is never decoded from request data.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkloadCaller {
-    pub registration: RegistrationBinding,
+    pub principal: WorkloadPrincipal,
     pub registration_expires_at: Timestamp,
     pub confirmation_key_thumbprint: types::Digest,
 }
@@ -94,7 +94,7 @@ pub struct WorkloadCaller {
 pub struct FileImportGrantRequest {
     pub grant_id: types::ConnectionGrantId,
     pub purpose: WorkloadPurpose,
-    pub provider_account: Option<ProviderIdentityComponent>,
+    pub provider_account: Option<ProviderAccountRef>,
     pub expires_at: Timestamp,
 }
 
@@ -115,7 +115,7 @@ pub struct WorkloadConnectionFacts {
     pub authorization_generation: u64,
     pub active: bool,
     pub anonymous: bool,
-    pub provider_account: Option<ProviderIdentityComponent>,
+    pub provider_account: Option<ProviderAccountRef>,
     pub granted_scopes: Vec<types::ProviderScope>,
 }
 
@@ -186,7 +186,7 @@ pub fn decide_file_import_grant(
         mcp_binding: MessageField::none(),
         holder: Some(
             v1::WorkloadHolder {
-                workload: MessageField::some(caller.registration.clone()),
+                principal: MessageField::some(caller.principal.clone()),
                 purpose: request.purpose.into(),
                 provider_account: provider_account.into(),
             }
@@ -202,7 +202,7 @@ pub fn renew_file_import_grant(
     request: &FileImportGrantRequest,
     now: &Timestamp,
 ) -> Result<v1::ConnectionGrantTerms, WorkloadGrantError> {
-    let holder = existing.workload_holder().ok_or(WorkloadGrantError::NotWorkloadHeld)?;
+    let holder = workload_holder(existing).ok_or(WorkloadGrantError::NotWorkloadHeld)?;
     if holder.purpose.as_known() != Some(WorkloadPurpose::FileImport) {
         return Err(WorkloadGrantError::WrongPurpose);
     }
@@ -235,7 +235,7 @@ pub fn validate_file_import_grant(
     caller: &WorkloadCaller,
     now: &Timestamp,
 ) -> Result<(), WorkloadGrantError> {
-    let holder = existing.workload_holder().ok_or(WorkloadGrantError::NotWorkloadHeld)?;
+    let holder = workload_holder(existing).ok_or(WorkloadGrantError::NotWorkloadHeld)?;
     require_same_caller(existing, caller)?;
     let request = FileImportGrantRequest {
         grant_id: types::ConnectionGrantId::default(),
@@ -257,9 +257,7 @@ pub fn validate_file_import_grant(
 pub fn validate_workload_revocation(reason: v1::ConnectionGrantRevocationReason) -> Result<(), WorkloadGrantError> {
     if matches!(
         reason,
-        v1::ConnectionGrantRevocationReason::ConnectionRevoked
-            | v1::ConnectionGrantRevocationReason::PermitRemoved
-            | v1::ConnectionGrantRevocationReason::WorkloadRegistrationEnded
+        v1::ConnectionGrantRevocationReason::ConnectionRevoked | v1::ConnectionGrantRevocationReason::PermitRemoved
     ) {
         Ok(())
     } else {
@@ -271,8 +269,8 @@ pub(crate) fn require_same_caller(
     existing: &v1::ConnectionGrantTerms,
     caller: &WorkloadCaller,
 ) -> Result<(), WorkloadGrantError> {
-    let holder = existing.workload_holder().ok_or(WorkloadGrantError::NotWorkloadHeld)?;
-    if holder.workload.as_option() != Some(&caller.registration)
+    let holder = workload_holder(existing).ok_or(WorkloadGrantError::NotWorkloadHeld)?;
+    if holder.principal.as_option() != Some(&caller.principal)
         || existing.confirmation_key_thumbprint.as_option() != Some(&caller.confirmation_key_thumbprint)
     {
         return Err(WorkloadGrantError::CallerMismatch);
@@ -280,26 +278,34 @@ pub(crate) fn require_same_caller(
     Ok(())
 }
 
+pub(crate) fn workload_holder(terms: &v1::ConnectionGrantTerms) -> Option<&v1::WorkloadHolder> {
+    match terms.holder.as_ref() {
+        Some(v1::connection_grant_terms::Holder::Workload(holder)) => Some(holder),
+        _ => None,
+    }
+}
+
 fn validate_caller(
     facts: &WorkloadGrantFacts,
     caller: &WorkloadCaller,
     now: &Timestamp,
 ) -> Result<(), WorkloadGrantError> {
-    let registration = &caller.registration;
-    if registration.role.as_known() != Some(WorkloadRole::Files)
-        || registration.spiffe_id.is_empty()
-        || registration.tenant.is_empty()
-        || registration.project.is_empty()
+    let principal = &caller.principal;
+    if principal.role.as_known() != Some(WorkloadRole::Files)
+        || principal.spiffe_id.is_empty()
+        || principal.tenant.is_empty()
+        || principal.project.is_empty()
+        || principal.application_id.is_some()
         || !timestamp_gt(&caller.registration_expires_at, now)
         || caller.confirmation_key_thumbprint.algorithm != "sha256"
         || caller.confirmation_key_thumbprint.value.len() != 32
     {
         return Err(WorkloadGrantError::RegistrationNotLive);
     }
-    if registration.tenant != facts.tenant_id {
+    if principal.tenant != facts.tenant_id {
         return Err(WorkloadGrantError::RegistrationTenantMismatch);
     }
-    if registration.project != facts.workload_project {
+    if principal.project != facts.workload_project {
         return Err(WorkloadGrantError::RegistrationProjectMismatch);
     }
     Ok(())
@@ -527,7 +533,7 @@ fn validate_release_rules(
 fn checked_provider_account(
     facts: &WorkloadGrantFacts,
     request: &FileImportGrantRequest,
-) -> Result<Option<ProviderIdentityComponent>, WorkloadGrantError> {
+) -> Result<Option<ProviderAccountRef>, WorkloadGrantError> {
     let account = match (
         &request.provider_account,
         &facts.connection.provider_account,
@@ -535,7 +541,7 @@ fn checked_provider_account(
     ) {
         (None, None, true) => Some(None),
         (Some(requested), Some(connection), false)
-            if !requested.value.is_empty() && requested.value == connection.value =>
+            if provider_account_ref_is_valid(requested) && requested == connection =>
         {
             Some(Some(requested.clone()))
         }
@@ -547,10 +553,18 @@ fn checked_provider_account(
     Ok(account.flatten())
 }
 
+pub(crate) fn provider_account_ref_is_valid(account: &ProviderAccountRef) -> bool {
+    match account.account.as_ref() {
+        Some(types::provider_account_ref::Account::SlackTeamId(team)) => !team.is_empty() && team.len() <= 128,
+        Some(types::provider_account_ref::Account::GithubInstallationId(installation)) => *installation > 0,
+        None => false,
+    }
+}
+
 fn permit_names_files(permit: &WorkloadPermitFacts) -> bool {
     matches!(
         permit.subject.subject.as_ref(),
-        Some(policy_subject::Subject::WorkloadRole(role))
+        Some(policy_subject::Subject::Workload(role))
             if role.as_known() == Some(WorkloadRole::Files)
     )
 }
