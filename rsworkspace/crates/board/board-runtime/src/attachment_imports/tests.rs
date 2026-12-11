@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use board_domain::board::{AccessContext, BoardAction, Grant, Grantee, Permission, Principal};
@@ -9,6 +10,7 @@ use board_domain::reactor::{ReactorEventCase, StepOutcome, v1 as reactor_v1};
 use board_domain::thread::{Attachment, Content, Labels, ThreadAction, ThreadCommand, ThreadState};
 use buffa::{MessageField, MessageName};
 use buffa_types::google::protobuf::Any;
+use trogon_decider::{EventEncode, EventType};
 use trogon_decider_nats::JetStreamStore;
 use trogon_decider_nats_server::{CommandEndpoint, SubjectPrefix, TenantPosition};
 use trogon_files_domain::constants::FILES_ERROR_DOMAIN;
@@ -23,7 +25,10 @@ use trogon_files_service::topology;
 use trogon_identity_types::PrincipalId;
 use trogon_std::env::ReadEnv;
 use trogonai_proto::board::threads::v1::__buffa::oneof::attachment::Source;
-use trogonai_proto::board::threads::v1::{AttachmentAvailability, ProviderSource};
+use trogonai_proto::board::threads::v1::{
+    AttachmentAvailability, ProviderSource, ThreadChange, ThreadEvent, TransferFenceDeclined,
+    transfer_fence_declined::Reason,
+};
 use trogonai_proto::files::imports::v1alpha1::{
     __buffa::oneof::file_import_status::Kind as StatusKind, FetchFailureReason, FileImportFailedStatus,
     FileImportPending, FileImportStatus, FileImportStoredStatus, GetFileImportRequest, GetFileImportResponse,
@@ -39,7 +44,7 @@ use uuid::Uuid;
 use super::client::{
     ConnectionResolver, FileImportClient, FilesStatusError, NatsFileImportClient, is_terminal_failure,
 };
-use super::constants::{FILES_EVENT_SUBJECT_PREFIX, INDEX_BUCKET};
+use super::constants::{BOARD_TRIGGER_CONSUMER, FILES_EVENT_SUBJECT_PREFIX, INDEX_BUCKET};
 use super::index::{FloorWrite, IndexKey};
 use super::{AttachmentImports, AttachmentSettle, is_decisive, provider_source};
 use crate::Store;
@@ -1441,6 +1446,57 @@ async fn board_commands_and_queries_interoperate_with_the_files_host() {
         trogonai_proto::google::rpc::Code::PermissionDenied as i32
     );
     assert_eq!(status.error_info().unwrap().reason, "PRINCIPAL_UNAUTHORIZED");
+}
+
+#[tokio::test]
+async fn trigger_replay_acknowledges_a_declined_transfer_fence() {
+    let (_server, store, who, imports, files) = harness().await;
+    let fence = ThreadEvent {
+        change: ThreadChange {
+            change: Some(
+                TransferFenceDeclined {
+                    transfer_id: "a".repeat(64),
+                    reason: Reason::Enrolled,
+                }
+                .into(),
+            ),
+        }
+        .into(),
+        ..Default::default()
+    };
+    let stream = store.tenant_store().stream();
+    let head = stream.get_info().await.unwrap().state.last_sequence;
+    assert!(
+        store
+            .seed_fixture_event(
+                head,
+                format!("trogonai.board.v1.events.{BOARD}.thread.{OTHER_THREAD}"),
+                fence.event_type().unwrap(),
+                &who.actor(),
+                fence.encode().unwrap(),
+            )
+            .await
+            .unwrap()
+    );
+    add_attachment(&store, &who, BOARD, THREAD, &provider_attachment(ATTACHMENT, "F1")).await;
+
+    drain_triggers(&imports).await;
+
+    assert_eq!(files.imports().len(), 1);
+    let consumer = stream
+        .get_consumer::<async_nats::jetstream::consumer::pull::Config>(BOARD_TRIGGER_CONSUMER)
+        .await
+        .unwrap();
+    let acknowledged = tokio::time::timeout(Duration::from_secs(2), async {
+        while consumer.get_info().await.unwrap().num_ack_pending != 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(
+        acknowledged.is_ok(),
+        "thread trigger deliveries remained unacknowledged"
+    );
 }
 
 #[tokio::test]
