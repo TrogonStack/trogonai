@@ -2,6 +2,7 @@ use buffa::MessageField;
 use trogon_decider::{EventData, EventDecode as _, EventDecodeOutcome, EventEncode as _, EventType as _, Evolve as _};
 use trogonai_proto::connections::types::v1alpha1::ConnectionId;
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
+use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
 use trogonai_proto::policy::connection_permissions::v1alpha1 as v1;
 use trogonai_proto::policy::subjects::v1alpha1::{PolicySubject, policy_subject};
 
@@ -84,8 +85,6 @@ fn replay(events: &[ConnectionPermissionEvent]) -> Result<ConnectionPermissionSt
 
 #[test]
 fn workload_subject_has_a_stable_stream_identity() {
-    use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
-
     let subject = PolicySubject {
         subject: Some(policy_subject::Subject::Workload(
             WorkloadRole::WORKLOAD_ROLE_FILES.into(),
@@ -99,9 +98,40 @@ fn workload_subject_has_a_stable_stream_identity() {
 }
 
 #[test]
-fn workload_policy_requires_a_purpose_and_agent_policy_forbids_it() {
-    use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
+fn non_files_workload_subjects_are_rejected_by_stream_and_replay() {
+    for role in [
+        WorkloadRole::WORKLOAD_ROLE_EGRESS_PROXY,
+        WorkloadRole::WORKLOAD_ROLE_AGENT,
+        WorkloadRole::WORKLOAD_ROLE_SUPERVISOR,
+    ] {
+        let subject = PolicySubject {
+            subject: Some(policy_subject::Subject::Workload(role.into())),
+        };
+        assert!(ConnectionPermissionStreamId::from_subject(&subject).is_err());
 
+        let mut policy = policy();
+        policy.permitted[0].workload_purposes = vec![v1::WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT.into()];
+        let event = ConnectionPermissionEvent(v1::ConnectionPermissionEvent {
+            event: Some(v1::connection_permission_event::Event::ConnectionPermissionInitialized(
+                Box::new(v1::ConnectionPermissionInitialized {
+                    subject: MessageField::some(subject.clone()),
+                    policy: MessageField::some(policy),
+                    provisioning_id: None,
+                    resource_parent: MessageField::some(v1::ConnectionPermissionParent {
+                        subject: MessageField::some(subject),
+                    }),
+                }),
+            )),
+        });
+        assert_eq!(
+            replay(&[event]).expect_err("non-Files workload subject"),
+            ConnectionPermissionEvolveError::InvalidPermit
+        );
+    }
+}
+
+#[test]
+fn workload_policy_requires_a_purpose_and_agent_policy_forbids_it() {
     let workload_subject_value = PolicySubject {
         subject: Some(policy_subject::Subject::Workload(
             WorkloadRole::WORKLOAD_ROLE_FILES.into(),

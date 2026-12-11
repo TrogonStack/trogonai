@@ -1,0 +1,136 @@
+{
+  "templates": {
+    "agent": {
+      "type": "trogonai.platform.workload_identity.v1alpha1.WorkloadPrincipal",
+      "payload": {
+        "spiffeId": "spiffe://example.test/agent/one",
+        "tenant": "tenant_1",
+        "project": "project_1",
+        "role": 2,
+        "applicationId": "agent-7"
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "agent principal carries application identity",
+      "template": "agent"
+    },
+    {
+      "name": "Files principal has no application identity",
+      "template": "agent",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/role",
+          "value": 4
+        },
+        {
+          "op": "remove",
+          "path": "/applicationId"
+        }
+      ]
+    },
+    {
+      "name": "egress proxy principal has no application identity",
+      "template": "agent",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/role",
+          "value": 1
+        },
+        {
+          "op": "remove",
+          "path": "/applicationId"
+        }
+      ]
+    },
+    {
+      "name": "supervisor principal has no application identity",
+      "template": "agent",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/role",
+          "value": 3
+        },
+        {
+          "op": "remove",
+          "path": "/applicationId"
+        }
+      ]
+    },
+    {
+      "name": "agent principal requires application identity",
+      "template": "agent",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/applicationId"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "workload_principal.application_identity",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "Files principal rejects application identity",
+      "template": "agent",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/role",
+          "value": 4
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "workload_principal.application_identity",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "supervisor principal rejects application identity",
+      "template": "agent",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/role",
+          "value": 3
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "workload_principal.application_identity",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "application identity is nonempty",
+      "template": "agent",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/applicationId",
+          "value": ""
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "string.min_len",
+          "fieldPath": [
+            {
+              "fieldName": "application_id"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

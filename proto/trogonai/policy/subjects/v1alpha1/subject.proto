@@ -16,6 +16,12 @@ import "trogonai/platform/workload_identity/v1alpha1/workload_role.proto";
 // move a binding onto a different Agent (ADR#0025, ADR#0040). Unset or unknown
 // arms reject.
 message PolicySubject {
+  option (buf.validate.message).cel = {
+    id: "policy_subject.files_workload"
+    message: "only the Files workload may be a workload policy subject"
+    expression: "!has(this.workload) || this.workload == trogonai.platform.workload_identity.v1alpha1.WorkloadRole.WORKLOAD_ROLE_FILES"
+  };
+
   oneof subject {
     option (buf.validate.oneof).required = true;
 

@@ -38,6 +38,12 @@ message SessionAttemptHolder {
 // the caller. provider_account is absent only on a grant over an anonymous
 // connection.
 message WorkloadHolder {
+  option (buf.validate.message).cel = {
+    id: "workload_holder.files_purpose"
+    message: "FILE_IMPORT grants belong to the Files workload"
+    expression: "this.purpose != trogonai.policy.connection_permissions.v1alpha1.WorkloadPurpose.WORKLOAD_PURPOSE_FILE_IMPORT || this.principal.role == trogonai.platform.workload_identity.v1alpha1.WorkloadRole.WORKLOAD_ROLE_FILES"
+  };
+
   trogonai.platform.workload_identity.v1alpha1.WorkloadPrincipal principal = 1 [features.field_presence = LEGACY_REQUIRED];
   trogonai.policy.connection_permissions.v1alpha1.WorkloadPurpose purpose = 2 [
     features.field_presence = LEGACY_REQUIRED,

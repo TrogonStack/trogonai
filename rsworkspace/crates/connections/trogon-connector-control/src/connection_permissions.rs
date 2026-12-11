@@ -19,6 +19,7 @@ use trogon_decider_nats::{
 };
 use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamRead};
 use trogonai_proto::connections::types::v1alpha1::ConnectionUseMode;
+use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
 use trogonai_proto::policy::connection_permissions::state::v1alpha1 as state_v1;
 use trogonai_proto::policy::connection_permissions::v1alpha1 as v1;
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject};
@@ -144,7 +145,7 @@ impl ConnectionPermissionStreamId {
             Some(policy_subject::Subject::Workload(role)) => {
                 let role = role
                     .as_known()
-                    .filter(|role| *role != trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole::WORKLOAD_ROLE_UNSPECIFIED)
+                    .filter(|role| *role == WorkloadRole::WORKLOAD_ROLE_FILES)
                     .ok_or(ConnectionPermissionSubjectError::EmptySubject)?;
                 Ok(Self {
                     kind: "workload",
@@ -220,8 +221,14 @@ fn require_policy<'a>(
         return Err(ConnectionPermissionEvolveError::EmptyPolicy);
     }
     let workload_subject = matches!(subject.subject.as_ref(), Some(policy_subject::Subject::Workload(_)));
+    let files_workload_subject = matches!(
+        subject.subject.as_ref(),
+        Some(policy_subject::Subject::Workload(role))
+            if role.as_known() == Some(WorkloadRole::WORKLOAD_ROLE_FILES)
+    );
     for permit in &policy.permitted {
-        if workload_subject != !permit.workload_purposes.is_empty()
+        if (workload_subject && !files_workload_subject)
+            || (files_workload_subject != !permit.workload_purposes.is_empty())
             || permit.workload_purposes.iter().any(|purpose| {
                 purpose
                     .as_known()

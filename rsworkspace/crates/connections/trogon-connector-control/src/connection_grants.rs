@@ -17,7 +17,8 @@ use trogon_decider_nats::{
 use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamRead};
 use trogonai_proto::connections::grants::state::v1alpha1 as state_v1;
 use trogonai_proto::connections::grants::v1alpha1 as v1;
-use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode};
+use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode, provider_account_ref};
+use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
 use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleKind;
 
@@ -25,6 +26,7 @@ use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleKind;
 mod tests;
 
 pub use self::constants::DEFAULT_MAX_GRANT_EVENTS;
+use self::constants::MAX_SLACK_TEAM_ID_LEN;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectionGrantSubjectError {
@@ -217,6 +219,16 @@ fn timestamp_is_after(
     (candidate.seconds, candidate.nanos) > (current.seconds, current.nanos)
 }
 
+fn valid_provider_account(account: &types::ProviderAccountRef) -> bool {
+    match account.account.as_ref() {
+        Some(provider_account_ref::Account::SlackTeamId(team_id)) => {
+            !team_id.is_empty() && team_id.chars().count() <= MAX_SLACK_TEAM_ID_LEN
+        }
+        Some(provider_account_ref::Account::GithubInstallationId(installation_id)) => *installation_id > 0,
+        None => false,
+    }
+}
+
 fn validate_terms(terms: &v1::ConnectionGrantTerms) -> Result<(), ConnectionGrantEvolveError> {
     match terms.holder.as_ref() {
         Some(v1::connection_grant_terms::Holder::SessionAttempt(holder)) => {
@@ -233,21 +245,24 @@ fn validate_terms(terms: &v1::ConnectionGrantTerms) -> Result<(), ConnectionGran
                 .principal
                 .as_option()
                 .ok_or(ConnectionGrantEvolveError::MissingField("holder.principal"))?;
+            let credentialed = terms
+                .proxy_binding
+                .as_option()
+                .is_some_and(|binding| binding.credential_role.as_option().is_some());
             if principal.spiffe_id.is_empty()
                 || principal.tenant.is_empty()
                 || principal.project.is_empty()
-                || principal
-                    .role
-                    .as_known()
-                    .is_none_or(|role| role == trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole::WORKLOAD_ROLE_UNSPECIFIED)
-                || holder
-                    .purpose
-                    .as_known()
-                    .is_none_or(|purpose| purpose == WorkloadPurpose::WORKLOAD_PURPOSE_UNSPECIFIED)
+                || principal.role.as_known() != Some(WorkloadRole::WORKLOAD_ROLE_FILES)
+                || principal.application_id.is_some()
+                || holder.purpose.as_known() != Some(WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT)
+                || terms.mode.as_known() != Some(ConnectionUseMode::HttpProxy)
+                || terms.audience.as_known() != Some(v1::ConnectionGrantAudience::HttpProxy)
+                || terms.proxy_binding.as_option().is_none()
+                || holder.provider_account.as_option().is_some() != credentialed
                 || holder
                     .provider_account
                     .as_option()
-                    .is_some_and(|account| account.account.is_none())
+                    .is_some_and(|account| !valid_provider_account(account))
             {
                 return Err(ConnectionGrantEvolveError::MissingField("holder"));
             }
