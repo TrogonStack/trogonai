@@ -15,8 +15,9 @@ use board_domain::reactor::{Pending, ReactorDecideError, StepCommand, StepOutcom
 use board_domain::thread::{
     Attachment, AttachmentSettleOutcome, RetryAttachmentOutcome, ThreadAction, ThreadCommand, ThreadError, ThreadEvent,
 };
-use buffa::{Message as _, MessageField, MessageName};
+use buffa::{MessageField, MessageName};
 use futures_util::StreamExt;
+use trogon_decider::{EventData, EventDecode};
 use trogon_files_domain::domain::{FileImportId, ProviderFileRef, RequesterRef, TenantAccount};
 use trogon_std::env::{ReadEnv, SystemEnv};
 use trogonai_proto::board::threads::ThreadChangeCase;
@@ -828,7 +829,15 @@ impl AttachmentImports {
     }
 
     async fn board_event(&self, message: &Message) -> Result<()> {
-        let event = ThreadEvent::decode_from_slice(&message.payload)?;
+        let event_type = message
+            .headers
+            .as_ref()
+            .and_then(|headers| headers.get(trogon_decider_nats::TROGON_EVENT_TYPE))
+            .context("Board trigger has no stored event type")?
+            .as_str();
+        let Some(event) = ThreadEvent::decode(EventData::new(event_type, &message.payload))?.into_decoded() else {
+            return Ok(());
+        };
         let Some(board) = message.subject.as_str().split('.').nth(4) else {
             return Ok(());
         };
