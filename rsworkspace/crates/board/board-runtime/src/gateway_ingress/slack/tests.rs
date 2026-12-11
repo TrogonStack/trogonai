@@ -347,7 +347,11 @@ async fn text_past_the_limit_after_mention_expansion_is_cut() {
     let SlackCommand::Post(post) = &commands[0].command else {
         panic!("expected post");
     };
-    assert_eq!(post.text.encode_utf16().count(), 10000);
+    assert_eq!(
+        post.text,
+        format!("{} ", "a".repeat(9990)),
+        "the cut never splits a mention"
+    );
     assert!(post.mentions.is_empty(), "a mention cut off is not recorded");
 
     let text = format!("<@U0456> {}", "é".repeat(9980));
@@ -357,6 +361,30 @@ async fn text_past_the_limit_after_mention_expansion_is_cut() {
     };
     assert_eq!(post.text.encode_utf16().count(), 10000);
     assert_eq!(post.mentions, vec!["U0456".to_owned()]);
+}
+
+#[test]
+fn mentions_drop_nul_characters() {
+    let (text, users) = content::mentions("slack-support", "a\0b <@U0456>\0");
+    assert_eq!(text, "ab @[slack-support:user:U0456]");
+    assert_eq!(users, vec!["U0456".to_owned()]);
+}
+
+#[test]
+fn link_snapshots_drop_nul_characters() {
+    let mut payload: serde_json::Value = serde_json::from_slice(include_bytes!("fixtures/message_rich.json")).unwrap();
+    let attachment = &mut payload["event"]["attachments"][0];
+    attachment["text"] = serde_json::json!("hello\0 from Slack");
+    attachment["author_name"] = serde_json::json!("Sam\0 Example");
+    attachment["author_subname"] = serde_json::Value::Null;
+    attachment["files"][0]["name"] = serde_json::json!("notes\0.txt");
+    attachment["files"][0]["title"] = serde_json::Value::Null;
+    let message: SlackMessageEvent = serde_json::from_value(payload["event"].clone()).unwrap();
+    let links = content::links(message.text.as_deref().unwrap_or_default(), &message.attachments);
+    let snapshot = links[0].snapshot.as_ref().expect("unfurl snapshot");
+    assert_eq!(snapshot.text, "hello from Slack");
+    assert_eq!(snapshot.author, "Sam Example");
+    assert_eq!(snapshot.files[0].name, "notes.txt");
 }
 
 #[tokio::test]

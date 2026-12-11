@@ -94,6 +94,21 @@ pub(crate) fn valid_provider_attachment(attachment: &Attachment) -> bool {
             .is_none_or(|location| https_url(&location.download_url))
 }
 
+/// The longest markdown a connector message keeps, in UTF-16 code units.
+const MAX_MARKDOWN: usize = 10000;
+
+/// The byte length of the longest prefix of `value` that fits in `max` UTF-16 code units.
+pub(crate) fn utf16_prefix_end(value: &str, max: usize) -> usize {
+    let mut units = 0;
+    for (at, ch) in value.char_indices() {
+        units += ch.len_utf16();
+        if units > max {
+            return at;
+        }
+    }
+    value.len()
+}
+
 pub(crate) fn post_key(id: &str) -> String {
     format!("board.connector.import:{id}")
 }
@@ -136,6 +151,7 @@ pub(crate) fn rewrite_mentions(
         actors.insert(actor, profile);
     }
     let mut output = String::with_capacity(markdown.len());
+    let mut tokens = Vec::new();
     let mut copied = 0;
     for (at, _) in markdown.match_indices("@[") {
         if at < copied {
@@ -155,14 +171,23 @@ pub(crate) fn rewrite_mentions(
             continue;
         };
         output.push_str(&markdown[copied..at]);
+        let start = output.len();
         output.push_str("@[");
         output.push_str(actor);
         output.push(']');
+        tokens.push(start..output.len());
         copied = at + id.len() + 3;
     }
     output.push_str(&markdown[copied..]);
-    if output.encode_utf16().count() > 10000 {
-        output = markdown.into();
+    // Expanding a mention lengthens the text, so cut it back to the limit, never inside a mention, and drop
+    // the actors whose mention the cut removed.
+    let mut end = utf16_prefix_end(&output, MAX_MARKDOWN);
+    if end < output.len() {
+        if let Some(token) = tokens.iter().find(|token| token.start < end && end < token.end) {
+            end = token.start;
+        }
+        output.truncate(end);
+        actors.retain(|actor, _| output.contains(&format!("@[{actor}]")));
     }
     Ok((output, actors))
 }

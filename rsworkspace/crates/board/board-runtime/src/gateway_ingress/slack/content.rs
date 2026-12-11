@@ -16,6 +16,7 @@ use super::constants::{
 };
 use super::payload::{SlackAttachment, SlackFile, SlackMessageEvent};
 use crate::attachments::ATTACHMENTS_PER_MESSAGE_LIMIT;
+use crate::connector_import::utf16_prefix_end;
 use crate::gateway_ingress::provider_files::ProviderFile;
 
 /// A Slack message permalink, as Slack writes it in mrkdwn. Slack escapes `&`
@@ -50,13 +51,16 @@ pub struct SlackLink {
 /// Only the first [`MAX_MENTIONED`] distinct users become mentions; the rest
 /// stay as `@U…` text. A mention glued to the word before it gets a space, so
 /// Board reads it as a mention. The text is cut to [`MAX_TEXT`] after the
-/// rewrite, which only lengthens it, and a mention cut off is dropped.
+/// rewrite, which only lengthens it, never inside a mention, and a mention cut
+/// off is dropped. NUL characters are removed.
 pub(crate) fn mentions(key: &str, text: &str) -> (String, Vec<String>) {
     let Ok(mention) = MENTION.as_ref() else {
         return (truncate(text, MAX_TEXT), Vec::new());
     };
+    let text = &text.replace('\0', "");
     let mut users: Vec<String> = Vec::new();
     let mut rewritten = String::with_capacity(text.len());
+    let mut tokens = Vec::new();
     let mut copied = 0;
     for found in mention.captures_iter(text) {
         let (Some(whole), Some(user)) = (found.get(0), found.get(1)) else {
@@ -81,10 +85,16 @@ pub(crate) fn mentions(key: &str, text: &str) -> (String, Vec<String>) {
         {
             rewritten.push(' ');
         }
+        let start = rewritten.len();
         rewritten.push_str(&mention_token(key, user));
+        tokens.push(start..rewritten.len());
     }
     rewritten.push_str(&text[copied..]);
-    let rewritten = truncate(&rewritten, MAX_TEXT);
+    let mut end = utf16_prefix_end(&rewritten, MAX_TEXT);
+    if let Some(token) = tokens.iter().find(|token| token.start < end && end < token.end) {
+        end = token.start;
+    }
+    rewritten.truncate(end);
     users.retain(|user| rewritten.contains(&mention_token(key, user)));
     (rewritten, users)
 }
@@ -93,10 +103,12 @@ fn mention_token(key: &str, user: &str) -> String {
     format!("@[{key}:user:{user}]")
 }
 
+/// `value` without NUL characters, cut to `max` UTF-16 code units.
 fn truncate(value: &str, max: usize) -> String {
     let mut units = 0;
     value
         .chars()
+        .filter(|c| *c != '\0')
         .take_while(|c| {
             units += c.len_utf16();
             units <= max
