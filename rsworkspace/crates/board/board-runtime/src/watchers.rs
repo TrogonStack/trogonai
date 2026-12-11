@@ -300,6 +300,7 @@ impl Watchers {
             failures,
             attempt: ulid::Ulid::new().to_string(),
             lease_until_ms: self.lease_until(issued_at),
+            retry_floor: None,
         };
         match self
             .reactor

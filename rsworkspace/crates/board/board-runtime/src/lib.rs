@@ -5,6 +5,7 @@
 pub mod access;
 mod aggregate;
 mod attachment_claims;
+pub mod attachment_imports;
 mod authorization;
 mod caller;
 mod clock;
@@ -243,6 +244,7 @@ impl StreamSubjectResolver<str> for Resolver {
 
 #[derive(Clone)]
 pub struct Store {
+    tenant_id: String,
     #[cfg(feature = "test-support")]
     skip_link_reconcile: bool,
     #[cfg(feature = "test-support")]
@@ -290,6 +292,7 @@ impl Store {
         .await?;
         let schemas = schema::Schemas::open(js.clone()).await?;
         Ok(Self {
+            tenant_id: "default".to_owned(),
             deletions: std::sync::Arc::new(issues::deletion::DeletionProjection::new(
                 js.clone(),
                 stream.clone(),
@@ -346,6 +349,17 @@ impl Store {
             stream,
             snapshots,
         })
+    }
+
+    /// Sets the tenant account id used to derive Files import ids. The
+    /// deployment supplies the same account id to the Files service.
+    pub fn with_tenant_id(mut self, tenant_id: impl Into<String>) -> Self {
+        self.tenant_id = tenant_id.into();
+        self
+    }
+
+    pub fn tenant_id(&self) -> &str {
+        &self.tenant_id
     }
 
     pub(crate) fn stream(&self) -> &jetstream::stream::Stream {
@@ -420,7 +434,13 @@ impl Store {
                     | board_domain::thread::ThreadAction::CloseGraphEffect { .. }
                     | board_domain::thread::ThreadAction::CloseClaimAttempt { .. }
                     | board_domain::thread::ThreadAction::RecordConnectorDelivery { .. }
+                    | board_domain::thread::ThreadAction::LinkAttachmentFile { .. }
+                    | board_domain::thread::ThreadAction::MarkAttachmentUnavailable { .. }
             ),
+            access::AccessError::Denied
+        );
+        ensure!(
+            !crate::attachment_imports::action_has_provider_attachment(&cmd.action),
             access::AccessError::Denied
         );
         self.schemas.check_action(&cmd.action).await?;
@@ -523,7 +543,14 @@ impl Store {
             headers.push(("schedule", occurrence));
         }
         execution = execution.with_headers(trogon_decider_runtime::Headers::from_entries(headers)?);
-        Ok(Box::pin(execution.execute()).await?)
+        let result = Box::pin(execution.execute()).await?;
+        if let Err(error) = self
+            .observe_attachment_imports(board, cmd, result.events.as_slice())
+            .await
+        {
+            tracing::warn!(%error, "attachment import observation will be retried");
+        }
+        Ok(result)
     }
 
     pub async fn tenant_board_ids(&self) -> Result<Vec<String>> {

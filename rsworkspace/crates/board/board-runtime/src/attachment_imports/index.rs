@@ -1,0 +1,171 @@
+use anyhow::{Result, anyhow};
+use async_nats::jetstream::kv::{self, CreateErrorKind, UpdateErrorKind};
+use futures_util::TryStreamExt;
+use serde::{Deserialize, Serialize};
+use trogon_decider_nats::ensure_bucket;
+
+use super::constants::{INDEX_BUCKET, INDEX_RETRIES};
+
+/// What an index entry holds: only the attachment's retry floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct IndexEntry {
+    pub(crate) floor: u32,
+}
+
+/// One parsed index key, `{file_import_id}.{board}.{message}.{attachment}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct IndexKey {
+    pub(crate) file_import_id: String,
+    pub(crate) board: String,
+    pub(crate) message: String,
+    pub(crate) attachment: String,
+}
+
+impl IndexKey {
+    pub(crate) fn new(file_import_id: &str, board: &str, message: &str, attachment: &str) -> Self {
+        Self {
+            file_import_id: file_import_id.to_owned(),
+            board: board.to_owned(),
+            message: message.to_owned(),
+            attachment: attachment.to_owned(),
+        }
+    }
+
+    pub(crate) fn to_key(&self) -> String {
+        format!(
+            "{}.{}.{}.{}",
+            self.file_import_id, self.board, self.message, self.attachment
+        )
+    }
+
+    pub(crate) fn parse(key: &str) -> Option<Self> {
+        let mut parts = key.split('.');
+        let parsed = Self {
+            file_import_id: parts.next()?.to_owned(),
+            board: parts.next()?.to_owned(),
+            message: parts.next()?.to_owned(),
+            attachment: parts.next()?.to_owned(),
+        };
+        if parts.next().is_some()
+            || parsed.file_import_id.is_empty()
+            || parsed.board.is_empty()
+            || parsed.message.is_empty()
+            || parsed.attachment.is_empty()
+        {
+            return None;
+        }
+        Some(parsed)
+    }
+}
+
+pub(crate) enum FloorWrite {
+    Written,
+    Unchanged,
+}
+
+/// The tenant-wide index of attachments waiting for an import outcome.
+#[derive(Clone)]
+pub(crate) struct AttachmentIndex {
+    bucket: kv::Store,
+}
+
+impl AttachmentIndex {
+    pub(crate) async fn open(js: &async_nats::jetstream::Context) -> Result<Self> {
+        Ok(Self {
+            bucket: ensure_bucket(
+                js,
+                kv::Config {
+                    bucket: INDEX_BUCKET.into(),
+                    history: 1,
+                    ..Default::default()
+                },
+            )
+            .await?,
+        })
+    }
+
+    pub(crate) async fn get(&self, key: &IndexKey) -> Result<Option<(u64, IndexEntry)>> {
+        let Some(entry) = self.bucket.entry(key.to_key()).await? else {
+            return Ok(None);
+        };
+        Ok(Some((entry.revision, serde_json::from_slice(&entry.value)?)))
+    }
+
+    /// Creates the entry, or raises its floor only when the new floor is
+    /// higher. A stale step writes nothing.
+    pub(crate) async fn write_floor(&self, key: &IndexKey, floor: u32) -> Result<FloorWrite> {
+        let value = serde_json::to_vec(&IndexEntry { floor })?;
+        for _ in 0..INDEX_RETRIES {
+            let Some(entry) = self.bucket.entry(key.to_key()).await? else {
+                match self.bucket.create(key.to_key(), value.clone().into()).await {
+                    Ok(_) => return Ok(FloorWrite::Written),
+                    Err(error) if error.kind() == CreateErrorKind::AlreadyExists => continue,
+                    Err(error) => return Err(error.into()),
+                }
+            };
+            let stored: IndexEntry = serde_json::from_slice(&entry.value)?;
+            if floor <= stored.floor {
+                return Ok(FloorWrite::Unchanged);
+            }
+            match self
+                .bucket
+                .update(key.to_key(), value.clone().into(), entry.revision)
+                .await
+            {
+                Ok(_) => return Ok(FloorWrite::Written),
+                Err(error) if error.kind() == UpdateErrorKind::WrongLastRevision => continue,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Err(anyhow!("attachment import index write kept conflicting"))
+    }
+
+    /// Deletes only when the revision is the one the caller read. A mismatch
+    /// means another step wrote the entry, so the caller rereads and decides
+    /// again; this never deletes a newer entry.
+    pub(crate) async fn delete_at(&self, key: &IndexKey, revision: u64) -> Result<bool> {
+        match self.bucket.delete_expect_revision(key.to_key(), Some(revision)).await {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == UpdateErrorKind::WrongLastRevision => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Reads the entry again and deletes it under the revision just read,
+    /// retrying when a concurrent writer won the race.
+    pub(crate) async fn delete_current(&self, key: &IndexKey) -> Result<bool> {
+        for _ in 0..INDEX_RETRIES {
+            let Some((revision, _)) = self.get(key).await? else {
+                return Ok(false);
+            };
+            if self.delete_at(key, revision).await? {
+                return Ok(true);
+            }
+        }
+        Err(anyhow!("attachment import index delete kept conflicting"))
+    }
+
+    pub(crate) async fn entries(&self) -> Result<Vec<(IndexKey, u64, IndexEntry)>> {
+        let keys: Vec<String> = self.bucket.keys().await?.try_collect().await?;
+        let mut entries = Vec::new();
+        for key in keys {
+            let Some(parsed) = IndexKey::parse(&key) else {
+                continue;
+            };
+            if let Some((revision, entry)) = self.get(&parsed).await? {
+                entries.push((parsed, revision, entry));
+            }
+        }
+        Ok(entries)
+    }
+
+    pub(crate) async fn delete_where(&self, mut covers: impl FnMut(&IndexKey) -> bool) -> Result<u64> {
+        let mut deleted = 0;
+        for (key, _, _) in self.entries().await? {
+            if covers(&key) && self.delete_current(&key).await? {
+                deleted += 1;
+            }
+        }
+        Ok(deleted)
+    }
+}

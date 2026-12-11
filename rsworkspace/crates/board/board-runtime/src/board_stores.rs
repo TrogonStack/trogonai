@@ -46,8 +46,11 @@ impl Store {
         let Some(peer) = routes.peers.get(board) else {
             return Ok(&routes.local);
         };
+        let tenant_id = self.tenant_id.clone();
         peer.store
-            .get_or_try_init(|| Box::pin(Self::open(peer.context.clone())))
+            .get_or_try_init(|| {
+                Box::pin(async move { Ok(Self::open(peer.context.clone()).await?.with_tenant_id(tenant_id)) })
+            })
             .await
     }
 

@@ -809,6 +809,9 @@ impl Schedules {
             StepCommand::DeliverOccurrence | StepCommand::DeliverEvent | StepCommand::DeadLetterEvent => {
                 anyhow::bail!("{command:?} does not withdraw a schedule occurrence")
             }
+            StepCommand::ImportAttachment | StepCommand::RetryAttachment | StepCommand::AwaitAttachment => {
+                anyhow::bail!("{command:?} does not withdraw a schedule occurrence")
+            }
         };
         let applied = Box::pin(self.apply(occurrence, SCHEDULER_ACTOR, event)).await?;
         reactors::fault(&occurrence.board, FaultPoint::Ran).await?;
@@ -1062,6 +1065,7 @@ fn schedule_pending(occurrence: &Occurrence, command: StepCommand, lease_until_m
         failures: 0,
         attempt: ulid::Ulid::new().to_string(),
         lease_until_ms,
+        retry_floor: None,
     }
 }
 
@@ -1104,6 +1108,9 @@ fn implied(command: StepCommand) -> StepOutcome {
         StepCommand::CancelOccurrence => StepOutcome::Canceled,
         StepCommand::DeliverOccurrence | StepCommand::DeliverEvent | StepCommand::DeadLetterEvent => {
             StepOutcome::Delivered
+        }
+        StepCommand::ImportAttachment | StepCommand::RetryAttachment | StepCommand::AwaitAttachment => {
+            StepOutcome::Skipped
         }
     }
 }
