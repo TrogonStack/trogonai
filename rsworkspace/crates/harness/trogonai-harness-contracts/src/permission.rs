@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::pattern::GlobPattern;
 pub use crate::permission_mode::PermissionMode;
 pub use crate::rule_decision::RuleDecision;
+use crate::tool::FileMutationTool;
 use crate::tool_spec::{ToolContext, ToolSpec};
 
 /// The bare allow/ask/deny axis, used by stored rules.
@@ -325,6 +326,48 @@ pub trait PermissionGate: ToolAdvertisement {
         context: &ToolContext,
     ) -> PermissionDecision {
         self.evaluate(spec, requires_approval, arguments, context).await
+    }
+
+    /// Evaluates a call to a tool that declares itself a change to a file.
+    ///
+    /// The declaration, not the tool's name, is what makes a call a file mutation: a host tool
+    /// takes on the mutation contract by answering [`Tool::file_mutation`](crate::Tool::file_mutation),
+    /// so dispatch hands that answer in and the gate decodes the change through it rather than
+    /// guessing the shape of the arguments from what the tool is called.
+    ///
+    /// Defaults to [`PermissionGate::evaluate`], so a gate that does not judge
+    /// file mutations apart answers them like any other call.
+    async fn evaluate_file_mutation(
+        &self,
+        spec: &ToolSpec,
+        mutation: &dyn FileMutationTool,
+        requires_approval: bool,
+        arguments: &serde_json::Value,
+        context: &ToolContext,
+    ) -> PermissionDecision {
+        let _ = mutation;
+        self.evaluate(spec, requires_approval, arguments, context).await
+    }
+
+    /// Evaluates the same file mutation again, at the point it is about to run.
+    ///
+    /// The second question [`PermissionGate::evaluate_execution`] asks, for a
+    /// call that declares itself a change to a file.
+    ///
+    /// Defaults to [`PermissionGate::evaluate_execution`], for the same reason
+    /// [`PermissionGate::evaluate_file_mutation`] defaults to
+    /// [`PermissionGate::evaluate`].
+    async fn evaluate_file_mutation_execution(
+        &self,
+        spec: &ToolSpec,
+        mutation: &dyn FileMutationTool,
+        requires_approval: bool,
+        arguments: &serde_json::Value,
+        context: &ToolContext,
+    ) -> PermissionDecision {
+        let _ = mutation;
+        self.evaluate_execution(spec, requires_approval, arguments, context)
+            .await
     }
 }
 

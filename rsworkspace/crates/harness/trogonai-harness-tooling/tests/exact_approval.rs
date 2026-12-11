@@ -235,8 +235,7 @@ fn an_approved_write_is_covered_by_the_offer_the_person_accepted() {
     let preparer = FileTargetPreparer::new(Arc::new(files));
     let policy =
         authorize_prepared(block_on(preparer.prepare(&root, &input)).expect("the path resolves inside the workspace"));
-    let offer = structured_file_grant_offer(Some(Path::new("/w")), &name("write_file"), &policy)
-        .expect("one write is one approval");
+    let offer = structured_file_grant_offer(Some(Path::new("/w")), &policy).expect("one write is one approval");
     let expected = offer.grants().to_vec();
     let authorization = FileExecutionAuthorization::new(input, policy).with_grant_offer(offer);
 

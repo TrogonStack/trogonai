@@ -1,6 +1,5 @@
 //! The whole ladder a call that is not a change to a file goes down.
 
-use trogonai_harness_contracts::mutation::is_mutation_tool;
 use trogonai_harness_contracts::{DenialReason, PermissionMode, RuleDecision};
 use trogonai_harness_host::trace_log;
 use trogonai_harness_permissions::classification::ReviewTurnContext;
@@ -134,8 +133,8 @@ impl ResolvedAdmission<'_> {
     ///
     /// # Errors
     ///
-    /// Returns [`ResolvedAdmissionError::FileMutationNotPrepared`] for a change
-    /// to a file, and [`ResolvedAdmissionError::Target`] when the call names
+    /// Returns [`ResolvedAdmissionError::FileMutationNotPrepared`] for a call
+    /// whose tool declares a change to a file, and [`ResolvedAdmissionError::Target`] when the call names
     /// something that cannot be resolved and the failure is neither a refusal
     /// nor something the model can be told about.
     pub async fn outcome<'mutation>(
@@ -144,10 +143,10 @@ impl ResolvedAdmission<'_> {
         arguments: &serde_json::Value,
         review_turn: Option<ReviewTurnContext<'_>>,
     ) -> Result<PermissionOutcome<'mutation>, ResolvedAdmissionError> {
-        if is_mutation_tool(call.name.as_str()) {
+        let registry = self.judgement.registry;
+        if registry.declares_file_mutation(&call.name) {
             return Err(ResolvedAdmissionError::FileMutationNotPrepared);
         }
-        let registry = self.judgement.registry;
         let admission = CallAdmission::of(registry, &call.name, arguments);
         let dynamic = !admission.is_registered() && self.judgement.dynamic.is_available(&call.name).await;
         let runs_command = admission.identity().is_command();

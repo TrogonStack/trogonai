@@ -237,9 +237,8 @@ fn a_no_op_is_only_reported_from_a_tool_that_could_have_changed_something() {
     assert!(is_mutation_tool("edit_file"));
     assert!(!is_mutation_tool("read_file"));
 
-    assert!(result_is_noop("write_file", "No changes to /w/note.txt"));
-    assert!(!result_is_noop("read_file", "No changes to /w/note.txt"));
-    assert!(!result_is_noop("write_file", "Wrote /w/note.txt"));
+    assert!(result_is_noop("No changes to /w/note.txt"));
+    assert!(!result_is_noop("Wrote /w/note.txt"));
 }
 
 #[test]

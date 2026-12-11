@@ -2,8 +2,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use trogonai_harness_contracts::DenialReason;
+use trogonai_harness_contracts::mutation::MutationInput;
 use trogonai_harness_contracts::permission::AllowAll;
-use trogonai_harness_contracts::{PermissionMode, ToolContext};
+use trogonai_harness_contracts::{
+    FileMutationTool, PermissionMode, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk, ToolSpec,
+};
 use trogonai_harness_host::memory::{FixedClock, MemoryFileSystem, memory_host};
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_mcp::call_result::CallResult;
@@ -35,6 +38,34 @@ use super::{
 /// before a call is made. A double that answered calls would only be
 /// answering a question none of these ask.
 struct Reachable;
+
+struct DeclaredMutation {
+    spec: ToolSpec,
+}
+
+#[async_trait::async_trait(?Send)]
+impl Tool for DeclaredMutation {
+    fn spec(&self) -> &ToolSpec {
+        &self.spec
+    }
+
+    async fn call(&self, _arguments: serde_json::Value, _context: &ToolContext) -> Result<ToolOutcome, ToolError> {
+        Ok(ToolOutcome::text(""))
+    }
+
+    fn file_mutation(&self) -> Option<&dyn FileMutationTool> {
+        Some(self)
+    }
+}
+
+impl FileMutationTool for DeclaredMutation {
+    fn mutation_input(&self, _arguments: &serde_json::Value) -> Result<MutationInput, ToolError> {
+        Ok(MutationInput::Write {
+            path: "note.txt".to_owned(),
+            content: String::new(),
+        })
+    }
+}
 
 #[async_trait::async_trait(?Send)]
 impl DynamicToolCaller for Reachable {
@@ -322,9 +353,23 @@ struct Bench {
 impl Bench {
     fn new() -> Self {
         let files = Arc::new(MemoryFileSystem::new().with_directory("/w"));
+        let mut registry = Registry::new();
+        for name in ["write_file", "edit_file"] {
+            registry
+                .register(Arc::new(DeclaredMutation {
+                    spec: ToolSpec {
+                        name: ToolName::new(name).expect("a static tool name"),
+                        description: String::new(),
+                        input_schema: serde_json::json!({}),
+                        risk: ToolRisk::Irreversible,
+                        permission_target: PermissionTarget::PathCreateParent,
+                    },
+                }))
+                .expect("distinct tool names");
+        }
         Self {
             child: Child::new(true),
-            registry: Registry::new(),
+            registry,
             targets: WorkspaceTargets::new(PathResolver::new(Arc::clone(&files) as Arc<_>)),
             resolver: PathResolver::new(Arc::clone(&files) as Arc<_>),
             root: WorkspaceRoot::new("/w").expect("an absolute root"),

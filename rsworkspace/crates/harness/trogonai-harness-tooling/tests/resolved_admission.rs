@@ -7,10 +7,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures_executor::block_on;
+use trogonai_harness_contracts::mutation::MutationInput;
 use trogonai_harness_contracts::permission::PermissionAction;
 use trogonai_harness_contracts::{
-    CapturedCommandHost, DenialReason, PermissionMode, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome,
-    ToolRisk, ToolSpec,
+    CapturedCommandHost, DenialReason, FileMutationTool, PermissionMode, PermissionTarget, Tool, ToolContext,
+    ToolError, ToolOutcome, ToolRisk, ToolSpec,
 };
 use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
 use trogonai_harness_host::trace::Tracer;
@@ -37,12 +38,20 @@ use trogonai_harness_tooling::{
 use trogonai_harness_types::{Message, ModelId, SessionId, ToolCall, ToolCallId, ToolName};
 use trogonai_harness_workspace::{AccessScope, PathResolver, WorkspaceRoot};
 
+/// The change to a file a tool declares its calls make.
+#[derive(Clone, Copy)]
+enum Change {
+    Write,
+    Edit,
+}
+
 /// A tool that answers only what the ladder asks it.
 struct Declared {
     spec: ToolSpec,
     commands: bool,
     approval: bool,
     makes_a_directory: bool,
+    change: Option<Change>,
 }
 
 impl Declared {
@@ -58,7 +67,13 @@ impl Declared {
             commands: false,
             approval: false,
             makes_a_directory: false,
+            change: None,
         }
+    }
+
+    const fn declaring(mut self, change: Change) -> Self {
+        self.change = Some(change);
+        self
     }
 
     const fn running_commands(mut self) -> Self {
@@ -105,6 +120,34 @@ impl Tool for Declared {
         }
         Some(arguments.get("path")?.as_str()?.to_owned())
     }
+
+    fn file_mutation(&self) -> Option<&dyn FileMutationTool> {
+        self.change.map(|_| self as &dyn FileMutationTool)
+    }
+}
+
+impl FileMutationTool for Declared {
+    fn mutation_input(&self, arguments: &serde_json::Value) -> Result<MutationInput, ToolError> {
+        let text = |field: &str| {
+            arguments
+                .get(field)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| ToolError::InvalidArguments(format!("{field} is required")))
+        };
+        match self.change {
+            Some(Change::Write) => Ok(MutationInput::Write {
+                path: text("path")?,
+                content: text("content")?,
+            }),
+            Some(Change::Edit) => Ok(MutationInput::Edit {
+                path: text("path")?,
+                old_string: text("old_string")?,
+                new_string: text("new_string")?,
+            }),
+            None => Err(ToolError::InvalidArguments("this tool changes no file".to_owned())),
+        }
+    }
 }
 
 fn registry() -> Registry {
@@ -115,6 +158,9 @@ fn registry() -> Registry {
         Declared::new("semantic_search", PermissionTarget::PathExisting),
         Declared::new("read_file", PermissionTarget::PathExisting),
         Declared::new("web_search", PermissionTarget::ToolName).needing_approval(),
+        Declared::new("write_file", PermissionTarget::PathCreateParent).declaring(Change::Write),
+        Declared::new("patch_file", PermissionTarget::PathExisting).declaring(Change::Edit),
+        Declared::new("edit_file", PermissionTarget::PathExisting),
     ] {
         registry
             .register(Arc::new(tool) as Arc<dyn Tool>)
@@ -330,6 +376,33 @@ fn a_change_to_a_file_is_admitted_as_its_change_and_not_here() {
     .expect_err("a write goes down the prepared-change ladder");
 
     assert!(matches!(failure, ResolvedAdmissionError::FileMutationNotPrepared));
+}
+
+#[test]
+fn a_tool_declaring_an_edit_under_another_name_is_admitted_as_its_change_and_not_here() {
+    let failure = settled(
+        &Setup::default(),
+        "patch_file",
+        &serde_json::json!({ "path": "src/lib.rs", "old_string": "a", "new_string": "b" }),
+    )
+    .expect_err("a declared edit goes down the prepared-change ladder");
+
+    assert!(matches!(failure, ResolvedAdmissionError::FileMutationNotPrepared));
+}
+
+#[test]
+fn a_tool_named_like_a_change_without_declaring_one_is_admitted_as_an_ordinary_call() {
+    let outcome = settled(
+        &Setup::default(),
+        "edit_file",
+        &serde_json::json!({ "path": "src/lib.rs", "old_string": "a", "new_string": "b" }),
+    )
+    .expect("an undeclared tool is judged by its target");
+
+    assert!(!matches!(
+        outcome.execution_authority(),
+        Some(ToolExecutionAuthority::FileMutation(_))
+    ));
 }
 
 #[test]

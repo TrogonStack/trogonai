@@ -9,7 +9,7 @@ use trogonai_harness_contracts::mutation::{
     TraversalDirectory, TraversalScope, TraversalState,
 };
 use trogonai_harness_contracts::{
-    CallPresentation, PermissionTarget, Tool, ToolContext, ToolError, ToolRisk, ToolSpec,
+    CallPresentation, FileMutationTool, PermissionTarget, Tool, ToolContext, ToolError, ToolRisk, ToolSpec,
 };
 use trogonai_harness_host::trace::{CapturingTraceSink, ScopeFilter, Tracer};
 use trogonai_harness_permissions::authorize_prepared;
@@ -63,6 +63,27 @@ impl Tool for Described {
 
     fn presentation(&self) -> CallPresentation {
         self.presentation.clone()
+    }
+
+    fn file_mutation(&self) -> Option<&dyn FileMutationTool> {
+        matches!(
+            self.presentation.activity_kind,
+            ToolActivityKind::Write | ToolActivityKind::Edit
+        )
+        .then_some(self as &dyn FileMutationTool)
+    }
+}
+
+impl FileMutationTool for Described {
+    fn mutation_input(&self, arguments: &serde_json::Value) -> Result<MutationInput, ToolError> {
+        Ok(MutationInput::Write {
+            path: arguments
+                .get("path")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            content: String::new(),
+        })
     }
 }
 
@@ -754,7 +775,7 @@ fn a_preflight_failure_says_what_went_wrong_rather_than_that_something_did() {
 
     let result = failed(output, Some("preflight failed"));
 
-    let detail = failure_status_detail(&call, &result, output, &[]);
+    let detail = failure_status_detail(&call, &result, output, &[], true);
 
     assert_eq!(detail.as_deref(), Some("old_string not found in file"));
 }
@@ -766,7 +787,7 @@ fn a_cause_that_runs_past_one_line_stays_out_of_a_one_line_row() {
 
     let result = failed(output, Some("preflight failed"));
 
-    let detail = failure_status_detail(&call, &result, output, &[]);
+    let detail = failure_status_detail(&call, &result, output, &[], true);
 
     assert_eq!(detail.as_deref(), Some("preflight failed"));
 }
@@ -778,7 +799,7 @@ fn a_detail_from_a_tool_that_changes_no_file_is_left_as_it_was_written() {
 
     let result = failed(output, Some("preflight failed"));
 
-    let detail = failure_status_detail(&call, &result, output, &[]);
+    let detail = failure_status_detail(&call, &result, output, &[], false);
 
     assert_eq!(detail.as_deref(), Some("preflight failed"));
 }
@@ -794,7 +815,7 @@ fn a_dynamic_tools_failure_is_taken_out_of_the_envelope_nothing_else_reads() {
 
     let result = failed(output, None);
 
-    let detail = failure_status_detail(&call, &result, output, &[tool("mcp_plain_getThreads")]);
+    let detail = failure_status_detail(&call, &result, output, &[tool("mcp_plain_getThreads")], false);
 
     assert_eq!(
         detail.as_deref(),
@@ -809,7 +830,7 @@ fn an_envelope_with_a_message_and_no_content_still_says_what_it_says() {
 
     let result = failed(output, None);
 
-    let detail = failure_status_detail(&call, &result, output, &[tool("mcp_plain_getThreads")]);
+    let detail = failure_status_detail(&call, &result, output, &[tool("mcp_plain_getThreads")], false);
 
     assert_eq!(detail.as_deref(), Some("upstream refused the request"));
 }
@@ -821,7 +842,7 @@ fn a_dynamic_failure_that_is_not_an_envelope_speaks_for_itself() {
 
     let result = failed(output, None);
 
-    let detail = failure_status_detail(&call, &result, output, &[tool("mcp_plain_getThreads")]);
+    let detail = failure_status_detail(&call, &result, output, &[tool("mcp_plain_getThreads")], false);
 
     assert_eq!(detail.as_deref(), Some("the server closed the connection"));
 }
@@ -834,7 +855,7 @@ fn a_builtin_failure_with_nothing_to_add_adds_nothing() {
     let result = failed(output, None);
 
     assert!(
-        failure_status_detail(&call, &result, output, &[]).is_none(),
+        failure_status_detail(&call, &result, output, &[], false).is_none(),
         "a row that repeats the model's own words twice is one line wasted"
     );
 }

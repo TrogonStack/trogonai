@@ -501,15 +501,22 @@ pub async fn execute_authorized_with_tool(
     }
 }
 
+/// The registered tool's change committed through the lease it was prepared under.
+///
+/// It speaks for the tool it stands in for, declaration included, so the gate
+/// judges the commit as the change that tool declares rather than by its name.
 struct RetainedMutationTool<'a> {
-    spec: &'a trogonai_harness_contracts::ToolSpec,
+    tool: &'a dyn trogonai_harness_contracts::Tool,
     retained: trogonai_harness_contracts::RetainedMutation,
     approver: trogonai_harness_contracts::MutationApprover,
 }
 #[async_trait::async_trait(?Send)]
 impl trogonai_harness_contracts::Tool for RetainedMutationTool<'_> {
     fn spec(&self) -> &trogonai_harness_contracts::ToolSpec {
-        self.spec
+        self.tool.spec()
+    }
+    fn file_mutation(&self) -> Option<&dyn trogonai_harness_contracts::FileMutationTool> {
+        self.tool.file_mutation()
     }
     async fn call(
         &self,
@@ -549,6 +556,13 @@ async fn run_request(
     access: Access<'_>,
     scoped_tool: Option<&dyn trogonai_harness_contracts::Tool>,
 ) -> Result<ToolExecutionResult, ToolRunError> {
+    let registered_tool = machine.dispatcher.registry().get(&request.call.name);
+    let declares_file_mutation = registered_tool
+        .as_ref()
+        .is_some_and(|tool| tool.file_mutation().is_some());
+    if matches!(request.authority, ToolExecutionAuthority::FileMutation(_)) && !declares_file_mutation {
+        return Err(ToolRunError::Failed(INVALID_MUTATION_AUTHORITY.into()));
+    }
     let retained_tool = match &request.authority {
         ToolExecutionAuthority::FileMutation(authorization) => authorization
             .retained()
@@ -559,11 +573,6 @@ async fn run_request(
                 let retained = authorization
                     .retained_for(&request.call)
                     .ok_or_else(|| ToolRunError::Failed(INVALID_MUTATION_AUTHORITY.into()))?;
-                let tool = machine
-                    .dispatcher
-                    .registry()
-                    .get(&request.call.name)
-                    .ok_or_else(|| ToolRunError::Failed(INVALID_MUTATION_AUTHORITY.into()))?;
                 // The host commits on the approval's say-so, so a change that
                 // reached here without one recorded is refused rather than
                 // credited to anyone.
@@ -572,7 +581,9 @@ async fn run_request(
                     .take()
                     .ok_or_else(|| ToolRunError::Failed(INVALID_MUTATION_AUTHORITY.into()))?;
                 Ok(RetainedMutationTool {
-                    spec: tool.spec(),
+                    tool: registered_tool
+                        .map(|tool| &**tool)
+                        .ok_or_else(|| ToolRunError::Failed(INVALID_MUTATION_AUTHORITY.into()))?,
                     retained: retained.clone(),
                     approver,
                 })
@@ -584,11 +595,10 @@ async fn run_request(
         .as_ref()
         .map(|tool| tool as &dyn trogonai_harness_contracts::Tool)
         .or(scoped_tool);
-    let changes_a_file = machine
-        .dispatcher
-        .registry()
-        .get(&request.call.name)
-        .is_some_and(|tool| tool.file_mutation().is_some() && tool.host_execution_policy().is_none());
+    let changes_a_file = declares_file_mutation
+        && registered_tool
+            .as_ref()
+            .is_some_and(|tool| tool.host_execution_policy().is_none());
 
     let Some(mutations) = machine.mutations.filter(|_| changes_a_file) else {
         if changes_a_file {

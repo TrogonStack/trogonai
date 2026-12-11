@@ -9234,9 +9234,9 @@ fn a_subagent_call_a_permission_rule_denies_never_reaches_the_shipped_tool() {
 /// finding: does a shipped, unconfigured `trogonai` (no rule, no grant, the
 /// default `PermissionMode::Auto`) actually write a file to disk for a
 /// `write_file` call the model asks for, the same way it currently
-/// refuses `skill`/`subagent`? `write_file` is a mutation tool
-/// (`trogonai_harness_contracts::mutation::is_mutation_tool`), so `RuleGate::evaluate`
-/// (`trogonai_harness_permissions/src/gate.rs`) never reaches the generic
+/// refuses `skill`/`subagent`? `write_file` declares a file mutation
+/// (`Tool::file_mutation`), so dispatch asks `RuleGate::evaluate_file_mutation`
+/// (`trogonai_harness_permissions/src/gate.rs`), which never reaches the generic
 /// `ToolSpec.risk`-only `fallback` skill/subagent hit: it takes the
 /// `decide_mutation` branch instead, which is a separate decision tree
 /// keyed on `FileTargetPolicy` and has no dependence on `ToolRisk` or

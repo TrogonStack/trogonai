@@ -4,11 +4,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use trogonai_harness_contracts::{
-    DenialReason, PermissionDecision, PermissionGate, PermissionMode, RuleDecision, ToolAdvertisement, ToolContext,
-    ToolSpec,
+    DenialReason, FileMutationTool, PermissionDecision, PermissionGate, PermissionMode, RuleDecision,
+    ToolAdvertisement, ToolContext, ToolSpec,
 };
 
-use trogonai_harness_contracts::mutation::{MutationInput, is_mutation_tool};
 use trogonai_harness_contracts::permission::ResolvedReadDecision as Read;
 use trogonai_harness_workspace::WorkspaceRoot;
 
@@ -161,7 +160,10 @@ impl RuleGate {
     /// Mirrors `fallbackDecision`: a read-only call runs, and anything else is
     /// refused as needing permission rather than being asked about, because with
     /// no rule to consult there is nothing for an answer to be recorded against.
-    /// Judges a `write_file` or `edit_file` call through the typed contract.
+    /// Judges a call to a tool that declares a file mutation through the typed contract.
+    ///
+    /// The change is decoded by the tool's own declaration, so a host tool that
+    /// declares an edit under another name is judged exactly like `edit_file`.
     ///
     /// A write is not judged by the path the model typed but by what reaching that path would
     /// touch, so the proof is built first and the rules are read against the directories the
@@ -175,6 +177,7 @@ impl RuleGate {
         &self,
         preparer: &FileTargetPreparer,
         spec: &ToolSpec,
+        mutation: &dyn FileMutationTool,
         arguments: &serde_json::Value,
         context: &ToolContext,
     ) -> PermissionDecision {
@@ -184,7 +187,7 @@ impl RuleGate {
             rule: None,
         };
 
-        let input = match mutation_input(spec, arguments) {
+        let input = match mutation.mutation_input(arguments) {
             Ok(input) => input,
             Err(error) => return refuse(error.to_string()),
         };
@@ -327,12 +330,6 @@ impl PermissionGate for RuleGate {
         arguments: &serde_json::Value,
         context: &ToolContext,
     ) -> PermissionDecision {
-        if is_mutation_tool(spec.name.as_str())
-            && let Some(preparer) = self.mutations.as_ref()
-        {
-            return self.decide_mutation(preparer, spec, arguments, context).await;
-        }
-
         if context.mode == PermissionMode::Yolo {
             return PermissionDecision::allow("allowed by yolo mode");
         }
@@ -393,36 +390,46 @@ impl PermissionGate for RuleGate {
         }
         Self::fallback(spec, requires_approval)
     }
-}
 
-/// Decodes the arguments of a mutation call into what it would do.
-///
-/// Written out rather than derived, because [`MutationInput`] is tagged by the operation and a
-/// tool call carries the operation in its name instead of in its arguments.
-fn mutation_input(spec: &ToolSpec, arguments: &serde_json::Value) -> Result<MutationInput, TargetError> {
-    let object = arguments.as_object().ok_or(TargetError::NotAnObject)?;
-    let string = |key: &'static str| -> Result<String, TargetError> {
-        object
-            .get(key)
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned)
-            .ok_or_else(|| TargetError::MissingArgument {
-                tool: spec.name.clone(),
-                argument: key,
-            })
-    };
+    /// Judges the change the tool's declaration decodes, never the arguments as
+    /// a path.
+    ///
+    /// Without a preparer there is no proof to judge the change against, so the
+    /// call is refused as needing the file-mutation contract, which is what
+    /// admits it once that contract has prepared and approved the exact change.
+    async fn evaluate_file_mutation(
+        &self,
+        spec: &ToolSpec,
+        mutation: &dyn FileMutationTool,
+        _requires_approval: bool,
+        arguments: &serde_json::Value,
+        context: &ToolContext,
+    ) -> PermissionDecision {
+        if let Some(preparer) = self.mutations.as_ref() {
+            return self.decide_mutation(preparer, spec, mutation, arguments, context).await;
+        }
+        if context.mode == PermissionMode::Yolo {
+            return PermissionDecision::allow("allowed by yolo mode");
+        }
+        PermissionDecision::Deny {
+            reason: TargetError::declared_mutation(&spec.name, arguments).to_string(),
+            denial: DenialReason::PermissionRequired,
+            rule: None,
+        }
+    }
 
-    match spec.name.as_str() {
-        "write_file" => Ok(MutationInput::Write {
-            path: string("path")?,
-            content: string("content")?,
-        }),
-        "edit_file" => Ok(MutationInput::Edit {
-            path: string("path")?,
-            old_string: string("old_string")?,
-            new_string: string("new_string")?,
-        }),
-        _ => Err(TargetError::TypedMutationRequired(spec.name.clone())),
+    /// Asked again at execution with the same declaration, so the answer at the
+    /// point the change runs is read from the same contract as the first.
+    async fn evaluate_file_mutation_execution(
+        &self,
+        spec: &ToolSpec,
+        mutation: &dyn FileMutationTool,
+        requires_approval: bool,
+        arguments: &serde_json::Value,
+        context: &ToolContext,
+    ) -> PermissionDecision {
+        self.evaluate_file_mutation(spec, mutation, requires_approval, arguments, context)
+            .await
     }
 }
 

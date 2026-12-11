@@ -12,14 +12,13 @@ use std::path::{Path, PathBuf};
 
 use trogonai_harness_contracts::mutation::{
     EvaluatedPermissionTarget, FileApprovalScope, FileKind, MAX_EXTERNAL_SCOPE_TAIL_BYTES, PolicyEvaluatedFileTargets,
-    TraversalScope, is_mutation_tool,
+    TraversalScope,
 };
 use trogonai_harness_text::{PathTail, PathTailError};
-use trogonai_harness_types::ToolName;
 
 use crate::grant::SessionGrant;
 use crate::pattern::{DirectoryTreePattern, GlobPattern};
-use crate::suggestion::{GrantBreadth, PATH_ALWAYS_PERMISSIONS, suggested_grants};
+use crate::suggestion::{GrantBreadth, PATH_ALWAYS_PERMISSIONS, suggested_file_mutation_grants};
 use crate::target::TargetKind;
 
 /// A single approval covering every target of one mutation.
@@ -49,9 +48,6 @@ impl FileGrantOffer {
 /// instead.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FileGrantOfferError {
-    /// The call is not a file mutation, so it has no proof to offer against.
-    #[error("only a file mutation can be offered as a structured grant")]
-    NotAMutationTool,
     /// A target's own permission is one no blanket path grant covers.
     #[error("`{permission}` is not a permission a path grant may carry")]
     PermissionNotOfferable {
@@ -83,13 +79,8 @@ pub enum FileGrantOfferError {
 /// grant set that the scope honestly describes.
 pub fn structured_file_grant_offer(
     workspace: Option<&Path>,
-    tool: &ToolName,
     targets: &PolicyEvaluatedFileTargets,
 ) -> Result<FileGrantOffer, FileGrantOfferError> {
-    if !is_mutation_tool(tool.as_str()) {
-        return Err(FileGrantOfferError::NotAMutationTool);
-    }
-
     let mut grants: Vec<SessionGrant> = Vec::new();
     for item in targets.items() {
         let path = targets.permission_path(item);
@@ -99,7 +90,7 @@ pub fn structured_file_grant_offer(
             Path::new(path),
             holder(item, Path::new(path)),
         );
-        for grant in suggested_grants(tool, path, &breadth) {
+        for grant in suggested_file_mutation_grants(path, &breadth) {
             if !PATH_ALWAYS_PERMISSIONS.contains(&grant.permission.as_str()) {
                 return Err(FileGrantOfferError::PermissionNotOfferable {
                     permission: grant.permission.as_str().to_owned(),
