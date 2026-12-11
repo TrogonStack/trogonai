@@ -1,7 +1,7 @@
 use buffa::MessageField;
-use trogonai_proto::connections::types::v1alpha1::{ApiDestinationId, ProxyBindingId};
+use trogonai_proto::connections::types::v1alpha1::{ApiDestinationId, ProjectOwner, ProxyBindingId};
 use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
-use trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionCeiling;
+use trogonai_proto::policy::connection_permissions::v1alpha1::{ConnectionCeiling, connection_target};
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, policy_subject};
 
@@ -46,6 +46,46 @@ fn registration() -> RegistrationBinding {
     }
 }
 
+fn caller() -> WorkloadCaller {
+    WorkloadCaller {
+        registration: registration(),
+        registration_expires_at: timestamp(10_000),
+        confirmation_key_thumbprint: digest(9),
+    }
+}
+
+fn upstream() -> EgressHost {
+    EgressHost {
+        host: "slack.com".to_owned(),
+        port: 443,
+    }
+}
+
+fn release_ref() -> types::ConnectorReleaseRef {
+    types::ConnectorReleaseRef {
+        release_id: MessageField::some(types::ConnectorReleaseId {
+            value: "release-1".to_owned(),
+        }),
+        definition_digest: MessageField::some(digest(4)),
+        resource_parent: MessageField::some(types::ConnectorReleaseParent {
+            connector_id: MessageField::some(types::ConnectorId {
+                value: "slack".to_owned(),
+            }),
+        }),
+    }
+}
+
+fn connection_ref() -> types::ConnectionRef {
+    types::ConnectionRef {
+        connection_id: MessageField::some(types::ConnectionId {
+            value: "connection-1".to_owned(),
+        }),
+        configuration_digest: MessageField::some(digest(3)),
+        connector_release_ref: MessageField::some(release_ref()),
+        resource_parent: MessageField::some(parent()),
+    }
+}
+
 fn proxy_binding() -> types::ProxyBinding {
     types::ProxyBinding {
         binding_id: MessageField::some(ProxyBindingId {
@@ -63,13 +103,6 @@ fn proxy_binding() -> types::ProxyBinding {
     }
 }
 
-fn upstream() -> EgressHost {
-    EgressHost {
-        host: "slack.com".to_owned(),
-        port: 443,
-    }
-}
-
 fn release_rule(path_prefix: &str) -> types::HttpRequestRule {
     types::HttpRequestRule {
         host: MessageField::some(upstream()),
@@ -78,11 +111,50 @@ fn release_rule(path_prefix: &str) -> types::HttpRequestRule {
     }
 }
 
+fn release() -> WorkloadReleaseFacts {
+    WorkloadReleaseFacts {
+        connector_release_ref: release_ref(),
+        connector_id: types::ConnectorId {
+            value: "slack".to_owned(),
+        },
+        api_destination_id: ApiDestinationId {
+            value: "slack-api".to_owned(),
+        },
+        transport_profile: types::HttpTransportProfile::FiniteBufferedHttpsV1,
+        file_import_rules: vec![release_rule("/api/files.info")],
+    }
+}
+
+fn project_owner() -> ConnectionOwner {
+    ConnectionOwner {
+        owner: Some(types::connection_owner::Owner::Project(Box::new(ProjectOwner {
+            project_id: parent().project_id,
+        }))),
+    }
+}
+
+fn person_owner() -> ConnectionOwner {
+    ConnectionOwner {
+        owner: Some(types::connection_owner::Owner::Person(Box::new(types::PersonOwner {
+            principal_id: types::PrincipalId {
+                value: "person-1".to_owned(),
+            }
+            .into(),
+        }))),
+    }
+}
+
 fn base_permit() -> WorkloadPermitFacts {
     WorkloadPermitFacts {
         subject: PolicySubject {
             subject: Some(policy_subject::Subject::WorkloadRole(WorkloadRole::Files.into())),
         },
+        target: ConnectionTarget {
+            target: Some(connection_target::Target::ConnectionId(Box::new(types::ConnectionId {
+                value: "connection-1".to_owned(),
+            }))),
+        },
+        modes: vec![ConnectionUseMode::HttpProxy],
         purposes: vec![WorkloadPurpose::FileImport],
         ceiling: None,
         rule_ref: PolicyRuleRef {
@@ -92,6 +164,7 @@ fn base_permit() -> WorkloadPermitFacts {
             }),
             stream_revision: 7,
         },
+        grantor: None,
     }
 }
 
@@ -99,20 +172,21 @@ fn base_facts() -> WorkloadGrantFacts {
     WorkloadGrantFacts {
         tenant_id: "tenant-a".to_owned(),
         resource_parent: parent(),
-        registration: registration(),
-        registration_expires_at: timestamp(10_000),
+        workload_project: "files-project".to_owned(),
         connection: WorkloadConnectionFacts {
-            connection_ref: types::ConnectionRef::default(),
+            connection_ref: connection_ref(),
             authorization_generation: 3,
             active: true,
             anonymous: false,
             provider_account: Some(account("T123")),
-            file_import_rules: vec![release_rule("/api/files.info")],
+            granted_scopes: vec![types::ProviderScope {
+                value: "files:read".to_owned(),
+            }],
         },
+        owner: project_owner(),
+        release: release(),
         permit: Some(base_permit()),
-        scopes: Vec::new(),
         proxy_binding: proxy_binding(),
-        confirmation_key_thumbprint: digest(9),
     }
 }
 
@@ -132,12 +206,13 @@ fn now() -> Timestamp {
 }
 
 #[test]
-fn issuance_builds_a_workload_held_grant_from_release_rules() {
-    let terms = decide_file_import_grant(&base_facts(), &base_request(), &now()).unwrap();
+fn issuance_binds_the_caller_and_release_rules() {
+    let terms = decide_file_import_grant(&base_facts(), &caller(), &base_request(), &now()).unwrap();
     let holder = terms.workload_holder().unwrap();
     assert_eq!(holder.workload.as_option(), Some(&registration()));
     assert_eq!(holder.purpose.as_known(), Some(WorkloadPurpose::FileImport));
     assert_eq!(holder.provider_account.as_option(), Some(&account("T123")));
+    assert_eq!(terms.confirmation_key_thumbprint.as_option(), Some(&digest(9)));
     assert_eq!(terms.mode.as_known(), Some(ConnectionUseMode::HttpProxy));
     assert_eq!(terms.audience.as_known(), Some(v1::ConnectionGrantAudience::HttpProxy));
     assert_eq!(terms.authorization_generation, 3);
@@ -152,22 +227,40 @@ fn issuance_builds_a_workload_held_grant_from_release_rules() {
 }
 
 #[test]
-fn renewal_extends_expiry_and_reruns_the_issuance_checks() {
-    let existing = decide_file_import_grant(&base_facts(), &base_request(), &now()).unwrap();
+fn renewal_extends_expiry_and_refuses_another_replica() {
+    let existing = decide_file_import_grant(&base_facts(), &caller(), &base_request(), &now()).unwrap();
     let renewal = FileImportGrantRequest {
         expires_at: timestamp(1_400),
         ..base_request()
     };
-    let renewed = renew_file_import_grant(&existing, &base_facts(), &renewal, &timestamp(1_100)).unwrap();
+    let renewed = renew_file_import_grant(&existing, &base_facts(), &caller(), &renewal, &timestamp(1_100)).unwrap();
     assert_eq!(renewed.expires_at.as_option(), Some(&timestamp(1_400)));
 
-    let other_account = FileImportGrantRequest {
-        provider_account: Some(account("T999")),
-        ..renewal
+    let mut other = caller();
+    other.registration.spiffe_id = "spiffe://example.test/ns/files/sa/worker-2".to_owned();
+    assert_eq!(
+        renew_file_import_grant(&existing, &base_facts(), &other, &renewal, &timestamp(1_100)),
+        Err(WorkloadGrantError::CallerMismatch)
+    );
+
+    let mut other_key = caller();
+    other_key.confirmation_key_thumbprint = digest(8);
+    assert_eq!(
+        renew_file_import_grant(&existing, &base_facts(), &other_key, &renewal, &timestamp(1_100)),
+        Err(WorkloadGrantError::CallerMismatch)
+    );
+}
+
+#[test]
+fn renewal_is_refused_at_or_after_current_expiry() {
+    let existing = decide_file_import_grant(&base_facts(), &caller(), &base_request(), &now()).unwrap();
+    let renewal = FileImportGrantRequest {
+        expires_at: timestamp(1_400),
+        ..base_request()
     };
     assert_eq!(
-        renew_file_import_grant(&existing, &base_facts(), &other_account, &timestamp(1_100)),
-        Err(WorkloadGrantError::ProviderAccountMismatch)
+        renew_file_import_grant(&existing, &base_facts(), &caller(), &renewal, &timestamp(1_300)),
+        Err(WorkloadGrantError::RenewalAfterExpiry)
     );
 }
 
@@ -178,7 +271,7 @@ fn refuses_the_wrong_purpose() {
         ..base_request()
     };
     assert_eq!(
-        decide_file_import_grant(&base_facts(), &request, &now()),
+        decide_file_import_grant(&base_facts(), &caller(), &request, &now()),
         Err(WorkloadGrantError::WrongPurpose)
     );
 }
@@ -190,7 +283,7 @@ fn refuses_a_provider_account_mismatch() {
         ..base_request()
     };
     assert_eq!(
-        decide_file_import_grant(&base_facts(), &request, &now()),
+        decide_file_import_grant(&base_facts(), &caller(), &request, &now()),
         Err(WorkloadGrantError::ProviderAccountMismatch)
     );
 }
@@ -200,12 +293,28 @@ fn anonymous_connections_carry_no_provider_account() {
     let mut facts = base_facts();
     facts.connection.anonymous = true;
     facts.connection.provider_account = None;
+    facts.proxy_binding.credential_role = MessageField::none();
     let request = FileImportGrantRequest {
         provider_account: None,
         ..base_request()
     };
-    let terms = decide_file_import_grant(&facts, &request, &now()).unwrap();
+    let terms = decide_file_import_grant(&facts, &caller(), &request, &now()).unwrap();
     assert!(terms.workload_holder().unwrap().provider_account.is_unset());
+
+    facts.connection.provider_account = Some(account("T123"));
+    assert_eq!(
+        decide_file_import_grant(&facts, &caller(), &request, &now()),
+        Err(WorkloadGrantError::ProviderAccountMismatch)
+    );
+
+    facts.connection.provider_account = None;
+    facts.proxy_binding.credential_role = MessageField::some(types::CredentialRoleName {
+        value: "bot".to_owned(),
+    });
+    assert_eq!(
+        decide_file_import_grant(&facts, &caller(), &request, &now()),
+        Err(WorkloadGrantError::BindingMismatch)
+    );
 }
 
 #[test]
@@ -213,7 +322,7 @@ fn refuses_a_missing_or_mismatched_permit() {
     let mut facts = base_facts();
     facts.permit = None;
     assert_eq!(
-        decide_file_import_grant(&facts, &base_request(), &now()),
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
         Err(WorkloadGrantError::PermitMissing)
     );
 
@@ -224,7 +333,7 @@ fn refuses_a_missing_or_mismatched_permit() {
     };
     facts.permit = Some(permit);
     assert_eq!(
-        decide_file_import_grant(&facts, &base_request(), &now()),
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
         Err(WorkloadGrantError::PermitSubjectMismatch)
     );
 
@@ -233,32 +342,233 @@ fn refuses_a_missing_or_mismatched_permit() {
     permit.purposes = vec![WorkloadPurpose::Unspecified];
     facts.permit = Some(permit);
     assert_eq!(
-        decide_file_import_grant(&facts, &base_request(), &now()),
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
         Err(WorkloadGrantError::PermitPurposeMissing)
     );
+
+    let mut facts = base_facts();
+    let mut permit = base_permit();
+    permit.modes = vec![ConnectionUseMode::McpSession];
+    facts.permit = Some(permit);
+    assert_eq!(
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
+        Err(WorkloadGrantError::PermitModeMissing)
+    );
+
+    let mut facts = base_facts();
+    let mut permit = base_permit();
+    permit.modes = Vec::new();
+    facts.permit = Some(permit);
+    assert!(decide_file_import_grant(&facts, &caller(), &base_request(), &now()).is_ok());
+}
+
+#[test]
+fn permit_targets_match_the_exact_connection_or_custody_project() {
+    let mut facts = base_facts();
+    let mut permit = base_permit();
+    permit.target = ConnectionTarget {
+        target: Some(connection_target::Target::Under(Box::new(
+            trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionsUnder {
+                project_id: MessageField::some(parent().project_id.as_option().unwrap().clone()),
+            },
+        ))),
+    };
+    facts.permit = Some(permit);
+    assert!(decide_file_import_grant(&facts, &caller(), &base_request(), &now()).is_ok());
+
+    let mut facts = base_facts();
+    let mut permit = base_permit();
+    permit.target = ConnectionTarget {
+        target: Some(connection_target::Target::Under(Box::new(
+            trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionsUnder {
+                project_id: MessageField::some(trogonai_proto::projects::projects::v1alpha1::ProjectId {
+                    value: "other-project".to_owned(),
+                }),
+            },
+        ))),
+    };
+    facts.permit = Some(permit);
+    assert_eq!(
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
+        Err(WorkloadGrantError::PermitTargetMismatch)
+    );
+
+    let mut facts = base_facts();
+    facts.owner = person_owner();
+    let mut permit = base_permit();
+    permit.target = ConnectionTarget {
+        target: Some(connection_target::Target::Under(Box::new(
+            trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionsUnder {
+                project_id: MessageField::some(parent().project_id.as_option().unwrap().clone()),
+            },
+        ))),
+    };
+    facts.permit = Some(permit);
+    assert_eq!(
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
+        Err(WorkloadGrantError::PermitOwnerMismatch)
+    );
+
+    let mut facts = base_facts();
+    facts.owner = person_owner();
+    assert_eq!(
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
+        Err(WorkloadGrantError::PermitOwnerMismatch)
+    );
+    let mut permit = base_permit();
+    permit.grantor = Some(types::PrincipalId {
+        value: "person-1".to_owned(),
+    });
+    facts.permit = Some(permit);
+    assert!(decide_file_import_grant(&facts, &caller(), &base_request(), &now()).is_ok());
+}
+
+#[test]
+fn permit_connector_and_scopes_must_match() {
+    let mut facts = base_facts();
+    let mut permit = base_permit();
+    permit.ceiling = Some(ConnectionCeiling {
+        connector_id: MessageField::some(types::ConnectorId {
+            value: "other".to_owned(),
+        }),
+        scopes: Vec::new(),
+        mcp_tools: Vec::new(),
+        http_requests: MessageField::none(),
+    });
+    facts.permit = Some(permit);
+    assert_eq!(
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
+        Err(WorkloadGrantError::PermitConnectorMismatch)
+    );
+
+    let mut facts = base_facts();
+    let mut permit = base_permit();
+    permit.ceiling = Some(ConnectionCeiling {
+        connector_id: MessageField::some(types::ConnectorId {
+            value: "slack".to_owned(),
+        }),
+        scopes: vec![types::ProviderScope {
+            value: "files:read".to_owned(),
+        }],
+        mcp_tools: Vec::new(),
+        http_requests: MessageField::none(),
+    });
+    facts.connection.granted_scopes = vec![
+        types::ProviderScope {
+            value: "files:read".to_owned(),
+        },
+        types::ProviderScope {
+            value: "files:write".to_owned(),
+        },
+    ];
+    facts.permit = Some(permit);
+    assert_eq!(
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
+        Err(WorkloadGrantError::PermitScopeExceeded)
+    );
+
+    let mut facts = base_facts();
+    facts.connection.granted_scopes = vec![types::ProviderScope {
+        value: "files:read".to_owned(),
+    }];
+    let mut permit = base_permit();
+    permit.ceiling = Some(ConnectionCeiling {
+        connector_id: MessageField::some(types::ConnectorId {
+            value: "slack".to_owned(),
+        }),
+        scopes: vec![
+            types::ProviderScope {
+                value: "files:read".to_owned(),
+            },
+            types::ProviderScope {
+                value: "files:write".to_owned(),
+            },
+        ],
+        mcp_tools: Vec::new(),
+        http_requests: MessageField::none(),
+    });
+    facts.permit = Some(permit);
+    assert!(decide_file_import_grant(&facts, &caller(), &base_request(), &now()).is_ok());
+}
+
+#[test]
+fn permit_ceiling_must_apply_to_http_proxy() {
+    let mut facts = base_facts();
+    let mut permit = base_permit();
+    permit.modes = vec![ConnectionUseMode::HttpProxy, ConnectionUseMode::McpSession];
+    permit.ceiling = Some(ConnectionCeiling {
+        connector_id: MessageField::some(types::ConnectorId {
+            value: "slack".to_owned(),
+        }),
+        scopes: Vec::new(),
+        mcp_tools: vec![types::McpToolName {
+            value: "conversations.history".to_owned(),
+        }],
+        http_requests: MessageField::none(),
+    });
+    facts.permit = Some(permit);
+    assert_eq!(
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
+        Err(WorkloadGrantError::PermitCeilingModeMissing)
+    );
+}
+
+#[test]
+fn owner_facts_must_be_present_and_match_the_custody_project() {
+    let mut facts = base_facts();
+    facts.owner.owner = None;
+    assert_eq!(
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
+        Err(WorkloadGrantError::PermitOwnerMismatch)
+    );
+
+    let mut facts = base_facts();
+    facts.owner = ConnectionOwner {
+        owner: Some(types::connection_owner::Owner::Project(Box::new(types::ProjectOwner {
+            project_id: MessageField::some(trogonai_proto::projects::projects::v1alpha1::ProjectId {
+                value: "other-project".to_owned(),
+            }),
+        }))),
+    };
+    assert_eq!(
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
+        Err(WorkloadGrantError::PermitOwnerMismatch)
+    );
+
+    let mut facts = base_facts();
+    facts.owner = ConnectionOwner {
+        owner: Some(types::connection_owner::Owner::Workspace(Box::new(
+            types::WorkspaceOwner {
+                workspace: MessageField::some(trogonai_proto::hierarchy::v1alpha1::NodeId {
+                    value: "workspace-1".to_owned(),
+                }),
+            },
+        ))),
+    };
+    assert!(decide_file_import_grant(&facts, &caller(), &base_request(), &now()).is_ok());
 }
 
 #[test]
 fn refuses_missing_or_invalid_release_rules() {
     let mut facts = base_facts();
-    facts.connection.file_import_rules = Vec::new();
+    facts.release.file_import_rules = Vec::new();
     assert_eq!(
-        decide_file_import_grant(&facts, &base_request(), &now()),
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
         Err(WorkloadGrantError::ReleaseRuleMissing)
     );
 
     let mut facts = base_facts();
-    facts.connection.file_import_rules = vec![types::HttpRequestRule {
+    facts.release.file_import_rules = vec![types::HttpRequestRule {
         methods: vec![HttpMethod::Post.into()],
         ..release_rule("/api/files.info")
     }];
     assert_eq!(
-        decide_file_import_grant(&facts, &base_request(), &now()),
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
         Err(WorkloadGrantError::ReleaseRuleInvalid)
     );
 
     let mut facts = base_facts();
-    facts.connection.file_import_rules = vec![types::HttpRequestRule {
+    facts.release.file_import_rules = vec![types::HttpRequestRule {
         host: MessageField::some(EgressHost {
             host: "evil.example.test".to_owned(),
             port: 443,
@@ -266,15 +576,67 @@ fn refuses_missing_or_invalid_release_rules() {
         ..release_rule("/api/files.info")
     }];
     assert_eq!(
-        decide_file_import_grant(&facts, &base_request(), &now()),
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
         Err(WorkloadGrantError::ReleaseRuleInvalid)
+    );
+
+    let mut facts = base_facts();
+    facts.release.file_import_rules = vec![types::HttpRequestRule {
+        path_prefix: "/api/files.info?download=1".to_owned(),
+        ..release_rule("/api/files.info")
+    }];
+    assert_eq!(
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
+        Err(WorkloadGrantError::ReleaseRuleInvalid)
+    );
+}
+
+#[test]
+fn refuses_mismatched_connection_release_and_binding() {
+    let mut facts = base_facts();
+    facts.connection.connection_ref.resource_parent = MessageField::some(types::ProjectResourceParent {
+        project_id: MessageField::some(trogonai_proto::projects::projects::v1alpha1::ProjectId {
+            value: "other-project".to_owned(),
+        }),
+    });
+    assert_eq!(
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
+        Err(WorkloadGrantError::ConnectionParentMismatch)
+    );
+
+    let mut facts = base_facts();
+    facts.connection.connection_ref.connector_release_ref = MessageField::some(types::ConnectorReleaseRef {
+        release_id: MessageField::some(types::ConnectorReleaseId {
+            value: "release-2".to_owned(),
+        }),
+        ..release_ref()
+    });
+    assert_eq!(
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
+        Err(WorkloadGrantError::ReleaseMismatch)
+    );
+
+    let mut facts = base_facts();
+    facts.release.api_destination_id = ApiDestinationId {
+        value: "other-destination".to_owned(),
+    };
+    assert_eq!(
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
+        Err(WorkloadGrantError::BindingMismatch)
+    );
+
+    let mut facts = base_facts();
+    facts.proxy_binding.transport_profile = types::HttpTransportProfile::Unspecified.into();
+    assert_eq!(
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
+        Err(WorkloadGrantError::BindingMismatch)
     );
 }
 
 #[test]
 fn the_permit_ceiling_narrows_the_release_rules() {
     let mut facts = base_facts();
-    facts.connection.file_import_rules = vec![
+    facts.release.file_import_rules = vec![
         release_rule("/api/files.info"),
         release_rule("/api/conversations.history"),
     ];
@@ -290,7 +652,7 @@ fn the_permit_ceiling_narrows_the_release_rules() {
         }),
     });
     facts.permit = Some(permit);
-    let terms = decide_file_import_grant(&facts, &base_request(), &now()).unwrap();
+    let terms = decide_file_import_grant(&facts, &caller(), &base_request(), &now()).unwrap();
     assert_eq!(
         terms
             .authority_ceiling
@@ -317,7 +679,7 @@ fn a_permit_ceiling_without_overlap_refuses_issuance() {
     });
     facts.permit = Some(permit);
     assert_eq!(
-        decide_file_import_grant(&facts, &base_request(), &now()),
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
         Err(WorkloadGrantError::AuthorityCeilingEmpty)
     );
 }
@@ -327,37 +689,44 @@ fn expiry_is_bounded_by_five_minutes_and_the_registration() {
     let mut request = base_request();
     request.expires_at = timestamp(1_301);
     assert_eq!(
-        decide_file_import_grant(&base_facts(), &request, &now()),
+        decide_file_import_grant(&base_facts(), &caller(), &request, &now()),
         Err(WorkloadGrantError::ExpiryOutOfBounds)
     );
 
-    let mut facts = base_facts();
-    facts.registration_expires_at = timestamp(1_200);
+    let mut caller = caller();
+    caller.registration_expires_at = timestamp(1_200);
     assert_eq!(
-        decide_file_import_grant(&facts, &base_request(), &now()),
+        decide_file_import_grant(&base_facts(), &caller, &base_request(), &now()),
         Err(WorkloadGrantError::ExpiryOutOfBounds)
     );
 }
 
 #[test]
-fn validation_detects_a_changed_connection_reference() {
-    let existing = decide_file_import_grant(&base_facts(), &base_request(), &now()).unwrap();
+fn validation_detects_stale_connection_facts() {
+    let existing = decide_file_import_grant(&base_facts(), &caller(), &base_request(), &now()).unwrap();
     let mut facts = base_facts();
     facts.connection.authorization_generation = 4;
     assert_eq!(
-        validate_file_import_grant(&existing, &facts, &now()),
+        validate_file_import_grant(&existing, &facts, &caller(), &now()),
         Err(WorkloadGrantError::RenewalChangedTerms)
     );
 }
 
 #[test]
-fn only_registration_end_revokes_a_workload_grant() {
-    assert_eq!(
-        validate_workload_revocation(v1::ConnectionGrantRevocationReason::WorkloadRegistrationEnded),
-        Ok(())
-    );
+fn only_workload_reasons_revoke_a_workload_grant() {
+    for reason in [
+        v1::ConnectionGrantRevocationReason::ConnectionRevoked,
+        v1::ConnectionGrantRevocationReason::PermitRemoved,
+        v1::ConnectionGrantRevocationReason::WorkloadRegistrationEnded,
+    ] {
+        assert_eq!(validate_workload_revocation(reason), Ok(()));
+    }
     assert_eq!(
         validate_workload_revocation(v1::ConnectionGrantRevocationReason::Orphaned),
+        Err(WorkloadGrantError::InvalidRevocationReason)
+    );
+    assert_eq!(
+        validate_workload_revocation(v1::ConnectionGrantRevocationReason::AttemptEnded),
         Err(WorkloadGrantError::InvalidRevocationReason)
     );
 }

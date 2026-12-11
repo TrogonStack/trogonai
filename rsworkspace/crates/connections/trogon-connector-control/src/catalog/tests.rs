@@ -39,7 +39,7 @@ fn file_import_definition(method: types::HttpMethod, destination_id: &str) -> v1
         upstream: MessageField::some(upstream.clone()),
         default_for_authentication: true,
         authentication: Some(v1::__buffa::oneof::api_destination::Authentication::Anonymous(
-            Box::new(Default::default()),
+            Box::default(),
         )),
     };
     let proxy = v1::ProxyProfile {
