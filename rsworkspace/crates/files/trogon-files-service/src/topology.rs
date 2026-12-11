@@ -16,7 +16,7 @@ use crate::constants::{
     ADVISORY_ACK_WAIT, ADVISORY_MAX_ACK_PENDING, ADVISORY_MAX_AGE, ADVISORY_MAX_DELIVER, EVENTS_DUPLICATE_WINDOW,
     FETCH_CAP, FILES_ADVISORY_STREAM, FILES_EVENT_SUBJECT_PREFIX, FILES_EVENTS_STREAM, FILES_LAST_DELIVERY_BUCKET,
     FILES_OBJECT_BUCKET, FILES_SNAPSHOT_BUCKET, FILES_SWEEP_BUCKET, FILES_SWEEPER_CONSUMER, FILES_WORKER_CONSUMER,
-    OBJECT_STREAM_PREFIX,
+    IMMUTABLE_POLICY_FIELDS, OBJECT_STREAM_PREFIX,
 };
 use crate::redelivery::RedeliveryPolicy;
 
@@ -142,9 +142,6 @@ pub fn sweeper_consumer_config() -> consumer::pull::Config {
         ..Default::default()
     }
 }
-
-/// The policy fields NATS refuses to change on an existing consumer.
-const IMMUTABLE_POLICY_FIELDS: usize = 2;
 
 /// The settings of a durable consumer that its readers depend on, compared
 /// field by field so a drifted consumer names what drifted. The first

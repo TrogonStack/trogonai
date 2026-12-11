@@ -123,3 +123,6 @@ pub const EVENTS_DUPLICATE_WINDOW: Duration = Duration::from_secs(15 * 60);
 
 /// How long a max-deliveries advisory waits for the sweeper.
 pub const ADVISORY_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// The policy fields NATS refuses to change on an existing consumer.
+pub const IMMUTABLE_POLICY_FIELDS: usize = 2;
