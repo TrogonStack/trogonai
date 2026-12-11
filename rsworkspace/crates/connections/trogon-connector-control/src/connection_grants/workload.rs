@@ -16,7 +16,7 @@ use trogonai_proto::policy::connection_permissions::v1alpha1::{
 };
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleRef, PolicySubject, policy_subject};
 
-use super::constants::FILE_IMPORT_GRANT_MAX_LIFETIME_SECONDS;
+use super::constants::{FILE_IMPORT_GRANT_MAX_LIFETIME_SECONDS, MAX_SLACK_TEAM_ID_LEN};
 
 #[cfg(test)]
 mod tests;
@@ -555,7 +555,9 @@ fn checked_provider_account(
 
 pub(crate) fn provider_account_ref_is_valid(account: &ProviderAccountRef) -> bool {
     match account.account.as_ref() {
-        Some(types::provider_account_ref::Account::SlackTeamId(team)) => !team.is_empty() && team.len() <= 128,
+        Some(types::provider_account_ref::Account::SlackTeamId(team)) => {
+            !team.is_empty() && team.chars().count() <= MAX_SLACK_TEAM_ID_LEN
+        }
         Some(types::provider_account_ref::Account::GithubInstallationId(installation)) => *installation > 0,
         None => false,
     }
