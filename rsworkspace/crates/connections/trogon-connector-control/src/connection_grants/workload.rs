@@ -122,11 +122,7 @@ pub fn decide_file_import_grant(
     if !permit_names_files(permit) {
         return Err(WorkloadGrantError::PermitSubjectMismatch);
     }
-    if !permit
-        .purposes
-        .iter()
-        .any(|purpose| *purpose == WorkloadPurpose::FileImport)
-    {
+    if !permit.purposes.contains(&WorkloadPurpose::FileImport) {
         return Err(WorkloadGrantError::PermitPurposeMissing);
     }
     if facts.connection.file_import_rules.is_empty() {
