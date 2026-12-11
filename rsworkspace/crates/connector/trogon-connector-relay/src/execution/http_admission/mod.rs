@@ -9,6 +9,7 @@
 mod attested_key;
 mod context;
 mod error;
+mod resolver;
 mod signature;
 
 use std::{fmt, sync::Arc};
@@ -19,9 +20,10 @@ use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, Digest, I
 use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionPurpose, ConnectorCredentialUse};
 
 pub(crate) use super::journaled_http::ReplayStatus;
-pub use attested_key::{AttestedConfirmationKey, AttestedKeyError};
+pub use attested_key::{AttestedConfirmationKey, AttestedKeyError, ConfirmationKeyring, ConfirmationKeyringError};
 pub use context::ContextDecoderError;
 pub use error::{HttpAdmissionFailure, HttpAdmissionSetupError, HttpProofError};
+pub use resolver::{HttpGrantError, HttpGrantResolver, ResolvedHttpGrant, StaticHttpGrantResolver};
 
 use super::journaled_http::AdmittedHttpBinding;
 use super::{AcceptanceAcknowledgement, AdmissionError, AdmittedInvocation};
@@ -87,13 +89,19 @@ impl<'a> HttpAdmissionRequest<'a> {
 pub struct VerifiedHttpInvocation {
     invocation_id: InvocationId,
     binding_ref: ProxyBindingRef,
+    binding: AdmittedHttpBinding,
 }
 
 impl VerifiedHttpInvocation {
-    pub(crate) const fn new(invocation_id: InvocationId, binding_ref: ProxyBindingRef) -> Self {
+    pub(crate) const fn new(
+        invocation_id: InvocationId,
+        binding_ref: ProxyBindingRef,
+        binding: AdmittedHttpBinding,
+    ) -> Self {
         Self {
             invocation_id,
             binding_ref,
+            binding,
         }
     }
 
@@ -105,6 +113,11 @@ impl VerifiedHttpInvocation {
     #[must_use]
     pub const fn binding_ref(&self) -> &ProxyBindingRef {
         &self.binding_ref
+    }
+
+    #[must_use]
+    pub const fn binding(&self) -> &AdmittedHttpBinding {
+        &self.binding
     }
 }
 
@@ -176,44 +189,28 @@ impl<'request> AdmittedHttpRequest<'request> {
 }
 
 /// Verifies signed HTTP requests and consumes their invocation nonces.
-pub struct HttpAdmission<J> {
+pub struct HttpAdmission<J, R> {
     journal: J,
     tenant: String,
-    binding: AdmittedHttpBinding,
-    attested_key: AttestedConfirmationKey,
-    grant_expires_at: i64,
+    grants: R,
     clock: Arc<dyn TimeSource>,
     context: context::ContextDecoder,
 }
 
-impl<J> HttpAdmission<J> {
-    /// Builds the boundary from service-owned state.
-    ///
-    /// `attested_key` must come from the live grant's attested confirmation
-    /// key, not from request input. `grant_thumbprint` and
-    /// `grant_expires_at` are the corresponding live grant terms.
-    pub fn new(
-        journal: J,
-        tenant: impl Into<String>,
-        binding: AdmittedHttpBinding,
-        attested_key: AttestedConfirmationKey,
-        grant_thumbprint: &Digest,
-        grant_expires_at: i64,
-    ) -> Result<Self, HttpAdmissionSetupError> {
+impl<J, R> HttpAdmission<J, R>
+where
+    R: HttpGrantResolver,
+{
+    /// Builds the boundary from a resolver over the grants this relay serves.
+    pub fn with_resolver(journal: J, tenant: impl Into<String>, grants: R) -> Result<Self, HttpAdmissionSetupError> {
         let tenant = tenant.into();
         if tenant.is_empty() {
             return Err(HttpAdmissionSetupError::MissingTenant);
         }
-        if grant_expires_at <= 0 {
-            return Err(HttpAdmissionSetupError::InvalidGrantExpiry);
-        }
-        attested_key.require_grant_thumbprint(grant_thumbprint)?;
         Ok(Self {
             journal,
             tenant,
-            binding,
-            attested_key,
-            grant_expires_at,
+            grants,
             clock: Arc::new(SystemTimeSource),
             context: context::ContextDecoder::new()?,
         })
@@ -231,24 +228,35 @@ impl<J> HttpAdmission<J> {
     }
 
     #[must_use]
-    pub const fn binding(&self) -> &AdmittedHttpBinding {
-        &self.binding
-    }
-
-    #[must_use]
     pub fn tenant(&self) -> &str {
         &self.tenant
     }
 
     /// Verifies the proof without consuming the invocation nonce.
-    pub fn verify(&self, request: &HttpAdmissionRequest<'_>) -> Result<VerifiedHttpInvocation, HttpProofError> {
-        signature::verify_request(
+    pub async fn verify(&self, request: &HttpAdmissionRequest<'_>) -> Result<VerifiedHttpInvocation, HttpProofError> {
+        let parsed = signature::parse_request(request, &self.context)?;
+        let grant_ref = parsed
+            .binding_ref()
+            .grant_ref
+            .as_option()
+            .ok_or(HttpProofError::ContextMissingField)?;
+        let binding_id = parsed
+            .binding_ref()
+            .binding_id
+            .as_option()
+            .ok_or(HttpProofError::ContextMissingField)?;
+        let resolved = self.grants.resolve(grant_ref, binding_id).await?;
+        let grant_expires_at = resolved
+            .binding()
+            .grant_expires_at()
+            .ok_or(HttpProofError::GrantExpiry)?;
+        signature::verify_parsed(
             request,
-            &self.attested_key,
-            &self.binding,
-            self.grant_expires_at,
+            parsed,
+            resolved.confirmation_key(),
+            resolved.binding(),
+            grant_expires_at,
             self.clock.now(),
-            &self.context,
         )
     }
 
@@ -267,19 +275,22 @@ impl<J> HttpAdmission<J> {
         if owner_fence == 0 {
             return Err(HttpAdmissionFailure::InvalidOwnerFence);
         }
-        let verified = self.verify(request)?;
-        let key = self
-            .binding
+        let verified = self.verify(request).await?;
+        let binding = verified.binding().clone();
+        let key = binding
             .journal_key(&self.tenant, &verified.invocation_id)
             .map_err(|_| HttpAdmissionFailure::InvalidInvocation)?;
-        let claim = ClaimInvocation::new(key.clone(), self.binding.binding_id().value.as_str(), owner_fence)
-            .with_max_acknowledged_expiry(self.grant_expires_at);
+        let grant_expires_at = binding
+            .grant_expires_at()
+            .ok_or(HttpAdmissionFailure::InvalidInvocation)?;
+        let claim = ClaimInvocation::new(key.clone(), binding.binding_id().value.as_str(), owner_fence)
+            .with_max_acknowledged_expiry(grant_expires_at);
         match self.journal.claim(claim).await {
             Ok(()) => Ok(AdmittedHttpRequest {
                 key,
                 invocation_id: verified.invocation_id,
                 binding_ref: verified.binding_ref,
-                binding: self.binding.clone(),
+                binding,
                 owner_fence,
                 request: *request,
             }),
@@ -294,6 +305,29 @@ impl<J> HttpAdmission<J> {
                 }
             }
         }
+    }
+}
+
+impl<J> HttpAdmission<J, StaticHttpGrantResolver> {
+    /// Builds the boundary for one configured grant.
+    ///
+    /// `attested_key` must come from the live grant's attested confirmation
+    /// key, not from request input. `grant_thumbprint` and
+    /// `grant_expires_at` are the corresponding live grant terms.
+    pub fn new(
+        journal: J,
+        tenant: impl Into<String>,
+        binding: AdmittedHttpBinding,
+        attested_key: AttestedConfirmationKey,
+        grant_thumbprint: &Digest,
+        grant_expires_at: i64,
+    ) -> Result<Self, HttpAdmissionSetupError> {
+        if grant_expires_at <= 0 {
+            return Err(HttpAdmissionSetupError::InvalidGrantExpiry);
+        }
+        let binding = binding.with_grant_expiry(grant_expires_at);
+        let grants = StaticHttpGrantResolver::new(binding, attested_key, grant_thumbprint.clone())?;
+        Self::with_resolver(journal, tenant, grants)
     }
 }
 

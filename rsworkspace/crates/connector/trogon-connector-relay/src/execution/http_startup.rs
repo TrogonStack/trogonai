@@ -16,9 +16,10 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 use trogon_aauth_verify::TimeSource;
 use trogonai_proto::connections::catalog::v1alpha1::ProxyProfile;
-use trogonai_proto::connections::types::v1alpha1::{Digest, HttpRequestRestrictions};
+use trogonai_proto::connections::types::v1alpha1::{HttpRequestRestrictions, ProxyBinding};
 
 use super::completion_outbox::CompletionAuditOutbox;
+use super::http_admission::HttpGrantResolver;
 use super::http_effect::{ConcurrencyBudget, HttpEffect, HttpEffectError};
 use super::http_ingress::{
     HttpIngress, HttpIngressConfig, IngressAdmissionPort, IngressBudget, IngressLimits, IngressSetupError,
@@ -32,7 +33,7 @@ use super::journaled_http::{
     AdmittedHttpBinding, HttpAdmissionError, HttpInvocationRevalidator, JournaledHttpExecutor,
 };
 use super::linear_response_policy::{LinearResponsePolicy, LinearResponsePolicyError, requires_linear_policy};
-use super::{AcquisitionPort, AttestedConfirmationKey, AttestedKeyError, BrokerOnlyAcquisition};
+use super::{AcquisitionPort, BrokerOnlyAcquisition};
 use crate::journal::RelayJournal;
 
 mod production;
@@ -43,36 +44,22 @@ pub use production::{
     RelayJournalConfigError, RelayProductionInputs, RestoreFenceConfig, RestoreFenceConfigError,
 };
 
-/// Live grant, confirmation-key and revalidation state. This is deliberately
-/// separate from the protected broker and journal inputs.
+/// Live grant resolution, admission and revalidation state. This is
+/// deliberately separate from the protected broker and journal inputs.
 #[derive(Clone, Debug)]
-pub struct LiveAuthorityInputs<A, R> {
+pub struct LiveAuthorityInputs<A, R, G> {
     admission: A,
     revalidator: R,
-    confirmation_key: AttestedConfirmationKey,
-    grant_thumbprint: Digest,
-    grant_expires_at: i64,
+    resolver: G,
 }
 
-impl<A, R> LiveAuthorityInputs<A, R> {
-    pub fn new(
-        admission: A,
-        revalidator: R,
-        confirmation_key: AttestedConfirmationKey,
-        grant_thumbprint: Digest,
-        grant_expires_at: i64,
-    ) -> Result<Self, LiveAuthorityError> {
-        if grant_expires_at <= 0 {
-            return Err(LiveAuthorityError::InvalidGrantExpiry);
-        }
-        confirmation_key.require_grant_thumbprint(&grant_thumbprint)?;
-        Ok(Self {
+impl<A, R, G> LiveAuthorityInputs<A, R, G> {
+    pub fn new(admission: A, revalidator: R, resolver: G) -> Self {
+        Self {
             admission,
             revalidator,
-            confirmation_key,
-            grant_thumbprint,
-            grant_expires_at,
-        })
+            resolver,
+        }
     }
 
     #[must_use]
@@ -86,35 +73,17 @@ impl<A, R> LiveAuthorityInputs<A, R> {
     }
 
     #[must_use]
-    pub const fn confirmation_key(&self) -> &AttestedConfirmationKey {
-        &self.confirmation_key
+    pub const fn resolver(&self) -> &G {
+        &self.resolver
     }
-
-    #[must_use]
-    pub const fn grant_thumbprint(&self) -> &Digest {
-        &self.grant_thumbprint
-    }
-
-    #[must_use]
-    pub const fn grant_expires_at(&self) -> i64 {
-        self.grant_expires_at
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum LiveAuthorityError {
-    #[error("the live grant expiry is invalid")]
-    InvalidGrantExpiry,
-    #[error(transparent)]
-    AttestedKey(#[from] AttestedKeyError),
 }
 
 /// The live authority provider. `Unwired` is the only value a deployment can
 /// construct before a real provider exists, and it cannot start the relay.
 #[derive(Clone, Debug)]
-pub enum LiveAuthority<A, R> {
+pub enum LiveAuthority<A, R, G> {
     Unwired,
-    Connected(Box<LiveAuthorityInputs<A, R>>),
+    Connected(Box<LiveAuthorityInputs<A, R, G>>),
 }
 
 /// The protected broker acquisition input.
@@ -157,7 +126,7 @@ pub struct RelayStartupConfig {
     tls: RelayTlsFiles,
     listener: HttpsListenerConfig,
     tenant: String,
-    binding: AdmittedHttpBinding,
+    bindings: Vec<ProxyBinding>,
     profile: ProxyProfile,
     restrictions: Vec<HttpRequestRestrictions>,
     response_policy: Option<RegisteredResponsePolicy>,
@@ -172,7 +141,7 @@ impl RelayStartupConfig {
         tls: RelayTlsFiles,
         listener: HttpsListenerConfig,
         tenant: impl Into<String>,
-        binding: AdmittedHttpBinding,
+        bindings: Vec<ProxyBinding>,
         profile: ProxyProfile,
     ) -> Self {
         Self {
@@ -180,7 +149,7 @@ impl RelayStartupConfig {
             tls,
             listener,
             tenant: tenant.into(),
-            binding,
+            bindings,
             profile,
             restrictions: Vec::new(),
             response_policy: None,
@@ -219,12 +188,17 @@ impl RelayStartupConfig {
         if self.tenant.trim().is_empty() {
             return Err(RelayStartupError::MissingTenant);
         }
-        let binding_origin = TrustedHttpsOrigin::parse(&self.binding.binding().relay_origin)?;
-        if &binding_origin != self.listener.origin() {
-            return Err(RelayStartupError::OriginMismatch);
+        if self.bindings.is_empty() {
+            return Err(RelayStartupError::MissingBindings);
         }
-        super::http_transport::validate_destination(&self.profile, self.binding.binding())
-            .map_err(RelayStartupError::Destination)?;
+        for binding in &self.bindings {
+            let binding_origin = TrustedHttpsOrigin::parse(&binding.relay_origin)?;
+            if &binding_origin != self.listener.origin() {
+                return Err(RelayStartupError::OriginMismatch);
+            }
+            super::http_transport::validate_destination(&self.profile, binding)
+                .map_err(RelayStartupError::Destination)?;
+        }
         if let Some(profile_restrictions) = self.profile.restrictions.as_option() {
             super::http_transport::validate_restrictions(std::slice::from_ref(profile_restrictions))
                 .map_err(RelayStartupError::Restrictions)?;
@@ -242,7 +216,7 @@ impl RelayStartupConfig {
                         .map_err(RelayStartupError::ResponsePolicy)?,
                 )
             }
-            None if requires_linear_policy(self.binding.binding()) => {
+            None if self.bindings.iter().any(requires_linear_policy) => {
                 return Err(RelayStartupError::ResponsePolicyRequired);
             }
             None => {
@@ -270,8 +244,8 @@ impl RelayStartupConfig {
     }
 
     #[must_use]
-    pub const fn binding(&self) -> &AdmittedHttpBinding {
-        &self.binding
+    pub fn bindings(&self) -> &[ProxyBinding] {
+        &self.bindings
     }
 
     #[must_use]
@@ -289,6 +263,8 @@ impl RelayStartupConfig {
 pub enum RelayStartupError {
     #[error("tenant is required")]
     MissingTenant,
+    #[error("at least one proxy binding is required")]
+    MissingBindings,
     #[error("the trusted relay origin is invalid")]
     Origin(#[from] super::http_ingress::IngressError),
     #[error("the listener origin does not match the admitted binding relay origin")]
@@ -339,49 +315,52 @@ pub struct ValidatedRelayStartup {
 impl ValidatedRelayStartup {
     /// Builds the production assembly. Egress is the reviewed public-HTTPS
     /// policy, never a caller-selectable fallback.
-    pub fn build<J, P, A, Q>(
+    pub fn build<J, P, A, Q, G>(
         self,
         journal: ProtectedJournal<J>,
         broker: ProtectedBroker<P>,
-        authority: LiveAuthority<Q, A>,
-    ) -> Result<RelayRuntime<J, P, A, Q>, RelayStartupError>
+        authority: LiveAuthority<Q, A, G>,
+    ) -> Result<RelayRuntime<J, P, A, Q, G>, RelayStartupError>
     where
         J: RelayJournal + Clone + 'static,
         P: AcquisitionPort + 'static,
         A: HttpInvocationRevalidator + Clone + 'static,
         Q: IngressAdmissionPort + Clone + 'static,
+        G: HttpGrantResolver + Clone + 'static,
     {
         self.build_with_egress(EgressPolicy::reviewed(), journal, broker, authority)
     }
 
     #[cfg(test)]
-    fn build_with_loopback_for_test<J, P, A, Q>(
+    fn build_with_loopback_for_test<J, P, A, Q, G>(
         self,
         journal: ProtectedJournal<J>,
         broker: ProtectedBroker<P>,
-        authority: LiveAuthority<Q, A>,
-    ) -> Result<RelayRuntime<J, P, A, Q>, RelayStartupError>
+        authority: LiveAuthority<Q, A, G>,
+    ) -> Result<RelayRuntime<J, P, A, Q, G>, RelayStartupError>
     where
         J: RelayJournal + Clone + 'static,
         P: AcquisitionPort + 'static,
         A: HttpInvocationRevalidator + Clone + 'static,
         Q: IngressAdmissionPort + Clone + 'static,
+        G: HttpGrantResolver + Clone + 'static,
     {
         self.build_with_egress(EgressPolicy::loopback_fixture(), journal, broker, authority)
     }
 
-    fn build_with_egress<J, P, A, Q>(
+    fn build_with_egress<J, P, A, Q, G>(
         self,
         egress: EgressPolicy,
         journal: ProtectedJournal<J>,
         broker: ProtectedBroker<P>,
-        authority: LiveAuthority<Q, A>,
-    ) -> Result<RelayRuntime<J, P, A, Q>, RelayStartupError>
+        authority: LiveAuthority<Q, A, G>,
+    ) -> Result<RelayRuntime<J, P, A, Q, G>, RelayStartupError>
     where
         J: RelayJournal + Clone + 'static,
         P: AcquisitionPort + 'static,
         A: HttpInvocationRevalidator + Clone + 'static,
         Q: IngressAdmissionPort + Clone + 'static,
+        G: HttpGrantResolver + Clone + 'static,
     {
         let journal = match journal {
             ProtectedJournal::Connected(journal) => journal,
@@ -398,13 +377,11 @@ impl ValidatedRelayStartup {
         let LiveAuthorityInputs {
             admission,
             revalidator,
-            confirmation_key,
-            grant_thumbprint,
-            grant_expires_at,
+            resolver,
         } = authority;
 
         let effect = HttpEffect::with_validated_policy(
-            self.config.binding.clone(),
+            &self.config.bindings,
             self.config.profile,
             self.config.restrictions.clone(),
             egress,
@@ -417,11 +394,8 @@ impl ValidatedRelayStartup {
             acquisition: Arc::new(broker),
             revalidator,
             authority: admission,
-            binding: self.config.binding,
+            resolver,
             tenant: self.config.tenant,
-            confirmation_key,
-            grant_thumbprint,
-            grant_expires_at,
             budget: self.config.budget,
             limits: *self.config.listener.limits(),
             effect,
@@ -440,23 +414,24 @@ impl ValidatedRelayStartup {
 
 /// The assembled relay. Bind it to start accepting, or inspect the factory and
 /// TLS configuration before handing it to a process supervisor.
-pub struct RelayRuntime<J, P, A, Q> {
-    factory: RelayIngressFactory<J, P, A, Q>,
+pub struct RelayRuntime<J, P, A, Q, G> {
+    factory: RelayIngressFactory<J, P, A, Q, G>,
     tls: RelayTlsConfig,
     listener: HttpsListenerConfig,
     listen: std::net::SocketAddr,
     completion_audit: Option<CompletionAuditOutbox>,
 }
 
-impl<J, P, A, Q> RelayRuntime<J, P, A, Q>
+impl<J, P, A, Q, G> RelayRuntime<J, P, A, Q, G>
 where
     J: RelayJournal + Clone + 'static,
     P: AcquisitionPort + 'static,
     A: HttpInvocationRevalidator + Clone + 'static,
     Q: IngressAdmissionPort + Clone + 'static,
+    G: HttpGrantResolver + Clone + 'static,
 {
     #[must_use]
-    pub const fn ingress_factory(&self) -> &RelayIngressFactory<J, P, A, Q> {
+    pub const fn ingress_factory(&self) -> &RelayIngressFactory<J, P, A, Q, G> {
         &self.factory
     }
 
@@ -482,7 +457,7 @@ where
         self
     }
 
-    pub async fn bind(self) -> Result<SupervisedHttpsListener<RelayIngressFactory<J, P, A, Q>>, RelayStartupError> {
+    pub async fn bind(self) -> Result<SupervisedHttpsListener<RelayIngressFactory<J, P, A, Q, G>>, RelayStartupError> {
         let listener = TcpListener::bind(self.listen)
             .await
             .map_err(|source| RelayStartupError::Bind {
@@ -507,51 +482,47 @@ where
 /// Per-connection ingress factory. It carries the protected journal and broker
 /// and the live authority separately; `build` is called only with a
 /// post-handshake [`TrustedHttpsEndpoint`].
-pub struct RelayIngressFactory<J, P, A, Q> {
+pub struct RelayIngressFactory<J, P, A, Q, G> {
     journal: J,
     acquisition: Arc<P>,
     revalidator: A,
     authority: Q,
-    binding: AdmittedHttpBinding,
+    resolver: G,
     tenant: String,
-    confirmation_key: AttestedConfirmationKey,
-    grant_thumbprint: Digest,
-    grant_expires_at: i64,
     budget: Arc<IngressBudget>,
     limits: IngressLimits,
     effect: HttpEffect,
     clock: Option<Arc<dyn TimeSource>>,
 }
 
-impl<J, P, A, Q> std::fmt::Debug for RelayIngressFactory<J, P, A, Q> {
+type RelayIngress<J, P, A, Q, G> = HttpIngress<J, Arc<P>, A, HttpEffect, Q, G>;
+
+impl<J, P, A, Q, G> std::fmt::Debug for RelayIngressFactory<J, P, A, Q, G> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("RelayIngressFactory")
             .field("tenant", &self.tenant)
-            .field("grant_expires_at", &self.grant_expires_at)
             .field("has_test_clock", &self.clock.is_some())
             .finish_non_exhaustive()
     }
 }
 
-impl<J, P, A, Q> RelayIngressFactory<J, P, A, Q>
+impl<J, P, A, Q, G> RelayIngressFactory<J, P, A, Q, G>
 where
     J: RelayJournal + Clone + 'static,
     P: AcquisitionPort + 'static,
     A: HttpInvocationRevalidator + Clone + 'static,
     Q: IngressAdmissionPort + Clone + 'static,
+    G: HttpGrantResolver + Clone + 'static,
 {
     fn build_ingress(
         &self,
         endpoint: TrustedHttpsEndpoint,
-    ) -> Result<HttpIngress<J, Arc<P>, A, HttpEffect, Q>, RelayIngressFactoryError> {
-        let mut admission = super::http_admission::HttpAdmission::new(
+    ) -> Result<RelayIngress<J, P, A, Q, G>, RelayIngressFactoryError> {
+        let mut admission = super::http_admission::HttpAdmission::with_resolver(
             self.journal.clone(),
             self.tenant.clone(),
-            self.binding.clone(),
-            self.confirmation_key.clone(),
-            &self.grant_thumbprint,
-            self.grant_expires_at,
+            self.resolver.clone(),
         )?;
         if let Some(clock) = &self.clock {
             admission = admission.with_clock(Arc::clone(clock));
@@ -561,22 +532,23 @@ where
             BrokerOnlyAcquisition::new(self.acquisition.clone()),
             self.revalidator.clone(),
             self.effect.clone(),
-            self.binding.clone(),
+            None::<AdmittedHttpBinding>,
             self.tenant.clone(),
         )?;
-        let config = HttpIngressConfig::new(endpoint, Arc::clone(&self.budget), self.limits, self.grant_expires_at)?;
+        let config = HttpIngressConfig::new(endpoint, Arc::clone(&self.budget), self.limits)?;
         Ok(HttpIngress::new(admission, executor, self.authority.clone(), config)?)
     }
 }
 
-impl<J, P, A, Q> IngressServiceFactory for RelayIngressFactory<J, P, A, Q>
+impl<J, P, A, Q, G> IngressServiceFactory for RelayIngressFactory<J, P, A, Q, G>
 where
     J: RelayJournal + Clone + 'static,
     P: AcquisitionPort + 'static,
     A: HttpInvocationRevalidator + Clone + 'static,
     Q: IngressAdmissionPort + Clone + 'static,
+    G: HttpGrantResolver + Clone + 'static,
 {
-    type Service = HttpIngress<J, Arc<P>, A, HttpEffect, Q>;
+    type Service = RelayIngress<J, P, A, Q, G>;
     type Error = RelayIngressFactoryError;
 
     fn build(&self, endpoint: TrustedHttpsEndpoint) -> Result<Self::Service, Self::Error> {

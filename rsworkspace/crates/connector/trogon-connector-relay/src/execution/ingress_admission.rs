@@ -35,7 +35,8 @@ use trogonai_proto::connections::grants::v1alpha1::{
 use trogonai_proto::connections::provider_apps::v1alpha1::ProviderAppLifecycle;
 use trogonai_proto::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantRef, ConnectionOwner, ConnectionRef, ConnectionUseMode, ConnectorId,
-    ConnectorReleaseRef, CredentialRoleName, Digest, PrincipalId, ProviderScope, ProxyBinding, ProxyBindingRef,
+    ConnectorReleaseRef, CredentialRoleName, Digest, PrincipalId, ProviderScope, ProxyBinding, ProxyBindingId,
+    ProxyBindingRef,
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::policy::connection_permissions::v1alpha1::{ConnectionPermit, connection_target};
@@ -44,14 +45,15 @@ use trogonai_proto::secrets::broker::v1alpha1::{
     AcquisitionPurpose, ConnectorCredentialUse, acquisition_purpose, connector_credential_use,
 };
 
-use super::http_admission::AttestedConfirmationKey;
+use super::http_admission::{ConfirmationKeyring, HttpGrantError, HttpGrantResolver, ResolvedHttpGrant};
 use super::http_ingress::{
     AuthoritativeAdmission, AuthoritativeAttribution, IngressAdmissionContext, IngressAdmissionError,
     IngressAdmissionPort,
 };
-use super::http_startup::{LiveAuthority, LiveAuthorityError, LiveAuthorityInputs};
 use super::http_transport::{RELAY_PATH_PREFIX, TransportError, enforce_restrictions};
-use super::journaled_http::{HttpInvocationRevalidator, RevalidatedAuthority, RevalidationRequest};
+use super::journaled_http::{
+    AdmittedHttpBinding, HttpInvocationRevalidator, RevalidatedAuthority, RevalidationRequest,
+};
 use super::{AcceptanceAcknowledgement, AdmissionError};
 
 /// Durable acknowledgement coordinates for one accepted invocation.
@@ -334,12 +336,6 @@ fn map_runtime_error(error: RuntimeError) -> IngressAdmissionError {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum ConnectorAdmissionSetupError {
-    #[error("a live grant confirmation-key thumbprint is required")]
-    MissingGrantThumbprint,
-}
-
 struct ObservedAdmission {
     terms: ConnectionGrantTerms,
     permit_ref: PolicyRuleRef,
@@ -354,48 +350,24 @@ pub struct ConnectorIngressAdmission<G, P, C, A> {
     permits: P,
     connections: C,
     audit: A,
-    grant_thumbprint: Digest,
     clock: Arc<dyn TimeSource>,
 }
 
 impl<G, P, C, A> ConnectorIngressAdmission<G, P, C, A> {
-    pub fn new(
-        grants: G,
-        permits: P,
-        connections: C,
-        audit: A,
-        grant_thumbprint: Digest,
-    ) -> Result<Self, ConnectorAdmissionSetupError> {
-        if grant_thumbprint.algorithm != "sha256" || grant_thumbprint.value.len() != 32 {
-            return Err(ConnectorAdmissionSetupError::MissingGrantThumbprint);
-        }
-        Ok(Self {
+    pub fn new(grants: G, permits: P, connections: C, audit: A) -> Self {
+        Self {
             grants,
             permits,
             connections,
             audit,
-            grant_thumbprint,
             clock: Arc::new(SystemTimeSource),
-        })
+        }
     }
 
     #[must_use]
     pub fn with_clock(mut self, clock: Arc<dyn TimeSource>) -> Self {
         self.clock = clock;
         self
-    }
-
-    /// Joins the adapter to the native HTTPS startup as both the authoritative
-    /// admission port and the live generation revalidator.
-    pub fn into_live_authority<R>(
-        self,
-        revalidator: R,
-        confirmation_key: AttestedConfirmationKey,
-        grant_expires_at: i64,
-    ) -> Result<LiveAuthority<Self, R>, LiveAuthorityError> {
-        let thumbprint = self.grant_thumbprint.clone();
-        LiveAuthorityInputs::new(self, revalidator, confirmation_key, thumbprint, grant_expires_at)
-            .map(|inputs| LiveAuthority::Connected(Box::new(inputs)))
     }
 }
 
@@ -430,7 +402,6 @@ where
             || terms.resource_parent.as_option() != reference.resource_parent.as_option()
             || terms.mode.as_known() != Some(ConnectionUseMode::HttpProxy)
             || terms.audience.as_known() != Some(ConnectionGrantAudience::HttpProxy)
-            || terms.confirmation_key_thumbprint.as_option() != Some(&self.grant_thumbprint)
             || terms.proxy_binding.as_option() != Some(context.binding().binding())
             || terms.authorization_generation == 0
         {
@@ -502,7 +473,7 @@ where
             &admitted_permit,
             Some((context.method(), path)),
         )?;
-        let delegation = delegation_for(&connection, &admitted_permit);
+        let delegation = delegation_for(&connection, &admitted_permit)?;
         Ok(ObservedAdmission {
             terms,
             permit_ref,
@@ -594,7 +565,7 @@ fn permit_admits(
     let Some(target) = permit.target.as_option().and_then(|target| target.target.as_ref()) else {
         return Ok(false);
     };
-    let person = person_principal(&connection.owner);
+    let person = person_principal(&connection.owner)?;
     let target_matches = match target {
         connection_target::Target::ConnectionId(id) => {
             connection.connection_ref.connection_id.as_option() == Some(id.as_ref())
@@ -704,20 +675,26 @@ fn scope_subset(granted: &[ProviderScope], allowed: &[ProviderScope]) -> bool {
         .all(|scope| allowed.iter().any(|candidate| candidate == scope))
 }
 
-fn person_principal(owner: &ConnectionOwner) -> Option<&PrincipalId> {
+fn person_principal(owner: &ConnectionOwner) -> Result<Option<&PrincipalId>, IngressAdmissionError> {
     match owner.owner.as_ref() {
-        Some(trogonai_proto::connections::types::v1alpha1::connection_owner::Owner::Person(person)) => {
-            person.principal_id.as_option()
-        }
-        _ => None,
+        Some(trogonai_proto::connections::types::v1alpha1::connection_owner::Owner::Person(person)) => person
+            .principal_id
+            .as_option()
+            .map(Some)
+            .ok_or(IngressAdmissionError::NotPermitted),
+        Some(_) => Ok(None),
+        None => Err(IngressAdmissionError::NotPermitted),
     }
 }
 
-fn delegation_for(connection: &LiveConnection, admitted_ref: &PolicyRuleRef) -> Option<DelegatedUse> {
-    person_principal(&connection.owner).map(|owner| DelegatedUse {
+fn delegation_for(
+    connection: &LiveConnection,
+    admitted_ref: &PolicyRuleRef,
+) -> Result<Option<DelegatedUse>, IngressAdmissionError> {
+    Ok(person_principal(&connection.owner)?.map(|owner| DelegatedUse {
         owner: MessageField::some(owner.clone()),
         delegating_permit_ref: MessageField::some(admitted_ref.clone()),
-    })
+    }))
 }
 
 impl<G, P, C, A> IngressAdmissionPort for ConnectorIngressAdmission<G, P, C, A>
@@ -938,6 +915,136 @@ where
         evaluate_permits(&permit_read, &connection, binding, &admitted_permit, request)?;
         Ok(RevalidatedAuthority::new(connection.authorization_generation))
     }
+}
+
+/// Loads the grant named by each request and selects its confirmation key.
+///
+/// The relay serves the configured bindings for one tenant. A request chooses
+/// one grant within those bindings, and the grant's terms supply the
+/// generation, expiry, request ceiling and confirmation-key thumbprint.
+#[derive(Clone)]
+pub struct ConnectorHttpGrantResolver<G> {
+    grants: G,
+    bindings: Arc<Vec<ProxyBinding>>,
+    keys: ConfirmationKeyring,
+    clock: Arc<dyn TimeSource>,
+}
+
+impl<G> ConnectorHttpGrantResolver<G> {
+    pub fn new(
+        grants: G,
+        bindings: Vec<ProxyBinding>,
+        keys: ConfirmationKeyring,
+    ) -> Result<Self, ConnectorHttpGrantResolverError> {
+        if bindings.is_empty()
+            || bindings
+                .iter()
+                .any(|binding| binding.binding_id.as_option().is_none_or(|id| id.value.is_empty()))
+        {
+            return Err(ConnectorHttpGrantResolverError::MissingBinding);
+        }
+        Ok(Self {
+            grants,
+            bindings: Arc::new(bindings),
+            keys,
+            clock: Arc::new(SystemTimeSource),
+        })
+    }
+
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn TimeSource>) -> Self {
+        self.clock = clock;
+        self
+    }
+}
+
+impl<G> HttpGrantResolver for ConnectorHttpGrantResolver<G>
+where
+    G: ConnectionGrantSource,
+{
+    async fn resolve(
+        &self,
+        grant_ref: &ConnectionGrantRef,
+        binding_id: &ProxyBindingId,
+    ) -> Result<ResolvedHttpGrant, HttpGrantError> {
+        let binding = self
+            .bindings
+            .iter()
+            .find(|binding| binding.binding_id.as_option() == Some(binding_id))
+            .ok_or(HttpGrantError::BindingMismatch)?;
+        let read = self.grants.load(grant_ref).await.map_err(map_resolver_grant_error)?;
+        if read.stream_revision == 0 {
+            return Err(HttpGrantError::UnknownGrant);
+        }
+        let grant = read.present().ok_or(HttpGrantError::UnknownGrant)?;
+        let terms = grant.terms.as_option().ok_or(HttpGrantError::UnknownGrant)?;
+        if grant.grant_id.as_option() != grant_ref.grant_id.as_option()
+            || grant.resource_parent.as_option() != grant_ref.resource_parent.as_option()
+            || terms.resource_parent.as_option() != grant_ref.resource_parent.as_option()
+        {
+            return Err(HttpGrantError::UnknownGrant);
+        }
+        if terms.mode.as_known() != Some(ConnectionUseMode::HttpProxy)
+            || terms.audience.as_known() != Some(ConnectionGrantAudience::HttpProxy)
+            || terms.proxy_binding.as_option() != Some(binding)
+            || terms.authorization_generation == 0
+        {
+            return Err(HttpGrantError::BindingMismatch);
+        }
+        if grant.lifecycle.as_known() != Some(ConnectionGrantLifecycle::Activated) {
+            return Err(HttpGrantError::GrantUnavailable);
+        }
+        let expires_at = terms.expires_at.as_option().ok_or(HttpGrantError::BindingMismatch)?;
+        if expires_at.seconds <= self.clock.now() {
+            return Err(HttpGrantError::GrantUnavailable);
+        }
+        if terms.session_id.as_option().is_none()
+            || terms.execution_attempt_id.is_empty()
+            || terms
+                .agent_revision_ref
+                .as_option()
+                .is_none_or(|reference| reference.agent_id.is_empty())
+            || terms.plan_digest.as_option().is_none()
+        {
+            return Err(HttpGrantError::UnsupportedHolder);
+        }
+        if terms.authority_ceiling.as_option().is_none() {
+            return Err(HttpGrantError::BindingMismatch);
+        }
+        let thumbprint = terms
+            .confirmation_key_thumbprint
+            .as_option()
+            .ok_or(HttpGrantError::BindingMismatch)?;
+        let key = self
+            .keys
+            .key_for(thumbprint)
+            .ok_or(HttpGrantError::ConfirmationKeyUnavailable)?;
+        let restrictions = terms
+            .authority_ceiling
+            .as_option()
+            .and_then(|ceiling| ceiling.http_requests.as_option())
+            .map(|requests| vec![requests.clone()])
+            .unwrap_or_default();
+        let admitted = AdmittedHttpBinding::new(binding.clone(), grant_ref.clone(), terms.authorization_generation)
+            .map_err(|_| HttpGrantError::LookupFailed)?
+            .with_grant_expiry(expires_at.seconds)
+            .with_restrictions(restrictions);
+        Ok(ResolvedHttpGrant::new(admitted, key.clone()))
+    }
+}
+
+fn map_resolver_grant_error(error: IngressAdmissionError) -> HttpGrantError {
+    match error {
+        IngressAdmissionError::GrantMismatch => HttpGrantError::UnknownGrant,
+        IngressAdmissionError::ConnectionUnavailable => HttpGrantError::GrantUnavailable,
+        _ => HttpGrantError::LookupFailed,
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ConnectorHttpGrantResolverError {
+    #[error("the relay must serve at least one complete binding")]
+    MissingBinding,
 }
 
 #[cfg(test)]

@@ -262,7 +262,7 @@ async fn bearer_injection_preserves_the_signed_request() {
     let headers = signed_headers(body, &[("x-end-to-end", "kept")]);
     let request = request("POST", "/v1/issues?limit=1", &headers, body);
 
-    let response = effect.dispatch(request, &credential).await.unwrap();
+    let response = effect.dispatch(&binding(port), request, &credential).await.unwrap();
 
     assert_eq!(response.status(), 200);
     assert_eq!(response.body(), b"ok");
@@ -295,7 +295,7 @@ async fn basic_injection_uses_the_released_pair() {
     let headers = signed_headers(b"", &[]);
     let request = request("GET", "/resource", &headers, b"");
 
-    let response = effect.dispatch(request, &credential).await.unwrap();
+    let response = effect.dispatch(&binding(port), request, &credential).await.unwrap();
 
     assert_eq!(response.status(), 200);
     let captured = String::from_utf8(captured.recv().unwrap()).unwrap();
@@ -317,7 +317,7 @@ async fn reviewed_header_injection_uses_its_prefix() {
     let headers = signed_headers(b"", &[]);
     let request = request("GET", "/resource", &headers, b"");
 
-    let response = effect.dispatch(request, &credential).await.unwrap();
+    let response = effect.dispatch(&binding(port), request, &credential).await.unwrap();
 
     assert_eq!(response.status(), 200);
     let captured = String::from_utf8(captured.recv().unwrap()).unwrap();
@@ -338,7 +338,7 @@ async fn caller_supplied_injection_target_is_refused() {
     let headers = signed_headers(b"", &[("x-api-key", "caller")]);
     let request = request("GET", "/resource", &headers, b"");
 
-    let error = effect.prepare_request(&request).unwrap_err();
+    let error = effect.prepare_request(&binding(port), &request).unwrap_err();
 
     assert!(matches!(
         error,
@@ -351,7 +351,7 @@ async fn caller_supplied_injection_target_is_refused() {
 #[test]
 fn material_must_match_the_reviewed_placement() {
     let effect = effect(9, Placement::Bearer(Box::default()));
-    assert_eq!(effect.binding().binding_id().value, "binding-1");
+    assert_eq!(binding(9).binding_id().value, "binding-1");
     assert!(effect.profile().transport_profile.as_known().is_some());
     assert!(effect.transport().limits().max_request_content > 0);
     let credential = credential(CredentialMaterial::Basic {
@@ -360,9 +360,11 @@ fn material_must_match_the_reviewed_placement() {
     });
     let headers = signed_headers(b"", &[]);
     let request = request("GET", "/resource", &headers, b"");
-    let prepared = effect.prepare_request(&request).unwrap();
+    let prepared = effect.prepare_request(&binding(9), &request).unwrap();
 
-    let error = effect.inject_credential(&prepared, &credential).unwrap_err();
+    let error = effect
+        .inject_credential(&binding(9), &prepared, &credential)
+        .unwrap_err();
 
     assert!(matches!(error, HttpEffectError::CredentialPlacement));
 }
@@ -446,7 +448,7 @@ async fn pinned_linear_policy_rejects_encoded_echo_in_a_filtered_header() {
 
     let credential = credential(CredentialMaterial::AccessCredential(Zeroizing::new(material.to_vec())));
     let error = effect
-        .dispatch(request("POST", "/graphql", &headers, body), &credential)
+        .dispatch(&binding, request("POST", "/graphql", &headers, body), &credential)
         .await
         .unwrap_err();
     let rejection = effect.response_rejection(&error).unwrap();
@@ -507,7 +509,7 @@ async fn credential_echoes_fail_the_effect() {
     let headers = signed_headers(b"", &[]);
     let request = request("GET", "/resource", &headers, b"");
 
-    let error = effect.dispatch(request, &credential).await.unwrap_err();
+    let error = effect.dispatch(&binding(port), request, &credential).await.unwrap_err();
 
     assert!(matches!(
         error,
@@ -535,7 +537,7 @@ async fn grant_expiry_bounds_dispatch_before_any_network_call() {
     let headers = signed_headers(b"", &[]);
     let request = request("GET", "/resource", &headers, b"");
 
-    let error = effect.dispatch(request, &credential).await.unwrap_err();
+    let error = effect.dispatch(&binding(port), request, &credential).await.unwrap_err();
 
     assert!(matches!(error, HttpEffectError::DeadlineExceeded));
     drop(server);

@@ -19,16 +19,18 @@ pub mod protected_audit;
 pub use admission::{AcceptanceAcknowledgement, AdmissionError, AdmittedInvocation};
 pub use broker_only::{AcquisitionRefusal, BrokerOnlyAcquisition, BrokerOnlyAcquisitionError};
 pub use http_admission::{
-    AdmittedHttpRequest, AttestedConfirmationKey, AttestedKeyError, HttpAdmission, HttpAdmissionFailure,
-    HttpAdmissionRequest, HttpAdmissionSetupError, HttpProofError, VerifiedHttpInvocation,
+    AdmittedHttpRequest, AttestedConfirmationKey, AttestedKeyError, ConfirmationKeyring, ConfirmationKeyringError,
+    HttpAdmission, HttpAdmissionFailure, HttpAdmissionRequest, HttpAdmissionSetupError, HttpGrantError,
+    HttpGrantResolver, HttpProofError, ResolvedHttpGrant, StaticHttpGrantResolver, VerifiedHttpInvocation,
 };
 pub use http_effect::{ConcurrencyBudget, HttpEffect, HttpEffectError};
 pub use http_ingress::*;
 pub use http_relay::{HttpRelayExecutionError, HttpRelayExecutor};
 pub use http_transport::{EgressPolicy, TransportError, TransportLimits};
 pub use ingress_admission::{
-    AuditReceipt, ConnectionAuditSink, ConnectionGrantSource, ConnectionPermitSource, ConnectorAdmissionSetupError,
-    ConnectorBindingSource, ConnectorIngressAdmission, LiveConnection, LiveConnectionSource,
+    AuditReceipt, ConnectionAuditSink, ConnectionGrantSource, ConnectionPermitSource, ConnectorBindingSource,
+    ConnectorHttpGrantResolver, ConnectorHttpGrantResolverError, ConnectorIngressAdmission, LiveConnection,
+    LiveConnectionSource,
 };
 pub use journaled_http::{
     AdmittedHttpBinding, HttpEffectPort, HttpEffectResponse, HttpInvocationDenial, HttpInvocationRevalidator,

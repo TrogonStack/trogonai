@@ -157,7 +157,7 @@ fn admission_with_journal(
     artifact: &Value,
     vector: &Value,
     journal: DeciderJournal<InMemoryStore>,
-) -> HttpAdmission<DeciderJournal<InMemoryStore>> {
+) -> HttpAdmission<DeciderJournal<InMemoryStore>, StaticHttpGrantResolver> {
     admission_for_binding(artifact, vector, journal, admitted_binding(artifact))
 }
 
@@ -166,7 +166,23 @@ fn admission_for_binding(
     vector: &Value,
     journal: DeciderJournal<InMemoryStore>,
     binding: AdmittedHttpBinding,
-) -> HttpAdmission<DeciderJournal<InMemoryStore>> {
+) -> HttpAdmission<DeciderJournal<InMemoryStore>, StaticHttpGrantResolver> {
+    admission_for_binding_with_expiry(
+        artifact,
+        vector,
+        journal,
+        binding,
+        vector["grant_expires_at"].as_i64().unwrap(),
+    )
+}
+
+fn admission_for_binding_with_expiry(
+    artifact: &Value,
+    vector: &Value,
+    journal: DeciderJournal<InMemoryStore>,
+    binding: AdmittedHttpBinding,
+    grant_expires_at: i64,
+) -> HttpAdmission<DeciderJournal<InMemoryStore>, StaticHttpGrantResolver> {
     let key = AttestedConfirmationKey::from_public_jwk(&artifact["public_jwk"]).unwrap();
     let thumbprint = Digest {
         algorithm: "sha256".to_owned(),
@@ -174,30 +190,26 @@ fn admission_for_binding(
             .decode(key.key_id())
             .unwrap(),
     };
-    HttpAdmission::new(
-        journal,
-        TENANT,
-        binding,
-        key,
-        &thumbprint,
-        vector["grant_expires_at"].as_i64().unwrap(),
-    )
-    .unwrap()
-    .with_clock(Arc::new(FixedClock(vector["verify_at"].as_i64().unwrap())))
+    HttpAdmission::new(journal, TENANT, binding, key, &thumbprint, grant_expires_at)
+        .unwrap()
+        .with_clock(Arc::new(FixedClock(vector["verify_at"].as_i64().unwrap())))
 }
 
-fn admission(artifact: &Value, vector: &Value) -> HttpAdmission<DeciderJournal<InMemoryStore>> {
+fn admission(
+    artifact: &Value,
+    vector: &Value,
+) -> HttpAdmission<DeciderJournal<InMemoryStore>, StaticHttpGrantResolver> {
     admission_with_journal(artifact, vector, DeciderJournal::new(InMemoryStore::new()))
 }
 
-#[test]
-fn published_signature_vectors_match_the_production_verifier() {
+#[tokio::test]
+async fn published_signature_vectors_match_the_production_verifier() {
     let artifact = fixture();
     for vector in artifact["vectors"].as_array().unwrap() {
         let name = vector["name"].as_str().unwrap();
         let request = FixtureRequest::from_vector(vector);
         let admission = admission(&artifact, vector);
-        let result = admission.verify(&request.as_request());
+        let result = admission.verify(&request.as_request()).await;
         let expected = &vector["expected"];
         match expected["outcome"].as_str().unwrap() {
             "accept" => assert!(result.is_ok(), "{name}: {result:?}"),
@@ -223,8 +235,7 @@ async fn tampered_requests_are_refused_before_nonce_consumption() {
     let invocation = InvocationId {
         value: "fixture-invocation".to_owned(),
     };
-    let key = admission
-        .binding()
+    let key = admitted_binding(&artifact)
         .journal_key(admission.tenant(), &invocation)
         .unwrap();
 
@@ -581,7 +592,8 @@ async fn rejected_provider_response_is_durable_without_upstream_content() {
     proxy.upstream = upstream.into();
     let binding = AdmittedHttpBinding::new(proxy, grant_ref(&artifact), 1).unwrap();
     let journal = DeciderJournal::new(InMemoryStore::new());
-    let admission = admission_for_binding(&artifact, vector, journal.clone(), binding.clone());
+    let admission =
+        admission_for_binding_with_expiry(&artifact, vector, journal.clone(), binding.clone(), 4_000_000_000);
     let claimed = admission.admit(&request.as_request(), 7).await.unwrap();
     let invocation = admitted_invocation(&artifact, &claimed);
     let key = claimed.key().clone();

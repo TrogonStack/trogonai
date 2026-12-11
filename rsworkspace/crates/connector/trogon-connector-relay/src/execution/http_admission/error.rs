@@ -1,5 +1,6 @@
 use super::ContextDecoderError;
 use super::attested_key::AttestedKeyError;
+use super::resolver::HttpGrantError;
 
 /// Why an inbound HTTP request proof was refused.
 ///
@@ -65,6 +66,8 @@ pub enum HttpProofError {
     InvalidTargetUri,
     #[error("the attested confirmation key is invalid")]
     AttestedKey(#[from] AttestedKeyError),
+    #[error("the grant named by the request context is not usable")]
+    Grant(#[from] HttpGrantError),
 }
 
 impl HttpProofError {
@@ -96,7 +99,10 @@ impl HttpProofError {
             Self::GrantBindingMismatch => "GRANT_BINDING_MISMATCH",
             Self::NonceMismatch => "NONCE_MISMATCH",
             Self::TransportProfileRejected => "TRANSPORT_PROFILE_REJECTED",
-            Self::UnsupportedMethod | Self::InvalidTargetUri | Self::AttestedKey(_) => "PROFILE_REJECTED",
+            Self::Grant(HttpGrantError::BindingMismatch) => "GRANT_BINDING_MISMATCH",
+            Self::UnsupportedMethod | Self::InvalidTargetUri | Self::AttestedKey(_) | Self::Grant(_) => {
+                "PROFILE_REJECTED"
+            }
         }
     }
 }

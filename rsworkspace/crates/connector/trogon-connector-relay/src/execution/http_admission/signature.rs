@@ -2,7 +2,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use ed25519_dalek::Signature;
 use sha2::{Digest as _, Sha256};
-use trogonai_proto::connections::access::v1alpha1::ProxyRequestContext;
+use trogonai_proto::connections::types::v1alpha1::{InvocationId, ProxyBindingRef};
 
 use super::super::journaled_http::AdmittedHttpBinding;
 use super::attested_key::AttestedConfirmationKey;
@@ -10,14 +10,27 @@ use super::context::ContextDecoder;
 use super::error::HttpProofError;
 use super::{HttpAdmissionRequest, VerifiedHttpInvocation};
 
-pub(crate) fn verify_request(
+/// The signature-bound parts of a request, before the grant key is known.
+pub(crate) struct ParsedRequest {
+    input: SignatureInput,
+    signature: Signature,
+    base: String,
+    invocation_id: InvocationId,
+    binding_ref: ProxyBindingRef,
+}
+
+impl ParsedRequest {
+    pub(crate) const fn binding_ref(&self) -> &ProxyBindingRef {
+        &self.binding_ref
+    }
+}
+
+/// Parses the signed context so the caller can resolve the grant and key it
+/// names, then verifies the signature with that key.
+pub(crate) fn parse_request(
     request: &HttpAdmissionRequest<'_>,
-    key: &AttestedConfirmationKey,
-    binding: &AdmittedHttpBinding,
-    grant_expires_at: i64,
-    now: i64,
     context_decoder: &ContextDecoder,
-) -> Result<VerifiedHttpInvocation, HttpProofError> {
+) -> Result<ParsedRequest, HttpProofError> {
     let headers = NormalizedHeaders::parse(request.headers)?;
     let input = SignatureInput::parse(
         headers
@@ -31,10 +44,50 @@ pub(crate) fn verify_request(
     )?;
 
     let base = build_signature_base(request, &headers, &input)?;
+    let context = context_decoder.decode_header(
+        headers
+            .get(CONNECTION_CONTEXT_HEADER)
+            .ok_or(HttpProofError::UnsignedComponent)?,
+    )?;
+    let invocation_id = context
+        .invocation_id
+        .as_option()
+        .cloned()
+        .ok_or(HttpProofError::ContextMissingField)?;
+    let binding_ref = context
+        .binding_ref
+        .as_option()
+        .cloned()
+        .ok_or(HttpProofError::ContextMissingField)?;
+
+    Ok(ParsedRequest {
+        input,
+        signature,
+        base,
+        invocation_id,
+        binding_ref,
+    })
+}
+
+pub(crate) fn verify_parsed(
+    request: &HttpAdmissionRequest<'_>,
+    parsed: ParsedRequest,
+    key: &AttestedConfirmationKey,
+    binding: &AdmittedHttpBinding,
+    grant_expires_at: i64,
+    now: i64,
+) -> Result<VerifiedHttpInvocation, HttpProofError> {
+    let ParsedRequest {
+        input,
+        signature,
+        base,
+        invocation_id,
+        binding_ref,
+    } = parsed;
     if !key.verify(base.as_bytes(), &signature) {
         return Err(HttpProofError::SignatureInvalid);
     }
-
+    let headers = NormalizedHeaders::parse(request.headers)?;
     verify_coverage(&headers, &input)?;
     if input.algorithm != "ed25519" {
         return Err(HttpProofError::AlgorithmRejected);
@@ -44,32 +97,18 @@ pub(crate) fn verify_request(
     }
     check_freshness(&input, now, grant_expires_at)?;
     verify_content_digest(&headers, request.body)?;
-
-    let context = context_decoder.decode_header(
-        headers
-            .get(CONNECTION_CONTEXT_HEADER)
-            .ok_or(HttpProofError::UnsignedComponent)?,
-    )?;
-    verify_binding(&context, binding)?;
-    let invocation_id = context
-        .invocation_id
-        .as_option()
-        .cloned()
-        .ok_or(HttpProofError::ContextMissingField)?;
     if input.nonce != invocation_id.value {
         return Err(HttpProofError::NonceMismatch);
     }
-    let binding_ref = context
-        .binding_ref
-        .as_option()
-        .cloned()
-        .ok_or(HttpProofError::ContextMissingField)?;
-
+    if binding_ref.grant_ref.as_option() != Some(binding.grant())
+        || binding_ref.binding_id.as_option() != Some(binding.binding_id())
+    {
+        return Err(HttpProofError::GrantBindingMismatch);
+    }
     validate_method(request.method)?;
     validate_target(request.target_uri, &binding.binding().relay_origin)?;
     verify_transport_profile(&headers)?;
-
-    Ok(VerifiedHttpInvocation::new(invocation_id, binding_ref))
+    Ok(VerifiedHttpInvocation::new(invocation_id, binding_ref, binding.clone()))
 }
 
 struct NormalizedHeaders {
@@ -367,19 +406,6 @@ fn verify_content_digest(headers: &NormalizedHeaders, body: &[u8]) -> Result<(),
     let actual = Sha256::digest(body);
     if supplied.as_slice() != actual.as_slice() {
         return Err(HttpProofError::BodyDigestMismatch);
-    }
-    Ok(())
-}
-
-fn verify_binding(context: &ProxyRequestContext, binding: &AdmittedHttpBinding) -> Result<(), HttpProofError> {
-    let context_ref = context
-        .binding_ref
-        .as_option()
-        .ok_or(HttpProofError::ContextMissingField)?;
-    if context_ref.grant_ref.as_option() != Some(binding.grant())
-        || context_ref.binding_id.as_option() != Some(binding.binding_id())
-    {
-        return Err(HttpProofError::GrantBindingMismatch);
     }
     Ok(())
 }

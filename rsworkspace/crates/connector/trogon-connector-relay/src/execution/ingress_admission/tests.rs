@@ -41,6 +41,7 @@ use trogonai_proto::secrets::broker::v1alpha1::{acquisition_purpose, connector_c
 use trogonai_proto::session::sessions::v1alpha1::SessionId;
 
 use super::*;
+use crate::execution::AttestedConfirmationKey;
 use crate::execution::journaled_http::{AdmittedHttpBinding, HttpRequestFacts};
 use crate::journal::{RelayInvocationKey, protected_relay_stream_config};
 
@@ -216,6 +217,21 @@ fn grant_read(lifecycle: ConnectionGrantLifecycle) -> ConnectionGrantRead {
     }
 }
 
+fn grant_read_with_terms(lifecycle: ConnectionGrantLifecycle, terms: ConnectionGrantTerms) -> ConnectionGrantRead {
+    let present = grant_read(lifecycle).state.present().cloned().expect("present grant");
+    ConnectionGrantRead {
+        state: ConnectionGrantState(grant_state::State {
+            state: Some(grant_state::state::State::Present(Box::new(
+                grant_state::ConnectionGrant {
+                    terms: MessageField::some(terms),
+                    ..present
+                },
+            ))),
+        }),
+        stream_revision: 1,
+    }
+}
+
 fn permit_policy() -> ConnectionPermissionPolicy {
     ConnectionPermissionPolicy {
         permitted: vec![ConnectionPermit {
@@ -263,11 +279,20 @@ fn restricted_permit_policy(methods: Vec<HttpMethod>, path_prefix: &str) -> Conn
 }
 
 fn permit_read(policy: Option<ConnectionPermissionPolicy>) -> ConnectionPermissionRead {
-    let subject = PolicySubject {
-        subject: Some(policy_subject::Subject::AgentId(Box::new(AgentId {
-            value: AGENT_ID.to_owned(),
-        }))),
-    };
+    permit_read_for_subject(
+        policy,
+        PolicySubject {
+            subject: Some(policy_subject::Subject::AgentId(Box::new(AgentId {
+                value: AGENT_ID.to_owned(),
+            }))),
+        },
+    )
+}
+
+fn permit_read_for_subject(
+    policy: Option<ConnectionPermissionPolicy>,
+    subject: PolicySubject,
+) -> ConnectionPermissionRead {
     ConnectionPermissionRead {
         subject: subject.clone(),
         state: ConnectionPermissionState(permission_state::State {
@@ -320,6 +345,23 @@ fn live_connection() -> LiveConnection {
         app_lifecycle: None,
         stream_revision: 1,
     }
+}
+
+fn person_owned_connection(principal: Option<&str>) -> LiveConnection {
+    let mut connection = live_connection();
+    connection.owner = ConnectionOwner {
+        owner: Some(connection_owner::Owner::Person(Box::new(
+            trogonai_proto::connections::types::v1alpha1::PersonOwner {
+                principal_id: match principal {
+                    Some(value) => MessageField::some(PrincipalId {
+                        value: value.to_owned(),
+                    }),
+                    None => MessageField::none(),
+                },
+            },
+        ))),
+    };
+    connection
 }
 
 #[derive(Clone)]
@@ -382,9 +424,7 @@ fn adapter(
     connections: FakeConnections,
     audit: FakeAudit,
 ) -> ConnectorIngressAdmission<FakeGrants, FakePermits, FakeConnections, FakeAudit> {
-    ConnectorIngressAdmission::new(grants, permits, connections, audit, digest())
-        .expect("adapter")
-        .with_clock(Arc::new(FixedClock(1_000)))
+    ConnectorIngressAdmission::new(grants, permits, connections, audit).with_clock(Arc::new(FixedClock(1_000)))
 }
 
 fn valid_adapter() -> ConnectorIngressAdmission<FakeGrants, FakePermits, FakeConnections, FakeAudit> {
@@ -761,17 +801,52 @@ async fn records_the_accepted_fact_and_returns_its_durable_ack() {
 }
 
 #[tokio::test]
-async fn person_owned_connections_carry_delegation() {
-    let mut connection = live_connection();
-    connection.owner = ConnectionOwner {
-        owner: Some(connection_owner::Owner::Person(Box::new(
-            trogonai_proto::connections::types::v1alpha1::PersonOwner {
-                principal_id: MessageField::some(PrincipalId {
-                    value: "person-1".to_owned(),
-                }),
+async fn acceptance_audit_uses_the_request_grant() {
+    let mut request_grant = grant_ref();
+    request_grant.grant_id = MessageField::some(ConnectionGrantId {
+        value: "grant-b".to_owned(),
+    });
+    let binding = AdmittedHttpBinding::new(proxy_binding(), request_grant.clone(), 1).expect("binding");
+    let binding_ref = ProxyBindingRef {
+        grant_ref: MessageField::some(request_grant.clone()),
+        binding_id: MessageField::some(ProxyBindingId {
+            value: BINDING_ID.to_owned(),
+        }),
+    };
+    let invocation = InvocationId {
+        value: "invocation-1".to_owned(),
+    };
+    let mut stored = grant_read(ConnectionGrantLifecycle::Activated);
+    let present = stored.state.present().cloned().unwrap();
+    stored.state = ConnectionGrantState(grant_state::State {
+        state: Some(grant_state::state::State::Present(Box::new(
+            grant_state::ConnectionGrant {
+                grant_id: request_grant.grant_id.clone(),
+                ..present
             },
         ))),
-    };
+    });
+    let audit = FakeAudit::default();
+    let adapter = adapter(
+        FakeGrants(Ok(stored)),
+        FakePermits(Ok(permit_read(Some(permit_policy())))),
+        FakeConnections(Ok(Some(live_connection()))),
+        audit.clone(),
+    );
+    let context = context(&binding, &invocation, &binding_ref);
+    let admission = adapter.admit(context).await.expect("admit");
+    adapter
+        .record_acceptance(context, &admission)
+        .await
+        .expect("acceptance");
+
+    let facts = audit.facts.lock().unwrap();
+    assert_eq!(facts[0].0.grant_ref(), Some(&request_grant));
+}
+
+#[tokio::test]
+async fn person_owned_connections_carry_delegation() {
+    let connection = person_owned_connection(Some("person-1"));
     let binding = admitted_binding();
     let invocation = InvocationId {
         value: "invocation-1".to_owned(),
@@ -798,6 +873,107 @@ async fn person_owned_connections_carry_delegation() {
         Some("person-1")
     );
     assert_eq!(delegation.delegating_permit_ref.as_option(), Some(&permit_ref()));
+}
+
+#[tokio::test]
+async fn person_owned_connections_refuse_non_agent_delegates() {
+    let subject = PolicySubject {
+        subject: Some(policy_subject::Subject::Node(Box::new(NodeId {
+            value: "node-1".to_owned(),
+        }))),
+    };
+    let mut grant_terms = terms();
+    grant_terms.admitting_permit_ref = MessageField::some(PolicyRuleRef {
+        subject: MessageField::some(subject.clone()),
+        ..permit_ref()
+    });
+    let binding = admitted_binding();
+    let invocation = InvocationId {
+        value: "invocation-1".to_owned(),
+    };
+    let error = adapter(
+        FakeGrants(Ok(grant_read_with_terms(
+            ConnectionGrantLifecycle::Activated,
+            grant_terms,
+        ))),
+        FakePermits(Ok(permit_read_for_subject(Some(permit_policy()), subject))),
+        FakeConnections(Ok(Some(person_owned_connection(Some("person-1"))))),
+        FakeAudit::default(),
+    )
+    .admit(context(&binding, &invocation, &binding_ref()))
+    .await
+    .expect_err("a person-owned connection must not delegate to a node");
+
+    assert_eq!(error, IngressAdmissionError::NotPermitted);
+}
+
+#[tokio::test]
+async fn person_owned_connections_refuse_project_targets() {
+    let mut policy = permit_policy();
+    policy.permitted[0].target = MessageField::some(ConnectionTarget {
+        target: Some(connection_target::Target::Under(Box::new(
+            trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionsUnder {
+                project_id: MessageField::some(ProjectId {
+                    value: CONNECTION_PROJECT.to_owned(),
+                }),
+            },
+        ))),
+    });
+    let binding = admitted_binding();
+    let invocation = InvocationId {
+        value: "invocation-1".to_owned(),
+    };
+    let error = adapter(
+        FakeGrants(Ok(grant_read(ConnectionGrantLifecycle::Activated))),
+        FakePermits(Ok(permit_read(Some(policy)))),
+        FakeConnections(Ok(Some(person_owned_connection(Some("person-1"))))),
+        FakeAudit::default(),
+    )
+    .admit(context(&binding, &invocation, &binding_ref()))
+    .await
+    .expect_err("a custody-project target must not reach a person-owned connection");
+
+    assert_eq!(error, IngressAdmissionError::NotPermitted);
+}
+
+#[tokio::test]
+async fn person_owned_connections_refuse_a_missing_owner_principal() {
+    let binding = admitted_binding();
+    let invocation = InvocationId {
+        value: "invocation-1".to_owned(),
+    };
+    let error = adapter(
+        FakeGrants(Ok(grant_read(ConnectionGrantLifecycle::Activated))),
+        FakePermits(Ok(permit_read(Some(permit_policy())))),
+        FakeConnections(Ok(Some(person_owned_connection(None)))),
+        FakeAudit::default(),
+    )
+    .admit(context(&binding, &invocation, &binding_ref()))
+    .await
+    .expect_err("a person owner without a principal is not a delegation");
+
+    assert_eq!(error, IngressAdmissionError::NotPermitted);
+}
+
+#[tokio::test]
+async fn connections_without_an_owner_are_refused() {
+    let mut connection = live_connection();
+    connection.owner = ConnectionOwner { owner: None };
+    let binding = admitted_binding();
+    let invocation = InvocationId {
+        value: "invocation-1".to_owned(),
+    };
+    let error = adapter(
+        FakeGrants(Ok(grant_read(ConnectionGrantLifecycle::Activated))),
+        FakePermits(Ok(permit_read(Some(permit_policy())))),
+        FakeConnections(Ok(Some(connection))),
+        FakeAudit::default(),
+    )
+    .admit(context(&binding, &invocation, &binding_ref()))
+    .await
+    .expect_err("a missing owner must fail closed");
+
+    assert_eq!(error, IngressAdmissionError::NotPermitted);
 }
 
 #[tokio::test]
@@ -926,19 +1102,8 @@ fn adapter_with_permit(
     )
 }
 
-#[derive(Clone)]
-struct FakeRevalidator;
-
-impl HttpInvocationRevalidator for FakeRevalidator {
-    type Error = IngressAdmissionError;
-
-    async fn revalidate(&self, _request: RevalidationRequest) -> Result<RevalidatedAuthority, Self::Error> {
-        Ok(RevalidatedAuthority::new(1))
-    }
-}
-
-#[test]
-fn adapter_joins_the_native_startup_authority() {
+#[tokio::test]
+async fn resolver_selects_the_grant_confirmation_key() {
     let artifact: serde_json::Value = serde_json::from_str(include_str!(
         "../../../tests/fixtures/connector-relay-signatures-v1.json"
     ))
@@ -948,19 +1113,142 @@ fn adapter_joins_the_native_startup_authority() {
         algorithm: "sha256".to_owned(),
         value: URL_SAFE_NO_PAD.decode(key.key_id()).expect("thumbprint"),
     };
-    let adapter = ConnectorIngressAdmission::new(
-        FakeGrants(Ok(grant_read(ConnectionGrantLifecycle::Activated))),
-        FakePermits(Ok(permit_read(Some(permit_policy())))),
-        FakeConnections(Ok(Some(live_connection()))),
-        FakeAudit::default(),
-        thumbprint,
+    let mut grant_terms = terms();
+    grant_terms.confirmation_key_thumbprint = MessageField::some(thumbprint);
+    let mut grant = grant_read(ConnectionGrantLifecycle::Activated);
+    grant.state = ConnectionGrantState(grant_state::State {
+        state: Some(grant_state::state::State::Present(Box::new(
+            grant_state::ConnectionGrant {
+                terms: MessageField::some(grant_terms),
+                ..grant.state.present().cloned().unwrap()
+            },
+        ))),
+    });
+    let resolver = ConnectorHttpGrantResolver::new(
+        FakeGrants(Ok(grant)),
+        vec![proxy_binding()],
+        ConfirmationKeyring::new(vec![key]).expect("keyring"),
     )
-    .expect("adapter")
+    .expect("resolver")
     .with_clock(Arc::new(FixedClock(1_000)));
-    let live = adapter
-        .into_live_authority(FakeRevalidator, key, 2_000)
-        .expect("live authority");
-    assert!(matches!(live, LiveAuthority::Connected(_)));
+
+    let resolved = resolver
+        .resolve(
+            &grant_ref(),
+            &ProxyBindingId {
+                value: BINDING_ID.to_owned(),
+            },
+        )
+        .await
+        .expect("resolved grant");
+
+    assert_eq!(resolved.binding().grant(), &grant_ref());
+    assert_eq!(resolved.binding().grant_expires_at(), Some(2_000));
+}
+
+#[tokio::test]
+async fn resolver_refuses_a_grant_without_a_session_holder() {
+    let artifact: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/connector-relay-signatures-v1.json"
+    ))
+    .expect("fixture");
+    let key = AttestedConfirmationKey::from_public_jwk(&artifact["public_jwk"]).expect("key");
+    let thumbprint = Digest {
+        algorithm: "sha256".to_owned(),
+        value: URL_SAFE_NO_PAD.decode(key.key_id()).expect("thumbprint"),
+    };
+    let mut grant_terms = terms();
+    grant_terms.session_id = MessageField::none();
+    grant_terms.execution_attempt_id.clear();
+    grant_terms.agent_revision_ref = MessageField::none();
+    grant_terms.plan_digest = MessageField::none();
+    grant_terms.confirmation_key_thumbprint = MessageField::some(thumbprint);
+    let resolver = ConnectorHttpGrantResolver::new(
+        FakeGrants(Ok(grant_read_with_terms(
+            ConnectionGrantLifecycle::Activated,
+            grant_terms,
+        ))),
+        vec![proxy_binding()],
+        ConfirmationKeyring::new(vec![key]).expect("keyring"),
+    )
+    .expect("resolver")
+    .with_clock(Arc::new(FixedClock(1_000)));
+
+    assert_eq!(
+        resolver
+            .resolve(
+                &grant_ref(),
+                &ProxyBindingId {
+                    value: BINDING_ID.to_owned()
+                }
+            )
+            .await
+            .unwrap_err(),
+        HttpGrantError::UnsupportedHolder
+    );
+}
+
+#[tokio::test]
+async fn resolver_refuses_unknown_and_revoked_grants() {
+    let artifact: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/connector-relay-signatures-v1.json"
+    ))
+    .expect("fixture");
+    let key = AttestedConfirmationKey::from_public_jwk(&artifact["public_jwk"]).expect("key");
+    let thumbprint = Digest {
+        algorithm: "sha256".to_owned(),
+        value: URL_SAFE_NO_PAD.decode(key.key_id()).expect("thumbprint"),
+    };
+    let mut grant_terms = terms();
+    grant_terms.confirmation_key_thumbprint = MessageField::some(thumbprint);
+    let mut revoked = grant_read(ConnectionGrantLifecycle::Revoked);
+    revoked.state = ConnectionGrantState(grant_state::State {
+        state: Some(grant_state::state::State::Present(Box::new(
+            grant_state::ConnectionGrant {
+                terms: MessageField::some(grant_terms),
+                ..revoked.state.present().cloned().unwrap()
+            },
+        ))),
+    });
+    let revoked_resolver = ConnectorHttpGrantResolver::new(
+        FakeGrants(Ok(revoked)),
+        vec![proxy_binding()],
+        ConfirmationKeyring::new(vec![key.clone()]).expect("keyring"),
+    )
+    .expect("resolver")
+    .with_clock(Arc::new(FixedClock(1_000)));
+    assert_eq!(
+        revoked_resolver
+            .resolve(
+                &grant_ref(),
+                &ProxyBindingId {
+                    value: BINDING_ID.to_owned()
+                }
+            )
+            .await
+            .unwrap_err(),
+        HttpGrantError::GrantUnavailable
+    );
+
+    let unknown_resolver = ConnectorHttpGrantResolver::new(
+        FakeGrants(Err(IngressAdmissionError::GrantMismatch)),
+        vec![proxy_binding()],
+        ConfirmationKeyring::new(vec![key]).expect("keyring"),
+    )
+    .expect("resolver")
+    .with_clock(Arc::new(FixedClock(1_000)));
+    assert_eq!(
+        unknown_resolver
+            .resolve(
+                &grant_ref(),
+                &ProxyBindingId {
+                    value: BINDING_ID.to_owned()
+                }
+            )
+            .await
+            .unwrap_err(),
+        HttpGrantError::UnknownGrant
+    );
 }
 
 #[test]

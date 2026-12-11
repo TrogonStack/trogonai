@@ -366,6 +366,7 @@ impl IngressBudget {
         })
     }
 
+    #[cfg(test)]
     fn try_acquire(self: &Arc<Self>, grant_id: &str, per_grant_limit: usize) -> Result<IngressPermit, IngressError> {
         if per_grant_limit == 0 {
             return Err(IngressError::InvalidLimits);
@@ -397,12 +398,52 @@ impl IngressBudget {
             _grant: grant,
         })
     }
+
+    fn try_acquire_process(self: &Arc<Self>) -> Result<IngressProcessPermit, IngressError> {
+        let process = self
+            .process
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| IngressError::AtCapacity)?;
+        Ok(IngressProcessPermit { _process: process })
+    }
+
+    fn try_acquire_grant(
+        self: &Arc<Self>,
+        grant_id: &str,
+        per_grant_limit: usize,
+    ) -> Result<OwnedSemaphorePermit, IngressError> {
+        if per_grant_limit == 0 {
+            return Err(IngressError::InvalidLimits);
+        }
+        let mut grants = self.per_grant.lock().map_err(|_| IngressError::AtCapacity)?;
+        grants.retain(|_, (_, weak)| weak.strong_count() > 0);
+        let semaphore = match grants
+            .get(grant_id)
+            .and_then(|(limit, weak)| weak.upgrade().map(|semaphore| (*limit, semaphore)))
+        {
+            Some((limit, semaphore)) if limit == per_grant_limit => semaphore,
+            Some(_) => return Err(IngressError::AtCapacity),
+            None => {
+                let semaphore = Arc::new(Semaphore::new(per_grant_limit));
+                grants.insert(grant_id.to_owned(), (per_grant_limit, Arc::downgrade(&semaphore)));
+                semaphore
+            }
+        };
+        semaphore.try_acquire_owned().map_err(|_| IngressError::AtCapacity)
+    }
 }
 
 #[derive(Debug)]
+#[cfg(test)]
 struct IngressPermit {
     _process: OwnedSemaphorePermit,
     _grant: OwnedSemaphorePermit,
+}
+
+#[derive(Debug)]
+struct IngressProcessPermit {
+    _process: OwnedSemaphorePermit,
 }
 
 /// The single deadline for one ingress-to-effect operation.
@@ -463,7 +504,8 @@ impl IngressDeadline {
 /// The budget permit and shared deadline held for one whole operation.
 #[derive(Debug)]
 pub struct IngressAdmission {
-    _permit: IngressPermit,
+    _process: IngressProcessPermit,
+    _grant: Option<OwnedSemaphorePermit>,
     deadline: IngressDeadline,
 }
 
@@ -476,6 +518,18 @@ impl IngressAdmission {
     #[must_use]
     pub fn remaining(&self) -> Option<Duration> {
         self.deadline.remaining()
+    }
+
+    fn admit_grant(
+        &mut self,
+        budget: &Arc<IngressBudget>,
+        grant_id: &str,
+        per_grant_limit: usize,
+    ) -> Result<(), IngressError> {
+        if self._grant.is_none() {
+            self._grant = Some(budget.try_acquire_grant(grant_id, per_grant_limit)?);
+        }
+        Ok(())
     }
 }
 
@@ -1036,7 +1090,6 @@ pub struct HttpIngressConfig {
     endpoint: TrustedHttpsEndpoint,
     budget: Arc<IngressBudget>,
     limits: IngressLimits,
-    grant_expires_at: i64,
 }
 
 impl HttpIngressConfig {
@@ -1044,16 +1097,11 @@ impl HttpIngressConfig {
         endpoint: TrustedHttpsEndpoint,
         budget: Arc<IngressBudget>,
         limits: IngressLimits,
-        grant_expires_at: i64,
     ) -> Result<Self, IngressSetupError> {
-        if grant_expires_at <= 0 {
-            return Err(IngressSetupError::InvalidGrantExpiry);
-        }
         Ok(Self {
             endpoint,
             budget,
             limits,
-            grant_expires_at,
         })
     }
 
@@ -1071,52 +1119,35 @@ impl HttpIngressConfig {
     pub const fn limits(&self) -> &IngressLimits {
         &self.limits
     }
-
-    #[must_use]
-    pub const fn grant_expires_at(&self) -> i64 {
-        self.grant_expires_at
-    }
 }
 
-/// The native ingress composition for one admitted HTTP binding.
-pub struct HttpIngress<J, P, A, E, Q> {
-    admission: HttpAdmission<J>,
+/// The native ingress composition. Each request resolves its own grant.
+pub struct HttpIngress<J, P, A, E, Q, R> {
+    admission: HttpAdmission<J, R>,
     executor: JournaledHttpExecutor<J, P, A, E>,
     authority: Q,
     endpoint: TrustedHttpsEndpoint,
     budget: Arc<IngressBudget>,
     limits: IngressLimits,
     tenant: String,
-    grant_expires_at: i64,
 }
 
-impl<J, P, A, E, Q> HttpIngress<J, P, A, E, Q>
+impl<J, P, A, E, Q, R> HttpIngress<J, P, A, E, Q, R>
 where
     J: RelayJournal,
     P: super::AcquisitionPort,
     A: super::HttpInvocationRevalidator,
     Q: IngressAdmissionPort,
+    R: super::http_admission::HttpGrantResolver,
 {
     pub fn new(
-        admission: HttpAdmission<J>,
+        admission: HttpAdmission<J, R>,
         executor: JournaledHttpExecutor<J, P, A, E>,
         authority: Q,
         config: HttpIngressConfig,
     ) -> Result<Self, IngressSetupError> {
         if admission.tenant().is_empty() {
             return Err(IngressSetupError::MissingTenant);
-        }
-        if !admission.binding().same_authority(executor.binding()) {
-            return Err(IngressSetupError::BindingMismatch);
-        }
-        let expected_origin = TrustedHttpsOrigin::parse(&admission.binding().binding().relay_origin)?;
-        if config.endpoint.origin() != &expected_origin {
-            return Err(IngressSetupError::EndpointMismatch);
-        }
-        if let Some(binding_expiry) = admission.binding().grant_expires_at()
-            && binding_expiry != config.grant_expires_at
-        {
-            return Err(IngressSetupError::GrantExpiryMismatch);
         }
         Ok(Self {
             tenant: admission.tenant().to_owned(),
@@ -1126,12 +1157,11 @@ where
             endpoint: config.endpoint,
             budget: config.budget,
             limits: config.limits,
-            grant_expires_at: config.grant_expires_at,
         })
     }
 
     #[must_use]
-    pub const fn admission(&self) -> &HttpAdmission<J> {
+    pub const fn admission(&self) -> &HttpAdmission<J, R> {
         &self.admission
     }
 
@@ -1167,17 +1197,11 @@ where
 
     /// Acquires the process/grant budget and starts the shared deadline.
     pub fn begin(&self) -> Result<IngressAdmission, IngressFailure> {
-        let budget_key = self.budget_key();
-        let permit = self
-            .budget
-            .try_acquire(&budget_key, self.limits.max_in_flight_per_grant())
-            .map_err(IngressFailure::from)?;
-        let mut deadline = IngressDeadline::start(self.limits.total_deadline());
-        if let Some(expiry) = unix_to_instant(self.grant_expires_at) {
-            deadline.narrow_to(expiry);
-        }
+        let permit = self.budget.try_acquire_process().map_err(IngressFailure::from)?;
+        let deadline = IngressDeadline::start(self.limits.total_deadline());
         Ok(IngressAdmission {
-            _permit: permit,
+            _process: permit,
+            _grant: None,
             deadline,
         })
     }
@@ -1197,17 +1221,6 @@ where
             Ok(response) => response,
             Err(failure) => IngressResponse::from_failure(failure),
         }
-    }
-
-    fn budget_key(&self) -> String {
-        let grant = self.admission.binding().grant();
-        let project = grant
-            .resource_parent
-            .as_option()
-            .and_then(|parent| parent.project_id.as_option())
-            .map(|project| project.value.as_str())
-            .unwrap_or_default();
-        format!("{}:{project}:{}", self.tenant, self.admission.binding().grant_id())
     }
 
     async fn run(
@@ -1231,6 +1244,17 @@ where
             Ok(claimed) => claimed,
             Err(error) => return Err(map_admission_failure(error)),
         };
+
+        admission
+            .admit_grant(
+                &self.budget,
+                claimed.binding().grant_id(),
+                self.limits.max_in_flight_per_grant(),
+            )
+            .map_err(IngressFailure::from)?;
+        if let Some(expiry) = claimed.binding().grant_expires_at().and_then(unix_to_instant) {
+            admission.deadline.narrow_to(expiry);
+        }
 
         if let Some(expiry) = signature_expires_at(request.headers())
             && let Some(expiry) = unix_to_instant(expiry)
@@ -1310,6 +1334,18 @@ where
 
 fn map_proof_failure(error: HttpProofError) -> IngressFailure {
     match error {
+        HttpProofError::Grant(super::http_admission::HttpGrantError::UnknownGrant)
+        | HttpProofError::Grant(super::http_admission::HttpGrantError::UnsupportedHolder)
+        | HttpProofError::Grant(super::http_admission::HttpGrantError::BindingMismatch) => {
+            IngressFailure::GrantMismatch
+        }
+        HttpProofError::Grant(super::http_admission::HttpGrantError::GrantUnavailable) => {
+            IngressFailure::ConnectionUnavailable
+        }
+        HttpProofError::Grant(
+            super::http_admission::HttpGrantError::ConfirmationKeyUnavailable
+            | super::http_admission::HttpGrantError::LookupFailed,
+        ) => IngressFailure::InternalConnectionFailure,
         HttpProofError::HeaderFormat
         | HttpProofError::DuplicateHeader(_)
         | HttpProofError::TransportProfileRejected

@@ -14,15 +14,13 @@ use trogon_connector_control::connection_grants::{ConnectionGrantReadError, Conn
 use trogon_connector_control::connection_permissions::{ConnectionPermissionReadError, ConnectionPermissionReader};
 use trogon_connector_control::runtime::{ConnectorRuntime, RuntimeError};
 use trogon_nats::{NatsConfig, RequestClient};
-use trogonai_proto::connections::types::v1alpha1::Digest;
+use trogonai_proto::connections::types::v1alpha1::ProxyBinding;
 
-use super::{
-    AttestedConfirmationKey, LiveAuthority, LiveAuthorityError, LiveAuthorityInputs, ProtectedBroker,
-    RelayStartupError, ValidatedRelayStartup,
-};
+use super::super::http_admission::ConfirmationKeyring;
+use super::{LiveAuthority, LiveAuthorityInputs, ProtectedBroker, RelayStartupError, ValidatedRelayStartup};
 use crate::acquisition::{BrokerAcquisitionClient, BrokerAcquisitionConfig};
 use crate::execution::ingress_admission::{
-    ConnectorAdmissionSetupError, ConnectorBindingSource, ConnectorIngressAdmission,
+    ConnectorBindingSource, ConnectorHttpGrantResolver, ConnectorHttpGrantResolverError, ConnectorIngressAdmission,
 };
 use crate::execution::protected_audit::ConnectionAuditWriterAdapter;
 use crate::journal::{
@@ -136,7 +134,6 @@ pub struct ConnectorAuthorityConfig {
     permissions: ConnectorHistoryConfig,
     connections: ConnectorRuntimeConfig,
     audit: ConnectionAuditConfig,
-    grant_thumbprint: Digest,
 }
 
 impl ConnectorAuthorityConfig {
@@ -146,23 +143,19 @@ impl ConnectorAuthorityConfig {
         permissions: ConnectorHistoryConfig,
         connections: ConnectorRuntimeConfig,
         audit: ConnectionAuditConfig,
-        grant_thumbprint: Digest,
     ) -> Self {
         Self {
             grants,
             permissions,
             connections,
             audit,
-            grant_thumbprint,
         }
     }
 
-    /// Opens the exact protected histories and builds the production
-    /// admission/revalidation adapter.
-    pub async fn connect(
+    async fn grant_reader(
         &self,
         js: &jetstream::Context,
-    ) -> Result<ProductionConnectorAdmission, ConnectorAuthorityConfigError> {
+    ) -> Result<ConnectionGrantReader, ConnectorAuthorityConfigError> {
         let grants_stream = js
             .get_stream(self.grants.events_stream.clone())
             .await
@@ -177,12 +170,21 @@ impl ConnectorAuthorityConfig {
                 name: self.grants.snapshots_bucket.clone(),
                 source,
             })?;
-        let grants = ConnectionGrantReader::new(
+        Ok(ConnectionGrantReader::new(
             js.clone(),
             grants_stream,
             grants_snapshots,
             self.grants.subject_prefix.as_str(),
-        )?;
+        )?)
+    }
+
+    /// Opens the exact protected histories and builds the production
+    /// admission/revalidation adapter.
+    pub async fn connect(
+        &self,
+        js: &jetstream::Context,
+    ) -> Result<ProductionConnectorAdmission, ConnectorAuthorityConfigError> {
+        let grants = self.grant_reader(js).await?;
 
         let permissions_stream = js
             .get_stream(self.permissions.events_stream.clone())
@@ -246,8 +248,7 @@ impl ConnectorAuthorityConfig {
             permits,
             ConnectorBindingSource::new(runtime),
             audit,
-            self.grant_thumbprint.clone(),
-        )?)
+        ))
     }
 
     /// Builds the live authority with the same real adapter for admission and
@@ -255,18 +256,19 @@ impl ConnectorAuthorityConfig {
     pub async fn live_authority(
         &self,
         js: &jetstream::Context,
-        confirmation_key: AttestedConfirmationKey,
-        grant_expires_at: i64,
-    ) -> Result<LiveAuthority<ProductionConnectorAdmission, ProductionConnectorAdmission>, ConnectorAuthorityConfigError>
-    {
+        keys: ConfirmationKeyring,
+        bindings: Vec<ProxyBinding>,
+    ) -> Result<
+        LiveAuthority<
+            ProductionConnectorAdmission,
+            ProductionConnectorAdmission,
+            ConnectorHttpGrantResolver<ConnectionGrantReader>,
+        >,
+        ConnectorAuthorityConfigError,
+    > {
         let admission = self.connect(js).await?;
-        let inputs = LiveAuthorityInputs::new(
-            admission.clone(),
-            admission,
-            confirmation_key,
-            self.grant_thumbprint.clone(),
-            grant_expires_at,
-        )?;
+        let resolver = ConnectorHttpGrantResolver::new(self.grant_reader(js).await?, bindings, keys)?;
+        let inputs = LiveAuthorityInputs::new(admission.clone(), admission, resolver);
         Ok(LiveAuthority::Connected(Box::new(inputs)))
     }
 }
@@ -295,10 +297,8 @@ pub enum ConnectorAuthorityConfigError {
     Audit(#[from] AuditWriteError),
     #[error("the connection audit subject prefix is not the reviewed layout")]
     AuditSubjectPrefix,
-    #[error("the Connector admission adapter is not usable")]
-    Admission(#[from] ConnectorAdmissionSetupError),
-    #[error("the live authority inputs are not usable")]
-    LiveAuthority(#[from] LiveAuthorityError),
+    #[error("the per-request grant resolver is not usable")]
+    GrantResolver(#[from] ConnectorHttpGrantResolverError),
 }
 
 /// NATS connection for the restore authority. It is intentionally separate
@@ -391,6 +391,7 @@ pub type ProductionRelayRuntime<N> = super::RelayRuntime<
     BrokerAcquisitionClient<N>,
     ProductionConnectorAdmission,
     ProductionConnectorAdmission,
+    ConnectorHttpGrantResolver<ConnectionGrantReader>,
 >;
 
 /// Every provider the production entry point needs. All fields are required;
@@ -403,8 +404,7 @@ pub struct RelayProductionInputs<N> {
     pub broker: BrokerAcquisitionConfig,
     pub authority: ConnectorAuthorityConfig,
     pub authority_js: jetstream::Context,
-    pub confirmation_key: AttestedConfirmationKey,
-    pub grant_expires_at: i64,
+    pub confirmation_keys: ConfirmationKeyring,
 }
 
 impl<N: RequestClient> ProtectedBroker<BrokerAcquisitionClient<N>> {
@@ -459,14 +459,14 @@ impl ValidatedRelayStartup {
             broker,
             authority,
             authority_js,
-            confirmation_key,
-            grant_expires_at,
+            confirmation_keys,
         } = inputs;
+        let bindings = self.config.bindings.clone();
         let audit_writer = ConnectionAuditWriter::open(authority_js.clone(), &authority.audit.stream_name)
             .await
             .map_err(ConnectorAuthorityConfigError::from)?;
         let authority = authority
-            .live_authority(&authority_js, confirmation_key, grant_expires_at)
+            .live_authority(&authority_js, confirmation_keys, bindings)
             .await?;
         let broker = ProtectedBroker::from_acquisition_config(broker_nats, broker);
         let subject_prefix = journal.subject_prefix.clone();
