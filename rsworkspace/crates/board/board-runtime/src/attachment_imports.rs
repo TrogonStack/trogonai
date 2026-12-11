@@ -36,7 +36,7 @@ mod index;
 #[cfg(test)]
 mod tests;
 
-use client::{ConfiguredConnectionResolver, InvalidFilesRequest, NatsFileImportClient, is_terminal_failure};
+use client::{ConfiguredConnectionResolver, InvalidFilesRequestError, NatsFileImportClient, is_terminal_failure};
 pub(crate) use client::{SharedConnectionResolver, SharedFileImportClient};
 use constants::{
     ACTOR, ATTEMPT_LEASE, BOARD_TRIGGER_CONSUMER, CONNECTION_ID_ENV, CONNECTION_PROJECT_ENV, EVENT_BATCH,
@@ -735,8 +735,8 @@ impl AttachmentImports {
         file_import_id: &str,
     ) -> Result<Option<GetFileImportResponse>> {
         let file_import_id = FileImportId::parse(file_import_id)
-            .map_err(|error| InvalidFilesRequest(anyhow::Error::new(error).context("invalid file import id")))?;
-        let requester = requester(board, attachment).map_err(InvalidFilesRequest)?;
+            .map_err(|error| InvalidFilesRequestError(anyhow::Error::new(error).context("invalid file import id")))?;
+        let requester = requester(board, attachment).map_err(InvalidFilesRequestError)?;
         let request = GetFileImportRequest {
             file_import_id: MessageField::some(file_import_id.to_proto()),
             requester_ref: MessageField::some(requester.to_proto()),

@@ -1420,7 +1420,7 @@ async fn board_commands_and_queries_interoperate_with_the_files_host() {
         status.status.code,
         trogonai_proto::google::rpc::Code::PermissionDenied as i32
     );
-    assert!(status.to_string().contains("PRINCIPAL_UNAUTHORIZED"));
+    assert_eq!(status.error_info().unwrap().reason, "PRINCIPAL_UNAUTHORIZED");
 
     let source = provider_source(&attachment).unwrap();
     let provider_ref = ProviderFileRef::try_from(source.r#ref.as_option().unwrap()).unwrap();
@@ -1440,7 +1440,7 @@ async fn board_commands_and_queries_interoperate_with_the_files_host() {
         status.status.code,
         trogonai_proto::google::rpc::Code::PermissionDenied as i32
     );
-    assert!(status.to_string().contains("PRINCIPAL_UNAUTHORIZED"));
+    assert_eq!(status.error_info().unwrap().reason, "PRINCIPAL_UNAUTHORIZED");
 }
 
 #[tokio::test]

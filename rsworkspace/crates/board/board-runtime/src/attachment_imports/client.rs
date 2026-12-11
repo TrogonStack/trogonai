@@ -37,29 +37,15 @@ pub(crate) trait ConnectionResolver: Send + Sync {
 
 /// A complete `google.rpc.Status` returned by Files under the NATS error
 /// headers. Keeping the decoded status preserves ErrorInfo for callers.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
+#[error("Files returned code {} on '{}': {} ({})", status_code(&self.status), self.subject, self.status.message, status_details(&self.status))]
 pub(crate) struct FilesStatusError {
     pub(crate) subject: String,
     pub(crate) status: Status,
 }
 
-impl std::fmt::Display for FilesStatusError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "Files returned code {} on '{}': {} ({})",
-            status_code(&self.status),
-            self.subject,
-            self.status.message,
-            status_details(&self.status)
-        )
-    }
-}
-
-impl std::error::Error for FilesStatusError {}
-
 impl FilesStatusError {
-    fn error_info(&self) -> Option<ErrorInfo> {
+    pub(crate) fn error_info(&self) -> Option<ErrorInfo> {
         self.status
             .details
             .iter()
@@ -90,7 +76,7 @@ impl FilesStatusError {
 
 pub(crate) fn is_terminal_failure(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
-        if cause.is::<InvalidFilesRequest>() {
+        if cause.is::<InvalidFilesRequestError>() {
             return true;
         }
         cause
@@ -101,16 +87,9 @@ pub(crate) fn is_terminal_failure(error: &anyhow::Error) -> bool {
 
 /// A request Board cannot encode validly. Retrying the identical request
 /// cannot succeed, so the caller must settle or acknowledge it as terminal.
-#[derive(Debug)]
-pub(crate) struct InvalidFilesRequest(pub(crate) anyhow::Error);
-
-impl std::fmt::Display for InvalidFilesRequest {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "invalid Files request: {:#}", self.0)
-    }
-}
-
-impl std::error::Error for InvalidFilesRequest {}
+#[derive(Debug, thiserror::Error)]
+#[error("invalid Files request: {0:#}")]
+pub(crate) struct InvalidFilesRequestError(pub(crate) anyhow::Error);
 
 #[derive(Debug, thiserror::Error)]
 #[error("Files returned a malformed status body on '{subject}' with code {code}: {source}")]
