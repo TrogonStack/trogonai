@@ -5,18 +5,25 @@ package trogonai.policy.subjects.v1alpha1;
 import "buf/validate/validate.proto";
 import "trogon/hierarchy/v1alpha1/node.proto";
 import "trogonai/agents/agents/v1alpha1/identity.proto";
+import "trogonai/platform/workload_identity/v1alpha1/workload_role.proto";
 
-// PolicySubject is what a policy-plane binding attaches to: one Agent, or one
-// hierarchy node so that every Agent placed at or below it is covered. A binding
-// at a node is how a project, workspace, or tenant is frozen or capped in one
-// command. Subjects are exact identities, never names, labels, or patterns, so a
-// relabel can never move a binding onto a different Agent (ADR#0025, ADR#0040).
-// Unset or unknown arms reject.
+// PolicySubject is what a policy-plane binding attaches to: one Agent, one
+// hierarchy node so that every Agent placed at or below it is covered, or one
+// platform workload role. A binding at a node is how a project, workspace, or
+// tenant is frozen or capped in one command. A workload subject names the role,
+// never one replica, so replicas need no permit change (ADR#0109). Subjects are
+// exact identities, never names, labels, or patterns, so a relabel can never
+// move a binding onto a different Agent (ADR#0025, ADR#0040). Unset or unknown
+// arms reject.
 message PolicySubject {
   oneof subject {
     option (buf.validate.oneof).required = true;
 
     trogonai.agents.agents.v1alpha1.AgentId agent_id = 1;
     trogon.hierarchy.v1alpha1.NodeId node = 2;
+    trogonai.platform.workload_identity.v1alpha1.WorkloadRole workload = 3 [(buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }];
   }
 }

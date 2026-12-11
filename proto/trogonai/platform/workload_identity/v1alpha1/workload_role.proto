@@ -7,4 +7,7 @@ enum WorkloadRole {
   WORKLOAD_ROLE_EGRESS_PROXY = 1;
   WORKLOAD_ROLE_AGENT = 2;
   WORKLOAD_ROLE_SUPERVISOR = 3;
+  // The Files platform workload, which may hold FILE_IMPORT connection grants
+  // while its attested registration is live (ADR#0109).
+  WORKLOAD_ROLE_FILES = 4;
 }

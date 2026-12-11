@@ -20,5 +20,10 @@ pub mod policy_subject {
                 >,
             >,
         ),
+        Workload(
+            ::buffa::EnumValue<
+                super::super::super::super::super::super::super::platform::workload_identity::v1alpha1::WorkloadRole,
+            >,
+        ),
     }
 }

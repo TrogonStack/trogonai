@@ -216,7 +216,7 @@ pub enum ConnectionPermissionWriteError {
     ScopeAdministrationDenied,
     #[error("custody-scope administration is unavailable: {0}")]
     ScopeAdministrationUnavailable(#[source] BoxError),
-    #[error("personal delegation requires an exact Agent subject")]
+    #[error("personal delegation requires an exact Agent or workload subject")]
     PersonalDelegationRequiresAgent,
     #[error("personal delegation cannot be installed by Initialize")]
     PersonalDelegationNotInstallable,
@@ -804,7 +804,10 @@ where
                     return Err(ConnectionPermissionWriteError::PersonalDelegationNotInstallable);
                 }
                 if operation == OwnerAdministrationOperation::Grant {
-                    if !matches!(subject.subject, Some(policy_subject::Subject::AgentId(_))) {
+                    if !matches!(
+                        subject.subject,
+                        Some(policy_subject::Subject::AgentId(_) | policy_subject::Subject::Workload(_))
+                    ) {
                         return Err(ConnectionPermissionWriteError::PersonalDelegationRequiresAgent);
                     }
                     if permit

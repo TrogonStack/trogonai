@@ -9,6 +9,9 @@ pub enum WorkloadRole {
     WORKLOAD_ROLE_EGRESS_PROXY = 1i32,
     WORKLOAD_ROLE_AGENT = 2i32,
     WORKLOAD_ROLE_SUPERVISOR = 3i32,
+    /// The Files platform workload, which may hold FILE_IMPORT connection grants
+    /// while its attested registration is live (ADR#0109).
+    WORKLOAD_ROLE_FILES = 4i32,
 }
 impl WorkloadRole {
     ///Idiomatic alias for [`Self::WORKLOAD_ROLE_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -23,6 +26,9 @@ impl WorkloadRole {
     ///Idiomatic alias for [`Self::WORKLOAD_ROLE_SUPERVISOR`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Supervisor: Self = Self::WORKLOAD_ROLE_SUPERVISOR;
+    ///Idiomatic alias for [`Self::WORKLOAD_ROLE_FILES`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Files: Self = Self::WORKLOAD_ROLE_FILES;
 }
 impl ::core::default::Default for WorkloadRole {
     fn default() -> Self {
@@ -122,6 +128,7 @@ impl ::buffa::Enumeration for WorkloadRole {
             1i32 => ::core::option::Option::Some(Self::WORKLOAD_ROLE_EGRESS_PROXY),
             2i32 => ::core::option::Option::Some(Self::WORKLOAD_ROLE_AGENT),
             3i32 => ::core::option::Option::Some(Self::WORKLOAD_ROLE_SUPERVISOR),
+            4i32 => ::core::option::Option::Some(Self::WORKLOAD_ROLE_FILES),
             _ => ::core::option::Option::None,
         }
     }
@@ -134,6 +141,7 @@ impl ::buffa::Enumeration for WorkloadRole {
             Self::WORKLOAD_ROLE_EGRESS_PROXY => "WORKLOAD_ROLE_EGRESS_PROXY",
             Self::WORKLOAD_ROLE_AGENT => "WORKLOAD_ROLE_AGENT",
             Self::WORKLOAD_ROLE_SUPERVISOR => "WORKLOAD_ROLE_SUPERVISOR",
+            Self::WORKLOAD_ROLE_FILES => "WORKLOAD_ROLE_FILES",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -150,6 +158,9 @@ impl ::buffa::Enumeration for WorkloadRole {
             "WORKLOAD_ROLE_SUPERVISOR" => {
                 ::core::option::Option::Some(Self::WORKLOAD_ROLE_SUPERVISOR)
             }
+            "WORKLOAD_ROLE_FILES" => {
+                ::core::option::Option::Some(Self::WORKLOAD_ROLE_FILES)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -159,6 +170,7 @@ impl ::buffa::Enumeration for WorkloadRole {
             Self::WORKLOAD_ROLE_EGRESS_PROXY,
             Self::WORKLOAD_ROLE_AGENT,
             Self::WORKLOAD_ROLE_SUPERVISOR,
+            Self::WORKLOAD_ROLE_FILES,
         ]
     }
 }

@@ -101,6 +101,7 @@ fn profile(port: u16, placement: Placement) -> ProxyProfile {
             .into(),
             default_for_authentication: true,
             authentication: Some(ApiDestinationAuthentication::CredentialRole(Box::new(role()))),
+            file_import_rules: MessageField::none(),
         }],
         transport_profile: HttpTransportProfile::HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1.into(),
         ..Default::default()
@@ -539,3 +540,4 @@ async fn grant_expiry_bounds_dispatch_before_any_network_call() {
     assert!(matches!(error, HttpEffectError::DeadlineExceeded));
     drop(server);
 }
+use buffa::MessageField;

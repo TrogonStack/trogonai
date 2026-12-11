@@ -18,6 +18,7 @@ use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamRead};
 use trogonai_proto::connections::grants::state::v1alpha1 as state_v1;
 use trogonai_proto::connections::grants::v1alpha1 as v1;
 use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode};
+use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleKind;
 
 #[cfg(test)]
@@ -217,11 +218,43 @@ fn timestamp_is_after(
 }
 
 fn validate_terms(terms: &v1::ConnectionGrantTerms) -> Result<(), ConnectionGrantEvolveError> {
-    if terms.session_id.as_option().is_none()
-        || terms.execution_attempt_id.is_empty()
-        || terms.agent_revision_ref.as_option().is_none()
-        || terms.plan_digest.as_option().is_none()
-        || terms.connection_ref.as_option().is_none()
+    match terms.holder.as_ref() {
+        Some(v1::connection_grant_terms::Holder::SessionAttempt(holder)) => {
+            if holder.session_id.as_option().is_none()
+                || holder.execution_attempt_id.is_empty()
+                || holder.agent_revision_ref.as_option().is_none()
+                || holder.plan_digest.as_option().is_none()
+            {
+                return Err(ConnectionGrantEvolveError::MissingField("holder"));
+            }
+        }
+        Some(v1::connection_grant_terms::Holder::Workload(holder)) => {
+            let principal = holder
+                .principal
+                .as_option()
+                .ok_or(ConnectionGrantEvolveError::MissingField("holder.principal"))?;
+            if principal.spiffe_id.is_empty()
+                || principal.tenant.is_empty()
+                || principal.project.is_empty()
+                || principal
+                    .role
+                    .as_known()
+                    .is_none_or(|role| role == trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole::WORKLOAD_ROLE_UNSPECIFIED)
+                || holder
+                    .purpose
+                    .as_known()
+                    .is_none_or(|purpose| purpose == WorkloadPurpose::WORKLOAD_PURPOSE_UNSPECIFIED)
+                || holder
+                    .provider_account
+                    .as_option()
+                    .is_some_and(|account| account.account.is_none())
+            {
+                return Err(ConnectionGrantEvolveError::MissingField("holder"));
+            }
+        }
+        None => return Err(ConnectionGrantEvolveError::MissingField("holder")),
+    }
+    if terms.connection_ref.as_option().is_none()
         || terms.authorization_generation == 0
         || terms.authority_ceiling.as_option().is_none()
         || terms.confirmation_key_thumbprint.as_option().is_none()

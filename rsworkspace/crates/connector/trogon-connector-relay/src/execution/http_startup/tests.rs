@@ -172,6 +172,7 @@ fn profile(provider_port: u16) -> ProxyProfile {
             .into(),
             default_for_authentication: true,
             authentication: Some(ApiDestinationAuthentication::CredentialRole(Box::new(role()))),
+            file_import_rules: MessageField::none(),
         }],
         transport_profile: HttpTransportProfile::HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1.into(),
         ..Default::default()
@@ -1150,3 +1151,4 @@ async fn production_startup_fails_closed_when_authority_is_missing() {
         ))
     ));
 }
+use buffa::MessageField;

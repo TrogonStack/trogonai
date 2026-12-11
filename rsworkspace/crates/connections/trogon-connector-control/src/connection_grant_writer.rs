@@ -779,7 +779,8 @@ impl ConnectionGrantWriter {
             .terms
             .as_option()
             .ok_or(ConnectionGrantWriteError::StreamIdentityMismatch)?;
-        if terms.session_id.as_option() != Some(session_id) || terms.execution_attempt_id != execution_attempt_id {
+        let holder = session_attempt_holder(terms).ok_or(ConnectionGrantCommandError::IdentityMismatch)?;
+        if holder.session_id.as_option() != Some(session_id) || holder.execution_attempt_id != execution_attempt_id {
             return Err(ConnectionGrantCommandError::IdentityMismatch.into());
         }
         let mut key =
@@ -884,13 +885,16 @@ impl ConnectionGrantWriter {
             .as_option()
             .ok_or(ConnectionGrantWriteError::StreamIdentityMismatch)?;
         self.validate_common(scope, terms, authority)?;
-        if let Some(attempt) = authority.active_attempt()
-            && (attempt.execution_attempt_id() != terms.execution_attempt_id
-                || terms.plan_digest.as_option() != Some(attempt.plan_digest()))
-        {
-            return Err(ConnectionGrantWriteError::AuthorityMismatch(
-                "active attempt does not match the grant terms",
-            ));
+        if let Some(attempt) = authority.active_attempt() {
+            let holder =
+                session_attempt_holder(terms).ok_or(ConnectionGrantWriteError::AuthorityMismatch("grant holder"))?;
+            if attempt.execution_attempt_id() != holder.execution_attempt_id
+                || holder.plan_digest.as_option() != Some(attempt.plan_digest())
+            {
+                return Err(ConnectionGrantWriteError::AuthorityMismatch(
+                    "active attempt does not match the grant terms",
+                ));
+            }
         }
         if matches!(
             operation,
@@ -919,13 +923,15 @@ impl ConnectionGrantWriter {
                 "grant terms Session project",
             ));
         }
-        if terms.session_id.as_option() != Some(authority.session_id()) {
+        let holder =
+            session_attempt_holder(terms).ok_or(ConnectionGrantWriteError::AuthorityMismatch("grant holder"))?;
+        if holder.session_id.as_option() != Some(authority.session_id()) {
             return Err(ConnectionGrantWriteError::AuthorityMismatch("Session id"));
         }
-        if terms.agent_revision_ref.as_option() != Some(authority.agent_revision_ref()) {
+        if holder.agent_revision_ref.as_option() != Some(authority.agent_revision_ref()) {
             return Err(ConnectionGrantWriteError::AuthorityMismatch("AgentRevision"));
         }
-        if terms.plan_digest.as_option() != Some(authority.plan_digest()) {
+        if holder.plan_digest.as_option() != Some(authority.plan_digest()) {
             return Err(ConnectionGrantWriteError::AuthorityMismatch("plan digest"));
         }
         validate_terms_match_resolved_use(terms, authority.resolved_use())?;
@@ -1455,20 +1461,23 @@ fn validate_terms(
     if terms.resource_parent.as_option() != Some(parent) {
         return Err(ConnectionGrantCommandError::IdentityMismatch);
     }
-    if terms
+    let holder = session_attempt_holder(terms).ok_or(ConnectionGrantCommandError::Invalid(
+        "workload grants are not issued by Session admission",
+    ))?;
+    if holder
         .session_id
         .as_option()
         .is_none_or(|session| session.value.is_empty())
-        || terms.execution_attempt_id.is_empty()
+        || holder.execution_attempt_id.is_empty()
     {
         return Err(ConnectionGrantCommandError::Invalid("Session or attempt is missing"));
     }
-    let agent = terms
+    let agent = holder
         .agent_revision_ref
         .as_option()
         .ok_or(ConnectionGrantCommandError::Invalid("AgentRevision is missing"))?;
     validate_agent_revision_ref(agent).map_err(|_| ConnectionGrantCommandError::Invalid("AgentRevision is invalid"))?;
-    let plan_digest = terms
+    let plan_digest = holder
         .plan_digest
         .as_option()
         .ok_or(ConnectionGrantCommandError::Invalid("plan digest is missing"))?;
@@ -1529,6 +1538,13 @@ fn validate_mcp_binding_mode(terms: &v1::ConnectionGrantTerms) -> Result<(), Con
         ));
     }
     Ok(())
+}
+
+fn session_attempt_holder(terms: &v1::ConnectionGrantTerms) -> Option<&v1::SessionAttemptHolder> {
+    match terms.holder.as_ref() {
+        Some(v1::connection_grant_terms::Holder::SessionAttempt(holder)) => Some(holder),
+        _ => None,
+    }
 }
 
 fn validate_terms_match_resolved_use(
@@ -1714,8 +1730,9 @@ fn require_ready_attempt_fields<'a>(
     let attempt = authority
         .active_attempt()
         .ok_or(ConnectionGrantCommandError::IssuanceRefused)?;
-    if attempt.execution_attempt_id() != terms.execution_attempt_id
-        || terms.plan_digest.as_option() != Some(attempt.plan_digest())
+    let holder = session_attempt_holder(terms).ok_or(ConnectionGrantCommandError::IssuanceRefused)?;
+    if attempt.execution_attempt_id() != holder.execution_attempt_id
+        || holder.plan_digest.as_option() != Some(attempt.plan_digest())
     {
         return Err(ConnectionGrantCommandError::IssuanceRefused.into());
     }

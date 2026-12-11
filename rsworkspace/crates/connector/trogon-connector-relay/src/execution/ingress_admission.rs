@@ -30,7 +30,7 @@ use trogonai_proto::connections::connections::v1alpha1::{
     CommittedConfiguration, ConnectionConfiguration, ConnectionLifecycle,
 };
 use trogonai_proto::connections::grants::v1alpha1::{
-    ConnectionGrantAudience, ConnectionGrantLifecycle, ConnectionGrantTerms,
+    ConnectionGrantAudience, ConnectionGrantLifecycle, ConnectionGrantTerms, connection_grant_terms,
 };
 use trogonai_proto::connections::provider_apps::v1alpha1::ProviderAppLifecycle;
 use trogonai_proto::connections::types::v1alpha1::{
@@ -449,9 +449,12 @@ where
         if expires_at.seconds <= self.clock.now() {
             return Err(IngressAdmissionError::ConnectionUnavailable);
         }
-        if terms.session_id.as_option().is_none()
-            || terms.execution_attempt_id.is_empty()
-            || terms.plan_digest.as_option().is_none()
+        let Some(connection_grant_terms::Holder::SessionAttempt(holder)) = terms.holder.as_ref() else {
+            return Err(IngressAdmissionError::GrantMismatch);
+        };
+        if holder.session_id.as_option().is_none()
+            || holder.execution_attempt_id.is_empty()
+            || holder.plan_digest.as_option().is_none()
             || terms.authority_ceiling.as_option().is_none()
         {
             return Err(IngressAdmissionError::GrantMismatch);
@@ -730,17 +733,20 @@ where
     ) -> Result<AuthoritativeAdmission, IngressAdmissionError> {
         let observed = self.observe(&context).await?;
         let grant_ref = context.binding().grant().clone();
-        let agent_id = observed
-            .terms
+        let holder = match observed.terms.holder.as_ref() {
+            Some(connection_grant_terms::Holder::SessionAttempt(holder)) => holder,
+            _ => return Err(IngressAdmissionError::Internal),
+        };
+        let agent_id = holder
             .agent_revision_ref
             .as_option()
             .map(|reference| reference.agent_id.clone())
             .filter(|agent_id| !agent_id.is_empty())
             .ok_or(IngressAdmissionError::Internal)?;
         let granted_use = GrantedUse {
-            session_id: observed.terms.session_id.clone(),
-            execution_attempt_id: observed.terms.execution_attempt_id.clone(),
-            plan_digest: observed.terms.plan_digest.clone(),
+            session_id: holder.session_id.clone(),
+            execution_attempt_id: holder.execution_attempt_id.clone(),
+            plan_digest: holder.plan_digest.clone(),
             grant_ref: MessageField::some(grant_ref.clone()),
         };
         let credential_use = ConnectorCredentialUse {

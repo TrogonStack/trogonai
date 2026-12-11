@@ -3,7 +3,11 @@ use buffa_types::google::protobuf::Timestamp;
 use trogon_decider::{EventData, EventDecode as _, EventDecodeOutcome, EventEncode as _, EventType as _, Evolve as _};
 use trogonai_proto::agents::agents::v1alpha1::AgentRevisionRef;
 use trogonai_proto::connections::grants::v1alpha1 as v1;
-use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode};
+use trogonai_proto::connections::types::v1alpha1::{
+    self as types, ConnectionUseMode, ProviderAccountRef, provider_account_ref,
+};
+use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
+use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject};
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::session::sessions::v1alpha1::SessionId;
@@ -27,12 +31,6 @@ fn grant_id(value: &str) -> types::ConnectionGrantId {
 
 fn terms(parent: &types::ProjectResourceParent, expires_at: i64) -> v1::ConnectionGrantTerms {
     v1::ConnectionGrantTerms {
-        session_id: MessageField::some(SessionId {
-            value: "session-1".to_owned(),
-        }),
-        execution_attempt_id: "attempt-1".to_owned(),
-        agent_revision_ref: MessageField::some(AgentRevisionRef::default()),
-        plan_digest: MessageField::some(types::Digest::default()),
         connection_ref: MessageField::some(types::ConnectionRef::default()),
         authorization_generation: 1,
         authority_ceiling: MessageField::some(types::AuthorityCeiling::default()),
@@ -55,6 +53,16 @@ fn terms(parent: &types::ProjectResourceParent, expires_at: i64) -> v1::Connecti
             ..Default::default()
         }),
         resource_parent: MessageField::some(parent.clone()),
+        holder: Some(v1::connection_grant_terms::Holder::SessionAttempt(Box::new(
+            v1::SessionAttemptHolder {
+                session_id: MessageField::some(SessionId {
+                    value: "session-1".to_owned(),
+                }),
+                execution_attempt_id: "attempt-1".to_owned(),
+                agent_revision_ref: MessageField::some(AgentRevisionRef::default()),
+                plan_digest: MessageField::some(types::Digest::default()),
+            },
+        ))),
         ..Default::default()
     }
 }
@@ -65,6 +73,34 @@ fn prepared(parent: &types::ProjectResourceParent, expires_at: i64) -> Connectio
             v1::ConnectionGrantPrepared {
                 grant_id: MessageField::some(grant_id("grant-1")),
                 terms: MessageField::some(terms(parent, expires_at)),
+                resource_parent: MessageField::some(parent.clone()),
+            },
+        ))),
+    })
+}
+
+fn workload_prepared(parent: &types::ProjectResourceParent, expires_at: i64) -> ConnectionGrantEvent {
+    let mut terms = terms(parent, expires_at);
+    terms.holder = Some(v1::connection_grant_terms::Holder::Workload(Box::new(
+        v1::WorkloadHolder {
+            principal: MessageField::some(WorkloadPrincipal {
+                spiffe_id: "spiffe://example.test/files/replica-1".to_owned(),
+                tenant: "tenant-a".to_owned(),
+                project: "custody-project".to_owned(),
+                role: WorkloadRole::WORKLOAD_ROLE_FILES.into(),
+                application_id: None,
+            }),
+            purpose: WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT.into(),
+            provider_account: MessageField::some(ProviderAccountRef {
+                account: Some(provider_account_ref::Account::SlackTeamId("T123".to_owned())),
+            }),
+        },
+    )));
+    ConnectionGrantEvent(v1::ConnectionGrantEvent {
+        event: Some(v1::connection_grant_event::Event::Prepared(Box::new(
+            v1::ConnectionGrantPrepared {
+                grant_id: MessageField::some(grant_id("grant-1")),
+                terms: MessageField::some(terms),
                 resource_parent: MessageField::some(parent.clone()),
             },
         ))),
@@ -221,4 +257,24 @@ fn codec_round_trips_each_event_and_rejects_unknown_types() {
     }
     let decoded = ConnectionGrantEvent::decode(EventData::new("example.Unknown", &[])).expect("unknown decodes");
     assert_eq!(decoded, EventDecodeOutcome::Skipped);
+}
+
+#[test]
+fn workload_holder_replays_as_a_valid_prepared_grant() {
+    let parent = project("custody-project");
+    let state = replay(&[workload_prepared(&parent, 100)]).expect("workload grant");
+    let grant = state.present().expect("prepared grant");
+    let Some(v1::connection_grant_terms::Holder::Workload(holder)) =
+        grant.terms.as_option().and_then(|terms| terms.holder.as_ref())
+    else {
+        panic!("expected workload holder")
+    };
+    assert_eq!(
+        holder.purpose.as_known(),
+        Some(WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT)
+    );
+    assert_eq!(
+        holder.principal.as_option().map(|principal| principal.role.as_known()),
+        Some(Some(WorkloadRole::WORKLOAD_ROLE_FILES))
+    );
 }

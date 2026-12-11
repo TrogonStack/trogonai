@@ -3,4 +3,5 @@ pub enum WorkloadRole {
     EgressProxy,
     Agent,
     Supervisor,
+    Files,
 }
