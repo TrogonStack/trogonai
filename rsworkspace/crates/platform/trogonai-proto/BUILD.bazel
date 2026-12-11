@@ -4,15 +4,18 @@ load("//.config/bazel:rust.bzl", "workspace_compile_fail_library", "workspace_cr
 # library and 2.5 to 3 GB for each test or fixture build. With a 11.2 GB Bazel
 # memory budget on a 16 GB runner, the 7 GB reservation runs one library compile
 # at a time, instead of one per CPU slot, which the kernel's OOM killer ended.
-# Cargo's Clippy job still lints the crate, so the Bazel aspect skips it.
+# Cargo's Clippy job still lints the crate, so the Bazel aspects skip it. The Dylint
+# aspect would otherwise run an unreserved nightly check over the generated code.
 _LIBRARY_COMPILE = [
     "cpu:2",
+    "no-dylint",
     "no-clippy",
     "resources:memory:7000",
 ]
 
 _VARIANT_COMPILE = [
     "cpu:2",
+    "no-dylint",
     "no-clippy",
     "resources:memory:4000",
 ]
