@@ -28,3 +28,5 @@ pub(crate) const MAX_PROVIDER_FILE_NAME: usize = 1000;
 pub(crate) const MAX_PROVIDER_FILE_MEDIA_TYPE: usize = 255;
 /// The longest provider URL an imported attachment keeps as a location hint.
 pub(crate) const MAX_PROVIDER_FILE_URL: usize = 2048;
+/// The longest markdown a connector message keeps, in UTF-16 code units.
+pub(crate) const MAX_MARKDOWN: usize = 10000;

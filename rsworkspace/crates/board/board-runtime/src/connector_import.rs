@@ -16,7 +16,7 @@ use crate::{
     attachments::{ATTACHMENTS_PER_MESSAGE_LIMIT, valid_attachment_id},
     connector_admission::ConnectorIntake,
     connector_write::ConnectorWriteIds,
-    constants::{MAX_PROVIDER_FILE_MEDIA_TYPE, MAX_PROVIDER_FILE_NAME, MAX_PROVIDER_FILE_URL},
+    constants::{self, MAX_PROVIDER_FILE_MEDIA_TYPE, MAX_PROVIDER_FILE_NAME, MAX_PROVIDER_FILE_URL},
 };
 use trogon_decider_runtime::CommandId;
 use trogonai_proto::board::threads::v1::{__buffa::oneof::attachment::Source, Attachment, AttachmentAvailability};
@@ -93,9 +93,6 @@ pub(crate) fn valid_provider_attachment(attachment: &Attachment) -> bool {
             .as_option()
             .is_none_or(|location| https_url(&location.download_url))
 }
-
-/// The longest markdown a connector message keeps, in UTF-16 code units.
-const MAX_MARKDOWN: usize = 10000;
 
 /// The byte length of the longest prefix of `value` that fits in `max` UTF-16 code units.
 pub(crate) fn utf16_prefix_end(value: &str, max: usize) -> usize {
@@ -181,7 +178,7 @@ pub(crate) fn rewrite_mentions(
     output.push_str(&markdown[copied..]);
     // Expanding a mention lengthens the text, so cut it back to the limit, never inside a mention, and drop
     // the actors whose mention the cut removed.
-    let mut end = utf16_prefix_end(&output, MAX_MARKDOWN);
+    let mut end = utf16_prefix_end(&output, constants::MAX_MARKDOWN);
     if end < output.len() {
         if let Some(token) = tokens.iter().find(|token| token.start < end && end < token.end) {
             end = token.start;
@@ -560,5 +557,7 @@ impl Store {
     }
 }
 
+#[cfg(test)]
+mod mentions_tests;
 #[cfg(test)]
 mod tests;
