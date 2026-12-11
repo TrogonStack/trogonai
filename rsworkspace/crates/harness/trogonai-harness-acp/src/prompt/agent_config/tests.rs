@@ -254,7 +254,7 @@ fn a_turn_paces_its_steps_and_keeps_its_history_as_it_was_launched() {
 }
 
 #[test]
-fn a_prompt_policy_given_to_the_session_replaces_the_launchs() {
+fn a_prompt_policy_given_to_the_session_replaces_the_launch_policy() {
     let handles = handles();
     *handles.session.prompt_policy.borrow_mut() =
         Some(PromptPolicy::new("the embedding host's prompt").with_turn_guidance("its own guidance"));
