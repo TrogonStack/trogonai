@@ -1668,6 +1668,63 @@ pub struct Attachment {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub availability: ::core::option::Option<::buffa::EnumValue<AttachmentAvailability>>,
+    /// The import attempt this attachment last settled from. Zero before the
+    /// first outcome. Board ignores outcomes below this attempt.
+    ///
+    /// Field 8: `settled_attempt`
+    #[serde(
+        rename = "settledAttempt",
+        alias = "settled_attempt",
+        with = "::buffa::json_helpers::uint32",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
+    )]
+    pub settled_attempt: u32,
+    /// While pending after a user retry, the attempt every outcome it accepts
+    /// must exceed. Zero when no retry is pending.
+    ///
+    /// Field 9: `retry_floor`
+    #[serde(
+        rename = "retryFloor",
+        alias = "retry_floor",
+        with = "::buffa::json_helpers::uint32",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
+    )]
+    pub retry_floor: u32,
+    /// Who uploaded the bytes of a direct upload. Provider attachments have none.
+    ///
+    /// Field 10: `uploader`
+    #[serde(
+        rename = "uploader",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub uploader: ::buffa::MessageField<
+        super::super::board::v1::Principal,
+        ::buffa::Inline<super::super::board::v1::Principal>,
+    >,
+    /// Why a provider attachment is unavailable. Set with availability
+    /// UNAVAILABLE and cleared when a retry returns it to pending.
+    ///
+    /// Field 11: `unavailable_reason`
+    #[serde(
+        rename = "unavailableReason",
+        alias = "unavailable_reason",
+        with = "::buffa::json_helpers::proto_enum",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_default_enum_value"
+    )]
+    pub unavailable_reason: ::buffa::EnumValue<
+        super::super::super::files::imports::v1alpha1::FetchFailureReason,
+    >,
+    /// Whether a user retry can plausibly succeed. Meaningful with
+    /// unavailable_reason.
+    ///
+    /// Field 12: `unavailable_retryable`
+    #[serde(
+        rename = "unavailableRetryable",
+        alias = "unavailable_retryable",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub unavailable_retryable: bool,
     #[serde(flatten)]
     pub source: ::core::option::Option<__buffa::oneof::attachment::Source>,
 }
@@ -1679,6 +1736,11 @@ impl ::core::fmt::Debug for Attachment {
             .field("content_type", &self.content_type)
             .field("size", &self.size)
             .field("availability", &self.availability)
+            .field("settled_attempt", &self.settled_attempt)
+            .field("retry_floor", &self.retry_floor)
+            .field("uploader", &self.uploader)
+            .field("unavailable_reason", &self.unavailable_reason)
+            .field("unavailable_retryable", &self.unavailable_retryable)
             .field("source", &self.source)
             .finish()
     }
@@ -1749,6 +1811,31 @@ impl ::buffa::Message for Attachment {
         if let Some(ref v) = self.availability {
             size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
         }
+        if self.settled_attempt != 0u32 {
+            size
+                += 1u64
+                    + ::buffa::types::uint32_encoded_len(self.settled_attempt) as u64;
+        }
+        if self.retry_floor != 0u32 {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(self.retry_floor) as u64;
+        }
+        if self.uploader.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.uploader.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        {
+            let val = self.unavailable_reason.to_i32();
+            if val != 0 {
+                size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+            }
+        }
+        if self.unavailable_retryable {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -1784,6 +1871,29 @@ impl ::buffa::Message for Attachment {
         }
         if let Some(ref v) = self.availability {
             ::buffa::types::put_int32_field(7u32, v.to_i32(), buf);
+        }
+        if self.settled_attempt != 0u32 {
+            ::buffa::types::put_uint32_field(8u32, self.settled_attempt, buf);
+        }
+        if self.retry_floor != 0u32 {
+            ::buffa::types::put_uint32_field(9u32, self.retry_floor, buf);
+        }
+        if self.uploader.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                10u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.uploader.write_to(__cache, buf);
+        }
+        {
+            let val = self.unavailable_reason.to_i32();
+            if val != 0 {
+                ::buffa::types::put_int32_field(11u32, val, buf);
+            }
+        }
+        if self.unavailable_retryable {
+            ::buffa::types::put_bool_field(12u32, self.unavailable_retryable, buf);
         }
     }
     fn merge_field(
@@ -1874,6 +1984,47 @@ impl ::buffa::Message for Attachment {
                     ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?),
                 );
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.settled_attempt = ::buffa::types::decode_uint32(buf)?;
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.retry_floor = ::buffa::types::decode_uint32(buf)?;
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.uploader.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.unavailable_reason = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(buf)?,
+                );
+            }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.unavailable_retryable = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -1887,6 +2038,11 @@ impl ::buffa::Message for Attachment {
         self.size = 0u64;
         self.source = ::core::option::Option::None;
         self.availability = ::core::option::Option::None;
+        self.settled_attempt = 0u32;
+        self.retry_floor = 0u32;
+        self.uploader = ::buffa::MessageField::none();
+        self.unavailable_reason = ::buffa::EnumValue::from(0);
+        self.unavailable_retryable = false;
     }
 }
 impl<'de> ::serde::Deserialize<'de> for Attachment {
@@ -1918,6 +2074,20 @@ impl<'de> ::serde::Deserialize<'de> for Attachment {
                 let mut __f_availability: ::core::option::Option<
                     ::core::option::Option<::buffa::EnumValue<AttachmentAvailability>>,
                 > = None;
+                let mut __f_settled_attempt: ::core::option::Option<u32> = None;
+                let mut __f_retry_floor: ::core::option::Option<u32> = None;
+                let mut __f_uploader: ::core::option::Option<
+                    ::buffa::MessageField<
+                        super::super::board::v1::Principal,
+                        ::buffa::Inline<super::super::board::v1::Principal>,
+                    >,
+                > = None;
+                let mut __f_unavailable_reason: ::core::option::Option<
+                    ::buffa::EnumValue<
+                        super::super::super::files::imports::v1alpha1::FetchFailureReason,
+                    >,
+                > = None;
+                let mut __f_unavailable_retryable: ::core::option::Option<bool> = None;
                 let mut __oneof_source: ::core::option::Option<
                     __buffa::oneof::attachment::Source,
                 > = None;
@@ -2014,6 +2184,84 @@ impl<'de> ::serde::Deserialize<'de> for Attachment {
                                 map.next_value_seed(_S)?
                             });
                         }
+                        "settledAttempt" | "settled_attempt" => {
+                            __f_settled_attempt = Some({
+                                struct _S;
+                                impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
+                                    type Value = u32;
+                                    fn deserialize<D: ::serde::Deserializer<'de>>(
+                                        self,
+                                        d: D,
+                                    ) -> ::core::result::Result<u32, D::Error> {
+                                        ::buffa::json_helpers::uint32::deserialize(d)
+                                    }
+                                }
+                                map.next_value_seed(_S)?
+                            });
+                        }
+                        "retryFloor" | "retry_floor" => {
+                            __f_retry_floor = Some({
+                                struct _S;
+                                impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
+                                    type Value = u32;
+                                    fn deserialize<D: ::serde::Deserializer<'de>>(
+                                        self,
+                                        d: D,
+                                    ) -> ::core::result::Result<u32, D::Error> {
+                                        ::buffa::json_helpers::uint32::deserialize(d)
+                                    }
+                                }
+                                map.next_value_seed(_S)?
+                            });
+                        }
+                        "uploader" => {
+                            __f_uploader = Some(
+                                map
+                                    .next_value::<
+                                        ::buffa::MessageField<
+                                            super::super::board::v1::Principal,
+                                            ::buffa::Inline<super::super::board::v1::Principal>,
+                                        >,
+                                    >()?,
+                            );
+                        }
+                        "unavailableReason" | "unavailable_reason" => {
+                            __f_unavailable_reason = Some({
+                                struct _S;
+                                impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
+                                    type Value = ::buffa::EnumValue<
+                                        super::super::super::files::imports::v1alpha1::FetchFailureReason,
+                                    >;
+                                    fn deserialize<D: ::serde::Deserializer<'de>>(
+                                        self,
+                                        d: D,
+                                    ) -> ::core::result::Result<
+                                        ::buffa::EnumValue<
+                                            super::super::super::files::imports::v1alpha1::FetchFailureReason,
+                                        >,
+                                        D::Error,
+                                    > {
+                                        ::buffa::json_helpers::proto_enum::deserialize(d)
+                                    }
+                                }
+                                map.next_value_seed(_S)?
+                            });
+                        }
+                        "unavailableRetryable" | "unavailable_retryable" => {
+                            __f_unavailable_retryable = Some({
+                                struct _S;
+                                impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
+                                    type Value = bool;
+                                    fn deserialize<D: ::serde::Deserializer<'de>>(
+                                        self,
+                                        d: D,
+                                    ) -> ::core::result::Result<bool, D::Error> {
+                                        ::buffa::json_helpers::proto_bool::deserialize(d)
+                                    }
+                                }
+                                map.next_value_seed(_S)?
+                            });
+                        }
                         "uploaded" => {
                             let v: ::core::option::Option<UploadedSource> = map
                                 .next_value_seed(
@@ -2082,6 +2330,21 @@ impl<'de> ::serde::Deserialize<'de> for Attachment {
                 }
                 if let ::core::option::Option::Some(v) = __f_availability {
                     __r.availability = v;
+                }
+                if let ::core::option::Option::Some(v) = __f_settled_attempt {
+                    __r.settled_attempt = v;
+                }
+                if let ::core::option::Option::Some(v) = __f_retry_floor {
+                    __r.retry_floor = v;
+                }
+                if let ::core::option::Option::Some(v) = __f_uploader {
+                    __r.uploader = v;
+                }
+                if let ::core::option::Option::Some(v) = __f_unavailable_reason {
+                    __r.unavailable_reason = v;
+                }
+                if let ::core::option::Option::Some(v) = __f_unavailable_retryable {
+                    __r.unavailable_retryable = v;
                 }
                 __r.source = __oneof_source;
                 Ok(__r)
@@ -2246,6 +2509,30 @@ pub struct ProviderSource {
         super::super::super::files::types::v1alpha1::DeclaredFile,
         ::buffa::Inline<super::super::super::files::types::v1alpha1::DeclaredFile>,
     >,
+    /// The FileImport this reference resolves to, once Board has asked Files.
+    ///
+    /// Field 5: `file_import_id`
+    #[serde(
+        rename = "fileImportId",
+        alias = "file_import_id",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub file_import_id: ::buffa::MessageField<
+        super::super::super::files::types::v1alpha1::FileImportId,
+        ::buffa::Inline<super::super::super::files::types::v1alpha1::FileImportId>,
+    >,
+    /// The stored bytes, once Files reports the import stored.
+    ///
+    /// Field 6: `claim_check`
+    #[serde(
+        rename = "claimCheck",
+        alias = "claim_check",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub claim_check: ::buffa::MessageField<
+        super::super::super::files::types::v1alpha1::ClaimCheck,
+        ::buffa::Inline<super::super::super::files::types::v1alpha1::ClaimCheck>,
+    >,
 }
 impl ::core::fmt::Debug for ProviderSource {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -2254,6 +2541,8 @@ impl ::core::fmt::Debug for ProviderSource {
             .field("location", &self.location)
             .field("connection", &self.connection)
             .field("declared", &self.declared)
+            .field("file_import_id", &self.file_import_id)
+            .field("claim_check", &self.claim_check)
             .finish()
     }
 }
@@ -2316,6 +2605,22 @@ impl ::buffa::Message for ProviderSource {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.file_import_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.file_import_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.claim_check.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.claim_check.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -2356,6 +2661,22 @@ impl ::buffa::Message for ProviderSource {
                 buf,
             );
             self.declared.write_to(__cache, buf);
+        }
+        if self.file_import_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.file_import_id.write_to(__cache, buf);
+        }
+        if self.claim_check.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                6u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.claim_check.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -2413,6 +2734,28 @@ impl ::buffa::Message for ProviderSource {
                     ctx,
                 )?;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.file_import_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.claim_check.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -2424,6 +2767,8 @@ impl ::buffa::Message for ProviderSource {
         self.location = ::buffa::MessageField::none();
         self.connection = ::buffa::MessageField::none();
         self.declared = ::buffa::MessageField::none();
+        self.file_import_id = ::buffa::MessageField::none();
+        self.claim_check = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ProviderSource {

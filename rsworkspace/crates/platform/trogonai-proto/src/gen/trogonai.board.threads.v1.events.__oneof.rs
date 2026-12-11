@@ -39,6 +39,15 @@ pub mod thread_change {
         TransferFenceDeclined(
             ::buffa::alloc::boxed::Box<super::super::super::TransferFenceDeclined>,
         ),
+        AttachmentLinked(
+            ::buffa::alloc::boxed::Box<super::super::super::AttachmentLinked>,
+        ),
+        AttachmentUnavailable(
+            ::buffa::alloc::boxed::Box<super::super::super::AttachmentUnavailable>,
+        ),
+        AttachmentRetried(
+            ::buffa::alloc::boxed::Box<super::super::super::AttachmentRetried>,
+        ),
     }
     impl ::buffa::Oneof for Change {}
     impl From<super::super::super::ConnectorDeliveryChange> for Change {
@@ -201,6 +210,38 @@ pub mod thread_change {
             Self::Some(Change::from(v))
         }
     }
+    impl From<super::super::super::AttachmentLinked> for Change {
+        fn from(v: super::super::super::AttachmentLinked) -> Self {
+            Self::AttachmentLinked(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::AttachmentLinked> for ::core::option::Option<Change> {
+        fn from(v: super::super::super::AttachmentLinked) -> Self {
+            Self::Some(Change::from(v))
+        }
+    }
+    impl From<super::super::super::AttachmentUnavailable> for Change {
+        fn from(v: super::super::super::AttachmentUnavailable) -> Self {
+            Self::AttachmentUnavailable(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::AttachmentUnavailable>
+    for ::core::option::Option<Change> {
+        fn from(v: super::super::super::AttachmentUnavailable) -> Self {
+            Self::Some(Change::from(v))
+        }
+    }
+    impl From<super::super::super::AttachmentRetried> for Change {
+        fn from(v: super::super::super::AttachmentRetried) -> Self {
+            Self::AttachmentRetried(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::AttachmentRetried>
+    for ::core::option::Option<Change> {
+        fn from(v: super::super::super::AttachmentRetried) -> Self {
+            Self::Some(Change::from(v))
+        }
+    }
     impl ::serde::Serialize for Change {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -253,6 +294,15 @@ pub mod thread_change {
                 }
                 Self::TransferFenceDeclined(v) => {
                     map.serialize_entry("transferFenceDeclined", &**v)?;
+                }
+                Self::AttachmentLinked(v) => {
+                    map.serialize_entry("attachmentLinked", &**v)?;
+                }
+                Self::AttachmentUnavailable(v) => {
+                    map.serialize_entry("attachmentUnavailable", &**v)?;
+                }
+                Self::AttachmentRetried(v) => {
+                    map.serialize_entry("attachmentRetried", &**v)?;
                 }
             }
             map.end()

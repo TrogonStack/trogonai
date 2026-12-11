@@ -18,6 +18,7 @@ fn every_event_case_round_trips_with_its_protobuf_type() {
                 failures: 1,
                 attempt: "01jd0000000000000000000001".into(),
                 lease_until_ms: 60_000,
+                retry_floor: 0,
             })),
             <v1::CommandIssued as buffa::MessageName>::FULL_NAME,
         ),

@@ -284,6 +284,9 @@ pub fn thread_change_kind(change: &super::ThreadChangeCase) -> &'static str {
         super::ThreadChangeCase::TaskCreated(_) => "task.created",
         super::ThreadChangeCase::TaskAttached(_) => "task.attached",
         super::ThreadChangeCase::Task(change) => change.event.as_option().map_or("", v1::TaskEvent::kind),
+        super::ThreadChangeCase::AttachmentLinked(_) => "attachment.linked",
+        super::ThreadChangeCase::AttachmentUnavailable(_) => "attachment.unavailable",
+        super::ThreadChangeCase::AttachmentRetried(_) => "attachment.retried",
     }
 }
 
@@ -398,6 +401,9 @@ fn thread_event_type(change: &v1::ThreadChange) -> Option<&'static str> {
         super::ThreadChangeCase::TaskCreated(_) => Some(event_type::<v1::TaskCreatedChange>()),
         super::ThreadChangeCase::TaskAttached(_) => Some(event_type::<v1::TaskAttachedChange>()),
         super::ThreadChangeCase::Task(change) => change.event.as_option().and_then(task_event_type),
+        super::ThreadChangeCase::AttachmentLinked(_) => Some(event_type::<v1::AttachmentLinked>()),
+        super::ThreadChangeCase::AttachmentUnavailable(_) => Some(event_type::<v1::AttachmentUnavailable>()),
+        super::ThreadChangeCase::AttachmentRetried(_) => Some(event_type::<v1::AttachmentRetried>()),
     }
 }
 
@@ -471,6 +477,9 @@ fn is_known_event_type(event_type: &str) -> bool {
             | <v1::LabelsChangedChange as buffa::MessageName>::FULL_NAME
             | <v1::TaskCreatedChange as buffa::MessageName>::FULL_NAME
             | <v1::TaskAttachedChange as buffa::MessageName>::FULL_NAME
+            | <v1::AttachmentLinked as buffa::MessageName>::FULL_NAME
+            | <v1::AttachmentUnavailable as buffa::MessageName>::FULL_NAME
+            | <v1::AttachmentRetried as buffa::MessageName>::FULL_NAME
             | <v1::TaskReadyEvent as buffa::MessageName>::FULL_NAME
             | <v1::TaskClaimedEvent as buffa::MessageName>::FULL_NAME
             | <v1::TaskRenewedEvent as buffa::MessageName>::FULL_NAME

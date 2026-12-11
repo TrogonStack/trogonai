@@ -83,6 +83,21 @@ pub mod thread_change {
                 super::super::super::super::__buffa::view::TransferFenceDeclinedView<'a>,
             >,
         ),
+        AttachmentLinked(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::AttachmentLinkedView<'a>,
+            >,
+        ),
+        AttachmentUnavailable(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::AttachmentUnavailableView<'a>,
+            >,
+        ),
+        AttachmentRetried(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::AttachmentRetriedView<'a>,
+            >,
+        ),
     }
 }
 pub mod task_event {

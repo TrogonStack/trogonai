@@ -463,6 +463,10 @@ pub struct CommandIssuedView<'a> {
     ///
     /// Field 8: `lease_until_ms`
     pub lease_until_ms: u64,
+    /// The retry floor a resumed attachment step sends, when it sends one.
+    ///
+    /// Field 9: `retry_floor`
+    pub retry_floor: u32,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -628,6 +632,13 @@ impl<'a> ::buffa::MessageView<'a> for CommandIssuedView<'a> {
                 view.lease_until_ms = ::buffa::types::decode_uint64(&mut cur)?;
                 view.__buffa_required_seen_0 |= 128u64;
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.retry_floor = ::buffa::types::decode_uint32(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -656,6 +667,7 @@ impl<'a> ::buffa::MessageView<'a> for CommandIssuedView<'a> {
             failures: self.failures,
             attempt: self.attempt.to_string(),
             lease_until_ms: self.lease_until_ms,
+            retry_floor: self.retry_floor,
             ..::core::default::Default::default()
         })
     }
@@ -677,6 +689,9 @@ impl<'a> ::buffa::ViewEncode<'a> for CommandIssuedView<'a> {
         size += 1u64 + ::buffa::types::uint32_encoded_len(self.failures) as u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.attempt) as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.lease_until_ms) as u64;
+        if self.retry_floor != 0u32 {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(self.retry_floor) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -695,6 +710,9 @@ impl<'a> ::buffa::ViewEncode<'a> for CommandIssuedView<'a> {
         ::buffa::types::put_uint32_field(6u32, self.failures, buf);
         ::buffa::types::put_string_field(7u32, &self.attempt, buf);
         ::buffa::types::put_uint64_field(8u32, self.lease_until_ms, buf);
+        if self.retry_floor != 0u32 {
+            ::buffa::types::put_uint32_field(9u32, self.retry_floor, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -745,6 +763,13 @@ impl<'__a> ::serde::Serialize for CommandIssuedView<'__a> {
                 .serialize_entry(
                     "leaseUntilMs",
                     &::buffa::json_helpers::ProtoJson(&self.lease_until_ms),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u32(&self.retry_floor) {
+            __map
+                .serialize_entry(
+                    "retryFloor",
+                    &::buffa::json_helpers::ProtoJson(&self.retry_floor),
                 )?;
         }
         __map.end()
@@ -889,6 +914,13 @@ impl CommandIssuedOwnedView {
     #[must_use]
     pub fn lease_until_ms(&self) -> u64 {
         self.0.reborrow().lease_until_ms
+    }
+    /// The retry floor a resumed attachment step sends, when it sends one.
+    ///
+    /// Field 9: `retry_floor`
+    #[must_use]
+    pub fn retry_floor(&self) -> u32 {
+        self.0.reborrow().retry_floor
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<CommandIssuedView<'static>>>

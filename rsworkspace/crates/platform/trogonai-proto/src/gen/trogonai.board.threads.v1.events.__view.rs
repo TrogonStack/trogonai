@@ -3805,6 +3805,1141 @@ impl ::serde::Serialize for GraphEffectClosedOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
+/// An attachment's provider file is stored in Files. Board keeps the claim
+/// check and settles the attachment AVAILABLE.
+#[derive(Clone, Debug, Default)]
+pub struct AttachmentLinkedView<'a> {
+    /// Field 1: `message`
+    pub message: &'a str,
+    /// Field 2: `attachment`
+    pub attachment: &'a str,
+    /// Field 3: `file_import_id`
+    pub file_import_id: &'a str,
+    /// Field 4: `attempt`
+    pub attempt: u32,
+    /// Field 5: `claim_check`
+    pub claim_check: ::buffa::MessageFieldView<
+        super::super::super::super::super::files::types::v1alpha1::__buffa::view::ClaimCheckView<
+            'a,
+        >,
+    >,
+    #[doc(hidden)]
+    pub __buffa_required_seen_0: u64,
+}
+impl<'a> AttachmentLinkedView<'a> {
+    /**Whether required field `message` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_message(&self) -> bool {
+        self.__buffa_required_seen_0 & 1u64 != 0
+    }
+    /**Whether required field `attachment` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_attachment(&self) -> bool {
+        self.__buffa_required_seen_0 & 2u64 != 0
+    }
+    /**Whether required field `file_import_id` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_file_import_id(&self) -> bool {
+        self.__buffa_required_seen_0 & 4u64 != 0
+    }
+    /**Whether required field `claim_check` is set.
+
+Mirrors `is_set()` on the field: `true` after decoding a message where the field was present on the wire, and `true` on a hand-built view whose field is populated. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_claim_check(&self) -> bool {
+        self.claim_check.is_set()
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for AttachmentLinkedView<'a> {
+    type Owned = super::super::AttachmentLinked;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.message = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 1u64;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.attachment = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 2u64;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.file_import_id = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 4u64;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.attempt = ::buffa::types::decode_uint32(&mut cur)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.claim_check.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.claim_check = ::buffa::MessageFieldView::set(
+                            <super::super::super::super::super::files::types::v1alpha1::__buffa::view::ClaimCheckView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::AttachmentLinked, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::AttachmentLinked, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::AttachmentLinked {
+            message: self.message.to_string(),
+            attachment: self.attachment.to_string(),
+            file_import_id: self.file_import_id.to_string(),
+            attempt: self.attempt,
+            claim_check: match self.claim_check.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::super::super::super::files::types::v1alpha1::ClaimCheck,
+                        ::buffa::Inline<
+                            super::super::super::super::super::files::types::v1alpha1::ClaimCheck,
+                        >,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for AttachmentLinkedView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.message) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.attachment) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.file_import_id) as u64;
+        if self.attempt != 0u32 {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(self.attempt) as u64;
+        }
+        if self.claim_check.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.claim_check.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.message, buf);
+        ::buffa::types::put_string_field(2u32, &self.attachment, buf);
+        ::buffa::types::put_string_field(3u32, &self.file_import_id, buf);
+        if self.attempt != 0u32 {
+            ::buffa::types::put_uint32_field(4u32, self.attempt, buf);
+        }
+        if self.claim_check.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.claim_check.write_to(__cache, buf);
+        }
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for AttachmentLinkedView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            __map.serialize_entry("message", self.message)?;
+        }
+        {
+            __map.serialize_entry("attachment", self.attachment)?;
+        }
+        {
+            __map.serialize_entry("fileImportId", self.file_import_id)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u32(&self.attempt) {
+            __map
+                .serialize_entry(
+                    "attempt",
+                    &::buffa::json_helpers::ProtoJson(&self.attempt),
+                )?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.claim_check.as_option() {
+                __map.serialize_entry("claimCheck", __v)?;
+            }
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for AttachmentLinkedView<'a> {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "AttachmentLinked";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.AttachmentLinked";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.AttachmentLinked";
+}
+::buffa::impl_default_view_instance!(AttachmentLinkedView);
+::buffa::impl_view_reborrow!(AttachmentLinkedView);
+/** Self-contained, `'static` owned view of a `AttachmentLinked` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`AttachmentLinkedView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`AttachmentLinkedView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct AttachmentLinkedOwnedView(::buffa::OwnedView<AttachmentLinkedView<'static>>);
+impl AttachmentLinkedOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            AttachmentLinkedOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            AttachmentLinkedOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::AttachmentLinked,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            AttachmentLinkedOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`AttachmentLinkedView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &AttachmentLinkedView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::AttachmentLinked {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `message`
+    #[must_use]
+    pub fn message(&self) -> &'_ str {
+        self.0.reborrow().message
+    }
+    /// Field 2: `attachment`
+    #[must_use]
+    pub fn attachment(&self) -> &'_ str {
+        self.0.reborrow().attachment
+    }
+    /// Field 3: `file_import_id`
+    #[must_use]
+    pub fn file_import_id(&self) -> &'_ str {
+        self.0.reborrow().file_import_id
+    }
+    /// Field 4: `attempt`
+    #[must_use]
+    pub fn attempt(&self) -> u32 {
+        self.0.reborrow().attempt
+    }
+    /// Field 5: `claim_check`
+    #[must_use]
+    pub fn claim_check(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::super::super::super::files::types::v1alpha1::__buffa::view::ClaimCheckView<
+            '_,
+        >,
+    > {
+        &self.0.reborrow().claim_check
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<AttachmentLinkedView<'static>>>
+for AttachmentLinkedOwnedView {
+    fn from(inner: ::buffa::OwnedView<AttachmentLinkedView<'static>>) -> Self {
+        AttachmentLinkedOwnedView(inner)
+    }
+}
+impl ::core::convert::From<AttachmentLinkedOwnedView>
+for ::buffa::OwnedView<AttachmentLinkedView<'static>> {
+    fn from(wrapper: AttachmentLinkedOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<AttachmentLinkedView<'static>>>
+for AttachmentLinkedOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<AttachmentLinkedView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::AttachmentLinked {
+    type View<'a> = AttachmentLinkedView<'a>;
+    type ViewHandle = AttachmentLinkedOwnedView;
+}
+impl ::serde::Serialize for AttachmentLinkedOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// An attachment's provider file failed to import. Board settles the
+/// attachment UNAVAILABLE from the named attempt.
+#[derive(Clone, Debug, Default)]
+pub struct AttachmentUnavailableView<'a> {
+    /// Field 1: `message`
+    pub message: &'a str,
+    /// Field 2: `attachment`
+    pub attachment: &'a str,
+    /// Field 3: `file_import_id`
+    pub file_import_id: &'a str,
+    /// Field 4: `attempt`
+    pub attempt: u32,
+    /// Field 5: `reason`
+    pub reason: ::buffa::EnumValue<
+        super::super::super::super::super::files::imports::v1alpha1::FetchFailureReason,
+    >,
+    /// Field 6: `retryable`
+    pub retryable: bool,
+    #[doc(hidden)]
+    pub __buffa_required_seen_0: u64,
+}
+impl<'a> AttachmentUnavailableView<'a> {
+    /**Whether required field `message` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_message(&self) -> bool {
+        self.__buffa_required_seen_0 & 1u64 != 0
+    }
+    /**Whether required field `attachment` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_attachment(&self) -> bool {
+        self.__buffa_required_seen_0 & 2u64 != 0
+    }
+    /**Whether required field `file_import_id` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_file_import_id(&self) -> bool {
+        self.__buffa_required_seen_0 & 4u64 != 0
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for AttachmentUnavailableView<'a> {
+    type Owned = super::super::AttachmentUnavailable;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.message = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 1u64;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.attachment = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 2u64;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.file_import_id = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 4u64;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.attempt = ::buffa::types::decode_uint32(&mut cur)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.reason = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(&mut cur)?,
+                );
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.retryable = ::buffa::types::decode_bool(&mut cur)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<
+        super::super::AttachmentUnavailable,
+        ::buffa::DecodeError,
+    > {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<
+        super::super::AttachmentUnavailable,
+        ::buffa::DecodeError,
+    > {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::AttachmentUnavailable {
+            message: self.message.to_string(),
+            attachment: self.attachment.to_string(),
+            file_import_id: self.file_import_id.to_string(),
+            attempt: self.attempt,
+            reason: self.reason,
+            retryable: self.retryable,
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for AttachmentUnavailableView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.message) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.attachment) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.file_import_id) as u64;
+        if self.attempt != 0u32 {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(self.attempt) as u64;
+        }
+        {
+            let val = self.reason.to_i32();
+            if val != 0 {
+                size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+            }
+        }
+        if self.retryable {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.message, buf);
+        ::buffa::types::put_string_field(2u32, &self.attachment, buf);
+        ::buffa::types::put_string_field(3u32, &self.file_import_id, buf);
+        if self.attempt != 0u32 {
+            ::buffa::types::put_uint32_field(4u32, self.attempt, buf);
+        }
+        {
+            let val = self.reason.to_i32();
+            if val != 0 {
+                ::buffa::types::put_int32_field(5u32, val, buf);
+            }
+        }
+        if self.retryable {
+            ::buffa::types::put_bool_field(6u32, self.retryable, buf);
+        }
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for AttachmentUnavailableView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            __map.serialize_entry("message", self.message)?;
+        }
+        {
+            __map.serialize_entry("attachment", self.attachment)?;
+        }
+        {
+            __map.serialize_entry("fileImportId", self.file_import_id)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u32(&self.attempt) {
+            __map
+                .serialize_entry(
+                    "attempt",
+                    &::buffa::json_helpers::ProtoJson(&self.attempt),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_default_enum_value(&self.reason) {
+            __map.serialize_entry("reason", &self.reason)?;
+        }
+        if self.retryable {
+            __map.serialize_entry("retryable", &self.retryable)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for AttachmentUnavailableView<'a> {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "AttachmentUnavailable";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.AttachmentUnavailable";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.AttachmentUnavailable";
+}
+::buffa::impl_default_view_instance!(AttachmentUnavailableView);
+::buffa::impl_view_reborrow!(AttachmentUnavailableView);
+/** Self-contained, `'static` owned view of a `AttachmentUnavailable` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`AttachmentUnavailableView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`AttachmentUnavailableView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct AttachmentUnavailableOwnedView(
+    ::buffa::OwnedView<AttachmentUnavailableView<'static>>,
+);
+impl AttachmentUnavailableOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            AttachmentUnavailableOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            AttachmentUnavailableOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::AttachmentUnavailable,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            AttachmentUnavailableOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`AttachmentUnavailableView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &AttachmentUnavailableView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::AttachmentUnavailable {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `message`
+    #[must_use]
+    pub fn message(&self) -> &'_ str {
+        self.0.reborrow().message
+    }
+    /// Field 2: `attachment`
+    #[must_use]
+    pub fn attachment(&self) -> &'_ str {
+        self.0.reborrow().attachment
+    }
+    /// Field 3: `file_import_id`
+    #[must_use]
+    pub fn file_import_id(&self) -> &'_ str {
+        self.0.reborrow().file_import_id
+    }
+    /// Field 4: `attempt`
+    #[must_use]
+    pub fn attempt(&self) -> u32 {
+        self.0.reborrow().attempt
+    }
+    /// Field 5: `reason`
+    #[must_use]
+    pub fn reason(
+        &self,
+    ) -> ::buffa::EnumValue<
+        super::super::super::super::super::files::imports::v1alpha1::FetchFailureReason,
+    > {
+        self.0.reborrow().reason
+    }
+    /// Field 6: `retryable`
+    #[must_use]
+    pub fn retryable(&self) -> bool {
+        self.0.reborrow().retryable
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<AttachmentUnavailableView<'static>>>
+for AttachmentUnavailableOwnedView {
+    fn from(inner: ::buffa::OwnedView<AttachmentUnavailableView<'static>>) -> Self {
+        AttachmentUnavailableOwnedView(inner)
+    }
+}
+impl ::core::convert::From<AttachmentUnavailableOwnedView>
+for ::buffa::OwnedView<AttachmentUnavailableView<'static>> {
+    fn from(wrapper: AttachmentUnavailableOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<AttachmentUnavailableView<'static>>>
+for AttachmentUnavailableOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<AttachmentUnavailableView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::AttachmentUnavailable {
+    type View<'a> = AttachmentUnavailableView<'a>;
+    type ViewHandle = AttachmentUnavailableOwnedView;
+}
+impl ::serde::Serialize for AttachmentUnavailableOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// A user returned an unavailable provider attachment to pending. The floor
+/// is the attempt it last settled from.
+#[derive(Clone, Debug, Default)]
+pub struct AttachmentRetriedView<'a> {
+    /// Field 1: `message`
+    pub message: &'a str,
+    /// Field 2: `attachment`
+    pub attachment: &'a str,
+    /// Field 3: `floor`
+    pub floor: u32,
+    #[doc(hidden)]
+    pub __buffa_required_seen_0: u64,
+}
+impl<'a> AttachmentRetriedView<'a> {
+    /**Whether required field `message` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_message(&self) -> bool {
+        self.__buffa_required_seen_0 & 1u64 != 0
+    }
+    /**Whether required field `attachment` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_attachment(&self) -> bool {
+        self.__buffa_required_seen_0 & 2u64 != 0
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for AttachmentRetriedView<'a> {
+    type Owned = super::super::AttachmentRetried;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.message = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 1u64;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.attachment = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 2u64;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.floor = ::buffa::types::decode_uint32(&mut cur)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::AttachmentRetried, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::AttachmentRetried, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::AttachmentRetried {
+            message: self.message.to_string(),
+            attachment: self.attachment.to_string(),
+            floor: self.floor,
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for AttachmentRetriedView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.message) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.attachment) as u64;
+        if self.floor != 0u32 {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(self.floor) as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.message, buf);
+        ::buffa::types::put_string_field(2u32, &self.attachment, buf);
+        if self.floor != 0u32 {
+            ::buffa::types::put_uint32_field(3u32, self.floor, buf);
+        }
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for AttachmentRetriedView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            __map.serialize_entry("message", self.message)?;
+        }
+        {
+            __map.serialize_entry("attachment", self.attachment)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u32(&self.floor) {
+            __map
+                .serialize_entry(
+                    "floor",
+                    &::buffa::json_helpers::ProtoJson(&self.floor),
+                )?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for AttachmentRetriedView<'a> {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "AttachmentRetried";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.AttachmentRetried";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.AttachmentRetried";
+}
+::buffa::impl_default_view_instance!(AttachmentRetriedView);
+::buffa::impl_view_reborrow!(AttachmentRetriedView);
+/** Self-contained, `'static` owned view of a `AttachmentRetried` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`AttachmentRetriedView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`AttachmentRetriedView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct AttachmentRetriedOwnedView(
+    ::buffa::OwnedView<AttachmentRetriedView<'static>>,
+);
+impl AttachmentRetriedOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            AttachmentRetriedOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            AttachmentRetriedOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::AttachmentRetried,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            AttachmentRetriedOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`AttachmentRetriedView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &AttachmentRetriedView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::AttachmentRetried {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `message`
+    #[must_use]
+    pub fn message(&self) -> &'_ str {
+        self.0.reborrow().message
+    }
+    /// Field 2: `attachment`
+    #[must_use]
+    pub fn attachment(&self) -> &'_ str {
+        self.0.reborrow().attachment
+    }
+    /// Field 3: `floor`
+    #[must_use]
+    pub fn floor(&self) -> u32 {
+        self.0.reborrow().floor
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<AttachmentRetriedView<'static>>>
+for AttachmentRetriedOwnedView {
+    fn from(inner: ::buffa::OwnedView<AttachmentRetriedView<'static>>) -> Self {
+        AttachmentRetriedOwnedView(inner)
+    }
+}
+impl ::core::convert::From<AttachmentRetriedOwnedView>
+for ::buffa::OwnedView<AttachmentRetriedView<'static>> {
+    fn from(wrapper: AttachmentRetriedOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<AttachmentRetriedView<'static>>>
+for AttachmentRetriedOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<AttachmentRetriedView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::AttachmentRetried {
+    type View<'a> = AttachmentRetriedView<'a>;
+    type ViewHandle = AttachmentRetriedOwnedView;
+}
+impl ::serde::Serialize for AttachmentRetriedOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
 #[derive(Clone, Debug, Default)]
 pub struct TransferFenceAcquiredView<'a> {
     /// Field 1: `transfer_id`
@@ -5121,6 +6256,99 @@ impl<'a> ::buffa::MessageView<'a> for ThreadChangeView<'a> {
                     );
                 }
             }
+            16u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                if let Some(
+                    super::super::__buffa::view::oneof::thread_change::Change::AttachmentLinked(
+                        ref mut existing,
+                    ),
+                ) = view.change
+                {
+                    ::buffa::MessageView::merge_into_view(
+                        &mut **existing,
+                        sub,
+                        __sub_ctx,
+                    )?;
+                } else {
+                    view.change = Some(
+                        super::super::__buffa::view::oneof::thread_change::Change::AttachmentLinked(
+                            ::buffa::alloc::boxed::Box::new(
+                                <super::super::__buffa::view::AttachmentLinkedView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            ),
+                        ),
+                    );
+                }
+            }
+            17u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                if let Some(
+                    super::super::__buffa::view::oneof::thread_change::Change::AttachmentUnavailable(
+                        ref mut existing,
+                    ),
+                ) = view.change
+                {
+                    ::buffa::MessageView::merge_into_view(
+                        &mut **existing,
+                        sub,
+                        __sub_ctx,
+                    )?;
+                } else {
+                    view.change = Some(
+                        super::super::__buffa::view::oneof::thread_change::Change::AttachmentUnavailable(
+                            ::buffa::alloc::boxed::Box::new(
+                                <super::super::__buffa::view::AttachmentUnavailableView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            ),
+                        ),
+                    );
+                }
+            }
+            18u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                if let Some(
+                    super::super::__buffa::view::oneof::thread_change::Change::AttachmentRetried(
+                        ref mut existing,
+                    ),
+                ) = view.change
+                {
+                    ::buffa::MessageView::merge_into_view(
+                        &mut **existing,
+                        sub,
+                        __sub_ctx,
+                    )?;
+                } else {
+                    view.change = Some(
+                        super::super::__buffa::view::oneof::thread_change::Change::AttachmentRetried(
+                            ::buffa::alloc::boxed::Box::new(
+                                <super::super::__buffa::view::AttachmentRetriedView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            ),
+                        ),
+                    );
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -5275,6 +6503,33 @@ impl<'a> ::buffa::MessageView<'a> for ThreadChangeView<'a> {
                                 v,
                             ) => {
                                 super::super::__buffa::oneof::thread_change::Change::TransferFenceDeclined(
+                                    ::buffa::alloc::boxed::Box::new(
+                                        v.to_owned_from_source(__buffa_src)?,
+                                    ),
+                                )
+                            }
+                            super::super::__buffa::view::oneof::thread_change::Change::AttachmentLinked(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::thread_change::Change::AttachmentLinked(
+                                    ::buffa::alloc::boxed::Box::new(
+                                        v.to_owned_from_source(__buffa_src)?,
+                                    ),
+                                )
+                            }
+                            super::super::__buffa::view::oneof::thread_change::Change::AttachmentUnavailable(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::thread_change::Change::AttachmentUnavailable(
+                                    ::buffa::alloc::boxed::Box::new(
+                                        v.to_owned_from_source(__buffa_src)?,
+                                    ),
+                                )
+                            }
+                            super::super::__buffa::view::oneof::thread_change::Change::AttachmentRetried(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::thread_change::Change::AttachmentRetried(
                                     ::buffa::alloc::boxed::Box::new(
                                         v.to_owned_from_source(__buffa_src)?,
                                     ),
@@ -5439,6 +6694,36 @@ impl<'a> ::buffa::ViewEncode<'a> for ThreadChangeView<'a> {
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
+                super::super::__buffa::view::oneof::thread_change::Change::AttachmentLinked(
+                    x,
+                ) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 2u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                super::super::__buffa::view::oneof::thread_change::Change::AttachmentUnavailable(
+                    x,
+                ) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 2u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                super::super::__buffa::view::oneof::thread_change::Change::AttachmentRetried(
+                    x,
+                ) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 2u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
             }
         }
         ::buffa::saturate_size(size)
@@ -5595,6 +6880,36 @@ impl<'a> ::buffa::ViewEncode<'a> for ThreadChangeView<'a> {
                     );
                     x.write_to(__cache, buf);
                 }
+                super::super::__buffa::view::oneof::thread_change::Change::AttachmentLinked(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        16u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                super::super::__buffa::view::oneof::thread_change::Change::AttachmentUnavailable(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        17u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                super::super::__buffa::view::oneof::thread_change::Change::AttachmentRetried(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        18u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
             }
         }
     }
@@ -5685,6 +7000,21 @@ impl<'__a> ::serde::Serialize for ThreadChangeView<'__a> {
                     v,
                 ) => {
                     __map.serialize_entry("transferFenceDeclined", v)?;
+                }
+                super::super::__buffa::view::oneof::thread_change::Change::AttachmentLinked(
+                    v,
+                ) => {
+                    __map.serialize_entry("attachmentLinked", v)?;
+                }
+                super::super::__buffa::view::oneof::thread_change::Change::AttachmentUnavailable(
+                    v,
+                ) => {
+                    __map.serialize_entry("attachmentUnavailable", v)?;
+                }
+                super::super::__buffa::view::oneof::thread_change::Change::AttachmentRetried(
+                    v,
+                ) => {
+                    __map.serialize_entry("attachmentRetried", v)?;
                 }
             }
         }

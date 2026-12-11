@@ -110,6 +110,9 @@ pub mod __buffa {
         reg.register_json_any(super::__TASK_CHANGE_JSON_ANY);
         reg.register_json_any(super::__CLAIM_ATTEMPT_CLOSED_JSON_ANY);
         reg.register_json_any(super::__GRAPH_EFFECT_CLOSED_JSON_ANY);
+        reg.register_json_any(super::__ATTACHMENT_LINKED_JSON_ANY);
+        reg.register_json_any(super::__ATTACHMENT_UNAVAILABLE_JSON_ANY);
+        reg.register_json_any(super::__ATTACHMENT_RETRIED_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_FENCE_ACQUIRED_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_FENCE_RELEASED_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_FENCE_DECLINED_JSON_ANY);
@@ -435,6 +438,18 @@ pub use self::__buffa::view::ClaimAttemptClosedOwnedView;
 pub use self::__buffa::view::GraphEffectClosedView;
 #[doc(inline)]
 pub use self::__buffa::view::GraphEffectClosedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::AttachmentLinkedView;
+#[doc(inline)]
+pub use self::__buffa::view::AttachmentLinkedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::AttachmentUnavailableView;
+#[doc(inline)]
+pub use self::__buffa::view::AttachmentUnavailableOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::AttachmentRetriedView;
+#[doc(inline)]
+pub use self::__buffa::view::AttachmentRetriedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::TransferFenceAcquiredView;
 #[doc(inline)]
