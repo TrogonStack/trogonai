@@ -122,40 +122,41 @@ impl Decider for ImportFile {
         }
 
         state.check_invariants()?;
-        let same_file = state.provider_ref.as_option().is_some_and(|recorded| {
-            ProviderFileRef::try_from(recorded).is_ok_and(|known| known.same_identity(&command.provider_ref))
-        });
-        if !same_file {
+        if !state.provider_ref()?.same_identity(&command.provider_ref) {
             return Err(ImportFileError::ProviderRefMismatch {
                 file_import_id: command.file_import_id.clone(),
             });
         }
 
-        let mut events = Vec::new();
-        if !state.has_requester(&command.requester) {
-            events.push(v1alpha1::FileImportEvent {
-                event: v1alpha1::FileImportShared {
-                    file_import_id: file_import_id.clone().into(),
-                    requester_ref: command.requester.to_proto().into(),
-                }
-                .into(),
-            });
-        }
-        if state.latest_failed_for_connection()? && !state.has_connection(&command.connection) {
-            events.push(v1alpha1::FileImportEvent {
-                event: v1alpha1::FileImportConnectionChanged {
-                    file_import_id: file_import_id.into(),
-                    requester_ref: command.requester.to_proto().into(),
-                    connection: command.connection.to_proto().into(),
-                }
-                .into(),
-            });
-        }
-        Events::from_vec(events)
-            .map(Decision::events)
-            .ok_or_else(|| ImportFileError::NoChange {
+        // A known requester means this command, or one indistinguishable from
+        // it, was already applied. Deciding the connection again would let a
+        // retry restore a connection a later command replaced, so only a
+        // command that adds its requester may replace the connection; a known
+        // requester replaces it through `RetryFileImport` (ADR#0108, section 5).
+        if state.has_requester(&command.requester) {
+            return Err(ImportFileError::NoChange {
                 file_import_id: command.file_import_id.clone(),
-            })
+            });
+        }
+        let shared = v1alpha1::FileImportEvent {
+            event: v1alpha1::FileImportShared {
+                file_import_id: file_import_id.clone().into(),
+                requester_ref: command.requester.to_proto().into(),
+            }
+            .into(),
+        };
+        if !state.latest_failed_for_connection()? || state.has_connection(&command.connection) {
+            return Ok(Decision::event(shared));
+        }
+        let changed = v1alpha1::FileImportEvent {
+            event: v1alpha1::FileImportConnectionChanged {
+                file_import_id: file_import_id.into(),
+                requester_ref: command.requester.to_proto().into(),
+                connection: command.connection.to_proto().into(),
+            }
+            .into(),
+        };
+        Ok(Decision::events(Events::from_first(shared, vec![changed])))
     }
 }
 

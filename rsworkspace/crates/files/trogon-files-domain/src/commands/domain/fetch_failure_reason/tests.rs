@@ -1,6 +1,6 @@
 use super::*;
 
-const ALL: [FetchFailureReason; 9] = [
+const ALL: [FetchFailureReason; 10] = [
     FetchFailureReason::NotFound,
     FetchFailureReason::AccessDenied,
     FetchFailureReason::TooLarge,
@@ -10,6 +10,7 @@ const ALL: [FetchFailureReason; 9] = [
     FetchFailureReason::CredentialEcho,
     FetchFailureReason::AttemptAbandoned,
     FetchFailureReason::ProviderUnavailable,
+    FetchFailureReason::StorageUnavailable,
 ];
 
 #[test]
@@ -43,6 +44,7 @@ fn default_retryability_follows_the_adr_table() {
             FetchFailureReason::ConnectionUnavailable,
             FetchFailureReason::AttemptAbandoned,
             FetchFailureReason::ProviderUnavailable,
+            FetchFailureReason::StorageUnavailable,
         ]
     );
 }

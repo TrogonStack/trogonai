@@ -2,6 +2,7 @@ edition = "2024";
 
 package trogonai.files.imports.v1alpha1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "trogonai/files/types/v1alpha1/claim_check.proto";
 import "trogonai/files/types/v1alpha1/file_import_id.proto";
@@ -9,7 +10,10 @@ import "trogonai/files/types/v1alpha1/file_import_id.proto";
 // Terminal success for the named attempt.
 message FileStored {
   trogonai.files.types.v1alpha1.FileImportId file_import_id = 1 [features.field_presence = LEGACY_REQUIRED];
-  uint32 attempt = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint32 attempt = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint32.gt = 0
+  ];
   trogonai.files.types.v1alpha1.ClaimCheck claim_check = 3 [features.field_presence = LEGACY_REQUIRED];
   // Stored size in bytes, measured over the fetched bytes.
   uint64 size = 4 [features.field_presence = LEGACY_REQUIRED];

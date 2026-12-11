@@ -13,6 +13,7 @@ pub enum FetchFailureReason {
     CredentialEcho,
     AttemptAbandoned,
     ProviderUnavailable,
+    StorageUnavailable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -31,7 +32,8 @@ impl FetchFailureReason {
             Self::IntegrityMismatch
             | Self::ConnectionUnavailable
             | Self::AttemptAbandoned
-            | Self::ProviderUnavailable => true,
+            | Self::ProviderUnavailable
+            | Self::StorageUnavailable => true,
             Self::NotFound | Self::AccessDenied | Self::TooLarge | Self::UnsupportedSource | Self::CredentialEcho => {
                 false
             }
@@ -49,6 +51,7 @@ impl FetchFailureReason {
             Self::CredentialEcho => imports::FetchFailureReason::FETCH_FAILURE_REASON_CREDENTIAL_ECHO,
             Self::AttemptAbandoned => imports::FetchFailureReason::FETCH_FAILURE_REASON_ATTEMPT_ABANDONED,
             Self::ProviderUnavailable => imports::FetchFailureReason::FETCH_FAILURE_REASON_PROVIDER_UNAVAILABLE,
+            Self::StorageUnavailable => imports::FetchFailureReason::FETCH_FAILURE_REASON_STORAGE_UNAVAILABLE,
         }
     }
 
@@ -72,6 +75,7 @@ impl TryFrom<&EnumValue<imports::FetchFailureReason>> for FetchFailureReason {
             imports::FetchFailureReason::FETCH_FAILURE_REASON_CREDENTIAL_ECHO => Self::CredentialEcho,
             imports::FetchFailureReason::FETCH_FAILURE_REASON_ATTEMPT_ABANDONED => Self::AttemptAbandoned,
             imports::FetchFailureReason::FETCH_FAILURE_REASON_PROVIDER_UNAVAILABLE => Self::ProviderUnavailable,
+            imports::FetchFailureReason::FETCH_FAILURE_REASON_STORAGE_UNAVAILABLE => Self::StorageUnavailable,
             imports::FetchFailureReason::FETCH_FAILURE_REASON_UNSPECIFIED => return Err(unknown),
         })
     }

@@ -38,3 +38,31 @@ fn slack_ids_must_be_present() {
         Err(ProviderFileRefError::Text(TextFieldError::Empty { .. }))
     ));
 }
+
+fn github(installation_id: u64, asset_id: u64, owner: &str, repo: &str, revision: Option<&str>) -> ProviderFileRef {
+    ProviderFileRef::GitHubReleaseAsset(
+        GitHubReleaseAssetRef::new(installation_id, 2, asset_id, owner, repo, revision.map(str::to_owned)).unwrap(),
+    )
+}
+
+fn slack(revision: Option<&str>) -> ProviderFileRef {
+    ProviderFileRef::SlackFile(SlackFileRef::new("T1", "F1", revision.map(str::to_owned)).unwrap())
+}
+
+#[test]
+fn github_identity_ignores_only_the_locators() {
+    let asset = github(1, 3, "owner", "repo", Some("r1"));
+    assert!(asset.same_identity(&github(1, 3, "renamed-owner", "renamed-repo", Some("r1"))));
+    assert!(!asset.same_identity(&github(9, 3, "owner", "repo", Some("r1"))));
+    assert!(!asset.same_identity(&github(1, 9, "owner", "repo", Some("r1"))));
+    assert!(!asset.same_identity(&github(1, 3, "owner", "repo", Some("r2"))));
+    assert!(!asset.same_identity(&github(1, 3, "owner", "repo", None)));
+}
+
+#[test]
+fn slack_identity_includes_the_revision() {
+    assert!(slack(None).same_identity(&slack(None)));
+    assert!(slack(Some("r1")).same_identity(&slack(Some("r1"))));
+    assert!(!slack(Some("r1")).same_identity(&slack(None)));
+    assert!(!slack(None).same_identity(&slack(Some("r1"))));
+}

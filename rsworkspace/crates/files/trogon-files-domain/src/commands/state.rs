@@ -5,8 +5,9 @@ use chrono::{DateTime, Utc};
 use trogon_decider::{Evolve, StateSnapshot};
 use trogonai_proto::convert::datetime_from_timestamp;
 use trogonai_proto::files::imports::{AttemptOutcomeKind, FileImportEventCase, state_v1alpha1 as state, v1alpha1};
+use trogonai_proto::files::types_v1alpha1 as types;
 
-use super::domain::{AttemptNumber, ConnectionResourceName, FetchFailureReason, RequesterRef};
+use super::domain::{AttemptNumber, ConnectionResourceName, FetchFailureReason, ProviderFileRef, RequesterRef};
 
 /// Replayed state of one `FileImport` stream.
 #[repr(transparent)]
@@ -41,6 +42,16 @@ pub enum StateInvariantError {
     MissingMaxBytes,
     #[error("requested file import has no attempt")]
     NoAttempts,
+    #[error("requested file import has no requester")]
+    NoRequesters,
+    #[error("requested file import has no provider_ref")]
+    MissingProviderRef,
+    #[error("requested file import has an unreadable provider_ref")]
+    UnreadableProviderRef,
+    #[error("requested file import has no connection")]
+    MissingConnection,
+    #[error("attempt {attempt} is recorded where attempt {expected} belongs")]
+    AttemptOutOfSequence { attempt: u32, expected: u32 },
     #[error("attempt {attempt} is open but is not the latest attempt")]
     OpenBeforeLatest { attempt: u32 },
     #[error("attempt {attempt} records an outcome with no kind")]
@@ -77,6 +88,21 @@ impl FileImportState {
             return Ok(());
         }
         self.max_bytes()?;
+        if self.0.requesters.is_empty() {
+            return Err(StateInvariantError::NoRequesters);
+        }
+        self.provider_ref()?;
+        if !self.0.connection.is_set() {
+            return Err(StateInvariantError::MissingConnection);
+        }
+        for (attempt, expected) in self.0.attempts.iter().zip(AttemptNumber::FIRST.get()..) {
+            if attempt.number != expected {
+                return Err(StateInvariantError::AttemptOutOfSequence {
+                    attempt: attempt.number,
+                    expected,
+                });
+            }
+        }
         let (latest, earlier) = self.0.attempts.split_last().ok_or(StateInvariantError::NoAttempts)?;
         for attempt in earlier {
             if attempt_status(attempt)?.is_open() {
@@ -93,6 +119,16 @@ impl FileImportState {
         self.0.max_bytes.ok_or(StateInvariantError::MissingMaxBytes)
     }
 
+    /// The provider file recorded when the import was requested.
+    pub(crate) fn provider_ref(&self) -> Result<ProviderFileRef, StateInvariantError> {
+        let recorded = self
+            .0
+            .provider_ref
+            .as_option()
+            .ok_or(StateInvariantError::MissingProviderRef)?;
+        ProviderFileRef::try_from(recorded).map_err(|_| StateInvariantError::UnreadableProviderRef)
+    }
+
     pub(crate) fn latest_attempt(&self) -> Result<&state::Attempt, StateInvariantError> {
         self.0.attempts.last().ok_or(StateInvariantError::NoAttempts)
     }
@@ -105,12 +141,17 @@ impl FileImportState {
     /// recorded state in which a command may replace the import's connection
     /// (ADR#0108, section 5).
     pub(crate) fn latest_failed_for_connection(&self) -> Result<bool, StateInvariantError> {
-        Ok(matches!(
-            attempt_status(self.latest_attempt()?)?,
-            AttemptStatus::Failed(failed)
-                if FetchFailureReason::try_from(&failed.reason) == Ok(FetchFailureReason::ConnectionUnavailable)
-        ))
+        failed_for_connection(self.latest_attempt()?)
     }
+}
+
+/// Whether `attempt` failed with `CONNECTION_UNAVAILABLE`.
+fn failed_for_connection(attempt: &state::Attempt) -> Result<bool, StateInvariantError> {
+    Ok(matches!(
+        attempt_status(attempt)?,
+        AttemptStatus::Failed(failed)
+            if FetchFailureReason::try_from(&failed.reason) == Ok(FetchFailureReason::ConnectionUnavailable)
+    ))
 }
 
 /// The typed phase of one recorded attempt. An outcome without a kind, or a
@@ -189,6 +230,10 @@ pub enum EvolveError {
     ForeignImport,
     #[error("requester is already in the requester set")]
     DuplicateRequester,
+    #[error("requester is not in the requester set")]
+    UnknownRequester,
+    #[error("FileImportConnectionChanged needs a latest attempt that failed with CONNECTION_UNAVAILABLE")]
+    ConnectionChangeWithoutConnectionFailure,
     #[error("attempt {attempt} is not the open attempt")]
     AttemptNotOpen { attempt: u32 },
     #[error("attempt {attempt} was already started")]
@@ -252,6 +297,11 @@ pub fn evolve(mut state: state::State, event: &v1alpha1::FileImportEvent) -> Res
             state.requesters.push(requester.clone());
         }
         FileImportEventCase::FileImportConnectionChanged(changed) => {
+            require_known_requester(&state, required(&changed.requester_ref, "requester_ref")?)?;
+            let latest = state.attempts.last().ok_or(StateInvariantError::NoAttempts)?;
+            if !failed_for_connection(latest)? {
+                return Err(EvolveError::ConnectionChangeWithoutConnectionFailure);
+            }
             state.connection = MessageField::some(required(&changed.connection, "connection")?.clone());
         }
         FileImportEventCase::FileImportAttemptStarted(started) => {
@@ -293,6 +343,7 @@ pub fn evolve(mut state: state::State, event: &v1alpha1::FileImportEvent) -> Res
             });
         }
         FileImportEventCase::FileImportRetried(retried) => {
+            require_known_requester(&state, required(&retried.requester_ref, "requester_ref")?)?;
             let latest = state.attempts.last().ok_or(EvolveError::RetryWithoutFailure)?;
             if !matches!(attempt_status(latest)?, AttemptStatus::Failed(_)) {
                 return Err(EvolveError::RetryWithoutFailure);
@@ -314,6 +365,14 @@ pub fn evolve(mut state: state::State, event: &v1alpha1::FileImportEvent) -> Res
         }
     }
     Ok(state)
+}
+
+fn require_known_requester(state: &state::State, requester: &types::RequesterRef) -> Result<(), EvolveError> {
+    if state.requesters.iter().any(|known| known.value == requester.value) {
+        Ok(())
+    } else {
+        Err(EvolveError::UnknownRequester)
+    }
 }
 
 fn required<'a, T: Default, P: ProtoBox<T>>(

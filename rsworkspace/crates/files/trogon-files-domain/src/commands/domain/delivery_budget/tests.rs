@@ -54,3 +54,18 @@ fn deadline_adds_the_budget_to_the_start() {
         .unwrap();
     assert_eq!(deadline, DateTime::from_timestamp(1_090, 0).unwrap());
 }
+
+#[test]
+fn caps_the_budget() {
+    assert_eq!(
+        DeliveryBudget::new(MAX_DELIVERY_BUDGET).map(DeliveryBudget::as_duration),
+        Ok(MAX_DELIVERY_BUDGET)
+    );
+    let over = MAX_DELIVERY_BUDGET + secs(1);
+    let refused = Err(DeliveryBudgetError::ExceedsMax {
+        budget: over,
+        max: MAX_DELIVERY_BUDGET,
+    });
+    assert_eq!(DeliveryBudget::new(over), refused);
+    assert_eq!(DeliveryBudget::derive(&[], deliveries(1), over, secs(0)), refused);
+}

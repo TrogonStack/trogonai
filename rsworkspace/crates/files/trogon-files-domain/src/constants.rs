@@ -1,6 +1,7 @@
 //! Crate-wide constants.
 
 use std::num::NonZeroU64;
+use std::time::Duration;
 
 use trogon_decider::SnapshotCadence;
 use uuid::Uuid;
@@ -14,6 +15,17 @@ pub const FILE_IMPORT_ID_NAMESPACE: Uuid = Uuid::from_bytes(*b"trogonai-files-1"
 /// Version 1 size cap for one imported file, recorded on the import as
 /// `max_bytes` when it is requested.
 pub const MAX_IMPORT_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Longest delivery budget a `StartFileImportAttempt` may carry. The worker
+/// supplies the budget, so the cap bounds how far past its own `started_at` a
+/// misconfigured worker can place an attempt's deadline.
+///
+/// The bound is relative to `started_at`, which the worker also supplies and
+/// the decider cannot check against service time. A worker that sends a
+/// `started_at` in the future moves the deadline out by the same amount, so the
+/// cap limits attempt lifetime only for workers trusted to report their own
+/// clock (ADR#0108, section 6).
+pub const MAX_DELIVERY_BUDGET: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The reason space Files owns, as `ErrorInfo.domain` next to each error's
 /// `reason_code()`. The proto package of the commands, so a caller can find the

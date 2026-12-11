@@ -17,14 +17,6 @@ pub struct AbandonmentCauseError {
 }
 
 impl AbandonmentCause {
-    /// The text recorded as the failure detail of the abandonment.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::DeadlinePassed => "deadline_passed",
-            Self::DeliveriesExhausted => "deliveries_exhausted",
-        }
-    }
-
     pub fn to_proto(self) -> EnumValue<imports::AbandonmentCause> {
         EnumValue::from(match self {
             Self::DeadlinePassed => imports::AbandonmentCause::ABANDONMENT_CAUSE_DEADLINE_PASSED,

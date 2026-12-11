@@ -2,7 +2,7 @@ use trogon_decider::Evolve;
 use trogon_decider::testing::TestCase;
 
 use super::*;
-use crate::commands::domain::{AttemptNumberError, FetchFailureReason};
+use crate::commands::domain::FetchFailureReason;
 use crate::commands::tests::{
     attempt, connection, connection_changed, failed, file_import_id, requested, requester, retried, shared, started,
     stored,
@@ -183,8 +183,11 @@ fn only_no_change_counts_as_success() {
     );
 }
 
+/// Attempt numbers run contiguously from 1, so a recorded attempt at
+/// `u32::MAX` cannot exist without `u32::MAX - 1` before it. Exhaustion itself
+/// is covered by `AttemptNumber::next`.
 #[test]
-fn retry_past_the_last_attempt_number_is_exhausted() {
+fn retry_over_attempt_numbers_out_of_sequence_is_corrupt_state() {
     let replayed = [
         requested("board:thread-1", "connection-a"),
         failed(1, FetchFailureReason::ProviderUnavailable),
@@ -198,5 +201,10 @@ fn retry_past_the_last_attempt_number_is_exhausted() {
     TestCase::<RetryFileImport>::new()
         .given_state(state)
         .when(retry("board:thread-1", u32::MAX, "connection-a"))
-        .then_error(RetryFileImportError::AttemptsExhausted(AttemptNumberError::Exhausted));
+        .then_error(RetryFileImportError::CorruptState(
+            StateInvariantError::AttemptOutOfSequence {
+                attempt: u32::MAX,
+                expected: 1,
+            },
+        ));
 }
