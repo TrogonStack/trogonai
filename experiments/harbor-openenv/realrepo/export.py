@@ -477,6 +477,7 @@ class Taint:
         self.words: set[str] = set()
         self.numbers: set[str] = set()
         self.patterns: list[re.Pattern[str]] = []
+        self.encoded: set[str] = set()
         for raw in private:
             self._always(normalize(raw).strip().lower())
         given = [*((t, True) for t in terms), *((t, False) for t in strict)]
@@ -500,9 +501,7 @@ class Taint:
             elif term.isalnum():
                 self.words.add(term)
             else:
-                escaped = re.escape(term)
-                pattern = rf"(?<![a-z0-9]){escaped}(?![a-z0-9])"
-                self.patterns.append(re.compile(pattern))
+                self.patterns.append(_separated(term))
 
     def _always(self, term: str) -> None:
         """Screen ``term`` whatever it is; a term with no letters or digits
@@ -520,9 +519,15 @@ class Taint:
             self.words.add(term)
         else:
             self.words.add(folded)
-            escaped = re.escape(term)
-            pattern = rf"(?<![a-z0-9]){escaped}(?![a-z0-9])"
-            self.patterns.append(re.compile(pattern))
+            self.patterns.append(_separated(term))
+        # Decoding only reads runs of eight or more characters, so a short
+        # term's base64 or hex would slip by; match those spellings whole.
+        for spelling in {term, folded}:
+            for cased in {spelling, spelling.upper(), spelling.capitalize()}:
+                raw = cased.encode()
+                self.words.add(raw.hex())
+                for encode in (base64.b64encode, base64.urlsafe_b64encode):
+                    self.encoded.add(encode(raw).decode().rstrip("="))
 
     def _address(self, address: str) -> None:
         octets = address.split(".")
@@ -533,7 +538,9 @@ class Taint:
         self.patterns.append(re.compile(rf"(?<![0-9]){spaced}(?![0-9])"))
 
     def __bool__(self) -> bool:
-        return bool(self.folded or self.words or self.numbers or self.patterns)
+        return bool(
+            self.folded or self.words or self.numbers or self.patterns or self.encoded
+        )
 
     def found(self, text: str) -> bool:
         return any(self._found(v) for v in (text, *_decoded(text)))
@@ -544,6 +551,9 @@ class Taint:
             if any(term in folded for term in self.folded):
                 return True
         for variant in dict.fromkeys((text, normalize(text))):
+            tokens = re.findall(r"[A-Za-z0-9+/_-]+", variant)
+            if not self.encoded.isdisjoint(tokens):
+                return True
             lower = variant.lower()
             words = set(re.findall(r"[a-z0-9]+", lower)) | set(_words(variant))
             if (
@@ -558,6 +568,14 @@ class Taint:
         """Whether a short term hides anywhere inside ``word``."""
         lower = word.lower()
         return any(term in lower for term in self.words)
+
+
+def _separated(term: str) -> re.Pattern[str]:
+    """``term`` as a whole word whose separators may change: ``a-b`` also
+    matches ``a b``, ``a_b`` and ``ab``, but not inside ``xa-by``."""
+    parts = [re.escape(part) for part in re.findall(r"[a-z0-9]+", term)]
+    joined = r"[^a-z0-9]{0,3}".join(parts)
+    return re.compile(rf"(?<![a-z0-9]){joined}(?![a-z0-9])")
 
 
 ENCODED = re.compile(r"[A-Za-z0-9+/_-]{8,}={0,2}")

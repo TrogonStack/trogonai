@@ -409,6 +409,13 @@ def test_numbers_include_listen_ports_and_whole_floats() -> None:
         ("pi", "pi"),
         ("realrepo", "realrepo"),
         ("a-b", "the a-b box"),
+        ("a-b", "the a b box"),
+        ("a-b", "the a_b box"),
+        ("ab", "YWI="),
+        ("ab", "YWI"),
+        ("ab", "model 6162"),
+        ("ab", "QUI="),
+        ("a-b", "YS1i"),
         ("gpubox", "Z3B1Ym94"),
         ("gpubox", "seen as 677075626f78"),
         ("alpha-corp", "YWxwaGEtY29ycA"),
@@ -416,6 +423,11 @@ def test_numbers_include_listen_ports_and_whole_floats() -> None:
 )
 def test_private_terms_are_never_dropped(term: str, text: str) -> None:
     assert export.Taint(private=[term]).found(text)
+
+
+@pytest.mark.parametrize("text", ["xa-by", "a-bc", "cab", "YWIx", "616263"])
+def test_short_private_terms_still_match_only_whole(text: str) -> None:
+    assert not export.Taint(private=["a-b"]).found(text)
 
 
 def test_a_private_term_with_nothing_to_screen_is_refused() -> None:
