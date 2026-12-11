@@ -1181,6 +1181,9 @@ async fn workload_system_lifecycle_requires_a_workload_holder_and_system_authori
     )
     .await;
     let scope = scope();
+    let session_writer = writer
+        .clone()
+        .with_workload_system_authority(Arc::new(StaticWorkloadSystemAuthority));
     let prepared = writer
         .prepare(&scope, command_id(74), &prepare_command("session-workload-reason"))
         .await
@@ -1194,21 +1197,36 @@ async fn workload_system_lifecycle_requires_a_workload_holder_and_system_authori
         )
         .await
         .unwrap();
-    assert!(matches!(
-        writer
-            .revoke_workload_for_registration(
-                &scope,
-                command_id(76),
-                &WorkloadGrantCommand {
-                    grant_id: types::ConnectionGrantId {
-                        value: "session-workload-reason".to_owned(),
-                    },
-                },
-                activated.stream_revision,
-            )
+    let command = WorkloadGrantCommand {
+        grant_id: types::ConnectionGrantId {
+            value: "session-workload-reason".to_owned(),
+        },
+    };
+    for result in [
+        session_writer
+            .revoke_workload_for_connection(&scope, command_id(76), &command, activated.stream_revision)
             .await,
-        Err(ConnectionGrantWriteError::Workload(WorkloadGrantError::NotWorkloadHeld))
-    ));
+        session_writer
+            .revoke_workload_for_generation(&scope, command_id(176), &command, activated.stream_revision)
+            .await,
+        session_writer
+            .revoke_workload_for_permit(&scope, command_id(276), &command, activated.stream_revision)
+            .await,
+        session_writer
+            .revoke_workload_for_registration(&scope, command_id(376), &command, activated.stream_revision)
+            .await,
+        session_writer
+            .expire_workload(&scope, command_id(476), &command, activated.stream_revision)
+            .await,
+        session_writer
+            .revoke_orphaned_workload(&scope, command_id(576), &command, activated.stream_revision)
+            .await,
+    ] {
+        assert!(matches!(
+            result,
+            Err(ConnectionGrantWriteError::Workload(WorkloadGrantError::NotWorkloadHeld))
+        ));
+    }
 
     let writer = writer.with_workload_authority(Arc::new(StaticWorkloadAuthority(workload_facts())));
     let scope = workload_scope();
@@ -1255,6 +1273,7 @@ async fn workload_system_recovery_still_requires_a_workload_holder() {
         Duration::from_secs(60),
     )
     .await;
+    let writer = writer.with_workload_system_authority(Arc::new(StaticWorkloadSystemAuthority));
     let scope = scope();
     let grant_id = "session-recovery-holder";
     let prepared = writer

@@ -379,6 +379,19 @@ fn permit_targets_match_the_exact_connection_or_custody_project() {
     let mut facts = base_facts();
     let mut permit = base_permit();
     permit.target = ConnectionTarget {
+        target: Some(connection_target::Target::ConnectionId(Box::new(types::ConnectionId {
+            value: "connection-2".to_owned(),
+        }))),
+    };
+    facts.permit = Some(permit);
+    assert_eq!(
+        decide_file_import_grant(&facts, &caller(), &base_request(), &now()),
+        Err(WorkloadGrantError::PermitTargetMismatch)
+    );
+
+    let mut facts = base_facts();
+    let mut permit = base_permit();
+    permit.target = ConnectionTarget {
         target: Some(connection_target::Target::Under(Box::new(
             trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionsUnder {
                 project_id: MessageField::some(trogonai_proto::projects::projects::v1alpha1::ProjectId {
