@@ -16,6 +16,7 @@ use crate::{
     attachments::{ATTACHMENTS_PER_MESSAGE_LIMIT, valid_attachment_id},
     connector_admission::ConnectorIntake,
     connector_write::ConnectorWriteIds,
+    constants::{MAX_PROVIDER_FILE_MEDIA_TYPE, MAX_PROVIDER_FILE_NAME, MAX_PROVIDER_FILE_URL},
 };
 use trogon_decider_runtime::CommandId;
 use trogonai_proto::board::threads::v1::{__buffa::oneof::attachment::Source, Attachment, AttachmentAvailability};
@@ -43,8 +44,22 @@ fn bounded(value: &str, min: usize, max: usize) -> bool {
     (min..=max).contains(&value.encode_utf16().count()) && !value.contains('\0')
 }
 
-/// A provider file fits what Board stores: a pending attachment with an upload-shaped id, named the way the
-/// source event declared it, and naming the file by the provider's own ids.
+/// An absolute HTTPS URL with a host and no credentials, as written: the URL
+/// parser would otherwise repair forms such as `https:///path` into a host.
+fn https_url(value: &str) -> bool {
+    bounded(value, 1, MAX_PROVIDER_FILE_URL)
+        && value
+            .strip_prefix("https://")
+            .is_some_and(|rest| !rest.starts_with(['/', '\\']))
+        && !value.chars().any(|c| c.is_whitespace() || c.is_control())
+        && reqwest::Url::parse(value).is_ok_and(|url| {
+            url.scheme() == "https" && url.host_str().is_some() && url.username().is_empty() && url.password().is_none()
+        })
+}
+
+/// A provider file fits what Board stores: a pending attachment with an upload-shaped id, named and sized the
+/// way the source event declared it, naming the file by the provider's own ids, located (when at all) by an
+/// HTTPS URL, and bound to no connection, which a gateway delivery does not name.
 pub(crate) fn valid_provider_attachment(attachment: &Attachment) -> bool {
     let Some(Source::Provider(source)) = &attachment.source else {
         return false;
@@ -62,19 +77,21 @@ pub(crate) fn valid_provider_attachment(attachment: &Attachment) -> bool {
     };
     names_file
         && valid_attachment_id(&attachment.id)
-        && bounded(&attachment.name, 1, 1000)
-        && bounded(&attachment.content_type, 1, 255)
+        && bounded(&attachment.name, 1, MAX_PROVIDER_FILE_NAME)
+        && bounded(&attachment.content_type, 1, MAX_PROVIDER_FILE_MEDIA_TYPE)
         && attachment.availability == Some(AttachmentAvailability::ATTACHMENT_AVAILABILITY_PENDING.into())
         && source.declared.file_name == attachment.name
+        && source.declared.declared_size.unwrap_or_default() == attachment.size
         && source
             .declared
             .media_type
             .as_deref()
-            .is_none_or(|media| bounded(media, 1, 255))
+            .is_none_or(|media| bounded(media, 1, MAX_PROVIDER_FILE_MEDIA_TYPE))
+        && !source.connection.is_set()
         && source
             .location
             .as_option()
-            .is_none_or(|location| bounded(&location.download_url, 1, 2048))
+            .is_none_or(|location| https_url(&location.download_url))
 }
 
 pub(crate) fn post_key(id: &str) -> String {

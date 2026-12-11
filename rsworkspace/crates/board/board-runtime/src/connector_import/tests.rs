@@ -6,6 +6,8 @@ use trogonai_proto::files::types_v1alpha1::{
     SlackFileRef,
 };
 
+use trogonai_proto::connections::types::v1alpha1::ConnectionRef;
+
 use super::valid_provider_attachment;
 
 fn slack_ref() -> Kind {
@@ -78,16 +80,18 @@ fn accepts_a_pending_reference_for_each_provider_kind() {
     assert!(valid_provider_attachment(&file(release_asset(
         12345, 987654321, 4401, "acme", "platform"
     ))));
+    let mut undeclared = with_source(|source| {
+        source.location = Default::default();
+        source.declared = DeclaredFile {
+            file_name: "report.pdf".to_owned(),
+            media_type: None,
+            declared_size: None,
+        }
+        .into();
+    });
+    undeclared.size = 0;
     assert!(
-        valid_provider_attachment(&with_source(|source| {
-            source.location = Default::default();
-            source.declared = DeclaredFile {
-                file_name: "report.pdf".to_owned(),
-                media_type: None,
-                declared_size: None,
-            }
-            .into();
-        })),
+        valid_provider_attachment(&undeclared),
         "the location and the declared media type and size are optional"
     );
 }
@@ -122,6 +126,20 @@ fn rejects_references_that_name_no_file_or_break_the_bounds() {
         with_source(|source| source.r#ref = ProviderFileRef { kind: None }.into()),
         with_source(|source| source.declared = declared("other.pdf", Some("application/pdf")).into()),
         with_source(|source| source.declared = declared("report.pdf", Some("")).into()),
+        Attachment {
+            size: 4096,
+            ..file(slack_ref())
+        },
+        with_source(|source| {
+            source.declared = DeclaredFile {
+                declared_size: None,
+                ..declared("report.pdf", Some("application/pdf"))
+            }
+            .into()
+        }),
+        with_source(|source| {
+            source.connection = ConnectionRef::default().into();
+        }),
         with_source(|source| {
             source.location = ProviderLocation {
                 download_url: format!("https://files.example.com/{}", "u".repeat(2048)),
@@ -138,7 +156,26 @@ fn rejects_references_that_name_no_file_or_break_the_bounds() {
         file(release_asset(12345, 987654321, 4401, "", "platform")),
         file(release_asset(12345, 987654321, 4401, "acme", &"r".repeat(129))),
     ];
-    for attachment in invalid {
+    let unsafe_locations = [
+        "http://files.example.com/report.pdf",
+        "files.example.com/report.pdf",
+        "/report.pdf",
+        "file:///etc/passwd",
+        "https://user:secret@files.example.com/report.pdf",
+        "https:///report.pdf",
+        "https:\\\\files.example.com/report.pdf",
+        "HTTPS://files.example.com/report.pdf",
+        " https://files.example.com/report.pdf",
+    ]
+    .map(|url| {
+        with_source(|source| {
+            source.location = ProviderLocation {
+                download_url: url.to_owned(),
+            }
+            .into();
+        })
+    });
+    for attachment in invalid.into_iter().chain(unsafe_locations) {
         assert!(!valid_provider_attachment(&attachment), "{attachment:?}");
     }
 }

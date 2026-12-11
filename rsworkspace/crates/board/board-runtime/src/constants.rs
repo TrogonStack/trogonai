@@ -21,3 +21,10 @@ pub(crate) const THREAD_WRITE_ATTEMPTS: usize = 16;
 
 /// Connectors register sync keys under this platform name when their copies are Slack messages.
 pub(crate) const SLACK_SYNC_PLATFORM: &str = "slack";
+
+/// The longest provider file name an imported attachment keeps.
+pub(crate) const MAX_PROVIDER_FILE_NAME: usize = 1000;
+/// The longest media type an imported attachment keeps.
+pub(crate) const MAX_PROVIDER_FILE_MEDIA_TYPE: usize = 255;
+/// The longest provider URL an imported attachment keeps as a location hint.
+pub(crate) const MAX_PROVIDER_FILE_URL: usize = 2048;

@@ -9,10 +9,6 @@ pub(super) const MIN_POISON_RETENTION: Duration = Duration::from_secs(24 * 60 * 
 /// How often each binding prunes poison records whose retention elapsed.
 pub(super) const POISON_SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
-/// The longest provider file name an imported attachment keeps.
-pub(super) const MAX_PROVIDER_FILE_NAME: usize = 1000;
-/// The longest provider URL an imported attachment keeps as a location hint.
-pub(super) const MAX_PROVIDER_FILE_URL: usize = 2048;
 /// The media type of a provider file whose source event names none.
 pub(super) const PROVIDER_FILE_MEDIA_TYPE: &str = "application/octet-stream";
 /// The name of a provider file whose source event names none.

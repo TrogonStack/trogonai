@@ -15,7 +15,8 @@ use trogonai_proto::files::types_v1alpha1::{
     __buffa::oneof::provider_file_ref::Kind, DeclaredFile, ProviderFileRef, ProviderLocation,
 };
 
-use super::constants::{MAX_PROVIDER_FILE_NAME, MAX_PROVIDER_FILE_URL, PROVIDER_FILE_MEDIA_TYPE, PROVIDER_FILE_NAME};
+use super::constants::{PROVIDER_FILE_MEDIA_TYPE, PROVIDER_FILE_NAME};
+use crate::constants::{MAX_PROVIDER_FILE_MEDIA_TYPE, MAX_PROVIDER_FILE_NAME, MAX_PROVIDER_FILE_URL};
 
 /// What a source event says about one provider file.
 pub(super) struct ProviderFile<'a> {
@@ -39,10 +40,10 @@ impl ProviderFile<'_> {
         let media_type = self
             .media_type
             .filter(|media_type| !media_type.is_empty())
-            .map(|media_type| truncate(media_type, 255));
+            .map(|media_type| truncate(media_type, MAX_PROVIDER_FILE_MEDIA_TYPE));
         let location = self
             .url
-            .filter(|url| !url.is_empty() && url.encode_utf16().count() <= MAX_PROVIDER_FILE_URL)
+            .filter(|url| url.starts_with("https://") && url.encode_utf16().count() <= MAX_PROVIDER_FILE_URL)
             .map(|url| ProviderLocation {
                 download_url: url.to_owned(),
             });
