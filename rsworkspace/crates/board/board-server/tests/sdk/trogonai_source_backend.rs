@@ -161,7 +161,7 @@ async fn stock_hosted_intake_creates_first_roots_and_materializes_first_seen_rep
         reply_thread: "hosted-source:C0123ABC:1730000000.000002".into(),
     };
     let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
-    let broker = common::Server::start().await;
+    let broker = common::Server::start_restartable().await;
     let mount = NativeMount::open(&broker, bridge.auth.clone(), &board).await?;
     bridge.setup(&mount).await?;
     let before = accepted(

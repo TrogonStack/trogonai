@@ -39,7 +39,7 @@ async fn ids(store: &Store, board: &str) -> Vec<String> {
 
 #[tokio::test]
 async fn registry_retains_immutable_versions_on_one_board() -> anyhow::Result<()> {
-    let server = common::Server::start().await;
+    let server = common::Server::start_restartable().await;
     let store = Store::open(server.jetstream().await).await?;
     let registry = &store.board_schemas;
     assert_eq!(ids(&store, STUDIO).await, ["git-commit@1", "vercel-deployment@1"]);
