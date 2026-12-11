@@ -1298,9 +1298,19 @@ async fn a_delivery_whose_stream_this_version_cannot_fold_is_naked() {
         .worker_with(FakeFetcher::new(), harness.files.objects.clone(), WORKER)
         .await;
 
-    let disposition = harness.deliver(&worker, &file_import_id, delivery(1)).await;
+    let early = harness.deliver(&worker, &file_import_id, delivery(1)).await;
+    let last = harness.deliver(&worker, &file_import_id, delivery(LAST)).await;
 
-    assert!(matches!(disposition, Disposition::Nak { .. }), "{disposition:?}");
+    assert!(matches!(early, Disposition::Nak { .. }), "{early:?}");
+    assert!(matches!(last, Disposition::Nak { .. }), "{last:?}");
+    let record = harness
+        .last_deliveries()
+        .await
+        .get(last_delivery::key(file_import_id.as_str(), 1))
+        .await
+        .unwrap()
+        .expect("the last delivery is recorded");
+    LastDelivery::decode(&record).unwrap();
 }
 
 #[tokio::test]
