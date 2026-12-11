@@ -132,14 +132,27 @@ where
     })
 }
 
-/// Slack writes an attachment's `ts` as a string or as a bare number.
+/// Slack writes an attachment's `ts` as a string or as a bare number. A
+/// number reads in the string form, `seconds.micros` with six fraction
+/// digits, so it matches the ts a permalink names.
 fn loose_ts<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
     Ok(match Option::<serde_json::Value>::deserialize(deserializer)? {
         Some(serde_json::Value::String(ts)) => Some(ts),
-        Some(serde_json::Value::Number(ts)) => Some(ts.to_string()),
+        Some(serde_json::Value::Number(number)) => {
+            let ts = number.to_string();
+            let (seconds, fraction) = ts.split_once('.').unwrap_or((ts.as_str(), ""));
+            if !seconds.is_empty()
+                && seconds.bytes().all(|byte| byte.is_ascii_digit())
+                && fraction.len() <= 6
+                && fraction.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return Ok(Some(format!("{seconds}.{fraction:0<6}")));
+            }
+            Some(ts)
+        }
         _ => None,
     })
 }

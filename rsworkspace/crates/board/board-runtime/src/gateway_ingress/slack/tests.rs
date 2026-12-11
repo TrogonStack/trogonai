@@ -1,5 +1,5 @@
 use super::content;
-use super::payload::{SlackMessageEvent, SlackTimestamp};
+use super::payload::{SlackAttachment, SlackMessageEvent, SlackTimestamp};
 use super::*;
 
 use std::collections::BTreeSet;
@@ -435,6 +435,31 @@ fn a_file_listed_twice_is_one_attachment() {
     assert_eq!(attachments.len(), 1, "{attachments:?}");
     assert_eq!(slack_file(&attachments[0]).1.file_id, "F0123");
     assert_eq!(attachments[0].name, "report.pdf", "the first listing wins");
+}
+
+#[test]
+fn an_unfurl_with_a_numeric_ts_matches_its_permalink() {
+    for (ts, permalink) in [
+        (serde_json::json!(1730000000), "p1730000000000000"),
+        (serde_json::json!(1730000000.0001), "p1730000000000100"),
+    ] {
+        let attachment: SlackAttachment = serde_json::from_value(serde_json::json!({
+            "is_msg_unfurl": true,
+            "channel_id": CHANNEL,
+            "ts": ts,
+            "author_name": "Sam Example",
+            "text": "hello from Slack"
+        }))
+        .unwrap();
+        let text = format!("see https://example.slack.com/archives/{CHANNEL}/{permalink}");
+        let links = content::links(&text, &[attachment]);
+        assert_eq!(links.len(), 1, "{ts}");
+        assert_eq!(
+            links[0].snapshot.as_ref().map(|snapshot| snapshot.text.as_str()),
+            Some("hello from Slack"),
+            "{ts} unfurls {permalink}"
+        );
+    }
 }
 
 #[tokio::test]
