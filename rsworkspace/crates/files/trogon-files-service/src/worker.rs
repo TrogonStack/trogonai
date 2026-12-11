@@ -37,7 +37,7 @@ use trogonai_proto::files::imports::state_v1alpha1 as state;
 use crate::client::{ClientError, CommandOutcome, FilesClient};
 use crate::constants::{DELIVERY_RECORD_RESERVE, FETCH_CAP};
 use crate::fetcher::{FetchError, FetchRequest, FetchedFile, Fetcher};
-use crate::last_delivery::LastDelivery;
+use crate::last_delivery::{self, LastDelivery};
 use crate::lifecycle::AttemptEvent;
 use crate::reader::FileImportReader;
 use crate::redelivery::RedeliveryPolicy;
@@ -196,8 +196,14 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
                 AckKind::Nak(Some(*delay))
             }
         };
-        if let Err(error) = message.ack_with(ack).await {
-            tracing::warn!(%error, "failed to settle import event");
+        // A settlement still queued in the client past the ack wait is no
+        // ack JetStream saw, so the delivery is left to its redelivery.
+        match tokio::time::timeout_at(received + ack_wait, message.ack_with(ack)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::warn!(%error, "failed to settle import event"),
+            Err(_) => {
+                tracing::warn!(subject = %message.subject, delivered, "settlement outlived the ack wait; JetStream redelivers it");
+            }
         }
     }
 
@@ -231,6 +237,17 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
         }
         match self.prepare(&file_import_id, attempt, delivered).await {
             Step::Continue(request) => self.import(request, attempt, delivery).await,
+            Step::Done(disposition @ Disposition::Ack(Handled::AttemptClosed)) => {
+                // The sweeper may have folded the closing event before the
+                // record above was written, and records never expire.
+                if self.policy.is_last_delivery(delivered)
+                    && let Err(error) =
+                        last_delivery::clear(&self.last_deliveries, file_import_id.as_str(), attempt.get()).await
+                {
+                    tracing::warn!(%error, "a closed attempt keeps its last-delivery record");
+                }
+                disposition
+            }
             Step::Done(disposition) => disposition,
         }
     }

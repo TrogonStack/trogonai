@@ -36,12 +36,35 @@ pub struct RecordedLastDelivery {
 pub enum LastDeliveryError {
     #[error("failed to write the last-delivery record '{key}': {reason}")]
     Write { key: String, reason: String },
+    #[error("failed to drop the last-delivery record '{key}': {reason}")]
+    Clear { key: String, reason: String },
     #[error("malformed last-delivery record: {0}")]
     Decode(#[from] serde_json::Error),
 }
 
 pub fn key(file_import_id: &str, attempt: u32) -> String {
     format!("{file_import_id}.{attempt}")
+}
+
+/// Drops the record of a closed attempt. Most attempts never had one, so the
+/// key is read first instead of leaving a delete marker for every attempt.
+pub async fn clear(bucket: &kv::Store, file_import_id: &str, attempt: u32) -> Result<(), LastDeliveryError> {
+    let key = key(file_import_id, attempt);
+    let failed = |reason: String| LastDeliveryError::Clear {
+        key: key.clone(),
+        reason,
+    };
+    let entry = bucket
+        .entry(key.as_str())
+        .await
+        .map_err(|error| failed(error.to_string()))?;
+    if entry.is_some_and(|entry| entry.operation == kv::Operation::Put) {
+        bucket
+            .delete(key.as_str())
+            .await
+            .map_err(|error| failed(error.to_string()))?;
+    }
+    Ok(())
 }
 
 impl LastDelivery {

@@ -3,6 +3,8 @@
 //! consumer, the advisory stream with the sweeper's consumer, and the
 //! sweeper's own buckets.
 
+use std::time::Duration;
+
 use async_nats::jetstream::consumer::IntoConsumerConfig as _;
 use async_nats::jetstream::{self, consumer, kv, object_store, stream};
 use trogon_decider_nats::{
@@ -14,7 +16,7 @@ use crate::constants::{
     ADVISORY_ACK_WAIT, ADVISORY_MAX_ACK_PENDING, ADVISORY_MAX_AGE, ADVISORY_MAX_DELIVER, EVENTS_DUPLICATE_WINDOW,
     FETCH_CAP, FILES_ADVISORY_STREAM, FILES_EVENT_SUBJECT_PREFIX, FILES_EVENTS_STREAM, FILES_LAST_DELIVERY_BUCKET,
     FILES_OBJECT_BUCKET, FILES_SNAPSHOT_BUCKET, FILES_SWEEP_BUCKET, FILES_SWEEPER_CONSUMER, FILES_WORKER_CONSUMER,
-    LAST_DELIVERY_RECORD_BUDGETS, OBJECT_STREAM_PREFIX,
+    OBJECT_STREAM_PREFIX,
 };
 use crate::redelivery::RedeliveryPolicy;
 
@@ -44,7 +46,8 @@ pub struct SweeperTopology {
     pub object_stream: stream::Stream,
 }
 
-/// Whether opening a durable consumer may rewrite a policy that drifted.
+/// Whether opening a durable consumer or a bucket may rewrite a policy that
+/// drifted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConsumerDrift {
     /// Fail: a running process never changes the topology under its peers.
@@ -69,6 +72,21 @@ pub enum TopologyError {
     Consumer { consumer: &'static str, reason: String },
     #[error("consumer '{consumer}' has {field} {actual}, the policy needs {expected}; provision again to update it")]
     ConsumerDrifted {
+        consumer: &'static str,
+        field: &'static str,
+        expected: String,
+        actual: String,
+    },
+    #[error("bucket '{bucket}' expires records after {max_age:?}; provision again to keep them until closure")]
+    RecordsExpire { bucket: &'static str, max_age: Duration },
+    #[error("failed to update bucket '{bucket}': {reason}")]
+    BucketUpdate { bucket: &'static str, reason: String },
+    #[error(
+        "consumer '{consumer}' has {field} {actual}, the policy needs {expected}, and NATS cannot change {field} in \
+         place; delete the consumer and provision again: the new consumer replays the event stream, and the worker \
+         acks deliveries of attempts that already closed"
+    )]
+    ConsumerNeedsRecreate {
         consumer: &'static str,
         field: &'static str,
         expected: String,
@@ -125,17 +143,24 @@ pub fn sweeper_consumer_config() -> consumer::pull::Config {
     }
 }
 
+/// The policy fields NATS refuses to change on an existing consumer.
+const IMMUTABLE_POLICY_FIELDS: usize = 2;
+
 /// The settings of a durable consumer that its readers depend on, compared
-/// field by field so a drifted consumer names what drifted.
-fn policy_fields(config: &consumer::Config) -> [(&'static str, String); 7] {
+/// field by field so a drifted consumer names what drifted. The first
+/// [`IMMUTABLE_POLICY_FIELDS`] cannot be updated in place, and come first so
+/// a consumer that drifted in both kinds reports the one only recreating it
+/// fixes.
+fn policy_fields(config: &consumer::Config) -> [(&'static str, String); 8] {
     [
-        ("filter_subject", config.filter_subject.clone()),
         ("deliver_policy", format!("{:?}", config.deliver_policy)),
         ("ack_policy", format!("{:?}", config.ack_policy)),
+        ("filter_subject", config.filter_subject.clone()),
         ("ack_wait", format!("{:?}", config.ack_wait)),
         ("max_deliver", config.max_deliver.to_string()),
         ("max_ack_pending", config.max_ack_pending.to_string()),
         ("backoff", format!("{:?}", config.backoff)),
+        ("headers_only", config.headers_only.to_string()),
     ]
 }
 
@@ -148,15 +173,25 @@ pub fn consumer_drift(
 ) -> Result<(), TopologyError> {
     let expected = policy_fields(&expected.clone().into_consumer_config());
     let actual = policy_fields(actual);
-    for ((field, expected), (_, actual)) in expected.into_iter().zip(actual) {
-        if expected != actual {
-            return Err(TopologyError::ConsumerDrifted {
+    for (index, ((field, expected), (_, actual))) in expected.into_iter().zip(actual).enumerate() {
+        if expected == actual {
+            continue;
+        }
+        return Err(if index < IMMUTABLE_POLICY_FIELDS {
+            TopologyError::ConsumerNeedsRecreate {
                 consumer,
                 field,
                 expected,
                 actual,
-            });
-        }
+            }
+        } else {
+            TopologyError::ConsumerDrifted {
+                consumer,
+                field,
+                expected,
+                actual,
+            }
+        });
     }
     Ok(())
 }
@@ -178,6 +213,7 @@ async fn open_consumer(
     match (consumer_drift(name, &config, &opened.cached_info().config), drift) {
         (Ok(()), _) => Ok(opened),
         (Err(error), ConsumerDrift::Refuse) => Err(error),
+        (Err(error @ TopologyError::ConsumerNeedsRecreate { .. }), ConsumerDrift::Update) => Err(error),
         (Err(error), ConsumerDrift::Update) => {
             tracing::warn!(%error, "updating a drifted consumer");
             stream
@@ -188,15 +224,41 @@ async fn open_consumer(
     }
 }
 
-fn last_delivery_bucket(policy: &RedeliveryPolicy) -> kv::Config {
+/// Last-delivery records never expire: a record is the only evidence of an
+/// exhausted delivery when its advisory is lost, so it lives until the
+/// sweeper closes the attempt or drops the record as stale.
+fn last_delivery_bucket() -> kv::Config {
     kv::Config {
         bucket: FILES_LAST_DELIVERY_BUCKET.to_owned(),
         history: 1,
-        max_age: policy
-            .budget()
-            .as_duration()
-            .saturating_mul(LAST_DELIVERY_RECORD_BUDGETS),
         ..Default::default()
+    }
+}
+
+/// Opens the last-delivery bucket, and makes a bucket created with an age
+/// limit keep its records.
+async fn open_last_deliveries(js: &jetstream::Context, drift: ConsumerDrift) -> Result<kv::Store, TopologyError> {
+    let store = ensure_bucket(js, last_delivery_bucket()).await?;
+    let mut config = store.stream.cached_info().config.clone();
+    if config.max_age.is_zero() {
+        return Ok(store);
+    }
+    match drift {
+        ConsumerDrift::Refuse => Err(TopologyError::RecordsExpire {
+            bucket: FILES_LAST_DELIVERY_BUCKET,
+            max_age: config.max_age,
+        }),
+        ConsumerDrift::Update => {
+            tracing::warn!(max_age = ?config.max_age, "removing the last-delivery bucket's age limit");
+            config.max_age = Duration::ZERO;
+            js.update_stream(&config)
+                .await
+                .map_err(|error| TopologyError::BucketUpdate {
+                    bucket: FILES_LAST_DELIVERY_BUCKET,
+                    reason: error.to_string(),
+                })?;
+            Ok(store)
+        }
     }
 }
 
@@ -247,7 +309,7 @@ pub async fn open_worker(
         drift,
     )
     .await?;
-    let last_deliveries = ensure_bucket(js, last_delivery_bucket(policy)).await?;
+    let last_deliveries = open_last_deliveries(js, drift).await?;
     Ok(WorkerTopology {
         consumer,
         last_deliveries,
@@ -312,7 +374,7 @@ pub async fn open_sweeper(
         },
     )
     .await?;
-    let last_deliveries = ensure_bucket(js, last_delivery_bucket(policy)).await?;
+    let last_deliveries = open_last_deliveries(js, drift).await?;
     let object_stream = js
         .get_stream(format!("{OBJECT_STREAM_PREFIX}{FILES_OBJECT_BUCKET}"))
         .await

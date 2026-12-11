@@ -86,9 +86,6 @@ pub const ACK_WAIT: Duration = Duration::from_secs(60);
 /// worker and the sweeper.
 pub const BUDGET_MARGIN: Duration = Duration::from_secs(60);
 
-/// How many budgets a last-delivery record outlives its attempt by.
-pub const LAST_DELIVERY_RECORD_BUDGETS: u32 = 4;
-
 /// The part of a delivery's ack wait kept for recording its outcome: fetching
 /// and storing must finish before `ack_wait - DELIVERY_RECORD_RESERVE` so the
 /// worker settles a delivery before JetStream hands it to another worker.
