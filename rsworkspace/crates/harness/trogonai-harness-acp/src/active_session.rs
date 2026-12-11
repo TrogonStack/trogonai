@@ -311,6 +311,15 @@ pub struct ActiveSessionState {
     /// Keeps the provider's prompt cache warm while the session is idle,
     /// when the `prompt_cache_keepalive` setting asks for it.
     pub cache_keepalive: crate::prompt::cache_keepalive::CacheKeepAlive,
+    /// The prompt this session's turns are built from in place of the
+    /// launch's, when the host that embeds the session set one.
+    pub prompt_policy: Rc<RefCell<Option<trogonai_harness_config::PromptPolicy>>>,
+    /// What sees, and may replace, this session's model requests in place of
+    /// the launch's hook, when the host that embeds the session set one.
+    pub model_call_hook: Rc<RefCell<Option<Arc<dyn trogonai_harness_agent::model_call_hook::ModelCallHook>>>>,
+    /// Whether the host that embeds this session turned off the call that
+    /// names it, whatever the `session_titles` setting says.
+    pub title_call_off: Rc<Cell<bool>>,
 }
 
 impl std::fmt::Debug for ActiveSessionState {
@@ -636,6 +645,9 @@ impl ActiveSessionState {
             earlier_sessions: Rc::default(),
             last_turn_request: Default::default(),
             cache_keepalive: Default::default(),
+            prompt_policy: Rc::default(),
+            model_call_hook: Rc::default(),
+            title_call_off: Rc::default(),
         }
     }
 

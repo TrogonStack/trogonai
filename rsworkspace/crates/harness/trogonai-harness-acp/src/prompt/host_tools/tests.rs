@@ -223,6 +223,40 @@ fn native_registry_adds_shell_when_native_tools_are_allowed() {
 }
 
 #[test]
+fn a_launch_of_composed_tools_only_offers_nothing_beside_them() {
+    let mut state = crate::fixture::server_state_over(OfflineTransport, Collected::default());
+    std::rc::Rc::get_mut(&mut state.cfg)
+        .expect("the launch is not shared yet")
+        .composed_tools_only = true;
+    state.active_session = Some(active_session());
+    let clock: Arc<dyn trogonai_harness_host::Clock> = Arc::new(trogonai_harness_host::memory::FixedClock::new());
+    let timer: Arc<dyn trogonai_harness_host::Timer> = Arc::new(trogonai_harness_host::memory::FixedTimer::on(
+        trogonai_harness_host::memory::FixedClock::new(),
+    ));
+    state.connection.borrow_mut().subagent_store = Some(
+        crate::prompt::subagent_test_support::test_subagent_session_store(&clock, &timer),
+    );
+    let handles = state.prompt_handles().expect("a session to run in");
+    let provider = Arc::clone(&handles.subagent_provider);
+    let composed: Vec<String> = handles
+        .cfg
+        .active_tools()
+        .tools()
+        .map(|tool| tool.spec().name.as_str().to_owned())
+        .collect();
+
+    let active = ActiveToolSet::for_turn(&handles, Some(&provider)).expect("active tools");
+
+    let offered: Vec<String> = active
+        .registry
+        .tools()
+        .map(|tool| tool.spec().name.as_str().to_owned())
+        .collect();
+    assert_eq!(composed, offered);
+    assert!(active.native_mcp.is_none());
+}
+
+#[test]
 fn tool_call_params_keep_the_wire_key_order() {
     let input: serde_json::Value = serde_json::from_str(r#"{"a":1}"#).expect("input literal");
     let params = tool_call_params("s-1", "c-1", "lookup", input);

@@ -779,6 +779,7 @@ pub async fn run_with_permission_dispatch(
         turn_tokens: context.config().turn_tokens,
         // A child's spend is not counted against its parent session's ceiling.
         session_tokens: trogonai_harness_config::MaxSessionTokens::Unbounded,
+        history: crate::runtime_config::HistoryStrategy::default(),
         tool_progress: crate::runtime_config::ToolProgressPolicy::default(),
         settings: settled_settings,
         cancel: context.cancel().clone(),
@@ -1018,6 +1019,8 @@ pub async fn run_with_permission_dispatch(
         context: TraceContext::default(),
         steering: Some(&mut steering_boundary),
         subagent_status_renderer: None,
+        model_call: None,
+        adoptions: None,
     };
 
     let turn_run = TurnRun {

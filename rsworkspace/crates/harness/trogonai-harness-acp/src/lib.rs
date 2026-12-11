@@ -16,6 +16,7 @@
 )]
 
 pub mod active_session;
+pub mod adopted_transcripts;
 #[cfg(test)]
 mod capability_conformance_tests;
 pub mod checkpoint_context;

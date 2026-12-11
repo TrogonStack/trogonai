@@ -152,6 +152,8 @@ pub enum Kind {
     ReplyUsageRecorded,
     /// The task contract the session is held to, its baseline and the claims spent.
     TaskContractRecorded,
+    /// A model call the provider accepted was sent a replaced transcript.
+    TranscriptAdopted,
     /// A turn was cut off, and what was left of it was kept.
     RecoveryCheckpointSet,
     /// What was left of a cut-off turn is no longer wanted.
@@ -176,6 +178,7 @@ impl Kind {
             Self::UsageCheckpointed => "usage_checkpointed",
             Self::ReplyUsageRecorded => "reply_usage",
             Self::TaskContractRecorded => "task_contract",
+            Self::TranscriptAdopted => "transcript_adopted",
             Self::RecoveryCheckpointSet => "recovery_checkpoint_set",
             Self::RecoveryCheckpointCleared => "recovery_checkpoint_cleared",
             Self::StateReplacementStarted => "state_replacement_started",
@@ -195,6 +198,7 @@ impl Kind {
             "usage_checkpointed" => Some(Self::UsageCheckpointed),
             "reply_usage" => Some(Self::ReplyUsageRecorded),
             "task_contract" => Some(Self::TaskContractRecorded),
+            "transcript_adopted" => Some(Self::TranscriptAdopted),
             "recovery_checkpoint_set" => Some(Self::RecoveryCheckpointSet),
             "recovery_checkpoint_cleared" => Some(Self::RecoveryCheckpointCleared),
             "state_replacement_started" => Some(Self::StateReplacementStarted),
@@ -388,6 +392,8 @@ pub enum Event {
     ReplyUsageRecorded(crate::reply_usage::ReplyUsage),
     /// A snapshot of the task contract the session is held to.
     TaskContractRecorded(Box<crate::task_contract::TaskContractRecord>),
+    /// The transcript an accepted model call was sent in place of the assembled one.
+    TranscriptAdopted(Box<crate::adopted_transcript::AdoptedTranscriptRecord>),
     /// A turn was cut off, and what was left of it was kept.
     RecoveryCheckpointSet(Box<RecoveryCheckpointSet>),
     /// What was left of a cut-off turn is no longer wanted.
@@ -426,6 +432,7 @@ impl Event {
             Self::UsageCheckpointed(_) => Kind::UsageCheckpointed,
             Self::ReplyUsageRecorded(_) => Kind::ReplyUsageRecorded,
             Self::TaskContractRecorded(_) => Kind::TaskContractRecorded,
+            Self::TranscriptAdopted(_) => Kind::TranscriptAdopted,
             Self::RecoveryCheckpointSet(_) => Kind::RecoveryCheckpointSet,
             Self::RecoveryCheckpointCleared => Kind::RecoveryCheckpointCleared,
             Self::StateReplacementStarted(_) => Kind::StateReplacementStarted,
@@ -643,7 +650,9 @@ pub fn encode_frame(envelope: &Envelope) -> Result<String, EventLogError> {
 
 fn event_requirement(event: &Event) -> crate::format_requirement::FormatRequirement {
     match event {
-        Event::ReplyUsageRecorded(_) | Event::TaskContractRecorded(_) => FormatRequirement::ExtendedExecution,
+        Event::ReplyUsageRecorded(_) | Event::TaskContractRecorded(_) | Event::TranscriptAdopted(_) => {
+            FormatRequirement::ExtendedExecution
+        }
         Event::HistoryTurnCommitted(payload) => FormatRequirement::turn(&payload.turn),
         Event::RecoveryCheckpointSet(payload) => FormatRequirement::checkpoint(&payload.checkpoint),
         // A `preferences` object has long been allowed a provider, so a
@@ -1113,7 +1122,10 @@ fn reduce_replacement(
     if start.reason == ReplacementReason::LogCompaction && commit_envelope.timestamp != prior.updated_at {
         return Err(EventLogError::InvalidReplacement);
     }
-    if !replaced.reply_usage.retains(&prior.reply_usage) || !replaced.task_contract.retains(&prior.task_contract) {
+    if !replaced.reply_usage.retains(&prior.reply_usage)
+        || !replaced.task_contract.retains(&prior.task_contract)
+        || !replaced.adopted_transcript.retains(&prior.adopted_transcript)
+    {
         return Err(EventLogError::InvalidReplacement);
     }
 
@@ -1159,6 +1171,7 @@ fn apply_delta(
                 total_output_tokens: 0,
                 reply_usage: Default::default(),
                 task_contract: Default::default(),
+                adopted_transcript: Default::default(),
                 permission_state: SessionPermissions::new(),
                 last_subagent_work_id: None,
                 subagent_child: payload.subagent_child,
@@ -1258,6 +1271,11 @@ fn apply_to(state: &mut DurableSessionState, timestamp: UnixMillis, event: Event
             state.updated_at = timestamp;
             Ok(())
         }
+        Event::TranscriptAdopted(record) => {
+            state.adopted_transcript.record(*record);
+            state.updated_at = timestamp;
+            Ok(())
+        }
         Event::UsageCheckpointed(UsageCheckpointed) => {
             state.updated_at = timestamp;
             Ok(())
@@ -1314,6 +1332,7 @@ fn validate_envelope(envelope: &Envelope) -> Result<(), EventLogError> {
         Event::WorkspaceRebound(_)
         | Event::ReplyUsageRecorded(_)
         | Event::TaskContractRecorded(_)
+        | Event::TranscriptAdopted(_)
         | Event::UsageCheckpointed(UsageCheckpointed)
         | Event::RecoveryCheckpointCleared => Ok(()),
         Event::HistoryTurnCommitted(payload) => {
@@ -1424,6 +1443,7 @@ fn push_payload(out: &mut String, event: &Event) -> Result<(), EventLogError> {
         }
         Event::ReplyUsageRecorded(reply) => out.push_str(&reply.json().to_string()),
         Event::TaskContractRecorded(record) => out.push_str(&record.json().to_string()),
+        Event::TranscriptAdopted(record) => out.push_str(&record.json().to_string()),
         Event::UsageCheckpointed(UsageCheckpointed) => out.push_str("{\"usage\":null}"),
         Event::RecoveryCheckpointSet(payload) => {
             out.push_str("{\"checkpoint\":");
@@ -1616,6 +1636,9 @@ fn parse_payload(kind: Kind, value: &Value) -> Result<Event, EventLogError> {
         )),
         Kind::TaskContractRecorded => Ok(Event::TaskContractRecorded(Box::new(
             crate::task_contract::TaskContractRecord::parse(value).ok_or(EventLogError::InvalidFrame)?,
+        ))),
+        Kind::TranscriptAdopted => Ok(Event::TranscriptAdopted(Box::new(
+            crate::adopted_transcript::AdoptedTranscriptRecord::parse(value).ok_or(EventLogError::InvalidFrame)?,
         ))),
         Kind::UsageCheckpointed => {
             exact_object(value, &["usage"]).map_err(|_| EventLogError::InvalidFrame)?;

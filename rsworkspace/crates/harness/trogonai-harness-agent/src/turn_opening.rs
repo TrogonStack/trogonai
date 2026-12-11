@@ -4,16 +4,15 @@ use trogonai_harness_gateway::capabilities::{Cancelled, CancelledError, Capabili
 use trogonai_harness_host::{TraceContext, Tracer, trace_event};
 use trogonai_harness_permissions::SessionGrants;
 use trogonai_harness_session::history_messages::{
-    HistoryBudget, append_execution_memory_messages_with_steering, append_history_messages_budgeted_with_steering,
+    append_execution_memory_messages_with_steering, append_history_messages_budgeted_with_steering,
 };
 use trogonai_harness_types::Message;
 use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind};
 
 use crate::interruption::{interrupted_history_count, partial_text_interrupted_closures};
-use crate::prompt_context::history_context_budget_tokens;
 use crate::prompt_queue::QueuedPrompt;
 use crate::request_shape::requires_resolved_request_capabilities;
-use crate::runtime_config::RuntimeConfig;
+use crate::runtime_config::{HistoryStrategy, RuntimeConfig};
 use crate::runtime_deps::SurfaceContext;
 use crate::runtime_execution_memory::restored_steering_message;
 use crate::telemetry::{history_turn_kinds, message_roles};
@@ -202,7 +201,8 @@ impl TurnOpening {
                 &mut within_turn_suffix,
             );
         }
-        let history_messages = Self::project_history(runtime, job, &capabilities, &stable_prefix, context);
+        let history_messages =
+            Self::project_history(runtime, job, &capabilities, config.history, &stable_prefix, context);
         // The listing is the same every turn of a session: an earlier turn still in
         // history already shows it, and history replays exactly what was sent so the
         // provider's cached prefix still matches. A shed that drops it puts it back.
@@ -276,6 +276,7 @@ impl TurnOpening {
         runtime: &TurnOpeningRuntime<'_>,
         job: &QueuedPrompt,
         capabilities: &Capabilities,
+        strategy: HistoryStrategy,
         stable_prefix: &[Message],
         context: TraceContext,
     ) -> Vec<Message> {
@@ -296,7 +297,7 @@ impl TurnOpening {
         append_history_messages_budgeted_with_steering(
             &mut history_messages,
             &job.history,
-            HistoryBudget::of_tokens(history_context_budget_tokens(capabilities)),
+            strategy.opening_budget(capabilities),
             restored_steering_message,
         );
 

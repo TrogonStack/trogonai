@@ -15367,6 +15367,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogonai-harness-freehand"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "futures-executor",
+ "futures-util",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "trogonai-harness-acp",
+ "trogonai-harness-agent",
+ "trogonai-harness-cli",
+ "trogonai-harness-config",
+ "trogonai-harness-contracts",
+ "trogonai-harness-gateway",
+ "trogonai-harness-host",
+ "trogonai-harness-host-native",
+ "trogonai-harness-session",
+ "trogonai-harness-style",
+ "trogonai-harness-types",
+]
+
+[[package]]
 name = "trogonai-harness-gateway"
 version = "0.0.1"
 dependencies = [
@@ -15696,6 +15719,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogonai-harness-pi"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "futures-executor",
+ "futures-util",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "trogonai-harness-acp",
+ "trogonai-harness-agent",
+ "trogonai-harness-cli",
+ "trogonai-harness-config",
+ "trogonai-harness-contracts",
+ "trogonai-harness-gateway",
+ "trogonai-harness-host",
+ "trogonai-harness-host-native",
+ "trogonai-harness-session",
+ "trogonai-harness-style",
+ "trogonai-harness-types",
+]
+
+[[package]]
 name = "trogonai-harness-process-tool"
 version = "0.0.1"
 dependencies = [
@@ -15901,6 +15947,28 @@ dependencies = [
  "trogonai-harness-host",
  "trogonai-harness-host-native",
  "trogonai-harness-text",
+ "trogonai-harness-tooling",
+ "trogonai-harness-types",
+]
+
+[[package]]
+name = "trogonai-harness-style"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "futures-executor",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "trogonai-harness-acp",
+ "trogonai-harness-agent",
+ "trogonai-harness-config",
+ "trogonai-harness-contracts",
+ "trogonai-harness-gateway",
+ "trogonai-harness-host",
+ "trogonai-harness-host-native",
+ "trogonai-harness-output",
+ "trogonai-harness-permissions",
  "trogonai-harness-tooling",
  "trogonai-harness-types",
 ]

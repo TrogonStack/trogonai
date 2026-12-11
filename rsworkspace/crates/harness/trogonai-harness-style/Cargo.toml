@@ -1,0 +1,40 @@
+[package]
+name = "trogonai-harness-style"
+description = "Composing agent styles in code: the style itself, the launch it composes, and the pieces styles share."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[dependencies]
+async-trait = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+trogonai-harness-acp = { workspace = true }
+trogonai-harness-agent = { workspace = true }
+trogonai-harness-config = { workspace = true }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-gateway = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-output = { workspace = true }
+trogonai-harness-tooling = { workspace = true }
+trogonai-harness-types = { workspace = true }
+
+[dev-dependencies]
+futures-executor = { workspace = true }
+tempfile = { workspace = true }
+trogonai-harness-host = { workspace = true, features = ["memory"] }
+trogonai-harness-host-native = { workspace = true }
+trogonai-harness-permissions = { workspace = true }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values(any()))'] }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+expect_used = "deny"
+panic = "deny"
+unwrap_used = "deny"

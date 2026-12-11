@@ -74,7 +74,7 @@ pub fn maybe_start_acp_title_task(
     if cfg!(test) || cfg!(target_arch = "wasm32") {
         return;
     }
-    if !connection.session_titles || recovery {
+    if !connection.session_titles || recovery || session.title_call_off.get() {
         return;
     }
     if session.title_task.is_running() {

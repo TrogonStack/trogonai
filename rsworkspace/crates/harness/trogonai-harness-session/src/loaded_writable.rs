@@ -74,6 +74,8 @@ pub enum SessionUpdate {
     ReplyUsageRecorded(crate::reply_usage::ReplyUsage),
     /// A snapshot of the task contract the session is held to.
     TaskContractRecorded(Box<crate::task_contract::TaskContractRecord>),
+    /// The transcript an accepted model call was sent in place of the assembled one.
+    TranscriptAdopted(Box<crate::adopted_transcript::AdoptedTranscriptRecord>),
     /// Preferences changed beside the log.
     PreferencesChanged(PreferencesChanged),
     /// The session moved to another project.
@@ -355,6 +357,28 @@ impl LoadedWritableSession {
                     .append(timestamp_ms, ConversationEvent::TaskContract(record))
                     .await?;
                 self.state.task_contract = next;
+                self.state.updated_at = UnixMillis::new(timestamp_ms);
+                self.position.through_seq =
+                    NonZeroU64::new(self.conversation_writer.last_seq()).unwrap_or(NonZeroU64::MIN);
+                self.position.through_event_log_bytes =
+                    NonZeroU64::new(self.conversation_writer.committed_bytes()).unwrap_or(NonZeroU64::MIN);
+                self.freshly_started = false;
+                Ok(self.position)
+            }
+            SessionUpdate::TranscriptAdopted(record) => {
+                let mut next = self.state.adopted_transcript.clone();
+                if !next.record((*record).clone()) {
+                    return Ok(self.position);
+                }
+                crate::conversation_storage::ensure_conversation_format_requirement(
+                    self.log.store(),
+                    crate::format_requirement::FormatRequirement::ExtendedExecution,
+                )
+                .await?;
+                self.conversation_writer
+                    .append(timestamp_ms, ConversationEvent::TranscriptAdopted(record))
+                    .await?;
+                self.state.adopted_transcript = next;
                 self.state.updated_at = UnixMillis::new(timestamp_ms);
                 self.position.through_seq =
                     NonZeroU64::new(self.conversation_writer.last_seq()).unwrap_or(NonZeroU64::MIN);
@@ -767,6 +791,7 @@ impl LoadedWritableSession {
         }
         if !state.reply_usage.retains(&self.state.reply_usage)
             || !state.task_contract.retains(&self.state.task_contract)
+            || !state.adopted_transcript.retains(&self.state.adopted_transcript)
         {
             return Err(LoadedWritableError::Metadata(SessionMetadataError::Invalid));
         }
@@ -1006,6 +1031,14 @@ async fn create_conversation_session_inner(
             .append(
                 initial_state.updated_at.as_millis(),
                 ConversationEvent::TaskContract(Box::new(record.clone())),
+            )
+            .await?;
+    }
+    if let Some(record) = initial_state.adopted_transcript.current() {
+        conversation_writer
+            .append(
+                initial_state.updated_at.as_millis(),
+                ConversationEvent::TranscriptAdopted(Box::new(record.clone())),
             )
             .await?;
     }

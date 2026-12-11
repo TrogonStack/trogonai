@@ -1,0 +1,45 @@
+[package]
+name = "trogonai-harness-pi"
+description = "The Pi harness style: read, bash, edit and write, a short prompt, and history summarized near the end of the window."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[[bin]]
+name = "trogonai-pi"
+path = "src/main.rs"
+
+[dependencies]
+futures-executor = { workspace = true }
+thiserror = { workspace = true }
+trogonai-harness-acp = { workspace = true }
+trogonai-harness-agent = { workspace = true }
+trogonai-harness-cli = { workspace = true }
+trogonai-harness-config = { workspace = true }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-style = { workspace = true }
+
+[dev-dependencies]
+async-trait = { workspace = true }
+futures-util = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+trogonai-harness-cli = { workspace = true, features = ["test-support"] }
+trogonai-harness-gateway = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-host-native = { workspace = true }
+trogonai-harness-session = { workspace = true }
+trogonai-harness-types = { workspace = true }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values(any()))'] }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+expect_used = "deny"
+panic = "deny"
+unwrap_used = "deny"

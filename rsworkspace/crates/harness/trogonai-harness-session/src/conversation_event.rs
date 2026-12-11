@@ -290,6 +290,8 @@ pub enum ConversationEvent {
     ReplyUsage(crate::reply_usage::ReplyUsage),
     /// The task contract the session is held to, its baseline and the claims spent.
     TaskContract(Box<crate::task_contract::TaskContractRecord>),
+    /// The transcript an accepted model call was sent in place of the assembled one.
+    TranscriptAdopted(Box<crate::adopted_transcript::AdoptedTranscriptRecord>),
     /// Runtime-authored context, never user steering.
     ContextState(ConversationContextState),
     /// A person spoke.
@@ -535,6 +537,7 @@ fn transition_envelope(envelope: &ConversationEnvelope) -> ConversationTransitio
             ConversationEvent::ComponentPublication => ConversationTransitionEvent::ComponentPublication,
             ConversationEvent::ReplyUsage(_) => ConversationTransitionEvent::ReplyUsage,
             ConversationEvent::TaskContract(_) => ConversationTransitionEvent::TaskContract,
+            ConversationEvent::TranscriptAdopted(_) => ConversationTransitionEvent::TranscriptAdopted,
             ConversationEvent::ContextState(_)
             | ConversationEvent::ExternalObservation(_)
             | ConversationEvent::ExternalObservations(_) => ConversationTransitionEvent::ContextState,
@@ -860,7 +863,8 @@ fn validate_event_shape(event: &ConversationEvent, schema_version: u8) -> Result
         }
         ConversationEvent::ComponentPublication
         | ConversationEvent::ReplyUsage(_)
-        | ConversationEvent::TaskContract(_) => {
+        | ConversationEvent::TaskContract(_)
+        | ConversationEvent::TranscriptAdopted(_) => {
             if schema_version < 2 {
                 return Err(ConversationEventError::InvalidFrame);
             }
@@ -1074,6 +1078,7 @@ fn event_json(event: &ConversationEvent) -> Value {
         ConversationEvent::ComponentPublication => ("component_publication", Value::Object(Map::new())),
         ConversationEvent::ReplyUsage(reply) => ("reply_usage", reply.json()),
         ConversationEvent::TaskContract(record) => ("task_contract", record.json()),
+        ConversationEvent::TranscriptAdopted(record) => ("transcript_adopted", record.json()),
         ConversationEvent::User(user) => ("user", user_json(user)),
         ConversationEvent::Assistant(assistant) => ("assistant", assistant_json(assistant)),
         ConversationEvent::ToolCall(call) => ("tool_call", tool_call_json(call)),
@@ -1426,6 +1431,10 @@ fn parse_event(value: &Value, schema_version: u8) -> Result<ConversationEvent, C
         ),
         "task_contract" if schema_version >= 2 => ConversationEvent::TaskContract(Box::new(
             crate::task_contract::TaskContractRecord::parse(payload).ok_or(ConversationEventError::InvalidFrame)?,
+        )),
+        "transcript_adopted" if schema_version >= 2 => ConversationEvent::TranscriptAdopted(Box::new(
+            crate::adopted_transcript::AdoptedTranscriptRecord::parse(payload)
+                .ok_or(ConversationEventError::InvalidFrame)?,
         )),
         "external_observation" if schema_version == 4 => ConversationEvent::ExternalObservation(
             serde_json::from_value(payload.clone()).map_err(|_| ConversationEventError::InvalidFrame)?,
