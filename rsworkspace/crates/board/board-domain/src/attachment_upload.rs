@@ -193,17 +193,22 @@ fn ticket_to_proto(ticket: &UploadTicket) -> v1::UploadStarted {
 }
 
 fn ticket_from_proto(started: &v1::UploadStarted) -> Result<UploadTicket, UploadError> {
+    let uploader = started
+        .uploader
+        .as_option()
+        .and_then(principal_from_proto)
+        .ok_or(UploadError::Invalid("upload uploader"))?;
+    let mut attachment = started
+        .attachment
+        .as_option()
+        .cloned()
+        .ok_or(UploadError::Invalid("upload attachment"))?;
+    if !attachment.uploader.is_set() {
+        attachment.uploader = principal_to_proto(&uploader).into();
+    }
     Ok(UploadTicket {
-        attachment: started
-            .attachment
-            .as_option()
-            .cloned()
-            .ok_or(UploadError::Invalid("upload attachment"))?,
-        uploader: started
-            .uploader
-            .as_option()
-            .and_then(principal_from_proto)
-            .ok_or(UploadError::Invalid("upload uploader"))?,
+        attachment,
+        uploader,
         proof: started
             .proof
             .as_slice()

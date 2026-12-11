@@ -15,6 +15,7 @@ use board_domain::{
 };
 
 pub use board_domain::thread::Attachment;
+use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 use trogonai_proto::board::threads::v1::__buffa::oneof::attachment::Source;
 use trogonai_proto::board::v1::__buffa::oneof::principal::Kind;
@@ -30,6 +31,9 @@ use constants::BLOB_BUCKET;
 pub use constants::{ATTACHMENT_LIMIT, ATTACHMENTS_PER_MESSAGE_LIMIT};
 
 pub use crate::attachment_claims::AttachmentClaims;
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AttachmentError {
@@ -54,6 +58,40 @@ fn principal_to_proto(value: &Principal) -> trogonai_proto::board::v1::Principal
         Principal::Workload(id) => Kind::Workload(Box::new(principal_id(id))),
     };
     trogonai_proto::board::v1::Principal { kind: Some(kind) }
+}
+
+fn principal_from_proto(value: &trogonai_proto::board::v1::Principal) -> Option<Principal> {
+    let id =
+        |id: &trogonai_proto::board::v1::PrincipalId| board_domain::board::PrincipalId::try_from(id.value.clone()).ok();
+    match value.kind.as_ref()? {
+        Kind::Person(value) => id(value).map(Principal::Person),
+        Kind::Workload(value) => id(value).map(Principal::Workload),
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct StoredAttachment {
+    attachment: Attachment,
+    uploader: Principal,
+}
+
+impl StoredAttachment {
+    fn new(mut attachment: Attachment, uploader: Principal) -> Self {
+        attachment.uploader = principal_to_proto(&uploader).into();
+        Self { attachment, uploader }
+    }
+
+    fn into_attachment(mut self) -> Attachment {
+        self.attachment.uploader = principal_to_proto(&self.uploader).into();
+        self.attachment
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum StoredAttachmentRecord {
+    Wrapped(StoredAttachment),
+    Bare(Attachment),
 }
 
 impl Store {
@@ -102,17 +140,18 @@ impl Store {
             uploader: principal_to_proto(&caller.access.principal).into(),
             ..Default::default()
         };
+        let stored = StoredAttachment::new(attachment, caller.access.principal.clone());
         store
             .put(
                 ObjectMetadata {
                     name: key,
-                    description: Some(serde_json::to_string(&attachment)?),
+                    description: Some(serde_json::to_string(&stored)?),
                     ..Default::default()
                 },
                 &mut Cursor::new(bytes),
             )
             .await?;
-        Ok(attachment)
+        Ok(stored.attachment)
     }
 
     pub async fn download_attachment(&self, board: &str, caller: &Caller, id: &str) -> Result<(Attachment, Vec<u8>)> {
@@ -369,6 +408,11 @@ impl Store {
         };
         let stored = attachment_from_info(&source_info)?;
         ensure!(stored.id == id, "attachment record does not match stored bytes");
+        let uploader = stored
+            .uploader
+            .as_option()
+            .and_then(principal_from_proto)
+            .context("attachment record has no uploader")?;
         let bytes = read_blob(source_store, &source_key, source_info.size).await?;
         let destination_store = self.attachment_blobs().await?;
         match attachment_info(destination_store, &destination_key).await {
@@ -388,7 +432,7 @@ impl Store {
             .put(
                 ObjectMetadata {
                     name: destination_key,
-                    description: Some(serde_json::to_string(&stored)?),
+                    description: Some(serde_json::to_string(&StoredAttachment::new(stored, uploader))?),
                     ..Default::default()
                 },
                 &mut Cursor::new(bytes),
@@ -403,8 +447,12 @@ fn missing_attachment(error: &anyhow::Error) -> bool {
 }
 
 fn attachment_from_info(info: &ObjectInfo) -> Result<Attachment> {
-    let attachment: Attachment =
+    let record: StoredAttachmentRecord =
         serde_json::from_str(info.description.as_deref().context("attachment record is missing")?)?;
+    let attachment = match record {
+        StoredAttachmentRecord::Wrapped(stored) => stored.into_attachment(),
+        StoredAttachmentRecord::Bare(attachment) => attachment,
+    };
     ensure!(
         attachment.size == info.size as u64,
         "attachment record does not match stored bytes"

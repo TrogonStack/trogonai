@@ -11,8 +11,8 @@ use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit}
 use trogonai_proto::board::uploads::v1;
 
 use super::{
-    Attachment, AttachmentError, attachment_info, attachment_name, generate_id, media_type, principal_to_proto,
-    valid_attachment_id,
+    Attachment, AttachmentError, StoredAttachment, attachment_info, attachment_name, generate_id, media_type,
+    principal_to_proto, valid_attachment_id,
 };
 use crate::{Store, access::Caller, board_id, handles::now};
 
@@ -208,7 +208,7 @@ impl Store {
         let store = self.attachment_blobs().await?;
         // Separate attempt names keep concurrent payloads immutable before the upload selects one.
         let object_key = format!("{board}/direct/{id}/{}", generate_id()?);
-        let metadata = ticket.attachment.clone();
+        let metadata = StoredAttachment::new(ticket.attachment.clone(), ticket.uploader.clone());
         let object = store
             .put(
                 ObjectMetadata {
