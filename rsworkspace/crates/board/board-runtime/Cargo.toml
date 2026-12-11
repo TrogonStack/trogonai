@@ -57,3 +57,7 @@ tempfile = { workspace = true, optional = true }
 [dev-dependencies]
 tempfile = { workspace = true }
 trogon-decider = { workspace = true, features = ["test-support"] }
+trogon-decider-nats-server = { workspace = true }
+trogon-files-service = { workspace = true }
+trogon-identity-types = { workspace = true }
+trogon-nats = { workspace = true, features = ["test-support"] }

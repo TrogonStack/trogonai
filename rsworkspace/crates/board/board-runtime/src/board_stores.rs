@@ -61,6 +61,15 @@ impl Store {
         self.board_stores.as_ref().map_or(self, |routes| &routes.local)
     }
 
+    /// Whether this board's durable events are in the tenant's own store.
+    /// Peer-routed boards have no trigger consumer yet, so their import
+    /// processing stays disabled until one exists.
+    pub(crate) fn is_tenant_local_board(&self, board: &str) -> bool {
+        self.board_stores
+            .as_ref()
+            .is_none_or(|routes| !routes.peers.contains_key(board))
+    }
+
     /// Selects the store for a request and retains its routes for cross-board commands.
     pub async fn scoped_to_board(&self, board: &str) -> Result<Cow<'_, Store>> {
         if self.board_stores.is_none() {

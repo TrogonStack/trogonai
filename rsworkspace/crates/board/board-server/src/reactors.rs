@@ -7,7 +7,7 @@ use trogon_std::env::{ReadEnv, SystemEnv};
 pub struct Reactors {
     schedules: Schedules,
     watchers: Watchers,
-    attachment_imports: AttachmentImports,
+    attachment_imports: Option<AttachmentImports>,
 }
 impl Reactors {
     pub async fn open(store: &Store) -> Result<Self> {
@@ -34,8 +34,11 @@ impl Reactors {
     }
 
     async fn attachments(&self) -> Result<()> {
-        self.attachment_imports.wake().await?;
-        self.attachment_imports.reconcile().await
+        if let Some(imports) = &self.attachment_imports {
+            imports.wake().await?;
+            imports.reconcile().await?;
+        }
+        Ok(())
     }
 
     async fn scheduled(&self, gateway: &Gateway) -> Result<()> {
@@ -80,3 +83,6 @@ impl Reactors {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

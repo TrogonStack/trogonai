@@ -6,8 +6,9 @@
 //! events are wake-ups, never the source of an outcome.
 
 use std::sync::Arc;
+use std::time::Duration;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use async_nats::jetstream::consumer::{AckPolicy, DeliverPolicy, pull};
 use async_nats::jetstream::{AckKind, Message};
 use board_domain::reactor::{Pending, ReactorDecideError, StepCommand, StepOutcome};
@@ -52,7 +53,7 @@ pub struct AttachmentImports {
     files: SharedFileImportClient,
     connections: SharedConnectionResolver,
     tenant: TenantAccount,
-    enabled: bool,
+    attempt_lease: Duration,
 }
 
 /// The attachment one settle command addresses.
@@ -66,17 +67,19 @@ pub(crate) struct AttachmentSettle<'a> {
 }
 
 impl AttachmentImports {
-    /// Opens the production process manager. It stays inert unless the
-    /// deployment configured the Files principal or connection.
-    pub async fn open(store: &crate::Store, env: &impl ReadEnv) -> Result<Self> {
-        let tenant = TenantAccount::new(store.tenant_id())?;
-        let files = Arc::new(NatsFileImportClient::from_env(store.js.client(), env)?);
-        let connections = Arc::new(ConfiguredConnectionResolver::from_env(env)?);
+    /// Opens the production process manager when the deployment configured
+    /// the Files principal or connection. Returns `None` without creating
+    /// reactor or index state when Files is not configured.
+    pub async fn open(store: &crate::Store, env: &impl ReadEnv) -> Result<Option<Self>> {
         let enabled = env.var(FILES_PRINCIPAL_ENV).is_ok()
             || (env.var(CONNECTION_PROJECT_ENV).is_ok() && env.var(CONNECTION_ID_ENV).is_ok());
-        let mut opened = Self::open_with(store, tenant, files, connections).await?;
-        opened.enabled = enabled;
-        Ok(opened)
+        if !enabled {
+            return Ok(None);
+        }
+        let tenant = TenantAccount::new(store.tenant_id())?;
+        let files = Arc::new(NatsFileImportClient::from_env(store.tenant_store().js.client(), env)?);
+        let connections = Arc::new(ConfiguredConnectionResolver::from_env(env)?);
+        Ok(Some(Self::open_with(store, tenant, files, connections).await?))
     }
 
     /// Opens the process manager over supplied clients, for tests.
@@ -86,9 +89,11 @@ impl AttachmentImports {
         files: SharedFileImportClient,
         connections: SharedConnectionResolver,
     ) -> Result<Self> {
+        let tenant_store = store.tenant_store();
         let reactor =
-            crate::reactors::ProcessManager::open(store, crate::reactors::ReactorKind::AttachmentImports).await?;
-        let index = AttachmentIndex::open(&store.tenant_store().js).await?;
+            crate::reactors::ProcessManager::open(tenant_store, crate::reactors::ReactorKind::AttachmentImports)
+                .await?;
+        let index = AttachmentIndex::open(&tenant_store.js).await?;
         Ok(Self {
             store: store.clone(),
             reactor,
@@ -96,7 +101,7 @@ impl AttachmentImports {
             files,
             connections,
             tenant,
-            enabled: true,
+            attempt_lease: ATTEMPT_LEASE,
         })
     }
 
@@ -109,7 +114,7 @@ impl AttachmentImports {
         message: &str,
         attachment: &Attachment,
     ) -> Result<()> {
-        if !self.enabled || !is_new_provider_attachment(attachment) {
+        if !self.store.is_tenant_local_board(board) || !is_new_provider_attachment(attachment) {
             return Ok(());
         }
         let file_import_id = self.file_import_id(attachment)?;
@@ -127,7 +132,7 @@ impl AttachmentImports {
         attachment: &Attachment,
         revision: u64,
     ) -> Result<()> {
-        if !self.enabled || !is_provider(attachment) {
+        if !self.store.is_tenant_local_board(board) || !is_provider(attachment) {
             return Ok(());
         }
         let file_import_id = self.file_import_id(attachment)?;
@@ -138,11 +143,11 @@ impl AttachmentImports {
     /// Reconcile walks the whole index, then resumes steps whose outcome is
     /// still open. A missing Files event cannot strand an entry.
     pub async fn reconcile(&self) -> Result<()> {
-        if !self.enabled {
-            return Ok(());
-        }
         self.drain_board_events().await?;
         for (key, _, entry) in self.index.entries().await? {
+            if !self.store.is_tenant_local_board(&key.board) {
+                continue;
+            }
             self.reconcile_entry(&key, entry).await?;
         }
         Ok(())
@@ -151,9 +156,6 @@ impl AttachmentImports {
     /// Consumes Files outcome events as wake-ups. Every answer still comes
     /// from `GetFileImport`.
     pub async fn wake(&self) -> Result<()> {
-        if !self.enabled {
-            return Ok(());
-        }
         let stream = match self.store.tenant_store().js.get_stream(FILES_EVENT_STREAM).await {
             Ok(stream) => stream,
             Err(_) => return Ok(()),
@@ -217,7 +219,7 @@ impl AttachmentImports {
             .context("Files event subject has no import id")?;
         FileImportId::parse(file_import_id)?;
         for (key, _, entry) in self.index.entries().await? {
-            if key.file_import_id == file_import_id {
+            if key.file_import_id == file_import_id && self.store.is_tenant_local_board(&key.board) {
                 self.settle_from_query(&key, entry.floor).await?;
             }
         }
@@ -225,6 +227,9 @@ impl AttachmentImports {
     }
 
     async fn reconcile_entry(&self, key: &IndexKey, entry: IndexEntry) -> Result<()> {
+        if !self.store.is_tenant_local_board(&key.board) {
+            return Ok(());
+        }
         let Some((thread, message, attachment)) = self.locate(key).await? else {
             self.index.delete_current(key).await?;
             return Ok(());
@@ -284,7 +289,7 @@ impl AttachmentImports {
             command_id: import_command_id(board, message, attachment, file_import_id).to_string(),
             failures: 0,
             attempt: ulid::Ulid::new().to_string(),
-            lease_until_ms: now.saturating_add(ATTEMPT_LEASE.as_millis() as u64),
+            lease_until_ms: now.saturating_add(self.attempt_lease.as_millis() as u64),
             retry_floor: None,
         };
         match self
@@ -399,7 +404,7 @@ impl AttachmentImports {
             command_id: import_command_id(board, message, attachment_id, step).to_string(),
             failures: 0,
             attempt: ulid::Ulid::new().to_string(),
-            lease_until_ms: now.saturating_add(ATTEMPT_LEASE.as_millis() as u64),
+            lease_until_ms: now.saturating_add(self.attempt_lease.as_millis() as u64),
             retry_floor: Some(chosen_floor),
         };
         match self
@@ -479,13 +484,44 @@ impl AttachmentImports {
         attachment: &Attachment,
         pending: &Pending,
     ) -> Result<()> {
+        let now = crate::clock::clock_ms()?;
+        if pending.lease_until_ms > now {
+            return Ok(());
+        }
+        let replacement = Pending {
+            step: pending.step.clone(),
+            command: pending.command,
+            command_id: pending.command_id.clone(),
+            failures: pending.failures,
+            attempt: ulid::Ulid::new().to_string(),
+            lease_until_ms: now.saturating_add(self.attempt_lease.as_millis() as u64),
+            retry_floor: pending.retry_floor,
+        };
+        let lane = self.reactor.lane(board, &attachment.id).await?;
+        match self
+            .reactor
+            .issue(
+                board,
+                &attachment.id,
+                lane.after.as_deref(),
+                replacement.clone(),
+                Some(&pending.attempt),
+                now,
+            )
+            .await?
+        {
+            Ok(()) => {}
+            Err(ReactorDecideError::InFlight(_) | ReactorDecideError::Settled(_) | ReactorDecideError::Stale) => {
+                return Ok(());
+            }
+        }
         match pending.command {
             StepCommand::ImportAttachment => {
-                self.run_pending_import(board, thread, message, &attachment.id, pending)
+                self.run_pending_import(board, thread, message, &attachment.id, &replacement)
                     .await
             }
             StepCommand::RetryAttachment | StepCommand::AwaitAttachment => {
-                self.run_pending_retry(board, thread, message, &attachment.id, pending)
+                self.run_pending_retry(board, thread, message, &attachment.id, &replacement)
                     .await
             }
             _ => Ok(()),
@@ -832,6 +868,9 @@ impl crate::Store {
         command: &ThreadCommand,
         events: &[ThreadEvent],
     ) -> Result<()> {
+        if !self.is_tenant_local_board(board) {
+            return Ok(());
+        }
         let deleted = match &command.action {
             ThreadAction::Delete { id, .. } => Some(id.as_str()),
             _ => None,
@@ -849,10 +888,9 @@ impl crate::Store {
         if !relevant {
             return Ok(());
         }
-        let imports = AttachmentImports::open(self, &SystemEnv).await?;
-        if !imports.enabled {
+        let Some(imports) = AttachmentImports::open(self, &SystemEnv).await? else {
             return Ok(());
-        }
+        };
         if let Some(id) = deleted {
             if id == command.thread_id {
                 imports.gc_thread(board, &command.thread_id).await?;
@@ -960,37 +998,31 @@ impl crate::Store {
         message: &str,
         attachment: &str,
     ) -> Result<RetryAttachmentOutcome> {
-        let board_state = self.board_state(board).await?;
-        ensure!(board_state.name().is_some(), crate::access::AccessError::Denied);
-        ensure!(
-            board_state
-                .access_summary(&caller.access)
-                .values()
-                .any(|permissions| permissions.contains(&board_domain::board::Permission::Read)),
-            crate::access::AccessError::Denied
-        );
-        let command = ThreadCommand {
-            can_write_locked: false,
-            actor_is_workload: false,
-            actor_profile: None,
-            thread_id: thread.to_owned(),
-            actor: caller.actor(),
-            idempotency_key: None,
-            action: ThreadAction::RetryAttachment {
-                message: message.to_owned(),
-                attachment: attachment.to_owned(),
-            },
-        };
-        let result = self.append_thread(board, &command, None).await?;
-        let saved = result
-            .state
+        let receipt = self
+            .write_message(
+                board,
+                caller,
+                thread,
+                None,
+                ThreadAction::RetryAttachment {
+                    message: message.to_owned(),
+                    attachment: attachment.to_owned(),
+                },
+            )
+            .await?;
+        let through = receipt.cursor.position(board)?;
+        let state = self
+            .read_thread_history_through(board, caller, thread, through)
+            .await?
+            .state;
+        let saved = state
             .message(message)
             .and_then(|message| message.content.as_option())
             .and_then(|content| content.attachments.iter().find(|saved| saved.id == attachment))
             .context("retried attachment is missing")?;
         Ok(RetryAttachmentOutcome {
             floor: saved.retry_floor,
-            revision: result.state.message(message).map_or(0, |message| message.revision),
+            revision: receipt.revision,
         })
     }
 }

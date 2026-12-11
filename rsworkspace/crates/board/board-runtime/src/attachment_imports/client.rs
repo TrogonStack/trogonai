@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
-use buffa::{Message, MessageField, MessageName};
+use buffa::{Enumeration as _, Message, MessageField, MessageName};
 use buffa_types::google::protobuf::Any;
 use trogon_files_domain::domain::{ConnectionResourceName, ProviderFileRef};
 use trogon_std::env::ReadEnv;
@@ -10,6 +10,7 @@ use trogonai_proto::decider::v1::DecideRequest;
 use trogonai_proto::files::imports::v1alpha1::{
     GetFileImportRequest, GetFileImportResponse, ImportFile, RetryFileImport,
 };
+use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
 use uuid::Uuid;
 
 use super::constants::{
@@ -30,6 +31,53 @@ pub(crate) trait FileImportClient: Send + Sync {
 #[async_trait]
 pub(crate) trait ConnectionResolver: Send + Sync {
     async fn resolve(&self, provider: &ProviderFileRef) -> Result<ConnectionResourceName>;
+}
+
+/// A complete `google.rpc.Status` returned by Files under the NATS error
+/// headers. Keeping the decoded status preserves ErrorInfo for callers.
+#[derive(Debug)]
+pub(crate) struct FilesStatusError {
+    pub(crate) subject: String,
+    pub(crate) status: Status,
+}
+
+impl std::fmt::Display for FilesStatusError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "Files returned code {} on '{}': {} ({})",
+            status_code(&self.status),
+            self.subject,
+            self.status.message,
+            status_details(&self.status)
+        )
+    }
+}
+
+impl std::error::Error for FilesStatusError {}
+
+#[derive(Debug, thiserror::Error)]
+#[error("Files returned a malformed status body on '{subject}' with code {code}: {source}")]
+pub(crate) struct FilesStatusDecodeError {
+    subject: String,
+    code: i32,
+    #[source]
+    source: buffa::DecodeError,
+}
+
+fn status_code(status: &Status) -> String {
+    Code::from_i32(status.code).map_or_else(|| status.code.to_string(), |code| format!("{code:?}"))
+}
+
+fn status_details(status: &Status) -> String {
+    status
+        .details
+        .iter()
+        .find_map(|detail| detail.unpack_if::<ErrorInfo>(ErrorInfo::TYPE_URL).ok().flatten())
+        .map_or_else(
+            || "no ErrorInfo".to_owned(),
+            |info| format!("{}: {}", info.domain, info.reason),
+        )
 }
 
 /// Sends Files commands on `files.{kind}.{id}.DeciderService.Decide` and the
@@ -69,8 +117,8 @@ impl NatsFileImportClient {
             .request(self.decide_subject.clone(), request.encode_to_vec().into())
             .await
             .with_context(|| format!("Files command on '{}'", self.decide_subject))?;
-        if let Some(error) = reply_error(&reply) {
-            bail!("Files refused the command on '{}': {error}", self.decide_subject);
+        if let Some(error) = reply_status(&self.decide_subject, &reply)? {
+            return Err(error.into());
         }
         Ok(())
     }
@@ -92,15 +140,11 @@ impl FileImportClient for NatsFileImportClient {
             .request(self.query_subject.clone(), request.encode_to_vec().into())
             .await
             .with_context(|| format!("GetFileImport on '{}'", self.query_subject))?;
-        if let Some(code) = error_code(&reply) {
-            if code == 5 {
+        if let Some(error) = reply_status(&self.query_subject, &reply)? {
+            if error.status.code == Code::NotFound as i32 {
                 return Ok(None);
             }
-            bail!(
-                "GetFileImport on '{}' failed: {}",
-                self.query_subject,
-                reply_error(&reply).unwrap_or_else(|| format!("code {code}"))
-            );
+            return Err(error.into());
         }
         Ok(Some(GetFileImportResponse::decode_from_slice(&reply.payload)?))
     }
@@ -114,19 +158,19 @@ fn error_code(message: &async_nats::Message) -> Option<i32> {
         .and_then(|value| value.as_str().parse().ok())
 }
 
-fn reply_error(message: &async_nats::Message) -> Option<String> {
-    let code = error_code(message)?;
-    let detail = message
-        .headers
-        .as_ref()
-        .and_then(|headers| headers.get("Nats-Service-Error"))
-        .map(|value| value.as_str().to_owned())
-        .unwrap_or_default();
-    Some(if detail.is_empty() {
-        format!("code {code}")
-    } else {
-        format!("code {code}: {detail}")
-    })
+fn reply_status(subject: &str, message: &async_nats::Message) -> Result<Option<FilesStatusError>> {
+    let Some(code) = error_code(message) else {
+        return Ok(None);
+    };
+    let status = Status::decode_from_slice(&message.payload).map_err(|source| FilesStatusDecodeError {
+        subject: subject.to_owned(),
+        code,
+        source,
+    })?;
+    Ok(Some(FilesStatusError {
+        subject: subject.to_owned(),
+        status,
+    }))
 }
 
 /// One configured connection for every provider account. Deployments that

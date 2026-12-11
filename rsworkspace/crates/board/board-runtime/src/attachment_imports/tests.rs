@@ -1,14 +1,25 @@
 //! Tests for the attachment import process manager.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use board_domain::board::{AccessContext, BoardAction, Permission, Principal};
+use board_domain::board::{AccessContext, BoardAction, Grant, Grantee, Permission, Principal};
 use board_domain::reactor::{ReactorEventCase, v1 as reactor_v1};
 use board_domain::thread::{Attachment, Content, Labels, ThreadAction, ThreadCommand, ThreadState};
 use buffa::{MessageField, MessageName};
-use trogon_files_domain::domain::{ConnectionResourceName, FileImportId, ProviderFileRef, TenantAccount};
+use trogon_decider_nats::JetStreamStore;
+use trogon_decider_nats_server::{CommandEndpoint, SubjectPrefix, TenantPosition};
+use trogon_files_domain::domain::{ConnectionResourceName, FileImportId, ProviderFileRef, RequesterRef, TenantAccount};
+use trogon_files_domain::{FileImportAuthorizer, FilesPrincipals};
+use trogon_files_service::host::FilesHost;
+use trogon_files_service::reader::FileImportReader;
+use trogon_files_service::redelivery::RedeliveryPolicy;
+use trogon_files_service::serve::FilesServer;
+use trogon_files_service::subjects::FileImportSubjects;
+use trogon_files_service::topology;
+use trogon_identity_types::PrincipalId;
+use trogon_std::env::ReadEnv;
 use trogonai_proto::board::threads::v1::__buffa::oneof::attachment::Source;
 use trogonai_proto::board::threads::v1::{AttachmentAvailability, ProviderSource};
 use trogonai_proto::files::imports::v1alpha1::{
@@ -22,9 +33,9 @@ use trogonai_proto::files::types_v1alpha1::{
 };
 use uuid::Uuid;
 
-use super::client::{ConnectionResolver, FileImportClient};
+use super::client::{ConnectionResolver, FileImportClient, FilesStatusError, NatsFileImportClient};
 use super::index::{FloorWrite, IndexKey};
-use super::{AttachmentImports, AttachmentSettle, is_decisive};
+use super::{AttachmentImports, AttachmentSettle, is_decisive, provider_source};
 use crate::Store;
 use crate::access::Caller;
 use crate::attachment_claims::AttachmentClaims;
@@ -37,6 +48,14 @@ const THREAD: &str = "thr-01jd0000000000000000000b01";
 const OTHER_THREAD: &str = "thr-01jd0000000000000000000b02";
 const ATTACHMENT: &str = "attachment-a";
 const OTHER_ATTACHMENT: &str = "attachment-b";
+
+struct TestEnv(BTreeMap<String, String>);
+
+impl ReadEnv for TestEnv {
+    fn var(&self, key: &str) -> Result<String, std::env::VarError> {
+        self.0.get(key).cloned().ok_or(std::env::VarError::NotPresent)
+    }
+}
 
 fn caller() -> Caller {
     Caller {
@@ -587,7 +606,8 @@ async fn a_retry_over_a_stored_or_pending_import_sends_no_retry_command() {
 
 #[tokio::test]
 async fn reconcile_settles_an_entry_without_an_event_and_resumes_a_crashed_step() {
-    let (_server, store, who, imports, files) = harness().await;
+    let (_server, store, who, mut imports, files) = harness().await;
+    imports.attempt_lease = std::time::Duration::ZERO;
     let attachment = provider_attachment(ATTACHMENT, "F1");
     add_attachment(&store, &who, BOARD, THREAD, &attachment).await;
     let import_id = file_import_id("F1").to_string();
@@ -640,6 +660,67 @@ async fn reconcile_settles_an_entry_without_an_event_and_resumes_a_crashed_step(
 }
 
 #[tokio::test]
+async fn reconcile_leaves_a_pending_step_inside_its_lease_alone() {
+    let (_server, store, who, imports, files) = harness().await;
+    let attachment = provider_attachment(ATTACHMENT, "F1");
+    add_attachment(&store, &who, BOARD, THREAD, &attachment).await;
+    files.state.lock().unwrap().fail_imports = true;
+    assert!(
+        imports
+            .attachment_recorded(BOARD, THREAD, THREAD, &attachment)
+            .await
+            .is_err()
+    );
+    files.state.lock().unwrap().fail_imports = false;
+    let lane = imports.reactor.lane(BOARD, ATTACHMENT).await.unwrap();
+    let pending = lane.pending.unwrap();
+
+    let (key, _, entry) = imports.index.entries().await.unwrap().pop().unwrap();
+    imports.reconcile_entry(&key, entry).await.unwrap();
+
+    let lane = imports.reactor.lane(BOARD, ATTACHMENT).await.unwrap();
+    assert_eq!(lane.pending.unwrap().attempt, pending.attempt);
+    assert!(files.imports().is_empty());
+}
+
+#[tokio::test]
+async fn reconcile_takes_over_an_expired_pending_step_with_a_new_attempt() {
+    let (_server, store, who, mut imports, files) = harness().await;
+    imports.attempt_lease = std::time::Duration::ZERO;
+    let attachment = provider_attachment(ATTACHMENT, "F1");
+    add_attachment(&store, &who, BOARD, THREAD, &attachment).await;
+    files.state.lock().unwrap().fail_imports = true;
+    assert!(
+        imports
+            .attachment_recorded(BOARD, THREAD, THREAD, &attachment)
+            .await
+            .is_err()
+    );
+    files.state.lock().unwrap().fail_imports = false;
+    let pending = imports.reactor.lane(BOARD, ATTACHMENT).await.unwrap().pending.unwrap();
+    let (key, _, entry) = imports.index.entries().await.unwrap().pop().unwrap();
+
+    imports.reconcile_entry(&key, entry).await.unwrap();
+
+    let events = ProcessManager::open(&store, ReactorKind::AttachmentImports)
+        .await
+        .unwrap()
+        .events(BOARD)
+        .await
+        .unwrap();
+    let attempts: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.event {
+            Some(ReactorEventCase::Issued(issued)) if issued.step == pending.step => Some(issued.attempt.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(attempts.len(), 2);
+    assert_ne!(attempts[0], attempts[1]);
+    assert_eq!(files.imports().len(), 1);
+}
+
+#[tokio::test]
 async fn reconcile_deletes_an_entry_whose_attachment_is_gone() {
     let (_server, store, who, imports, _files) = harness().await;
     let attachment = provider_attachment(ATTACHMENT, "F1");
@@ -684,6 +765,58 @@ async fn a_routed_board_store_keeps_the_tenant_identity() {
 
     assert_eq!(scoped.tenant_id(), "tenant-a");
     assert_eq!(scoped.tenant_store().tenant_id(), "tenant-a");
+}
+
+#[tokio::test]
+async fn a_peer_routed_board_does_not_start_import_processing() {
+    let server = Server::start().await;
+    let tenant = Store::open(server.jetstream().await)
+        .await
+        .unwrap()
+        .with_tenant_id("tenant-a");
+    let routed = tenant
+        .with_board_routes([(OTHER_BOARD.to_owned(), server.jetstream().await)])
+        .unwrap();
+    let scoped = routed.scoped_to_board(OTHER_BOARD).await.unwrap();
+    assert!(!scoped.is_tenant_local_board(OTHER_BOARD));
+    let files = FakeFiles::default();
+    let imports = AttachmentImports::open_with(
+        &scoped,
+        TenantAccount::new("tenant-a").unwrap(),
+        Arc::new(files.clone()),
+        Arc::new(FakeConnections),
+    )
+    .await
+    .unwrap();
+    let attachment = provider_attachment(ATTACHMENT, "F1");
+    assert!(super::is_new_provider_attachment(&attachment));
+
+    imports
+        .attachment_recorded(OTHER_BOARD, OTHER_THREAD, OTHER_THREAD, &attachment)
+        .await
+        .unwrap();
+
+    assert!(files.imports().is_empty());
+    assert!(imports.index.entries().await.unwrap().is_empty());
+    assert!(imports.reactor.lane(OTHER_BOARD, ATTACHMENT).await.unwrap().is_new());
+}
+
+#[tokio::test]
+async fn imports_are_inert_until_files_is_configured() {
+    let server = Server::start().await;
+    let store = Store::open(server.jetstream().await).await.unwrap();
+    let env = TestEnv(BTreeMap::new());
+
+    assert!(AttachmentImports::open(&store, &env).await.unwrap().is_none());
+
+    assert!(store.js.get_stream("BOARD_REACTORS").await.is_err());
+    assert!(
+        store
+            .js
+            .get_stream(format!("KV_{}", super::constants::INDEX_BUCKET))
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -1004,6 +1137,39 @@ async fn retry_attachment_is_only_accepted_from_unavailable() {
 }
 
 #[tokio::test]
+async fn retry_attachment_requires_read_on_the_target_channel() {
+    let (_server, store, who, _imports, _files) = harness().await;
+    let attachment = provider_attachment(ATTACHMENT, "F1");
+    add_attachment(&store, &who, BOARD, THREAD, &attachment).await;
+    let mut reader = caller();
+    reader.access.principal = Principal::Person("reader".to_owned().try_into().unwrap());
+    store
+        .mutate_board(
+            BOARD,
+            &who,
+            BoardAction::Grant(Grant {
+                id: "reader-other".into(),
+                grantee: Grantee::Individual(reader.access.principal.clone()),
+                pattern: board_domain::board::ChannelPattern::Exact("other".parse().unwrap()),
+                permissions: BTreeSet::from([Permission::Read]),
+            }),
+        )
+        .await
+        .unwrap();
+
+    let error = store
+        .retry_attachment(BOARD, &reader, THREAD, THREAD, ATTACHMENT)
+        .await
+        .unwrap_err();
+
+    assert!(
+        error
+            .chain()
+            .any(|cause| matches!(cause.downcast_ref(), Some(crate::access::AccessError::Denied)))
+    );
+}
+
+#[tokio::test]
 async fn a_user_command_cannot_create_a_provider_source() {
     let (_server, store, who, _imports, _files) = harness().await;
     let command = ThreadCommand {
@@ -1029,4 +1195,107 @@ async fn a_user_command_cannot_create_a_provider_source() {
             .chain()
             .any(|cause| matches!(cause.downcast_ref(), Some(crate::access::AccessError::Denied)))
     );
+}
+
+#[tokio::test]
+async fn board_commands_and_queries_interoperate_with_the_files_host() {
+    let server = Server::start().await;
+    let js = server.jetstream().await;
+    let policy = RedeliveryPolicy::v1().unwrap();
+    let files = topology::provision(&js, &policy).await.unwrap();
+    let subjects = FileImportSubjects::new().unwrap();
+    let endpoint = CommandEndpoint::new(
+        SubjectPrefix::new(trogon_files_service::constants::FILES_SUBJECT_PREFIX).unwrap(),
+        TenantPosition::Absent,
+    )
+    .unwrap();
+    let query_endpoint = FilesHost::query_endpoint_for(&endpoint).unwrap();
+    let host = FilesHost::new(
+        endpoint,
+        query_endpoint,
+        JetStreamStore::builder(js.clone(), files.events.clone(), files.snapshots.clone())
+            .with_subject_resolver(subjects.clone()),
+        FileImportReader::new(files.events.clone(), subjects),
+        FileImportAuthorizer::new(FilesPrincipals {
+            board: PrincipalId::new("board").unwrap(),
+            worker: PrincipalId::new("files-worker").unwrap(),
+            sweeper: PrincipalId::new("files-sweeper").unwrap(),
+        }),
+        TenantAccount::new("tenant-a").unwrap(),
+    );
+    let files_server = FilesServer::bind(js.client().clone(), host).await.unwrap();
+    tokio::spawn(files_server.run(std::future::pending::<()>()));
+
+    let store = Store::open(js.clone()).await.unwrap().with_tenant_id("tenant-a");
+    let who = caller();
+    store
+        .mutate_board(BOARD, &who, BoardAction::Create { name: "Files".into() })
+        .await
+        .unwrap();
+    let attachment = provider_attachment(ATTACHMENT, "F1");
+    add_attachment(&store, &who, BOARD, THREAD, &attachment).await;
+    let env = TestEnv(BTreeMap::from([
+        (super::constants::FILES_PRINCIPAL_ENV.to_owned(), "board".to_owned()),
+        (
+            super::constants::CONNECTION_PROJECT_ENV.to_owned(),
+            "custody".to_owned(),
+        ),
+        (super::constants::CONNECTION_ID_ENV.to_owned(), "connection".to_owned()),
+    ]));
+    let imports = AttachmentImports::open(&store, &env).await.unwrap().unwrap();
+
+    imports
+        .attachment_recorded(BOARD, THREAD, THREAD, &attachment)
+        .await
+        .unwrap();
+
+    let import_id = file_import_id("F1");
+    let request = GetFileImportRequest {
+        file_import_id: MessageField::some(import_id.to_proto()),
+        requester_ref: MessageField::some(RequesterRef::new(requester(BOARD, ATTACHMENT)).unwrap().to_proto()),
+    };
+    let client = NatsFileImportClient::new(js.client().clone(), "files", "board");
+    let answer = client.get_file_import(request.clone()).await.unwrap().unwrap();
+    assert_eq!(answer.latest_attempt, 1);
+    assert!(matches!(
+        answer.status.as_option().and_then(|status| status.kind.as_ref()),
+        Some(StatusKind::Pending(_))
+    ));
+
+    let mut other_requester = request.clone();
+    other_requester.requester_ref = MessageField::some(
+        RequesterRef::new(requester(BOARD, OTHER_ATTACHMENT))
+            .unwrap()
+            .to_proto(),
+    );
+    assert!(client.get_file_import(other_requester).await.unwrap().is_none());
+
+    let intruder = NatsFileImportClient::new(js.client().clone(), "files", "intruder");
+    let error = intruder.get_file_import(request).await.unwrap_err();
+    let status = error.downcast_ref::<FilesStatusError>().unwrap();
+    assert_eq!(
+        status.status.code,
+        trogonai_proto::google::rpc::Code::PermissionDenied as i32
+    );
+    assert!(status.to_string().contains("PRINCIPAL_UNAUTHORIZED"));
+
+    let source = provider_source(&attachment).unwrap();
+    let provider_ref = ProviderFileRef::try_from(source.r#ref.as_option().unwrap()).unwrap();
+    let import = ImportFile {
+        file_import_id: MessageField::some(
+            FileImportId::derive(&TenantAccount::new("tenant-a").unwrap(), &provider_ref).to_proto(),
+        ),
+        provider_ref: MessageField::some(source.r#ref.as_option().cloned().unwrap_or_default()),
+        location_hint: source.location.clone(),
+        declared: MessageField::some(source.declared.as_option().cloned().unwrap_or_default()),
+        connection: MessageField::some(ConnectionResourceName::new("custody", "connection").unwrap().to_proto()),
+        requester_ref: MessageField::some(RequesterRef::new(requester(BOARD, ATTACHMENT)).unwrap().to_proto()),
+    };
+    let error = intruder.import_file(Uuid::new_v4(), import).await.unwrap_err();
+    let status = error.downcast_ref::<FilesStatusError>().unwrap();
+    assert_eq!(
+        status.status.code,
+        trogonai_proto::google::rpc::Code::PermissionDenied as i32
+    );
+    assert!(status.to_string().contains("PRINCIPAL_UNAUTHORIZED"));
 }
