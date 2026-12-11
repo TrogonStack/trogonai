@@ -4,18 +4,23 @@
 //! `files.{kind}.{id}.DeciderService.Decide`, the query as a
 //! `GetFileImportRequest` on `files.{kind}.{id}.FileImportService.GetFileImport`.
 //! The principal comes from the subject (ADR#0082) and every request goes
-//! through [`FileImportAuthorizer`].
+//! through [`FileImportAuthorizer`]. The query is a
+//! [`QueryHandler`] on the decider host's generic query endpoint.
 
 use std::error::Error as StdError;
 use std::sync::Arc;
 
 use buffa::MessageField;
 use buffa_types::google::protobuf::Any;
+use futures::future::BoxFuture;
 use trogon_decider::{Decider, EventEncode, EventType};
 use trogon_decider_nats::{JetStreamStore, OptimisticConcurrencyConflictError};
 use trogon_decider_nats_server::constants::TYPE_URL_PREFIX;
 use trogon_decider_nats_server::status::FaultClass;
-use trogon_decider_nats_server::{CommandEndpoint, CommandSubjectError};
+use trogon_decider_nats_server::{
+    CommandEndpoint, CommandSubjectError, QueryDispatcher, QueryEndpoint, QueryEndpointError, QueryHandler, QueryReply,
+    QueryRequest,
+};
 use trogon_decider_runtime::{
     CommandAuthorizer, CommandError, CommandExecution, CommandId, CommandPrincipal, Snapshots, StreamPosition,
     TokioSnapshotTaskScheduler, UnauthorizedError,
@@ -26,13 +31,12 @@ use trogon_files_domain::{
     AbandonFileImportAttempt, CommandWireError, FileImportAuthorizer, FileImportState, FilesCommand, GetFileImport,
     GetFileImportError, ImportFile, RecordFileFetchFailure, RecordFileStored, RetryFileImport, StartFileImportAttempt,
 };
-use trogon_identity_types::{SubjectPrincipal, SubjectPrincipalError};
 use trogonai_proto::decider::v1;
 use trogonai_proto::files::imports::v1alpha1;
 use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
 use uuid::Uuid;
 
-use crate::constants::{CONFLICT_RETRIES, FILE_IMPORT_SERVICE_NAME, FILES_SUBJECT_PREFIX, GET_FILE_IMPORT_METHOD_NAME};
+use crate::constants::{CONFLICT_RETRIES, FILE_IMPORT_SERVICE_NAME, GET_FILE_IMPORT_METHOD_NAME};
 use crate::reader::FileImportReader;
 use crate::refusal::Refusal;
 use crate::reply::FilesReply;
@@ -46,6 +50,7 @@ pub struct FilesHost {
 
 struct Inner {
     endpoint: CommandEndpoint,
+    query_endpoint: QueryEndpoint,
     store: JetStreamStore<FileImportSubjects>,
     commands: StrictImportStore,
     reader: FileImportReader,
@@ -71,14 +76,6 @@ enum RequestError {
     Wire(#[from] CommandWireError),
 }
 
-#[derive(Debug, thiserror::Error)]
-enum QuerySubjectError {
-    #[error("subject {0:?} is not this service's GetFileImport subject")]
-    Outside(String),
-    #[error("subject does not name a principal: {0}")]
-    Principal(#[from] SubjectPrincipalError),
-}
-
 struct DecideInput {
     command: Any,
     command_id: CommandId,
@@ -88,6 +85,7 @@ struct DecideInput {
 impl FilesHost {
     pub fn new(
         endpoint: CommandEndpoint,
+        query_endpoint: QueryEndpoint,
         store: JetStreamStore<FileImportSubjects>,
         reader: FileImportReader,
         authorizer: FileImportAuthorizer,
@@ -96,6 +94,7 @@ impl FilesHost {
         Self {
             inner: Arc::new(Inner {
                 endpoint,
+                query_endpoint,
                 commands: StrictImportStore::new(store.clone()),
                 store,
                 reader,
@@ -109,8 +108,20 @@ impl FilesHost {
         self.inner.endpoint.subscription()
     }
 
-    pub fn query_subscription() -> String {
-        format!("{FILES_SUBJECT_PREFIX}.*.*.{FILE_IMPORT_SERVICE_NAME}.{GET_FILE_IMPORT_METHOD_NAME}")
+    /// Builds the query endpoint for the same prefix and tenant position as
+    /// this host's command endpoint.
+    pub fn query_endpoint_for(endpoint: &CommandEndpoint) -> Result<QueryEndpoint, QueryEndpointError> {
+        QueryEndpoint::new(
+            endpoint.prefix().clone(),
+            endpoint.tenant(),
+            FILE_IMPORT_SERVICE_NAME,
+            GET_FILE_IMPORT_METHOD_NAME,
+        )
+    }
+
+    /// The dispatcher serving `GetFileImport` through the generic query path.
+    pub fn query_dispatcher(&self) -> QueryDispatcher {
+        QueryDispatcher::new(Arc::new(self.clone()))
     }
 
     pub async fn decide(&self, subject: &str, payload: &[u8]) -> FilesReply {
@@ -212,31 +223,34 @@ impl FilesHost {
             Err(error) => FilesReply::faulted(FaultClass::Internal, &error),
         }
     }
+}
 
-    pub async fn get_file_import(&self, subject: &str, payload: &[u8]) -> FilesReply {
-        let principal = match query_principal(subject) {
-            Ok(principal) => principal,
-            Err(error @ QuerySubjectError::Outside(_)) => return FilesReply::faulted(FaultClass::Unroutable, &error),
-            Err(error) => return FilesReply::unauthenticated(&error),
-        };
-        let query = match decode::<v1alpha1::GetFileImportRequest>(payload)
-            .and_then(|wire| GetFileImport::try_from(&wire).map_err(RequestError::from))
-        {
-            Ok(query) => query,
-            Err(error) => return FilesReply::faulted(FaultClass::InvalidRequest, &error),
-        };
-        if let Err(denied) = self.inner.authorizer.authorize(&principal, &query) {
-            return FilesReply::denied(&UnauthorizedError::Denied(denied));
-        }
-        let loaded = match self.inner.reader.load(&query.file_import_id).await {
-            Ok(loaded) => loaded,
-            Err(error) => return FilesReply::faulted(FaultClass::Storage, &error),
-        };
-        match query.answer(&loaded.state) {
-            Ok(response) => FilesReply::response(&response),
-            Err(error @ GetFileImportError::NotFound { .. }) => FilesReply::bounded(not_found(&error)),
-            Err(error @ GetFileImportError::CorruptState(_)) => FilesReply::faulted(FaultClass::Storage, &error),
-        }
+impl QueryHandler for FilesHost {
+    fn endpoint(&self) -> &QueryEndpoint {
+        &self.inner.query_endpoint
+    }
+
+    fn answer<'a>(&'a self, principal: &'a CommandPrincipal, request: QueryRequest) -> BoxFuture<'a, QueryReply> {
+        Box::pin(async move {
+            let query = match decode::<v1alpha1::GetFileImportRequest>(request.payload())
+                .and_then(|wire| GetFileImport::try_from(&wire).map_err(RequestError::from))
+            {
+                Ok(query) => query,
+                Err(error) => return QueryReply::invalid_request(&error),
+            };
+            if let Err(denied) = self.inner.authorizer.authorize(principal, &query) {
+                return QueryReply::denied(&UnauthorizedError::Denied(denied));
+            }
+            let loaded = match self.inner.reader.load(&query.file_import_id).await {
+                Ok(loaded) => loaded,
+                Err(error) => return QueryReply::faulted(FaultClass::Storage, &error),
+            };
+            match query.answer(&loaded.state) {
+                Ok(response) => QueryReply::response(&response),
+                Err(error @ GetFileImportError::NotFound { .. }) => QueryReply::from_status(not_found(&error)),
+                Err(error @ GetFileImportError::CorruptState(_)) => QueryReply::faulted(FaultClass::Storage, &error),
+            }
+        })
     }
 }
 
@@ -263,31 +277,6 @@ fn decode<M: buffa::Message + buffa::MessageName>(payload: &[u8]) -> Result<M, R
         message: M::FULL_NAME,
         reason: error.to_string(),
     })
-}
-
-fn query_principal(subject: &str) -> Result<CommandPrincipal, QuerySubjectError> {
-    let outside = || QuerySubjectError::Outside(subject.to_owned());
-    let mut tokens = subject.split('.');
-    let (
-        Some(FILES_SUBJECT_PREFIX),
-        Some(kind),
-        Some(id),
-        Some(FILE_IMPORT_SERVICE_NAME),
-        Some(GET_FILE_IMPORT_METHOD_NAME),
-        None,
-    ) = (
-        tokens.next(),
-        tokens.next(),
-        tokens.next(),
-        tokens.next(),
-        tokens.next(),
-        tokens.next(),
-    )
-    else {
-        return Err(outside());
-    };
-    let principal = SubjectPrincipal::from_tokens(kind, id)?;
-    Ok(CommandPrincipal::new(principal.kind(), principal.principal_id()))
 }
 
 /// Answers an accepted command. Event ids are the ones the runtime derived from

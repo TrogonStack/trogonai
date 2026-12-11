@@ -130,8 +130,11 @@ async fn run(cli: Cli) -> Result<()> {
                 worker: PrincipalId::new(args.worker_principal)?,
                 sweeper: PrincipalId::new(args.sweeper_principal)?,
             };
+            let endpoint = CommandEndpoint::new(SubjectPrefix::new(FILES_SUBJECT_PREFIX)?, TenantPosition::Absent)?;
+            let query_endpoint = FilesHost::query_endpoint_for(&endpoint)?;
             let host = FilesHost::new(
-                CommandEndpoint::new(SubjectPrefix::new(FILES_SUBJECT_PREFIX)?, TenantPosition::Absent)?,
+                endpoint,
+                query_endpoint,
                 store,
                 FileImportReader::new(files.events, subjects),
                 FileImportAuthorizer::new(principals),
