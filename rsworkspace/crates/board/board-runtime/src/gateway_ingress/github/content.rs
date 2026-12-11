@@ -12,10 +12,10 @@ use super::constants::{MAX_LINKS, MAX_URL};
 use super::ids::{issue_thread, pull_thread};
 use super::types::{GitHubLink, GitHubLinkTarget, GitHubTarget};
 
-/// An issue or pull request URL, with an optional comment or review anchor.
+/// An issue or pull request URL, with an optional path, query, and comment or review anchor.
 static ITEM: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
     Regex::new(
-        r#"https://github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)/([A-Za-z0-9._-]+)/(pull|issues)/(\d+)\b(?:/[^\s#)\]>"'<]*)?(?:#(issuecomment-|discussion_r|pullrequestreview-)(\d+))?"#,
+        r#"https://github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)/([A-Za-z0-9._-]+)/(pull|issues)/(\d+)\b(?:/[^\s?#)\]>"'<]*)?(?:\?[^\s#)\]>"'<]+)?(?:#(issuecomment-|discussion_r|pullrequestreview-)(\d+))?"#,
     )
 });
 

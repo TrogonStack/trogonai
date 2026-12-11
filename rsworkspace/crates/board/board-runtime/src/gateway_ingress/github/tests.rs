@@ -332,6 +332,30 @@ async fn links_into_the_repository_name_board_threads_and_messages() {
 }
 
 #[tokio::test]
+async fn a_link_keeps_its_query_before_a_comment_anchor() {
+    let body = "See https://github.com/acme/platform/pull/17?diff=split#discussion_r777 and \
+https://github.com/acme/platform/pull/17/files?w=1#discussion_r778.";
+    let commands = translate("issue_comment", with_body("issue_comment_created", "/comment/body", body)).await;
+    let links = &import(&commands[0]).links;
+    let urls: Vec<&str> = links.iter().map(|link| link.url.as_str()).collect();
+    assert_eq!(
+        urls,
+        vec![
+            "https://github.com/acme/platform/pull/17?diff=split#discussion_r777",
+            "https://github.com/acme/platform/pull/17/files?w=1#discussion_r778",
+        ]
+    );
+    for (link, id) in links.iter().zip(["777", "778"]) {
+        assert_eq!(
+            link.target.as_ref().unwrap().message,
+            GitHubTarget::Reply {
+                message: format!("github:acme:review-comment:987654321:{id}")
+            }
+        );
+    }
+}
+
+#[tokio::test]
 async fn file_urls_in_a_body_stay_plain_text() {
     let body = "Build: [platform.tar.gz](https://api.github.com/repos/acme/platform/releases/assets/4401)\n\
 ![trace](https://github.com/user-attachments/assets/asset-0f1e2d3c)";
