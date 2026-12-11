@@ -16,7 +16,8 @@ use trogonai_proto::files::types_v1alpha1::{
 };
 
 use super::constants::{PROVIDER_FILE_MEDIA_TYPE, PROVIDER_FILE_NAME};
-use crate::constants::{MAX_PROVIDER_FILE_MEDIA_TYPE, MAX_PROVIDER_FILE_NAME, MAX_PROVIDER_FILE_URL};
+use crate::connector_import::https_url;
+use crate::constants::{MAX_PROVIDER_FILE_MEDIA_TYPE, MAX_PROVIDER_FILE_NAME};
 
 /// What a source event says about one provider file.
 pub(super) struct ProviderFile<'a> {
@@ -39,14 +40,11 @@ impl ProviderFile<'_> {
             .unwrap_or_else(|| PROVIDER_FILE_NAME.to_owned());
         let media_type = self
             .media_type
-            .filter(|media_type| !media_type.is_empty())
-            .map(|media_type| truncate(media_type, MAX_PROVIDER_FILE_MEDIA_TYPE));
-        let location = self
-            .url
-            .filter(|url| url.starts_with("https://") && url.encode_utf16().count() <= MAX_PROVIDER_FILE_URL)
-            .map(|url| ProviderLocation {
-                download_url: url.to_owned(),
-            });
+            .map(|media_type| truncate(media_type, MAX_PROVIDER_FILE_MEDIA_TYPE))
+            .filter(|media_type| !media_type.is_empty());
+        let location = self.url.filter(|url| https_url(url)).map(|url| ProviderLocation {
+            download_url: url.to_owned(),
+        });
         Attachment {
             id: attachment_id(message, identity),
             name: file_name.clone(),
@@ -95,3 +93,6 @@ fn truncate(value: &str, max: usize) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests;

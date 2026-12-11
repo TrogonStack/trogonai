@@ -46,7 +46,7 @@ fn bounded(value: &str, min: usize, max: usize) -> bool {
 
 /// An absolute HTTPS URL with a host and no credentials, as written: the URL
 /// parser would otherwise repair forms such as `https:///path` into a host.
-fn https_url(value: &str) -> bool {
+pub(crate) fn https_url(value: &str) -> bool {
     bounded(value, 1, MAX_PROVIDER_FILE_URL)
         && value
             .strip_prefix("https://")
