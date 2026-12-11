@@ -210,6 +210,12 @@ where
                 found: envelope.series_id().clone(),
             }));
         }
+        if envelope.layout() != context.layout() {
+            return Err(LeasedOpenError::Open(OpenError::LayoutMismatch {
+                expected: context.layout(),
+                found: envelope.layout(),
+            }));
+        }
         let lease = self
             .leases
             .lease_for_open(

@@ -3,7 +3,9 @@
 //! The crate provides the object AAD/series, HKDF generation-key derivation,
 //! AES-256-GCM seal/open and the lease boundary. It deliberately ships no
 //! production lease issuer or static key source: a deployment must supply a
-//! `LeaseForSeal`/`LeaseForOpen` implementation backed by Key Custody.
+//! `LeaseForSeal`/`LeaseForOpen` implementation backed by Key Custody. The
+//! Key Management adapter is a reference wrapping adapter, not a production
+//! lease issuer, cache, or claim-blob naming authority.
 
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 

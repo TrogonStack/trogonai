@@ -1,3 +1,11 @@
+//! Reference Key Management adapter for share wrapping and derivation.
+//!
+//! Each seal generates fresh random shares and wraps them immediately. This is
+//! not the ADR 0083 production issuer or lease cache: it does not reserve
+//! units, select an authoritative generation, cache leases, or name claim
+//! blobs. Those belong to the lease service. Files and other holders consume
+//! the `LeaseForSeal`/`LeaseForOpen` boundary; they do not own shares.
+
 use std::error::Error;
 use std::future::Future;
 
