@@ -217,6 +217,7 @@ fn content_from_legacy(value: &Value) -> Result<v1::Content, String> {
                         name: attachment.get("name").map(string).transpose()?.unwrap_or_default(),
                         content_type: attachment.get("type").map(string).transpose()?.unwrap_or_default(),
                         size: attachment.get("size").and_then(Value::as_u64).unwrap_or_default(),
+                        ..Default::default()
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()

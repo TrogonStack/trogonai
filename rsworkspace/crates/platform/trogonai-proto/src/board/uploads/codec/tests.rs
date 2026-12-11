@@ -16,6 +16,7 @@ fn started() -> v1::UploadStarted {
             name: "report.txt".into(),
             content_type: "text/plain".into(),
             size: 4,
+            ..Default::default()
         }),
         uploader: MessageField::some(Principal {
             kind: Some(PrincipalKind::Person(Box::new(PrincipalId { value: "owner".into() }))),

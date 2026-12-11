@@ -1863,6 +1863,13 @@ pub struct AttachmentView<'a> {
     pub content_type: &'a str,
     /// Field 4: `size`
     pub size: u64,
+    /// Field 7: `availability`
+    pub availability: ::core::option::Option<
+        ::buffa::EnumValue<super::super::AttachmentAvailability>,
+    >,
+    pub source: ::core::option::Option<
+        super::super::__buffa::view::oneof::attachment::Source<'a>,
+    >,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -1962,6 +1969,77 @@ impl<'a> ::buffa::MessageView<'a> for AttachmentView<'a> {
                 view.size = ::buffa::types::decode_uint64(&mut cur)?;
                 view.__buffa_required_seen_0 |= 8u64;
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.availability = Some(
+                    ::buffa::EnumValue::from(::buffa::types::decode_int32(&mut cur)?),
+                );
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                if let Some(
+                    super::super::__buffa::view::oneof::attachment::Source::Uploaded(
+                        ref mut existing,
+                    ),
+                ) = view.source
+                {
+                    ::buffa::MessageView::merge_into_view(
+                        &mut **existing,
+                        sub,
+                        __sub_ctx,
+                    )?;
+                } else {
+                    view.source = Some(
+                        super::super::__buffa::view::oneof::attachment::Source::Uploaded(
+                            ::buffa::alloc::boxed::Box::new(
+                                <super::super::__buffa::view::UploadedSourceView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            ),
+                        ),
+                    );
+                }
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                if let Some(
+                    super::super::__buffa::view::oneof::attachment::Source::Provider(
+                        ref mut existing,
+                    ),
+                ) = view.source
+                {
+                    ::buffa::MessageView::merge_into_view(
+                        &mut **existing,
+                        sub,
+                        __sub_ctx,
+                    )?;
+                } else {
+                    view.source = Some(
+                        super::super::__buffa::view::oneof::attachment::Source::Provider(
+                            ::buffa::alloc::boxed::Box::new(
+                                <super::super::__buffa::view::ProviderSourceView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            ),
+                        ),
+                    );
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -1986,13 +2064,41 @@ impl<'a> ::buffa::MessageView<'a> for AttachmentView<'a> {
             name: self.name.to_string(),
             content_type: self.content_type.to_string(),
             size: self.size,
+            availability: self.availability,
+            source: match self.source.as_ref() {
+                ::core::option::Option::Some(v) => {
+                    ::core::option::Option::Some(
+                        match v {
+                            super::super::__buffa::view::oneof::attachment::Source::Uploaded(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::attachment::Source::Uploaded(
+                                    ::buffa::alloc::boxed::Box::new(
+                                        v.to_owned_from_source(__buffa_src)?,
+                                    ),
+                                )
+                            }
+                            super::super::__buffa::view::oneof::attachment::Source::Provider(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::attachment::Source::Provider(
+                                    ::buffa::alloc::boxed::Box::new(
+                                        v.to_owned_from_source(__buffa_src)?,
+                                    ),
+                                )
+                            }
+                        },
+                    )
+                }
+                ::core::option::Option::None => ::core::option::Option::None,
+            },
             ..::core::default::Default::default()
         })
     }
 }
 impl<'a> ::buffa::ViewEncode<'a> for AttachmentView<'a> {
     #[allow(clippy::needless_borrow, clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
@@ -2000,12 +2106,35 @@ impl<'a> ::buffa::ViewEncode<'a> for AttachmentView<'a> {
         size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.content_type) as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.size) as u64;
+        if let ::core::option::Option::Some(ref v) = self.source {
+            match v {
+                super::super::__buffa::view::oneof::attachment::Source::Uploaded(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                super::super::__buffa::view::oneof::attachment::Source::Provider(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+            }
+        }
+        if let Some(ref v) = self.availability {
+            size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::EncodeSink,
     ) {
         #[allow(unused_imports)]
@@ -2014,6 +2143,29 @@ impl<'a> ::buffa::ViewEncode<'a> for AttachmentView<'a> {
         ::buffa::types::put_string_field(2u32, &self.name, buf);
         ::buffa::types::put_string_field(3u32, &self.content_type, buf);
         ::buffa::types::put_uint64_field(4u32, self.size, buf);
+        if let ::core::option::Option::Some(ref v) = self.source {
+            match v {
+                super::super::__buffa::view::oneof::attachment::Source::Uploaded(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        5u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                super::super::__buffa::view::oneof::attachment::Source::Provider(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        6u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+            }
+        }
+        if let Some(ref v) = self.availability {
+            ::buffa::types::put_int32_field(7u32, v.to_i32(), buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -2046,6 +2198,19 @@ impl<'__a> ::serde::Serialize for AttachmentView<'__a> {
         {
             __map
                 .serialize_entry("size", &::buffa::json_helpers::ProtoJson(&self.size))?;
+        }
+        if let ::core::option::Option::Some(ref __v) = self.availability {
+            __map.serialize_entry("availability", __v)?;
+        }
+        if let ::core::option::Option::Some(ref __ov) = self.source {
+            match __ov {
+                super::super::__buffa::view::oneof::attachment::Source::Uploaded(v) => {
+                    __map.serialize_entry("uploaded", v)?;
+                }
+                super::super::__buffa::view::oneof::attachment::Source::Provider(v) => {
+                    __map.serialize_entry("provider", v)?;
+                }
+            }
         }
         __map.end()
     }
@@ -2158,6 +2323,24 @@ impl AttachmentOwnedView {
     pub fn size(&self) -> u64 {
         self.0.reborrow().size
     }
+    /// Field 7: `availability`
+    #[must_use]
+    pub fn availability(
+        &self,
+    ) -> ::core::option::Option<
+        ::buffa::EnumValue<super::super::AttachmentAvailability>,
+    > {
+        self.0.reborrow().availability
+    }
+    /// Oneof `source`.
+    #[must_use]
+    pub fn source(
+        &self,
+    ) -> ::core::option::Option<
+        &super::super::__buffa::view::oneof::attachment::Source<'_>,
+    > {
+        self.0.reborrow().source.as_ref()
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<AttachmentView<'static>>>
 for AttachmentOwnedView {
@@ -2182,6 +2365,754 @@ impl ::buffa::HasMessageView for super::super::Attachment {
     type ViewHandle = AttachmentOwnedView;
 }
 impl ::serde::Serialize for AttachmentOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// The bytes were uploaded to Board under the attachment id.
+#[derive(Clone, Debug, Default)]
+pub struct UploadedSourceView<'a> {
+    #[doc(hidden)]
+    pub __buffa_phantom: ::core::marker::PhantomData<&'a ()>,
+}
+impl<'a> ::buffa::MessageView<'a> for UploadedSourceView<'a> {
+    type Owned = super::super::UploadedSource;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::UploadedSource, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::UploadedSource, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::UploadedSource {
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for UploadedSourceView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let size = 0u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        _buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for UploadedSourceView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for UploadedSourceView<'a> {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "UploadedSource";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.UploadedSource";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.UploadedSource";
+}
+::buffa::impl_default_view_instance!(UploadedSourceView);
+::buffa::impl_view_reborrow!(UploadedSourceView);
+/** Self-contained, `'static` owned view of a `UploadedSource` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`UploadedSourceView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`UploadedSourceView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct UploadedSourceOwnedView(::buffa::OwnedView<UploadedSourceView<'static>>);
+impl UploadedSourceOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            UploadedSourceOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            UploadedSourceOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::UploadedSource,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            UploadedSourceOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`UploadedSourceView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &UploadedSourceView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::UploadedSource {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<UploadedSourceView<'static>>>
+for UploadedSourceOwnedView {
+    fn from(inner: ::buffa::OwnedView<UploadedSourceView<'static>>) -> Self {
+        UploadedSourceOwnedView(inner)
+    }
+}
+impl ::core::convert::From<UploadedSourceOwnedView>
+for ::buffa::OwnedView<UploadedSourceView<'static>> {
+    fn from(wrapper: UploadedSourceOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<UploadedSourceView<'static>>>
+for UploadedSourceOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<UploadedSourceView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::UploadedSource {
+    type View<'a> = UploadedSourceView<'a>;
+    type ViewHandle = UploadedSourceOwnedView;
+}
+impl ::serde::Serialize for UploadedSourceOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// The bytes stay on the provider that hosted the file. Board records the
+/// reference only: it never downloads the bytes and holds no provider
+/// credentials, so a later process resolves `ref` with the provider's access.
+#[derive(Clone, Debug, Default)]
+pub struct ProviderSourceView<'a> {
+    /// Field 1: `ref`
+    pub r#ref: ::buffa::MessageFieldView<
+        super::super::super::super::super::files::types::v1alpha1::__buffa::view::ProviderFileRefView<
+            'a,
+        >,
+    >,
+    /// Where the source event said the provider serves the file. A hint only:
+    /// a fetch resolves `ref` and never follows this URL blindly.
+    ///
+    /// Field 2: `location`
+    pub location: ::buffa::MessageFieldView<
+        super::super::super::super::super::files::types::v1alpha1::__buffa::view::ProviderLocationView<
+            'a,
+        >,
+    >,
+    /// The connection whose access resolves `ref`, when the source event names one.
+    ///
+    /// Field 3: `connection`
+    pub connection: ::buffa::MessageFieldView<
+        super::super::super::super::super::connections::types::v1alpha1::__buffa::view::ConnectionRefView<
+            'a,
+        >,
+    >,
+    /// Field 4: `declared`
+    pub declared: ::buffa::MessageFieldView<
+        super::super::super::super::super::files::types::v1alpha1::__buffa::view::DeclaredFileView<
+            'a,
+        >,
+    >,
+}
+impl<'a> ProviderSourceView<'a> {
+    /**Whether required field `ref` is set.
+
+Mirrors `is_set()` on the field: `true` after decoding a message where the field was present on the wire, and `true` on a hand-built view whose field is populated. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_ref(&self) -> bool {
+        self.r#ref.is_set()
+    }
+    /**Whether required field `declared` is set.
+
+Mirrors `is_set()` on the field: `true` after decoding a message where the field was present on the wire, and `true` on a hand-built view whose field is populated. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_declared(&self) -> bool {
+        self.declared.is_set()
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for ProviderSourceView<'a> {
+    type Owned = super::super::ProviderSource;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.r#ref.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.r#ref = ::buffa::MessageFieldView::set(
+                            <super::super::super::super::super::files::types::v1alpha1::__buffa::view::ProviderFileRefView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.location.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.location = ::buffa::MessageFieldView::set(
+                            <super::super::super::super::super::files::types::v1alpha1::__buffa::view::ProviderLocationView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.connection.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.connection = ::buffa::MessageFieldView::set(
+                            <super::super::super::super::super::connections::types::v1alpha1::__buffa::view::ConnectionRefView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.declared.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.declared = ::buffa::MessageFieldView::set(
+                            <super::super::super::super::super::files::types::v1alpha1::__buffa::view::DeclaredFileView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::ProviderSource, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::ProviderSource, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::ProviderSource {
+            r#ref: match self.r#ref.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::super::super::super::files::types::v1alpha1::ProviderFileRef,
+                        ::buffa::Inline<
+                            super::super::super::super::super::files::types::v1alpha1::ProviderFileRef,
+                        >,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            location: match self.location.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::super::super::super::files::types::v1alpha1::ProviderLocation,
+                        ::buffa::Inline<
+                            super::super::super::super::super::files::types::v1alpha1::ProviderLocation,
+                        >,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            connection: match self.connection.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::super::super::super::connections::types::v1alpha1::ConnectionRef,
+                        ::buffa::Inline<
+                            super::super::super::super::super::connections::types::v1alpha1::ConnectionRef,
+                        >,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            declared: match self.declared.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::super::super::super::files::types::v1alpha1::DeclaredFile,
+                        ::buffa::Inline<
+                            super::super::super::super::super::files::types::v1alpha1::DeclaredFile,
+                        >,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for ProviderSourceView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.r#ref.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.r#ref.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.location.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.location.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.connection.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.connection.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.declared.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.declared.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.r#ref.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.r#ref.write_to(__cache, buf);
+        }
+        if self.location.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.location.write_to(__cache, buf);
+        }
+        if self.connection.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.connection.write_to(__cache, buf);
+        }
+        if self.declared.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.declared.write_to(__cache, buf);
+        }
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for ProviderSourceView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            if let ::core::option::Option::Some(__v) = self.r#ref.as_option() {
+                __map.serialize_entry("ref", __v)?;
+            }
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.location.as_option() {
+                __map.serialize_entry("location", __v)?;
+            }
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.connection.as_option() {
+                __map.serialize_entry("connection", __v)?;
+            }
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.declared.as_option() {
+                __map.serialize_entry("declared", __v)?;
+            }
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for ProviderSourceView<'a> {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "ProviderSource";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.ProviderSource";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.ProviderSource";
+}
+::buffa::impl_default_view_instance!(ProviderSourceView);
+::buffa::impl_view_reborrow!(ProviderSourceView);
+/** Self-contained, `'static` owned view of a `ProviderSource` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`ProviderSourceView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`ProviderSourceView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct ProviderSourceOwnedView(::buffa::OwnedView<ProviderSourceView<'static>>);
+impl ProviderSourceOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ProviderSourceOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ProviderSourceOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::ProviderSource,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ProviderSourceOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`ProviderSourceView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &ProviderSourceView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::ProviderSource {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `ref`
+    #[must_use]
+    pub fn r#ref(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::super::super::super::files::types::v1alpha1::__buffa::view::ProviderFileRefView<
+            '_,
+        >,
+    > {
+        &self.0.reborrow().r#ref
+    }
+    /// Where the source event said the provider serves the file. A hint only:
+    /// a fetch resolves `ref` and never follows this URL blindly.
+    ///
+    /// Field 2: `location`
+    #[must_use]
+    pub fn location(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::super::super::super::files::types::v1alpha1::__buffa::view::ProviderLocationView<
+            '_,
+        >,
+    > {
+        &self.0.reborrow().location
+    }
+    /// The connection whose access resolves `ref`, when the source event names one.
+    ///
+    /// Field 3: `connection`
+    #[must_use]
+    pub fn connection(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::super::super::super::connections::types::v1alpha1::__buffa::view::ConnectionRefView<
+            '_,
+        >,
+    > {
+        &self.0.reborrow().connection
+    }
+    /// Field 4: `declared`
+    #[must_use]
+    pub fn declared(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::super::super::super::files::types::v1alpha1::__buffa::view::DeclaredFileView<
+            '_,
+        >,
+    > {
+        &self.0.reborrow().declared
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<ProviderSourceView<'static>>>
+for ProviderSourceOwnedView {
+    fn from(inner: ::buffa::OwnedView<ProviderSourceView<'static>>) -> Self {
+        ProviderSourceOwnedView(inner)
+    }
+}
+impl ::core::convert::From<ProviderSourceOwnedView>
+for ::buffa::OwnedView<ProviderSourceView<'static>> {
+    fn from(wrapper: ProviderSourceOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<ProviderSourceView<'static>>>
+for ProviderSourceOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<ProviderSourceView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::ProviderSource {
+    type View<'a> = ProviderSourceView<'a>;
+    type ViewHandle = ProviderSourceOwnedView;
+}
+impl ::serde::Serialize for ProviderSourceOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,

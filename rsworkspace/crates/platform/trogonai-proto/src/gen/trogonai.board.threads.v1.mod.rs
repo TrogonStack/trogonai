@@ -44,6 +44,8 @@ pub mod __buffa {
         reg.register_json_any(super::__MENTIONED_ACTOR_JSON_ANY);
         reg.register_json_any(super::__BLOCK_JSON_ANY);
         reg.register_json_any(super::__ATTACHMENT_JSON_ANY);
+        reg.register_json_any(super::__UPLOADED_SOURCE_JSON_ANY);
+        reg.register_json_any(super::__PROVIDER_SOURCE_JSON_ANY);
         reg.register_json_any(super::__CONTENT_JSON_ANY);
         reg.register_json_any(super::__SLACK_IMPORT_ORIGIN_JSON_ANY);
         reg.register_json_any(super::__SLACK_IMPORT_METADATA_JSON_ANY);
@@ -169,6 +171,14 @@ pub use self::__buffa::view::BlockOwnedView;
 pub use self::__buffa::view::AttachmentView;
 #[doc(inline)]
 pub use self::__buffa::view::AttachmentOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::UploadedSourceView;
+#[doc(inline)]
+pub use self::__buffa::view::UploadedSourceOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ProviderSourceView;
+#[doc(inline)]
+pub use self::__buffa::view::ProviderSourceOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::ContentView;
 #[doc(inline)]

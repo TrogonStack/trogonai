@@ -127,6 +127,7 @@ impl Store {
                         name: name.clone(),
                         content_type: content_type.clone(),
                         size: size as u64,
+                        ..Default::default()
                     },
                     uploader: caller.access.principal.clone(),
                     proof,

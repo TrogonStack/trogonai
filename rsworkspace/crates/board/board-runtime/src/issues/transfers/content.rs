@@ -360,6 +360,14 @@ async fn read_source_uploads(source: &Store, source_board: &str, issue: &str) ->
     Ok(Vec::new())
 }
 
+/// A provider file has no Board blob; its reference travels inside the thread event itself.
+fn is_provider_file(attachment: &trogonai_proto::board::threads::v1::Attachment) -> bool {
+    matches!(
+        attachment.source,
+        Some(trogonai_proto::board::threads::v1::__buffa::oneof::attachment::Source::Provider(_))
+    )
+}
+
 fn referenced_attachments(events: &[StreamEvent]) -> Result<BTreeSet<String>> {
     let mut ids = BTreeSet::new();
     for event in events {
@@ -367,7 +375,13 @@ fn referenced_attachments(events: &[StreamEvent]) -> Result<BTreeSet<String>> {
             continue;
         };
         if let Some(content) = event.message().and_then(|message| message.content.as_option()) {
-            ids.extend(content.attachments.iter().map(|attachment| attachment.id.clone()));
+            ids.extend(
+                content
+                    .attachments
+                    .iter()
+                    .filter(|attachment| !is_provider_file(attachment))
+                    .map(|attachment| attachment.id.clone()),
+            );
         }
     }
     Ok(ids)

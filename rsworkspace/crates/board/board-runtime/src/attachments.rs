@@ -94,6 +94,7 @@ impl Store {
                 name,
                 content_type,
                 size: bytes.len() as u64,
+                ..Default::default()
             },
             uploader: caller.access.principal.clone(),
         };

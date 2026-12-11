@@ -11,6 +11,7 @@ pub struct GitHubActor {
     id: u64,
     login: String,
     bot: bool,
+    avatar: Option<String>,
 }
 
 impl GitHubActor {
@@ -22,7 +23,16 @@ impl GitHubActor {
             id,
             login,
             bot: kind == Some("Bot"),
+            avatar: None,
         })
+    }
+
+    /// Shows `avatar` for the actor when it is an HTTPS URL.
+    pub fn with_avatar(mut self, avatar: Option<&str>) -> Self {
+        self.avatar = avatar
+            .filter(|avatar| avatar.starts_with("https://") && avatar.len() <= 2048 && !avatar.contains('\0'))
+            .map(str::to_owned);
+        self
     }
 
     pub fn handle(&self) -> String {
@@ -40,7 +50,7 @@ impl GitHubActor {
             .into(),
             profile: ActorProfile {
                 name: self.login.clone(),
-                avatar: None,
+                avatar: self.avatar.clone(),
                 workflow_repository: None,
                 workflow_repository_id: None,
             }
@@ -90,9 +100,25 @@ pub struct GitHubImport {
     pub content: Content,
     pub labels: BTreeMap<String, String>,
     pub version: GitHubVersion,
+    pub links: Vec<GitHubLink>,
 }
 
-#[derive(Clone, Debug)]
+/// An issue, pull request, comment or review a body links to.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitHubLink {
+    pub url: String,
+    /// Where the linked item lives on Board, when it is in the webhook's repository.
+    pub target: Option<GitHubLinkTarget>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitHubLinkTarget {
+    /// The external threads the item can be, tried in order.
+    pub threads: Vec<String>,
+    pub message: GitHubTarget,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum GitHubTarget {
     Root,
     Reply { message: String },
@@ -106,6 +132,10 @@ pub enum GitHubChangeAction {
     Labels {
         labels: BTreeMap<String, String>,
         head_change: bool,
+    },
+    /// Replaces the items the message links to after its body changes.
+    Links {
+        links: Vec<GitHubLink>,
     },
     Delete,
 }

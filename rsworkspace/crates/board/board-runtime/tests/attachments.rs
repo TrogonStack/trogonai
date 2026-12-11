@@ -280,6 +280,7 @@ async fn expiring_ticket(
                 name: "seeded.txt".into(),
                 content_type: "text/plain".into(),
                 size: 4,
+                ..Default::default()
             }
             .into(),
             uploader: board_v1::Principal {

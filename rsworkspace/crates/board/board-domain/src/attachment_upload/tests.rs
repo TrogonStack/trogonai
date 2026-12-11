@@ -11,6 +11,7 @@ fn ticket() -> UploadTicket {
             name: "report.txt".into(),
             content_type: "text/plain".into(),
             size: 4,
+            ..Default::default()
         },
         uploader: Principal::Person("owner".to_owned().try_into().unwrap()),
         proof: [7; 32],

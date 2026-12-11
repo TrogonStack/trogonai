@@ -2358,8 +2358,17 @@ impl Evolve<ThreadEvent> for ThreadState {
                 if matches!(change, Some(ThreadChangeCase::Linked(_))) && !old.is_deleted() && {
                     let mut expected = old.clone();
                     expected.links.clone_from(&event_message.links);
+                    // A connector link change records the source revision it came from.
+                    let context = event_message
+                        .sync_import
+                        .as_option()
+                        .and_then(|metadata| metadata.origin.as_option())
+                        .map(|origin| origin.context.clone());
                     if let Some(metadata) = sync_import_mut(&mut expected) {
                         metadata.links.clear();
+                        if let (Some(origin), Some(context)) = (metadata.origin.as_option_mut(), context) {
+                            origin.context = context;
+                        }
                     }
                     expected == *event_message
                 } => {}

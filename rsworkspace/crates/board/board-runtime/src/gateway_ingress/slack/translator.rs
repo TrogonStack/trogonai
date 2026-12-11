@@ -2,7 +2,10 @@ use anyhow::anyhow;
 use board_domain::emoji::Emoji;
 use board_domain::gateway_ingress::ProviderLocation;
 
+use trogonai_proto::board::threads::v1::Attachment;
+
 use super::config::SlackSourceConfig;
+use super::content::{SlackContent, SlackLink};
 use super::payload::{SlackEnvelope, SlackEvent, SlackMessageEvent, SlackReactionEvent, SlackTimestamp};
 use crate::gateway_ingress::{GatewayDelivery, GatewayFailure, GatewayTranslator, TranslatedCommand};
 
@@ -20,6 +23,10 @@ pub struct SlackPostCommand {
     pub actor: SlackActor,
     pub text: String,
     pub source_revision: String,
+    /// Slack user ids the text mentions as `@[{key}:user:{id}]`.
+    pub mentions: Vec<String>,
+    pub links: Vec<SlackLink>,
+    pub files: Vec<Attachment>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -29,6 +36,17 @@ pub enum SlackChangeCommand {
         message_ts: String,
         actor: SlackActor,
         text: String,
+        source_revision: String,
+        mentions: Vec<String>,
+    },
+    /// Replaces the Slack messages a message links to, such as when Slack
+    /// adds an unfurl after the message lands. `source_revision` is the ts of
+    /// the change event, which orders link changes that never touch the edit time.
+    Links {
+        key: String,
+        message_ts: String,
+        actor: SlackActor,
+        links: Vec<SlackLink>,
         source_revision: String,
     },
     Delete {
@@ -133,6 +151,32 @@ impl SlackTranslator {
                     .as_deref()
                     .or(message.channel.as_deref())
                     .ok_or_else(|| GatewayFailure::poison(anyhow!("message_changed has no channel")))?;
+                // Slack deletes a parent that still has replies by turning it into a
+                // tombstone, and sends no message_deleted for it. Board deletes only that
+                // message, so its replies stay.
+                if message.subtype.as_deref() == Some("tombstone") {
+                    let actor = event
+                        .previous_message
+                        .as_deref()
+                        .and_then(|previous| Self::actor(previous.user.as_deref(), previous.bot_id.as_deref()))
+                        .or_else(|| Self::actor(message.user.as_deref(), message.bot_id.as_deref()))
+                        .ok_or_else(|| GatewayFailure::poison(anyhow!("tombstone has no author")))?;
+                    let message_ts = Self::timestamp(
+                        message
+                            .ts
+                            .as_deref()
+                            .ok_or_else(|| GatewayFailure::poison(anyhow!("tombstone has no ts")))?,
+                        "tombstone",
+                    )?;
+                    return Ok(vec![TranslatedCommand::new(
+                        Self::location(&team_id, channel)?,
+                        SlackCommand::Change(SlackChangeCommand::Delete {
+                            key,
+                            message_ts: message_ts.as_str().to_owned(),
+                            actor,
+                        }),
+                    )]);
+                }
                 let actor = Self::actor(message.user.as_deref(), message.bot_id.as_deref())
                     .ok_or_else(|| GatewayFailure::poison(anyhow!("message_changed has no author")))?;
                 let message_ts = Self::timestamp(
@@ -149,16 +193,46 @@ impl SlackTranslator {
                     .or(event.event_ts.as_deref())
                     .unwrap_or_else(|| message_ts.as_str());
                 let source_revision = Self::timestamp(revision, "edited")?.as_str().to_owned();
-                Ok(vec![TranslatedCommand::new(
-                    Self::location(&team_id, channel)?,
-                    SlackCommand::Change(SlackChangeCommand::Edit {
+                let links_revision = event
+                    .event_ts
+                    .as_deref()
+                    .or_else(|| message.edited.as_ref().map(|edited| edited.ts.as_str()))
+                    .unwrap_or_else(|| message_ts.as_str());
+                let links_revision = Self::timestamp(links_revision, "event")?.as_str().to_owned();
+                let location = Self::location(&team_id, channel)?;
+                let content = SlackContent::of(&key, &team_id, message);
+                // An unfurl or a file update rewrites the message without touching its text
+                // or edit time; only its links can have changed.
+                let edited = event.previous_message.as_deref().is_none_or(|previous| {
+                    previous.text != message.text
+                        || previous.edited.as_ref().map(|edited| edited.ts.as_str())
+                            != message.edited.as_ref().map(|edited| edited.ts.as_str())
+                });
+                let mut commands = Vec::with_capacity(2);
+                if edited {
+                    commands.push(TranslatedCommand::new(
+                        location.clone(),
+                        SlackCommand::Change(SlackChangeCommand::Edit {
+                            key: key.clone(),
+                            message_ts: message_ts.as_str().to_owned(),
+                            actor: actor.clone(),
+                            text: content.text,
+                            source_revision,
+                            mentions: content.mentions,
+                        }),
+                    ));
+                }
+                commands.push(TranslatedCommand::new(
+                    location,
+                    SlackCommand::Change(SlackChangeCommand::Links {
                         key,
                         message_ts: message_ts.as_str().to_owned(),
                         actor,
-                        text: message.text.clone().unwrap_or_default(),
-                        source_revision,
+                        links: content.links,
+                        source_revision: links_revision,
                     }),
-                )])
+                ));
+                Ok(commands)
             }
             Some("message_deleted") => {
                 let previous = event.previous_message.as_deref();
@@ -186,9 +260,10 @@ impl SlackTranslator {
                     }),
                 )])
             }
-            Some("bot_message" | "thread_broadcast") | None => {
-                let text = event.text.clone().unwrap_or_default();
-                if text.is_empty() {
+            // A file share and a `/me` action read as ordinary posts.
+            Some("bot_message" | "thread_broadcast" | "file_share" | "me_message") | None => {
+                let content = SlackContent::of(&key, &team_id, event);
+                if content.text.is_empty() && content.files.is_empty() {
                     return Ok(Vec::new());
                 }
                 let channel = event
@@ -217,11 +292,24 @@ impl SlackTranslator {
                         message_ts: message_ts.as_str().to_owned(),
                         thread_ts: event.thread_ts.clone(),
                         actor,
-                        text,
+                        text: content.text,
                         source_revision: source_revision.as_str().to_owned(),
+                        mentions: content.mentions,
+                        links: content.links,
+                        files: content.files,
                     }),
                 )])
             }
+            // Slack's own notices about a conversation, not messages anyone wrote:
+            // reply bookkeeping, membership, channel settings, and placeholders.
+            Some(
+                "message_replied" | "channel_join" | "channel_leave" | "channel_topic" | "channel_purpose"
+                | "channel_name" | "channel_archive" | "channel_unarchive" | "group_join" | "group_leave"
+                | "group_topic" | "group_purpose" | "group_name" | "group_archive" | "group_unarchive"
+                | "ekm_access_denied" | "tombstone",
+            ) => Ok(Vec::new()),
+            // Any other subtype is a Slack-generated notice (pins, bot installs,
+            // conversion to private, Slackbot replies) that Board does not mirror.
             Some(_) => Ok(Vec::new()),
         }
     }

@@ -526,6 +526,8 @@ impl_eq!(
     v1::MentionedActor,
     v1::Block,
     v1::Attachment,
+    v1::UploadedSource,
+    v1::ProviderSource,
     v1::Content,
     v1::SlackImportOrigin,
     v1::SlackImportMetadata,

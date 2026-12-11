@@ -3,6 +3,10 @@ edition = "2024";
 package trogonai.board.threads.v1;
 
 import "trogonai/board/board/v1/values.proto";
+import "trogonai/connections/types/v1alpha1/reference.proto";
+import "trogonai/files/types/v1alpha1/declared_file.proto";
+import "trogonai/files/types/v1alpha1/provider_file_ref.proto";
+import "trogonai/files/types/v1alpha1/provider_location.proto";
 
 message Empty {}
 
@@ -39,6 +43,39 @@ message Attachment {
   string name = 2 [features.field_presence = LEGACY_REQUIRED];
   string content_type = 3 [features.field_presence = LEGACY_REQUIRED];
   uint64 size = 4 [features.field_presence = LEGACY_REQUIRED];
+  // Where the bytes come from. An attachment recorded before sources existed
+  // has none and was uploaded to Board.
+  oneof source {
+    UploadedSource uploaded = 5;
+    ProviderSource provider = 6;
+  }
+  AttachmentAvailability availability = 7;
+}
+
+// Whether Board holds the bytes of an attachment.
+enum AttachmentAvailability {
+  ATTACHMENT_AVAILABILITY_UNSPECIFIED = 0;
+  // Known by reference only; the bytes are still on the provider.
+  ATTACHMENT_AVAILABILITY_PENDING = 1;
+  ATTACHMENT_AVAILABILITY_AVAILABLE = 2;
+  // The provider no longer serves the bytes, or refused to.
+  ATTACHMENT_AVAILABILITY_UNAVAILABLE = 3;
+}
+
+// The bytes were uploaded to Board under the attachment id.
+message UploadedSource {}
+
+// The bytes stay on the provider that hosted the file. Board records the
+// reference only: it never downloads the bytes and holds no provider
+// credentials, so a later process resolves `ref` with the provider's access.
+message ProviderSource {
+  trogonai.files.types.v1alpha1.ProviderFileRef ref = 1 [features.field_presence = LEGACY_REQUIRED];
+  // Where the source event said the provider serves the file. A hint only:
+  // a fetch resolves `ref` and never follows this URL blindly.
+  trogonai.files.types.v1alpha1.ProviderLocation location = 2;
+  // The connection whose access resolves `ref`, when the source event names one.
+  trogonai.connections.types.v1alpha1.ConnectionRef connection = 3;
+  trogonai.files.types.v1alpha1.DeclaredFile declared = 4 [features.field_presence = LEGACY_REQUIRED];
 }
 
 message Content {
