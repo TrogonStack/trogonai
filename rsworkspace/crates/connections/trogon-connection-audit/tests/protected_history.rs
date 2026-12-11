@@ -709,6 +709,30 @@ async fn workload_facts_round_trip_with_attested_holder_and_file_attribution() {
         Err(AuditWriteError::Key(_))
     ));
 
+    let mut wrong_account = fact.clone();
+    let Some(connection_audit_fact::Authorization::Workload(workload)) = wrong_account.authorization.as_mut() else {
+        panic!("expected workload authorization");
+    };
+    workload.provider_account = MessageField::some(ProviderAccountRef {
+        account: Some(provider_account_ref::Account::SlackTeamId("T999".to_owned())),
+    });
+    assert!(matches!(
+        writer.append_accepted(&key, &event_id, &wrong_account).await,
+        Err(AuditWriteError::Key(_))
+    ));
+
+    let mut wrong_import = fact.clone();
+    let Some(connection_audit_fact::Authorization::Workload(workload)) = wrong_import.authorization.as_mut() else {
+        panic!("expected workload authorization");
+    };
+    workload.file_import_id = MessageField::some(FileImportId {
+        value: "00000000-0000-5000-8000-000000000000".to_owned(),
+    });
+    assert!(matches!(
+        writer.append_accepted(&key, &event_id, &wrong_import).await,
+        Err(AuditWriteError::Key(_))
+    ));
+
     let mut agent_attribution = fact;
     agent_attribution.principal = MessageField::some(PrincipalId {
         value: "agent-1".to_owned(),

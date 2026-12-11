@@ -299,6 +299,7 @@ impl AuditFactKey {
                 if actual.as_ref() != expected {
                     return Err(AuditFactKeyError::FactAuthorizationMismatch);
                 }
+                let _ = expected;
                 validate_workload_use(actual, &self.tenant)?;
                 let principal = fact
                     .principal
