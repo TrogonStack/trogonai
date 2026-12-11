@@ -80,14 +80,49 @@ fn connection_changes_only_after_a_connection_failure() {
 }
 
 #[test]
-fn known_requester_replaces_a_failed_connection() {
+fn known_requester_leaves_a_failed_connection_to_retry() {
     TestCase::<ImportFile>::new()
         .given([
             requested("board:thread-1", "connection-a"),
             failed(1, FetchFailureReason::ConnectionUnavailable),
         ])
         .when(import_file("board:thread-1", "connection-b"))
-        .then([connection_changed("board:thread-1", "connection-b")]);
+        .then_error(ImportFileError::NoChange {
+            file_import_id: file_import_id(),
+        });
+}
+
+#[test]
+fn retried_import_never_restores_an_older_connection() {
+    TestCase::<ImportFile>::new()
+        .given([
+            requested("board:thread-1", "connection-a"),
+            failed(1, FetchFailureReason::ConnectionUnavailable),
+            shared("board:thread-2"),
+            connection_changed("board:thread-2", "connection-b"),
+            shared("board:thread-3"),
+            connection_changed("board:thread-3", "connection-c"),
+        ])
+        .when(import_file("board:thread-2", "connection-b"))
+        .then_error(ImportFileError::NoChange {
+            file_import_id: file_import_id(),
+        });
+}
+
+#[test]
+fn new_requester_replaces_a_connection_another_command_replaced() {
+    TestCase::<ImportFile>::new()
+        .given([
+            requested("board:thread-1", "connection-a"),
+            failed(1, FetchFailureReason::ConnectionUnavailable),
+            shared("board:thread-2"),
+            connection_changed("board:thread-2", "connection-b"),
+        ])
+        .when(import_file("board:thread-3", "connection-c"))
+        .then([
+            shared("board:thread-3"),
+            connection_changed("board:thread-3", "connection-c"),
+        ]);
 }
 
 #[test]
