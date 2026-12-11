@@ -39,9 +39,9 @@ pub use execution::http_listener::{
 pub use execution::http_startup::{
     ConnectionAuditConfig, ConnectorAuthorityConfig, ConnectorAuthorityConfigError, ConnectorHistoryConfig,
     ConnectorRuntimeConfig, LiveAuthority, LiveAuthorityInputs, ProductionConnectorAdmission, ProductionRelayRuntime,
-    ProtectedBroker, ProtectedJournal, RegisteredResponsePolicy, RelayIngressFactory, RelayIngressFactoryError,
-    RelayJournalConfig, RelayJournalConfigError, RelayProductionInputs, RelayRuntime, RelayStartupConfig,
-    RelayStartupError, RestoreFenceConfig, RestoreFenceConfigError, ValidatedRelayStartup,
+    ProtectedBroker, ProtectedJournal, RegisteredResponsePolicy, RelayBindingProfile, RelayIngressFactory,
+    RelayIngressFactoryError, RelayJournalConfig, RelayJournalConfigError, RelayProductionInputs, RelayRuntime,
+    RelayStartupConfig, RelayStartupError, RestoreFenceConfig, RestoreFenceConfigError, ValidatedRelayStartup,
 };
 pub use execution::{
     AcceptanceAcknowledgement, AcquisitionPort, AcquisitionRefusal, AdmissionError, AdmittedHttpBinding,
@@ -50,8 +50,8 @@ pub use execution::{
     ConfirmationKeyring, ConfirmationKeyringError, ConnectionAuditAdapterError, ConnectionAuditSink,
     ConnectionAuditWriterAdapter, ConnectionGrantSource, ConnectionPermitSource, ConnectorBindingSource,
     ConnectorHttpGrantResolver, ConnectorHttpGrantResolverError, ConnectorIngressAdmission, EgressPolicy,
-    HttpAdmission, HttpAdmissionFailure, HttpAdmissionRequest, HttpAdmissionSetupError, HttpEffect, HttpEffectError,
-    HttpEffectPort, HttpEffectResponse, HttpGrantError, HttpGrantResolver, HttpInvocationDenial,
+    HttpAdmission, HttpAdmissionFailure, HttpAdmissionRequest, HttpAdmissionSetupError, HttpEffect, HttpEffectBinding,
+    HttpEffectError, HttpEffectPort, HttpEffectResponse, HttpGrantError, HttpGrantResolver, HttpInvocationDenial,
     HttpInvocationRevalidator, HttpProofError, HttpRelayExecutionError, HttpRelayExecutor, HttpRequestFacts,
     HttpResponseRejection, JournaledHttpError, JournaledHttpExecutor, JournaledHttpOutcome, JournaledMcpError,
     JournaledMcpExecutor, JournaledMcpOutcome, LiveConnection, LiveConnectionSource, McpAuditAcceptancePort,

@@ -20,7 +20,7 @@ use trogonai_proto::connections::types::v1alpha1::{HttpRequestRestrictions, Prox
 
 use super::completion_outbox::CompletionAuditOutbox;
 use super::http_admission::HttpGrantResolver;
-use super::http_effect::{ConcurrencyBudget, HttpEffect, HttpEffectError};
+use super::http_effect::{ConcurrencyBudget, HttpEffect, HttpEffectBinding, HttpEffectError};
 use super::http_ingress::{
     HttpIngress, HttpIngressConfig, IngressAdmissionPort, IngressBudget, IngressLimits, IngressSetupError,
     TrustedHttpsEndpoint, TrustedHttpsOrigin,
@@ -107,6 +107,31 @@ pub struct RegisteredResponsePolicy {
     bytes: Vec<u8>,
 }
 
+/// One relay binding and the pinned profile that owns its response policy.
+#[derive(Clone, Debug)]
+pub struct RelayBindingProfile {
+    binding: ProxyBinding,
+    profile: ProxyProfile,
+    response_policy: Option<RegisteredResponsePolicy>,
+}
+
+impl RelayBindingProfile {
+    #[must_use]
+    pub fn new(binding: ProxyBinding, profile: ProxyProfile) -> Self {
+        Self {
+            binding,
+            profile,
+            response_policy: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_registered_response_policy(mut self, policy: RegisteredResponsePolicy) -> Self {
+        self.response_policy = Some(policy);
+        self
+    }
+}
+
 impl RegisteredResponsePolicy {
     #[must_use]
     pub fn new(bytes: impl Into<Vec<u8>>) -> Self {
@@ -128,6 +153,7 @@ pub struct RelayStartupConfig {
     tenant: String,
     bindings: Vec<ProxyBinding>,
     profile: ProxyProfile,
+    binding_profiles: Option<Vec<RelayBindingProfile>>,
     restrictions: Vec<HttpRequestRestrictions>,
     response_policy: Option<RegisteredResponsePolicy>,
     effect_concurrency: Arc<ConcurrencyBudget>,
@@ -151,6 +177,7 @@ impl RelayStartupConfig {
             tenant: tenant.into(),
             bindings,
             profile,
+            binding_profiles: None,
             restrictions: Vec::new(),
             response_policy: None,
             effect_concurrency: Arc::new(ConcurrencyBudget::default()),
@@ -167,6 +194,12 @@ impl RelayStartupConfig {
     #[must_use]
     pub fn with_registered_response_policy(mut self, policy: RegisteredResponsePolicy) -> Self {
         self.response_policy = Some(policy);
+        self
+    }
+
+    #[must_use]
+    pub fn with_binding_profiles(mut self, profiles: Vec<RelayBindingProfile>) -> Self {
+        self.binding_profiles = Some(profiles);
         self
     }
 
@@ -188,48 +221,73 @@ impl RelayStartupConfig {
         if self.tenant.trim().is_empty() {
             return Err(RelayStartupError::MissingTenant);
         }
-        if self.bindings.is_empty() {
+        let bindings: Vec<(&ProxyBinding, &ProxyProfile)> = self.binding_profiles.as_ref().map_or_else(
+            || self.bindings.iter().map(|binding| (binding, &self.profile)).collect(),
+            |profiles| {
+                profiles
+                    .iter()
+                    .map(|profile| (&profile.binding, &profile.profile))
+                    .collect()
+            },
+        );
+        if bindings.is_empty() {
             return Err(RelayStartupError::MissingBindings);
         }
-        for binding in &self.bindings {
+        for (binding, profile) in &bindings {
             let binding_origin = TrustedHttpsOrigin::parse(&binding.relay_origin)?;
             if &binding_origin != self.listener.origin() {
                 return Err(RelayStartupError::OriginMismatch);
             }
-            super::http_transport::validate_destination(&self.profile, binding)
-                .map_err(RelayStartupError::Destination)?;
+            super::http_transport::validate_destination(profile, binding).map_err(RelayStartupError::Destination)?;
         }
-        if let Some(profile_restrictions) = self.profile.restrictions.as_option() {
-            super::http_transport::validate_restrictions(std::slice::from_ref(profile_restrictions))
-                .map_err(RelayStartupError::Restrictions)?;
+        for (_, profile) in &bindings {
+            if let Some(profile_restrictions) = profile.restrictions.as_option() {
+                super::http_transport::validate_restrictions(std::slice::from_ref(profile_restrictions))
+                    .map_err(RelayStartupError::Restrictions)?;
+            }
         }
         super::http_transport::validate_restrictions(&self.restrictions).map_err(RelayStartupError::Restrictions)?;
 
-        let response_policy = match self.profile.response_policy.as_option() {
-            Some(reference) => {
-                let registered = self
-                    .response_policy
-                    .as_ref()
-                    .ok_or(RelayStartupError::ResponsePolicyRequired)?;
-                Some(
-                    LinearResponsePolicy::from_registration(reference, &registered.bytes)
-                        .map_err(RelayStartupError::ResponsePolicy)?,
-                )
-            }
-            None if self.bindings.iter().any(requires_linear_policy) => {
-                return Err(RelayStartupError::ResponsePolicyRequired);
-            }
-            None => {
-                if self.response_policy.is_some() {
-                    return Err(RelayStartupError::UnexpectedResponsePolicy);
+        let mut effect_bindings = Vec::with_capacity(bindings.len());
+        for (binding, profile) in bindings {
+            let registered = self
+                .binding_profiles
+                .as_ref()
+                .and_then(|profiles| {
+                    profiles
+                        .iter()
+                        .find(|candidate| candidate.binding.binding_id == binding.binding_id)
+                        .and_then(|candidate| candidate.response_policy.as_ref())
+                })
+                .or(self.response_policy.as_ref());
+            let response_policy = match profile.response_policy.as_option() {
+                Some(reference) => {
+                    let registered = registered.ok_or(RelayStartupError::ResponsePolicyRequired)?;
+                    Some(
+                        LinearResponsePolicy::from_registration(reference, &registered.bytes)
+                            .map_err(RelayStartupError::ResponsePolicy)?,
+                    )
                 }
-                None
+                None if requires_linear_policy(binding) => {
+                    return Err(RelayStartupError::ResponsePolicyRequired);
+                }
+                None => {
+                    if registered.is_some() {
+                        return Err(RelayStartupError::UnexpectedResponsePolicy);
+                    }
+                    None
+                }
+            };
+            let mut effect = HttpEffectBinding::new(binding.clone(), profile.clone());
+            if let Some(response_policy) = response_policy {
+                effect = effect.with_response_policy(response_policy);
             }
-        };
+            effect_bindings.push(effect);
+        }
 
         Ok(ValidatedRelayStartup {
             config: self,
-            response_policy,
+            effect_bindings,
         })
     }
 
@@ -309,7 +367,7 @@ pub enum RelayStartupError {
 #[derive(Clone, Debug)]
 pub struct ValidatedRelayStartup {
     config: RelayStartupConfig,
-    response_policy: Option<LinearResponsePolicy>,
+    effect_bindings: Vec<HttpEffectBinding>,
 }
 
 impl ValidatedRelayStartup {
@@ -380,14 +438,12 @@ impl ValidatedRelayStartup {
             resolver,
         } = authority;
 
-        let effect = HttpEffect::with_validated_policy(
-            &self.config.bindings,
-            self.config.profile,
+        let effect = HttpEffect::for_binding_profiles(
+            self.effect_bindings,
             self.config.restrictions.clone(),
             egress,
             self.config.listener.limits().transport(),
             Arc::clone(&self.config.effect_concurrency),
-            self.response_policy,
         )?;
         let factory = RelayIngressFactory {
             journal,

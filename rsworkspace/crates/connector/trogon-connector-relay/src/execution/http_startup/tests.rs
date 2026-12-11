@@ -607,7 +607,47 @@ fn response_policy_registration_is_required_and_digest_pinned() {
     ))
     .validate()
     .unwrap();
-    assert!(validated.response_policy.is_some());
+    assert!(validated.effect_bindings[0].response_policy().is_some());
+}
+
+#[test]
+fn startup_keeps_response_policy_with_its_pinned_binding() {
+    let pki = pki("relay.example.invalid");
+    let artifact = fixture();
+    let first_binding = admitted_binding(&artifact, 9).binding().clone();
+    let mut second_binding = first_binding.clone();
+    second_binding.binding_id = ProxyBindingId {
+        value: "binding-2".to_owned(),
+    }
+    .into();
+    let mut first_profile = profile(9);
+    first_profile.response_policy = response_policy_ref().into();
+    let second_profile = profile(9);
+    let listener = HttpsListenerConfig::new(
+        TrustedHttpsOrigin::parse(RELAY_ORIGIN).unwrap(),
+        OwnerFence::new(7).unwrap(),
+        IngressLimits::default(),
+    );
+    let validated = RelayStartupConfig::new(
+        "127.0.0.1:0".parse().unwrap(),
+        pki.files.clone(),
+        listener,
+        TENANT,
+        vec![first_binding.clone()],
+        profile(9),
+    )
+    .with_binding_profiles(vec![
+        RelayBindingProfile::new(first_binding, first_profile).with_registered_response_policy(
+            RegisteredResponsePolicy::new(super::super::linear_response_policy::LINEAR_RESPONSE_POLICY_BYTES.to_vec()),
+        ),
+        RelayBindingProfile::new(second_binding, second_profile),
+    ])
+    .validate()
+    .unwrap();
+
+    assert_eq!(validated.effect_bindings.len(), 2);
+    assert!(validated.effect_bindings[0].response_policy().is_some());
+    assert!(validated.effect_bindings[1].response_policy().is_none());
 }
 
 #[test]

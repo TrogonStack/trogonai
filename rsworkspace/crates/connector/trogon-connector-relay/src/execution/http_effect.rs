@@ -168,9 +168,43 @@ struct ConcurrencyPermit {
 /// The binding used for one invocation comes from the grant named by its
 /// signed context, so one effect serves every grant the relay admits.
 #[derive(Clone, Debug)]
+pub struct HttpEffectBinding {
+    binding: ProxyBinding,
+    profile: ProxyProfile,
+    response_policy: Option<LinearResponsePolicy>,
+}
+
+impl HttpEffectBinding {
+    #[must_use]
+    pub fn new(binding: ProxyBinding, profile: ProxyProfile) -> Self {
+        Self {
+            binding,
+            profile,
+            response_policy: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_response_policy(mut self, response_policy: LinearResponsePolicy) -> Self {
+        self.response_policy = Some(response_policy);
+        self
+    }
+
+    #[must_use]
+    pub const fn response_policy(&self) -> Option<&LinearResponsePolicy> {
+        self.response_policy.as_ref()
+    }
+}
+
+#[derive(Clone, Debug)]
+struct BindingProfile {
+    profile: ProxyProfile,
+}
+
+#[derive(Clone, Debug)]
 pub struct HttpEffect {
     transport: HttpTransport,
-    profile: ProxyProfile,
+    profiles: HashMap<String, BindingProfile>,
     restrictions: Vec<HttpRequestRestrictions>,
     concurrency: Arc<ConcurrencyBudget>,
     #[cfg(test)]
@@ -186,24 +220,13 @@ impl HttpEffect {
         limits: TransportLimits,
         concurrency: Arc<ConcurrencyBudget>,
     ) -> Result<Self, HttpEffectError> {
-        let response_policy = match profile.response_policy.as_option() {
-            Some(reference) => Some(
-                LinearResponsePolicy::resolve(Some(reference))
-                    .map_err(|_| HttpEffectError::UnsupportedResponsePolicy)?,
-            ),
-            None if requires_linear_policy(binding.binding()) => {
-                return Err(HttpEffectError::UnsupportedResponsePolicy);
-            }
-            None => None,
-        };
-        Self::with_validated_policy(
+        Self::for_bindings(
             std::slice::from_ref(binding.binding()),
             profile,
             restrictions,
             policy,
             limits,
             concurrency,
-            response_policy,
         )
     }
 
@@ -225,47 +248,76 @@ impl HttpEffect {
             }
             None => None,
         };
-        Self::with_validated_policy(
-            bindings,
-            profile,
-            restrictions,
-            policy,
-            limits,
-            concurrency,
-            response_policy,
-        )
+        let entries = bindings
+            .iter()
+            .cloned()
+            .map(|binding| HttpEffectBinding {
+                binding,
+                profile: profile.clone(),
+                response_policy,
+            })
+            .collect();
+        Self::for_binding_profiles(entries, restrictions, policy, limits, concurrency)
     }
 
-    pub(super) fn with_validated_policy(
-        bindings: &[ProxyBinding],
-        profile: ProxyProfile,
+    /// Builds one effect whose response policy is owned by each binding's
+    /// pinned profile, so a shared relay never applies one binding's policy
+    /// to another.
+    pub fn for_binding_profiles(
+        bindings: Vec<HttpEffectBinding>,
         restrictions: Vec<HttpRequestRestrictions>,
         policy: EgressPolicy,
         limits: TransportLimits,
         concurrency: Arc<ConcurrencyBudget>,
-        response_policy: Option<LinearResponsePolicy>,
     ) -> Result<Self, HttpEffectError> {
-        if profile.transport_profile.as_known()
-            != Some(HttpTransportProfile::HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1)
-        {
-            return Err(HttpEffectError::InvalidProfile);
-        }
         if bindings.is_empty() {
             return Err(HttpEffectError::InvalidProfile);
         }
-        for binding in bindings {
-            http_transport::validate_destination(&profile, binding)?;
-            resolve_injection(&profile, binding.credential_role.as_option())?;
-        }
-        if let Some(profile_restrictions) = profile.restrictions.as_option() {
-            http_transport::validate_restrictions(std::slice::from_ref(profile_restrictions))?;
-        }
         http_transport::validate_restrictions(&restrictions)?;
-        let limits = limits.narrowed(profile.limits.as_option())?;
-        let transport = HttpTransport::new(policy, limits)?.with_response_policy(response_policy);
+        let mut limits = limits;
+        let mut profiles = HashMap::with_capacity(bindings.len());
+        let mut response_policies = HashMap::new();
+        for entry in bindings {
+            if entry.profile.transport_profile.as_known()
+                != Some(HttpTransportProfile::HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1)
+            {
+                return Err(HttpEffectError::InvalidProfile);
+            }
+            let binding_id = entry
+                .binding
+                .binding_id
+                .as_option()
+                .filter(|binding_id| !binding_id.value.is_empty())
+                .ok_or(HttpEffectError::InvalidProfile)?
+                .value
+                .clone();
+            if profiles.contains_key(&binding_id) {
+                return Err(HttpEffectError::InvalidProfile);
+            }
+            http_transport::validate_destination(&entry.profile, &entry.binding)?;
+            resolve_injection(&entry.profile, entry.binding.credential_role.as_option())?;
+            if let Some(profile_restrictions) = entry.profile.restrictions.as_option() {
+                http_transport::validate_restrictions(std::slice::from_ref(profile_restrictions))?;
+            }
+            limits = limits.narrowed(entry.profile.limits.as_option())?;
+            match (entry.profile.response_policy.as_option(), entry.response_policy) {
+                (Some(reference), Some(policy)) => {
+                    policy
+                        .admit(reference)
+                        .map_err(|_| HttpEffectError::UnsupportedResponsePolicy)?;
+                    response_policies.insert(binding_id.clone(), policy);
+                }
+                (Some(_), None) | (None, Some(_)) => {
+                    return Err(HttpEffectError::UnsupportedResponsePolicy);
+                }
+                (None, None) => {}
+            }
+            profiles.insert(binding_id, BindingProfile { profile: entry.profile });
+        }
+        let transport = HttpTransport::new(policy, limits)?.with_response_policies(response_policies);
         Ok(Self {
             transport,
-            profile,
+            profiles,
             restrictions,
             concurrency,
             #[cfg(test)]
@@ -289,12 +341,6 @@ impl HttpEffect {
         &self.transport
     }
 
-    #[cfg(test)]
-    #[must_use]
-    const fn profile(&self) -> &ProxyProfile {
-        &self.profile
-    }
-
     /// Validates the signed request and builds the provider request without
     /// performing any network or credential operation.
     fn prepare_request(
@@ -302,11 +348,15 @@ impl HttpEffect {
         binding: &AdmittedHttpBinding,
         request: &HttpAdmissionRequest<'_>,
     ) -> Result<PreparedProviderRequest, HttpEffectError> {
+        let profile = self
+            .profiles
+            .get(binding.binding_id().value.as_str())
+            .ok_or(HttpEffectError::InvalidProfile)?;
         let mut restrictions = Vec::with_capacity(self.restrictions.len() + binding.restrictions().len());
         restrictions.extend(self.restrictions.iter().cloned());
         restrictions.extend(binding.restrictions().iter().cloned());
         self.transport
-            .prepare(binding, &self.profile, &restrictions, request)
+            .prepare(binding, &profile.profile, &restrictions, request)
             .map_err(HttpEffectError::from)
     }
 
@@ -320,7 +370,11 @@ impl HttpEffect {
         if credential.valid_until() <= SystemTime::now() {
             return Err(HttpEffectError::CredentialExpired);
         }
-        let injection = resolve_injection(&self.profile, binding.binding().credential_role.as_option())?;
+        let profile = self
+            .profiles
+            .get(binding.binding_id().value.as_str())
+            .ok_or(HttpEffectError::InvalidProfile)?;
+        let injection = resolve_injection(&profile.profile, binding.binding().credential_role.as_option())?;
         let mut request = request.clone();
         let mut secrets: Vec<Zeroizing<Vec<u8>>> = Vec::new();
         match &injection.placement {

@@ -24,7 +24,7 @@ pub use http_admission::{
     HttpGrantResolver, HttpProofError, ResolvedHttpGrant, StaticHttpGrantResolver, VerifiedHttpInvocation,
     WorkloadConfirmationKeyError, WorkloadConfirmationKeyFuture, WorkloadConfirmationKeySource,
 };
-pub use http_effect::{ConcurrencyBudget, HttpEffect, HttpEffectError};
+pub use http_effect::{ConcurrencyBudget, HttpEffect, HttpEffectBinding, HttpEffectError};
 pub use http_ingress::*;
 pub use http_relay::{HttpRelayExecutionError, HttpRelayExecutor};
 pub use http_transport::{EgressPolicy, TransportError, TransportLimits};
