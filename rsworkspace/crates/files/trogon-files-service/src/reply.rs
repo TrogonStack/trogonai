@@ -13,6 +13,7 @@ use trogon_decider_runtime::{OverloadedError, UnauthorizedError};
 use trogon_files_domain::constants::FILES_ERROR_DOMAIN;
 use trogonai_proto::google::rpc::Status;
 
+use crate::constants::{ERROR_TEXT_TRUNCATION_MARK, MAX_ERROR_TEXT_BYTES};
 use crate::refusal::Refusal;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -27,7 +28,7 @@ impl FilesReply {
     }
 
     pub fn refused(refusal: &dyn Refusal) -> Self {
-        Self::ServiceError(status::rejected(
+        Self::bounded(status::rejected(
             FILES_ERROR_DOMAIN,
             refusal.code(),
             refusal.to_string(),
@@ -36,19 +37,27 @@ impl FilesReply {
     }
 
     pub fn faulted(class: FaultClass, error: &dyn StdError) -> Self {
-        Self::ServiceError(status::faulted(class, error))
+        Self::bounded(status::faulted(class, error))
     }
 
     pub fn denied(error: &UnauthorizedError) -> Self {
-        Self::ServiceError(status::denied(error))
+        Self::bounded(status::denied(error))
     }
 
     pub fn unauthenticated(error: &dyn StdError) -> Self {
-        Self::ServiceError(status::unauthenticated(error))
+        Self::bounded(status::unauthenticated(error))
     }
 
     pub fn shed(error: OverloadedError) -> Self {
-        Self::ServiceError(status::shed(error))
+        Self::bounded(status::shed(error))
+    }
+
+    /// A service error whose message fits in a reply: request text such as an
+    /// invalid `command_id` can be as large as the request itself, and the
+    /// message travels twice, in a header and in the body.
+    pub fn bounded(mut status: Status) -> Self {
+        status.message = bounded_text(status.message);
+        Self::ServiceError(status)
     }
 
     pub fn status(&self) -> Option<&Status> {
@@ -63,7 +72,7 @@ impl FilesReply {
         headers.insert(CONTENT_TYPE_HEADER, PROTOBUF_CONTENT_TYPE);
         if let Some(status) = self.status() {
             headers.insert(NATS_SERVICE_ERROR_CODE_HEADER, status.code.to_string());
-            headers.insert(NATS_SERVICE_ERROR_HEADER, status.message.clone());
+            headers.insert(NATS_SERVICE_ERROR_HEADER, status.message.replace(['\r', '\n'], " "));
         }
         headers
     }
@@ -75,3 +84,19 @@ impl FilesReply {
         }
     }
 }
+
+fn bounded_text(mut text: String) -> String {
+    if text.len() <= MAX_ERROR_TEXT_BYTES {
+        return text;
+    }
+    let mut end = MAX_ERROR_TEXT_BYTES - ERROR_TEXT_TRUNCATION_MARK.len();
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    text.push_str(ERROR_TEXT_TRUNCATION_MARK);
+    text
+}
+
+#[cfg(test)]
+mod tests;

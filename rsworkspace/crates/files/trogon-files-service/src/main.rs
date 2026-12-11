@@ -13,12 +13,15 @@ use trogon_files_domain::domain::TenantAccount;
 use trogon_files_domain::{FileImportAuthorizer, FilesPrincipals};
 use trogon_files_service::client::FilesClient;
 use trogon_files_service::constants::FILES_SUBJECT_PREFIX;
+#[cfg(feature = "fake-fetcher")]
 use trogon_files_service::fetcher::FakeFetcher;
 use trogon_files_service::host::FilesHost;
 use trogon_files_service::reader::FileImportReader;
 use trogon_files_service::redelivery::RedeliveryPolicy;
 use trogon_files_service::subjects::FileImportSubjects;
 use trogon_files_service::sweeper::Sweeper;
+use trogon_files_service::topology::ConsumerDrift;
+#[cfg(feature = "fake-fetcher")]
 use trogon_files_service::worker::ImportWorker;
 use trogon_files_service::{serve, topology};
 use trogon_identity_types::{PrincipalId, PrincipalKind};
@@ -42,7 +45,8 @@ enum Command {
     Provision,
     /// Answer Files commands and the GetFileImport query.
     Serve(ServeArgs),
-    /// Run the import worker. Only the fake fetcher exists so far.
+    /// Run the import worker. Only builds with the `fake-fetcher` feature can,
+    /// until a production fetcher lands.
     Worker(PrincipalArgs),
     /// Run the sweeper.
     Sweeper(SweeperArgs),
@@ -134,33 +138,19 @@ async fn run(cli: Cli) -> Result<()> {
             );
             serve::serve(nats, host, shutdown).await?;
         }
-        Command::Worker(args) => {
-            let files = topology::open_files(&js).await?;
-            let consumer = topology::open_worker_consumer(&files, &policy).await?;
-            let worker = Arc::new(ImportWorker::new(
-                client(&nats, &args)?,
-                FileImportReader::new(files.events, FileImportSubjects::new()?),
-                files.objects,
-                FakeFetcher::default(),
-                policy,
-                SystemClock,
-            ));
-            worker.run(consumer, shutdown).await?;
-        }
+        Command::Worker(args) => run_worker(&nats, &js, &args, policy, shutdown).await?,
         Command::Sweeper(args) => {
             let files = topology::open_files(&js).await?;
-            let opened = topology::open_sweeper(&js, &files, &policy).await?;
+            let opened = topology::open_sweeper(&js, &files, &policy, ConsumerDrift::Refuse).await?;
             let sweeper = Arc::new(Sweeper::new(
                 client(&nats, &args.principal)?,
                 FileImportReader::new(files.events, FileImportSubjects::new()?),
-                opened.worker,
-                opened.sweep,
-                opened.unstarted,
+                &opened,
                 files.objects,
                 policy,
                 SystemClock,
             ));
-            let advisories = tokio::spawn(Arc::clone(&sweeper).run_advisories(opened.advisories, async {
+            let mut advisories = tokio::spawn(Arc::clone(&sweeper).run_advisories(opened.advisories, async {
                 let _ = tokio::signal::ctrl_c().await;
             }));
             let passes = async {
@@ -176,11 +166,49 @@ async fn run(cli: Cli) -> Result<()> {
             tokio::select! {
                 () = passes => {}
                 () = shutdown => {}
+                joined = &mut advisories => {
+                    joined??;
+                    anyhow::bail!("the advisory consumer stopped before shutdown");
+                }
             }
             advisories.await??;
         }
     }
     Ok(())
+}
+
+#[cfg(feature = "fake-fetcher")]
+async fn run_worker(
+    nats: &async_nats::Client,
+    js: &async_nats::jetstream::Context,
+    args: &PrincipalArgs,
+    policy: RedeliveryPolicy,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> Result<()> {
+    let files = topology::open_files(js).await?;
+    let opened = topology::open_worker(js, &files, &policy, ConsumerDrift::Refuse).await?;
+    let worker = Arc::new(ImportWorker::new(
+        client(nats, args)?,
+        FileImportReader::new(files.events, FileImportSubjects::new()?),
+        files.objects,
+        opened.last_deliveries,
+        FakeFetcher::default(),
+        policy,
+        SystemClock,
+    ));
+    worker.run(opened.consumer, shutdown).await?;
+    Ok(())
+}
+
+#[cfg(not(feature = "fake-fetcher"))]
+async fn run_worker(
+    _nats: &async_nats::Client,
+    _js: &async_nats::jetstream::Context,
+    _args: &PrincipalArgs,
+    _policy: RedeliveryPolicy,
+    _shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> Result<()> {
+    anyhow::bail!("no production fetcher exists yet; only a build with the `fake-fetcher` feature runs a worker")
 }
 
 fn client(nats: &async_nats::Client, args: &PrincipalArgs) -> Result<FilesClient> {

@@ -12477,6 +12477,7 @@ dependencies = [
  "trogon-decider-nats-server",
  "trogon-decider-runtime",
  "trogon-files-domain",
+ "trogon-files-service",
  "trogon-identity-types",
  "trogon-nats",
  "trogon-std",

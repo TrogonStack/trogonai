@@ -104,7 +104,12 @@ pub fn abandon_attempt(
             observed_at: MessageField::some(timestamp_from_datetime(&observed_at)),
             cause: cause.to_proto(),
         },
-        command_id: command_id("abandoned", file_import_id, attempt, &[cause.as_str().as_bytes()]),
+        command_id: command_id(
+            "abandoned",
+            file_import_id,
+            attempt,
+            &[&cause.to_proto().to_i32().to_be_bytes()],
+        ),
     }
 }
 

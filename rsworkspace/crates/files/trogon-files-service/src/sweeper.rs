@@ -7,8 +7,15 @@
 //! sweeper acts, and the Files module checks the command again. The sweeper
 //! only deletes an object when the stream proves its attempt closed without
 //! naming it; objects of open or unknown attempts are only reported.
+//!
+//! Projection rows only move forward: an opening event creates its row and
+//! never overwrites one, a start only adds the deadline through the row's
+//! revision, and the cursor advances through its own revision, so a sweeper
+//! replaying old events cannot undo what another one projected. One import
+//! whose stream cannot be folded is reported and skipped; only a failing
+//! store stops the pass.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,6 +24,7 @@ use async_nats::jetstream::AckKind;
 use async_nats::jetstream::consumer::PullConsumer;
 use async_nats::jetstream::kv;
 use async_nats::jetstream::object_store::ObjectStore;
+use async_nats::jetstream::stream;
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use futures::StreamExt as _;
@@ -28,11 +36,14 @@ use trogonai_proto::files::imports::{AttemptOutcomeKind, state_v1alpha1 as state
 
 use crate::client::{CommandOutcome, FilesClient};
 use crate::constants::{
-    ADVISORY_RETRY, PROJECTION_BATCH, SWEEP_CURSOR_KEY, SWEEP_OPEN_KEY_PREFIX, WORKER_ACTIVITY_WINDOW,
+    ADVISORY_RETRY, FILES_OBJECT_BUCKET, OBJECT_SUBJECT_PREFIX, PROJECTION_BATCH, PROJECTION_ROW_RETRIES,
+    SWEEP_CURSOR_KEY, SWEEP_OPEN_KEY_PREFIX,
 };
+use crate::last_delivery::{self, LastDelivery};
 use crate::lifecycle::AttemptEvent;
 use crate::reader::{FileImportReader, ReadImportError};
 use crate::redelivery::RedeliveryPolicy;
+use crate::topology::SweeperTopology;
 use crate::wire;
 
 /// One open attempt in the projection.
@@ -47,12 +58,11 @@ pub struct OpenAttempt {
     pub deadline: Option<DateTime<Utc>>,
 }
 
-/// When the unstarted backstop first saw the worker consumer pass an
-/// attempt's opening event, and which incarnation of the consumer it saw.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UnstartedObservation {
-    pub first_passed_at: DateTime<Utc>,
-    pub consumer_created: DateTime<Utc>,
+/// A projection row with the revision it was read at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenRow {
+    pub open: OpenAttempt,
+    pub revision: u64,
 }
 
 /// The body JetStream publishes on a max-deliveries advisory.
@@ -73,6 +83,8 @@ pub enum AdvisoryOutcome {
     Abandoned(AbandonmentCause),
     /// The Files module refused the abandonment with this code.
     Refused(String),
+    /// The import's stream cannot be folded; no redelivery changes that.
+    Unreadable(String),
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -84,6 +96,10 @@ pub struct SweepReport {
     pub retained_objects: Vec<String>,
     /// Attempts still queued behind the worker consumer past the budget.
     pub queued_too_long: Vec<(String, u32)>,
+    /// Imports whose stream or projection row cannot be read, skipped.
+    pub unreadable: Vec<String>,
+    /// Chunk sets no live object names, purged from the object bucket.
+    pub purged_chunks: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -109,8 +125,9 @@ pub struct Sweeper<C> {
     reader: FileImportReader,
     worker: PullConsumer,
     sweep: kv::Store,
-    unstarted: kv::Store,
+    last_deliveries: kv::Store,
     objects: ObjectStore,
+    object_stream: stream::Stream,
     policy: RedeliveryPolicy,
     clock: C,
 }
@@ -118,18 +135,21 @@ pub struct Sweeper<C> {
 /// What one import's stream says about one of its attempts.
 enum AttemptView {
     Unknown,
-    Open { deadline: Option<DateTime<Utc>> },
-    Closed { stored_ref: Option<String> },
+    /// The stream cannot be folded; the import is skipped this pass.
+    Unreadable,
+    Open {
+        deadline: Option<DateTime<Utc>>,
+    },
+    Closed {
+        stored_ref: Option<String>,
+    },
 }
 
 impl<C: EpochClock> Sweeper<C> {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         client: FilesClient,
         reader: FileImportReader,
-        worker: PullConsumer,
-        sweep: kv::Store,
-        unstarted: kv::Store,
+        topology: &SweeperTopology,
         objects: ObjectStore,
         policy: RedeliveryPolicy,
         clock: C,
@@ -137,23 +157,24 @@ impl<C: EpochClock> Sweeper<C> {
         Self {
             client,
             reader,
-            worker,
-            sweep,
-            unstarted,
+            worker: topology.worker.clone(),
+            sweep: topology.sweep.clone(),
+            last_deliveries: topology.last_deliveries.clone(),
             objects,
+            object_stream: topology.object_stream.clone(),
             policy,
             clock,
         }
     }
 
     /// One full pass: project new events, abandon overdue attempts, run the
-    /// unstarted backstop and sweep orphaned objects.
+    /// last delivery backstop and sweep orphaned objects.
     pub async fn tick(&self) -> Result<SweepReport, SweepError> {
         let mut report = SweepReport {
             projected: self.project().await?,
             ..SweepReport::default()
         };
-        let open = self.open_attempts().await?;
+        let open = self.open_attempts(&mut report).await?;
         self.abandon_overdue(&open, &mut report).await?;
         self.backstop(&open, &mut report).await?;
         self.sweep_objects(&mut report).await?;
@@ -170,50 +191,83 @@ impl<C: EpochClock> Sweeper<C> {
             .map_err(|error| SweepError::Events(error.to_string()))?
             .state
             .last_sequence;
-        let end = last.min(cursor.saturating_add(PROJECTION_BATCH));
+        let end = last.min(cursor.sequence.saturating_add(PROJECTION_BATCH));
         let mut projected = 0;
-        for sequence in cursor.saturating_add(1)..=end {
-            let message = match events.get_raw_message(sequence).await {
-                Ok(message) => message,
-                Err(error) if error.kind() == async_nats::jetstream::stream::RawMessageErrorKind::NoMessageFound => {
-                    continue;
-                }
-                Err(error) => return Err(SweepError::Events(error.to_string())),
-            };
-            let Ok(file_import_id) = self.reader.subjects().file_import_id(message.subject.as_str()) else {
-                continue;
-            };
-            let opened_at = DateTime::<Utc>::from(std::time::SystemTime::from(message.time));
-            match AttemptEvent::read(Some(&message.headers), &message.payload) {
-                Ok(AttemptEvent::Opened(attempt)) => {
-                    let open = OpenAttempt {
-                        file_import_id: file_import_id.as_str().to_owned(),
-                        attempt: attempt.get(),
-                        opened_seq: sequence,
-                        opened_at,
-                        deadline: None,
-                    };
-                    self.put_open(&open).await?;
-                }
-                Ok(AttemptEvent::Started { attempt, deadline }) => {
-                    if let Some(mut open) = self.open_attempt(&file_import_id, attempt).await? {
-                        open.deadline = Some(deadline);
-                        self.put_open(&open).await?;
-                    }
-                }
-                Ok(AttemptEvent::Closed(attempt)) => self.forget(&file_import_id, attempt).await?,
-                Ok(AttemptEvent::Other) => {}
-                Err(error) => tracing::warn!(sequence, %error, "sweeper skipped an unreadable event"),
+        for sequence in cursor.sequence.saturating_add(1)..=end {
+            if self.fold(sequence).await? {
+                projected += 1;
             }
-            projected += 1;
         }
-        if end > cursor {
-            self.sweep
-                .put(SWEEP_CURSOR_KEY, Bytes::from(end.to_string()))
-                .await
-                .map_err(|error| SweepError::Bucket(error.to_string()))?;
+        if end > cursor.sequence {
+            let value = Bytes::from(end.to_string());
+            let committed = match cursor.revision {
+                Some(revision) => self
+                    .sweep
+                    .update(SWEEP_CURSOR_KEY, value, revision)
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| {
+                        (
+                            error.kind() == kv::UpdateErrorKind::WrongLastRevision,
+                            error.to_string(),
+                        )
+                    }),
+                None => self
+                    .sweep
+                    .create(SWEEP_CURSOR_KEY, value)
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| (error.kind() == kv::CreateErrorKind::AlreadyExists, error.to_string())),
+            };
+            match committed {
+                Ok(()) => {}
+                Err((true, error)) => {
+                    tracing::info!(%error, "another sweeper moved the cursor first; its projection stands");
+                }
+                Err((false, error)) => return Err(SweepError::Bucket(error)),
+            }
         }
         Ok(projected)
+    }
+
+    /// Folds the event at `sequence` into the projection, and says whether
+    /// it was a `FileImport` event. Folding an event again, or after newer
+    /// ones, never undoes what they projected.
+    pub async fn fold(&self, sequence: u64) -> Result<bool, SweepError> {
+        let message = match self.reader.events_stream().get_raw_message(sequence).await {
+            Ok(message) => message,
+            Err(error) if error.kind() == stream::RawMessageErrorKind::NoMessageFound => return Ok(false),
+            Err(error) => return Err(SweepError::Events(error.to_string())),
+        };
+        let Ok(file_import_id) = self.reader.subjects().file_import_id(message.subject.as_str()) else {
+            return Ok(false);
+        };
+        let opened_at = DateTime::<Utc>::from(std::time::SystemTime::from(message.time));
+        match AttemptEvent::read(Some(&message.headers), &message.payload) {
+            Ok(AttemptEvent::Opened(attempt)) => {
+                let open = OpenAttempt {
+                    file_import_id: file_import_id.as_str().to_owned(),
+                    attempt: attempt.get(),
+                    opened_seq: sequence,
+                    opened_at,
+                    deadline: None,
+                };
+                self.create_open(&open).await?;
+            }
+            Ok(AttemptEvent::Started { attempt, deadline }) => {
+                self.set_deadline(file_import_id.as_str(), attempt.get(), deadline)
+                    .await?;
+            }
+            Ok(AttemptEvent::Closed(attempt)) => {
+                let key = open_key(file_import_id.as_str(), attempt.get());
+                if let Some(entry) = self.live_entry(&self.sweep, &key).await? {
+                    self.forget(&file_import_id, attempt, entry.revision).await?;
+                }
+            }
+            Ok(AttemptEvent::Other) => {}
+            Err(error) => tracing::warn!(sequence, %error, "sweeper skipped an unreadable event"),
+        }
+        Ok(true)
     }
 
     /// Handles one max-deliveries advisory of the worker consumer. An
@@ -240,6 +294,9 @@ impl<C: EpochClock> Sweeper<C> {
         let now = self.now();
         let cause = match self.attempt_view(&file_import_id, attempt).await? {
             AttemptView::Unknown | AttemptView::Closed { .. } => return Ok(AdvisoryOutcome::Ignored),
+            AttemptView::Unreadable => {
+                return Ok(AdvisoryOutcome::Unreadable(file_import_id.as_str().to_owned()));
+            }
             AttemptView::Open { deadline: None } => AbandonmentCause::DeliveriesExhausted,
             AttemptView::Open {
                 deadline: Some(deadline),
@@ -299,20 +356,26 @@ impl<C: EpochClock> Sweeper<C> {
         Ok(())
     }
 
-    async fn abandon_overdue(&self, open: &[OpenAttempt], report: &mut SweepReport) -> Result<(), SweepError> {
+    async fn abandon_overdue(&self, open: &[OpenRow], report: &mut SweepReport) -> Result<(), SweepError> {
         let now = self.now();
-        for candidate in open
+        for row in open
             .iter()
-            .filter(|open| open.deadline.is_some_and(|deadline| now > deadline))
+            .filter(|row| row.open.deadline.is_some_and(|deadline| now > deadline))
         {
-            let (file_import_id, attempt) = candidate_ids(candidate)?;
+            let Some((file_import_id, attempt)) = candidate_ids(&row.open, report) else {
+                continue;
+            };
             match self.attempt_view(&file_import_id, attempt).await? {
                 AttemptView::Open {
                     deadline: Some(deadline),
                 } if now > deadline => {}
                 AttemptView::Open { .. } => continue,
+                AttemptView::Unreadable => {
+                    report.unreadable.push(row.open.file_import_id.clone());
+                    continue;
+                }
                 AttemptView::Unknown | AttemptView::Closed { .. } => {
-                    self.forget(&file_import_id, attempt).await?;
+                    self.forget(&file_import_id, attempt, row.revision).await?;
                     continue;
                 }
             }
@@ -322,10 +385,12 @@ impl<C: EpochClock> Sweeper<C> {
         Ok(())
     }
 
-    /// The unstarted backstop: an attempt whose opening event the worker
-    /// consumer passed a whole budget ago, and that no worker started, ran out
-    /// of deliveries even if its advisory was lost.
-    async fn backstop(&self, open: &[OpenAttempt], report: &mut SweepReport) -> Result<(), SweepError> {
+    /// The last delivery backstop: an attempt the worker took the last
+    /// delivery of, whose ack wait ran out with the attempt still unstarted,
+    /// ran out of deliveries even if its advisory was lost or no worker is
+    /// left to pull. The evidence is the worker's last-delivery record, so
+    /// the backstop fires whether or not a worker still runs.
+    async fn backstop(&self, open: &[OpenRow], report: &mut SweepReport) -> Result<(), SweepError> {
         let mut worker = self.worker.clone();
         let info = worker
             .info()
@@ -335,24 +400,11 @@ impl<C: EpochClock> Sweeper<C> {
         let now = self.now();
         let consumer_created = DateTime::<Utc>::from(std::time::SystemTime::from(info.created));
         let passed_seq = info.delivered.stream_sequence;
-        let active = info.num_waiting > 0
-            || info.delivered.last_active.is_some_and(|last| {
-                let last = DateTime::<Utc>::from(std::time::SystemTime::from(last));
-                now.signed_duration_since(last).to_std().unwrap_or_default() <= WORKER_ACTIVITY_WINDOW
-            });
         let budget = self.policy.budget().as_duration();
-        for candidate in open.iter().filter(|open| open.deadline.is_none()) {
-            let key = format!("{}.{}", candidate.file_import_id, candidate.attempt);
-            let observation = self
-                .unstarted
-                .entry(key.as_str())
-                .await
-                .map_err(|error| SweepError::Bucket(error.to_string()))?
-                .filter(|entry| entry.operation == kv::Operation::Put);
+        let settle_window = self.policy.ack_wait().saturating_add(self.policy.margin());
+        for row in open.iter().filter(|row| row.open.deadline.is_none()) {
+            let candidate = &row.open;
             if passed_seq < candidate.opened_seq {
-                if let Some(entry) = observation {
-                    self.invalidate(&key, entry.revision).await?;
-                }
                 if elapsed(candidate.opened_at, now) > budget {
                     tracing::warn!(
                         file_import_id = %candidate.file_import_id,
@@ -365,49 +417,45 @@ impl<C: EpochClock> Sweeper<C> {
                 }
                 continue;
             }
-            let Some(entry) = observation else {
-                let observed = UnstartedObservation {
-                    first_passed_at: now,
-                    consumer_created,
-                };
-                if let Err(error) = self.unstarted.create(key.as_str(), encode(&observed)?).await
-                    && error.kind() != kv::CreateErrorKind::AlreadyExists
-                {
-                    return Err(SweepError::Bucket(error.to_string()));
-                }
+            let key = last_delivery::key(&candidate.file_import_id, candidate.attempt);
+            let Some(entry) = self.live_entry(&self.last_deliveries, &key).await? else {
                 continue;
             };
-            let observed: UnstartedObservation = decode(&key, &entry.value)?;
-            if observed.consumer_created != consumer_created {
-                let replacement = UnstartedObservation {
-                    first_passed_at: now,
-                    consumer_created,
-                };
-                if let Err(error) = self
-                    .unstarted
-                    .update(key.as_str(), encode(&replacement)?, entry.revision)
-                    .await
-                {
-                    tracing::debug!(%error, key, "another sweeper replaced the observation first");
+            let record = match LastDelivery::decode(&entry.value) {
+                Ok(record) => record,
+                Err(error) => {
+                    tracing::warn!(%error, key, "dropping a malformed last-delivery record");
+                    self.invalidate(&key, entry.revision).await;
+                    continue;
                 }
+            };
+            if record.delivered_at < consumer_created {
+                // An older incarnation of the consumer took that delivery;
+                // the current one delivers the event again.
+                self.invalidate(&key, entry.revision).await;
                 continue;
             }
-            if elapsed(observed.first_passed_at, now) <= budget {
+            if elapsed(record.delivered_at, now) <= settle_window {
                 continue;
             }
-            if !active {
-                tracing::info!(
-                    key,
-                    "deferring the unstarted backstop: the worker consumer shows no pull activity"
-                );
+            let Some((file_import_id, attempt)) = candidate_ids(candidate, report) else {
                 continue;
-            }
-            let (file_import_id, attempt) = candidate_ids(candidate)?;
+            };
             match self.attempt_view(&file_import_id, attempt).await? {
                 AttemptView::Open { deadline: None } => {}
-                AttemptView::Open { .. } => continue,
+                AttemptView::Open {
+                    deadline: Some(deadline),
+                } => {
+                    self.set_deadline(&candidate.file_import_id, candidate.attempt, deadline)
+                        .await?;
+                    continue;
+                }
+                AttemptView::Unreadable => {
+                    report.unreadable.push(candidate.file_import_id.clone());
+                    continue;
+                }
                 AttemptView::Unknown | AttemptView::Closed { .. } => {
-                    self.forget(&file_import_id, attempt).await?;
+                    self.forget(&file_import_id, attempt, row.revision).await?;
                     continue;
                 }
             }
@@ -424,7 +472,8 @@ impl<C: EpochClock> Sweeper<C> {
     }
 
     /// Deletes every object whose attempt the stream shows closed without
-    /// naming it. Objects of open or unknown attempts stay and are reported.
+    /// naming it, then purges chunks no live object names. Objects of open,
+    /// unknown or unreadable attempts stay and are reported.
     pub async fn sweep_objects(&self, report: &mut SweepReport) -> Result<(), SweepError> {
         let mut objects = self
             .objects
@@ -432,9 +481,14 @@ impl<C: EpochClock> Sweeper<C> {
             .await
             .map_err(|error| SweepError::Objects(error.to_string()))?;
         let mut names = Vec::new();
+        let mut live = HashSet::new();
+        let mut tombstoned = HashSet::new();
         while let Some(object) = objects.next().await {
             let object = object.map_err(|error| SweepError::Objects(error.to_string()))?;
-            if !object.deleted {
+            if object.deleted {
+                tombstoned.insert(object.nuid);
+            } else {
+                live.insert(object.nuid);
                 names.push(object.name);
             }
         }
@@ -447,6 +501,9 @@ impl<C: EpochClock> Sweeper<C> {
             let key = (file_import_id.as_str().to_owned(), attempt.get());
             if !views.contains_key(&key) {
                 let view = self.attempt_view(&file_import_id, attempt).await?;
+                if matches!(view, AttemptView::Unreadable) {
+                    report.unreadable.push(key.0.clone());
+                }
                 views.insert(key.clone(), view);
             }
             let orphaned = matches!(
@@ -459,12 +516,64 @@ impl<C: EpochClock> Sweeper<C> {
                 }
                 continue;
             }
-            self.objects
-                .delete(name.as_str())
-                .await
-                .map_err(|error| SweepError::Objects(error.to_string()))?;
+            if let Err(error) = self.objects.delete(name.as_str()).await {
+                tracing::warn!(object = %name, %error, "failed to delete an orphaned object; the next pass retries it");
+                report.retained_objects.push(name);
+                continue;
+            }
             tracing::info!(object = %name, "deleted an object its closed attempt never recorded");
             report.deleted_objects.push(name);
+        }
+        self.sweep_chunks(&live, &tombstoned, report).await
+    }
+
+    /// Purges chunk sets no live object names: those a deletion marked
+    /// deleted but failed to purge, at once, and those a put left behind
+    /// before publishing its object, once their newest chunk is older than a
+    /// whole delivery budget so a put still running keeps its chunks.
+    async fn sweep_chunks(
+        &self,
+        live: &HashSet<String>,
+        tombstoned: &HashSet<String>,
+        report: &mut SweepReport,
+    ) -> Result<(), SweepError> {
+        let prefix = format!("{OBJECT_SUBJECT_PREFIX}.{FILES_OBJECT_BUCKET}.C.");
+        let mut subjects = self
+            .object_stream
+            .info_with_subjects(format!("{prefix}>"))
+            .await
+            .map_err(|error| SweepError::Objects(error.to_string()))?;
+        let mut chunk_sets = Vec::new();
+        while let Some(subject) = subjects.next().await {
+            let (subject, _) = subject.map_err(|error| SweepError::Objects(error.to_string()))?;
+            if let Some(nuid) = subject.strip_prefix(&prefix).map(str::to_owned) {
+                chunk_sets.push((subject, nuid));
+            }
+        }
+        let now = self.now();
+        let grace = self.policy.budget().as_duration();
+        for (subject, nuid) in chunk_sets {
+            if live.contains(&nuid) {
+                continue;
+            }
+            if !tombstoned.contains(&nuid) {
+                let newest = match self.object_stream.get_last_raw_message_by_subject(&subject).await {
+                    Ok(message) => DateTime::<Utc>::from(std::time::SystemTime::from(message.time)),
+                    Err(error) => {
+                        tracing::warn!(%error, %subject, "cannot date a chunk set; the next pass retries it");
+                        continue;
+                    }
+                };
+                if elapsed(newest, now) <= grace {
+                    continue;
+                }
+            }
+            if let Err(error) = self.object_stream.purge().filter(&subject).await {
+                tracing::warn!(%error, %subject, "failed to purge orphaned chunks; the next pass retries them");
+                continue;
+            }
+            tracing::info!(%nuid, "purged chunks no object names");
+            report.purged_chunks.push(nuid);
         }
         Ok(())
     }
@@ -507,98 +616,156 @@ impl<C: EpochClock> Sweeper<C> {
             .map_err(|error| SweepError::Command(error.to_string()))
     }
 
+    /// What the import's stream says about the attempt. A stream that cannot
+    /// be read for this import alone is [`AttemptView::Unreadable`]; only a
+    /// failing store is an error.
     async fn attempt_view(
         &self,
         file_import_id: &FileImportId,
         attempt: AttemptNumber,
     ) -> Result<AttemptView, SweepError> {
-        let loaded = self.reader.load(file_import_id).await?;
-        Ok(view_of(&loaded.state, attempt))
+        match self.reader.load(file_import_id).await {
+            Ok(loaded) => Ok(view_of(&loaded.state, attempt)),
+            Err(error @ ReadImportError::Read(_)) => Err(SweepError::Read(error)),
+            Err(error) => {
+                tracing::warn!(%file_import_id, %error, "skipping an import whose stream cannot be folded");
+                Ok(AttemptView::Unreadable)
+            }
+        }
     }
 
-    async fn cursor(&self) -> Result<u64, SweepError> {
-        let entry = self
-            .sweep
-            .get(SWEEP_CURSOR_KEY)
-            .await
-            .map_err(|error| SweepError::Bucket(error.to_string()))?;
-        entry.map_or(Ok(0), |value| {
-            std::str::from_utf8(&value)
-                .ok()
-                .and_then(|text| text.parse().ok())
-                .ok_or_else(|| SweepError::Entry {
-                    key: SWEEP_CURSOR_KEY.to_owned(),
-                    reason: "cursor is not a sequence".to_owned(),
-                })
+    async fn cursor(&self) -> Result<Cursor, SweepError> {
+        let Some(entry) = self.live_entry(&self.sweep, SWEEP_CURSOR_KEY).await? else {
+            return Ok(Cursor {
+                sequence: 0,
+                revision: None,
+            });
+        };
+        let sequence = std::str::from_utf8(&entry.value)
+            .ok()
+            .and_then(|text| text.parse().ok())
+            .ok_or_else(|| SweepError::Entry {
+                key: SWEEP_CURSOR_KEY.to_owned(),
+                reason: "cursor is not a sequence".to_owned(),
+            })?;
+        Ok(Cursor {
+            sequence,
+            revision: Some(entry.revision),
         })
     }
 
-    /// Every attempt the projection holds open.
-    pub async fn open_attempts(&self) -> Result<Vec<OpenAttempt>, SweepError> {
+    /// Every attempt the projection holds open. A row that does not decode
+    /// is reported and skipped.
+    pub async fn open_attempts(&self, report: &mut SweepReport) -> Result<Vec<OpenRow>, SweepError> {
         let mut keys = self
             .sweep
             .keys()
             .await
             .map_err(|error| SweepError::Bucket(error.to_string()))?;
         let prefix = format!("{SWEEP_OPEN_KEY_PREFIX}.");
-        let mut open = Vec::new();
+        let mut found = Vec::new();
         while let Some(key) = keys.next().await {
             let key = key.map_err(|error| SweepError::Bucket(error.to_string()))?;
-            if !key.starts_with(&prefix) {
-                continue;
+            if key.starts_with(&prefix) {
+                found.push(key);
             }
-            let value = self
-                .sweep
-                .get(key.as_str())
-                .await
-                .map_err(|error| SweepError::Bucket(error.to_string()))?;
-            if let Some(value) = value {
-                open.push(decode(&key, &value)?);
+        }
+        let mut open = Vec::new();
+        for key in found {
+            let Some(entry) = self.live_entry(&self.sweep, &key).await? else {
+                continue;
+            };
+            match decode::<OpenAttempt>(&key, &entry.value) {
+                Ok(row) => open.push(OpenRow {
+                    open: row,
+                    revision: entry.revision,
+                }),
+                Err(error) => {
+                    tracing::warn!(%error, "skipping a malformed projection row");
+                    report.unreadable.push(key);
+                }
             }
         }
         Ok(open)
     }
 
-    async fn open_attempt(
+    /// The entry under `key`, unless the key holds none or a deletion.
+    async fn live_entry(&self, bucket: &kv::Store, key: &str) -> Result<Option<kv::Entry>, SweepError> {
+        let entry = bucket
+            .entry(key)
+            .await
+            .map_err(|error| SweepError::Bucket(error.to_string()))?;
+        Ok(entry.filter(|entry| entry.operation == kv::Operation::Put))
+    }
+
+    /// Creates the row an opening event projects. An existing row is newer
+    /// than the event or equal to it, so it stays.
+    async fn create_open(&self, open: &OpenAttempt) -> Result<(), SweepError> {
+        match self
+            .sweep
+            .create(open_key(&open.file_import_id, open.attempt), encode(open)?)
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(error) if error.kind() == kv::CreateErrorKind::AlreadyExists => Ok(()),
+            Err(error) => Err(SweepError::Bucket(error.to_string())),
+        }
+    }
+
+    /// Adds a start's deadline to the attempt's row through the row's
+    /// revision. A missing row means the attempt is closed or its opening
+    /// event is not projected yet; a pass that keeps losing the race leaves
+    /// the deadline for the backstop to repair from the stream.
+    async fn set_deadline(
+        &self,
+        file_import_id: &str,
+        attempt: u32,
+        deadline: DateTime<Utc>,
+    ) -> Result<(), SweepError> {
+        let key = open_key(file_import_id, attempt);
+        for _ in 0..PROJECTION_ROW_RETRIES {
+            let Some(entry) = self.live_entry(&self.sweep, &key).await? else {
+                return Ok(());
+            };
+            let mut open: OpenAttempt = decode(&key, &entry.value)?;
+            if open.deadline == Some(deadline) {
+                return Ok(());
+            }
+            open.deadline = Some(deadline);
+            match self.sweep.update(key.as_str(), encode(&open)?, entry.revision).await {
+                Ok(_) => return Ok(()),
+                Err(error) if error.kind() == kv::UpdateErrorKind::WrongLastRevision => continue,
+                Err(error) => return Err(SweepError::Bucket(error.to_string())),
+            }
+        }
+        tracing::info!(key, "projection row kept changing; a later pass sets its deadline");
+        Ok(())
+    }
+
+    /// Drops a closed attempt's row, if it still holds the revision the
+    /// sweeper judged, and its last-delivery record.
+    async fn forget(
         &self,
         file_import_id: &FileImportId,
         attempt: AttemptNumber,
-    ) -> Result<Option<OpenAttempt>, SweepError> {
+        revision: u64,
+    ) -> Result<(), SweepError> {
         let key = open_key(file_import_id.as_str(), attempt.get());
-        let value = self
-            .sweep
-            .get(key.as_str())
-            .await
-            .map_err(|error| SweepError::Bucket(error.to_string()))?;
-        value.map(|value| decode(&key, &value)).transpose()
-    }
-
-    async fn put_open(&self, open: &OpenAttempt) -> Result<(), SweepError> {
-        self.sweep
-            .put(open_key(&open.file_import_id, open.attempt), encode(open)?)
-            .await
-            .map_err(|error| SweepError::Bucket(error.to_string()))?;
-        Ok(())
-    }
-
-    /// Drops a closed attempt from the projection and the backstop.
-    async fn forget(&self, file_import_id: &FileImportId, attempt: AttemptNumber) -> Result<(), SweepError> {
-        self.sweep
-            .delete(open_key(file_import_id.as_str(), attempt.get()))
-            .await
-            .map_err(|error| SweepError::Bucket(error.to_string()))?;
-        self.unstarted
-            .delete(format!("{file_import_id}.{}", attempt.get()))
-            .await
-            .map_err(|error| SweepError::Bucket(error.to_string()))?;
-        Ok(())
-    }
-
-    async fn invalidate(&self, key: &str, revision: u64) -> Result<(), SweepError> {
-        if let Err(error) = self.unstarted.delete_expect_revision(key, Some(revision)).await {
-            tracing::debug!(%error, key, "observation changed before it could be invalidated");
+        if let Err(error) = self.sweep.delete_expect_revision(key.as_str(), Some(revision)).await {
+            tracing::debug!(%error, key, "projection row changed before it could be dropped");
+            return Ok(());
         }
+        self.last_deliveries
+            .delete(last_delivery::key(file_import_id.as_str(), attempt.get()))
+            .await
+            .map_err(|error| SweepError::Bucket(error.to_string()))?;
         Ok(())
+    }
+
+    async fn invalidate(&self, key: &str, revision: u64) {
+        if let Err(error) = self.last_deliveries.delete_expect_revision(key, Some(revision)).await {
+            tracing::debug!(%error, key, "last-delivery record changed before it could be dropped");
+        }
     }
 
     fn now(&self) -> DateTime<Utc> {
@@ -647,14 +814,26 @@ fn object_attempt(name: &str) -> Option<(FileImportId, AttemptNumber)> {
     Some((file_import_id, attempt))
 }
 
-fn candidate_ids(open: &OpenAttempt) -> Result<(FileImportId, AttemptNumber), SweepError> {
-    let malformed = |reason: String| SweepError::Entry {
-        key: open_key(&open.file_import_id, open.attempt),
-        reason,
-    };
-    let file_import_id = FileImportId::parse(&open.file_import_id).map_err(|error| malformed(error.to_string()))?;
-    let attempt = AttemptNumber::new(open.attempt).map_err(|error| malformed(error.to_string()))?;
-    Ok((file_import_id, attempt))
+/// The ids of a projection row, or `None` after reporting a row whose ids do
+/// not parse.
+fn candidate_ids(open: &OpenAttempt, report: &mut SweepReport) -> Option<(FileImportId, AttemptNumber)> {
+    let parsed = FileImportId::parse(&open.file_import_id)
+        .map_err(|error| error.to_string())
+        .and_then(|id| Ok((id, AttemptNumber::new(open.attempt).map_err(|error| error.to_string())?)));
+    match parsed {
+        Ok(ids) => Some(ids),
+        Err(error) => {
+            tracing::warn!(%error, key = open_key(&open.file_import_id, open.attempt), "skipping a malformed projection row");
+            report.unreadable.push(open.file_import_id.clone());
+            None
+        }
+    }
+}
+
+/// The projection cursor and the revision it was read at.
+struct Cursor {
+    sequence: u64,
+    revision: Option<u64>,
 }
 
 fn open_key(file_import_id: &str, attempt: u32) -> String {

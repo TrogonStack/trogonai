@@ -6,6 +6,11 @@
 //! most the policy's backoff, so the attempt stays inside its budget. The last
 //! delivery records the failure before acking, and nothing here deletes an
 //! object: an object no stored outcome names is the orphan sweeper's.
+//!
+//! Fetching and storing must finish [`DELIVERY_RECORD_RESERVE`] before the
+//! delivery's ack wait runs out, so the worker settles a delivery before
+//! JetStream hands it to another worker. A delivery still running at the ack
+//! wait is dropped unsettled; JetStream redelivers it.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -14,10 +19,12 @@ use std::time::Duration;
 use async_nats::HeaderMap;
 use async_nats::jetstream::AckKind;
 use async_nats::jetstream::consumer::PullConsumer;
+use async_nats::jetstream::kv;
 use async_nats::jetstream::object_store::ObjectStore;
 use chrono::{DateTime, Utc};
 use futures::StreamExt as _;
 use sha2::{Digest as _, Sha256};
+use tokio::time::Instant;
 use trogon_files_domain::domain::{
     AttemptNumber, ClaimCheck, ConnectionResourceName, DeclaredFile, DeliveryNonce, FetchFailureReason, FileImportId,
     ProviderFileRef, ProviderLocation, RecordableFailureReason, Sha256Digest, StorageLocator,
@@ -27,8 +34,9 @@ use trogonai_proto::convert::datetime_from_timestamp;
 use trogonai_proto::files::imports::state_v1alpha1 as state;
 
 use crate::client::{ClientError, CommandOutcome, FilesClient};
-use crate::constants::FETCH_CAP;
+use crate::constants::{DELIVERY_RECORD_RESERVE, FETCH_CAP};
 use crate::fetcher::{FetchError, FetchRequest, FetchedFile, Fetcher};
+use crate::last_delivery::LastDelivery;
 use crate::lifecycle::AttemptEvent;
 use crate::reader::FileImportReader;
 use crate::redelivery::RedeliveryPolicy;
@@ -65,9 +73,19 @@ pub struct ImportWorker<F, C> {
     reader: FileImportReader,
     subjects: FileImportSubjects,
     objects: ObjectStore,
+    last_deliveries: kv::Store,
     fetcher: F,
     policy: RedeliveryPolicy,
     clock: C,
+}
+
+/// One delivery of an event, as the worker handles it.
+#[derive(Debug, Clone, Copy)]
+pub struct Delivery {
+    /// How many times JetStream delivered the message, this one included.
+    pub delivered: u64,
+    /// When fetching and storing must be done by.
+    pub work_deadline: Instant,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -94,6 +112,7 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
         client: FilesClient,
         reader: FileImportReader,
         objects: ObjectStore,
+        last_deliveries: kv::Store,
         fetcher: F,
         policy: RedeliveryPolicy,
         clock: C,
@@ -104,6 +123,7 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
             reader,
             subjects,
             objects,
+            last_deliveries,
             fetcher,
             policy,
             clock,
@@ -134,6 +154,7 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
     }
 
     async fn process(&self, message: async_nats::jetstream::Message) {
+        let received = Instant::now();
         let delivered = match message.info() {
             Ok(info) => u64::try_from(info.delivered).unwrap_or(u64::MAX),
             Err(error) => {
@@ -141,14 +162,25 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
                 return;
             }
         };
-        let disposition = self
-            .handle(
+        let ack_wait = self.policy.ack_wait();
+        let delivery = Delivery {
+            delivered,
+            work_deadline: received + ack_wait.saturating_sub(DELIVERY_RECORD_RESERVE),
+        };
+        let handled = tokio::time::timeout_at(
+            received + ack_wait,
+            self.handle(
                 message.subject.as_str(),
                 message.headers.as_ref(),
                 &message.payload,
-                delivered,
-            )
-            .await;
+                delivery,
+            ),
+        )
+        .await;
+        let Ok(disposition) = handled else {
+            tracing::warn!(subject = %message.subject, delivered, "delivery outlived its ack wait; JetStream redelivers it");
+            return;
+        };
         let ack = match &disposition {
             Disposition::Ack(handled) => {
                 tracing::debug!(subject = %message.subject, ?handled, "acking import event");
@@ -170,8 +202,9 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
         subject: &str,
         headers: Option<&HeaderMap>,
         payload: &[u8],
-        delivered: u64,
+        delivery: Delivery,
     ) -> Disposition {
+        let delivered = delivery.delivered;
         let attempt = match AttemptEvent::read(headers, payload) {
             Ok(AttemptEvent::Opened(attempt)) => attempt,
             Ok(_) => return Disposition::Ack(Handled::Ignored),
@@ -181,8 +214,16 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
             Ok(id) => id,
             Err(error) => return Disposition::Ack(Handled::Unreadable(error.to_string())),
         };
+        if self.policy.is_last_delivery(delivered) {
+            let record = LastDelivery {
+                delivered_at: self.now(),
+            };
+            if let Err(error) = record.record(&self.last_deliveries, &file_import_id, attempt).await {
+                tracing::warn!(%error, "the backstop cannot see this last delivery");
+            }
+        }
         match self.prepare(&file_import_id, attempt, delivered).await {
-            Step::Continue(request) => self.import(request, attempt, delivered).await,
+            Step::Continue(request) => self.import(request, attempt, delivery).await,
             Step::Done(disposition) => disposition,
         }
     }
@@ -231,7 +272,8 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
         }
     }
 
-    async fn import(&self, request: FetchRequest, attempt: AttemptNumber, delivered: u64) -> Disposition {
+    async fn import(&self, request: FetchRequest, attempt: AttemptNumber, delivery: Delivery) -> Disposition {
+        let delivered = delivery.delivered;
         if let Some(declared) = request
             .declared
             .declared_size()
@@ -248,7 +290,22 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
                 )
                 .await;
         }
-        let file = match self.fetcher.fetch(&request).await {
+        let Ok(fetched) = tokio::time::timeout_at(delivery.work_deadline, self.fetcher.fetch(&request)).await else {
+            let cause = "the fetch outlived the delivery's ack wait";
+            if !self.policy.is_last_delivery(delivered) {
+                return self.nak(delivered, &cause);
+            }
+            return self
+                .record_failure(
+                    &request.file_import_id,
+                    attempt,
+                    FetchFailureReason::ProviderUnavailable,
+                    cause.to_owned(),
+                    delivered,
+                )
+                .await;
+        };
+        let file = match fetched {
             Ok(file) => file,
             Err(error @ FetchError::Transient { .. }) if !self.policy.is_last_delivery(delivered) => {
                 return self.nak(delivered, &error);
@@ -294,8 +351,29 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
                 .await;
         }
         let locator = StorageLocator::for_delivery(&request.file_import_id, attempt, DeliveryNonce::generate());
-        if let Err(error) = self.objects.put(locator.as_str(), &mut file.bytes.as_ref()).await {
-            return self.nak(delivered, &error);
+        let put = tokio::time::timeout_at(
+            delivery.work_deadline,
+            self.objects.put(locator.as_str(), &mut file.bytes.as_ref()),
+        )
+        .await;
+        let stored = match put {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(error)) => Err(error.to_string()),
+            Err(_) => Err("the object put outlived the delivery's ack wait".to_owned()),
+        };
+        if let Err(cause) = stored {
+            if !self.policy.is_last_delivery(delivered) {
+                return self.nak(delivered, &cause);
+            }
+            return self
+                .record_failure(
+                    &request.file_import_id,
+                    attempt,
+                    FetchFailureReason::StorageUnavailable,
+                    cause,
+                    delivered,
+                )
+                .await;
         }
         let claim_check = ClaimCheck::new(locator, digest);
         let media_type = file

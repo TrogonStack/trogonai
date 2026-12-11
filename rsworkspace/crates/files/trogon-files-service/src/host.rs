@@ -12,7 +12,7 @@ use std::sync::Arc;
 use buffa::MessageField;
 use buffa_types::google::protobuf::Any;
 use trogon_decider::{Decider, EventEncode, EventType};
-use trogon_decider_nats::{JetStreamStore, OptimisticConcurrencyConflictError, StreamSubjectResolver};
+use trogon_decider_nats::{JetStreamStore, OptimisticConcurrencyConflictError};
 use trogon_decider_nats_server::constants::TYPE_URL_PREFIX;
 use trogon_decider_nats_server::status::FaultClass;
 use trogon_decider_nats_server::{CommandEndpoint, CommandSubjectError};
@@ -36,6 +36,7 @@ use crate::constants::{CONFLICT_RETRIES, FILE_IMPORT_SERVICE_NAME, FILES_SUBJECT
 use crate::reader::FileImportReader;
 use crate::refusal::Refusal;
 use crate::reply::FilesReply;
+use crate::strict_store::StrictImportStore;
 use crate::subjects::FileImportSubjects;
 
 #[derive(Clone)]
@@ -46,6 +47,7 @@ pub struct FilesHost {
 struct Inner {
     endpoint: CommandEndpoint,
     store: JetStreamStore<FileImportSubjects>,
+    commands: StrictImportStore,
     reader: FileImportReader,
     authorizer: FileImportAuthorizer,
     tenant: TenantAccount,
@@ -94,6 +96,7 @@ impl FilesHost {
         Self {
             inner: Arc::new(Inner {
                 endpoint,
+                commands: StrictImportStore::new(store.clone()),
                 store,
                 reader,
                 authorizer,
@@ -170,7 +173,7 @@ impl FilesHost {
         C::DecideError: Refusal + 'static,
     {
         let inner = &*self.inner;
-        let mut execution = CommandExecution::new(&inner.store, &command)
+        let mut execution = CommandExecution::new(&inner.commands, &command)
             .with_snapshot(Snapshots::new(&inner.store, <C as Decider>::SNAPSHOT_CADENCE))
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .with_command_id(input.command_id)
@@ -180,23 +183,14 @@ impl FilesHost {
         if input.expected_revision.is_none() {
             execution = execution.with_conflict_retry(CONFLICT_RETRIES);
         }
-        match execution.execute().await {
+        let execution = execution.execute_observed().await;
+        match execution.result {
             Ok(result) => decided(input.command_id, result.stream_position, result.events.iter()),
-            Err(CommandError::Decide(refusal)) if refusal.is_no_change() => {
-                match inner
-                    .store
-                    .subject_resolver()
-                    .resolve_subject_state(inner.reader.events_stream(), command.stream_id())
-                    .await
-                {
-                    Ok(state) => decided(
-                        input.command_id,
-                        state.current_position.map_or(0, StreamPosition::as_u64),
-                        std::iter::empty(),
-                    ),
-                    Err(error) => FilesReply::faulted(FaultClass::Storage, &error),
-                }
-            }
+            Err(CommandError::Decide(refusal)) if refusal.is_no_change() => decided(
+                input.command_id,
+                execution.observed.map_or(0, StreamPosition::as_u64),
+                std::iter::empty(),
+            ),
             Err(CommandError::Decide(refusal)) if refusal.is_corrupt_state() => {
                 FilesReply::faulted(FaultClass::Storage, &refusal)
             }
@@ -209,9 +203,12 @@ impl FilesHost {
             Err(CommandError::Append(ref append)) if carries_write_conflict(append) => {
                 FilesReply::faulted(FaultClass::Conflict, append)
             }
-            Err(error @ (CommandError::ReadSnapshot(_) | CommandError::ReadStream(_) | CommandError::Append(_))) => {
-                FilesReply::faulted(FaultClass::Storage, &error)
-            }
+            Err(
+                error @ (CommandError::ReadSnapshot(_)
+                | CommandError::ReadStream(_)
+                | CommandError::Append(_)
+                | CommandError::DecodeEvent(_)),
+            ) => FilesReply::faulted(FaultClass::Storage, &error),
             Err(error) => FilesReply::faulted(FaultClass::Internal, &error),
         }
     }
@@ -237,7 +234,7 @@ impl FilesHost {
         };
         match query.answer(&loaded.state) {
             Ok(response) => FilesReply::response(&response),
-            Err(error @ GetFileImportError::NotFound { .. }) => FilesReply::ServiceError(not_found(&error)),
+            Err(error @ GetFileImportError::NotFound { .. }) => FilesReply::bounded(not_found(&error)),
             Err(error @ GetFileImportError::CorruptState(_)) => FilesReply::faulted(FaultClass::Storage, &error),
         }
     }

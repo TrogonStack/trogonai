@@ -12,6 +12,11 @@ path = "src/lib.rs"
 name = "trogon-files-service"
 path = "src/main.rs"
 
+[features]
+# Adds the fake fetcher and lets the `worker` subcommand run on it. No
+# production fetcher exists yet, so a build without it refuses to run a worker.
+fake-fetcher = []
+
 [lints]
 workspace = true
 
@@ -46,4 +51,5 @@ uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+trogon-files-service = { path = ".", features = ["fake-fetcher"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
