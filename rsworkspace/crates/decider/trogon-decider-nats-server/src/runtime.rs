@@ -318,7 +318,19 @@ pub async fn serve_until(
     config: &ServerConfig,
     shutdown: CancellationToken,
 ) -> Result<(), ServeError> {
-    let subscription = host.router.endpoint().subscription().to_owned();
+    let endpoint = host.router.endpoint();
+    let subscription = endpoint.subscription().to_owned();
+    if let Some(query) = host
+        .queries
+        .iter()
+        .map(QueryDispatcher::endpoint)
+        .find(|query| query.prefix() != endpoint.prefix() || query.tenant() != endpoint.tenant())
+    {
+        return Err(ServeError::QueryScope {
+            query: query.subscription().to_owned(),
+            command: subscription,
+        });
+    }
     let commands = client
         .queue_subscribe(subscription.clone(), config.queue_group.clone())
         .await
@@ -600,6 +612,9 @@ pub enum StartupError {
 /// Why the host stopped serving.
 #[derive(Debug, thiserror::Error)]
 pub enum ServeError {
+    /// The query and command subjects do not share one routing scope.
+    #[error("query '{query}' must use the same prefix and tenant position as command endpoint '{command}'")]
+    QueryScope { query: String, command: String },
     /// The host could not take its subscription.
     #[error("failed to subscribe on '{pattern}': {source}")]
     Subscribe {

@@ -595,6 +595,40 @@ async fn a_client_whose_prefix_ends_in_its_principal_reaches_the_host() {
 }
 
 #[tokio::test]
+async fn serving_refuses_query_endpoints_outside_the_command_scope() {
+    let server = JetStreamTestServer::start().await;
+    let modules = module_store();
+    let config = config(modules.path(), TenantPosition::Absent);
+    let source = FileModuleSource::new(modules.path());
+
+    for (prefix, tenant) in [
+        (DEFAULT_SUBJECT_PREFIX, TenantPosition::Wildcard),
+        ("other", TenantPosition::Absent),
+    ] {
+        let query = TestQuery {
+            endpoint: QueryEndpoint::new(
+                SubjectPrefix::new(prefix).expect("a valid query prefix"),
+                tenant,
+                "TestService",
+                "GetThing",
+            )
+            .expect("a valid query endpoint"),
+        };
+        let host = DeciderHost::start(&config, &source, server.jetstream().await)
+            .await
+            .expect("start the single-tenant host")
+            .with_query_handler(query);
+
+        let shutdown = CancellationToken::new();
+        shutdown.cancel();
+        let error = serve_until(Arc::new(host), server.client().await, &config, shutdown)
+            .await
+            .expect_err("reject a query endpoint outside the command endpoint scope");
+        assert!(error.to_string().contains("same prefix and tenant position"), "{error}");
+    }
+}
+
+#[tokio::test]
 async fn a_registered_query_is_answered_on_its_own_subject() {
     let host = RunningHost::start_with(|host| host.with_query_handler(TestQuery::new())).await;
 
