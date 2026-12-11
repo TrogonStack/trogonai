@@ -1179,7 +1179,7 @@ async fn the_backstop_drops_a_record_older_than_the_consumer() {
 }
 
 #[tokio::test]
-async fn the_backstop_drops_a_record_written_under_a_lower_max_deliver() {
+async fn the_backstop_keeps_but_does_not_act_on_a_record_written_under_a_lower_max_deliver() {
     let harness = Harness::start().await;
     let file_import_id = harness.import("F0026", Some(4)).await;
     let bucket = harness.last_deliveries().await;
@@ -1218,7 +1218,7 @@ async fn the_backstop_drops_a_record_written_under_a_lower_max_deliver() {
         .get(last_delivery::key(file_import_id.as_str(), 1))
         .await
         .unwrap();
-    assert!(record.is_none());
+    assert!(record.is_some());
 }
 
 #[tokio::test]
@@ -1468,6 +1468,41 @@ async fn publish_undecodable(harness: &Harness, file_import_id: &FileImportId) {
         .unwrap()
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn an_advisory_raised_before_max_deliver_was_raised_still_abandons() {
+    let harness = Harness::start().await;
+    let file_import_id = harness.import("F0035", Some(4)).await;
+    let opening = harness.opening(&file_import_id).await;
+    let exhausted = advisory(opening.sequence);
+    let raised = RedeliveryPolicy::new(
+        harness.policy.backoffs().to_vec(),
+        MAX_DELIVER + 1,
+        harness.policy.ack_wait(),
+        harness.policy.margin(),
+    )
+    .unwrap();
+    let js = harness.js();
+    topology::provision(&js, &raised).await.unwrap();
+    let opened = topology::open_sweeper(&js, &harness.files, &raised, ConsumerDrift::Refuse)
+        .await
+        .unwrap();
+    let sweeper = Sweeper::new(
+        harness.client(SWEEPER),
+        harness.reader(),
+        &opened,
+        harness.files.objects.clone(),
+        raised,
+        SystemClock,
+    );
+
+    let outcome = sweeper.handle_advisory(&exhausted).await.unwrap();
+
+    assert_eq!(
+        outcome,
+        AdvisoryOutcome::Abandoned(AbandonmentCause::DeliveriesExhausted)
+    );
 }
 
 #[tokio::test]

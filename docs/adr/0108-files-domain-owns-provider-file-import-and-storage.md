@@ -500,11 +500,12 @@ can keep being delivered after its first delivery:
 
   The advisory stream outlives the consumer it reports on, so the sweeper
   acts on an advisory only when it describes the current worker consumer:
-  the server raised it at or after that consumer's creation time, and its
-  delivery count is at least that consumer's current `max_deliver`. Any other
-  advisory is stale, because the consumer it names was replaced or given
-  more deliveries, and delivers the event again; the sweeper acknowledges it
-  and does nothing.
+  the server raised it at or after that consumer's creation time. An earlier
+  advisory is stale, because the consumer it names was replaced and the
+  current one delivers the event again; the sweeper acknowledges it and does
+  nothing. An advisory raised under a lower `max_deliver` than the consumer
+  has now still counts: raising the limit in place never redelivers a
+  message that was already exhausted.
 
   The sweeper's durable consumer on the advisory stream gives up on an
   advisory after a bounded number of deliveries, so one advisory the
@@ -517,8 +518,9 @@ can keep being delivered after its first delivery:
   neither the floor nor the pending count can tell an exhausted event from
   one a worker still holds. The evidence is therefore written by the worker
   itself. When a delivery is the last one the consumer allows, the worker
-  first records the delivery count JetStream reported in a per-tenant
-  key-value bucket keyed `{file_import_id}.{attempt}`, then handles the
+  first records the delivery count and the consumer sequence JetStream
+  reported in a per-tenant key-value bucket keyed
+  `{file_import_id}.{attempt}`, then handles the
   delivery as usual. The record holds no clock reading of the worker: the
   delivery time is the NATS server's timestamp on the bucket entry. A
   failed write is logged and does not stop the delivery. Stopping would not
@@ -533,19 +535,28 @@ can keep being delivered after its first delivery:
   or past the opening event's stream sequence. That value is the highest
   stream sequence the consumer has delivered for the first time, and the
   consumer delivers every Files event, since it has no type filter. For such
-  an attempt the scan reads the last-delivery record. A record is trusted
-  only while the consumer it describes is the current one with the same
-  limit. A record older than the consumer's creation time was written for
-  an earlier incarnation of the consumer, which delivers the event again.
+  an attempt the scan reads the last-delivery record. A record left by a
+  replaced consumer is deleted with an expected-revision delete, and so is a
+  record that cannot be decoded. A record older than the consumer's creation
+  time was written for an earlier incarnation of the consumer, which
+  delivers the event again. A record whose consumer sequence is past the
+  last one the current consumer delivered names a delivery that consumer
+  never made: a worker still holding a delivery of a deleted consumer wrote
+  it after the new one was created. The scan reads the consumer again
+  before deleting such a record, since a worker of the current consumer may
+  have written it after the first read.
+
   Provisioning can also update the consumer in place, which keeps its
-  creation time, so a record whose delivery count is below the consumer's
-  current `max_deliver` was written under a lower limit, and the consumer
-  delivers the event again too. Both are deleted with an expected-revision
-  delete; so is a record that cannot be decoded. This assumes `max_deliver`
-  is the only setting that changes how many deliveries an event gets, and
-  that it is only raised or kept by provisioning: a record written under a
-  higher limit than the current one is still trusted, which is safe,
-  because that consumer has no delivery left either. Once a scan at clock
+  creation time and sequences. A record whose delivery count is below the
+  consumer's current `max_deliver` was written under a lower limit, and is
+  kept but not acted on. If its message is still in flight, the consumer
+  delivers it again and the worker overwrites the record at the new last
+  delivery. If the message was already exhausted, raising the limit never
+  redelivers it, and its advisory closes the attempt. This assumes
+  `max_deliver` is the only setting that changes how many deliveries an
+  event gets: a record written under a higher limit than the current one is
+  still trusted, which is safe, because that consumer has no delivery left
+  either. Once a scan at clock
   reading T finds T past the recorded delivery time plus `ack_wait` and the
   margin, and `read_stream` still shows the attempt open and unstarted, it
   sends `AbandonFileImportAttempt` with `DELIVERIES_EXHAUSTED` and T as

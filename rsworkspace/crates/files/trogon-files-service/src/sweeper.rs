@@ -156,16 +156,21 @@ struct WorkerConsumer {
 }
 
 impl WorkerConsumer {
-    /// Whether `delivered` deliveries, reported at `at`, used up every
-    /// delivery this consumer has: evidence from before it was created, or
-    /// from under a lower `max_deliver` than it has now, is not.
-    fn exhausted_by(&self, delivered: u64, at: DateTime<Utc>) -> bool {
-        at >= self.created && self.max_deliver.is_some_and(|max_deliver| delivered >= max_deliver)
+    /// Whether evidence reported at `at` predates this consumer, and so
+    /// belongs to a consumer it replaced.
+    fn predates(&self, at: DateTime<Utc>) -> bool {
+        at < self.created
     }
 
     /// Whether this consumer never made the delivery with `consumer_seq`.
     fn never_delivered(&self, consumer_seq: u64) -> bool {
         consumer_seq > self.delivered_seq
+    }
+
+    /// Whether `delivered` deliveries use up every delivery this consumer
+    /// has now.
+    fn exhausted_by(&self, delivered: u64) -> bool {
+        self.max_deliver.is_some_and(|max_deliver| delivered >= max_deliver)
     }
 }
 
@@ -336,8 +341,9 @@ impl<C: EpochClock> Sweeper<C> {
     /// unstarted attempt is abandoned as `DELIVERIES_EXHAUSTED`, a started one
     /// past its deadline as `DEADLINE_PASSED`. The advisory stream outlives
     /// consumers, so an advisory raised before the current worker consumer
-    /// was created, or under a lower `max_deliver` than it has now, is
-    /// stale: that consumer still delivers the event.
+    /// was created is stale: that consumer still delivers the event. One
+    /// raised under a lower `max_deliver` than the consumer has now is not:
+    /// raising the limit in place never redelivers an exhausted message.
     pub async fn handle_advisory(&self, payload: &[u8]) -> Result<AdvisoryOutcome, SweepError> {
         let advisory: MaxDeliveriesAdvisory = serde_json::from_slice(payload).map_err(|error| SweepError::Entry {
             key: "advisory".to_owned(),
@@ -346,7 +352,7 @@ impl<C: EpochClock> Sweeper<C> {
         let consumer = self.worker_consumer().await?;
         if advisory.stream != FILES_EVENTS_STREAM
             || advisory.consumer != FILES_WORKER_CONSUMER
-            || !consumer.exhausted_by(advisory.deliveries, advisory.timestamp)
+            || consumer.predates(advisory.timestamp)
         {
             return Ok(AdvisoryOutcome::Stale);
         }
@@ -522,10 +528,13 @@ impl<C: EpochClock> Sweeper<C> {
     }
 
     /// The last-delivery record of `candidate`, if the current worker
-    /// consumer has no delivery of it left. A record the consumer outlived
-    /// is dropped: one naming a delivery the current consumer never made,
-    /// one older than the consumer, or one written under a lower
-    /// `max_deliver` than the consumer has now.
+    /// consumer has no delivery of it left. A record a replaced consumer
+    /// left is dropped: one older than the current consumer, or one naming a
+    /// delivery the current consumer never made. A record written under a
+    /// lower `max_deliver` than the consumer has now is kept but not acted
+    /// on: if its message is still in flight, the worker overwrites it at
+    /// the new last delivery, and if it was exhausted, raising the limit
+    /// never redelivers it and its advisory closes the attempt.
     async fn last_delivery(
         &self,
         candidate: &OpenAttempt,
@@ -543,6 +552,10 @@ impl<C: EpochClock> Sweeper<C> {
                 return Ok(None);
             }
         };
+        if consumer.predates(recorded.recorded_at) {
+            self.invalidate(&key, entry.revision).await;
+            return Ok(None);
+        }
         // The consumer is read again before dropping the record: a worker of
         // the current consumer may have written it after `consumer` was read.
         if consumer.never_delivered(recorded.record.consumer_seq)
@@ -554,10 +567,7 @@ impl<C: EpochClock> Sweeper<C> {
             self.invalidate(&key, entry.revision).await;
             return Ok(None);
         }
-        if !consumer.exhausted_by(recorded.record.delivered, recorded.recorded_at) {
-            // The consumer the record names is gone or was given more
-            // deliveries; the current one delivers the event again.
-            self.invalidate(&key, entry.revision).await;
+        if !consumer.exhausted_by(recorded.record.delivered) {
             return Ok(None);
         }
         Ok(Some(recorded))
