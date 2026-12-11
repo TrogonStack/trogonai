@@ -36,8 +36,8 @@ use trogonai_proto::files::imports::{AttemptOutcomeKind, state_v1alpha1 as state
 
 use crate::client::{CommandOutcome, FilesClient};
 use crate::constants::{
-    ADVISORY_RETRY, FILES_OBJECT_BUCKET, OBJECT_SUBJECT_PREFIX, PROJECTION_BATCH, PROJECTION_ROW_RETRIES,
-    SWEEP_CURSOR_KEY, SWEEP_OPEN_KEY_PREFIX,
+    ADVISORY_RETRY, FILES_EVENTS_STREAM, FILES_OBJECT_BUCKET, FILES_WORKER_CONSUMER, OBJECT_SUBJECT_PREFIX,
+    PROJECTION_BATCH, PROJECTION_ROW_RETRIES, SWEEP_CURSOR_KEY, SWEEP_OPEN_KEY_PREFIX,
 };
 use crate::last_delivery::{self, RecordedLastDelivery};
 use crate::lifecycle::AttemptEvent;
@@ -68,15 +68,22 @@ pub struct OpenRow {
 /// The body JetStream publishes on a max-deliveries advisory.
 #[derive(Debug, Clone, Deserialize)]
 pub struct MaxDeliveriesAdvisory {
+    /// When the server raised the advisory.
+    pub timestamp: DateTime<Utc>,
     pub stream: String,
     pub consumer: String,
     pub stream_seq: u64,
+    /// How many deliveries the message had used up.
+    pub deliveries: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AdvisoryOutcome {
     /// The event opens no attempt, or the attempt is already closed.
     Ignored,
+    /// The advisory names a worker consumer that was since replaced or
+    /// given more deliveries, which still delivers the event.
+    Stale,
     /// The attempt was started and its deadline is still ahead; the deadline
     /// pass closes it later.
     Deferred,
@@ -96,6 +103,11 @@ pub struct SweepReport {
     pub retained_objects: Vec<String>,
     /// Attempts still queued behind the worker consumer past the budget.
     pub queued_too_long: Vec<(String, u32)>,
+    /// Attempts the worker consumer passed that are unstarted past the
+    /// budget with no last-delivery record: a worker died holding their last
+    /// delivery, or no worker pulled since. JetStream raises their advisory
+    /// once a worker pulls again; until then they need an operator.
+    pub unrecorded: Vec<(String, u32)>,
     /// Imports whose stream or projection row cannot be read, skipped.
     pub unreadable: Vec<String>,
     /// Chunk sets no live object names, purged from the object bucket.
@@ -137,6 +149,17 @@ struct WorkerConsumer {
     created: DateTime<Utc>,
     /// `None` when the consumer delivers without limit.
     max_deliver: Option<u64>,
+    /// The stream sequence of the last event the consumer delivered.
+    passed_seq: u64,
+}
+
+impl WorkerConsumer {
+    /// Whether `delivered` deliveries, reported at `at`, used up every
+    /// delivery this consumer has: evidence from before it was created, or
+    /// from under a lower `max_deliver` than it has now, is not.
+    fn exhausted_by(&self, delivered: u64, at: DateTime<Utc>) -> bool {
+        at >= self.created && self.max_deliver.is_some_and(|max_deliver| delivered >= max_deliver)
+    }
 }
 
 /// The object bucket's newest metadata, deleted objects included.
@@ -282,14 +305,19 @@ impl<C: EpochClock> Sweeper<C> {
                 self.create_open(&open).await?;
             }
             Ok(AttemptEvent::Started { attempt, deadline }) => {
-                self.set_deadline(file_import_id.as_str(), attempt.get(), deadline)
-                    .await?;
+                let base = OpenAttempt {
+                    file_import_id: file_import_id.as_str().to_owned(),
+                    attempt: attempt.get(),
+                    opened_seq: sequence,
+                    opened_at,
+                    deadline: None,
+                };
+                self.set_deadline(&base, deadline).await?;
             }
             Ok(AttemptEvent::Closed(attempt)) => {
                 let key = open_key(file_import_id.as_str(), attempt.get());
-                if let Some(entry) = self.live_entry(&self.sweep, &key).await? {
-                    self.forget(&file_import_id, attempt, entry.revision).await?;
-                }
+                let revision = self.live_entry(&self.sweep, &key).await?.map(|entry| entry.revision);
+                self.forget(&file_import_id, attempt, revision).await?;
             }
             Ok(AttemptEvent::Other) => {}
             Err(error) => tracing::warn!(sequence, %error, "sweeper skipped an unreadable event"),
@@ -299,12 +327,22 @@ impl<C: EpochClock> Sweeper<C> {
 
     /// Handles one max-deliveries advisory of the worker consumer. An
     /// unstarted attempt is abandoned as `DELIVERIES_EXHAUSTED`, a started one
-    /// past its deadline as `DEADLINE_PASSED`.
+    /// past its deadline as `DEADLINE_PASSED`. The advisory stream outlives
+    /// consumers, so an advisory raised before the current worker consumer
+    /// was created, or under a lower `max_deliver` than it has now, is
+    /// stale: that consumer still delivers the event.
     pub async fn handle_advisory(&self, payload: &[u8]) -> Result<AdvisoryOutcome, SweepError> {
         let advisory: MaxDeliveriesAdvisory = serde_json::from_slice(payload).map_err(|error| SweepError::Entry {
             key: "advisory".to_owned(),
             reason: error.to_string(),
         })?;
+        let consumer = self.worker_consumer().await?;
+        if advisory.stream != FILES_EVENTS_STREAM
+            || advisory.consumer != FILES_WORKER_CONSUMER
+            || !consumer.exhausted_by(advisory.deliveries, advisory.timestamp)
+        {
+            return Ok(AdvisoryOutcome::Stale);
+        }
         let message = match self.reader.events_stream().get_raw_message(advisory.stream_seq).await {
             Ok(message) => message,
             Err(error) if error.kind() == async_nats::jetstream::stream::RawMessageErrorKind::NoMessageFound => {
@@ -402,7 +440,7 @@ impl<C: EpochClock> Sweeper<C> {
                     continue;
                 }
                 AttemptView::Unknown | AttemptView::Closed { .. } => {
-                    self.forget(&file_import_id, attempt, row.revision).await?;
+                    self.forget(&file_import_id, attempt, Some(row.revision)).await?;
                     continue;
                 }
             }
@@ -422,18 +460,9 @@ impl<C: EpochClock> Sweeper<C> {
     /// a sweeper replaying old events can recreate the row of an attempt
     /// that already closed, and only the stream tells.
     async fn backstop(&self, open: &[OpenRow], report: &mut SweepReport) -> Result<(), SweepError> {
-        let mut worker = self.worker.clone();
-        let info = worker
-            .info()
-            .await
-            .map_err(|error| SweepError::Consumer(error.to_string()))?
-            .clone();
+        let consumer = self.worker_consumer().await?;
         let now = self.now();
-        let consumer = WorkerConsumer {
-            created: DateTime::<Utc>::from(std::time::SystemTime::from(info.created)),
-            max_deliver: u64::try_from(info.config.max_deliver).ok(),
-        };
-        let passed_seq = info.delivered.stream_sequence;
+        let passed_seq = consumer.passed_seq;
         let budget = self.policy.budget().as_duration();
         let settle_window = self.policy.ack_wait().saturating_add(self.policy.margin());
         for row in open.iter().filter(|row| row.open.deadline.is_none()) {
@@ -461,8 +490,7 @@ impl<C: EpochClock> Sweeper<C> {
                 AttemptView::Open {
                     deadline: Some(deadline),
                 } => {
-                    self.set_deadline(&candidate.file_import_id, candidate.attempt, deadline)
-                        .await?;
+                    self.set_deadline(candidate, deadline).await?;
                     continue;
                 }
                 AttemptView::Unreadable => {
@@ -470,7 +498,7 @@ impl<C: EpochClock> Sweeper<C> {
                     continue;
                 }
                 AttemptView::Unknown | AttemptView::Closed { .. } => {
-                    self.forget(&file_import_id, attempt, row.revision).await?;
+                    self.forget(&file_import_id, attempt, Some(row.revision)).await?;
                     continue;
                 }
             }
@@ -507,16 +535,26 @@ impl<C: EpochClock> Sweeper<C> {
                 return Ok(None);
             }
         };
-        let exhausted = consumer
-            .max_deliver
-            .is_some_and(|max_deliver| recorded.record.delivered >= max_deliver);
-        if !exhausted || recorded.recorded_at < consumer.created {
+        if !consumer.exhausted_by(recorded.record.delivered, recorded.recorded_at) {
             // The consumer the record names is gone or was given more
             // deliveries; the current one delivers the event again.
             self.invalidate(&key, entry.revision).await;
             return Ok(None);
         }
         Ok(Some(recorded))
+    }
+
+    async fn worker_consumer(&self) -> Result<WorkerConsumer, SweepError> {
+        let mut worker = self.worker.clone();
+        let info = worker
+            .info()
+            .await
+            .map_err(|error| SweepError::Consumer(error.to_string()))?;
+        Ok(WorkerConsumer {
+            created: DateTime::<Utc>::from(std::time::SystemTime::from(info.created)),
+            max_deliver: u64::try_from(info.config.max_deliver).ok(),
+            passed_seq: info.delivered.stream_sequence,
+        })
     }
 
     /// Checks a row past the budget that no last-delivery record explains.
@@ -532,13 +570,12 @@ impl<C: EpochClock> Sweeper<C> {
         };
         match self.attempt_view(&file_import_id, attempt).await? {
             AttemptView::Unknown | AttemptView::Closed { .. } => {
-                self.forget(&file_import_id, attempt, row.revision).await?;
+                self.forget(&file_import_id, attempt, Some(row.revision)).await?;
             }
             AttemptView::Open {
                 deadline: Some(deadline),
             } => {
-                self.set_deadline(&candidate.file_import_id, candidate.attempt, deadline)
-                    .await?;
+                self.set_deadline(candidate, deadline).await?;
             }
             AttemptView::Unreadable => report.unreadable.push(candidate.file_import_id.clone()),
             AttemptView::Open { deadline: None } if queued => {
@@ -557,6 +594,9 @@ impl<C: EpochClock> Sweeper<C> {
                     attempt = candidate.attempt,
                     "attempt is unstarted past its budget and no last delivery was recorded"
                 );
+                report
+                    .unrecorded
+                    .push((candidate.file_import_id.clone(), candidate.attempt));
             }
         }
         Ok(())
@@ -566,6 +606,7 @@ impl<C: EpochClock> Sweeper<C> {
     /// naming it, then purges chunks no live object names. Objects of open,
     /// unknown or unreadable attempts stay and are reported.
     pub async fn sweep_objects(&self, report: &mut SweepReport) -> Result<(), SweepError> {
+        let scanned_at = self.now();
         let listing = self.list_objects().await?;
         let mut views: HashMap<(String, u32), AttemptView> = HashMap::new();
         for name in listing.names.iter().cloned() {
@@ -599,7 +640,7 @@ impl<C: EpochClock> Sweeper<C> {
             tracing::info!(object = %name, "deleted an object its closed attempt never recorded");
             report.deleted_objects.push(name);
         }
-        self.sweep_chunks(&listing, report).await
+        self.sweep_chunks(&listing, scanned_at, report).await
     }
 
     /// Reads the newest metadata entry of every object, deleted ones
@@ -648,11 +689,19 @@ impl<C: EpochClock> Sweeper<C> {
 
     /// Purges chunk sets no live object names: those a deletion marked
     /// deleted but failed to purge, at once, and those a put left behind
-    /// before publishing its object, once their newest chunk is older than a
-    /// whole delivery budget so a put still running keeps its chunks. Only a
-    /// complete metadata listing can show a chunk set unnamed, so an
-    /// unreadable entry holds the second kind back for the pass.
-    async fn sweep_chunks(&self, listing: &ObjectListing, report: &mut SweepReport) -> Result<(), SweepError> {
+    /// before publishing its object, once their newest chunk is a whole
+    /// delivery budget older than `scanned_at`, when the metadata listing
+    /// began, so a put still running keeps its chunks. Only a complete
+    /// metadata listing can show a chunk set unnamed, so an unreadable entry
+    /// holds the second kind back for the pass, and the metadata is read
+    /// again before purging them so a put that published its object after
+    /// the first listing keeps its chunks.
+    async fn sweep_chunks(
+        &self,
+        listing: &ObjectListing,
+        scanned_at: DateTime<Utc>,
+        report: &mut SweepReport,
+    ) -> Result<(), SweepError> {
         let prefix = format!("{OBJECT_SUBJECT_PREFIX}.{FILES_OBJECT_BUCKET}.C.");
         let mut subjects = self
             .object_stream
@@ -666,27 +715,38 @@ impl<C: EpochClock> Sweeper<C> {
                 chunk_sets.push((subject, nuid));
             }
         }
-        let now = self.now();
         let grace = self.policy.budget().as_duration();
+        let mut purgeable = Vec::new();
+        let mut unnamed = Vec::new();
         for (subject, nuid) in chunk_sets {
             if listing.live.contains(&nuid) {
                 continue;
             }
-            if !listing.tombstoned.contains(&nuid) {
-                if !listing.complete {
-                    continue;
-                }
-                let newest = match self.object_stream.get_last_raw_message_by_subject(&subject).await {
-                    Ok(message) => DateTime::<Utc>::from(std::time::SystemTime::from(message.time)),
-                    Err(error) => {
-                        tracing::warn!(%error, %subject, "cannot date a chunk set; the next pass retries it");
-                        continue;
-                    }
-                };
-                if elapsed(newest, now) <= grace {
-                    continue;
-                }
+            if listing.tombstoned.contains(&nuid) {
+                purgeable.push((subject, nuid));
+                continue;
             }
+            if !listing.complete {
+                continue;
+            }
+            let newest = match self.object_stream.get_last_raw_message_by_subject(&subject).await {
+                Ok(message) => DateTime::<Utc>::from(std::time::SystemTime::from(message.time)),
+                Err(error) => {
+                    tracing::warn!(%error, %subject, "cannot date a chunk set; the next pass retries it");
+                    continue;
+                }
+            };
+            if elapsed(newest, scanned_at) > grace {
+                unnamed.push((subject, nuid));
+            }
+        }
+        if !unnamed.is_empty() {
+            let again = self.list_objects().await?;
+            if again.complete {
+                purgeable.extend(unnamed.into_iter().filter(|(_, nuid)| !again.live.contains(nuid)));
+            }
+        }
+        for (subject, nuid) in purgeable {
             if let Err(error) = self.object_stream.purge().filter(&subject).await {
                 tracing::warn!(%error, %subject, "failed to purge orphaned chunks; the next pass retries them");
                 continue;
@@ -834,19 +894,23 @@ impl<C: EpochClock> Sweeper<C> {
     /// Adds a start's deadline to the attempt's row through the row's
     /// revision. A missing row means the attempt is closed or its opening
     /// event is not projected yet; a pass that keeps losing the race leaves
-    /// the deadline for the backstop to repair from the stream.
-    async fn set_deadline(
-        &self,
-        file_import_id: &str,
-        attempt: u32,
-        deadline: DateTime<Utc>,
-    ) -> Result<(), SweepError> {
-        let key = open_key(file_import_id, attempt);
+    /// the deadline for the backstop to repair from the stream. A row that
+    /// does not decode is rewritten from `base`, the attempt as the caller
+    /// knows it, so one corrupt row cannot hold the cursor back: once the
+    /// deadline is set, only the ids and the deadline of a row are read.
+    async fn set_deadline(&self, base: &OpenAttempt, deadline: DateTime<Utc>) -> Result<(), SweepError> {
+        let key = open_key(&base.file_import_id, base.attempt);
         for _ in 0..PROJECTION_ROW_RETRIES {
             let Some(entry) = self.live_entry(&self.sweep, &key).await? else {
                 return Ok(());
             };
-            let mut open: OpenAttempt = decode(&key, &entry.value)?;
+            let mut open = match decode::<OpenAttempt>(&key, &entry.value) {
+                Ok(open) => open,
+                Err(error) => {
+                    tracing::warn!(%error, "rewriting a malformed projection row from its start");
+                    base.clone()
+                }
+            };
             if open.deadline == Some(deadline) {
                 return Ok(());
             }
@@ -861,24 +925,38 @@ impl<C: EpochClock> Sweeper<C> {
         Ok(())
     }
 
-    /// Drops a closed attempt's row, if it still holds the revision the
-    /// sweeper judged, and its last-delivery record.
+    /// Drops a closed attempt's row and its last-delivery record. The row
+    /// is deleted through `revision`, the one the sweeper judged; when it
+    /// moved on, the row is read again, since a closed attempt never opens
+    /// again and any row it has is stale. A failing store is an error, so
+    /// the fold of a closing event is replayed until the row is gone.
     async fn forget(
         &self,
         file_import_id: &FileImportId,
         attempt: AttemptNumber,
-        revision: u64,
+        revision: Option<u64>,
     ) -> Result<(), SweepError> {
         let key = open_key(file_import_id.as_str(), attempt.get());
-        if let Err(error) = self.sweep.delete_expect_revision(key.as_str(), Some(revision)).await {
-            tracing::debug!(%error, key, "projection row changed before it could be dropped");
-            return Ok(());
+        let mut revision = revision;
+        let mut tries = 0;
+        while let Some(expected) = revision {
+            match self.sweep.delete_expect_revision(key.as_str(), Some(expected)).await {
+                Ok(()) => break,
+                Err(error) if error.kind() == kv::DeleteErrorKind::WrongLastRevision => {
+                    tries += 1;
+                    if tries >= PROJECTION_ROW_RETRIES {
+                        return Err(SweepError::Bucket(format!(
+                            "projection row '{key}' kept changing before it could be dropped"
+                        )));
+                    }
+                    revision = self.live_entry(&self.sweep, &key).await?.map(|entry| entry.revision);
+                }
+                Err(error) => return Err(SweepError::Bucket(error.to_string())),
+            }
         }
-        self.last_deliveries
-            .delete(last_delivery::key(file_import_id.as_str(), attempt.get()))
+        last_delivery::clear(&self.last_deliveries, file_import_id.as_str(), attempt.get())
             .await
-            .map_err(|error| SweepError::Bucket(error.to_string()))?;
-        Ok(())
+            .map_err(|error| SweepError::Bucket(error.to_string()))
     }
 
     async fn invalidate(&self, key: &str, revision: u64) {
