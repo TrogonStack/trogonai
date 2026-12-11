@@ -44,6 +44,7 @@ fn skill_tool() -> Arc<dyn Tool> {
             input_schema: serde_json::json!({ "type": "object" }),
             risk: ToolRisk::ReadOnly,
             permission_target: PermissionTarget::CommandCwd,
+            permission_category: None,
         },
     })
 }

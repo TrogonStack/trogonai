@@ -402,6 +402,7 @@ impl AskUserQuestionTool {
                 input_schema: serde_json::to_value(input_schema).unwrap_or(Value::Null),
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             asker: None,
         }

@@ -1,3 +1,5 @@
+use trogonai_harness_contracts::{PermissionTarget, ToolRisk, ToolSpec};
+
 use super::*;
 
 #[test]
@@ -351,6 +353,69 @@ fn only_the_tools_that_touch_the_disk_are_filesystem_mutations() {
     ] {
         assert!(!mutates_the_filesystem(tool), "{tool}");
     }
+}
+
+fn declaring_edit(name: &str) -> ToolSpec {
+    ToolSpec {
+        name: tool(name),
+        description: String::new(),
+        input_schema: serde_json::Value::Null,
+        risk: ToolRisk::Reversible,
+        permission_target: PermissionTarget::PathExisting,
+        permission_category: Some(PermissionName::new("edit")),
+    }
+}
+
+#[test]
+fn edit_rules_hold_a_tool_that_declares_the_edit_category() {
+    let allowing = rules(&[("edit", "src/**", PermissionAction::Allow)]);
+    let denying = rules(&[("edit", "src/**", PermissionAction::Deny)]);
+    for name in ["edit", "write"] {
+        let declared = declaring_edit(name);
+        assert_eq!(
+            allowing.decision_for_tool(&declared, "src/lib.rs", RuleDecision::None),
+            RuleDecision::Allow,
+            "{name}"
+        );
+        assert_eq!(
+            denying.decision_for_tool(&declared, "src/lib.rs", RuleDecision::None),
+            RuleDecision::Deny,
+            "{name}"
+        );
+    }
+    for name in ["write", "patch"] {
+        assert_eq!(
+            denying.decision_for_tool(&tool(name), "src/lib.rs", RuleDecision::None),
+            RuleDecision::None,
+            "{name} known only by its name is not an edit"
+        );
+    }
+}
+
+#[test]
+fn a_builtin_name_declaring_another_category_is_filed_under_the_declaration() {
+    let edit_rules = rules(&[("edit", "src/**", PermissionAction::Allow)]);
+    let read_rules = rules(&[("read", "src/**", PermissionAction::Deny)]);
+    let declared = declaring_edit("read_file");
+    assert_eq!(
+        edit_rules.decision_for_tool(&declared, "src/lib.rs", RuleDecision::None),
+        RuleDecision::Allow
+    );
+    assert_eq!(
+        read_rules.decision_for_tool(&declared, "src/lib.rs", RuleDecision::None),
+        RuleDecision::None
+    );
+}
+
+#[test]
+fn a_declared_web_fetch_category_is_never_wholly_denied() {
+    let set = rules(&[("web_fetch", "*", PermissionAction::Deny)]);
+    let declared = ToolSpec {
+        permission_category: Some(PermissionName::new(WEB_FETCH_PERMISSION)),
+        ..declaring_edit("fetch")
+    };
+    assert!(!set.denies_all_targets_for_tool(&declared));
+    assert!(!set.denies_all_targets_for_tool(&tool("web_fetch")));
 }
 
 mod constants;

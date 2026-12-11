@@ -1173,7 +1173,7 @@ pub async fn apply_initial_session_grants(
     target: &str,
     breadth: &GrantBreadth,
 ) {
-    for grant in suggested_grants(&identity.tool_name(), target, breadth) {
+    for grant in suggested_grants(identity, target, breadth) {
         if grant.permission.as_str() == SANDBOX_PERMISSION {
             continue;
         }

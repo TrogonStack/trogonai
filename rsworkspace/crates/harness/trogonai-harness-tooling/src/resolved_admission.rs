@@ -154,7 +154,7 @@ impl ResolvedAdmission<'_> {
             return Ok(ordinary_outcome(HumanApprovalProvenance::None));
         }
 
-        let tool = admission.identity().tool_name();
+        let tool = admission.identity();
         let kind = TargetKind::from(admission.identity().target());
         let targets = match self.judgement.targets(&call.name, arguments).await {
             Ok(targets) => targets,
@@ -190,14 +190,14 @@ impl ResolvedAdmission<'_> {
         let mut all_by_rule = true;
         let mut used_grant = false;
         for entry in policy_targets.iter() {
-            let matched = rule_for(self.rules, self.scope.primary(), &tool, &entry.target, kind);
+            let matched = rule_for(self.rules, self.scope.primary(), tool, &entry.target, kind);
             match matched.map_or(RuleDecision::None, PermissionRule::decision) {
                 RuleDecision::Deny => {
                     return Ok(PermissionOutcome::refused_by_rule(matched.map(PermissionRule::denying)));
                 }
                 RuleDecision::Allow => {}
                 RuleDecision::Ask => {
-                    if grants.allows(&tool, entry.target.as_str()) {
+                    if grants.allows(tool, entry.target.as_str()) {
                         used_grant = true;
                     } else {
                         configured_ask = true;
@@ -246,7 +246,7 @@ impl ResolvedAdmission<'_> {
                 vision,
             ));
         }
-        if grants.allows_all(&tool, policy_targets) {
+        if grants.allows_all(tool, policy_targets) {
             return Ok(bound_to_vision_paths(
                 self.decided(call, arguments, ShellAuthorizationSource::SessionGrant)
                     .await,

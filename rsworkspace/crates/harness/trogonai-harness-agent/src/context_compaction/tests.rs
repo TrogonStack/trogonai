@@ -757,6 +757,7 @@ fn session_request(model: &str) -> ProviderRequest {
             input_schema: serde_json::json!({"type": "object"}),
             risk: trogonai_harness_contracts::ToolRisk::ReadOnly,
             permission_target: trogonai_harness_contracts::PermissionTarget::ToolName,
+            permission_category: None,
         }],
         selected_dynamic: Vec::new(),
         tool_choice: ToolChoice::Auto,

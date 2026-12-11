@@ -6,11 +6,9 @@
 
 use std::path::Path;
 
-use trogonai_harness_types::ToolName;
-
 use crate::grant::{SessionGrant, grant_pattern_for};
 use crate::pattern::DirectoryTreePattern;
-use crate::rule::PermissionName;
+use crate::rule::{PermissionName, PermissionSubject};
 use crate::target::TargetKind;
 
 mod constants;
@@ -61,7 +59,7 @@ impl GrantBreadth {
 
 /// The grants to offer for a call the user has to answer.
 #[must_use]
-pub fn suggested_grants(tool: &ToolName, target: &str, breadth: &GrantBreadth) -> Vec<SessionGrant> {
+pub fn suggested_grants(tool: &impl PermissionSubject, target: &str, breadth: &GrantBreadth) -> Vec<SessionGrant> {
     let permission = PermissionName::for_tool(tool);
     let pattern = grant_pattern_for(tool, target);
 

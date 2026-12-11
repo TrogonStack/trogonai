@@ -107,6 +107,7 @@ impl Effect {
                 input_schema: serde_json::json!({"type":"object"}),
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::default(),
+                permission_category: None,
             },
             calls: AtomicUsize::new(0),
         })

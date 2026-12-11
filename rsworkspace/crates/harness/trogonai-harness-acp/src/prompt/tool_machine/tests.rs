@@ -78,6 +78,7 @@ fn admitted_call_authority_covers_only_the_same_session_call_tool_and_arguments(
         input_schema: serde_json::json!({}),
         permission_target: PermissionTarget::ToolName,
         risk: trogonai_harness_contracts::ToolRisk::Reversible,
+        permission_category: None,
     };
     let empty = serde_json::json!({});
     let allows = |spec: &ToolSpec, arguments: &serde_json::Value, context: &ToolContext| {
@@ -126,6 +127,7 @@ fn admitted_call_authority_covers_a_path_targeted_write_the_turn_answered_for() 
         input_schema: serde_json::json!({}),
         permission_target: PermissionTarget::PathCreateParent,
         risk: trogonai_harness_contracts::ToolRisk::Reversible,
+        permission_category: None,
     };
 
     assert!(matches!(
@@ -172,6 +174,7 @@ fn admitted_call_authority_preserves_explicit_policy_denials() {
         input_schema: serde_json::json!({}),
         permission_target: PermissionTarget::ToolName,
         risk: trogonai_harness_contracts::ToolRisk::Reversible,
+        permission_category: None,
     };
     assert!(matches!(
         block_on(gate.evaluate(&spec, true, &serde_json::json!({}), &parts.context)),

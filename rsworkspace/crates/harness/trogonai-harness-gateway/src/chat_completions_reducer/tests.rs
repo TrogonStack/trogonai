@@ -35,6 +35,7 @@ fn test_tool_request() -> RequestData {
         .to_json(),
         risk: ToolRisk::ReadOnly,
         permission_target: PermissionTarget::ToolName,
+        permission_category: None,
     };
     let shell = ToolSpec {
         name: ToolName::new("shell").expect("name"),
@@ -53,6 +54,7 @@ fn test_tool_request() -> RequestData {
         .to_json(),
         risk: ToolRisk::ReadOnly,
         permission_target: PermissionTarget::ToolName,
+        permission_category: None,
     };
     RequestData {
         tools: ToolSelection {

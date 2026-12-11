@@ -95,6 +95,7 @@ impl ReadToolResultTool {
                 .to_value(),
                 risk: READ_TOOL_RESULT_RISK,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
         }
     }

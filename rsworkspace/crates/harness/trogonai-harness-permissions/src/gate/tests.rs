@@ -8,7 +8,7 @@ use trogonai_harness_workspace::PathResolver;
 
 use super::*;
 use crate::grant::SessionGrant;
-use crate::rule::PermissionRule;
+use crate::rule::{PermissionName, PermissionRule};
 use crate::target::WorkspaceTargets;
 
 fn spec(name: &str, risk: ToolRisk) -> ToolSpec {
@@ -28,6 +28,7 @@ fn spec(name: &str, risk: ToolRisk) -> ToolSpec {
         input_schema: serde_json::json!({}),
         permission_target,
         risk,
+        permission_category: None,
     }
 }
 
@@ -685,4 +686,99 @@ fn a_rule_a_person_wrote_opens_a_credential_file_to_a_search() {
     let gate = gate(&[("grep_files", "/w/.env", PermissionAction::Allow)]);
 
     assert_eq!(read_below_a_search(&gate, "/w/.env"), Read::Allow);
+}
+
+/// A host tool playing the edit role under a name of its own, which reads the file it changes.
+fn declaring(name: &str, permission_category: Option<&str>) -> ToolSpec {
+    ToolSpec {
+        permission_target: PermissionTarget::PathExisting,
+        permission_category: permission_category.map(PermissionName::new),
+        ..spec(name, ToolRisk::Reversible)
+    }
+}
+
+fn change(gate: &RuleGate, spec: &ToolSpec) -> PermissionDecision {
+    futures_executor::block_on(gate.evaluate(
+        spec,
+        true,
+        &serde_json::json!({"path": "src/lib.rs"}),
+        &context(PermissionMode::Auto),
+    ))
+}
+
+fn workspace_with_a_source_file() -> MemoryFileSystem {
+    MemoryFileSystem::new().with_file("/w/src/lib.rs", "")
+}
+
+#[test]
+fn an_edit_rule_admits_a_tool_that_declares_the_edit_category() {
+    let gate = full_gate(
+        &[("edit", "/w/**", PermissionAction::Allow)],
+        workspace_with_a_source_file(),
+    );
+    for name in ["edit", "write"] {
+        let decision = change(&gate, &declaring(name, Some("edit")));
+        assert!(decision.is_allowed(), "{name}: {decision:?}");
+    }
+}
+
+#[test]
+fn an_edit_rule_refuses_a_tool_that_declares_the_edit_category() {
+    let gate = full_gate(
+        &[("edit", "/w/**", PermissionAction::Deny)],
+        workspace_with_a_source_file(),
+    );
+    for name in ["edit", "write"] {
+        let decision = change(&gate, &declaring(name, Some("edit")));
+        assert!(
+            matches!(
+                decision,
+                PermissionDecision::Deny {
+                    denial: DenialReason::PolicyDenied,
+                    ..
+                }
+            ),
+            "{name}: {decision:?}"
+        );
+    }
+}
+
+#[test]
+fn an_edit_rule_says_nothing_about_a_write_that_declares_no_category() {
+    let gate = full_gate(
+        &[("edit", "/w/**", PermissionAction::Deny)],
+        workspace_with_a_source_file(),
+    );
+    let decision = change(&gate, &declaring("write", None));
+    assert!(
+        matches!(
+            decision,
+            PermissionDecision::Deny {
+                denial: DenialReason::PermissionRequired,
+                rule: None,
+                ..
+            }
+        ),
+        "a tool filed under its own name is not held to the edit rules: {decision:?}"
+    );
+}
+
+#[test]
+fn a_rule_naming_the_tool_still_holds_a_tool_that_declares_a_category() {
+    let gate = full_gate(
+        &[
+            ("edit", "/w/**", PermissionAction::Allow),
+            ("write", "/w/**", PermissionAction::Deny),
+        ],
+        workspace_with_a_source_file(),
+    );
+    let decision = change(&gate, &declaring("write", Some("edit")));
+    assert!(!decision.is_allowed(), "{decision:?}");
+}
+
+#[test]
+fn a_session_grant_for_the_edit_category_covers_a_tool_that_declares_it() {
+    let gate = full_gate(&[], workspace_with_a_source_file()).with_grants(grants_allowing("edit", "/w/**"));
+    let decision = change(&gate, &declaring("write", Some("edit")));
+    assert!(decision.is_allowed(), "{decision:?}");
 }

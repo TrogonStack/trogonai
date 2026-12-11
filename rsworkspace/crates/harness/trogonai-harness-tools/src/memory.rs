@@ -116,6 +116,7 @@ impl MemoryTool {
                 // arguments are in hand.
                 risk: ToolRisk::Irreversible,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
         }
     }

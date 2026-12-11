@@ -27,6 +27,7 @@ fn host_tool(permission_target: PermissionTarget) -> HostTool {
         input_schema: serde_json::json!({}),
         permission_target,
         risk: ToolRisk::Irreversible,
+        permission_category: None,
     })
 }
 

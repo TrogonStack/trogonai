@@ -351,6 +351,7 @@ fn tool_spec_from_wit(value: wit::ToolSpec) -> Result<ToolSpec, ProviderConversi
             wit::PermissionTarget::CommandCwd => PermissionTarget::CommandCwd,
             wit::PermissionTarget::Url => PermissionTarget::Url,
         },
+        permission_category: None,
     })
 }
 

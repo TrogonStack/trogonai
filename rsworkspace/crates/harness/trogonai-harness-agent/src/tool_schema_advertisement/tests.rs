@@ -26,6 +26,7 @@ fn spec(name: &str, input_schema: Value) -> ToolSpec {
         input_schema,
         risk: ToolRisk::ReadOnly,
         permission_target: Default::default(),
+        permission_category: None,
     }
 }
 

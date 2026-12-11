@@ -156,6 +156,7 @@ fn describe_tool_title_uses_registry_presentation_when_present() {
                 input_schema: serde_json::json!({"type": "object"}),
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::default(),
+                permission_category: None,
             })
         }
 

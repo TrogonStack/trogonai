@@ -212,6 +212,7 @@ fn child_dispatch_carries_exact_admission_without_retaining_or_widening_it() {
                     input_schema: serde_json::json!({}),
                     permission_target: trogonai_harness_contracts::PermissionTarget::ToolName,
                     risk: trogonai_harness_contracts::ToolRisk::ReadOnly,
+                    permission_category: None,
                 })))
                 .unwrap(),
         );

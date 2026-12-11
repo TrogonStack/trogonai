@@ -78,6 +78,7 @@ fn deaf_dispatch(dropped: &Arc<AtomicBool>) -> (Dispatcher, ToolContext, ToolCal
                 input_schema: json!({}),
                 permission_target: PermissionTarget::ToolName,
                 risk: ToolRisk::ReadOnly,
+                permission_category: None,
             },
             dropped: Arc::clone(dropped),
         }))
@@ -210,6 +211,7 @@ fn a_blocking_spawn_that_ignores_cancellation_is_killed_at_the_deadline() {
                         input_schema: json!({}),
                         permission_target: PermissionTarget::ToolName,
                         risk: ToolRisk::ReadOnly,
+                        permission_category: None,
                     },
                     pid_file,
                 }))

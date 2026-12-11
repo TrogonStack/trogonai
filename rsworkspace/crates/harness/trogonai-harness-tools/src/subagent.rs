@@ -1059,6 +1059,7 @@ impl SubagentTool {
                 input_schema: input_schema(false),
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             provider: None,
             worktrees: false,

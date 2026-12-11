@@ -1,3 +1,5 @@
+use trogonai_harness_types::ToolName;
+
 use super::*;
 
 fn name(raw: &str) -> ToolName {

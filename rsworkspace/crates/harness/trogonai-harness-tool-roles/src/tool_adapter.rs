@@ -17,7 +17,7 @@ use futures_channel::{mpsc, oneshot};
 use futures_util::{SinkExt, StreamExt};
 use trogonai_harness_contracts::{
     AdmittedToolInvocation, ApprovalPolicy, CallPresentation, FileRead, HostToolConcurrency, HostToolEffect,
-    HostToolExecutionPolicy, HostToolReplayPolicy, LabelArgKind, PermissionTarget, RetainedMutation,
+    HostToolExecutionPolicy, HostToolReplayPolicy, LabelArgKind, PermissionName, PermissionTarget, RetainedMutation,
     ToolConcurrencyCapacity, ToolError, ToolOutcome, ToolRisk, ToolSpec,
 };
 use trogonai_harness_host::trace::{TraceContext, Tracer};
@@ -40,8 +40,8 @@ use crate::tool_types::trogonstack::trogonai_tool::types as wit;
 use crate::{Capability, CapabilityAuthority, ComponentProfile, HostToolCallContext, InvocationRegistry};
 
 mod constants;
-use constants::REQUEST_BACKLOG;
 pub use constants::TOOL_COMPONENT_TRACE_SCOPE;
+use constants::{EDIT_PERMISSION, REQUEST_BACKLOG};
 
 /// Why loaded roles could not be presented as tools.
 #[derive(Debug, thiserror::Error)]
@@ -173,6 +173,23 @@ const fn reads_only(world: ToolRoleWorld) -> bool {
     matches!(world, ToolRoleWorld::WorkspaceRead | ToolRoleWorld::Search)
 }
 
+/// The permission category a component's file change files its calls under.
+///
+/// A component that writes or edits files plays the role `write_file` and
+/// `edit_file` play, so the `edit` rules a person wrote hold it whatever it is
+/// named. A name that already files under `edit` declares nothing, which keeps
+/// such a component's spec exactly what it was before categories existed.
+fn declared_permission_category(name: &ToolName, file_mutation: Option<HostFileMutation>) -> Option<PermissionName> {
+    match file_mutation {
+        Some(HostFileMutation::Write | HostFileMutation::Edit)
+            if PermissionName::for_tool(name).as_str() != EDIT_PERMISSION =>
+        {
+            Some(PermissionName::new(EDIT_PERMISSION))
+        }
+        _ => None,
+    }
+}
+
 fn host_definition(
     definition: &wit::Definition,
     world: ToolRoleWorld,
@@ -209,9 +226,11 @@ fn host_definition(
     } else {
         declared
     };
+    let name = ToolName::new(definition.name.clone()).map_err(|_| invalid())?;
+    let permission_category = declared_permission_category(&name, file_mutation);
     Ok(HostToolDefinition {
         spec: ToolSpec {
-            name: ToolName::new(definition.name.clone()).map_err(|_| invalid())?,
+            name,
             description: definition.description.clone(),
             input_schema: serde_json::from_str(&definition.input_schema_json).map_err(|_| invalid())?,
             risk,
@@ -224,6 +243,7 @@ fn host_definition(
                 wit::PermissionTarget::CommandCwd => PermissionTarget::CommandCwd,
                 wit::PermissionTarget::Url => PermissionTarget::Url,
             },
+            permission_category,
         },
         approval_policy: match definition.approval_policy {
             wit::ApprovalPolicy::Standard => ApprovalPolicy::Standard,
