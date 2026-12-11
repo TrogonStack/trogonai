@@ -420,7 +420,11 @@ fn a_file_with_an_invalid_id_is_skipped_and_the_rest_kept() {
     let attachments = content::attachments(TEAM, &message);
     assert_eq!(attachments.len(), 1, "{attachments:?}");
     assert_eq!(slack_file(&attachments[0]).1.file_id, "F0123");
-    assert!(attachments.iter().all(crate::connector_import::valid_provider_attachment));
+    assert!(
+        attachments
+            .iter()
+            .all(crate::connector_import::valid_provider_attachment)
+    );
 }
 
 #[test]
@@ -1473,5 +1477,120 @@ async fn executor_keeps_mentions_links_and_file_refs_and_replaces_links_once() -
         "{again:?}"
     );
     assert_eq!(last_sequence(&js).await?, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stale_link_change_does_not_replace_newer_links() -> anyhow::Result<()> {
+    const RICH_TS: &str = "1730000003.000400";
+    let server = Server::start().await;
+    let js = server.jetstream().await;
+    create_stream(&js).await?;
+    let store = crate::Store::open(js.clone()).await?;
+    let (_manager, connector) = fixture(&store).await?;
+    execute_once(
+        &store,
+        &connector,
+        "message",
+        include_bytes!("fixtures/message_rich.json"),
+        "Ev-rich",
+    )
+    .await
+    .unwrap();
+    let external = format!("{KEY}:{TEAM}:{CHANNEL}:{RICH_TS}");
+    let (thread, _) = store
+        .find_connector_root(BOARD, &connector, &external, None)
+        .await?
+        .expect("rich root imported");
+    execute_once(
+        &store,
+        &connector,
+        "message",
+        include_bytes!("fixtures/message_changed_unfurl.json"),
+        "Ev-unfurl",
+    )
+    .await
+    .unwrap();
+    let newer = store
+        .thread_state(BOARD, &thread)
+        .await?
+        .root()
+        .unwrap()
+        .connector_links()
+        .to_vec();
+    assert_eq!(newer.len(), 1);
+    assert!(newer[0].snapshot.is_set(), "the unfurl attached a snapshot");
+
+    let unfurl: serde_json::Value = serde_json::from_slice(include_bytes!("fixtures/message_changed_unfurl.json"))?;
+    let changed_at = |event_ts: &str| {
+        let mut payload = unfurl.clone();
+        payload["event"]["ts"] = serde_json::Value::from(event_ts);
+        payload["event"]["event_ts"] = serde_json::Value::from(event_ts);
+        payload["event"]["message"]["attachments"] = serde_json::json!([]);
+        serde_json::to_vec(&payload).unwrap()
+    };
+
+    let before = last_sequence(&js).await?;
+    let stale = execute_once(
+        &store,
+        &connector,
+        "message",
+        &changed_at("1730000005.000000"),
+        "Ev-stale",
+    )
+    .await;
+    assert!(
+        matches!(stale, Err(crate::gateway_ingress::GatewayCommandError::AlreadyApplied)),
+        "{stale:?}"
+    );
+    assert_eq!(last_sequence(&js).await?, before);
+    let kept = store
+        .thread_state(BOARD, &thread)
+        .await?
+        .root()
+        .unwrap()
+        .connector_links()
+        .to_vec();
+    assert_eq!(kept, newer, "the older change event does not replace newer links");
+
+    let mut late_edit = unfurl.clone();
+    late_edit["event"]["ts"] = serde_json::Value::from("1730000004.500000");
+    late_edit["event"]["event_ts"] = serde_json::Value::from("1730000004.500000");
+    late_edit["event"]["message"]["text"] = serde_json::Value::from("edited before the unfurl");
+    late_edit["event"]["message"]["edited"] = serde_json::json!({"user": "U0123", "ts": "1730000004.000000"});
+    execute_once(
+        &store,
+        &connector,
+        "message",
+        &serde_json::to_vec(&late_edit)?,
+        "Ev-late-edit",
+    )
+    .await
+    .unwrap();
+    let root = store.thread_state(BOARD, &thread).await?.root().unwrap().clone();
+    assert_eq!(
+        root.content.as_option().unwrap().markdown,
+        "edited before the unfurl",
+        "a newer link change does not hold back an older edit"
+    );
+
+    execute_once(
+        &store,
+        &connector,
+        "message",
+        &changed_at("1730000007.000000"),
+        "Ev-newest",
+    )
+    .await
+    .unwrap();
+    let newest = store
+        .thread_state(BOARD, &thread)
+        .await?
+        .root()
+        .unwrap()
+        .connector_links()
+        .to_vec();
+    assert_eq!(newest.len(), 1);
+    assert!(!newest[0].snapshot.is_set(), "a newer change event replaces the links");
     Ok(())
 }

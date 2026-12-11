@@ -40,12 +40,14 @@ pub enum SlackChangeCommand {
         mentions: Vec<String>,
     },
     /// Replaces the Slack messages a message links to, such as when Slack
-    /// adds an unfurl after the message lands.
+    /// adds an unfurl after the message lands. `source_revision` is the ts of
+    /// the change event, which orders link changes that never touch the edit time.
     Links {
         key: String,
         message_ts: String,
         actor: SlackActor,
         links: Vec<SlackLink>,
+        source_revision: String,
     },
     Delete {
         key: String,
@@ -191,6 +193,12 @@ impl SlackTranslator {
                     .or(event.event_ts.as_deref())
                     .unwrap_or_else(|| message_ts.as_str());
                 let source_revision = Self::timestamp(revision, "edited")?.as_str().to_owned();
+                let links_revision = event
+                    .event_ts
+                    .as_deref()
+                    .or_else(|| message.edited.as_ref().map(|edited| edited.ts.as_str()))
+                    .unwrap_or_else(|| message_ts.as_str());
+                let links_revision = Self::timestamp(links_revision, "event")?.as_str().to_owned();
                 let location = Self::location(&team_id, channel)?;
                 let content = SlackContent::of(&key, &team_id, message);
                 // An unfurl or a file update rewrites the message without touching its text
@@ -221,6 +229,7 @@ impl SlackTranslator {
                         message_ts: message_ts.as_str().to_owned(),
                         actor,
                         links: content.links,
+                        source_revision: links_revision,
                     }),
                 ));
                 Ok(commands)

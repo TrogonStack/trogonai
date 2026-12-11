@@ -11,3 +11,6 @@ pub(super) const MAX_FILE_NAME: usize = 1000;
 pub(super) const MAX_FILE_ID: usize = 128;
 /// The longest Slack team id a reference keeps.
 pub(super) const MAX_TEAM_ID: usize = 128;
+/// Splits the edit revision from the links revision in the source context a
+/// Slack message keeps: `<edit ts>` alone, or `<edit ts>/<links ts>`.
+pub(super) const LINKS_REVISION_SEPARATOR: char = '/';

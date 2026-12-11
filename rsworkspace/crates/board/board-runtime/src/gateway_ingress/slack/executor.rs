@@ -4,9 +4,11 @@ use anyhow::{Result, anyhow};
 use board_domain::board::{ChannelPath, Principal};
 use board_domain::gateway_ingress::ProviderLocation;
 use board_domain::thread::{
-    ActorProfile, ConnectorActor, ConnectorActorKind, ConnectorLink, ConnectorOrigin, Content, Labels, ThreadError,
+    ActorProfile, ConnectorActor, ConnectorActorKind, ConnectorLink, ConnectorOrigin, Content, Labels, Message,
+    ThreadError,
 };
 
+use super::constants::LINKS_REVISION_SEPARATOR;
 use super::content::SlackLink;
 use super::payload::SlackTimestamp;
 use super::translator::{SlackActor, SlackChangeCommand, SlackCommand, SlackPostCommand};
@@ -19,6 +21,61 @@ use crate::gateway_ingress::{
 
 #[derive(Clone, Default)]
 pub struct SlackExecutor;
+
+/// The source context a Slack message keeps: the revision of the last edit
+/// applied and, once its links changed, the revision of that change. Edits and
+/// link changes are ordered apart, since an unfurl moves the links without
+/// touching the edit time.
+struct SourceRevisions<'a> {
+    edit: &'a str,
+    links: Option<&'a str>,
+}
+
+impl<'a> SourceRevisions<'a> {
+    fn of(message: &'a Message) -> Option<Self> {
+        let context = message
+            .sync_import
+            .as_option()
+            .and_then(|metadata| metadata.origin.as_option())
+            .and_then(|origin| origin.context.as_deref())?;
+        Some(match context.split_once(LINKS_REVISION_SEPARATOR) {
+            Some((edit, links)) => Self {
+                edit,
+                links: Some(links),
+            },
+            None => Self {
+                edit: context,
+                links: None,
+            },
+        })
+    }
+
+    fn edit(&self) -> Option<SlackTimestamp> {
+        SlackTimestamp::parse(self.edit)
+    }
+
+    /// The newest revision the links already reflect: every edit event restates
+    /// the links too, so the last edit bounds them as well.
+    fn links(&self) -> Option<SlackTimestamp> {
+        let links = self.links.and_then(SlackTimestamp::parse);
+        self.edit().into_iter().chain(links).max()
+    }
+
+    fn with_edit(&self, edit: &str) -> String {
+        Self::format(edit, self.links)
+    }
+
+    fn with_links(&self, links: &str) -> String {
+        Self::format(self.edit, Some(links))
+    }
+
+    fn format(edit: &str, links: Option<&str>) -> String {
+        match links {
+            Some(links) => format!("{edit}{LINKS_REVISION_SEPARATOR}{links}"),
+            None => edit.to_owned(),
+        }
+    }
+}
 
 struct RootTarget {
     thread: String,
@@ -393,22 +450,21 @@ impl SlackExecutor {
                     return Err(GatewayCommandError::AlreadyApplied);
                 }
                 let incoming = SlackTimestamp::parse(&source_revision);
-                let stored = current
-                    .sync_import
-                    .as_option()
-                    .and_then(|metadata| metadata.origin.as_option())
-                    .and_then(|origin| origin.context.as_deref())
-                    .and_then(SlackTimestamp::parse);
+                let revisions = SourceRevisions::of(current);
+                let stored = revisions.as_ref().and_then(SourceRevisions::edit);
                 if let (Some(incoming), Some(stored)) = (incoming.as_ref(), stored.as_ref())
                     && incoming <= stored
                 {
                     return Err(GatewayCommandError::AlreadyApplied);
                 }
-                let source_context = current
-                    .sync_import
-                    .as_option()
-                    .and_then(|metadata| metadata.origin.as_option())
-                    .map(|_| source_revision.clone());
+                let source_context = match &revisions {
+                    Some(revisions) => Some(revisions.with_edit(&source_revision)),
+                    None => current
+                        .sync_import
+                        .as_option()
+                        .and_then(|metadata| metadata.origin.as_option())
+                        .map(|_| source_revision.clone()),
+                };
                 let input = ConnectorChangeInput {
                     source_context,
                     key: &key,
@@ -440,16 +496,28 @@ impl SlackExecutor {
                     .await
                     .map_err(Self::change_error)?;
             }
-            SlackChangeCommand::Links { links, .. } => {
+            SlackChangeCommand::Links {
+                links, source_revision, ..
+            } => {
                 if current.is_deleted() {
+                    return Err(GatewayCommandError::AlreadyApplied);
+                }
+                let incoming = SlackTimestamp::parse(&source_revision);
+                let revisions = SourceRevisions::of(current);
+                let stored = revisions.as_ref().and_then(SourceRevisions::links);
+                // A change event older than the links already applied restates stale links.
+                if let (Some(incoming), Some(stored)) = (incoming.as_ref(), stored.as_ref())
+                    && incoming < stored
+                {
                     return Err(GatewayCommandError::AlreadyApplied);
                 }
                 let links = Self::resolve_links(&context, &key, links).await?;
                 if current.connector_links() == links.as_slice() {
                     return Err(GatewayCommandError::AlreadyApplied);
                 }
+                let source_context = revisions.map(|revisions| revisions.with_links(&source_revision));
                 let input = ConnectorChangeInput {
-                    source_context: None,
+                    source_context,
                     key: &key,
                     from: Some(&key),
                     author: &author,
