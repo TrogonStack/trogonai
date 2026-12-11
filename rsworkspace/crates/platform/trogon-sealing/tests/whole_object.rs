@@ -8,8 +8,8 @@ use buffa::Message as _;
 use trogon_sealing::{
     AadLayout, DataKey, DataKeyRef, Generation, KekRef, LeaseForOpen, LeaseForSeal, LeasedOpenError, LeasedOpener,
     LeasedSealError, LeasedSealer, MessageFullName, NamingKey, ObjectName, ObjectStoreName, OpenError, OpenLease,
-    SealLease, SealedEnvelope, Sealer, SealingAlgorithm, SealingContext, SealingUnits, SeriesId, Share, ShareWrap,
-    ShareWraps, WrappedDek, WrappingAlgorithm, derive_data_key, derive_keys,
+    Opener, SealError, SealLease, SealedEnvelope, Sealer, SealingAlgorithm, SealingContext, SealingUnits, SeriesId,
+    Share, ShareWrap, ShareWraps, WrappedDek, WrappingAlgorithm, derive_data_key, derive_keys,
 };
 use trogonai_proto::sealing::v1::SealedContent;
 
@@ -55,14 +55,8 @@ fn series() -> SeriesId {
     format!("{TENANT}.KV_creds").parse().expect("series")
 }
 
-fn keys() -> (DataKey, NamingKey) {
-    derive_keys(
-        &shares(),
-        SealingAlgorithm::Aes256GcmHkdfSha256,
-        &series(),
-        generation(),
-    )
-    .expect("keys")
+fn keys(series: &SeriesId) -> (DataKey, NamingKey) {
+    derive_keys(&shares(), SealingAlgorithm::Aes256GcmHkdfSha256, series, generation()).expect("keys")
 }
 
 fn wraps() -> ShareWraps {
@@ -106,13 +100,14 @@ fn generation_key_matches_the_existing_session_vector() {
         hex::encode(data_key.expose_secret()),
         "74d65f461f36f391bd9102e818a24f01b74542c6a11f9cce1f1727783bcd7ece"
     );
-    let (data_key, naming_key) = keys();
+    assert_eq!(data_key.key_ref(), &DataKeyRef::new(series(), generation()));
+    let (data_key, naming_key) = keys(&series());
     assert_ne!(data_key.expose_secret(), naming_key.expose_secret());
 }
 
 #[test]
 fn sealer_uses_the_generated_envelope() {
-    let content = Sealer::new(generation(), keys().0, wraps())
+    let content = Sealer::new(keys(&context().series_id()).0, wraps())
         .seal(&context(), b"sealed file bytes")
         .expect("seal");
     let envelope = SealedEnvelope::try_from(&content).expect("generated envelope");
@@ -130,21 +125,21 @@ fn sealer_uses_the_generated_envelope() {
 
 #[test]
 fn object_round_trips_through_the_sealer_and_opener() {
-    let content = Sealer::new(generation(), keys().0, wraps())
+    let data_key = keys(&context().series_id()).0;
+    let content = Sealer::new(data_key.clone(), wraps())
         .seal(&context(), b"")
         .expect("seal");
-    let opened = trogon_sealing::Opener::new(generation(), keys().0)
-        .open(&content, &context())
-        .expect("open");
+    let opened = Opener::new(data_key).open(&content, &context()).expect("open");
     assert_eq!(opened.as_slice(), b"");
 }
 
 #[test]
 fn opening_binds_the_object_message_and_series() {
-    let content = Sealer::new(generation(), keys().0, wraps())
+    let data_key = keys(&context().series_id()).0;
+    let content = Sealer::new(data_key.clone(), wraps())
         .seal(&context(), b"secret")
         .expect("seal");
-    let opener = trogon_sealing::Opener::new(generation(), keys().0);
+    let opener = Opener::new(data_key);
 
     for changed in [
         SealingContext::object(
@@ -180,13 +175,42 @@ fn opening_binds_the_object_message_and_series() {
 
 #[test]
 fn opening_refuses_tampered_ciphertext() {
-    let mut content = Sealer::new(generation(), keys().0, wraps())
+    let data_key = keys(&context().series_id()).0;
+    let mut content = Sealer::new(data_key.clone(), wraps())
         .seal(&context(), b"secret")
         .expect("seal");
     content.ciphertext[0] ^= 1;
     assert!(matches!(
-        trogon_sealing::Opener::new(generation(), keys().0).open(&content, &context()),
+        Opener::new(data_key).open(&content, &context()),
         Err(OpenError::IntegrityFailure)
+    ));
+}
+
+#[test]
+fn raw_seal_refuses_a_wrong_series_key() {
+    let context = files_context();
+    let result = Sealer::new(keys(&series()).0, wraps()).seal(&context, b"file bytes");
+
+    assert!(matches!(
+        result,
+        Err(SealError::KeySeriesMismatch { expected, found })
+            if expected == context.series_id() && found == series()
+    ));
+}
+
+#[test]
+fn raw_open_refuses_a_wrong_series_key() {
+    let context = files_context();
+    let content = Sealer::new(keys(&context.series_id()).0, wraps())
+        .seal(&context, b"file bytes")
+        .expect("seal");
+
+    let result = Opener::new(keys(&series()).0).open(&content, &context);
+
+    assert!(matches!(
+        result,
+        Err(OpenError::KeySeriesMismatch { expected, found })
+            if expected == context.series_id() && found == series()
     ));
 }
 
@@ -230,12 +254,7 @@ impl LeaseForSeal for FakeAuthority {
             self.generation,
         )
         .expect("keys");
-        Ok(SealLease::new(
-            DataKeyRef::new(self.series.clone(), self.generation),
-            data_key,
-            naming_key,
-            wraps(),
-        ))
+        Ok(SealLease::new(data_key, naming_key, wraps()))
     }
 }
 
@@ -254,7 +273,7 @@ impl LeaseForOpen for FakeAuthority {
             self.generation,
         )
         .expect("keys");
-        Ok(OpenLease::new(key_ref.clone(), data_key, wraps.clone()))
+        Ok(OpenLease::new(data_key, wraps.clone()))
     }
 }
 
@@ -298,11 +317,7 @@ async fn leased_open_refuses_an_authority_lease_for_another_envelope() {
                 generation,
             )
             .expect("keys");
-            Ok(OpenLease::new(
-                DataKeyRef::new(key_ref.series_id().clone(), generation),
-                data_key,
-                wraps.clone(),
-            ))
+            Ok(OpenLease::new(data_key, wraps.clone()))
         }
     }
 
@@ -342,6 +357,48 @@ async fn leased_seal_surfaces_authority_failures() {
 }
 
 #[tokio::test]
+async fn leased_seal_refuses_a_wrong_series_lease() {
+    struct WrongSeries;
+
+    impl LeaseForSeal for WrongSeries {
+        type Error = Infallible;
+
+        async fn lease_for_seal(&self, requested: &SeriesId, units: SealingUnits) -> Result<SealLease, Self::Error> {
+            assert_eq!(requested, &files_context().series_id());
+            assert_eq!(units.get(), 1);
+            let (data_key, naming_key) = keys(&series());
+            Ok(SealLease::new(data_key, naming_key, wraps()))
+        }
+    }
+
+    let result = LeasedSealer::new(WrongSeries)
+        .seal(&files_context(), b"file bytes")
+        .await;
+
+    assert!(matches!(result, Err(LeasedSealError::LeaseScope)));
+}
+
+#[tokio::test]
+async fn leased_open_refuses_a_wrong_series_envelope_before_requesting_a_lease() {
+    let context = files_context();
+    let authority = Arc::new(FakeAuthority::new(context.series_id()));
+    let content = LeasedSealer::new(authority.clone())
+        .seal(&context, b"file bytes")
+        .await
+        .expect("seal");
+
+    let result = LeasedOpener::new(authority.clone())
+        .open(&content, &crate::context())
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(LeasedOpenError::Open(OpenError::SeriesMismatch { .. }))
+    ));
+    assert_eq!(authority.open_count(), 0);
+}
+
+#[tokio::test]
 async fn leased_open_refuses_a_wrong_layout_before_requesting_a_lease() {
     let context = files_context();
     let wrong_layout = SealingContext::claim_blob(
@@ -352,7 +409,7 @@ async fn leased_open_refuses_a_wrong_layout_before_requesting_a_lease() {
     assert_eq!(wrong_layout.series_id(), context.series_id());
 
     let authority = Arc::new(FakeAuthority::new(context.series_id()));
-    let content = Sealer::new(generation(), keys().0, wraps())
+    let content = Sealer::new(keys(&wrong_layout.series_id()).0, wraps())
         .seal(&wrong_layout, b"file bytes")
         .expect("seal");
     let error = LeasedOpener::new(authority.clone())

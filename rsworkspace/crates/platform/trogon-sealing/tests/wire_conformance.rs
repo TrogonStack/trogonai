@@ -2,12 +2,12 @@
 
 use buffa::Enumeration as _;
 use trogon_sealing::{
-    AadLayout, DataKey, EventType, Generation, NatsMessageId, OpenError, Opener, SealedEnvelope, SealingContext,
-    StoredSubject, StreamName,
+    AadLayout, DataKey, DataKeyRef, EventType, Generation, NatsMessageId, OpenError, Opener, SealedEnvelope,
+    SealingContext, StoredSubject, StreamName,
 };
 use trogonai_proto::key_custody::v1alpha1::KeyRef;
 use trogonai_proto::sealing::v1::{
-    AadDescriptor, AadLayout as WireAadLayout, DataKeyRef, DataKeySeriesId, DekWrap, SealedContent,
+    AadDescriptor, AadLayout as WireAadLayout, DataKeyRef as WireDataKeyRef, DataKeySeriesId, DekWrap, SealedContent,
     SealingAlgorithm as WireSealingAlgorithm, WrappingAlgorithm as WireWrappingAlgorithm,
 };
 
@@ -20,7 +20,7 @@ fn token_set_wire_layout() -> WireAadLayout {
 fn token_set_content() -> SealedContent {
     SealedContent {
         algorithm: WireSealingAlgorithm::Aes256GcmHkdfSha256.into(),
-        key_ref: DataKeyRef {
+        key_ref: WireDataKeyRef {
             series_id: DataKeySeriesId {
                 value: format!("{TENANT}.token-sets"),
             }
@@ -67,7 +67,8 @@ fn token_set_layout_has_no_seal_or_open_context() {
         EventType::new("trogonai.secrets.TokenSet").expect("event type"),
     );
 
-    let error = Opener::new(Generation::new(1).expect("generation"), DataKey::new([7; 32]))
+    let key_ref = DataKeyRef::new(context.series_id(), Generation::new(1).expect("generation"));
+    let error = Opener::new(DataKey::new(key_ref, [7; 32]))
         .open(&content, &context)
         .expect_err("token set must not use a stream-event opener");
     match error {
