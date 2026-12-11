@@ -4,7 +4,7 @@
       "type": "trogonai.files.downloads.v1alpha1.IssueFileDownloadRequest",
       "payload": {
         "fileImportId": {
-          "value": "3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b"
+          "value": "b9978a37-1aab-5a7c-a8ca-7a733b760850"
         },
         "requesterRef": {
           "value": "board:attachment-1"

@@ -207,9 +207,8 @@ pub const __ISSUE_FILE_DOWNLOAD_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAn
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct IssueFileDownloadResponse {
-    /// A compact JWS carrying the bounded claims of ADR#0108 section 10. The
-    /// 16 KiB ceiling matches the platform's JWT-SVID bound and accommodates the
-    /// ticket's 1 KiB file name, 2 KiB audience, and base64url expansion.
+    /// A compact JWS carrying the claims of ADR#0108 section 10. Runtime issuance
+    /// must stay within 16 KiB, the same byte ceiling the platform uses for JWT-SVIDs.
     ///
     /// Field 1: `ticket`
     #[serde(rename = "ticket", with = "::buffa::json_helpers::proto_string")]
