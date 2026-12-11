@@ -1,8 +1,11 @@
-use trogonai_proto::connections::audit::v1alpha1::{ConnectionAuditFact, connection_audit_fact};
+use trogonai_proto::connections::audit::v1alpha1::{ConnectionAuditFact, WorkloadUse, connection_audit_fact};
 use trogonai_proto::connections::types::v1alpha1::{
-    AuditCorrelationId, AuthorizationAttemptRef, ConnectionGrantRef, ConnectionRef, InvocationId,
+    AuditCorrelationId, AuthorizationAttemptRef, ConnectionGrantRef, ConnectionRef, InvocationId, provider_account_ref,
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
+use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
+use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
+use trogonai_proto::policy::subjects::v1alpha1::policy_subject;
 
 mod constants;
 
@@ -28,6 +31,7 @@ impl AuditEventKind {
 #[derive(Clone, Debug, PartialEq)]
 pub enum AuditAuthorization {
     Granted(ConnectionGrantRef),
+    Workload(WorkloadUse),
     IdentityProbe(AuthorizationAttemptRef),
 }
 
@@ -35,6 +39,7 @@ impl AuditAuthorization {
     pub fn grant_ref(&self) -> Option<&ConnectionGrantRef> {
         match self {
             Self::Granted(grant) => Some(grant),
+            Self::Workload(workload) => workload.grant_ref.as_option(),
             Self::IdentityProbe(_) => None,
         }
     }
@@ -42,7 +47,7 @@ impl AuditAuthorization {
     pub fn attempt_ref(&self) -> Option<&AuthorizationAttemptRef> {
         match self {
             Self::IdentityProbe(attempt) => Some(attempt),
-            Self::Granted(_) => None,
+            Self::Granted(_) | Self::Workload(_) => None,
         }
     }
 }
@@ -99,6 +104,24 @@ impl AuditFactKey {
         Ok(key)
     }
 
+    pub fn workload(
+        tenant: NodeId,
+        connection: ConnectionRef,
+        invocation: InvocationId,
+        workload: WorkloadUse,
+        correlation: AuditCorrelationId,
+    ) -> Result<Self, AuditFactKeyError> {
+        let key = Self {
+            tenant,
+            connection,
+            invocation,
+            authorization: AuditAuthorization::Workload(workload),
+            correlation,
+        };
+        key.validate()?;
+        Ok(key)
+    }
+
     pub fn validate(&self) -> Result<(), AuditFactKeyError> {
         if self.tenant.value.is_empty() {
             return Err(AuditFactKeyError::MissingTenant);
@@ -149,18 +172,10 @@ impl AuditFactKey {
             .filter(|project| !project.value.is_empty())
             .ok_or(AuditFactKeyError::MissingConnection)?;
         match &self.authorization {
-            AuditAuthorization::Granted(grant) => {
-                if grant.grant_id.as_option().is_none_or(|id| id.value.is_empty()) {
-                    return Err(AuditFactKeyError::MissingGrant);
-                }
-                if grant
-                    .resource_parent
-                    .as_option()
-                    .and_then(|parent| parent.project_id.as_option())
-                    .is_none_or(|project| project.value.is_empty())
-                {
-                    return Err(AuditFactKeyError::MissingGrant);
-                }
+            AuditAuthorization::Granted(grant) => validate_grant_ref(grant)?,
+            AuditAuthorization::Workload(workload) => {
+                validate_grant_ref(workload.grant_ref.as_option().ok_or(AuditFactKeyError::MissingGrant)?)?;
+                validate_workload_use(workload, &self.tenant)?;
             }
             AuditAuthorization::IdentityProbe(attempt) => {
                 if attempt.attempt_id.as_option().is_none_or(|id| id.value.is_empty()) {
@@ -280,6 +295,37 @@ impl AuditFactKey {
                     return Err(AuditFactKeyError::FactAuthorizationMismatch);
                 }
             }
+            (AuditAuthorization::Workload(expected), Some(connection_audit_fact::Authorization::Workload(actual))) => {
+                if actual.as_ref() != expected {
+                    return Err(AuditFactKeyError::FactAuthorizationMismatch);
+                }
+                validate_workload_use(actual, &self.tenant)?;
+                let principal = fact
+                    .principal
+                    .as_option()
+                    .ok_or(AuditFactKeyError::FactAuthorizationMismatch)?;
+                if principal.value.as_str() != actual.principal.spiffe_id.as_str() {
+                    return Err(AuditFactKeyError::FactAuthorizationMismatch);
+                }
+                if let Some(permit_subject) = fact
+                    .permit_ref
+                    .as_option()
+                    .and_then(|permit| permit.subject.as_option())
+                    .and_then(|subject| subject.subject.as_ref())
+                    && !matches!(
+                        permit_subject,
+                        policy_subject::Subject::Workload(role)
+                            if role.as_known() == Some(WorkloadRole::WORKLOAD_ROLE_FILES)
+                    )
+                {
+                    return Err(AuditFactKeyError::FactAuthorizationMismatch);
+                }
+                if fact.mode.as_ref().and_then(|mode| mode.as_known()).is_none()
+                    || fact.authorization_generation.unwrap_or(0) == 0
+                {
+                    return Err(AuditFactKeyError::FactAuthorizationMismatch);
+                }
+            }
             (
                 AuditAuthorization::IdentityProbe(expected),
                 Some(connection_audit_fact::Authorization::IdentityProbe(actual)),
@@ -301,6 +347,41 @@ impl AuditFactKey {
         }
         Ok(())
     }
+}
+
+fn validate_workload_use(workload: &WorkloadUse, tenant: &NodeId) -> Result<(), AuditFactKeyError> {
+    let principal = workload
+        .principal
+        .as_option()
+        .ok_or(AuditFactKeyError::FactAuthorizationMismatch)?;
+    if principal.spiffe_id.is_empty()
+        || principal.tenant.is_empty()
+        || principal.project.is_empty()
+        || principal.tenant != tenant.value
+        || principal.role.as_known() != Some(WorkloadRole::WORKLOAD_ROLE_FILES)
+        || principal.application_id.is_some()
+    {
+        return Err(AuditFactKeyError::FactAuthorizationMismatch);
+    }
+    if workload.purpose.as_known() != Some(WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT)
+        || workload
+            .file_import_id
+            .as_option()
+            .is_none_or(|file_import_id| file_import_id.value.is_empty())
+    {
+        return Err(AuditFactKeyError::FactAuthorizationMismatch);
+    }
+    if let Some(account) = workload.provider_account.as_option() {
+        let valid = match account.account.as_ref() {
+            Some(provider_account_ref::Account::SlackTeamId(team)) => !team.is_empty(),
+            Some(provider_account_ref::Account::GithubInstallationId(installation)) => *installation > 0,
+            None => false,
+        };
+        if !valid {
+            return Err(AuditFactKeyError::FactAuthorizationMismatch);
+        }
+    }
+    Ok(())
 }
 
 fn validate_correlation(correlation: &AuditCorrelationId) -> Result<(), AuditFactKeyError> {
@@ -375,6 +456,9 @@ pub fn key_from_fact(
             .cloned()
             .map(AuditAuthorization::Granted)
             .ok_or(AuditFactKeyError::MissingGrant)?,
+        Some(connection_audit_fact::Authorization::Workload(workload)) => {
+            AuditAuthorization::Workload(workload.as_ref().clone())
+        }
         Some(connection_audit_fact::Authorization::IdentityProbe(attempt)) => {
             AuditAuthorization::IdentityProbe(attempt.as_ref().clone())
         }
@@ -389,6 +473,21 @@ pub fn key_from_fact(
     };
     key.validate_fact(fact)?;
     Ok(key)
+}
+
+fn validate_grant_ref(grant: &ConnectionGrantRef) -> Result<(), AuditFactKeyError> {
+    if grant.grant_id.as_option().is_none_or(|id| id.value.is_empty()) {
+        return Err(AuditFactKeyError::MissingGrant);
+    }
+    if grant
+        .resource_parent
+        .as_option()
+        .and_then(|parent| parent.project_id.as_option())
+        .is_none_or(|project| project.value.is_empty())
+    {
+        return Err(AuditFactKeyError::MissingGrant);
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]

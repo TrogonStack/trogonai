@@ -11,6 +11,11 @@ pub mod connection_audit_fact {
                 super::super::super::super::__buffa::view::GrantedUseView<'a>,
             >,
         ),
+        Workload(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::WorkloadUseView<'a>,
+            >,
+        ),
         IdentityProbe(
             ::buffa::alloc::boxed::Box<
                 super::super::super::super::super::super::types::v1alpha1::__buffa::view::AuthorizationAttemptRefView<

@@ -13,15 +13,18 @@ use trogon_connection_audit::{
 use trogon_nats::test_support::JetStreamTestServer;
 use trogonai_proto::connections::audit::v1alpha1::{
     ConnectionAuditFact, ConnectionUseAccepted, ConnectionUseCompleted, ConnectionUseDenied, GrantedUse,
-    ProviderRequestAbsence, connection_audit_fact, connection_use_completed,
+    ProviderRequestAbsence, WorkloadUse, connection_audit_fact, connection_use_completed,
 };
-use trogonai_proto::connections::types::v1alpha1::ConnectionUseResult;
 use trogonai_proto::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorizationAttemptId, AuthorizationAttemptRef, ConnectionGrantId, ConnectionGrantRef,
-    ConnectionId, ConnectionRef, ConnectionUseMode, ConnectorId, ConnectorReleaseId, ConnectorReleaseRef, Digest,
-    InvocationId, PrincipalId, ProjectResourceParent, ProxyBindingId,
+    ConnectionId, ConnectionRef, ConnectionUseMode, ConnectionUseResult, ConnectorId, ConnectorReleaseId,
+    ConnectorReleaseRef, Digest, InvocationId, PrincipalId, ProjectResourceParent, ProviderAccountRef, ProxyBindingId,
+    provider_account_ref,
 };
+use trogonai_proto::files::types_v1alpha1::FileImportId;
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
+use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
+use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject};
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::session::sessions::v1alpha1::SessionId;
@@ -77,6 +80,35 @@ fn grant_ref() -> ConnectionGrantRef {
     }
 }
 
+fn workload_grant_ref() -> ConnectionGrantRef {
+    ConnectionGrantRef {
+        grant_id: MessageField::some(ConnectionGrantId {
+            value: "grant-1".to_owned(),
+        }),
+        resource_parent: MessageField::some(project("custody")),
+    }
+}
+
+fn workload_use() -> WorkloadUse {
+    WorkloadUse {
+        grant_ref: MessageField::some(workload_grant_ref()),
+        principal: MessageField::some(WorkloadPrincipal {
+            spiffe_id: "spiffe://example.test/files/replica-1".to_owned(),
+            tenant: "tenant-a".to_owned(),
+            project: "files".to_owned(),
+            role: WorkloadRole::Files.into(),
+            application_id: None,
+        }),
+        purpose: WorkloadPurpose::FileImport.into(),
+        file_import_id: MessageField::some(FileImportId {
+            value: "3f8f0e0a-8c52-5c2e-9e42-d0c2c0e6b1a0".to_owned(),
+        }),
+        provider_account: MessageField::some(ProviderAccountRef {
+            account: Some(provider_account_ref::Account::SlackTeamId("T123".to_owned())),
+        }),
+    }
+}
+
 fn attempt_ref() -> AuthorizationAttemptRef {
     AuthorizationAttemptRef {
         attempt_id: MessageField::some(AuthorizationAttemptId {
@@ -109,6 +141,21 @@ fn granted_key(tenant: &str, invocation_id: &str) -> AuditFactKey {
     .unwrap()
 }
 
+fn workload_key(tenant: &str, invocation_id: &str) -> AuditFactKey {
+    let mut workload = workload_use();
+    if tenant != "tenant-a" {
+        workload.principal.as_option_mut().unwrap().tenant = tenant.to_owned();
+    }
+    AuditFactKey::workload(
+        node(tenant),
+        connection_ref(),
+        invocation(invocation_id),
+        workload,
+        correlation("correlation-1"),
+    )
+    .unwrap()
+}
+
 fn identity_key(tenant: &str, invocation_id: &str) -> AuditFactKey {
     AuditFactKey::identity_probe(
         node(tenant),
@@ -130,6 +177,16 @@ fn permit_ref() -> PolicyRuleRef {
     }
 }
 
+fn workload_permit_ref() -> PolicyRuleRef {
+    PolicyRuleRef {
+        kind: PolicyRuleKind::ConnectionPermission.into(),
+        subject: MessageField::some(PolicySubject {
+            subject: Some(policy_subject::Subject::Workload(WorkloadRole::Files.into())),
+        }),
+        stream_revision: 7,
+    }
+}
+
 fn granted_use() -> GrantedUse {
     GrantedUse {
         session_id: MessageField::some(SessionId {
@@ -142,19 +199,44 @@ fn granted_use() -> GrantedUse {
 }
 
 fn accepted_fact(key: &AuditFactKey) -> ConnectionAuditFact {
-    let (authorization, permit_ref, mode, generation, proxy_binding_id) = match key.authorization() {
+    let (authorization, permit_ref, principal, mode, generation, proxy_binding_id) = match key.authorization() {
         AuditAuthorization::Granted(_) => (
             connection_audit_fact::Authorization::Granted(Box::new(granted_use())),
             MessageField::some(permit_ref()),
+            PrincipalId {
+                value: "agent-1".to_owned(),
+            },
             Some(ConnectionUseMode::HttpProxy.into()),
             Some(3),
             MessageField::some(ProxyBindingId {
                 value: "binding-1".to_owned(),
             }),
         ),
+        AuditAuthorization::Workload(workload) => {
+            let workload = workload.clone();
+            let principal = workload
+                .principal
+                .as_option()
+                .expect("workload principal")
+                .spiffe_id
+                .clone();
+            (
+                connection_audit_fact::Authorization::Workload(Box::new(workload)),
+                MessageField::some(workload_permit_ref()),
+                PrincipalId { value: principal },
+                Some(ConnectionUseMode::HttpProxy.into()),
+                Some(3),
+                MessageField::some(ProxyBindingId {
+                    value: "binding-1".to_owned(),
+                }),
+            )
+        }
         AuditAuthorization::IdentityProbe(attempt) => (
             connection_audit_fact::Authorization::IdentityProbe(Box::new(attempt.clone())),
             MessageField::none(),
+            PrincipalId {
+                value: "probe-1".to_owned(),
+            },
             None,
             None,
             MessageField::none(),
@@ -163,9 +245,7 @@ fn accepted_fact(key: &AuditFactKey) -> ConnectionAuditFact {
     ConnectionAuditFact {
         connection_ref: MessageField::some(key.connection().clone()),
         tenant: MessageField::some(key.tenant().clone()),
-        principal: MessageField::some(PrincipalId {
-            value: "agent-1".to_owned(),
-        }),
+        principal: MessageField::some(principal),
         invocation_id: MessageField::some(key.invocation().clone()),
         occurred_at: MessageField::some(Timestamp {
             seconds: 1_700_000_000,
@@ -512,6 +592,129 @@ async fn identity_probe_facts_use_attempt_parent_without_a_grant() {
     with_grant_fields.mode = Some(ConnectionUseMode::HttpProxy.into());
     assert!(matches!(
         writer.append_accepted(&key, event_id, &with_grant_fields).await,
+        Err(AuditWriteError::Key(_))
+    ));
+}
+
+#[tokio::test]
+async fn workload_facts_round_trip_with_attested_holder_and_file_attribution() {
+    let server = JetStreamTestServer::start_with_atomic_batches().await;
+    let js = server.jetstream().await;
+    let stream = provision_connection_audit_stream(&js, NonZeroUsize::MIN)
+        .await
+        .expect("protected audit stream");
+    let writer = ConnectionAuditWriter::new(js.clone(), stream.clone());
+    let reader = ConnectionAuditReader::new(stream);
+    let key = workload_key("tenant-a", "workload-invocation-1");
+    let fact = accepted_fact(&key);
+    let event_id = relay_audit_event_id(
+        "tenant-a",
+        "custody",
+        "grant-1",
+        "workload-invocation-1",
+        AuditEventKind::Acceptance,
+    )
+    .unwrap();
+
+    writer.append_accepted(&key, &event_id, &fact).await.unwrap();
+    let audited = reader.accepted(&query(&key, None)).await.unwrap();
+    assert_eq!(audited.fact, fact);
+    let Some(connection_audit_fact::Authorization::Workload(workload)) = audited.fact.authorization.as_ref() else {
+        panic!("expected workload authorization");
+    };
+    assert_eq!(workload.purpose.as_known(), Some(WorkloadPurpose::FileImport));
+    assert_eq!(
+        workload.file_import_id.as_option().map(|id| id.value.as_str()),
+        Some("3f8f0e0a-8c52-5c2e-9e42-d0c2c0e6b1a0")
+    );
+    assert_eq!(
+        workload
+            .principal
+            .as_option()
+            .map(|principal| principal.spiffe_id.as_str()),
+        Some("spiffe://example.test/files/replica-1")
+    );
+    assert_eq!(
+        audited
+            .fact
+            .principal
+            .as_option()
+            .map(|principal| principal.value.as_str()),
+        Some("spiffe://example.test/files/replica-1")
+    );
+
+    let mut wrong_import = workload_use();
+    wrong_import.file_import_id = MessageField::some(FileImportId {
+        value: "00000000-0000-5000-8000-000000000000".to_owned(),
+    });
+    let wrong_import = AuditReadQuery::new(
+        key.tenant().clone(),
+        key.invocation().clone(),
+        AuditAuthorization::Workload(wrong_import),
+        key.correlation().clone(),
+        Some(key.connection().clone()),
+    )
+    .unwrap();
+    assert!(matches!(
+        reader.accepted(&wrong_import).await,
+        Err(AuditReadError::NotFound)
+    ));
+
+    let mut wrong_account = workload_use();
+    wrong_account.provider_account = MessageField::some(ProviderAccountRef {
+        account: Some(provider_account_ref::Account::SlackTeamId("T999".to_owned())),
+    });
+    let wrong_account = AuditReadQuery::new(
+        key.tenant().clone(),
+        key.invocation().clone(),
+        AuditAuthorization::Workload(wrong_account),
+        key.correlation().clone(),
+        Some(key.connection().clone()),
+    )
+    .unwrap();
+    assert!(matches!(
+        reader.accepted(&wrong_account).await,
+        Err(AuditReadError::NotFound)
+    ));
+
+    let mut wrong_purpose = fact.clone();
+    let Some(connection_audit_fact::Authorization::Workload(workload)) = wrong_purpose.authorization.as_mut() else {
+        panic!("expected workload authorization");
+    };
+    workload.purpose = WorkloadPurpose::Unspecified.into();
+    assert!(matches!(
+        writer.append_accepted(&key, &event_id, &wrong_purpose).await,
+        Err(AuditWriteError::Key(_))
+    ));
+
+    let mut wrong_holder = fact.clone();
+    let Some(connection_audit_fact::Authorization::Workload(workload)) = wrong_holder.authorization.as_mut() else {
+        panic!("expected workload authorization");
+    };
+    let principal = workload.principal.as_option_mut().unwrap();
+    principal.role = WorkloadRole::Agent.into();
+    principal.application_id = Some("agent-1".to_owned());
+    assert!(matches!(
+        writer.append_accepted(&key, &event_id, &wrong_holder).await,
+        Err(AuditWriteError::Key(_))
+    ));
+
+    let mut missing_import = fact.clone();
+    let Some(connection_audit_fact::Authorization::Workload(workload)) = missing_import.authorization.as_mut() else {
+        panic!("expected workload authorization");
+    };
+    workload.file_import_id = MessageField::none();
+    assert!(matches!(
+        writer.append_accepted(&key, &event_id, &missing_import).await,
+        Err(AuditWriteError::Key(_))
+    ));
+
+    let mut agent_attribution = fact;
+    agent_attribution.principal = MessageField::some(PrincipalId {
+        value: "agent-1".to_owned(),
+    });
+    assert!(matches!(
+        writer.append_accepted(&key, &event_id, &agent_attribution).await,
         Err(AuditWriteError::Key(_))
     ));
 }

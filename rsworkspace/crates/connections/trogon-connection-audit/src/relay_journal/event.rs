@@ -2,6 +2,7 @@ use std::convert::Infallible;
 
 use serde::{Deserialize, Serialize};
 use trogon_decider_runtime::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventType};
+use trogonai_proto::connections::audit::v1alpha1::WorkloadUse;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Claimed {
@@ -13,9 +14,11 @@ pub struct Claimed {
     pub owner_fence: u64,
     pub restore_epoch: u64,
     pub max_acknowledged_expiry: Option<i64>,
+    #[serde(default)]
+    pub workload: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AcceptanceRecorded {
     pub event_id: String,
     pub acknowledged_event_id: String,
@@ -25,6 +28,8 @@ pub struct AcceptanceRecorded {
     pub correlation_id: String,
     pub owner_fence: u64,
     pub restore_epoch: u64,
+    #[serde(default)]
+    pub workload_use: Option<WorkloadUse>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -92,7 +97,7 @@ impl Terminal {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum RelayInvocationEvent {
     Claimed(Claimed),
     AcceptanceRecorded(AcceptanceRecorded),
