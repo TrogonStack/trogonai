@@ -30,6 +30,9 @@ pub enum FetchFailureReason {
     FETCH_FAILURE_REASON_ATTEMPT_ABANDONED = 8i32,
     /// 5xx, timeouts, or retry budget exhausted. Retryable by default.
     FETCH_FAILURE_REASON_PROVIDER_UNAVAILABLE = 9i32,
+    /// The object store refused or timed out the write on the last delivery.
+    /// Retryable by default.
+    FETCH_FAILURE_REASON_STORAGE_UNAVAILABLE = 10i32,
 }
 impl FetchFailureReason {
     ///Idiomatic alias for [`Self::FETCH_FAILURE_REASON_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -62,6 +65,9 @@ impl FetchFailureReason {
     ///Idiomatic alias for [`Self::FETCH_FAILURE_REASON_PROVIDER_UNAVAILABLE`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const ProviderUnavailable: Self = Self::FETCH_FAILURE_REASON_PROVIDER_UNAVAILABLE;
+    ///Idiomatic alias for [`Self::FETCH_FAILURE_REASON_STORAGE_UNAVAILABLE`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const StorageUnavailable: Self = Self::FETCH_FAILURE_REASON_STORAGE_UNAVAILABLE;
 }
 impl ::core::default::Default for FetchFailureReason {
     fn default() -> Self {
@@ -193,6 +199,11 @@ impl ::buffa::Enumeration for FetchFailureReason {
                     Self::FETCH_FAILURE_REASON_PROVIDER_UNAVAILABLE,
                 )
             }
+            10i32 => {
+                ::core::option::Option::Some(
+                    Self::FETCH_FAILURE_REASON_STORAGE_UNAVAILABLE,
+                )
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -224,6 +235,9 @@ impl ::buffa::Enumeration for FetchFailureReason {
             }
             Self::FETCH_FAILURE_REASON_PROVIDER_UNAVAILABLE => {
                 "FETCH_FAILURE_REASON_PROVIDER_UNAVAILABLE"
+            }
+            Self::FETCH_FAILURE_REASON_STORAGE_UNAVAILABLE => {
+                "FETCH_FAILURE_REASON_STORAGE_UNAVAILABLE"
             }
         }
     }
@@ -269,6 +283,11 @@ impl ::buffa::Enumeration for FetchFailureReason {
                     Self::FETCH_FAILURE_REASON_PROVIDER_UNAVAILABLE,
                 )
             }
+            "FETCH_FAILURE_REASON_STORAGE_UNAVAILABLE" => {
+                ::core::option::Option::Some(
+                    Self::FETCH_FAILURE_REASON_STORAGE_UNAVAILABLE,
+                )
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -284,6 +303,7 @@ impl ::buffa::Enumeration for FetchFailureReason {
             Self::FETCH_FAILURE_REASON_CREDENTIAL_ECHO,
             Self::FETCH_FAILURE_REASON_ATTEMPT_ABANDONED,
             Self::FETCH_FAILURE_REASON_PROVIDER_UNAVAILABLE,
+            Self::FETCH_FAILURE_REASON_STORAGE_UNAVAILABLE,
         ]
     }
 }

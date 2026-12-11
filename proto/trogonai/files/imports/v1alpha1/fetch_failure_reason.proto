@@ -28,4 +28,7 @@ enum FetchFailureReason {
   FETCH_FAILURE_REASON_ATTEMPT_ABANDONED = 8;
   // 5xx, timeouts, or retry budget exhausted. Retryable by default.
   FETCH_FAILURE_REASON_PROVIDER_UNAVAILABLE = 9;
+  // The object store refused or timed out the write on the last delivery.
+  // Retryable by default.
+  FETCH_FAILURE_REASON_STORAGE_UNAVAILABLE = 10;
 }
