@@ -3,6 +3,7 @@ name = "trogon-sealing"
 version = "0.1.0"
 edition = "2024"
 description = "ADR 0083 whole-object sealing over generated sealed-content envelopes"
+license = "Apache-2.0"
 publish = false
 
 [lints]
