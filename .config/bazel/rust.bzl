@@ -49,12 +49,13 @@ def crate_sources(under):
         if package.startswith(under + "/")
     ]
 
-def workspace_compile_fail_library(crate_features, dependency_overrides = {}):
+def workspace_compile_fail_library(crate_features, dependency_overrides = {}, tags = []):
     """Isolates a fixture's feature set without reconfiguring its dependency graph.
 
     Args:
         crate_features: The library features used by the diagnostic goldens.
         dependency_overrides: Workspace dependencies requiring fixture libraries.
+        tags: Tags for the library target.
     """
     crate = CRATES[native.package_name()]
     library = crate["library"]
@@ -70,6 +71,7 @@ def workspace_compile_fail_library(crate_features, dependency_overrides = {}):
         rustc_env = {"CARGO_PKG_NAME": crate["name"]},
         lint_config = ":" + crate["name"] + "_lints",
         rustc_flags = _RUSTC_FLAGS,
+        tags = tags,
         version = crate["version"],
         visibility = ["//visibility:public"],
         deps = all_crate_deps(normal = True) + [dependency_overrides.get(dep, dep) for dep in crate["deps"]],

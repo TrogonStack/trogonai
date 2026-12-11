@@ -1,6 +1,18 @@
 load("//.config/bazel:rust.bzl", "workspace_compile_fail_library", "workspace_crate")
 
+# Compiling the 1.3M generated lines takes 5 GB or more of rustc memory. The
+# reservation makes Bazel run one such compile at a time on a 16 GB runner
+# instead of one per CPU slot, which the kernel's OOM killer ended. Cargo's
+# Clippy job still lints the crate, so the Bazel aspect skips it.
+_HEAVY_COMPILE = [
+    "cpu:2",
+    "no-clippy",
+    "resources:memory:6000",
+]
+
 workspace_crate(
+    library_tags = _HEAVY_COMPILE,
+    unit_test_tags = _HEAVY_COMPILE,
     compile_data = ["src/session_gen/*.json"],
     integration_tests = {
         "peer_semantic_fingerprint_contract": {},
@@ -9,6 +21,7 @@ workspace_crate(
 )
 
 workspace_compile_fail_library(
+    tags = _HEAVY_COMPILE,
     crate_features = [
         "schedules",
         "chrono",
