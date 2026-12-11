@@ -1,7 +1,7 @@
 """Module extension that exposes every tool pinned in a mise configuration."""
 
 load("@toml.bzl", "toml")
-load(":repositories.bzl", "mise_go", "mise_hub", "mise_node", "mise_rust", "mise_tool")
+load(":repositories.bzl", "mise_go", "mise_hub", "mise_node", "mise_rust", "mise_rust_toolchains", "mise_tool")
 
 def _pin(tool, pin):
     if type(pin) == "list":
@@ -68,6 +68,7 @@ def _mise_impl(mctx):
                 targets = [],
                 channel = tag.channel,
             )
+            mise_rust_toolchains(name = tag.name + "_toolchains", rust = tag.name, channel = tag.channel)
 
 mise = module_extension(
     implementation = _mise_impl,

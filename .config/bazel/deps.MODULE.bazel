@@ -112,7 +112,7 @@ mise.rust_channel(
     channel = "nightly",
     version = "nightly-2026-04-16",
 )
-use_repo(mise, "mise", "mise_go", "mise_node", "mise_rust", "mise_rust_nightly")
+use_repo(mise, "mise", "mise_go", "mise_node", "mise_rust", "mise_rust_nightly", "mise_rust_nightly_toolchains")
 
 # Registered before the toolchains that rules_nodejs declares for itself, so
 # Bazel resolves Node.js to the mise install and never downloads one.
@@ -125,9 +125,11 @@ rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
 rust.toolchain(versions = [])
 
 # Listed first so that it wins under the nightly channel; it matches no other.
+# This repository only declares the toolchains. The nightly install itself is
+# fetched when --config=dylint selects it.
 register_toolchains(
-    "@mise_rust_nightly//:rust_toolchain",
-    "@mise_rust_nightly//:cargo_toolchain",
+    "@mise_rust_nightly_toolchains//:rust_toolchain",
+    "@mise_rust_nightly_toolchains//:cargo_toolchain",
 )
 
 register_toolchains(
