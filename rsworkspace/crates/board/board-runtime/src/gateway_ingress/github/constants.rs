@@ -9,5 +9,3 @@ pub(super) const RESERVED_LABEL_PREFIX: &str = "github.mirror.";
 /// The most links one GitHub body keeps.
 pub(super) const MAX_LINKS: usize = 10;
 pub(super) const MAX_URL: usize = 4000;
-/// The longest owner or repository name a release asset reference keeps.
-pub(super) const MAX_REPOSITORY_PART: usize = 128;

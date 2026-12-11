@@ -22,8 +22,6 @@ use board_runtime::test_support::Server;
 use board_runtime::{Store, access::Caller};
 use tokio::time::{sleep, timeout};
 use trogon_decider_runtime::CommandId;
-use trogonai_proto::board::threads::v1::{__buffa::oneof::attachment::Source, AttachmentAvailability};
-use trogonai_proto::files::types_v1alpha1::__buffa::oneof::provider_file_ref::Kind;
 use uuid::Uuid;
 
 const BOARD: &str = "brd-01jd0000000000000000000000";
@@ -749,20 +747,10 @@ https://github.com/acme/platform/issues/99 and https://github.com/other/repo/iss
             ("https://github.com/other/repo/issues/1", None),
         ]
     );
-    let files = &root.content.as_option().unwrap().attachments;
-    assert_eq!(files.len(), 1);
-    assert_eq!(files[0].name, "trace.log");
-    assert_eq!(
-        files[0].availability,
-        Some(AttachmentAvailability::ATTACHMENT_AVAILABILITY_PENDING.into())
+    assert!(
+        root.content.as_option().unwrap().attachments.is_empty(),
+        "a release asset URL in the body is text, not a file reference"
     );
-    let Some(Source::Provider(source)) = &files[0].source else {
-        panic!("expected a provider attachment: {:?}", files[0]);
-    };
-    let Some(Kind::GithubReleaseAsset(asset)) = &source.r#ref.as_option().expect("ref").kind else {
-        panic!("expected a release asset ref: {source:?}");
-    };
-    assert_eq!((asset.repository_id, asset.asset_id), (987654321, 4401));
 
     let edited = translate(
         "issues",

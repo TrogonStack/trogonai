@@ -163,13 +163,7 @@ impl GitHubCommandExecutor {
         };
         match context
             .store
-            .import_connector_root_with_command_id(
-                context.board,
-                context.caller,
-                input,
-                import.files,
-                context.command_id,
-            )
+            .import_connector_root_with_command_id(context.board, context.caller, input, Vec::new(), context.command_id)
             .await
         {
             Ok(_) => Ok(()),
@@ -236,7 +230,7 @@ impl GitHubCommandExecutor {
                 context.caller,
                 &thread,
                 input,
-                import.files,
+                Vec::new(),
                 context.command_id,
             )
             .await

@@ -3,7 +3,6 @@ use std::collections::BTreeMap;
 use board_domain::thread::{ActorProfile, ConnectorActor, ConnectorActorKind, Content, Labels};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use trogonai_proto::board::threads::v1::Attachment;
 
 use super::constants::VERSION_CONTEXT_PREFIX;
 
@@ -102,8 +101,6 @@ pub struct GitHubImport {
     pub labels: BTreeMap<String, String>,
     pub version: GitHubVersion,
     pub links: Vec<GitHubLink>,
-    /// Files GitHub hosts for the body, kept as references only.
-    pub files: Vec<Attachment>,
 }
 
 /// An issue, pull request, comment or review a body links to.

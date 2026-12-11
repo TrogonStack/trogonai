@@ -5,7 +5,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use super::constants::{DRAFT_LABEL, HEAD_LABEL, RESERVED_LABEL_PREFIX, STATE_LABEL};
-use super::content::{LinkScope, attachments, links};
+use super::content::{LinkScope, links};
 use super::ids::{external_channel, issue_thread, pull_thread};
 use super::types::{
     GitHubActor, GitHubChange, GitHubChangeAction, GitHubCommand, GitHubImport, GitHubTarget, GitHubVersion,
@@ -33,17 +33,10 @@ struct Repository {
     full_name: Option<String>,
 }
 
-/// The GitHub App installation a webhook came through.
-#[derive(Debug, Deserialize)]
-struct Installation {
-    id: u64,
-}
-
 impl Repository {
-    fn scope<'a>(&'a self, integration_id: &'a str, installation: Option<&Installation>) -> LinkScope<'a> {
+    fn scope<'a>(&'a self, integration_id: &'a str) -> LinkScope<'a> {
         LinkScope {
             integration_id,
-            installation_id: installation.map(|installation| installation.id),
             repository_id: self.id,
             full_name: self.full_name.as_deref(),
         }
@@ -108,16 +101,12 @@ struct Head {
 #[derive(Debug, Deserialize)]
 struct IssueEvent {
     repository: Repository,
-    #[serde(default)]
-    installation: Option<Installation>,
     issue: Issue,
 }
 
 #[derive(Debug, Deserialize)]
 struct PullRequestEvent {
     repository: Repository,
-    #[serde(default)]
-    installation: Option<Installation>,
     pull_request: PullRequest,
 }
 
@@ -139,8 +128,6 @@ struct Comment {
 #[derive(Debug, Deserialize)]
 struct IssueCommentEvent {
     repository: Repository,
-    #[serde(default)]
-    installation: Option<Installation>,
     issue: IssueCommentIssue,
     comment: Comment,
 }
@@ -164,8 +151,6 @@ struct Review {
 #[derive(Debug, Deserialize)]
 struct PullRequestReviewEvent {
     repository: Repository,
-    #[serde(default)]
-    installation: Option<Installation>,
     pull_request: PullRequestNumber,
     review: Review,
 }
@@ -182,8 +167,6 @@ struct ReviewComment {
 #[derive(Debug, Deserialize)]
 struct PullRequestReviewCommentEvent {
     repository: Repository,
-    #[serde(default)]
-    installation: Option<Installation>,
     pull_request: PullRequestNumber,
     comment: ReviewComment,
 }
@@ -226,7 +209,7 @@ fn issue(integration_id: &str, action: &str, payload: &[u8]) -> Result<Option<Pa
     let external_channel = external_channel(integration_id, event.repository.id);
     let version = version(&event.issue.updated_at, None)?;
     let labels = issue_labels(&event.issue);
-    let scope = event.repository.scope(integration_id, event.installation.as_ref());
+    let scope = event.repository.scope(integration_id);
     let body = event.issue.body.as_deref().unwrap_or_default();
     let commands = match action {
         "opened" => vec![GitHubCommand::ImportRoot(GitHubImport {
@@ -238,7 +221,6 @@ fn issue(integration_id: &str, action: &str, payload: &[u8]) -> Result<Option<Pa
             labels,
             version,
             links: links(&scope, body),
-            files: attachments(&scope, &thread, body),
         })],
         "edited" => edited(
             external_channel,
@@ -294,7 +276,7 @@ fn pull_request(
     let head = Some(event.pull_request.head.sha.clone());
     let version = version(&event.pull_request.updated_at, head)?;
     let labels = pull_labels(&event.pull_request);
-    let scope = event.repository.scope(integration_id, event.installation.as_ref());
+    let scope = event.repository.scope(integration_id);
     let body = event.pull_request.body.as_deref().unwrap_or_default();
     let commands = match action {
         "opened" => vec![GitHubCommand::ImportRoot(GitHubImport {
@@ -306,7 +288,6 @@ fn pull_request(
             labels,
             version,
             links: links(&scope, body),
-            files: attachments(&scope, &thread, body),
         })],
         "edited" => edited(
             external_channel,
@@ -365,7 +346,7 @@ fn issue_comment(
         event.repository.id, event.comment.id
     );
     let version = version(&event.comment.updated_at, None)?;
-    let scope = event.repository.scope(integration_id, event.installation.as_ref());
+    let scope = event.repository.scope(integration_id);
     let body = event.comment.body.as_deref().unwrap_or_default();
     let commands = match action {
         "created" => vec![GitHubCommand::ImportReply(GitHubImport {
@@ -377,7 +358,6 @@ fn issue_comment(
             labels: BTreeMap::new(),
             version,
             links: links(&scope, body),
-            files: attachments(&scope, &message, body),
         })],
         "edited" => edited(
             external_channel,
@@ -421,7 +401,7 @@ fn review(integration_id: &str, action: &str, payload: &[u8]) -> Result<Option<P
         .as_deref()
         .ok_or_else(|| GitHubPayloadError("review.submitted_at is required".into()))?;
     let body = event.review.body.as_deref().unwrap_or_default();
-    let scope = event.repository.scope(integration_id, event.installation.as_ref());
+    let scope = event.repository.scope(integration_id);
     let content = if body.is_empty() {
         text_content(&format!("Review state: {}", event.review.state))
     } else {
@@ -438,7 +418,6 @@ fn review(integration_id: &str, action: &str, payload: &[u8]) -> Result<Option<P
             labels: BTreeMap::new(),
             version: version(submitted_at, None)?,
             links: links(&scope, body),
-            files: attachments(&scope, &message, body),
         })],
     }))
 }
@@ -460,7 +439,7 @@ fn review_comment(
         event.repository.id, event.comment.id
     );
     let version = version(&event.comment.updated_at, None)?;
-    let scope = event.repository.scope(integration_id, event.installation.as_ref());
+    let scope = event.repository.scope(integration_id);
     let body = event.comment.body.as_deref().unwrap_or_default();
     let commands = match action {
         "created" => vec![GitHubCommand::ImportReply(GitHubImport {
@@ -472,7 +451,6 @@ fn review_comment(
             labels: BTreeMap::new(),
             version,
             links: links(&scope, body),
-            files: attachments(&scope, &message, body),
         })],
         "edited" => edited(
             external_channel,

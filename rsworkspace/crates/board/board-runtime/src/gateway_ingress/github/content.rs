@@ -1,22 +1,16 @@
-//! What a GitHub body carries beyond its markdown: the issues, pull requests
-//! and comments it links to, and the files GitHub hosts for it.
+//! The issues, pull requests and comments a GitHub body links to.
 //!
-//! Both are read from the body text alone. Webhooks carry no attachment
-//! metadata and Board holds no GitHub token, so a file is kept as a reference
-//! for a later process to resolve.
+//! Files a body names (uploads and release asset URLs) stay plain text: a
+//! file reference must come from the verified webhook payload, never from what
+//! someone wrote (ADR#0108).
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
-use trogonai_proto::board::threads::v1::Attachment;
-use trogonai_proto::files::types_v1alpha1::{__buffa::oneof::provider_file_ref::Kind, GitHubReleaseAssetRef};
 
-use super::constants::{MAX_LINKS, MAX_REPOSITORY_PART, MAX_URL};
+use super::constants::{MAX_LINKS, MAX_URL};
 use super::ids::{issue_thread, pull_thread};
 use super::types::{GitHubLink, GitHubLinkTarget, GitHubTarget};
-use crate::attachments::ATTACHMENTS_PER_MESSAGE_LIMIT;
-use crate::gateway_ingress::provider_files::ProviderFile;
 
 /// An issue or pull request URL, with an optional comment or review anchor.
 static ITEM: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
@@ -25,27 +19,9 @@ static ITEM: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
     )
 });
 
-/// A release asset by its API URL, the only form that names the asset id.
-static RELEASE_ASSET: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
-    Regex::new(
-        r#"https://api\.github\.com/repos/([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)/([A-Za-z0-9._-]+)/releases/assets/(\d+)\b"#,
-    )
-});
-
-/// A markdown image or link to an upload, for the label it gives the file.
-static MARKDOWN_LABEL: LazyLock<Result<Regex, regex::Error>> =
-    LazyLock::new(|| Regex::new(r#"!?\[([^\]\n]*)\]\(\s*<?(https://(?:api\.)?github\.com/[^\s)>]+)"#));
-
-/// An HTML image tag, which GitHub's editor writes for pasted media.
-static IMG: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| Regex::new(r"(?i)<img\b[^>]*>"));
-static IMG_ALT: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| Regex::new(r#"(?i)\balt="([^"]*)""#));
-static IMG_SRC: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| Regex::new(r#"(?i)\bsrc="([^"]*)""#));
-
 /// The repository a webhook came from, so links inside it can name Board threads.
 pub(crate) struct LinkScope<'a> {
     pub(crate) integration_id: &'a str,
-    /// The GitHub App installation the webhook came through, when it names one.
-    pub(crate) installation_id: Option<u64>,
     pub(crate) repository_id: u64,
     pub(crate) full_name: Option<&'a str>,
 }
@@ -104,95 +80,4 @@ pub(crate) fn links(scope: &LinkScope<'_>, body: &str) -> Vec<GitHubLink> {
         links.push(GitHubLink { url, target });
     }
     links
-}
-
-/// The labels the body gives its uploads, keyed by URL.
-fn upload_labels(body: &str) -> BTreeMap<String, String> {
-    let mut labels = BTreeMap::new();
-    if let Ok(pattern) = MARKDOWN_LABEL.as_ref() {
-        for found in pattern.captures_iter(body) {
-            let label = found[1].trim();
-            if !label.is_empty() {
-                labels.entry(found[2].to_owned()).or_insert_with(|| label.to_owned());
-            }
-        }
-    }
-    if let (Ok(img), Ok(alt), Ok(src)) = (IMG.as_ref(), IMG_ALT.as_ref(), IMG_SRC.as_ref()) {
-        for tag in img.find_iter(body) {
-            let tag = tag.as_str();
-            if let (Some(alt), Some(src)) = (alt.captures(tag), src.captures(tag)) {
-                let label = alt[1].trim();
-                if !label.is_empty() {
-                    labels.entry(src[1].to_owned()).or_insert_with(|| label.to_owned());
-                }
-            }
-        }
-    }
-    labels
-}
-
-/// The release assets `body` names in the webhook's own repository, as
-/// pending attachments Board keeps without fetching. Left out on purpose: a
-/// release asset in another repository, since a webhook names no other
-/// repository's id; a release download URL, which names no asset id; and a
-/// file uploaded into a body (`user-attachments`), which has no API to fetch
-/// it by, so a Files provider reference cannot name it (ADR#0108). Nothing is
-/// recorded when the webhook names no installation, since the reference needs one.
-pub(crate) fn attachments(scope: &LinkScope<'_>, message: &str, body: &str) -> Vec<Attachment> {
-    let (Ok(pattern), Some(installation_id), Some((owner, repo))) = (
-        RELEASE_ASSET.as_ref(),
-        scope.installation_id,
-        scope.full_name.and_then(|full_name| full_name.split_once('/')),
-    ) else {
-        return Vec::new();
-    };
-    if owner.len() > MAX_REPOSITORY_PART || repo.len() > MAX_REPOSITORY_PART {
-        return Vec::new();
-    }
-    let labels = upload_labels(body);
-    let mut found: Vec<(usize, String, Kind, String)> = Vec::new();
-    for asset in pattern.captures_iter(body) {
-        let in_repository = owner.eq_ignore_ascii_case(&asset[1]) && repo.eq_ignore_ascii_case(&asset[2]);
-        let Ok(asset_id) = asset[3].parse::<u64>() else {
-            continue;
-        };
-        if !in_repository {
-            continue;
-        }
-        let file_ref = GitHubReleaseAssetRef {
-            installation_id,
-            repository_id: scope.repository_id,
-            asset_id,
-            owner: owner.to_owned(),
-            repo: repo.to_owned(),
-            provider_revision: None,
-        };
-        found.push((
-            asset.get(0).map_or(0, |whole| whole.start()),
-            asset[0].to_owned(),
-            Kind::GithubReleaseAsset(Box::new(file_ref)),
-            format!("release-asset:{asset_id}"),
-        ));
-    }
-    found.sort_by_key(|(start, ..)| *start);
-    let mut seen = BTreeSet::new();
-    found
-        .into_iter()
-        .filter(|(_, _, _, identity)| seen.insert(identity.clone()))
-        .map(|(_, url, kind, identity)| {
-            let name = labels
-                .get(&url)
-                .cloned()
-                .unwrap_or_else(|| identity.rsplit(':').next().unwrap_or_default().to_owned());
-            ProviderFile {
-                kind,
-                url: Some(&url),
-                file_name: &name,
-                media_type: None,
-                size: None,
-            }
-            .attachment(message, &identity)
-        })
-        .take(ATTACHMENTS_PER_MESSAGE_LIMIT)
-        .collect()
 }
