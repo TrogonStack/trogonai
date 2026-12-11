@@ -1258,6 +1258,122 @@ async fn workload_activation_and_renewal_refuse_changed_generation_and_binding()
 }
 
 #[tokio::test]
+async fn workload_prepare_recovery_uses_the_original_prepared_event_after_renewal() {
+    let clock = TestClock::new(timestamp(NOW));
+    let (_server, writer, _js, _events, _snapshots) = fixture(
+        Arc::new(StaticAuthority(authority())),
+        Arc::new(clock),
+        Duration::from_secs(60),
+    )
+    .await;
+    let writer = writer.with_workload_authority(Arc::new(StaticWorkloadAuthority(workload_facts())));
+    let scope = workload_scope();
+    let caller = workload_caller();
+    let request = workload_request(
+        types::ConnectionGrantId {
+            value: "workload-recovery-original".to_owned(),
+        },
+        timestamp(NOW + 60),
+    );
+    let prepared = writer
+        .prepare_workload(&scope, &caller, command_id(96), &request)
+        .await
+        .unwrap();
+    let command = WorkloadGrantCommand {
+        grant_id: request.grant_id.clone(),
+    };
+    let activated = writer
+        .activate_workload(&scope, &caller, command_id(97), &command, prepared.stream_revision)
+        .await
+        .unwrap();
+    let renewed = writer
+        .renew_workload(
+            &scope,
+            &caller,
+            command_id(98),
+            &WorkloadGrantRenewal {
+                grant_id: request.grant_id.clone(),
+                expires_at: timestamp(NOW + 120),
+            },
+            activated.stream_revision,
+        )
+        .await
+        .unwrap();
+    assert_eq!(renewed.outcome, ConnectionGrantWriteOutcome::Appended);
+
+    assert_eq!(
+        writer
+            .prepare_workload(&scope, &caller, command_id(96), &request)
+            .await
+            .unwrap(),
+        prepared
+    );
+    let history = writer.read_history(&scope, &request.grant_id.value).await.unwrap();
+    assert_eq!(history.events.len(), 3);
+    assert_eq!(history.stream_revision, renewed.stream_revision);
+
+    let mut altered_target = request.clone();
+    altered_target.connection_ref.configuration_digest = MessageField::some(digest(8));
+    altered_target.expires_at = timestamp(NOW + 120);
+    assert!(matches!(
+        writer
+            .prepare_workload(&scope, &caller, command_id(96), &altered_target)
+            .await,
+        Err(ConnectionGrantWriteError::CommandIdConflict)
+    ));
+
+    let mut altered_binding = request.clone();
+    altered_binding.proxy_binding_id.value = "other-binding".to_owned();
+    altered_binding.expires_at = timestamp(NOW + 120);
+    assert!(matches!(
+        writer
+            .prepare_workload(&scope, &caller, command_id(96), &altered_binding)
+            .await,
+        Err(ConnectionGrantWriteError::CommandIdConflict)
+    ));
+
+    let mut altered_expiry = request.clone();
+    altered_expiry.expires_at = timestamp(NOW + 121);
+    assert!(matches!(
+        writer
+            .prepare_workload(&scope, &caller, command_id(96), &altered_expiry)
+            .await,
+        Err(ConnectionGrantWriteError::CommandIdConflict)
+    ));
+
+    let mut altered_account = request.clone();
+    altered_account.provider_account = Some(workload_provider_account("T999"));
+    assert!(matches!(
+        writer
+            .prepare_workload(&scope, &caller, command_id(96), &altered_account)
+            .await,
+        Err(ConnectionGrantWriteError::CommandIdConflict)
+    ));
+
+    let altered_purpose = FileImportGrantRequest {
+        purpose: WorkloadPurpose::Unspecified,
+        ..request.clone()
+    };
+    assert!(matches!(
+        writer
+            .prepare_workload(&scope, &caller, command_id(96), &altered_purpose)
+            .await,
+        Err(ConnectionGrantWriteError::Workload(WorkloadGrantError::WrongPurpose))
+    ));
+
+    let mut other = caller.clone();
+    other.confirmation_key_thumbprint = digest(8);
+    assert!(matches!(
+        writer.prepare_workload(&scope, &other, command_id(96), &request).await,
+        Err(ConnectionGrantWriteError::Workload(WorkloadGrantError::CallerMismatch))
+    ));
+
+    let history = writer.read_history(&scope, &request.grant_id.value).await.unwrap();
+    assert_eq!(history.events.len(), 3);
+    assert_eq!(history.stream_revision, renewed.stream_revision);
+}
+
+#[tokio::test]
 async fn workload_prepare_recovery_still_checks_caller_and_purpose() {
     let clock = TestClock::new(timestamp(NOW));
     let (_server, writer, _js, _events, _snapshots) = fixture(
