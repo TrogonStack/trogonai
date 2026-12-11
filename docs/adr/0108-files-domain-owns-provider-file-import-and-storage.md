@@ -386,9 +386,11 @@ For each delivery of an opening event the worker:
 1. Reads the import's current state with `read_stream` (section 5) and stops,
    acknowledging the message, if the attempt the message opened is no longer
    open. A closed attempt never spends a fetch under a grant. A failed read
-   of the store is negatively acknowledged and redelivered; a stream that
-   holds an event the worker cannot decode or fold is acknowledged and
-   reported, because every delivery would read it the same way.
+   of the store is negatively acknowledged and redelivered, and so is a
+   stream that holds an event the worker cannot decode or fold: the event may
+   come from a newer format, which a newer worker can read during a rollout,
+   and exhaustion and the advisory close the attempt otherwise. Only an
+   import subject no version can read is acknowledged and reported.
 2. Sends `StartFileImportAttempt` with its own clock reading as `started_at`,
    which starts the attempt's deadline on its first delivery and leaves it
    unchanged on later ones.

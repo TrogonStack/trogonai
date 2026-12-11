@@ -1277,7 +1277,7 @@ async fn projected<C: EpochClock>(sweeper: &Sweeper<C>, file_import_id: &FileImp
 }
 
 #[tokio::test]
-async fn a_delivery_whose_stream_cannot_be_folded_is_acked_as_unreadable() {
+async fn a_delivery_whose_stream_this_version_cannot_fold_is_naked() {
     let harness = Harness::start().await;
     let file_import_id = harness.import("F0029", Some(4)).await;
     publish_undecodable(&harness, &file_import_id).await;
@@ -1287,10 +1287,7 @@ async fn a_delivery_whose_stream_cannot_be_folded_is_acked_as_unreadable() {
 
     let disposition = harness.deliver(&worker, &file_import_id, delivery(1)).await;
 
-    assert!(
-        matches!(disposition, Disposition::Ack(Handled::Unreadable(_))),
-        "{disposition:?}"
-    );
+    assert!(matches!(disposition, Disposition::Nak { .. }), "{disposition:?}");
 }
 
 #[tokio::test]

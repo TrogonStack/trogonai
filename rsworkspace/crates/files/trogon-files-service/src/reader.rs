@@ -51,11 +51,11 @@ pub enum ReadImportError {
 }
 
 impl ReadImportError {
-    /// Whether another read could succeed: only a store failure is
-    /// transient. A stream that holds a foreign, undecodable or unfoldable
-    /// event reads the same way every time.
-    pub fn is_transient(&self) -> bool {
-        matches!(self, Self::Read(_) | Self::Subject(FileImportSubjectError::Store(_)))
+    /// Whether no read, by this version or a newer one, could succeed: only
+    /// an invalid import subject. A store failure may pass, and a foreign,
+    /// undecodable or unfoldable event may come from a newer event format.
+    pub fn is_permanent(&self) -> bool {
+        matches!(self, Self::Subject(FileImportSubjectError::Subject(_)))
     }
 }
 

@@ -2,9 +2,11 @@
 //! start it, fetch the file, put it in the object store and record the result.
 //!
 //! A module refusal acks the message, because another delivery would be
-//! refused the same way, and so does an event stream no read can fold. A
-//! host fault, a store error or a transport error naks it with at
-//! most the policy's backoff, so the attempt stays inside its budget. The last
+//! refused the same way, and so does an import subject no version can read.
+//! A host fault, a store error, a transport error or an event stream this
+//! version cannot fold naks it with at most the policy's backoff, so the
+//! attempt stays inside its budget and a newer worker can still take it
+//! during a rollout. The last
 //! delivery records the failure before acking, and nothing here deletes an
 //! object: an object no stored outcome names is the orphan sweeper's.
 //!
@@ -260,8 +262,10 @@ impl<F: Fetcher, C: EpochClock> ImportWorker<F, C> {
     ) -> Step<FetchRequest> {
         let loaded = match self.reader.load(file_import_id).await {
             Ok(loaded) => loaded,
-            Err(error) if error.is_transient() => return Step::Done(self.nak(delivered, &error)),
-            Err(error) => return Step::Done(Disposition::Ack(Handled::Unreadable(error.to_string()))),
+            Err(error) if error.is_permanent() => {
+                return Step::Done(Disposition::Ack(Handled::Unreadable(error.to_string())));
+            }
+            Err(error) => return Step::Done(self.nak(delivered, &error)),
         };
         let Some(recorded) = loaded.state.attempts.iter().find(|known| known.number == attempt.get()) else {
             return Step::Done(self.nak(delivered, &format!("attempt {attempt:?} is not on the stream yet")));
