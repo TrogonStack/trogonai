@@ -1849,6 +1849,7 @@ message ListTenantIssueDefinitionsRequest {
 message TenantIssueDefinitions {
   repeated TenantIssueDefinition entries = 1;
 }
+
 // GatewayIntegration names one configured gateway source integration, such
 // as a Slack app or GitHub App installation consumed by this tenant.
 message GatewayIntegration {
@@ -1862,6 +1863,7 @@ message GatewaySlackChannel {
 message GatewayGitHubRepository {
   uint64 repository_id = 1;
 }
+
 // GatewayLocation is the provider-owned place a gateway delivery comes from.
 message GatewayLocation {
   oneof location {
@@ -1879,6 +1881,7 @@ message BindGatewayLocationRequest {
   GatewayIntegration integration = 2;
   GatewayLocation location = 3;
 }
+
 // UnbindGatewayLocationRequest releases a location bound to `board_id`. A
 // location bound to another board is refused.
 message UnbindGatewayLocationRequest {

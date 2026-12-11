@@ -21,4 +21,3 @@ message IssueFormSaved {
 message IssueFormDeleted {
   uint64 revision = 1 [features.field_presence = LEGACY_REQUIRED];
 }
-
