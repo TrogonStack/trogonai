@@ -8660,15 +8660,36 @@ fn identical_command_outputs_keep_distinct_readable_handles_after_native_resume(
     first.submit("Run the controlled commands and retain their output.");
     first.until("DISTINCT_COMMAND_HANDLES_SAVED");
     let final_request = provider.request(3);
-    let handles = ["same-run-a", "same-run-b", "same-run-c"].map(|id| {
+    for id in ["same-run-a", "same-run-b", "same-run-c"] {
         let result: serde_json::Value = serde_json::from_str(&tool_result(&final_request, id)).unwrap();
         assert_eq!(result["output_delta"], "SAME_COMMAND_OUTPUT\n", "{result}");
         assert_eq!(result["state"], "completed", "{result}");
-        result["full_output_handle"]
-            .as_str()
-            .expect("saved command publishes its exact output handle")
-            .to_owned()
-    });
+        assert!(result.get("full_output_handle").is_none(), "shown whole: {result}");
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && !profile.has_committed_turn() {
+        read_master_for(&first.master, Duration::from_millis(20));
+    }
+    assert!(profile.has_committed_turn());
+    first.finish();
+    let session = profile.only_session_id();
+    // The saved history keeps the handles the model view leaves out.
+    let events = std::fs::read_to_string(
+        profile
+            .home()
+            .join(".trogonai-agent/sessions")
+            .join(&session)
+            .join("events.jsonl"),
+    )
+    .unwrap();
+    let mut handles: Vec<String> = Vec::new();
+    for rest in events.split(r#"full_output_handle\":\""#).skip(1) {
+        let handle = rest.split('\\').next().unwrap().to_owned();
+        if !handles.contains(&handle) {
+            handles.push(handle);
+        }
+    }
+    let handles: [String; 3] = handles.try_into().expect("one saved output handle per run");
     assert_ne!(handles[0], handles[1], "repeating the same command is another run");
     assert_ne!(
         handles[1], handles[2],
@@ -8684,13 +8705,6 @@ fn identical_command_outputs_keep_distinct_readable_handles_after_native_resume(
     });
     assert_eq!(digests[0], digests[1]);
     assert_eq!(digests[1], digests[2]);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline && !profile.has_committed_turn() {
-        read_master_for(&first.master, Duration::from_millis(20));
-    }
-    assert!(profile.has_committed_turn());
-    first.finish();
-    let session = profile.only_session_id();
     let mut replies: Vec<_> = handles
         .iter()
         .enumerate()

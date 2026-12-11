@@ -882,8 +882,8 @@ fn leaner_shell_wire_is_smaller_without_rewriting_canonical_history() {
     assert_eq!(value["state"], "completed");
     assert_eq!(value["exit_code"], 0);
     assert_eq!(value["duration_ms"], 12);
-    assert_eq!(value["output_terminal_safe"], true);
     for key in [
+        "output_terminal_safe",
         "backend",
         "persistence",
         "error",
