@@ -6,9 +6,9 @@ include!("trogonai.connections.types.v1alpha1.resource_parent.rs");
 include!("trogonai.connections.types.v1alpha1.reference.rs");
 include!("trogonai.connections.types.v1alpha1.mcp_binding_id.rs");
 include!("trogonai.connections.types.v1alpha1.mcp_binding_ref.rs");
+include!("trogonai.connections.types.v1alpha1.account.rs");
 include!("trogonai.connections.types.v1alpha1.proxy.rs");
 include!("trogonai.connections.types.v1alpha1.use_result.rs");
-include!("trogonai.connections.types.v1alpha1.account.rs");
 include!("trogonai.connections.types.v1alpha1.owner.rs");
 include!("trogonai.connections.types.v1alpha1.provisioning.rs");
 include!("trogonai.connections.types.v1alpha1.client_authentication.rs");
@@ -50,9 +50,9 @@ pub mod __buffa {
         include!("trogonai.connections.types.v1alpha1.reference.__view.rs");
         include!("trogonai.connections.types.v1alpha1.mcp_binding_id.__view.rs");
         include!("trogonai.connections.types.v1alpha1.mcp_binding_ref.__view.rs");
+        include!("trogonai.connections.types.v1alpha1.account.__view.rs");
         include!("trogonai.connections.types.v1alpha1.proxy.__view.rs");
         include!("trogonai.connections.types.v1alpha1.use_result.__view.rs");
-        include!("trogonai.connections.types.v1alpha1.account.__view.rs");
         include!("trogonai.connections.types.v1alpha1.owner.__view.rs");
         include!("trogonai.connections.types.v1alpha1.provisioning.__view.rs");
         include!("trogonai.connections.types.v1alpha1.discovery.__view.rs");
@@ -72,6 +72,7 @@ pub mod __buffa {
             include!(
                 "trogonai.connections.types.v1alpha1.resource_parent.__view_oneof.rs"
             );
+            include!("trogonai.connections.types.v1alpha1.account.__view_oneof.rs");
             include!("trogonai.connections.types.v1alpha1.owner.__view_oneof.rs");
             include!(
                 "trogonai.connections.types.v1alpha1.access_expiry.__view_oneof.rs"
@@ -82,6 +83,7 @@ pub mod __buffa {
         #[allow(unused_imports)]
         use super::*;
         include!("trogonai.connections.types.v1alpha1.resource_parent.__oneof.rs");
+        include!("trogonai.connections.types.v1alpha1.account.__oneof.rs");
         include!("trogonai.connections.types.v1alpha1.owner.__oneof.rs");
         include!("trogonai.connections.types.v1alpha1.access_expiry.__oneof.rs");
     }
@@ -113,6 +115,11 @@ pub mod __buffa {
         reg.register_json_any(super::__AUTHORIZATION_ATTEMPT_REF_JSON_ANY);
         reg.register_json_any(super::__MCP_BINDING_ID_JSON_ANY);
         reg.register_json_any(super::__MCP_BINDING_REF_JSON_ANY);
+        reg.register_json_any(super::__PROVIDER_ACCOUNT_FINGERPRINT_JSON_ANY);
+        reg.register_json_any(super::__PROVIDER_ACCOUNT_IDENTITY_INPUT_JSON_ANY);
+        reg.register_json_any(super::__PROVIDER_IDENTITY_COMPONENT_JSON_ANY);
+        reg.register_json_any(super::__PROVIDER_ACCOUNT_JSON_ANY);
+        reg.register_json_any(super::__PROVIDER_ACCOUNT_REF_JSON_ANY);
         reg.register_json_any(super::__PROXY_BINDING_ID_JSON_ANY);
         reg.register_json_any(super::__API_DESTINATION_ID_JSON_ANY);
         reg.register_json_any(super::__PROXY_BINDING_JSON_ANY);
@@ -120,10 +127,6 @@ pub mod __buffa {
         reg.register_json_any(super::__HTTP_REQUEST_RULE_JSON_ANY);
         reg.register_json_any(super::__HTTP_REQUEST_RESTRICTIONS_JSON_ANY);
         reg.register_json_any(super::__PROVIDER_REQUEST_ID_JSON_ANY);
-        reg.register_json_any(super::__PROVIDER_ACCOUNT_FINGERPRINT_JSON_ANY);
-        reg.register_json_any(super::__PROVIDER_ACCOUNT_IDENTITY_INPUT_JSON_ANY);
-        reg.register_json_any(super::__PROVIDER_IDENTITY_COMPONENT_JSON_ANY);
-        reg.register_json_any(super::__PROVIDER_ACCOUNT_JSON_ANY);
         reg.register_json_any(super::__CONNECTION_OWNER_JSON_ANY);
         reg.register_json_any(super::__PROJECT_OWNER_JSON_ANY);
         reg.register_json_any(super::__WORKSPACE_OWNER_JSON_ANY);
@@ -251,6 +254,26 @@ pub use self::__buffa::view::McpBindingRefView;
 #[doc(inline)]
 pub use self::__buffa::view::McpBindingRefOwnedView;
 #[doc(inline)]
+pub use self::__buffa::view::ProviderAccountFingerprintView;
+#[doc(inline)]
+pub use self::__buffa::view::ProviderAccountFingerprintOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ProviderAccountIdentityInputView;
+#[doc(inline)]
+pub use self::__buffa::view::ProviderAccountIdentityInputOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ProviderIdentityComponentView;
+#[doc(inline)]
+pub use self::__buffa::view::ProviderIdentityComponentOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ProviderAccountView;
+#[doc(inline)]
+pub use self::__buffa::view::ProviderAccountOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ProviderAccountRefView;
+#[doc(inline)]
+pub use self::__buffa::view::ProviderAccountRefOwnedView;
+#[doc(inline)]
 pub use self::__buffa::view::ProxyBindingIdView;
 #[doc(inline)]
 pub use self::__buffa::view::ProxyBindingIdOwnedView;
@@ -278,22 +301,6 @@ pub use self::__buffa::view::HttpRequestRestrictionsOwnedView;
 pub use self::__buffa::view::ProviderRequestIdView;
 #[doc(inline)]
 pub use self::__buffa::view::ProviderRequestIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderAccountFingerprintView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderAccountFingerprintOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderAccountIdentityInputView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderAccountIdentityInputOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderIdentityComponentView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderIdentityComponentOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderAccountView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderAccountOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::ConnectionOwnerView;
 #[doc(inline)]

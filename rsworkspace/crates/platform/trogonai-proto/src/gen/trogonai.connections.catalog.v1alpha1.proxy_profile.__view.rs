@@ -1317,6 +1317,16 @@ pub struct ApiDestinationView<'a> {
     ///
     /// Field 5: `default_for_authentication`
     pub default_for_authentication: bool,
+    /// The fixed GET rules a FILE_IMPORT workload grant copies into its
+    /// authority ceiling for this binding (ADR#0109 section 4). Absent for an
+    /// ordinary Session destination.
+    ///
+    /// Field 6: `file_import_rules`
+    pub file_import_rules: ::buffa::MessageFieldView<
+        super::super::super::super::types::v1alpha1::__buffa::view::HttpRequestRestrictionsView<
+            'a,
+        >,
+    >,
     pub authentication: ::core::option::Option<
         super::super::__buffa::view::oneof::api_destination::Authentication<'a>,
     >,
@@ -1429,6 +1439,27 @@ impl<'a> ::buffa::MessageView<'a> for ApiDestinationView<'a> {
                 view.default_for_authentication = ::buffa::types::decode_bool(&mut cur)?;
                 view.__buffa_required_seen_0 |= 1u64;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.file_import_rules.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.file_import_rules = ::buffa::MessageFieldView::set(
+                            <super::super::super::super::types::v1alpha1::__buffa::view::HttpRequestRestrictionsView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -1534,6 +1565,17 @@ impl<'a> ::buffa::MessageView<'a> for ApiDestinationView<'a> {
                 None => ::buffa::MessageField::none(),
             },
             default_for_authentication: self.default_for_authentication,
+            file_import_rules: match self.file_import_rules.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::super::super::types::v1alpha1::HttpRequestRestrictions,
+                        ::buffa::Inline<
+                            super::super::super::super::types::v1alpha1::HttpRequestRestrictions,
+                        >,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             authentication: match self.authentication.as_ref() {
                 ::core::option::Option::Some(v) => {
                     ::core::option::Option::Some(
@@ -1612,6 +1654,14 @@ impl<'a> ::buffa::ViewEncode<'a> for ApiDestinationView<'a> {
             }
         }
         size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        if self.file_import_rules.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.file_import_rules.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -1663,6 +1713,14 @@ impl<'a> ::buffa::ViewEncode<'a> for ApiDestinationView<'a> {
             }
         }
         ::buffa::types::put_bool_field(5u32, self.default_for_authentication, buf);
+        if self.file_import_rules.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                6u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.file_import_rules.write_to(__cache, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -1699,6 +1757,12 @@ impl<'__a> ::serde::Serialize for ApiDestinationView<'__a> {
                     "defaultForAuthentication",
                     &self.default_for_authentication,
                 )?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.file_import_rules.as_option()
+            {
+                __map.serialize_entry("fileImportRules", __v)?;
+            }
         }
         if let ::core::option::Option::Some(ref __ov) = self.authentication {
             match __ov {
@@ -1836,6 +1900,21 @@ impl ApiDestinationOwnedView {
     #[must_use]
     pub fn default_for_authentication(&self) -> bool {
         self.0.reborrow().default_for_authentication
+    }
+    /// The fixed GET rules a FILE_IMPORT workload grant copies into its
+    /// authority ceiling for this binding (ADR#0109 section 4). Absent for an
+    /// ordinary Session destination.
+    ///
+    /// Field 6: `file_import_rules`
+    #[must_use]
+    pub fn file_import_rules(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::super::super::types::v1alpha1::__buffa::view::HttpRequestRestrictionsView<
+            '_,
+        >,
+    > {
+        &self.0.reborrow().file_import_rules
     }
     /// Oneof `authentication`.
     #[must_use]

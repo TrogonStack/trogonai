@@ -93,3 +93,19 @@ message ProviderAccount {
   string workspace_id = 5 [(buf.validate.field).string.min_len = 1];
   string installation_id = 6 [(buf.validate.field).string.min_len = 1];
 }
+
+// The provider account a Files provider ref names, and the account a
+// workload grant records. It is the receiving Slack team or GitHub App
+// installation, never a caller-selected value (ADR#0109 section 3). The
+// connector's release decides which arm a connection uses.
+message ProviderAccountRef {
+  oneof account {
+    option (buf.validate.oneof).required = true;
+
+    string slack_team_id = 1 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 128
+    }];
+    uint64 github_installation_id = 2 [(buf.validate.field).uint64.gt = 0];
+  }
+}

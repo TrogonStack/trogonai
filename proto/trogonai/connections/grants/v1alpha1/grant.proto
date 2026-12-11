@@ -6,6 +6,7 @@ import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "trogonai/agents/agents/v1alpha1/agent_revision.proto";
 import "trogonai/connections/grants/v1alpha1/lifecycle.proto";
+import "trogonai/connections/types/v1alpha1/account.proto";
 import "trogonai/connections/types/v1alpha1/authority.proto";
 import "trogonai/connections/types/v1alpha1/digest.proto";
 import "trogonai/connections/types/v1alpha1/mcp_execution_binding.proto";
@@ -13,24 +14,69 @@ import "trogonai/connections/types/v1alpha1/operation.proto";
 import "trogonai/connections/types/v1alpha1/proxy.proto";
 import "trogonai/connections/types/v1alpha1/reference.proto";
 import "trogonai/connections/types/v1alpha1/resource_parent.proto";
+import "trogonai/platform/workload_identity/v1alpha1/workload_principal.proto";
+import "trogonai/policy/connection_permissions/v1alpha1/permission_policy.proto";
 import "trogonai/policy/subjects/v1alpha1/rule_ref.proto";
 import "trogonai/session/sessions/v1alpha1/session_id.proto";
 
-// resource_parent is the Session's project, checked from the authoritative
-// Session record at issuance and renewal; connection_ref may have another
-// custody parent. The immutable terms and outer grant parent must match.
+// The Session execution attempt a grant belongs to (ADR#0096 Decision 2).
+// These fields were required top-level ConnectionGrantTerms fields before the
+// workload holder oneof; their numbers and names are reserved there.
+message SessionAttemptHolder {
+  trogonai.session.sessions.v1alpha1.SessionId session_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string execution_attempt_id = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1
+  ];
+  trogonai.agents.agents.v1alpha1.AgentRevisionRef agent_revision_ref = 3 [features.field_presence = LEGACY_REQUIRED];
+  // The SessionExecutionPlan digest the attempt runs under.
+  trogonai.connections.types.v1alpha1.Digest plan_digest = 4 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// The attested platform workload a grant belongs to (ADR#0109). The
+// principal is copied from the authenticated registration, never supplied by
+// the caller. provider_account is absent only on a grant over an anonymous
+// connection.
+message WorkloadHolder {
+  option (buf.validate.message).cel = {
+    id: "workload_holder.files_purpose"
+    message: "FILE_IMPORT grants belong to the Files workload"
+    expression: "this.purpose != trogonai.policy.connection_permissions.v1alpha1.WorkloadPurpose.WORKLOAD_PURPOSE_FILE_IMPORT || this.principal.role == trogonai.platform.workload_identity.v1alpha1.WorkloadRole.WORKLOAD_ROLE_FILES"
+  };
+
+  trogonai.platform.workload_identity.v1alpha1.WorkloadPrincipal principal = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.policy.connection_permissions.v1alpha1.WorkloadPurpose purpose = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  trogonai.connections.types.v1alpha1.ProviderAccountRef provider_account = 3;
+}
+
+// For a Session holder, resource_parent is the Session's project, checked from
+// the authoritative Session record at issuance and renewal; connection_ref
+// may have another custody parent. For a Workload holder it is the
+// connection's custody project (ADR#0109 section 1). The immutable terms and
+// outer grant parent must match.
 //
 // What one grant binds: live authorization to use one planned connection for
-// one ExecutionAttempt (ADR#0096 Decision 2). Every term is fixed at
-// preparation except expires_at, which only renewal moves.
+// one ExecutionAttempt (ADR#0096 Decision 2) or for one attested workload
+// purpose (ADR#0109). Every term is fixed at preparation except expires_at,
+// which only renewal moves.
 //
 // No policy is copied here. authority_ceiling is the release and granted-scope
 // bound from the plan, and admitting_permit_ref names the permit history that
 // admitted the use; the permit's own ceiling is read live on each call (ADR#0071
 // Decision 7, ADR#0096 Decision 1). The grant holds no SecretRef and no
 // credential; a leaked grant id is useless without a proof signed by the
-// confirmation key, which only the attempt's supervisor holds.
+// confirmation key, which only the Session supervisor or workload replica
+// holds.
 message ConnectionGrantTerms {
+  reserved 1, 2, 3, 4;
+  reserved session_id, execution_attempt_id, agent_revision_ref, plan_digest;
+
   option (buf.validate.message).cel = {
     id: "connection_grant_terms.mcp_binding"
     message: "only MCP_SESSION grants carry an MCP binding"
@@ -65,15 +111,17 @@ message ConnectionGrantTerms {
     message: "the admitting rule must be a connection permit that existed"
     expression: "this.admitting_permit_ref.kind == trogonai.policy.subjects.v1alpha1.PolicyRuleKind.POLICY_RULE_KIND_CONNECTION_PERMISSION && this.admitting_permit_ref.stream_revision > 0u"
   };
+  option (buf.validate.message).cel = {
+    id: "connection_grant_terms.workload_holder"
+    message: "a workload grant is an HTTP_PROXY grant"
+    expression: "!has(this.workload) || (this.mode == 3 && this.audience == 2)"
+  };
+  option (buf.validate.message).cel = {
+    id: "connection_grant_terms.workload_provider_account"
+    message: "a workload grant records a provider account exactly when its binding carries a credential role"
+    expression: "!has(this.workload) || (has(this.workload.provider_account) == (has(this.proxy_binding) && has(this.proxy_binding.credential_role)))"
+  };
 
-  trogonai.session.sessions.v1alpha1.SessionId session_id = 1 [features.field_presence = LEGACY_REQUIRED];
-  string execution_attempt_id = 2 [
-    features.field_presence = LEGACY_REQUIRED,
-    (buf.validate.field).string.min_len = 1
-  ];
-  trogonai.agents.agents.v1alpha1.AgentRevisionRef agent_revision_ref = 3 [features.field_presence = LEGACY_REQUIRED];
-  // The SessionExecutionPlan digest the attempt runs under.
-  trogonai.connections.types.v1alpha1.Digest plan_digest = 4 [features.field_presence = LEGACY_REQUIRED];
   trogonai.connections.types.v1alpha1.ConnectionRef connection_ref = 5 [features.field_presence = LEGACY_REQUIRED];
   // The planned generation. A different live generation fails every call with
   // CONNECTION_SUPERSEDED.
@@ -105,7 +153,7 @@ message ConnectionGrantTerms {
   // The permit history that admitted the use at Session admission.
   trogonai.policy.subjects.v1alpha1.PolicyRuleRef admitting_permit_ref = 12 [features.field_presence = LEGACY_REQUIRED];
   // At most five minutes after the issuing or renewing dispatch, and never
-  // beyond the end of the attempt.
+  // beyond the end of the Session attempt or workload credential.
   google.protobuf.Timestamp expires_at = 13 [
     features.field_presence = LEGACY_REQUIRED,
     (buf.validate.field).timestamp.gt = {seconds: 0}
@@ -119,4 +167,11 @@ message ConnectionGrantTerms {
   // Exact admission binding, immutable through renewal. Old MCP grants without
   // it are historical only and cannot execute, activate or renew into authority.
   trogonai.connections.types.v1alpha1.McpExecutionBinding mcp_binding = 16;
+
+  oneof holder {
+    option (buf.validate.oneof).required = true;
+
+    SessionAttemptHolder session_attempt = 17;
+    WorkloadHolder workload = 18;
+  }
 }

@@ -19,7 +19,8 @@ use trogonai_proto::connections::catalog::v1alpha1::ConnectorReleaseStanding;
 use trogonai_proto::connections::connections::v1alpha1::ConnectionLifecycle;
 use trogonai_proto::connections::grants::state::v1alpha1 as grant_state;
 use trogonai_proto::connections::grants::v1alpha1::{
-    ConnectionGrantAudience, ConnectionGrantLifecycle, ConnectionGrantTerms,
+    ConnectionGrantAudience, ConnectionGrantLifecycle, ConnectionGrantTerms, SessionAttemptHolder,
+    connection_grant_terms,
 };
 use trogonai_proto::connections::types::v1alpha1::{
     ApiDestinationId, AuthorityCeiling, ConnectionGrantId, ConnectionGrantRef, ConnectionId, ConnectionOwner,
@@ -153,16 +154,6 @@ fn permit_ref() -> PolicyRuleRef {
 
 fn terms() -> ConnectionGrantTerms {
     ConnectionGrantTerms {
-        session_id: MessageField::some(SessionId {
-            value: "session-1".to_owned(),
-        }),
-        execution_attempt_id: "attempt-1".to_owned(),
-        agent_revision_ref: MessageField::some(AgentRevisionRef {
-            agent_id: AGENT_ID.to_owned(),
-            revision_number: 1,
-            configuration: MessageField::some(AgentConfigurationRef::default()),
-        }),
-        plan_digest: MessageField::some(digest()),
         connection_ref: MessageField::some(connection_ref()),
         authorization_generation: 1,
         authority_ceiling: MessageField::some(AuthorityCeiling {
@@ -182,6 +173,27 @@ fn terms() -> ConnectionGrantTerms {
         proxy_binding: MessageField::some(proxy_binding()),
         mcp_binding: MessageField::none(),
         resource_parent: MessageField::some(project(GRANT_PROJECT)),
+        holder: Some(connection_grant_terms::Holder::SessionAttempt(Box::new(
+            SessionAttemptHolder {
+                session_id: MessageField::some(SessionId {
+                    value: "session-1".to_owned(),
+                }),
+                execution_attempt_id: "attempt-1".to_owned(),
+                agent_revision_ref: MessageField::some(AgentRevisionRef {
+                    agent_id: AGENT_ID.to_owned(),
+                    revision_number: 1,
+                    configuration: MessageField::some(AgentConfigurationRef::default()),
+                }),
+                plan_digest: MessageField::some(digest()),
+            },
+        ))),
+    }
+}
+
+fn session_holder(terms: &ConnectionGrantTerms) -> &SessionAttemptHolder {
+    match terms.holder.as_ref() {
+        Some(connection_grant_terms::Holder::SessionAttempt(holder)) => holder,
+        _ => panic!("expected SessionAttempt holder"),
     }
 }
 
@@ -214,6 +226,7 @@ fn permit_policy() -> ConnectionPermissionPolicy {
             }),
             modes: vec![ConnectionUseMode::HttpProxy.into()],
             ceiling: MessageField::none(),
+            workload_purposes: Vec::new(),
         }],
     }
 }
@@ -244,6 +257,7 @@ fn restricted_permit_policy(methods: Vec<HttpMethod>, path_prefix: &str) -> Conn
                     }],
                 }),
             }),
+            workload_purposes: Vec::new(),
         }],
     }
 }
@@ -418,7 +432,7 @@ async fn admits_live_grant_permit_and_binding() {
 
     assert_eq!(
         admission.granted_use().session_id.as_option(),
-        terms().session_id.as_option()
+        session_holder(&terms()).session_id.as_option()
     );
     assert_eq!(admission.granted_use().execution_attempt_id, "attempt-1");
     assert_eq!(admission.granted_use().grant_ref.as_option(), Some(&grant_ref()));

@@ -59,6 +59,25 @@ pub struct ProxyRequestContextView<'a> {
     pub invocation_id: ::buffa::MessageFieldView<
         super::super::super::super::types::v1alpha1::__buffa::view::InvocationIdView<'a>,
     >,
+    /// The file import this request serves, for audit attribution (ADR#0109).
+    /// Required by the relay for a workload grant, absent for a Session grant.
+    ///
+    /// Field 3: `file_import_id`
+    pub file_import_id: ::buffa::MessageFieldView<
+        super::super::super::super::super::files::types::v1alpha1::__buffa::view::FileImportIdView<
+            'a,
+        >,
+    >,
+    /// The provider account of the file being fetched. The relay requires it to
+    /// equal the account a credentialed workload grant records; it is absent for
+    /// an anonymous connection and for a Session grant (ADR#0109).
+    ///
+    /// Field 4: `provider_account`
+    pub provider_account: ::buffa::MessageFieldView<
+        super::super::super::super::types::v1alpha1::__buffa::view::ProviderAccountRefView<
+            'a,
+        >,
+    >,
 }
 impl<'a> ProxyRequestContextView<'a> {
     /**Whether required field `binding_ref` is set.
@@ -150,6 +169,48 @@ impl<'a> ::buffa::MessageView<'a> for ProxyRequestContextView<'a> {
                     }
                 }
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.file_import_id.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.file_import_id = ::buffa::MessageFieldView::set(
+                            <super::super::super::super::super::files::types::v1alpha1::__buffa::view::FileImportIdView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.provider_account.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.provider_account = ::buffa::MessageFieldView::set(
+                            <super::super::super::super::types::v1alpha1::__buffa::view::ProviderAccountRefView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -198,6 +259,28 @@ impl<'a> ::buffa::MessageView<'a> for ProxyRequestContextView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            file_import_id: match self.file_import_id.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::super::super::super::files::types::v1alpha1::FileImportId,
+                        ::buffa::Inline<
+                            super::super::super::super::super::files::types::v1alpha1::FileImportId,
+                        >,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            provider_account: match self.provider_account.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::super::super::types::v1alpha1::ProviderAccountRef,
+                        ::buffa::Inline<
+                            super::super::super::super::types::v1alpha1::ProviderAccountRef,
+                        >,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             ..::core::default::Default::default()
         })
     }
@@ -219,6 +302,22 @@ impl<'a> ::buffa::ViewEncode<'a> for ProxyRequestContextView<'a> {
         if self.invocation_id.is_set() {
             let __slot = __cache.reserve();
             let inner_size = self.invocation_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.file_import_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.file_import_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.provider_account.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.provider_account.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
@@ -250,6 +349,22 @@ impl<'a> ::buffa::ViewEncode<'a> for ProxyRequestContextView<'a> {
             );
             self.invocation_id.write_to(__cache, buf);
         }
+        if self.file_import_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.file_import_id.write_to(__cache, buf);
+        }
+        if self.provider_account.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.provider_account.write_to(__cache, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -278,6 +393,17 @@ impl<'__a> ::serde::Serialize for ProxyRequestContextView<'__a> {
         {
             if let ::core::option::Option::Some(__v) = self.invocation_id.as_option() {
                 __map.serialize_entry("invocationId", __v)?;
+            }
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.file_import_id.as_option() {
+                __map.serialize_entry("fileImportId", __v)?;
+            }
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.provider_account.as_option()
+            {
+                __map.serialize_entry("providerAccount", __v)?;
             }
         }
         __map.end()
@@ -394,6 +520,35 @@ impl ProxyRequestContextOwnedView {
         super::super::super::super::types::v1alpha1::__buffa::view::InvocationIdView<'_>,
     > {
         &self.0.reborrow().invocation_id
+    }
+    /// The file import this request serves, for audit attribution (ADR#0109).
+    /// Required by the relay for a workload grant, absent for a Session grant.
+    ///
+    /// Field 3: `file_import_id`
+    #[must_use]
+    pub fn file_import_id(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::super::super::super::files::types::v1alpha1::__buffa::view::FileImportIdView<
+            '_,
+        >,
+    > {
+        &self.0.reborrow().file_import_id
+    }
+    /// The provider account of the file being fetched. The relay requires it to
+    /// equal the account a credentialed workload grant records; it is absent for
+    /// an anonymous connection and for a Session grant (ADR#0109).
+    ///
+    /// Field 4: `provider_account`
+    #[must_use]
+    pub fn provider_account(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::super::super::types::v1alpha1::__buffa::view::ProviderAccountRefView<
+            '_,
+        >,
+    > {
+        &self.0.reborrow().provider_account
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<ProxyRequestContextView<'static>>>

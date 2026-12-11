@@ -44,6 +44,16 @@ message ProxyProfile {
     message: "every injection has at least one explicitly approved API destination"
     expression: "this.credential_injections.all(i, this.api_destinations.exists(d, has(d.credential_role) && d.credential_role == i.role))"
   };
+  option (buf.validate.message).cel = {
+    id: "proxy_profile.file_import_destination"
+    message: "FILE_IMPORT rules name only their own API destination"
+    expression: "this.api_destinations.all(d, !has(d.file_import_rules) || d.file_import_rules.rules.all(r, r.host == d.upstream))"
+  };
+  option (buf.validate.message).cel = {
+    id: "proxy_profile.file_import_get_only"
+    message: "FILE_IMPORT rules allow only GET"
+    expression: "this.api_destinations.all(d, !has(d.file_import_rules) || d.file_import_rules.rules.all(r, r.methods.all(m, m == 1)))"
+  };
   repeated CredentialInjection credential_injections = 1;
   trogonai.connections.types.v1alpha1.HttpRequestRestrictions restrictions = 2;
   ProxyLimits limits = 3;
@@ -98,6 +108,10 @@ message ApiDestination {
   // When no destination id was selected, only this entry may be used for its
   // role/anonymous mode. If no default exists, an explicit selection is needed.
   bool default_for_authentication = 5 [features.field_presence = LEGACY_REQUIRED];
+  // The fixed GET rules a FILE_IMPORT workload grant copies into its
+  // authority ceiling for this binding (ADR#0109 section 4). Absent for an
+  // ordinary Session destination.
+  trogonai.connections.types.v1alpha1.HttpRequestRestrictions file_import_rules = 6;
 }
 
 // Places one access credential on a request. Role existence, its selected

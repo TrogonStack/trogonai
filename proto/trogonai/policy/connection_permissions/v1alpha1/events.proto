@@ -34,6 +34,11 @@ message ConnectionPermissionInitialized {
     message: "the policy resource parent must name its exact subject"
     expression: "this.resource_parent.subject == this.subject"
   };
+  option (buf.validate.message).cel = {
+    id: "connectionpermissioninitialized.workload_purposes"
+    message: "a workload subject names at least one workload purpose and other subjects name none"
+    expression: "this.policy.permitted.all(p, has(this.subject.workload) ? p.workload_purposes.size() > 0 : p.workload_purposes.size() == 0)"
+  };
 
   trogonai.policy.subjects.v1alpha1.PolicySubject subject = 1 [features.field_presence = LEGACY_REQUIRED];
   ConnectionPermissionPolicy policy = 2 [features.field_presence = LEGACY_REQUIRED];
@@ -52,6 +57,11 @@ message ConnectionPermissionSet {
     id: "connectionpermissionset.subject_parent"
     message: "the policy resource parent must name its exact subject"
     expression: "this.resource_parent.subject == this.subject"
+  };
+  option (buf.validate.message).cel = {
+    id: "connectionpermissionset.workload_purposes"
+    message: "a workload subject names at least one workload purpose and other subjects name none"
+    expression: "this.policy.permitted.all(p, has(this.subject.workload) ? p.workload_purposes.size() > 0 : p.workload_purposes.size() == 0)"
   };
 
   trogonai.policy.subjects.v1alpha1.PolicySubject subject = 1 [features.field_presence = LEGACY_REQUIRED];

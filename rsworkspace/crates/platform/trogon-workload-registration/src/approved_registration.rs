@@ -139,6 +139,7 @@ impl ApprovedRegistration {
                         WorkloadRole::EgressProxy => WireRole::WORKLOAD_ROLE_EGRESS_PROXY,
                         WorkloadRole::Agent => WireRole::WORKLOAD_ROLE_AGENT,
                         WorkloadRole::Supervisor => WireRole::WORKLOAD_ROLE_SUPERVISOR,
+                        WorkloadRole::Files => WireRole::WORKLOAD_ROLE_FILES,
                     }),
                     application_id: binding.application_id().map(|identity| identity.as_str().to_owned()),
                 })

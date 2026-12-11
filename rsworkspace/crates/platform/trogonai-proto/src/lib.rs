@@ -97,7 +97,7 @@ pub use crate::r#gen::trogonai::policy;
 #[cfg(feature = "model-access")]
 pub use crate::r#gen::trogonai::model_access;
 
-#[cfg(feature = "audit")]
+#[cfg(any(feature = "audit", feature = "policy"))]
 pub use crate::r#gen::trogonai::platform;
 
 #[cfg(any(feature = "audit", feature = "credential-broker", feature = "evaluation"))]

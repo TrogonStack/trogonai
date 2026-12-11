@@ -9,6 +9,13 @@ import "trogonai/connections/types/v1alpha1/operation.proto";
 import "trogonai/connections/types/v1alpha1/proxy.proto";
 import "trogonai/projects/projects/v1alpha1/identity.proto";
 
+// The declared purpose for which a workload may use a connection under a
+// permit (ADR#0109). FILE_IMPORT is the only purpose in version 1.
+enum WorkloadPurpose {
+  WORKLOAD_PURPOSE_UNSPECIFIED = 0;
+  WORKLOAD_PURPOSE_FILE_IMPORT = 1;
+}
+
 // Every connection whose custody project is this project. It matches
 // project-owned connections, and workspace-owned connections whose integration
 // project this is. It never matches a person-owned connection: custody confers
@@ -118,6 +125,18 @@ message ConnectionPermit {
     }
   }];
   ConnectionCeiling ceiling = 3;
+  // The workload purposes this permit admits. It is nonempty exactly when
+  // the policy's subject is a workload (ADR#0109 section 3). Agent and node
+  // subjects name none.
+  repeated WorkloadPurpose workload_purposes = 4 [(buf.validate.field).repeated = {
+    unique: true
+    items: {
+      enum: {
+        defined_only: true
+        not_in: [0]
+      }
+    }
+  }];
 }
 
 // A policy widens; it lets a Session of the subject use a connection. Absence

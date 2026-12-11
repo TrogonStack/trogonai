@@ -1239,6 +1239,15 @@ pub struct ConnectionPermitView<'a> {
     pub ceiling: ::buffa::MessageFieldView<
         super::super::__buffa::view::ConnectionCeilingView<'a>,
     >,
+    /// The workload purposes this permit admits. It is nonempty exactly when
+    /// the policy's subject is a workload (ADR#0109 section 3). Agent and node
+    /// subjects name none.
+    ///
+    /// Field 4: `workload_purposes`
+    pub workload_purposes: ::buffa::RepeatedView<
+        'a,
+        ::buffa::EnumValue<super::super::WorkloadPurpose>,
+    >,
 }
 impl<'a> ConnectionPermitView<'a> {
     /**Whether required field `target` is set.
@@ -1351,6 +1360,36 @@ impl<'a> ::buffa::MessageView<'a> for ConnectionPermitView<'a> {
                     );
                 }
             }
+            4u32 => {
+                if tag.wire_type() == ::buffa::encoding::WireType::LengthDelimited {
+                    let payload = ::buffa::types::borrow_bytes(&mut cur)?;
+                    view.workload_purposes
+                        .reserve(::buffa::encoding::count_varints(payload));
+                    let mut pcur: &[u8] = payload;
+                    while !pcur.is_empty() {
+                        view.workload_purposes
+                            .push(
+                                ::buffa::EnumValue::from(
+                                    ::buffa::types::decode_int32_packed(&mut pcur)?,
+                                ),
+                            );
+                    }
+                } else if tag.wire_type() == ::buffa::encoding::WireType::Varint {
+                    view.workload_purposes
+                        .push(
+                            ::buffa::EnumValue::from(
+                                ::buffa::types::decode_int32(&mut cur)?,
+                            ),
+                        );
+                } else {
+                    return Err(
+                        ::buffa::encoding::wire_type_mismatch(
+                            tag,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        ),
+                    );
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -1390,6 +1429,7 @@ impl<'a> ::buffa::MessageView<'a> for ConnectionPermitView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            workload_purposes: self.workload_purposes.to_vec(),
             ..::core::default::Default::default()
         })
     }
@@ -1423,6 +1463,14 @@ impl<'a> ::buffa::ViewEncode<'a> for ConnectionPermitView<'a> {
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
+        }
+        if !self.workload_purposes.is_empty() {
+            let payload: u64 = self
+                .workload_purposes
+                .iter()
+                .map(|v| ::buffa::types::int32_encoded_len(v.to_i32()) as u64)
+                .sum::<u64>();
+            size += 1u64 + ::buffa::encoding::varint_len(payload) as u64 + payload;
         }
         ::buffa::saturate_size(size)
     }
@@ -1461,6 +1509,17 @@ impl<'a> ::buffa::ViewEncode<'a> for ConnectionPermitView<'a> {
             );
             self.ceiling.write_to(__cache, buf);
         }
+        if !self.workload_purposes.is_empty() {
+            let payload: u64 = self
+                .workload_purposes
+                .iter()
+                .map(|v| ::buffa::types::int32_encoded_len(v.to_i32()) as u64)
+                .sum::<u64>();
+            ::buffa::types::put_len_delimited_header(4u32, payload, buf);
+            for v in &self.workload_purposes {
+                ::buffa::types::encode_int32(v.to_i32(), buf);
+            }
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -1497,6 +1556,13 @@ impl<'__a> ::serde::Serialize for ConnectionPermitView<'__a> {
             if let ::core::option::Option::Some(__v) = self.ceiling.as_option() {
                 __map.serialize_entry("ceiling", __v)?;
             }
+        }
+        if !self.workload_purposes.is_empty() {
+            __map
+                .serialize_entry(
+                    "workloadPurposes",
+                    &::buffa::json_helpers::EnumSeqJson(&self.workload_purposes),
+                )?;
         }
         __map.end()
     }
@@ -1620,6 +1686,17 @@ impl ConnectionPermitOwnedView {
         super::super::__buffa::view::ConnectionCeilingView<'_>,
     > {
         &self.0.reborrow().ceiling
+    }
+    /// The workload purposes this permit admits. It is nonempty exactly when
+    /// the policy's subject is a workload (ADR#0109 section 3). Agent and node
+    /// subjects name none.
+    ///
+    /// Field 4: `workload_purposes`
+    #[must_use]
+    pub fn workload_purposes(
+        &self,
+    ) -> &::buffa::RepeatedView<'_, ::buffa::EnumValue<super::super::WorkloadPurpose>> {
+        &self.0.reborrow().workload_purposes
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<ConnectionPermitView<'static>>>

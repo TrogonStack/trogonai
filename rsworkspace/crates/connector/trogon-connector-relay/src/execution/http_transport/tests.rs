@@ -81,6 +81,7 @@ fn profile(host: &str, port: u32) -> ProxyProfile {
             .into(),
             default_for_authentication: true,
             authentication: Some(ApiDestinationAuthentication::CredentialRole(Box::new(role()))),
+            file_import_rules: MessageField::none(),
         }],
         transport_profile: HttpTransportProfile::HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1.into(),
         ..Default::default()
@@ -708,3 +709,4 @@ fn response_header_bounds_are_enforced() {
         TransportError::ResponseHeadersTooLarge
     );
 }
+use buffa::MessageField;

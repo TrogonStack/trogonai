@@ -181,10 +181,6 @@ fn proxy_binding() -> types::ProxyBinding {
 
 fn terms() -> v1::ConnectionGrantTerms {
     v1::ConnectionGrantTerms {
-        session_id: MessageField::some(session_id()),
-        execution_attempt_id: "attempt-1".to_owned(),
-        agent_revision_ref: MessageField::some(agent_revision()),
-        plan_digest: MessageField::some(digest(7)),
         connection_ref: MessageField::some(connection_ref()),
         authorization_generation: 3,
         authority_ceiling: MessageField::some(ceiling()),
@@ -196,6 +192,14 @@ fn terms() -> v1::ConnectionGrantTerms {
         proxy_binding: MessageField::some(proxy_binding()),
         mcp_binding: MessageField::none(),
         resource_parent: MessageField::some(parent()),
+        holder: Some(v1::connection_grant_terms::Holder::SessionAttempt(Box::new(
+            v1::SessionAttemptHolder {
+                session_id: MessageField::some(session_id()),
+                execution_attempt_id: "attempt-1".to_owned(),
+                agent_revision_ref: MessageField::some(agent_revision()),
+                plan_digest: MessageField::some(digest(7)),
+            },
+        ))),
     }
 }
 
