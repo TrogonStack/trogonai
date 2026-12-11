@@ -316,10 +316,7 @@ pub(crate) fn attachments(team_id: &str, message: &SlackMessageEvent) -> Vec<Att
             !file.is_external && !matches!(file.mode.as_deref(), Some("external" | "tombstone" | "hidden_by_limit"))
         })
         .filter_map(|file| {
-            let id = file
-                .id
-                .as_deref()
-                .filter(|id| valid_file_id(id))?;
+            let id = file.id.as_deref().filter(|id| valid_file_id(id))?;
             // The same file listed twice is one attachment, kept where it first appears.
             if !seen.insert(id) {
                 return None;

@@ -335,7 +335,11 @@ async fn links_into_the_repository_name_board_threads_and_messages() {
 async fn a_link_keeps_its_query_before_a_comment_anchor() {
     let body = "See https://github.com/acme/platform/pull/17?diff=split#discussion_r777 and \
 https://github.com/acme/platform/pull/17/files?w=1#discussion_r778.";
-    let commands = translate("issue_comment", with_body("issue_comment_created", "/comment/body", body)).await;
+    let commands = translate(
+        "issue_comment",
+        with_body("issue_comment_created", "/comment/body", body),
+    )
+    .await;
     let links = &import(&commands[0]).links;
     let urls: Vec<&str> = links.iter().map(|link| link.url.as_str()).collect();
     assert_eq!(
