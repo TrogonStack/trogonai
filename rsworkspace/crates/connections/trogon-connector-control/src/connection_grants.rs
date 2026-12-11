@@ -7,6 +7,7 @@
 //! never issues, renews, revokes, or otherwise writes a grant.
 
 mod constants;
+pub mod workload;
 use async_nats::jetstream::{self, kv};
 use buffa::{Message as _, MessageField, MessageName as _};
 use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType, Evolve};

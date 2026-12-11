@@ -1,4 +1,5 @@
 use super::*;
+use buffa::MessageField;
 
 fn digest(bytes: &[u8]) -> types::Digest {
     types::Digest {
@@ -24,6 +25,59 @@ fn definition() -> v1::ConnectorDefinition {
         }],
         ..Default::default()
     }
+}
+
+fn file_import_definition(method: types::HttpMethod, destination_id: &str) -> v1::ConnectorDefinition {
+    let upstream = trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost {
+        host: "api.example.invalid".to_owned(),
+        port: 443,
+    };
+    let destination = v1::ApiDestination {
+        id: MessageField::some(types::ApiDestinationId {
+            value: "api".to_owned(),
+        }),
+        upstream: MessageField::some(upstream.clone()),
+        default_for_authentication: true,
+        authentication: Some(v1::__buffa::oneof::api_destination::Authentication::Anonymous(
+            Box::new(Default::default()),
+        )),
+    };
+    let proxy = v1::ProxyProfile {
+        api_destinations: vec![destination],
+        file_import_rules: vec![v1::FileImportRules {
+            api_destination_id: MessageField::some(types::ApiDestinationId {
+                value: destination_id.to_owned(),
+            }),
+            http_requests: MessageField::some(types::HttpRequestRestrictions {
+                rules: vec![types::HttpRequestRule {
+                    host: MessageField::some(upstream),
+                    methods: vec![method.into()],
+                    path_prefix: "/api/".to_owned(),
+                }],
+            }),
+        }],
+        ..Default::default()
+    };
+    v1::ConnectorDefinition {
+        proxy: MessageField::some(proxy),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn file_import_rules_require_a_declared_get_only_destination() {
+    assert_eq!(
+        validate_file_import_rules(&file_import_definition(types::HttpMethod::Get, "api")),
+        Ok(())
+    );
+    assert!(matches!(
+        validate_file_import_rules(&file_import_definition(types::HttpMethod::Post, "api")),
+        Err(ConnectorReleaseDecideError::InvalidDefinition(_))
+    ));
+    assert!(matches!(
+        validate_file_import_rules(&file_import_definition(types::HttpMethod::Get, "missing")),
+        Err(ConnectorReleaseDecideError::InvalidDefinition(_))
+    ));
 }
 
 fn publish() -> PublishRelease {

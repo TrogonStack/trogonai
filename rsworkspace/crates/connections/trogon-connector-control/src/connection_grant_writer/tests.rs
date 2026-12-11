@@ -67,6 +67,29 @@ impl ConnectionGrantAuthority for StaticAuthority {
     }
 }
 
+#[derive(Clone)]
+struct StaticWorkloadAuthority(WorkloadGrantFacts);
+
+#[async_trait]
+impl WorkloadConnectionGrantAuthority for StaticWorkloadAuthority {
+    async fn authorize_workload_prepare(
+        &self,
+        _scope: &ConnectionGrantScope,
+        _request: &FileImportGrantRequest,
+    ) -> Result<WorkloadGrantFacts, ConnectionGrantAuthorityError> {
+        Ok(self.0.clone())
+    }
+
+    async fn authorize_workload_existing(
+        &self,
+        _scope: &ConnectionGrantScope,
+        _request: ConnectionGrantAuthorityRequest,
+        _grant: &state_v1::ConnectionGrant,
+    ) -> Result<WorkloadGrantFacts, ConnectionGrantAuthorityError> {
+        Ok(self.0.clone())
+    }
+}
+
 fn timestamp(seconds: i64) -> Timestamp {
     Timestamp {
         seconds,
@@ -101,6 +124,84 @@ fn custody_parent() -> types::ProjectResourceParent {
 
 fn scope() -> ConnectionGrantScope {
     ConnectionGrantScope::new(ConnectionGrantTenantId::new("tenant-a").unwrap(), parent()).unwrap()
+}
+
+fn workload_scope() -> ConnectionGrantScope {
+    ConnectionGrantScope::new(ConnectionGrantTenantId::new("tenant-a").unwrap(), custody_parent()).unwrap()
+}
+
+fn workload_connection_ref() -> types::ConnectionRef {
+    types::ConnectionRef {
+        connection_id: MessageField::some(types::ConnectionId {
+            value: "connection-1".to_owned(),
+        }),
+        configuration_digest: MessageField::some(digest(3)),
+        connector_release_ref: MessageField::some(types::ConnectorReleaseRef {
+            release_id: MessageField::some(types::ConnectorReleaseId {
+                value: "release-1".to_owned(),
+            }),
+            definition_digest: MessageField::some(digest(4)),
+            resource_parent: MessageField::some(types::ConnectorReleaseParent {
+                connector_id: MessageField::some(types::ConnectorId {
+                    value: "slack".to_owned(),
+                }),
+            }),
+        }),
+        resource_parent: MessageField::some(custody_parent()),
+    }
+}
+
+fn workload_facts() -> WorkloadGrantFacts {
+    WorkloadGrantFacts {
+        tenant_id: "tenant-a".to_owned(),
+        resource_parent: custody_parent(),
+        registration: trogonai_proto::platform::workload_identity::v1alpha1::RegistrationBinding {
+            spiffe_id: "spiffe://example.test/ns/files/sa/worker".to_owned(),
+            tenant: "tenant-a".to_owned(),
+            project: "files-project".to_owned(),
+            role: trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole::Files.into(),
+            application_id: None,
+        },
+        registration_expires_at: timestamp(NOW + 10_000),
+        connection: crate::connection_grants::workload::WorkloadConnectionFacts {
+            connection_ref: workload_connection_ref(),
+            authorization_generation: 3,
+            active: true,
+            anonymous: false,
+            provider_account: Some(types::ProviderIdentityComponent {
+                value: "T123".to_owned(),
+            }),
+            file_import_rules: vec![types::HttpRequestRule {
+                host: MessageField::some(EgressHost {
+                    host: "api.linear.app".to_owned(),
+                    port: 443,
+                }),
+                methods: vec![types::HttpMethod::Get.into()],
+                path_prefix: "/api/files.info".to_owned(),
+            }],
+        },
+        permit: Some(crate::connection_grants::workload::WorkloadPermitFacts {
+            subject: PolicySubject {
+                subject: Some(policy_subject::Subject::WorkloadRole(
+                    trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole::Files.into(),
+                )),
+            },
+            purposes: vec![types::WorkloadPurpose::FileImport],
+            ceiling: None,
+            rule_ref: PolicyRuleRef {
+                kind: PolicyRuleKind::ConnectionPermission.into(),
+                subject: MessageField::some(PolicySubject {
+                    subject: Some(policy_subject::Subject::WorkloadRole(
+                        trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole::Files.into(),
+                    )),
+                }),
+                stream_revision: 7,
+            },
+        }),
+        scopes: Vec::new(),
+        proxy_binding: proxy_binding(),
+        confirmation_key_thumbprint: digest(9),
+    }
 }
 
 fn session_id() -> SessionId {
@@ -802,4 +903,85 @@ async fn missing_or_mismatched_authority_denies_before_any_append() {
             ConnectionGrantCommandError::IssuanceRefused
         ))
     ));
+}
+
+#[tokio::test]
+async fn workload_issuance_renewal_and_revocation_use_the_protected_reader() {
+    let clock = TestClock::new(timestamp(NOW));
+    let (_server, writer, js, events, snapshots) = fixture(
+        Arc::new(StaticAuthority(authority())),
+        Arc::new(clock),
+        Duration::from_secs(60),
+    )
+    .await;
+    let writer = writer.with_workload_authority(Arc::new(StaticWorkloadAuthority(workload_facts())));
+    let scope = workload_scope();
+    let grant_id = types::ConnectionGrantId {
+        value: "workload-grant-1".to_owned(),
+    };
+    let request = FileImportGrantRequest {
+        grant_id: grant_id.clone(),
+        purpose: types::WorkloadPurpose::FileImport,
+        provider_account: Some(types::ProviderIdentityComponent {
+            value: "T123".to_owned(),
+        }),
+        expires_at: timestamp(NOW + 60),
+    };
+    let command = WorkloadGrantCommand {
+        grant_id: grant_id.clone(),
+    };
+
+    let prepared = writer.prepare_workload(&scope, command_id(10), &request).await.unwrap();
+    assert_eq!(prepared.outcome, ConnectionGrantWriteOutcome::Appended);
+    assert_eq!(
+        writer.prepare_workload(&scope, command_id(10), &request).await.unwrap(),
+        prepared
+    );
+
+    let activated = writer
+        .activate_workload(&scope, command_id(11), &command, prepared.stream_revision)
+        .await
+        .unwrap();
+    let renewed = writer
+        .renew_workload(
+            &scope,
+            command_id(12),
+            &WorkloadGrantRenewal {
+                grant_id: grant_id.clone(),
+                expires_at: timestamp(NOW + 120),
+            },
+            activated.stream_revision,
+        )
+        .await
+        .unwrap();
+    assert_eq!(renewed.outcome, ConnectionGrantWriteOutcome::Appended);
+
+    let revoked = writer
+        .revoke_workload(
+            &scope,
+            command_id(13),
+            &command,
+            v1::ConnectionGrantRevocationReason::WorkloadRegistrationEnded,
+            renewed.stream_revision,
+        )
+        .await
+        .unwrap();
+    assert_eq!(revoked.outcome, ConnectionGrantWriteOutcome::Appended);
+
+    let reader = ConnectionGrantReader::new(js, events, snapshots, PREFIX).unwrap();
+    let read = reader.load(&custody_parent(), &grant_id.value).await.unwrap();
+    let grant = read.present().unwrap();
+    assert_eq!(grant.lifecycle.as_known(), Some(v1::ConnectionGrantLifecycle::Revoked));
+    let terms = grant.terms.as_option().unwrap();
+    assert!(terms.session_attempt().is_none());
+    let holder = terms.workload_holder().unwrap();
+    assert_eq!(holder.purpose.as_known(), Some(types::WorkloadPurpose::FileImport));
+    assert_eq!(
+        holder
+            .provider_account
+            .as_option()
+            .map(|account| account.value.as_str()),
+        Some("T123")
+    );
+    assert_eq!(terms.expires_at.as_option(), Some(&timestamp(NOW + 120)));
 }
