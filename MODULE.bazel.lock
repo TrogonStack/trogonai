@@ -329,7 +329,7 @@
     },
     "@@mise-bazel+//mise:extensions.bzl%mise": {
       "general": {
-        "bzlTransitiveDigest": "6JTEgDbGhytfC9Q9cnmGLX5e4zLDEmjZFO1NMM3kPck=",
+        "bzlTransitiveDigest": "qSVZcBvG0ZYgoccmbvBb+ogrKeq+6oNTY0kZQS8dtS8=",
         "usagesDigest": "1AcrtpoRH7mGowDU3/rHQs5dx/6kJ3H2PKUM7d+GESo=",
         "recordedInputs": [
           "REPO_MAPPING:mise-bazel+,toml.bzl toml.bzl+",
@@ -626,6 +626,13 @@
               "tool": "rust",
               "version": "nightly-2026-04-16",
               "targets": [],
+              "channel": "nightly"
+            }
+          },
+          "mise_rust_nightly_toolchains": {
+            "repoRuleId": "@@mise-bazel+//mise:repositories.bzl%mise_rust_toolchains",
+            "attributes": {
+              "rust": "mise_rust_nightly",
               "channel": "nightly"
             }
           }
