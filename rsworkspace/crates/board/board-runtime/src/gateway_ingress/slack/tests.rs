@@ -406,6 +406,23 @@ async fn a_malformed_file_or_attachment_is_skipped() {
     assert_eq!(post.links.len(), 2);
 }
 
+#[test]
+fn a_file_with_an_invalid_id_is_skipped_and_the_rest_kept() {
+    let mut payload: serde_json::Value = serde_json::from_slice(include_bytes!("fixtures/message_rich.json")).unwrap();
+    let files = payload["event"]["files"].as_array_mut().unwrap();
+    let mut nul = files[0].clone();
+    nul["id"] = serde_json::Value::from("F0\u{0}BAD");
+    let mut spaced = files[0].clone();
+    spaced["id"] = serde_json::Value::from("F0 BAD");
+    files.insert(0, nul);
+    files.insert(1, spaced);
+    let message: SlackMessageEvent = serde_json::from_value(payload["event"].clone()).unwrap();
+    let attachments = content::attachments(TEAM, &message);
+    assert_eq!(attachments.len(), 1, "{attachments:?}");
+    assert_eq!(slack_file(&attachments[0]).1.file_id, "F0123");
+    assert!(attachments.iter().all(crate::connector_import::valid_provider_attachment));
+}
+
 #[tokio::test]
 async fn quotes_a_forward_that_has_no_text_of_its_own() {
     let commands = translate("message", include_bytes!("fixtures/message_forward.json")).await;

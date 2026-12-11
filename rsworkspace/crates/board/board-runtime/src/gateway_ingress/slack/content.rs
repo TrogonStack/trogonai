@@ -316,7 +316,7 @@ pub(crate) fn attachments(team_id: &str, message: &SlackMessageEvent) -> Vec<Att
             let id = file
                 .id
                 .as_deref()
-                .filter(|id| !id.is_empty() && id.len() <= MAX_FILE_ID)?;
+                .filter(|id| valid_file_id(id))?;
             let url = [file.url_private.as_deref(), file.permalink.as_deref()]
                 .into_iter()
                 .flatten()
@@ -339,6 +339,16 @@ pub(crate) fn attachments(team_id: &str, message: &SlackMessageEvent) -> Vec<Att
         })
         .take(ATTACHMENTS_PER_MESSAGE_LIMIT)
         .collect()
+}
+
+/// A Slack file id: ASCII letters and digits, such as `F0123ABC`. Anything
+/// else, such as a NUL, would fail the whole message once stored, so the file
+/// is skipped instead.
+fn valid_file_id(id: &str) -> bool {
+    if !id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return false;
+    }
+    !id.is_empty() && id.len() <= MAX_FILE_ID
 }
 
 /// Everything the translator reads from one Slack message body.
