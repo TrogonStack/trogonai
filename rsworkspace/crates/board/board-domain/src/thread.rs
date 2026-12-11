@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use trogon_decider::{Decider, Decision, Events, Evolve, WritePrecondition};
 pub use trogonai_proto::board::threads::ThreadEventPayloadError as EventDecodeError;
 use trogonai_proto::board::threads::v1;
+use trogonai_proto::board::threads::v1::__buffa::oneof::attachment::Source;
 pub use trogonai_proto::board::threads::v1::{
     ActorProfile, Attachment, Block, ConnectorActor, ConnectorActorKind, ConnectorCopy, ConnectorDelivery,
     ConnectorDeliveryState, ConnectorFiles, ConnectorImportMetadata, ConnectorKey, ConnectorLink, ConnectorOrigin,
@@ -23,6 +24,21 @@ pub use trogonai_proto::board::threads::v1::{
 pub use trogonai_proto::board::threads::{
     ConnectorDeliveryActionCase, ConversationActionCase, ThreadChangeCase, state_v1,
 };
+use trogonai_proto::files::imports::v1alpha1::FetchFailureReason;
+use trogonai_proto::files::types_v1alpha1::ClaimCheck;
+
+/// A Files claim check carried by a Board command. The generated protobuf
+/// type has no `Eq`, which Thread actions require.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttachmentClaimCheck(pub ClaimCheck);
+
+impl PartialEq for AttachmentClaimCheck {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for AttachmentClaimCheck {}
 
 pub trait MessageFieldExt<T> {
     fn as_ref(&self) -> Option<&T>;
@@ -224,6 +240,25 @@ pub enum ThreadAction {
         command: VercelTaskCommand,
         now_ms: u64,
     },
+    LinkAttachmentFile {
+        message: String,
+        attachment: String,
+        file_import_id: String,
+        attempt: u32,
+        claim_check: AttachmentClaimCheck,
+    },
+    MarkAttachmentUnavailable {
+        message: String,
+        attachment: String,
+        file_import_id: String,
+        attempt: u32,
+        reason: FetchFailureReason,
+        retryable: bool,
+    },
+    RetryAttachment {
+        message: String,
+        attachment: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -287,6 +322,22 @@ pub struct ThreadCommand {
     pub actor: String,
     pub idempotency_key: Option<String>,
     pub action: ThreadAction,
+}
+
+/// How Board answered a process-manager settle for one attachment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttachmentSettleOutcome {
+    Applied,
+    AlreadyHeld,
+    IgnoredStale,
+    IgnoredGone,
+}
+
+/// The floor and message revision a user retry established.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetryAttachmentOutcome {
+    pub floor: u32,
+    pub revision: u64,
 }
 
 impl ThreadCommand {
@@ -1079,6 +1130,26 @@ impl ThreadState {
             .and_then(|entry| entry.message.as_option())
     }
 
+    /// The live message that holds `attachment`, or the domain refusal a
+    /// settle reports as gone.
+    fn attachment_message(&self, message: &str, attachment: &str) -> Result<Message, ThreadError> {
+        if self.root().is_none_or(MessageExt::is_deleted) {
+            return Err(ThreadError::AttachmentGone);
+        }
+        let message = self
+            .message(message)
+            .filter(|message| !message.is_deleted())
+            .ok_or(ThreadError::AttachmentGone)?;
+        if !message
+            .content
+            .as_option()
+            .is_some_and(|content| content.attachments.iter().any(|saved| saved.id == attachment))
+        {
+            return Err(ThreadError::AttachmentGone);
+        }
+        Ok(message.clone())
+    }
+
     fn message_index(&self, id: &str) -> Option<usize> {
         self.messages.iter().position(|entry| entry.id == id)
     }
@@ -1291,6 +1362,69 @@ fn connector_delivery_change(delivery: ConnectorDelivery) -> ThreadChange {
             delivery: delivery.into(),
         },
     )))
+}
+
+fn attachment_linked_change(
+    message: String,
+    attachment: String,
+    file_import_id: String,
+    attempt: u32,
+    claim_check: ClaimCheck,
+) -> ThreadChange {
+    thread_change(ThreadChangeCase::AttachmentLinked(Box::new(v1::AttachmentLinked {
+        message,
+        attachment,
+        file_import_id,
+        attempt,
+        claim_check: claim_check.into(),
+    })))
+}
+
+fn attachment_unavailable_change(
+    message: String,
+    attachment: String,
+    file_import_id: String,
+    attempt: u32,
+    reason: FetchFailureReason,
+    retryable: bool,
+) -> ThreadChange {
+    thread_change(ThreadChangeCase::AttachmentUnavailable(Box::new(
+        v1::AttachmentUnavailable {
+            message,
+            attachment,
+            file_import_id,
+            attempt,
+            reason: reason.into(),
+            retryable,
+        },
+    )))
+}
+
+fn attachment_retried_change(message: String, attachment: String, floor: u32) -> ThreadChange {
+    thread_change(ThreadChangeCase::AttachmentRetried(Box::new(v1::AttachmentRetried {
+        message,
+        attachment,
+        floor,
+    })))
+}
+
+fn provider_attachment_mut<'a>(message: &'a mut Message, attachment: &str) -> Result<&'a mut Attachment, ThreadError> {
+    let saved = message
+        .content
+        .as_option_mut()
+        .and_then(|content| content.attachments.iter_mut().find(|saved| saved.id == attachment))
+        .ok_or(ThreadError::AttachmentGone)?;
+    if !matches!(saved.source.as_ref(), Some(Source::Provider(_))) {
+        return Err(ThreadError::AttachmentGone);
+    }
+    Ok(saved)
+}
+
+fn provider_source_mut(attachment: &mut Attachment) -> Result<&mut v1::ProviderSource, ThreadError> {
+    match attachment.source.as_mut() {
+        Some(Source::Provider(source)) => Ok(source),
+        _ => Err(ThreadError::AttachmentGone),
+    }
 }
 
 fn task_change(event: TaskEvent) -> ThreadChange {
@@ -1594,6 +1728,148 @@ impl ThreadState {
                     return Err(ThreadError::NoChange);
                 }
                 snapshots.push((connector_delivery_change(delivery.clone()), message, None));
+            }
+            ThreadAction::LinkAttachmentFile {
+                message,
+                attachment,
+                file_import_id,
+                attempt,
+                claim_check,
+            } => {
+                let mut message = self.attachment_message(message, attachment)?;
+                let saved = provider_attachment_mut(&mut message, attachment)?;
+                if let Some(Source::Provider(source)) = saved.source.as_ref()
+                    && source
+                        .file_import_id
+                        .as_option()
+                        .is_some_and(|saved| saved.value != *file_import_id)
+                {
+                    return Err(ThreadError::AttachmentStale);
+                }
+                let availability = saved
+                    .availability
+                    .as_ref()
+                    .and_then(|value| value.as_known())
+                    .unwrap_or(v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_UNSPECIFIED);
+                if availability == v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_AVAILABLE {
+                    return Err(if *attempt < saved.settled_attempt {
+                        ThreadError::AttachmentStale
+                    } else {
+                        ThreadError::AttachmentAlreadyHeld
+                    });
+                }
+                if *attempt < saved.settled_attempt || (saved.retry_floor > 0 && *attempt <= saved.retry_floor) {
+                    return Err(ThreadError::AttachmentStale);
+                }
+                if availability == v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_UNAVAILABLE
+                    && *attempt == saved.settled_attempt
+                {
+                    return Err(ThreadError::AttachmentAlreadyHeld);
+                }
+                let source = provider_source_mut(saved)?;
+                source.file_import_id = Some(trogonai_proto::files::types_v1alpha1::FileImportId {
+                    value: file_import_id.clone(),
+                })
+                .into();
+                source.claim_check = claim_check.0.clone().into();
+                saved.availability = Some(v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_AVAILABLE.into());
+                saved.settled_attempt = *attempt;
+                saved.retry_floor = 0;
+                saved.unavailable_reason = FetchFailureReason::FETCH_FAILURE_REASON_UNSPECIFIED.into();
+                saved.unavailable_retryable = false;
+                message.advance_revision()?;
+                snapshots.push((
+                    attachment_linked_change(
+                        message.id.clone(),
+                        attachment.clone(),
+                        file_import_id.clone(),
+                        *attempt,
+                        claim_check.0.clone(),
+                    ),
+                    message,
+                    None,
+                ));
+            }
+            ThreadAction::MarkAttachmentUnavailable {
+                message,
+                attachment,
+                file_import_id,
+                attempt,
+                reason,
+                retryable,
+            } => {
+                let mut message = self.attachment_message(message, attachment)?;
+                let saved = provider_attachment_mut(&mut message, attachment)?;
+                if let Some(Source::Provider(source)) = saved.source.as_ref()
+                    && source
+                        .file_import_id
+                        .as_option()
+                        .is_some_and(|saved| saved.value != *file_import_id)
+                {
+                    return Err(ThreadError::AttachmentStale);
+                }
+                let availability = saved
+                    .availability
+                    .as_ref()
+                    .and_then(|value| value.as_known())
+                    .unwrap_or(v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_UNSPECIFIED);
+                if availability == v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_AVAILABLE {
+                    return Err(ThreadError::AttachmentStale);
+                }
+                if *attempt < saved.settled_attempt || (saved.retry_floor > 0 && *attempt <= saved.retry_floor) {
+                    return Err(ThreadError::AttachmentStale);
+                }
+                if availability == v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_UNAVAILABLE
+                    && *attempt == saved.settled_attempt
+                {
+                    return Err(ThreadError::AttachmentAlreadyHeld);
+                }
+                let source = provider_source_mut(saved)?;
+                if source.file_import_id.as_option().is_none() {
+                    source.file_import_id = Some(trogonai_proto::files::types_v1alpha1::FileImportId {
+                        value: file_import_id.clone(),
+                    })
+                    .into();
+                }
+                saved.availability = Some(v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_UNAVAILABLE.into());
+                saved.settled_attempt = *attempt;
+                saved.retry_floor = 0;
+                saved.unavailable_reason = (*reason).into();
+                saved.unavailable_retryable = *retryable;
+                message.advance_revision()?;
+                snapshots.push((
+                    attachment_unavailable_change(
+                        message.id.clone(),
+                        attachment.clone(),
+                        file_import_id.clone(),
+                        *attempt,
+                        *reason,
+                        *retryable,
+                    ),
+                    message,
+                    None,
+                ));
+            }
+            ThreadAction::RetryAttachment { message, attachment } => {
+                let mut message = self.attachment_message(message, attachment)?;
+                let saved = provider_attachment_mut(&mut message, attachment)?;
+                if saved.availability.as_ref().and_then(|value| value.as_known())
+                    != Some(v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_UNAVAILABLE)
+                    || saved.settled_attempt == 0
+                {
+                    return Err(ThreadError::AttachmentNotRetryable);
+                }
+                let floor = saved.settled_attempt;
+                saved.availability = Some(v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_PENDING.into());
+                saved.retry_floor = floor;
+                saved.unavailable_reason = FetchFailureReason::FETCH_FAILURE_REASON_UNSPECIFIED.into();
+                saved.unavailable_retryable = false;
+                message.advance_revision()?;
+                snapshots.push((
+                    attachment_retried_change(message.id.clone(), attachment.clone(), floor),
+                    message,
+                    None,
+                ));
             }
             ThreadAction::Post {
                 channel: path,

@@ -1545,8 +1545,10 @@ fn slack_file() -> Attachment {
                 declared_size: Some(2048),
             }
             .into(),
+            ..Default::default()
         }))),
         availability: Some(AttachmentAvailability::ATTACHMENT_AVAILABILITY_PENDING.into()),
+        ..Default::default()
     }
 }
 

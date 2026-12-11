@@ -796,6 +796,8 @@ impl Store {
         }
         let allowed = match &action {
             ThreadAction::CloseClaimAttempt { .. } | ThreadAction::CloseGraphEffect { .. } => false,
+            ThreadAction::LinkAttachmentFile { .. } | ThreadAction::MarkAttachmentUnavailable { .. } => false,
+            ThreadAction::RetryAttachment { .. } => rights.contains(&Permission::Read),
             ThreadAction::React { .. } => {
                 rights.contains(&Permission::Read)
                     && rights.contains(&Permission::React)

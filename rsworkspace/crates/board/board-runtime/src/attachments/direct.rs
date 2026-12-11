@@ -12,7 +12,7 @@ use trogonai_proto::board::uploads::v1;
 
 use super::{
     Attachment, AttachmentError, StoredAttachment, attachment_info, attachment_name, generate_id, media_type,
-    valid_attachment_id,
+    principal_to_proto, valid_attachment_id,
 };
 use crate::{Store, access::Caller, board_id, handles::now};
 
@@ -127,6 +127,7 @@ impl Store {
                         name: name.clone(),
                         content_type: content_type.clone(),
                         size: size as u64,
+                        uploader: principal_to_proto(&caller.access.principal).into(),
                         ..Default::default()
                     },
                     uploader: caller.access.principal.clone(),
@@ -207,10 +208,7 @@ impl Store {
         let store = self.attachment_blobs().await?;
         // Separate attempt names keep concurrent payloads immutable before the upload selects one.
         let object_key = format!("{board}/direct/{id}/{}", generate_id()?);
-        let metadata = StoredAttachment {
-            attachment: ticket.attachment.clone(),
-            uploader: ticket.uploader.clone(),
-        };
+        let metadata = StoredAttachment::new(ticket.attachment.clone(), ticket.uploader.clone());
         let object = store
             .put(
                 ObjectMetadata {

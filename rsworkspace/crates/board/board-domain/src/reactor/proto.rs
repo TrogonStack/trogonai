@@ -19,6 +19,7 @@ pub(super) fn issued(lane: &str, after: Option<&str>, pending: &Pending) -> v1::
             failures: pending.failures,
             attempt: pending.attempt.clone(),
             lease_until_ms: pending.lease_until_ms,
+            retry_floor: pending.retry_floor.unwrap_or_default(),
         }))),
     }
 }
@@ -54,6 +55,7 @@ pub(super) fn pending_from_issued(value: &v1::CommandIssued) -> Result<Pending, 
         failures: value.failures,
         attempt: value.attempt.clone(),
         lease_until_ms: value.lease_until_ms,
+        retry_floor: (value.retry_floor > 0).then_some(value.retry_floor),
     })
 }
 
@@ -64,6 +66,9 @@ fn command_to_proto(value: StepCommand) -> v1::ReactorCommand {
         StepCommand::CancelOccurrence => v1::ReactorCommand::REACTOR_COMMAND_CANCEL_OCCURRENCE,
         StepCommand::DeliverEvent => v1::ReactorCommand::REACTOR_COMMAND_DELIVER_EVENT,
         StepCommand::DeadLetterEvent => v1::ReactorCommand::REACTOR_COMMAND_DEAD_LETTER_EVENT,
+        StepCommand::ImportAttachment => v1::ReactorCommand::REACTOR_COMMAND_IMPORT_ATTACHMENT,
+        StepCommand::RetryAttachment => v1::ReactorCommand::REACTOR_COMMAND_RETRY_ATTACHMENT,
+        StepCommand::AwaitAttachment => v1::ReactorCommand::REACTOR_COMMAND_AWAIT_ATTACHMENT,
     }
 }
 
@@ -74,6 +79,9 @@ fn command_from_proto(value: &EnumValue<v1::ReactorCommand>) -> Result<StepComma
         Some(v1::ReactorCommand::REACTOR_COMMAND_CANCEL_OCCURRENCE) => Ok(StepCommand::CancelOccurrence),
         Some(v1::ReactorCommand::REACTOR_COMMAND_DELIVER_EVENT) => Ok(StepCommand::DeliverEvent),
         Some(v1::ReactorCommand::REACTOR_COMMAND_DEAD_LETTER_EVENT) => Ok(StepCommand::DeadLetterEvent),
+        Some(v1::ReactorCommand::REACTOR_COMMAND_IMPORT_ATTACHMENT) => Ok(StepCommand::ImportAttachment),
+        Some(v1::ReactorCommand::REACTOR_COMMAND_RETRY_ATTACHMENT) => Ok(StepCommand::RetryAttachment),
+        Some(v1::ReactorCommand::REACTOR_COMMAND_AWAIT_ATTACHMENT) => Ok(StepCommand::AwaitAttachment),
         _ => Err(ReactorEvolveError::Invalid("command")),
     }
 }
@@ -125,6 +133,7 @@ pub(super) fn lane_to_proto(id: &str, lane: &Lane) -> state_v1::LaneState {
                 failures: pending.failures,
                 attempt: pending.attempt.clone(),
                 lease_until_ms: pending.lease_until_ms,
+                retry_floor: pending.retry_floor.unwrap_or_default(),
             })
         }),
         retry: lane.retry.as_ref().map_or_else(MessageField::none, |retry| {
@@ -156,6 +165,7 @@ pub(super) fn lane_from_proto(value: &state_v1::LaneState) -> Result<Lane, React
                     failures: pending.failures,
                     attempt: pending.attempt.clone(),
                     lease_until_ms: pending.lease_until_ms,
+                    retry_floor: (pending.retry_floor > 0).then_some(pending.retry_floor),
                 })
             })
             .transpose()?,

@@ -1867,6 +1867,34 @@ pub struct AttachmentView<'a> {
     pub availability: ::core::option::Option<
         ::buffa::EnumValue<super::super::AttachmentAvailability>,
     >,
+    /// The import attempt this attachment last settled from. Zero before the
+    /// first outcome. Board ignores outcomes below this attempt.
+    ///
+    /// Field 8: `settled_attempt`
+    pub settled_attempt: u32,
+    /// While pending after a user retry, the attempt every outcome it accepts
+    /// must exceed. Zero when no retry is pending.
+    ///
+    /// Field 9: `retry_floor`
+    pub retry_floor: u32,
+    /// Who uploaded the bytes of a direct upload. Provider attachments have none.
+    ///
+    /// Field 10: `uploader`
+    pub uploader: ::buffa::MessageFieldView<
+        super::super::super::super::board::v1::__buffa::view::PrincipalView<'a>,
+    >,
+    /// Why a provider attachment is unavailable. Set with availability
+    /// UNAVAILABLE and cleared when a retry returns it to pending.
+    ///
+    /// Field 11: `unavailable_reason`
+    pub unavailable_reason: ::buffa::EnumValue<
+        super::super::super::super::super::files::imports::v1alpha1::FetchFailureReason,
+    >,
+    /// Whether a user retry can plausibly succeed. Meaningful with
+    /// unavailable_reason.
+    ///
+    /// Field 12: `unavailable_retryable`
+    pub unavailable_retryable: bool,
     pub source: ::core::option::Option<
         super::super::__buffa::view::oneof::attachment::Source<'a>,
     >,
@@ -1978,6 +2006,57 @@ impl<'a> ::buffa::MessageView<'a> for AttachmentView<'a> {
                     ::buffa::EnumValue::from(::buffa::types::decode_int32(&mut cur)?),
                 );
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.settled_attempt = ::buffa::types::decode_uint32(&mut cur)?;
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.retry_floor = ::buffa::types::decode_uint32(&mut cur)?;
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.uploader.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.uploader = ::buffa::MessageFieldView::set(
+                            <super::super::super::super::board::v1::__buffa::view::PrincipalView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.unavailable_reason = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(&mut cur)?,
+                );
+            }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.unavailable_retryable = ::buffa::types::decode_bool(&mut cur)?;
+            }
             5u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -2065,6 +2144,19 @@ impl<'a> ::buffa::MessageView<'a> for AttachmentView<'a> {
             content_type: self.content_type.to_string(),
             size: self.size,
             availability: self.availability,
+            settled_attempt: self.settled_attempt,
+            retry_floor: self.retry_floor,
+            uploader: match self.uploader.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::super::super::board::v1::Principal,
+                        ::buffa::Inline<super::super::super::super::board::v1::Principal>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            unavailable_reason: self.unavailable_reason,
+            unavailable_retryable: self.unavailable_retryable,
             source: match self.source.as_ref() {
                 ::core::option::Option::Some(v) => {
                     ::core::option::Option::Some(
@@ -2129,6 +2221,31 @@ impl<'a> ::buffa::ViewEncode<'a> for AttachmentView<'a> {
         if let Some(ref v) = self.availability {
             size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
         }
+        if self.settled_attempt != 0u32 {
+            size
+                += 1u64
+                    + ::buffa::types::uint32_encoded_len(self.settled_attempt) as u64;
+        }
+        if self.retry_floor != 0u32 {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(self.retry_floor) as u64;
+        }
+        if self.uploader.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.uploader.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        {
+            let val = self.unavailable_reason.to_i32();
+            if val != 0 {
+                size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+            }
+        }
+        if self.unavailable_retryable {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -2166,6 +2283,29 @@ impl<'a> ::buffa::ViewEncode<'a> for AttachmentView<'a> {
         if let Some(ref v) = self.availability {
             ::buffa::types::put_int32_field(7u32, v.to_i32(), buf);
         }
+        if self.settled_attempt != 0u32 {
+            ::buffa::types::put_uint32_field(8u32, self.settled_attempt, buf);
+        }
+        if self.retry_floor != 0u32 {
+            ::buffa::types::put_uint32_field(9u32, self.retry_floor, buf);
+        }
+        if self.uploader.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                10u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.uploader.write_to(__cache, buf);
+        }
+        {
+            let val = self.unavailable_reason.to_i32();
+            if val != 0 {
+                ::buffa::types::put_int32_field(11u32, val, buf);
+            }
+        }
+        if self.unavailable_retryable {
+            ::buffa::types::put_bool_field(12u32, self.unavailable_retryable, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -2201,6 +2341,33 @@ impl<'__a> ::serde::Serialize for AttachmentView<'__a> {
         }
         if let ::core::option::Option::Some(ref __v) = self.availability {
             __map.serialize_entry("availability", __v)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u32(&self.settled_attempt) {
+            __map
+                .serialize_entry(
+                    "settledAttempt",
+                    &::buffa::json_helpers::ProtoJson(&self.settled_attempt),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u32(&self.retry_floor) {
+            __map
+                .serialize_entry(
+                    "retryFloor",
+                    &::buffa::json_helpers::ProtoJson(&self.retry_floor),
+                )?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.uploader.as_option() {
+                __map.serialize_entry("uploader", __v)?;
+            }
+        }
+        if !::buffa::json_helpers::skip_if::is_default_enum_value(
+            &self.unavailable_reason,
+        ) {
+            __map.serialize_entry("unavailableReason", &self.unavailable_reason)?;
+        }
+        if self.unavailable_retryable {
+            __map.serialize_entry("unavailableRetryable", &self.unavailable_retryable)?;
         }
         if let ::core::option::Option::Some(ref __ov) = self.source {
             match __ov {
@@ -2331,6 +2498,53 @@ impl AttachmentOwnedView {
         ::buffa::EnumValue<super::super::AttachmentAvailability>,
     > {
         self.0.reborrow().availability
+    }
+    /// The import attempt this attachment last settled from. Zero before the
+    /// first outcome. Board ignores outcomes below this attempt.
+    ///
+    /// Field 8: `settled_attempt`
+    #[must_use]
+    pub fn settled_attempt(&self) -> u32 {
+        self.0.reborrow().settled_attempt
+    }
+    /// While pending after a user retry, the attempt every outcome it accepts
+    /// must exceed. Zero when no retry is pending.
+    ///
+    /// Field 9: `retry_floor`
+    #[must_use]
+    pub fn retry_floor(&self) -> u32 {
+        self.0.reborrow().retry_floor
+    }
+    /// Who uploaded the bytes of a direct upload. Provider attachments have none.
+    ///
+    /// Field 10: `uploader`
+    #[must_use]
+    pub fn uploader(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::super::super::board::v1::__buffa::view::PrincipalView<'_>,
+    > {
+        &self.0.reborrow().uploader
+    }
+    /// Why a provider attachment is unavailable. Set with availability
+    /// UNAVAILABLE and cleared when a retry returns it to pending.
+    ///
+    /// Field 11: `unavailable_reason`
+    #[must_use]
+    pub fn unavailable_reason(
+        &self,
+    ) -> ::buffa::EnumValue<
+        super::super::super::super::super::files::imports::v1alpha1::FetchFailureReason,
+    > {
+        self.0.reborrow().unavailable_reason
+    }
+    /// Whether a user retry can plausibly succeed. Meaningful with
+    /// unavailable_reason.
+    ///
+    /// Field 12: `unavailable_retryable`
+    #[must_use]
+    pub fn unavailable_retryable(&self) -> bool {
+        self.0.reborrow().unavailable_retryable
     }
     /// Oneof `source`.
     #[must_use]
@@ -2626,6 +2840,22 @@ pub struct ProviderSourceView<'a> {
             'a,
         >,
     >,
+    /// The FileImport this reference resolves to, once Board has asked Files.
+    ///
+    /// Field 5: `file_import_id`
+    pub file_import_id: ::buffa::MessageFieldView<
+        super::super::super::super::super::files::types::v1alpha1::__buffa::view::FileImportIdView<
+            'a,
+        >,
+    >,
+    /// The stored bytes, once Files reports the import stored.
+    ///
+    /// Field 6: `claim_check`
+    pub claim_check: ::buffa::MessageFieldView<
+        super::super::super::super::super::files::types::v1alpha1::__buffa::view::ClaimCheckView<
+            'a,
+        >,
+    >,
 }
 impl<'a> ProviderSourceView<'a> {
     /**Whether required field `ref` is set.
@@ -2759,6 +2989,48 @@ impl<'a> ::buffa::MessageView<'a> for ProviderSourceView<'a> {
                     }
                 }
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.file_import_id.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.file_import_id = ::buffa::MessageFieldView::set(
+                            <super::super::super::super::super::files::types::v1alpha1::__buffa::view::FileImportIdView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.claim_check.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.claim_check = ::buffa::MessageFieldView::set(
+                            <super::super::super::super::super::files::types::v1alpha1::__buffa::view::ClaimCheckView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -2823,6 +3095,28 @@ impl<'a> ::buffa::MessageView<'a> for ProviderSourceView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            file_import_id: match self.file_import_id.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::super::super::super::files::types::v1alpha1::FileImportId,
+                        ::buffa::Inline<
+                            super::super::super::super::super::files::types::v1alpha1::FileImportId,
+                        >,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            claim_check: match self.claim_check.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::super::super::super::files::types::v1alpha1::ClaimCheck,
+                        ::buffa::Inline<
+                            super::super::super::super::super::files::types::v1alpha1::ClaimCheck,
+                        >,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             ..::core::default::Default::default()
         })
     }
@@ -2860,6 +3154,22 @@ impl<'a> ::buffa::ViewEncode<'a> for ProviderSourceView<'a> {
         if self.declared.is_set() {
             let __slot = __cache.reserve();
             let inner_size = self.declared.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.file_import_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.file_import_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.claim_check.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.claim_check.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
@@ -2907,6 +3217,22 @@ impl<'a> ::buffa::ViewEncode<'a> for ProviderSourceView<'a> {
             );
             self.declared.write_to(__cache, buf);
         }
+        if self.file_import_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.file_import_id.write_to(__cache, buf);
+        }
+        if self.claim_check.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                6u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.claim_check.write_to(__cache, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -2945,6 +3271,16 @@ impl<'__a> ::serde::Serialize for ProviderSourceView<'__a> {
         {
             if let ::core::option::Option::Some(__v) = self.declared.as_option() {
                 __map.serialize_entry("declared", __v)?;
+            }
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.file_import_id.as_option() {
+                __map.serialize_entry("fileImportId", __v)?;
+            }
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.claim_check.as_option() {
+                __map.serialize_entry("claimCheck", __v)?;
             }
         }
         __map.end()
@@ -3088,6 +3424,32 @@ impl ProviderSourceOwnedView {
         >,
     > {
         &self.0.reborrow().declared
+    }
+    /// The FileImport this reference resolves to, once Board has asked Files.
+    ///
+    /// Field 5: `file_import_id`
+    #[must_use]
+    pub fn file_import_id(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::super::super::super::files::types::v1alpha1::__buffa::view::FileImportIdView<
+            '_,
+        >,
+    > {
+        &self.0.reborrow().file_import_id
+    }
+    /// The stored bytes, once Files reports the import stored.
+    ///
+    /// Field 6: `claim_check`
+    #[must_use]
+    pub fn claim_check(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::super::super::super::files::types::v1alpha1::__buffa::view::ClaimCheckView<
+            '_,
+        >,
+    > {
+        &self.0.reborrow().claim_check
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<ProviderSourceView<'static>>>

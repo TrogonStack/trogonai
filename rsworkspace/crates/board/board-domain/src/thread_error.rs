@@ -37,6 +37,14 @@ pub enum ThreadError {
     AlreadyApplied { message_id: String, revision: u64 },
     #[error("command produced no change")]
     NoChange,
+    #[error("attachment is no longer held")]
+    AttachmentGone,
+    #[error("attachment outcome is stale")]
+    AttachmentStale,
+    #[error("attachment already holds this outcome")]
+    AttachmentAlreadyHeld,
+    #[error("attachment cannot be retried")]
+    AttachmentNotRetryable,
     #[error("thread is not a task")]
     NoTask,
     #[error(transparent)]

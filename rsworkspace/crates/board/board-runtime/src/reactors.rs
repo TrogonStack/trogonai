@@ -34,6 +34,7 @@ pub(crate) use fault_point::FaultPoint;
 pub(crate) enum ReactorKind {
     Schedules,
     Watchers,
+    AttachmentImports,
 }
 
 impl ReactorKind {
@@ -41,6 +42,7 @@ impl ReactorKind {
         match self {
             Self::Schedules => "schedules",
             Self::Watchers => "watchers",
+            Self::AttachmentImports => "attachment_imports",
         }
     }
 }

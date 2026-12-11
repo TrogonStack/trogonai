@@ -4,6 +4,8 @@ package trogonai.board.threads.v1;
 
 import "trogonai/board/artifacts/v1/values.proto";
 import "trogonai/board/threads/v1/values.proto";
+import "trogonai/files/imports/v1alpha1/fetch_failure_reason.proto";
+import "trogonai/files/types/v1alpha1/claim_check.proto";
 
 // ThreadEvent is the persisted envelope for the single Thread and Task stream.
 message ThreadEvent {
@@ -56,6 +58,35 @@ message GraphEffectClosed {
   string proposal = 1 [features.field_presence = LEGACY_REQUIRED];
 }
 
+// An attachment's provider file is stored in Files. Board keeps the claim
+// check and settles the attachment AVAILABLE.
+message AttachmentLinked {
+  string message = 1 [features.field_presence = LEGACY_REQUIRED];
+  string attachment = 2 [features.field_presence = LEGACY_REQUIRED];
+  string file_import_id = 3 [features.field_presence = LEGACY_REQUIRED];
+  uint32 attempt = 4 [features.field_presence = IMPLICIT];
+  trogonai.files.types.v1alpha1.ClaimCheck claim_check = 5 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// An attachment's provider file failed to import. Board settles the
+// attachment UNAVAILABLE from the named attempt.
+message AttachmentUnavailable {
+  string message = 1 [features.field_presence = LEGACY_REQUIRED];
+  string attachment = 2 [features.field_presence = LEGACY_REQUIRED];
+  string file_import_id = 3 [features.field_presence = LEGACY_REQUIRED];
+  uint32 attempt = 4 [features.field_presence = IMPLICIT];
+  trogonai.files.imports.v1alpha1.FetchFailureReason reason = 5 [features.field_presence = IMPLICIT];
+  bool retryable = 6 [features.field_presence = IMPLICIT];
+}
+
+// A user returned an unavailable provider attachment to pending. The floor
+// is the attempt it last settled from.
+message AttachmentRetried {
+  string message = 1 [features.field_presence = LEGACY_REQUIRED];
+  string attachment = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint32 floor = 3 [features.field_presence = IMPLICIT];
+}
+
 message TransferFenceAcquired {
   string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
 }
@@ -93,6 +124,9 @@ message ThreadChange {
     TransferFenceAcquired transfer_fence_acquired = 13;
     TransferFenceReleased transfer_fence_released = 14;
     TransferFenceDeclined transfer_fence_declined = 15;
+    AttachmentLinked attachment_linked = 16;
+    AttachmentUnavailable attachment_unavailable = 17;
+    AttachmentRetried attachment_retried = 18;
   }
 }
 
