@@ -10,6 +10,7 @@
 //! material arrives only from the broker-backed effect layer and is injected
 //! after the request has been validated.
 
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -326,6 +327,7 @@ pub struct PreparedProviderRequest {
     authority: String,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
+    response_policy: Option<LinearResponsePolicy>,
 }
 
 impl std::fmt::Debug for PreparedProviderRequest {
@@ -428,7 +430,7 @@ impl ProviderResponse {
 #[derive(Clone)]
 pub struct HttpTransport {
     policy: EgressPolicy,
-    response_policy: Option<LinearResponsePolicy>,
+    response_policies: HashMap<String, LinearResponsePolicy>,
     limits: TransportLimits,
     client: reqwest::Client,
 }
@@ -461,14 +463,14 @@ impl HttpTransport {
             .map_err(|_| TransportError::Client)?;
         Ok(Self {
             policy,
-            response_policy: None,
+            response_policies: HashMap::new(),
             limits,
             client,
         })
     }
 
-    pub fn with_response_policy(mut self, policy: Option<LinearResponsePolicy>) -> Self {
-        self.response_policy = policy;
+    pub fn with_response_policies(mut self, policies: HashMap<String, LinearResponsePolicy>) -> Self {
+        self.response_policies = policies;
         self
     }
 
@@ -530,7 +532,8 @@ impl HttpTransport {
             )?;
         }
         enforce_restrictions(restrictions, method, upstream, target.path)?;
-        if let Some(policy) = &self.response_policy {
+        let response_policy = self.response_policies.get(binding.binding_id().value.as_str()).copied();
+        if let Some(policy) = &response_policy {
             policy.check_request(method, target.path, request.headers())?;
         }
 
@@ -541,6 +544,7 @@ impl HttpTransport {
             authority,
             headers,
             body: request.body().to_vec(),
+            response_policy,
         })
     }
 
@@ -723,7 +727,7 @@ impl HttpTransport {
         if contains_secret(body, secrets) {
             return Err(TransportError::CredentialEcho);
         }
-        if let Some(policy) = &self.response_policy {
+        if let Some(policy) = &request.response_policy {
             policy.check_response(status, &raw_headers, body, secrets)?;
         }
 

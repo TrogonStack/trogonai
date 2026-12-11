@@ -493,6 +493,577 @@ impl ::serde::Serialize for GrantedUseOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
+/// The workload use a grant authorizes: the attested holder, its declared
+/// purpose, the file import attribution and the provider account checked at
+/// admission (ADR#0109 section 5). Session uses keep GrantedUse.
+#[derive(Clone, Debug, Default)]
+pub struct WorkloadUseView<'a> {
+    /// Field 1: `grant_ref`
+    pub grant_ref: ::buffa::MessageFieldView<
+        super::super::super::super::types::v1alpha1::__buffa::view::ConnectionGrantRefView<
+            'a,
+        >,
+    >,
+    /// Field 2: `principal`
+    pub principal: ::buffa::MessageFieldView<
+        super::super::super::super::super::platform::workload_identity::v1alpha1::__buffa::view::WorkloadPrincipalView<
+            'a,
+        >,
+    >,
+    /// Field 3: `purpose`
+    pub purpose: ::buffa::EnumValue<
+        super::super::super::super::super::policy::connection_permissions::v1alpha1::WorkloadPurpose,
+    >,
+    /// Field 4: `file_import_id`
+    pub file_import_id: ::buffa::MessageFieldView<
+        super::super::super::super::super::files::types::v1alpha1::__buffa::view::FileImportIdView<
+            'a,
+        >,
+    >,
+    /// Absent only for an anonymous connection.
+    ///
+    /// Field 5: `provider_account`
+    pub provider_account: ::buffa::MessageFieldView<
+        super::super::super::super::types::v1alpha1::__buffa::view::ProviderAccountRefView<
+            'a,
+        >,
+    >,
+    #[doc(hidden)]
+    pub __buffa_required_seen_0: u64,
+}
+impl<'a> WorkloadUseView<'a> {
+    /**Whether required field `grant_ref` is set.
+
+Mirrors `is_set()` on the field: `true` after decoding a message where the field was present on the wire, and `true` on a hand-built view whose field is populated. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_grant_ref(&self) -> bool {
+        self.grant_ref.is_set()
+    }
+    /**Whether required field `principal` is set.
+
+Mirrors `is_set()` on the field: `true` after decoding a message where the field was present on the wire, and `true` on a hand-built view whose field is populated. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_principal(&self) -> bool {
+        self.principal.is_set()
+    }
+    /**Whether required field `purpose` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_purpose(&self) -> bool {
+        self.__buffa_required_seen_0 & 1u64 != 0
+    }
+    /**Whether required field `file_import_id` is set.
+
+Mirrors `is_set()` on the field: `true` after decoding a message where the field was present on the wire, and `true` on a hand-built view whose field is populated. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_file_import_id(&self) -> bool {
+        self.file_import_id.is_set()
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for WorkloadUseView<'a> {
+    type Owned = super::super::WorkloadUse;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.grant_ref.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.grant_ref = ::buffa::MessageFieldView::set(
+                            <super::super::super::super::types::v1alpha1::__buffa::view::ConnectionGrantRefView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.principal.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.principal = ::buffa::MessageFieldView::set(
+                            <super::super::super::super::super::platform::workload_identity::v1alpha1::__buffa::view::WorkloadPrincipalView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.purpose = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(&mut cur)?,
+                );
+                view.__buffa_required_seen_0 |= 1u64;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.file_import_id.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.file_import_id = ::buffa::MessageFieldView::set(
+                            <super::super::super::super::super::files::types::v1alpha1::__buffa::view::FileImportIdView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.provider_account.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.provider_account = ::buffa::MessageFieldView::set(
+                            <super::super::super::super::types::v1alpha1::__buffa::view::ProviderAccountRefView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::WorkloadUse, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::WorkloadUse, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::WorkloadUse {
+            grant_ref: match self.grant_ref.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::super::super::types::v1alpha1::ConnectionGrantRef,
+                        ::buffa::Inline<
+                            super::super::super::super::types::v1alpha1::ConnectionGrantRef,
+                        >,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            principal: match self.principal.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::super::super::super::platform::workload_identity::v1alpha1::WorkloadPrincipal,
+                        ::buffa::Inline<
+                            super::super::super::super::super::platform::workload_identity::v1alpha1::WorkloadPrincipal,
+                        >,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            purpose: self.purpose,
+            file_import_id: match self.file_import_id.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::super::super::super::files::types::v1alpha1::FileImportId,
+                        ::buffa::Inline<
+                            super::super::super::super::super::files::types::v1alpha1::FileImportId,
+                        >,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            provider_account: match self.provider_account.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::super::super::types::v1alpha1::ProviderAccountRef,
+                        ::buffa::Inline<
+                            super::super::super::super::types::v1alpha1::ProviderAccountRef,
+                        >,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for WorkloadUseView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.grant_ref.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.grant_ref.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.principal.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.principal.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        {
+            let val = self.purpose.to_i32();
+            size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+        }
+        if self.file_import_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.file_import_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.provider_account.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.provider_account.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.grant_ref.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.grant_ref.write_to(__cache, buf);
+        }
+        if self.principal.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.principal.write_to(__cache, buf);
+        }
+        ::buffa::types::put_int32_field(3u32, self.purpose.to_i32(), buf);
+        if self.file_import_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.file_import_id.write_to(__cache, buf);
+        }
+        if self.provider_account.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.provider_account.write_to(__cache, buf);
+        }
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for WorkloadUseView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            if let ::core::option::Option::Some(__v) = self.grant_ref.as_option() {
+                __map.serialize_entry("grantRef", __v)?;
+            }
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.principal.as_option() {
+                __map.serialize_entry("principal", __v)?;
+            }
+        }
+        {
+            __map.serialize_entry("purpose", &self.purpose)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.file_import_id.as_option() {
+                __map.serialize_entry("fileImportId", __v)?;
+            }
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.provider_account.as_option()
+            {
+                __map.serialize_entry("providerAccount", __v)?;
+            }
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for WorkloadUseView<'a> {
+    const PACKAGE: &'static str = "trogonai.connections.audit.v1alpha1";
+    const NAME: &'static str = "WorkloadUse";
+    const FULL_NAME: &'static str = "trogonai.connections.audit.v1alpha1.WorkloadUse";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.connections.audit.v1alpha1.WorkloadUse";
+}
+::buffa::impl_default_view_instance!(WorkloadUseView);
+::buffa::impl_view_reborrow!(WorkloadUseView);
+/** Self-contained, `'static` owned view of a `WorkloadUse` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`WorkloadUseView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`WorkloadUseView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct WorkloadUseOwnedView(::buffa::OwnedView<WorkloadUseView<'static>>);
+impl WorkloadUseOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            WorkloadUseOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            WorkloadUseOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::WorkloadUse,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            WorkloadUseOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`WorkloadUseView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &WorkloadUseView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::WorkloadUse {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `grant_ref`
+    #[must_use]
+    pub fn grant_ref(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::super::super::types::v1alpha1::__buffa::view::ConnectionGrantRefView<
+            '_,
+        >,
+    > {
+        &self.0.reborrow().grant_ref
+    }
+    /// Field 2: `principal`
+    #[must_use]
+    pub fn principal(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::super::super::super::platform::workload_identity::v1alpha1::__buffa::view::WorkloadPrincipalView<
+            '_,
+        >,
+    > {
+        &self.0.reborrow().principal
+    }
+    /// Field 3: `purpose`
+    #[must_use]
+    pub fn purpose(
+        &self,
+    ) -> ::buffa::EnumValue<
+        super::super::super::super::super::policy::connection_permissions::v1alpha1::WorkloadPurpose,
+    > {
+        self.0.reborrow().purpose
+    }
+    /// Field 4: `file_import_id`
+    #[must_use]
+    pub fn file_import_id(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::super::super::super::files::types::v1alpha1::__buffa::view::FileImportIdView<
+            '_,
+        >,
+    > {
+        &self.0.reborrow().file_import_id
+    }
+    /// Absent only for an anonymous connection.
+    ///
+    /// Field 5: `provider_account`
+    #[must_use]
+    pub fn provider_account(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::super::super::types::v1alpha1::__buffa::view::ProviderAccountRefView<
+            '_,
+        >,
+    > {
+        &self.0.reborrow().provider_account
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<WorkloadUseView<'static>>>
+for WorkloadUseOwnedView {
+    fn from(inner: ::buffa::OwnedView<WorkloadUseView<'static>>) -> Self {
+        WorkloadUseOwnedView(inner)
+    }
+}
+impl ::core::convert::From<WorkloadUseOwnedView>
+for ::buffa::OwnedView<WorkloadUseView<'static>> {
+    fn from(wrapper: WorkloadUseOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<WorkloadUseView<'static>>>
+for WorkloadUseOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<WorkloadUseView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::WorkloadUse {
+    type View<'a> = WorkloadUseView<'a>;
+    type ViewHandle = WorkloadUseOwnedView;
+}
+impl ::serde::Serialize for WorkloadUseOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
 /// The attribution of a delegated call: the owner of a person-owned connection
 /// and the delegating permit, so the call is attributed to both the Agent and
 /// the person (ADR#0093 Decision 4, ADR#0096 Decision 9). The permit is the
@@ -915,7 +1486,8 @@ pub struct ConnectionAuditFactView<'a> {
             'a,
         >,
     >,
-    /// The principal the use runs as: the Agent for a grant, the initiating
+    /// The principal the use runs as: the Agent for a Session grant, the
+    /// attested Files workload for a workload grant, and the initiating
     /// principal for the identity probe.
     ///
     /// Field 3: `principal`
@@ -1317,6 +1889,37 @@ impl<'a> ::buffa::MessageView<'a> for ConnectionAuditFactView<'a> {
                     );
                 }
             }
+            19u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                if let Some(
+                    super::super::__buffa::view::oneof::connection_audit_fact::Authorization::Workload(
+                        ref mut existing,
+                    ),
+                ) = view.authorization
+                {
+                    ::buffa::MessageView::merge_into_view(
+                        &mut **existing,
+                        sub,
+                        __sub_ctx,
+                    )?;
+                } else {
+                    view.authorization = Some(
+                        super::super::__buffa::view::oneof::connection_audit_fact::Authorization::Workload(
+                            ::buffa::alloc::boxed::Box::new(
+                                <super::super::__buffa::view::WorkloadUseView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            ),
+                        ),
+                    );
+                }
+            }
             7u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -1588,6 +2191,15 @@ impl<'a> ::buffa::MessageView<'a> for ConnectionAuditFactView<'a> {
                                     ),
                                 )
                             }
+                            super::super::__buffa::view::oneof::connection_audit_fact::Authorization::Workload(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::connection_audit_fact::Authorization::Workload(
+                                    ::buffa::alloc::boxed::Box::new(
+                                        v.to_owned_from_source(__buffa_src)?,
+                                    ),
+                                )
+                            }
                             super::super::__buffa::view::oneof::connection_audit_fact::Authorization::IdentityProbe(
                                 v,
                             ) => {
@@ -1698,6 +2310,16 @@ impl<'a> ::buffa::ViewEncode<'a> for ConnectionAuditFactView<'a> {
                     __cache.set(__slot, inner);
                     size
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                super::super::__buffa::view::oneof::connection_audit_fact::Authorization::Workload(
+                    x,
+                ) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 2u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
                 super::super::__buffa::view::oneof::connection_audit_fact::Authorization::IdentityProbe(
@@ -1849,6 +2471,16 @@ impl<'a> ::buffa::ViewEncode<'a> for ConnectionAuditFactView<'a> {
                 ) => {
                     ::buffa::types::put_len_delimited_header(
                         6u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                super::super::__buffa::view::oneof::connection_audit_fact::Authorization::Workload(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        19u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -2034,6 +2666,11 @@ impl<'__a> ::serde::Serialize for ConnectionAuditFactView<'__a> {
                 ) => {
                     __map.serialize_entry("granted", v)?;
                 }
+                super::super::__buffa::view::oneof::connection_audit_fact::Authorization::Workload(
+                    v,
+                ) => {
+                    __map.serialize_entry("workload", v)?;
+                }
                 super::super::__buffa::view::oneof::connection_audit_fact::Authorization::IdentityProbe(
                     v,
                 ) => {
@@ -2180,7 +2817,8 @@ impl ConnectionAuditFactOwnedView {
     > {
         &self.0.reborrow().tenant
     }
-    /// The principal the use runs as: the Agent for a grant, the initiating
+    /// The principal the use runs as: the Agent for a Session grant, the
+    /// attested Files workload for a workload grant, and the initiating
     /// principal for the identity probe.
     ///
     /// Field 3: `principal`

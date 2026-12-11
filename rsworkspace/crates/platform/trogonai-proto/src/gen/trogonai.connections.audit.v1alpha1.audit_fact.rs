@@ -455,6 +455,266 @@ pub const __GRANTED_USE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa
     from_json: ::buffa::type_registry::any_from_json::<GrantedUse>,
     is_wkt: false,
 };
+/// The workload use a grant authorizes: the attested holder, its declared
+/// purpose, the file import attribution and the provider account checked at
+/// admission (ADR#0109 section 5). Session uses keep GrantedUse.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct WorkloadUse {
+    /// Field 1: `grant_ref`
+    #[serde(rename = "grantRef", alias = "grant_ref")]
+    pub grant_ref: ::buffa::MessageField<
+        super::super::types::v1alpha1::ConnectionGrantRef,
+        ::buffa::Inline<super::super::types::v1alpha1::ConnectionGrantRef>,
+    >,
+    /// Field 2: `principal`
+    #[serde(rename = "principal")]
+    pub principal: ::buffa::MessageField<
+        super::super::super::platform::workload_identity::v1alpha1::WorkloadPrincipal,
+        ::buffa::Inline<
+            super::super::super::platform::workload_identity::v1alpha1::WorkloadPrincipal,
+        >,
+    >,
+    /// Field 3: `purpose`
+    #[serde(rename = "purpose", with = "::buffa::json_helpers::proto_enum")]
+    pub purpose: ::buffa::EnumValue<
+        super::super::super::policy::connection_permissions::v1alpha1::WorkloadPurpose,
+    >,
+    /// Field 4: `file_import_id`
+    #[serde(rename = "fileImportId", alias = "file_import_id")]
+    pub file_import_id: ::buffa::MessageField<
+        super::super::super::files::types::v1alpha1::FileImportId,
+        ::buffa::Inline<super::super::super::files::types::v1alpha1::FileImportId>,
+    >,
+    /// Absent only for an anonymous connection.
+    ///
+    /// Field 5: `provider_account`
+    #[serde(
+        rename = "providerAccount",
+        alias = "provider_account",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub provider_account: ::buffa::MessageField<
+        super::super::types::v1alpha1::ProviderAccountRef,
+        ::buffa::Inline<super::super::types::v1alpha1::ProviderAccountRef>,
+    >,
+}
+impl ::core::fmt::Debug for WorkloadUse {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("WorkloadUse")
+            .field("grant_ref", &self.grant_ref)
+            .field("principal", &self.principal)
+            .field("purpose", &self.purpose)
+            .field("file_import_id", &self.file_import_id)
+            .field("provider_account", &self.provider_account)
+            .finish()
+    }
+}
+impl WorkloadUse {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.connections.audit.v1alpha1.WorkloadUse";
+}
+::buffa::impl_default_instance!(WorkloadUse);
+impl ::buffa::MessageName for WorkloadUse {
+    const PACKAGE: &'static str = "trogonai.connections.audit.v1alpha1";
+    const NAME: &'static str = "WorkloadUse";
+    const FULL_NAME: &'static str = "trogonai.connections.audit.v1alpha1.WorkloadUse";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.connections.audit.v1alpha1.WorkloadUse";
+}
+impl ::buffa::Message for WorkloadUse {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.grant_ref.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.grant_ref.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.principal.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.principal.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        {
+            let val = self.purpose.to_i32();
+            size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+        }
+        if self.file_import_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.file_import_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.provider_account.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.provider_account.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.grant_ref.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.grant_ref.write_to(__cache, buf);
+        }
+        if self.principal.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.principal.write_to(__cache, buf);
+        }
+        ::buffa::types::put_int32_field(3u32, self.purpose.to_i32(), buf);
+        if self.file_import_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.file_import_id.write_to(__cache, buf);
+        }
+        if self.provider_account.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.provider_account.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.grant_ref.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.principal.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.purpose = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(buf)?,
+                );
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.file_import_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.provider_account.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.grant_ref = ::buffa::MessageField::none();
+        self.principal = ::buffa::MessageField::none();
+        self.purpose = ::buffa::EnumValue::from(0);
+        self.file_import_id = ::buffa::MessageField::none();
+        self.provider_account = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for WorkloadUse {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __WORKLOAD_USE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.connections.audit.v1alpha1.WorkloadUse",
+    to_json: ::buffa::type_registry::any_to_json::<WorkloadUse>,
+    from_json: ::buffa::type_registry::any_from_json::<WorkloadUse>,
+    is_wkt: false,
+};
 /// The attribution of a delegated call: the owner of a person-owned connection
 /// and the delegating permit, so the call is attributed to both the Agent and
 /// the person (ADR#0093 Decision 4, ADR#0096 Decision 9). The permit is the
@@ -664,7 +924,8 @@ pub struct ConnectionAuditFact {
         super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
         ::buffa::Inline<super::super::super::super::trogon::hierarchy::v1alpha1::NodeId>,
     >,
-    /// The principal the use runs as: the Agent for a grant, the initiating
+    /// The principal the use runs as: the Agent for a Session grant, the
+    /// attested Files workload for a workload grant, and the initiating
     /// principal for the identity probe.
     ///
     /// Field 3: `principal`
@@ -890,6 +1151,14 @@ impl ::buffa::Message for ConnectionAuditFact {
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
+                __buffa::oneof::connection_audit_fact::Authorization::Workload(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 2u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
                 __buffa::oneof::connection_audit_fact::Authorization::IdentityProbe(
                     x,
                 ) => {
@@ -1030,6 +1299,14 @@ impl ::buffa::Message for ConnectionAuditFact {
                 __buffa::oneof::connection_audit_fact::Authorization::Granted(x) => {
                     ::buffa::types::put_len_delimited_header(
                         6u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::connection_audit_fact::Authorization::Workload(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        19u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -1205,6 +1482,28 @@ impl ::buffa::Message for ConnectionAuditFact {
                     ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
                     self.authorization = ::core::option::Option::Some(
                         __buffa::oneof::connection_audit_fact::Authorization::Granted(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            19u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::connection_audit_fact::Authorization::Workload(
+                        ref mut existing,
+                    ),
+                ) = self.authorization
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.authorization = ::core::option::Option::Some(
+                        __buffa::oneof::connection_audit_fact::Authorization::Workload(
                             ::buffa::alloc::boxed::Box::new(val),
                         ),
                     );
@@ -1670,6 +1969,30 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionAuditFact {
                                 }
                                 __oneof_authorization = Some(
                                     __buffa::oneof::connection_audit_fact::Authorization::Granted(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
+                        "workload" => {
+                            let v: ::core::option::Option<WorkloadUse> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            WorkloadUse,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_authorization.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'authorization'",
+                                        ),
+                                    );
+                                }
+                                __oneof_authorization = Some(
+                                    __buffa::oneof::connection_audit_fact::Authorization::Workload(
                                         ::buffa::alloc::boxed::Box::new(v),
                                     ),
                                 );

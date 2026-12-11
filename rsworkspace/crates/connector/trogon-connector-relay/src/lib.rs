@@ -15,9 +15,15 @@
 //! key, admission proof, or broker response fails closed.
 
 pub mod acquisition;
+pub mod client;
 pub mod execution;
 pub mod journal;
 pub mod linear;
+
+pub use client::{
+    HttpsRelayTransport, RelayClientError, RelayConfirmationKey, RelayFetch, RelayFetchClient, RelayFetchResponse,
+    RelayRequestError, RelayTransport, RelayTransportError, SignedRelayRequest,
+};
 
 pub use acquisition::{
     AcquireCredentialRequest, AcquisitionClientError, AcquisitionOutcome, BrokerAcquisitionClient,
@@ -32,8 +38,8 @@ pub use execution::http_listener::{
 };
 pub use execution::http_startup::{
     ConnectionAuditConfig, ConnectorAuthorityConfig, ConnectorAuthorityConfigError, ConnectorHistoryConfig,
-    ConnectorRuntimeConfig, LiveAuthority, LiveAuthorityError, LiveAuthorityInputs, ProductionConnectorAdmission,
-    ProductionRelayRuntime, ProtectedBroker, ProtectedJournal, RegisteredResponsePolicy, RelayIngressFactory,
+    ConnectorRuntimeConfig, LiveAuthority, LiveAuthorityInputs, ProductionConnectorAdmission, ProductionRelayRuntime,
+    ProtectedBroker, ProtectedJournal, RegisteredResponsePolicy, RelayBindingProfile, RelayIngressFactory,
     RelayIngressFactoryError, RelayJournalConfig, RelayJournalConfigError, RelayProductionInputs, RelayRuntime,
     RelayStartupConfig, RelayStartupError, RestoreFenceConfig, RestoreFenceConfigError, ValidatedRelayStartup,
 };
@@ -41,19 +47,22 @@ pub use execution::{
     AcceptanceAcknowledgement, AcquisitionPort, AcquisitionRefusal, AdmissionError, AdmittedHttpBinding,
     AdmittedHttpRequest, AdmittedInvocation, AdmittedMcpGrant, AttestedConfirmationKey, AttestedKeyError, AuditReceipt,
     AuthoritativeAttribution, BrokerOnlyAcquisition, BrokerOnlyAcquisitionError, ConcurrencyBudget,
-    ConnectionAuditAdapterError, ConnectionAuditSink, ConnectionAuditWriterAdapter, ConnectionGrantSource,
-    ConnectionPermitSource, ConnectorAdmissionSetupError, ConnectorBindingSource, ConnectorIngressAdmission,
-    EgressPolicy, HttpAdmission, HttpAdmissionFailure, HttpAdmissionRequest, HttpAdmissionSetupError, HttpEffect,
-    HttpEffectError, HttpEffectPort, HttpEffectResponse, HttpInvocationDenial, HttpInvocationRevalidator,
-    HttpProofError, HttpRelayExecutionError, HttpRelayExecutor, HttpRequestFacts, HttpResponseRejection,
-    JournaledHttpError, JournaledHttpExecutor, JournaledHttpOutcome, JournaledMcpError, JournaledMcpExecutor,
-    JournaledMcpOutcome, LiveConnection, LiveConnectionSource, McpAuditAcceptancePort, McpAuthorityError,
-    McpEffectPort, McpEgressBindingId, McpEgressEffect, McpEgressPort, McpEgressRequest, McpExecutionAuthority,
-    McpExecutionAuthorityParts, McpExecutionError, McpInvocationDenial, McpInvocationRevalidator,
-    McpJournalNotSentReason, McpReplayStatus, McpRequestError, McpResponseError, McpRevalidatedAuthority,
-    McpSendAuthorization, McpSignedRequestIdentity, McpToolExecutor, McpToolRequest, McpToolResponse,
-    McpUnknownOutcomeReason, ProviderResponseObservation, RelayJournalCorrelation, ReplayStatus, RevalidatedAuthority,
-    RevalidationRequest, SendAuthorization, TransportError, TransportLimits, VerifiedHttpInvocation,
+    ConfirmationKeyring, ConfirmationKeyringError, ConnectionAuditAdapterError, ConnectionAuditSink,
+    ConnectionAuditWriterAdapter, ConnectionGrantSource, ConnectionPermitSource, ConnectorBindingSource,
+    ConnectorHttpGrantResolver, ConnectorHttpGrantResolverError, ConnectorIngressAdmission, EgressPolicy,
+    HttpAdmission, HttpAdmissionFailure, HttpAdmissionRequest, HttpAdmissionSetupError, HttpEffect, HttpEffectBinding,
+    HttpEffectError, HttpEffectPort, HttpEffectResponse, HttpGrantError, HttpGrantResolver, HttpInvocationDenial,
+    HttpInvocationRevalidator, HttpProofError, HttpRelayExecutionError, HttpRelayExecutor, HttpRequestFacts,
+    HttpResponseRejection, JournaledHttpError, JournaledHttpExecutor, JournaledHttpOutcome, JournaledMcpError,
+    JournaledMcpExecutor, JournaledMcpOutcome, LiveConnection, LiveConnectionSource, McpAuditAcceptancePort,
+    McpAuthorityError, McpEffectPort, McpEgressBindingId, McpEgressEffect, McpEgressPort, McpEgressRequest,
+    McpExecutionAuthority, McpExecutionAuthorityParts, McpExecutionError, McpInvocationDenial,
+    McpInvocationRevalidator, McpJournalNotSentReason, McpReplayStatus, McpRequestError, McpResponseError,
+    McpRevalidatedAuthority, McpSendAuthorization, McpSignedRequestIdentity, McpToolExecutor, McpToolRequest,
+    McpToolResponse, McpUnknownOutcomeReason, ProviderResponseObservation, RelayJournalCorrelation, ReplayStatus,
+    ResolvedHttpGrant, RevalidatedAuthority, RevalidationRequest, SendAuthorization, StaticHttpGrantResolver,
+    TransportError, TransportLimits, VerifiedHttpInvocation, WorkloadConfirmationKeyError,
+    WorkloadConfirmationKeyFuture, WorkloadConfirmationKeySource,
 };
 pub use journal::{
     ClaimInvocation, DeciderJournal, FenceOwner, JetStreamRelayJournal, JournalError, RecordAcceptance,

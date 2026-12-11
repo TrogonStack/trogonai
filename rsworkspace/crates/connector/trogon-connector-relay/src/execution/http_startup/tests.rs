@@ -50,9 +50,9 @@ use crate::acquisition::{
 };
 use crate::execution::http_ingress::{AuthoritativeAdmission, IngressAdmissionContext, IngressAdmissionError};
 use crate::execution::http_listener::OwnerFence;
-use crate::execution::ingress_admission::ConnectorAdmissionSetupError;
 use crate::execution::{
-    AcceptanceAcknowledgement, HttpInvocationRevalidator, RevalidatedAuthority, RevalidationRequest,
+    AcceptanceAcknowledgement, AttestedConfirmationKey, ConfirmationKeyring, HttpInvocationRevalidator,
+    RevalidatedAuthority, RevalidationRequest, StaticHttpGrantResolver,
 };
 use crate::journal::{
     ClaimInvocation, DeciderJournal, RESTORE_FENCE_BUCKET, RelayInvocationKey, RelayJournal, RelayJournalError,
@@ -481,25 +481,25 @@ async fn start_provider() -> (std::net::SocketAddr, Arc<AtomicUsize>, tokio::tas
 
 fn live_authority(
     artifact: &serde_json::Value,
+    provider_port: u16,
     authority: Arc<FakeAuthority>,
-) -> LiveAuthority<Arc<FakeAuthority>, FakeRevalidator> {
+) -> LiveAuthority<Arc<FakeAuthority>, FakeRevalidator, StaticHttpGrantResolver> {
     let key = AttestedConfirmationKey::from_public_jwk(&artifact["public_jwk"]).unwrap();
     let thumbprint = Digest {
         algorithm: "sha256".to_owned(),
         value: URL_SAFE_NO_PAD.decode(key.key_id()).unwrap(),
     };
-    LiveAuthority::Connected(Box::new(
-        LiveAuthorityInputs::new(
-            authority,
-            FakeRevalidator,
-            key,
-            thumbprint,
-            vector(artifact, "valid-buffered-json-request")["grant_expires_at"]
-                .as_i64()
-                .unwrap(),
-        )
-        .unwrap(),
-    ))
+    let resolver = StaticHttpGrantResolver::new(
+        admitted_binding(artifact, provider_port).with_grant_expiry(4_000_000_000),
+        key,
+        thumbprint,
+    )
+    .unwrap();
+    LiveAuthority::Connected(Box::new(LiveAuthorityInputs::new(authority, FakeRevalidator, resolver)))
+}
+
+fn proxy_bindings(artifact: &serde_json::Value, provider_port: u16) -> Vec<ProxyBinding> {
+    vec![admitted_binding(artifact, provider_port).binding().clone()]
 }
 
 fn validated(pki: &TestPki, provider_port: u16, profile: ProxyProfile) -> ValidatedRelayStartup {
@@ -514,7 +514,7 @@ fn validated(pki: &TestPki, provider_port: u16, profile: ProxyProfile) -> Valida
         pki.files.clone(),
         listener,
         TENANT,
-        admitted_binding(&artifact, provider_port),
+        proxy_bindings(&artifact, provider_port),
         profile,
     )
     .validate()
@@ -532,7 +532,7 @@ async fn start_relay(
         .build_with_loopback_for_test(
             ProtectedJournal::Connected(DeciderJournal::new(InMemoryStore::new())),
             ProtectedBroker::Connected(acquisition),
-            live_authority(&artifact, authority),
+            live_authority(&artifact, provider_port, authority),
         )
         .unwrap()
         .with_clock(Arc::new(FixedClock(
@@ -572,7 +572,7 @@ fn response_policy_registration_is_required_and_digest_pinned() {
         pki.files.clone(),
         listener.clone(),
         TENANT,
-        admitted_binding(&artifact, 9),
+        proxy_bindings(&artifact, 9),
         profile.clone(),
     );
     assert!(matches!(
@@ -585,7 +585,7 @@ fn response_policy_registration_is_required_and_digest_pinned() {
         pki.files.clone(),
         listener.clone(),
         TENANT,
-        admitted_binding(&artifact, 9),
+        proxy_bindings(&artifact, 9),
         profile.clone(),
     )
     .with_registered_response_policy(RegisteredResponsePolicy::new(b"not the reviewed policy".to_vec()));
@@ -599,7 +599,7 @@ fn response_policy_registration_is_required_and_digest_pinned() {
         pki.files.clone(),
         listener,
         TENANT,
-        admitted_binding(&artifact, 9),
+        proxy_bindings(&artifact, 9),
         profile,
     )
     .with_registered_response_policy(RegisteredResponsePolicy::new(
@@ -607,7 +607,47 @@ fn response_policy_registration_is_required_and_digest_pinned() {
     ))
     .validate()
     .unwrap();
-    assert!(validated.response_policy.is_some());
+    assert!(validated.effect_bindings[0].response_policy().is_some());
+}
+
+#[test]
+fn startup_keeps_response_policy_with_its_pinned_binding() {
+    let pki = pki("relay.example.invalid");
+    let artifact = fixture();
+    let first_binding = admitted_binding(&artifact, 9).binding().clone();
+    let mut second_binding = first_binding.clone();
+    second_binding.binding_id = ProxyBindingId {
+        value: "binding-2".to_owned(),
+    }
+    .into();
+    let mut first_profile = profile(9);
+    first_profile.response_policy = response_policy_ref().into();
+    let second_profile = profile(9);
+    let listener = HttpsListenerConfig::new(
+        TrustedHttpsOrigin::parse(RELAY_ORIGIN).unwrap(),
+        OwnerFence::new(7).unwrap(),
+        IngressLimits::default(),
+    );
+    let validated = RelayStartupConfig::new(
+        "127.0.0.1:0".parse().unwrap(),
+        pki.files.clone(),
+        listener,
+        TENANT,
+        vec![first_binding.clone()],
+        profile(9),
+    )
+    .with_binding_profiles(vec![
+        RelayBindingProfile::new(first_binding, first_profile).with_registered_response_policy(
+            RegisteredResponsePolicy::new(super::super::linear_response_policy::LINEAR_RESPONSE_POLICY_BYTES.to_vec()),
+        ),
+        RelayBindingProfile::new(second_binding, second_profile),
+    ])
+    .validate()
+    .unwrap();
+
+    assert_eq!(validated.effect_bindings.len(), 2);
+    assert!(validated.effect_bindings[0].response_policy().is_some());
+    assert!(validated.effect_bindings[1].response_policy().is_none());
 }
 
 #[test]
@@ -624,7 +664,7 @@ fn startup_rejects_unregistered_policy_and_destination_mismatch() {
         pki.files.clone(),
         listener.clone(),
         TENANT,
-        admitted_binding(&artifact, 9),
+        proxy_bindings(&artifact, 9),
         profile(9),
     )
     .with_registered_response_policy(RegisteredResponsePolicy::new(
@@ -646,7 +686,7 @@ fn startup_rejects_unregistered_policy_and_destination_mismatch() {
         pki.files.clone(),
         listener,
         TENANT,
-        admitted_binding(&artifact, 9),
+        proxy_bindings(&artifact, 9),
         wrong_destination,
     )
     .validate()
@@ -663,10 +703,15 @@ fn startup_requires_live_authority_broker_and_journal() {
     let artifact = fixture();
     let authority = Arc::new(FakeAuthority::new(authoritative_admission(&artifact)));
     let acquisition = Arc::new(FakeAcquisition::new());
-    let live = live_authority(&artifact, Arc::clone(&authority));
+    let live = live_authority(&artifact, 9, Arc::clone(&authority));
 
-    type Runtime =
-        RelayRuntime<DeciderJournal<InMemoryStore>, Arc<FakeAcquisition>, FakeRevalidator, Arc<FakeAuthority>>;
+    type Runtime = RelayRuntime<
+        DeciderJournal<InMemoryStore>,
+        Arc<FakeAcquisition>,
+        FakeRevalidator,
+        Arc<FakeAuthority>,
+        StaticHttpGrantResolver,
+    >;
 
     let journal_missing: Result<Runtime, _> = validated(&pki, 9, profile(9)).build(
         ProtectedJournal::Unwired,
@@ -851,26 +896,18 @@ impl ProtectedAuthorityFixture {
         Self { _server: server, js }
     }
 
-    fn config(&self, grant_thumbprint: Digest) -> ConnectorAuthorityConfig {
+    fn config(&self) -> ConnectorAuthorityConfig {
         ConnectorAuthorityConfig::new(
             ConnectorHistoryConfig::new("AUTHORITY", "SNAPSHOTS", "authority.grants"),
             ConnectorHistoryConfig::new("AUTHORITY", "SNAPSHOTS", "authority.permissions"),
             ConnectorRuntimeConfig::new("AUTHORITY", "SNAPSHOTS", "PROJECTIONS", "catalog", "app", "connection"),
             ConnectionAuditConfig::new("AUDIT", CONNECTION_AUDIT_SUBJECT_PREFIX),
-            grant_thumbprint,
         )
     }
 }
 
 fn restore_nats(server: &JetStreamTestServer) -> NatsConfig {
     NatsConfig::new(vec![server.address().to_owned()], NatsAuth::None).with_tls(NatsTls::Disabled)
-}
-
-fn test_digest(byte: u8) -> Digest {
-    Digest {
-        algorithm: "sha256".to_owned(),
-        value: vec![byte; 32],
-    }
 }
 
 async fn initialize_restore_fence(server: &JetStreamTestServer) -> RestoreFence {
@@ -891,7 +928,7 @@ async fn initialize_restore_fence(server: &JetStreamTestServer) -> RestoreFence 
 async fn connector_authority_config_opens_the_real_readers() {
     let authority = ProtectedAuthorityFixture::start().await;
     let _admission = authority
-        .config(test_digest(7))
+        .config()
         .connect(&authority.js)
         .await
         .expect("real Connector authority");
@@ -905,7 +942,6 @@ async fn connector_authority_config_rejects_a_missing_history_stream() {
         ConnectorHistoryConfig::new("AUTHORITY", "SNAPSHOTS", "authority.permissions"),
         ConnectorRuntimeConfig::new("AUTHORITY", "SNAPSHOTS", "PROJECTIONS", "catalog", "app", "connection"),
         ConnectionAuditConfig::new("AUDIT", CONNECTION_AUDIT_SUBJECT_PREFIX),
-        test_digest(7),
     );
     let error = match config.connect(&authority.js).await {
         Ok(_) => panic!("missing stream must refuse"),
@@ -918,37 +954,19 @@ async fn connector_authority_config_rejects_a_missing_history_stream() {
 }
 
 #[tokio::test]
-async fn connector_authority_config_requires_a_live_grant_thumbprint() {
-    let authority = ProtectedAuthorityFixture::start().await;
-    let error = match authority
-        .config(Digest {
-            algorithm: "sha256".to_owned(),
-            value: vec![7; 31],
-        })
-        .connect(&authority.js)
-        .await
-    {
-        Ok(_) => panic!("invalid thumbprint must refuse"),
-        Err(error) => error,
-    };
-    assert!(matches!(
-        error,
-        ConnectorAuthorityConfigError::Admission(ConnectorAdmissionSetupError::MissingGrantThumbprint)
-    ));
-}
-
-#[tokio::test]
 async fn live_authority_uses_the_real_adapter_for_admission_and_revalidation() {
     let authority = ProtectedAuthorityFixture::start().await;
     let artifact = fixture();
     let key = AttestedConfirmationKey::from_public_jwk(&artifact["public_jwk"]).unwrap();
-    let thumbprint = Digest {
-        algorithm: "sha256".to_owned(),
-        value: URL_SAFE_NO_PAD.decode(key.key_id()).unwrap(),
-    };
+    let bindings = vec![admitted_binding(&artifact, 9).binding().clone()];
     let LiveAuthority::Connected(inputs) = authority
-        .config(thumbprint)
-        .live_authority(&authority.js, key, 4_000_000_000)
+        .config()
+        .live_authority(
+            &authority.js,
+            ConfirmationKeyring::new(vec![key]).unwrap(),
+            bindings,
+            "tenant-a",
+        )
         .await
         .expect("live authority")
     else {
@@ -1046,11 +1064,7 @@ async fn production_startup_composes_the_real_typed_providers() {
     let authority = ProtectedAuthorityFixture::start().await;
     let artifact = fixture();
     let key = AttestedConfirmationKey::from_public_jwk(&artifact["public_jwk"]).unwrap();
-    let thumbprint = Digest {
-        algorithm: "sha256".to_owned(),
-        value: URL_SAFE_NO_PAD.decode(key.key_id()).unwrap(),
-    };
-    let authority_config = authority.config(thumbprint);
+    let authority_config = authority.config();
 
     let history = JetStreamTestServer::start_with_atomic_batches().await;
     let history_js = history.jetstream().await;
@@ -1081,8 +1095,7 @@ async fn production_startup_composes_the_real_typed_providers() {
         broker: broker_config,
         authority: authority_config,
         authority_js: authority.js,
-        confirmation_key: key,
-        grant_expires_at: 4_000_000_000,
+        confirmation_keys: ConfirmationKeyring::new(vec![key]).unwrap(),
     };
     let runtime = validated(&pki, 9, profile(9))
         .build_production(inputs)
@@ -1100,16 +1113,11 @@ async fn production_startup_fails_closed_when_authority_is_missing() {
     let authority = ProtectedAuthorityFixture::start().await;
     let artifact = fixture();
     let key = AttestedConfirmationKey::from_public_jwk(&artifact["public_jwk"]).unwrap();
-    let thumbprint = Digest {
-        algorithm: "sha256".to_owned(),
-        value: URL_SAFE_NO_PAD.decode(key.key_id()).unwrap(),
-    };
     let authority_config = ConnectorAuthorityConfig::new(
         ConnectorHistoryConfig::new("MISSING", "SNAPSHOTS", "authority.grants"),
         ConnectorHistoryConfig::new("AUTHORITY", "SNAPSHOTS", "authority.permissions"),
         ConnectorRuntimeConfig::new("AUTHORITY", "SNAPSHOTS", "PROJECTIONS", "catalog", "app", "connection"),
         ConnectionAuditConfig::new("AUDIT", CONNECTION_AUDIT_SUBJECT_PREFIX),
-        thumbprint,
     );
 
     let history = JetStreamTestServer::start_with_atomic_batches().await;
@@ -1140,8 +1148,7 @@ async fn production_startup_fails_closed_when_authority_is_missing() {
             broker: broker_config,
             authority: authority_config,
             authority_js: authority.js,
-            confirmation_key: key,
-            grant_expires_at: 4_000_000_000,
+            confirmation_keys: ConfirmationKeyring::new(vec![key]).unwrap(),
         })
         .await;
     assert!(matches!(

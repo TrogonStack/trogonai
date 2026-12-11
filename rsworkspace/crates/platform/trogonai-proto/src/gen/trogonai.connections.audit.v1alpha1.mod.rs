@@ -36,6 +36,7 @@ pub mod __buffa {
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__CONNECTION_BUDGET_DECISION_JSON_ANY);
         reg.register_json_any(super::__GRANTED_USE_JSON_ANY);
+        reg.register_json_any(super::__WORKLOAD_USE_JSON_ANY);
         reg.register_json_any(super::__DELEGATED_USE_JSON_ANY);
         reg.register_json_any(super::__CONNECTION_AUDIT_FACT_JSON_ANY);
         reg.register_json_any(super::__CONNECTION_USE_ACCEPTED_JSON_ANY);
@@ -51,6 +52,10 @@ pub use self::__buffa::view::ConnectionBudgetDecisionOwnedView;
 pub use self::__buffa::view::GrantedUseView;
 #[doc(inline)]
 pub use self::__buffa::view::GrantedUseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::WorkloadUseView;
+#[doc(inline)]
+pub use self::__buffa::view::WorkloadUseOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::DelegatedUseView;
 #[doc(inline)]

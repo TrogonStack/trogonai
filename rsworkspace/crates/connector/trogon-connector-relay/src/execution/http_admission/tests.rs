@@ -13,8 +13,9 @@ use trogonai_proto::connections::catalog::v1alpha1::{ResponsePolicyId, ResponseP
 use trogonai_proto::connections::types::v1alpha1::{HttpMethod, HttpRequestRestrictions, HttpRequestRule};
 
 use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use buffa::Message as _;
+use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
 use nkeys::XKey;
 use serde_json::Value;
@@ -24,8 +25,10 @@ use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
 use trogonai_proto::connections::types::v1alpha1::access_expiry::Evidence as AccessExpiryEvidence;
 use trogonai_proto::connections::types::v1alpha1::{
     AccessExpiry, ApiDestinationId, AuditCorrelationId, ConnectionGrantId, ConnectionGrantRef, CredentialRoleName,
-    Digest, HttpTransportProfile, InvocationId, ProjectResourceParent, ProxyBinding, ProxyBindingId, ProxyBindingRef,
+    Digest, HttpTransportProfile, InvocationId, ProjectResourceParent, ProviderAccountRef, ProxyBinding,
+    ProxyBindingId, ProxyBindingRef, provider_account_ref,
 };
+use trogonai_proto::files::types_v1alpha1::FileImportId;
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
@@ -48,6 +51,44 @@ use crate::journal::{DeciderJournal, RelayPhase};
 
 const RELAY_ORIGIN: &str = "https://relay.example.invalid";
 const TENANT: &str = "fixture-tenant";
+
+#[test]
+fn signed_workload_context_round_trips_through_the_strict_descriptor() {
+    let context = ProxyRequestContext {
+        binding_ref: MessageField::some(ProxyBindingRef {
+            grant_ref: MessageField::some(ConnectionGrantRef {
+                grant_id: MessageField::some(ConnectionGrantId {
+                    value: "grant-1".to_owned(),
+                }),
+                resource_parent: MessageField::some(ProjectResourceParent {
+                    project_id: MessageField::some(ProjectId {
+                        value: "custody".to_owned(),
+                    }),
+                }),
+            }),
+            binding_id: MessageField::some(ProxyBindingId {
+                value: "binding-1".to_owned(),
+            }),
+        }),
+        invocation_id: MessageField::some(InvocationId {
+            value: "invocation-1".to_owned(),
+        }),
+        file_import_id: MessageField::some(FileImportId {
+            value: "3f8f0e0a-8c52-5c2e-9e42-d0c2c0e6b1a0".to_owned(),
+        }),
+        provider_account: MessageField::some(ProviderAccountRef {
+            account: Some(provider_account_ref::Account::SlackTeamId("T123".to_owned())),
+        }),
+    };
+    let encoded = URL_SAFE_NO_PAD.encode(context.encode_to_vec());
+
+    let decoded = super::context::ContextDecoder::new()
+        .expect("descriptor")
+        .decode_header(&encoded)
+        .expect("workload context");
+
+    assert_eq!(decoded, context);
+}
 
 struct FixedClock(i64);
 
@@ -157,7 +198,7 @@ fn admission_with_journal(
     artifact: &Value,
     vector: &Value,
     journal: DeciderJournal<InMemoryStore>,
-) -> HttpAdmission<DeciderJournal<InMemoryStore>> {
+) -> HttpAdmission<DeciderJournal<InMemoryStore>, StaticHttpGrantResolver> {
     admission_for_binding(artifact, vector, journal, admitted_binding(artifact))
 }
 
@@ -166,7 +207,23 @@ fn admission_for_binding(
     vector: &Value,
     journal: DeciderJournal<InMemoryStore>,
     binding: AdmittedHttpBinding,
-) -> HttpAdmission<DeciderJournal<InMemoryStore>> {
+) -> HttpAdmission<DeciderJournal<InMemoryStore>, StaticHttpGrantResolver> {
+    admission_for_binding_with_expiry(
+        artifact,
+        vector,
+        journal,
+        binding,
+        vector["grant_expires_at"].as_i64().unwrap(),
+    )
+}
+
+fn admission_for_binding_with_expiry(
+    artifact: &Value,
+    vector: &Value,
+    journal: DeciderJournal<InMemoryStore>,
+    binding: AdmittedHttpBinding,
+    grant_expires_at: i64,
+) -> HttpAdmission<DeciderJournal<InMemoryStore>, StaticHttpGrantResolver> {
     let key = AttestedConfirmationKey::from_public_jwk(&artifact["public_jwk"]).unwrap();
     let thumbprint = Digest {
         algorithm: "sha256".to_owned(),
@@ -174,30 +231,26 @@ fn admission_for_binding(
             .decode(key.key_id())
             .unwrap(),
     };
-    HttpAdmission::new(
-        journal,
-        TENANT,
-        binding,
-        key,
-        &thumbprint,
-        vector["grant_expires_at"].as_i64().unwrap(),
-    )
-    .unwrap()
-    .with_clock(Arc::new(FixedClock(vector["verify_at"].as_i64().unwrap())))
+    HttpAdmission::new(journal, TENANT, binding, key, &thumbprint, grant_expires_at)
+        .unwrap()
+        .with_clock(Arc::new(FixedClock(vector["verify_at"].as_i64().unwrap())))
 }
 
-fn admission(artifact: &Value, vector: &Value) -> HttpAdmission<DeciderJournal<InMemoryStore>> {
+fn admission(
+    artifact: &Value,
+    vector: &Value,
+) -> HttpAdmission<DeciderJournal<InMemoryStore>, StaticHttpGrantResolver> {
     admission_with_journal(artifact, vector, DeciderJournal::new(InMemoryStore::new()))
 }
 
-#[test]
-fn published_signature_vectors_match_the_production_verifier() {
+#[tokio::test]
+async fn published_signature_vectors_match_the_production_verifier() {
     let artifact = fixture();
     for vector in artifact["vectors"].as_array().unwrap() {
         let name = vector["name"].as_str().unwrap();
         let request = FixtureRequest::from_vector(vector);
         let admission = admission(&artifact, vector);
-        let result = admission.verify(&request.as_request());
+        let result = admission.verify(&request.as_request()).await;
         let expected = &vector["expected"];
         match expected["outcome"].as_str().unwrap() {
             "accept" => assert!(result.is_ok(), "{name}: {result:?}"),
@@ -223,8 +276,7 @@ async fn tampered_requests_are_refused_before_nonce_consumption() {
     let invocation = InvocationId {
         value: "fixture-invocation".to_owned(),
     };
-    let key = admission
-        .binding()
+    let key = admitted_binding(&artifact)
         .journal_key(admission.tenant(), &invocation)
         .unwrap();
 
@@ -581,7 +633,8 @@ async fn rejected_provider_response_is_durable_without_upstream_content() {
     proxy.upstream = upstream.into();
     let binding = AdmittedHttpBinding::new(proxy, grant_ref(&artifact), 1).unwrap();
     let journal = DeciderJournal::new(InMemoryStore::new());
-    let admission = admission_for_binding(&artifact, vector, journal.clone(), binding.clone());
+    let admission =
+        admission_for_binding_with_expiry(&artifact, vector, journal.clone(), binding.clone(), 4_000_000_000);
     let claimed = admission.admit(&request.as_request(), 7).await.unwrap();
     let invocation = admitted_invocation(&artifact, &claimed);
     let key = claimed.key().clone();
