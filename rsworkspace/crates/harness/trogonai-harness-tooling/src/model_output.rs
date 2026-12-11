@@ -3,6 +3,7 @@
 use trogonai_harness_text::ModelText;
 use trogonai_harness_types::{ToolName, ToolResultMemory};
 
+use crate::clamp_policy::OutputShape;
 use crate::limits::OutputLimit;
 
 /// A tool result cleared for the model, with whether the cap dropped anything.
@@ -50,13 +51,14 @@ pub struct ModelOutput {
     raw_bytes: usize,
     dropped_bytes: usize,
     was_replaced: bool,
+    was_clamped: bool,
 }
 
 impl ModelOutput {
     /// Prepares one tool's result.
     #[must_use]
     pub fn prepare(tool: &ToolName, raw: &str, limit: OutputLimit) -> Self {
-        Self::from_sanitized(tool, ModelText::sanitized(raw), raw.len(), limit)
+        Self::prepare_shaped(tool, raw, None, limit)
     }
 
     /// Prepares a result that is not known to be text.
@@ -68,6 +70,28 @@ impl ModelOutput {
         Self::from_sanitized(tool, ModelText::from_bytes(raw), raw.len(), limit)
     }
 
+    /// Prepares one tool's result, cutting it by the tool's own shape before
+    /// the cap.
+    ///
+    /// The shape sees the sanitized text, so it never cuts a substitution
+    /// apart. The cap still applies to what the shape kept, so no shape can
+    /// raise the ceiling. Without a shape this is [`Self::prepare`].
+    #[must_use]
+    pub fn prepare_shaped(tool: &ToolName, raw: &str, shape: Option<OutputShape>, limit: OutputLimit) -> Self {
+        let sanitized = ModelText::sanitized(raw);
+        let Some(shaped) = shape.and_then(|shape| shape.apply_clamped(sanitized.as_str())) else {
+            return Self::from_sanitized(tool, sanitized, raw.len(), limit);
+        };
+        let capped = limit.apply_for(tool, shaped);
+        Self {
+            text: capped.text,
+            raw_bytes: raw.len(),
+            dropped_bytes: capped.dropped_bytes,
+            was_replaced: sanitized.was_replaced(),
+            was_clamped: true,
+        }
+    }
+
     fn from_sanitized(tool: &ToolName, sanitized: ModelText<'_>, raw_bytes: usize, limit: OutputLimit) -> Self {
         let was_replaced = sanitized.was_replaced();
         let capped = limit.apply_for(tool, sanitized.into_string());
@@ -76,6 +100,7 @@ impl ModelOutput {
             raw_bytes,
             dropped_bytes: capped.dropped_bytes,
             was_replaced,
+            was_clamped: false,
         }
     }
 
@@ -109,10 +134,16 @@ impl ModelOutput {
         self.text.len()
     }
 
-    /// Whether the cap dropped anything.
+    /// Whether the tool's shape or the cap dropped anything.
     #[must_use]
     pub fn was_truncated(&self) -> bool {
-        self.dropped_bytes > 0
+        self.was_clamped || self.dropped_bytes > 0
+    }
+
+    /// Whether the tool's own shape cut the result.
+    #[must_use]
+    pub(crate) fn was_clamped(&self) -> bool {
+        self.was_clamped
     }
 
     /// Whether the result could not be sent as it was and was described instead.

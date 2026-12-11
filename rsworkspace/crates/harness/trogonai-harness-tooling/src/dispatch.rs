@@ -17,8 +17,9 @@ use trogonai_harness_host::claim_guard::{ClaimWait, GuardError, retain_current};
 use trogonai_harness_host::handoff::{HandoffError, HandoffStore, WorkerClaim};
 
 use trogonai_harness_contracts::{
-    AdmittedToolInvocation, DenialReason, FileMutationTool, PermissionDecision, PermissionDenied, PermissionGate,
-    PermissionMode, ReadTracker, Tool, ToolContext, ToolError, ToolObservations, ToolOutcome, ToolSpec,
+    AdmittedToolInvocation, DenialReason, FileMutationTool, FileRead, PermissionDecision, PermissionDenied,
+    PermissionGate, PermissionMode, ReadCoverage, ReadRecord, ReadTracker, Tool, ToolContext, ToolError,
+    ToolObservations, ToolOutcome, ToolSpec,
 };
 use trogonai_harness_types::{
     DurableToolText, ToolCall, ToolCallId, ToolImage, ToolOutputFragment, ToolReadEvidence, ToolResultMemory,
@@ -32,6 +33,7 @@ use trogonai_harness_host::trace_event;
 use trogonai_harness_permissions::WEB_SEARCH_PERMISSION;
 use trogonai_harness_text::mask_secrets;
 
+use crate::clamp_policy::narrowed_coverage;
 use crate::limits::OutputLimit;
 use crate::model_output::ModelOutput;
 use crate::registry::Registry;
@@ -664,9 +666,6 @@ impl Dispatcher {
         };
         let result = match outcome {
             Ok(outcome) => {
-                if !outcome.is_error {
-                    self.remember_read(&outcome);
-                }
                 let ToolOutcome {
                     content,
                     durable_text,
@@ -674,16 +673,26 @@ impl Dispatcher {
                     output_fragments,
                     is_error,
                     touched_paths,
-                    coverage,
+                    mut coverage,
                     read,
                     observations,
                     artifacts,
                 } = outcome;
                 let durable_text = durable_text.or_else(|| truncated_text(&content, self.limit));
                 let (content, output_fragments) = retain_output_fragments(content, output_fragments, self.limit);
-                let mut output = ModelOutput::prepare(name, &content, self.limit);
+                let mut output =
+                    ModelOutput::prepare_shaped(name, &content, self.registry.output_shape(name), self.limit);
                 if is_error && output.as_str().trim().is_empty() {
                     output = ModelOutput::prepare(name, &empty_failure_message(name), self.limit);
+                }
+                // A read the tool showed whole is no longer whole once the tool's
+                // own shape cut it, and the freshness record must say so before
+                // a later overwrite trusts it.
+                if output.was_clamped() {
+                    coverage = coverage.map(narrowed_coverage);
+                }
+                if !is_error {
+                    self.remember_read(read.as_ref(), coverage);
                 }
                 let output_fragments = if output.as_str() == content {
                     output_fragments
@@ -892,15 +901,20 @@ impl Dispatcher {
     /// A poisoned lock drops the record rather than propagating the panic: the
     /// call itself succeeded, and answering the model with a panic because
     /// another thread died mid-record loses the result as well as the record.
-    fn remember_read(&self, outcome: &ToolOutcome) {
+    fn remember_read(&self, read: Option<&FileRead>, coverage: Option<ReadCoverage>) {
         let Some(tracker) = self.reads.as_ref() else {
             return;
         };
-        let Some((path, record)) = outcome.read_record() else {
+        let (Some(read), Some(coverage)) = (read, coverage) else {
             return;
         };
+        let record = ReadRecord {
+            modified: read.modified,
+            content_hash: read.content_hash,
+            coverage,
+        };
         if let Ok(mut tracker) = tracker.lock() {
-            tracker.record(path, record);
+            tracker.record(read.path.as_path(), record);
         }
     }
 
@@ -911,7 +925,7 @@ impl Dispatcher {
     /// responses its output would have been, so an unmasked error is the same
     /// leak as an unmasked result.
     fn failure(&self, tool: &ToolName, status: ToolStatus, message: String) -> DispatchOutcome {
-        let mut output = ModelOutput::prepare(tool, &message, self.limit);
+        let mut output = ModelOutput::prepare_shaped(tool, &message, self.registry.output_shape(tool), self.limit);
         if output.as_str().trim().is_empty() {
             output = ModelOutput::prepare(tool, &empty_failure_message(tool), self.limit);
         }

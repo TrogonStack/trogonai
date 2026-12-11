@@ -6,6 +6,8 @@ use std::sync::Arc;
 use trogonai_harness_contracts::Tool;
 use trogonai_harness_types::{ToolCall, ToolName};
 
+use crate::clamp_policy::OutputShape;
+
 /// A rejected registration.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RegistryError {
@@ -23,9 +25,19 @@ pub enum RegistryError {
 /// Ordered by name so the advertised tool list, and therefore the prompt prefix,
 /// is byte-identical across runs. That determinism is what makes provider prompt
 /// caching effective and makes a replayed session reproduce.
+///
+/// A tool may carry an [`OutputShape`] chosen by whoever composed the set. It
+/// travels with the tool under its name and leaves with it on removal.
 #[derive(Default, Clone)]
 pub struct Registry {
-    tools: BTreeMap<ToolName, Arc<dyn Tool>>,
+    tools: BTreeMap<ToolName, Registered>,
+}
+
+/// One registered tool and how its results are cut.
+#[derive(Clone)]
+struct Registered {
+    tool: Arc<dyn Tool>,
+    shape: Option<OutputShape>,
 }
 
 impl Registry {
@@ -37,11 +49,21 @@ impl Registry {
 
     /// Adds a tool, refusing to shadow an existing name.
     pub fn register(&mut self, tool: Arc<dyn Tool>) -> Result<(), RegistryError> {
+        self.insert(tool, None)
+    }
+
+    /// Adds a tool whose results are shaped by `shape`, refusing to shadow an
+    /// existing name.
+    pub fn register_shaped(&mut self, tool: Arc<dyn Tool>, shape: OutputShape) -> Result<(), RegistryError> {
+        self.insert(tool, Some(shape))
+    }
+
+    fn insert(&mut self, tool: Arc<dyn Tool>, shape: Option<OutputShape>) -> Result<(), RegistryError> {
         let name = tool.spec().name.clone();
         if self.tools.contains_key(&name) {
             return Err(RegistryError::DuplicateName(name));
         }
-        self.tools.insert(name, tool);
+        self.tools.insert(name, Registered { tool, shape });
         Ok(())
     }
 
@@ -52,8 +74,10 @@ impl Registry {
     /// decision written down rather than a shadowing [`Self::register`] would
     /// refuse. Order is by name, so the replacement is advertised where the
     /// original was.
+    ///
+    /// The tool's output shape leaves with it.
     pub fn remove(&mut self, name: &ToolName) -> Option<Arc<dyn Tool>> {
-        self.tools.remove(name)
+        self.tools.remove(name).map(|registered| registered.tool)
     }
 
     /// Adds a tool, returning the registry, for chained setup.
@@ -62,10 +86,23 @@ impl Registry {
         Ok(self)
     }
 
+    /// Adds a tool whose results are shaped by `shape`, returning the
+    /// registry, for chained setup.
+    pub fn with_shaped(mut self, tool: Arc<dyn Tool>, shape: OutputShape) -> Result<Self, RegistryError> {
+        self.register_shaped(tool, shape)?;
+        Ok(self)
+    }
+
     /// Looks up a tool by the name the model used.
     #[must_use]
     pub fn get(&self, name: &ToolName) -> Option<&Arc<dyn Tool>> {
-        self.tools.get(name)
+        self.tools.get(name).map(|registered| &registered.tool)
+    }
+
+    /// The shape the tool named `name` uses, when its composer chose one.
+    #[must_use]
+    pub fn output_shape(&self, name: &ToolName) -> Option<OutputShape> {
+        self.tools.get(name).and_then(|registered| registered.shape)
     }
 
     /// Whether the tool registered under this name declares its calls a change to a file.
@@ -121,7 +158,7 @@ impl Registry {
     /// particular host and policy would advertise. A caller rendering progress
     /// has to recognise a label from a tool it would never offer again.
     pub fn tools(&self) -> impl Iterator<Item = &Arc<dyn Tool>> {
-        self.tools.values()
+        self.tools.values().map(|registered| &registered.tool)
     }
 }
 
