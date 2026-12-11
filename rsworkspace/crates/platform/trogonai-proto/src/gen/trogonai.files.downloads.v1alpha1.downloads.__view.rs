@@ -466,6 +466,10 @@ impl ::serde::Serialize for IssueFileDownloadRequestOwnedView {
 /// valid until expires_at, for at most five minutes, and is single use.
 #[derive(Clone, Debug, Default)]
 pub struct IssueFileDownloadResponseView<'a> {
+    /// A compact JWS carrying the bounded claims of ADR#0108 section 10. The
+    /// 16 KiB ceiling matches the platform's JWT-SVID bound and accommodates the
+    /// ticket's 1 KiB file name, 2 KiB audience, and base64url expansion.
+    ///
     /// Field 1: `ticket`
     pub ticket: &'a str,
     /// Field 2: `expires_at`
@@ -749,6 +753,10 @@ impl IssueFileDownloadResponseOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
+    /// A compact JWS carrying the bounded claims of ADR#0108 section 10. The
+    /// 16 KiB ceiling matches the platform's JWT-SVID bound and accommodates the
+    /// ticket's 1 KiB file name, 2 KiB audience, and base64url expansion.
+    ///
     /// Field 1: `ticket`
     #[must_use]
     pub fn ticket(&self) -> &'_ str {
