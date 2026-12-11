@@ -2,8 +2,8 @@
 
 use buffa::Enumeration as _;
 use trogon_sealing::{
-    AadLayout, DataKey, EventType, Generation, NatsMessageId, OpenError, Opener, SealedEnvelope,
-    SealingContext, StoredSubject, StreamName,
+    AadLayout, DataKey, EventType, Generation, NatsMessageId, OpenError, Opener, SealedEnvelope, SealingContext,
+    StoredSubject, StreamName,
 };
 use trogonai_proto::key_custody::v1alpha1::KeyRef;
 use trogonai_proto::sealing::v1::{

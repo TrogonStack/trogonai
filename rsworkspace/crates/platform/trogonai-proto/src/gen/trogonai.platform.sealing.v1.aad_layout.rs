@@ -15,6 +15,10 @@ pub enum AadLayout {
     AAD_LAYOUT_KV_RECORD = 2i32,
     AAD_LAYOUT_CLAIM_BLOB = 3i32,
     AAD_LAYOUT_OBJECT = 4i32,
+    /// ADR 0095 token sets, sealed by the Secrets Service under its token-set
+    /// series. It is a wire value only; the whole-object opener has no token-set
+    /// context.
+    AAD_LAYOUT_TOKEN_SET = 5i32,
 }
 impl AadLayout {
     ///Idiomatic alias for [`Self::AAD_LAYOUT_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -32,6 +36,9 @@ impl AadLayout {
     ///Idiomatic alias for [`Self::AAD_LAYOUT_OBJECT`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Object: Self = Self::AAD_LAYOUT_OBJECT;
+    ///Idiomatic alias for [`Self::AAD_LAYOUT_TOKEN_SET`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const TokenSet: Self = Self::AAD_LAYOUT_TOKEN_SET;
 }
 impl ::core::default::Default for AadLayout {
     fn default() -> Self {
@@ -132,6 +139,7 @@ impl ::buffa::Enumeration for AadLayout {
             2i32 => ::core::option::Option::Some(Self::AAD_LAYOUT_KV_RECORD),
             3i32 => ::core::option::Option::Some(Self::AAD_LAYOUT_CLAIM_BLOB),
             4i32 => ::core::option::Option::Some(Self::AAD_LAYOUT_OBJECT),
+            5i32 => ::core::option::Option::Some(Self::AAD_LAYOUT_TOKEN_SET),
             _ => ::core::option::Option::None,
         }
     }
@@ -145,6 +153,7 @@ impl ::buffa::Enumeration for AadLayout {
             Self::AAD_LAYOUT_KV_RECORD => "AAD_LAYOUT_KV_RECORD",
             Self::AAD_LAYOUT_CLAIM_BLOB => "AAD_LAYOUT_CLAIM_BLOB",
             Self::AAD_LAYOUT_OBJECT => "AAD_LAYOUT_OBJECT",
+            Self::AAD_LAYOUT_TOKEN_SET => "AAD_LAYOUT_TOKEN_SET",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -162,6 +171,9 @@ impl ::buffa::Enumeration for AadLayout {
                 ::core::option::Option::Some(Self::AAD_LAYOUT_CLAIM_BLOB)
             }
             "AAD_LAYOUT_OBJECT" => ::core::option::Option::Some(Self::AAD_LAYOUT_OBJECT),
+            "AAD_LAYOUT_TOKEN_SET" => {
+                ::core::option::Option::Some(Self::AAD_LAYOUT_TOKEN_SET)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -172,6 +184,7 @@ impl ::buffa::Enumeration for AadLayout {
             Self::AAD_LAYOUT_KV_RECORD,
             Self::AAD_LAYOUT_CLAIM_BLOB,
             Self::AAD_LAYOUT_OBJECT,
+            Self::AAD_LAYOUT_TOKEN_SET,
         ]
     }
 }

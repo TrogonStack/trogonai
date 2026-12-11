@@ -583,6 +583,7 @@ pub enum AadLayout {
     KvRecord,
     ClaimBlob,
     Object,
+    TokenSet,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -600,6 +601,7 @@ impl AadLayout {
             Self::KvRecord => "trogon/sealing/kv-record/v1",
             Self::ClaimBlob => "trogon/sealing/claim-blob/v1",
             Self::Object => "trogon/sealing/object/v1",
+            Self::TokenSet => "trogon/sealing/token-set/v1",
         }
     }
 
@@ -609,6 +611,7 @@ impl AadLayout {
             Self::KvRecord => wire::AadLayout::KvRecord,
             Self::ClaimBlob => wire::AadLayout::ClaimBlob,
             Self::Object => wire::AadLayout::Object,
+            Self::TokenSet => wire::AadLayout::TokenSet,
         }
         .into()
     }
@@ -623,6 +626,7 @@ impl TryFrom<EnumValue<wire::AadLayout>> for AadLayout {
             EnumValue::Known(wire::AadLayout::AAD_LAYOUT_KV_RECORD) => Ok(Self::KvRecord),
             EnumValue::Known(wire::AadLayout::AAD_LAYOUT_CLAIM_BLOB) => Ok(Self::ClaimBlob),
             EnumValue::Known(wire::AadLayout::AAD_LAYOUT_OBJECT) => Ok(Self::Object),
+            EnumValue::Known(wire::AadLayout::AAD_LAYOUT_TOKEN_SET) => Ok(Self::TokenSet),
             EnumValue::Known(wire::AadLayout::AAD_LAYOUT_UNSPECIFIED) => Err(AadLayoutError::Unspecified),
             EnumValue::Unknown(number) => Err(AadLayoutError::Unknown(number)),
         }
