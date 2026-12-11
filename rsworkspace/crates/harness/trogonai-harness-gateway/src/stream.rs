@@ -9,7 +9,7 @@ use crate::replay::{ReplayBuilder, TextBoundary};
 use crate::stream_trace::{StreamDiagnostics, StreamStateAnomaly};
 use serde_json::{Map, Value};
 use trogonai_harness_contracts::gateway::ProviderReplayError;
-use trogonai_harness_contracts::provider::{ProviderError, StreamEvent, is_quota_exhausted_code};
+use trogonai_harness_contracts::provider::{ProviderError, StreamEvent, names_quota_exhaustion};
 use trogonai_harness_text::boundary::prefix_by_bytes;
 use trogonai_harness_text::serialized_equal;
 use trogonai_harness_types::chat::{ArgumentIntegrity, ProviderReplay};
@@ -1009,20 +1009,21 @@ fn failure_objects(root: &Map<String, Value>) -> Vec<&Map<String, Value>> {
 fn provider_failure_cause(root: &Map<String, Value>) -> Option<ProviderFailureCause> {
     let objects = failure_objects(root);
     for object in &objects {
-        for key in ["code", "type"] {
-            if object.get(key).and_then(Value::as_str).is_some_and(|code| {
-                is_quota_exhausted_code(code)
-                    || matches!(
-                        code,
+        if names_quota_exhaustion(object)
+            || ["code", "type"].into_iter().any(|key| {
+                matches!(
+                    object.get(key).and_then(Value::as_str),
+                    Some(
                         "invalid_request_error"
                             | "invalid_request"
                             | "authentication_error"
                             | "permission_error"
                             | "context_length_exceeded"
                     )
-            }) {
-                return Some(ProviderFailureCause::NonRetryable);
-            }
+                )
+            })
+        {
+            return Some(ProviderFailureCause::NonRetryable);
         }
     }
     for object in &objects {

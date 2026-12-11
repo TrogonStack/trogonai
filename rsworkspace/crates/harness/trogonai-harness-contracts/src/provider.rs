@@ -550,7 +550,7 @@ impl ProviderError {
         if status == 429
             && serde_json::from_str::<serde_json::Value>(&message)
                 .ok()
-                .is_some_and(|value| names_quota_exhaustion(&value))
+                .is_some_and(|value| refusal_names_quota_exhaustion(&value))
         {
             Self::QuotaExhausted
         } else {
@@ -594,18 +594,37 @@ const QUOTA_EXHAUSTED_CODES: &[&str] = &[
     "enforced_spend_limit_reached",
 ];
 
-/// Whether a provider error code says the account is out of quota rather than busy.
+/// Whether one provider error object says the account is out of quota rather
+/// than busy: by its `code` or `type`, or by Anthropic's `details.error_code`.
+///
+/// Both an HTTP refusal and an error inside an open stream are judged by this,
+/// so a spend cap ends the turn whichever way it arrives.
 #[must_use]
-pub fn is_quota_exhausted_code(code: &str) -> bool {
-    QUOTA_EXHAUSTED_CODES.contains(&code)
+pub fn names_quota_exhaustion(error: &serde_json::Map<String, serde_json::Value>) -> bool {
+    ["code", "type"]
+        .into_iter()
+        .filter_map(|key| error.get(key)?.as_str())
+        .chain(detail_error_code(error))
+        .any(|code| QUOTA_EXHAUSTED_CODES.contains(&code))
 }
 
-fn names_quota_exhaustion(value: &serde_json::Value) -> bool {
-    structured_error_code(value).is_some_and(is_quota_exhausted_code)
-        || value
-            .pointer("/error/details/error_code")
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(is_quota_exhausted_code)
+/// An HTTP refusal's explicit code keeps authority over nested words; only
+/// the detail code Anthropic adds beside its generic `rate_limit_error` type
+/// is read on top of it.
+fn refusal_names_quota_exhaustion(value: &serde_json::Value) -> bool {
+    structured_error_code(value)
+        .into_iter()
+        .chain(
+            value
+                .get("error")
+                .and_then(serde_json::Value::as_object)
+                .and_then(detail_error_code),
+        )
+        .any(|code| QUOTA_EXHAUSTED_CODES.contains(&code))
+}
+
+fn detail_error_code(error: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
+    error.get("details")?.get("error_code")?.as_str()
 }
 
 fn structured_error_code(value: &serde_json::Value) -> Option<&str> {
