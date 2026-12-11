@@ -778,11 +778,13 @@ fn scope_subset(granted: &[ProviderScope], allowed: &[ProviderScope]) -> bool {
 
 fn person_principal(owner: &ConnectionOwner) -> Result<Option<&PrincipalId>, IngressAdmissionError> {
     match owner.owner.as_ref() {
-        Some(trogonai_proto::connections::types::v1alpha1::connection_owner::Owner::Person(person)) => person
-            .principal_id
-            .as_option()
-            .map(Some)
-            .ok_or(IngressAdmissionError::NotPermitted),
+        Some(trogonai_proto::connections::types::v1alpha1::connection_owner::Owner::Person(person)) => {
+            let principal = person.principal_id.as_option();
+            if principal.is_none() {
+                return Err(IngressAdmissionError::NotPermitted);
+            }
+            Ok(principal)
+        }
         Some(_) => Ok(None),
         None => Err(IngressAdmissionError::NotPermitted),
     }
