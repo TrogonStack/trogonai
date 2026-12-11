@@ -85,7 +85,7 @@ impl RelayTransport for HttpsRelayTransport {
         if !request.body().is_empty() {
             builder = builder.body(request.body().to_vec());
         }
-        let response = builder.send().await.map_err(RelayTransportError::Request)?;
+        let mut response = builder.send().await.map_err(RelayTransportError::Request)?;
         let status = response.status().as_u16();
         if response
             .content_length()
@@ -98,11 +98,14 @@ impl RelayTransport for HttpsRelayTransport {
             .iter()
             .map(|(name, value)| (name.as_str().to_owned(), value.as_bytes().to_vec()))
             .collect();
-        let body = response.bytes().await.map_err(RelayTransportError::Request)?;
-        if body.len() > MAX_RELAY_RESPONSE_BYTES {
-            return Err(RelayTransportError::ResponseTooLarge);
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(RelayTransportError::Request)? {
+            if body.len().saturating_add(chunk.len()) > MAX_RELAY_RESPONSE_BYTES {
+                return Err(RelayTransportError::ResponseTooLarge);
+            }
+            body.extend_from_slice(&chunk);
         }
-        Ok(RelayFetchResponse::new(status, headers, body.to_vec()))
+        Ok(RelayFetchResponse::new(status, headers, body))
     }
 }
 
@@ -119,3 +122,6 @@ pub enum RelayTransportError {
     #[error("the relay response exceeded the finite profile bound")]
     ResponseTooLarge,
 }
+
+#[cfg(test)]
+mod tests;
