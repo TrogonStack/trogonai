@@ -1246,10 +1246,12 @@ pub struct SealingLeaseGrant {
         ::buffa_types::google::protobuf::Duration,
         ::buffa::Inline<::buffa_types::google::protobuf::Duration>,
     >,
-    /// The issuer's bucket-wide applied position in SEALING_KEY_INVALIDATIONS.
-    /// Start at the stream's last sequence once the watch has caught up through
-    /// it, then advance to the highest applied revision. The holder requires
-    /// this position to be at least its watermark for the granted series.
+    /// The greater of the fixed catch-up boundary and the issuer's highest
+    /// applied invalidation revision for the granted series. A fresh issuer
+    /// process with an empty key cache fixes the boundary at the
+    /// SEALING_KEY_INVALIDATIONS stream's last sequence covered by initial
+    /// watch catch-up. Later entries and watch resumes leave that boundary fixed.
+    /// The holder requires this revision to be at least its series watermark.
     ///
     /// Field 6: `issuer_invalidation_revision`
     #[serde(

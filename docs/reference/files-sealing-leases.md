@@ -88,7 +88,7 @@ before adding one to the wire.
 | `data_key` | The 32-byte derived data key for this generation. |
 | `seal` or `open` | Must match the request arm. The seal holder requires `reserved_units == requested_units` before using the grant and can spend those units once before its deadline. The seal arm retains the 32-byte `naming_key` for ADR 0083 Decision 4 compatibility. Files names objects by delivery under ADR 0108 Decision 7 and leaves that key unused for naming. The open arm is empty. |
 | `lifetime` | A duration between 54 and 60 seconds inclusive. It is jittered and capped by the issuer's cached entry, which expires within 60 seconds of provider unwrap. The issuer unwraps again if fewer than 54 seconds remain. The holder computes its deadline from request send time using a monotonic clock. Receipt, retry and cache access never extend it. |
-| `issuer_invalidation_revision` | The issuer's bucket-wide applied position. This revision check passes when the position is greater than or equal to the holder's last applied revision for the granted series. |
+| `issuer_invalidation_revision` | The greater of the issuer's fixed initial catch-up boundary and its highest applied invalidation revision for the granted series. The holder requires this revision to be at least its own applied revision for that series. |
 | `bucket_cutover_at` | Required nonzero positive timestamp recording the Files store's sealing-required start. Files never falls back to plaintext. |
 
 An xkv1 box is 45–147,456 bytes, including 44 bytes of framing and
@@ -124,18 +124,39 @@ They retain the highest applied revision per series, start with
 the grant's invalidation revision when it is greater than or equal to that
 series watermark, which starts at zero.
 
-The issuer uses the `SEALING_KEY_INVALIDATIONS` stream's last sequence as its
-catch-up boundary. It waits to issue grants until its watch has caught up
-through that boundary. The boundary becomes its initial bucket-wide applied
-position. The issuer applies entries in stream order and advances the position
-after the entry's eviction, including when its value is undecodable. The stream
-last sequence stays monotonic within the same bucket history, even if a
-series entry expires before an issuer restart. This lets a restarted issuer
-demonstrate that it has caught up without lowering its advertised position
-for an expired series. The one-hour invalidation history outlasts the
-sixty-second lease deadline. The holder's per-series comparison still
-rejects any grant from an issuer that is behind an invalidation the holder
-applied, preserving ADR 0083 Decision 7.
+A fresh issuer process starts with an empty key cache and uses
+`watch_with_history`. After initial watch catch-up it captures the
+invalidation stream's last sequence as its fixed boundary. The issuer waits
+for the watch to catch up through that captured sequence before issuing
+leases. Each grant advertises the greater of that boundary and the highest
+revision the issuer applied for the granted series. Applying an entry means
+evicting that series' cached keys, including when the value is undecodable.
+Skipped entries give the issuer no eviction evidence for the skipped series.
+
+For example, the issuer fixes its boundary at revision 100. The stream then
+stores `r1(S)` at 101, `r2(T)` at 102 and `r3(S)` at 103. A holder applies
+`r1(S)`. The issuer's lagging watch skips `r1(S)` because the history-one
+bucket retains `r3(S)` for that series.
+
+| Issuer has applied | Revision advertised for S | Holder's check with S watermark 101 |
+| --- | --- | --- |
+| `r2(T)` | 100 | Rejects the grant. Applying T's invalidation proves no eviction for S. |
+| `r3(S)` | 103 | Passes the revision check after the issuer evicts S's cached keys. |
+
+The issuer pauses new grants while the watch is unavailable. On reconnect
+within the same process, it resumes via `watch_from_revision` using its watch
+cursor. Its initial boundary and per-series applied revisions survive the
+reconnect. A later watch entry or stream sequence never raises the initial
+boundary. The holder rejects a grant when both the issuer's boundary and its
+applied revision for that series precede the holder's watermark, as required
+by ADR 0083 Decision 7.
+
+Only a new issuer process with an empty key cache can establish a new
+boundary, again after initial watch catch-up. The stream's last sequence stays
+monotonic within the same bucket history, even after an entry for a series
+expires. The new boundary keeps the advertised revision from falling behind
+a holder's watermark for an expired entry. The new process can use that
+boundary because it has no cached key from before the catch-up.
 
 A holder without a current watch takes no new lease and serves existing
 leases only up to their original deadlines, keyed by `DataKeyRef` and the
@@ -146,8 +167,10 @@ seconds at p99 per holder from entry storage to eviction. The deadline is the
 backstop.
 
 Revisions only compare within the same bucket history. Following a bucket
-recreation or a lost watch history, a holder must drop cached keys and
-re-establish authoritative watch state before taking a new lease.
+recreation or a loss of watch history, a holder must drop cached keys and
+re-establish authoritative watch state before taking a new lease. An issuer
+that cannot resume its watch within the same bucket history must restart with
+an empty key cache to establish a new boundary.
 
 ## Deployment inputs
 
