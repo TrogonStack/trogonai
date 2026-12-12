@@ -2,7 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import matter from "gray-matter";
 import type { MarkdownRenderer } from "vitepress";
+import { parse as parseYaml } from "yaml";
 import { z } from "zod";
+import { RELEASE_COMPONENTS, RELEASE_COMPONENT_LABELS } from "./theme/releaseComponents";
+import { compareReleaseNotes, parseReleaseNote, type ReleaseNote } from "./theme/releaseNote";
+import { compareVersions } from "./theme/releaseVersion";
 
 const AdrFrontmatter = z.object({
   number: z.string().regex(/^\d{4}$/),
@@ -287,4 +291,60 @@ export function linkRepositoryFiles(md: MarkdownRenderer, rootDir: string, ref: 
       }
     }
   });
+}
+
+export function parseReleaseMarkdown(source: string, relativePath: string, markdown: string): ReleaseNote {
+  // YAML 1.2 keeps dates as strings so an impossible day cannot roll over before validation.
+  const { data } = matter(markdown, { engines: { yaml: (text: string) => parseYaml(text) } });
+  return parseReleaseNote(source, relativePath, data.release);
+}
+
+export async function readReleaseNotes(rootDir: string): Promise<ReleaseNote[]> {
+  const releasesDir = path.join(rootDir, "releases");
+  const entries = await fs.promises.readdir(releasesDir, { withFileTypes: true });
+  const notes: ReleaseNote[] = [];
+
+  for (const entry of entries.filter((candidate) => candidate.isDirectory())) {
+    const versions = await fs.promises.readdir(path.join(releasesDir, entry.name), { withFileTypes: true });
+
+    for (const version of versions.filter((candidate) => candidate.isDirectory() && candidate.name.startsWith("v"))) {
+      const filePath = path.join(releasesDir, entry.name, version.name, "index.md");
+
+      if (!fs.existsSync(filePath)) {
+        continue;
+      }
+
+      const relativePath = `releases/${entry.name}/${version.name}/index.md`;
+      notes.push(parseReleaseMarkdown(filePath, relativePath, fs.readFileSync(filePath, "utf-8")));
+    }
+  }
+
+  return notes.sort(compareReleaseNotes);
+}
+
+/**
+ * One collapsible entry per release component, which is the tag prefix in `<component>@v<version>`,
+ * holding its versions newest first. The first component starts open; VitePress opens any other
+ * one when the current page is among its versions.
+ */
+export function toReleaseSidebarGroups(notes: ReleaseNote[]) {
+  const components = RELEASE_COMPONENTS.filter((component) => notes.some((note) => note.component === component));
+
+  if (components.length === 0) {
+    return [];
+  }
+
+  return [
+    {
+      text: "Release notes",
+      items: components.map((component, index) => ({
+        text: RELEASE_COMPONENT_LABELS[component],
+        collapsed: index > 0,
+        items: notes
+          .filter((note) => note.component === component)
+          .sort((left, right) => compareVersions(right.version, left.version))
+          .map((note) => ({ text: `v${note.version}`, link: note.url, docFooterText: note.title })),
+      })),
+    },
+  ];
 }

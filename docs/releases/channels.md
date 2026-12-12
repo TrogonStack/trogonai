@@ -1,36 +1,35 @@
 # Release channels
 
-Channels make the risk of an upgrade visible before you install it. A release
-belongs to one channel at a time, and promotion should preserve the same
-version identity across channels.
+Your channel determines when you receive updates. Check the [launch stage](/releases/launch-stages)
+to see whether a feature has production support.
 
-## Stable
+## Releases
 
-Stable is the default channel for production workloads. It should contain a
-version with published notes, a documented upgrade path, and the checks needed
-for the supported deployment targets.
+Each component releases on its own version. A release is tagged
+`<component>@v<version>`, such as `acp-nats-stdio@v0.1.0`, and its GitHub
+release has the same name. The release note on this site uses that tag too, so
+one name finds a release everywhere. A published tag never moves.
 
-## Preview
+| Component | Tag |
+| --- | --- |
+| TrogonAI Agent | `trogonai-agent@v<version>` |
+| ACP NATS stdio | `acp-nats-stdio@v<version>` |
 
-Preview is for features that are complete enough to exercise but still need
-feedback across more environments. Preview notes should call out known limits,
-possible contract changes, and the point at which a feature is expected to move
-to Stable.
+## Agent updates
 
-## Nightly
+Stable is the default for TrogonAI Agent. The updater looks for the highest
+`trogonai-agent@v<version>` tag and checks that its GitHub release is published
+and stable. A newer release of another component has no effect on agent updates.
 
-Nightly tracks the latest automated build. It is useful for contributors and
-integration environments that need early visibility, but it is not a support
-or compatibility promise.
+The agent's Dev setting is for local upgrade tests. There is no published
+agent canary feed.
 
-## Promotion checklist
+## Canary images
 
-Before moving a version to a broader channel, the release record should answer:
+For services that publish container images, `canary` tracks builds from `main`.
+Pull `ghcr.io/trogonstack/images/trogonai/<service>:canary` to try the newest
+published build. Use the full commit SHA as the image tag to run that same
+build again.
 
-1. Which exact commit and artifacts does the version contain?
-2. Which checks passed, and which remain unverified?
-3. Are migrations, rollback steps, and compatibility changes documented?
-4. Which deployment targets and runtime paths are covered?
-
-Channel labels communicate intent. They do not replace the evidence recorded in
-the release note.
+Canary builds carry no support commitment. The release notes cover versioned
+releases. See [Unreleased](/releases/unreleased) for changes on `main`.

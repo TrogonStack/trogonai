@@ -6,7 +6,7 @@ product:
   name: Connectors
   tagline: Let agents hear from and act in the tools your team already uses.
   order: 1
-  status: available
+  status: public_preview
   icon: plug
   color: "#6F4CFF"
 guarantees:
@@ -115,9 +115,10 @@ restarted agent misses nothing.
 
 ## Google Chat events through Pub/Sub {#google-chat}
 
-In the preview, mention your Chat app in a space it has joined. Google Chat
-publishes the interaction to a Cloud Pub/Sub topic. The gateway pulls from
-your subscription and stores the event in JetStream for consumers.
+When you mention a Chat app in a space it has joined, Google Chat publishes
+the interaction to a Cloud Pub/Sub topic. The gateway pulls from your
+subscription and stores the event in JetStream. Live delivery testing is in
+progress.
 
 ```text
 Google Chat app → Cloud Pub/Sub → TrogonAI gateway → JetStream
@@ -125,7 +126,7 @@ Google Chat app → Cloud Pub/Sub → TrogonAI gateway → JetStream
 
 For example, with a subject prefix of `google-pubsub-chat`, subscribe to
 `google-pubsub-chat.message` to receive the interaction payload. The event
-includes the space and message that triggered it. [Google Chat Events Preview](/product/connectors/google-chat)
+includes the space and message that triggered it. [Google Chat events](/product/connectors/google-chat)
 
 ## Every provider proves itself differently
 
@@ -171,14 +172,16 @@ connector:
   category: Developer tools
   icon: github # a https://simpleicons.org slug; omit it and set color for a monogram tile
   capabilities:
-    events: available # available, preview or planned
+    events: public_preview # a launch stage, in_progress or planned
     actions: planned
 ---
 ```
 
-The build fails on an unknown category, icon slug or capability, so a typo
-never ships a broken card. To build a connector rather than list one, see
-[Add a Connector Provider](/how-to/add-a-connector-provider).
+Each capability takes a [launch stage](/releases/launch-stages), written in
+snake case such as `public_preview`, or the roadmap label `in_progress` or
+`planned`. The build fails on an unknown category, icon slug, capability or
+status, so a typo never ships a broken card. To build a connector rather than
+list one, see [Add a Connector Provider](/how-to/add-a-connector-provider).
 
 ## Learn more
 

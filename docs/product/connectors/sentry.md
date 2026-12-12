@@ -6,7 +6,7 @@ connector:
   category: Observability
   icon: sentry
   capabilities:
-    events: available
+    events: public_preview
 ---
 
 <ConnectorHeader />

@@ -59,7 +59,8 @@ const area = computed(() => {
   line-height: 1.4;
 }
 
-.product-header__status.is-preview {
+.product-header__status.is-public_preview,
+.product-header__status.is-private_preview {
   background: var(--vp-c-brand-soft);
   color: var(--vp-c-brand-1);
 }
@@ -69,6 +70,7 @@ const area = computed(() => {
   color: color-mix(in srgb, #f59e0b 70%, var(--vp-c-text-1));
 }
 
+.product-header__status.is-deprecated,
 .product-header__status.is-planned {
   color: var(--vp-c-text-3);
 }

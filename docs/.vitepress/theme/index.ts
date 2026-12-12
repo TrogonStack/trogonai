@@ -21,6 +21,8 @@ import ProductHeader from "./ProductHeader.vue";
 import ProductOverview from "./ProductOverview.vue";
 import ProtocolMap from "./ProtocolMap.vue";
 import ProtocolOverview from "./ProtocolOverview.vue";
+import ReleaseHeader from "./ReleaseHeader.vue";
+import ReleaseIndex from "./ReleaseIndex.vue";
 import ScheduleFlow from "./ScheduleFlow.vue";
 import ScheduleLifecycle from "./ScheduleLifecycle.vue";
 import ScheduleStrategies from "./ScheduleStrategies.vue";
@@ -56,6 +58,8 @@ export default {
     app.component("ProductOverview", ProductOverview);
     app.component("ProtocolMap", ProtocolMap);
     app.component("ProtocolOverview", ProtocolOverview);
+    app.component("ReleaseHeader", ReleaseHeader);
+    app.component("ReleaseIndex", ReleaseIndex);
     app.component("ScheduleFlow", ScheduleFlow);
     app.component("ScheduleLifecycle", ScheduleLifecycle);
     app.component("ScheduleStrategies", ScheduleStrategies);

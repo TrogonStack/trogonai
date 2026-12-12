@@ -6,7 +6,7 @@ connector:
   category: Productivity
   color: "#0078D4"
   capabilities:
-    events: available
+    events: public_preview
 ---
 
 <ConnectorHeader />

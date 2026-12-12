@@ -5,10 +5,13 @@ import {
   readGlossaryRecords,
   linkRepositoryFiles,
   readProductAreaRecords,
+  readReleaseNotes,
   toAdrSidebarItem,
   toGlossarySidebarGroups,
   toProductNavItem,
+  toReleaseSidebarGroups,
 } from "./helpers";
+import { parseReleaseNote } from "./theme/releaseNote";
 
 const base = process.env.DOCS_BASE ?? "/";
 
@@ -16,6 +19,7 @@ export default async () => {
   const rootDir = fileURLToPath(new URL("..", import.meta.url));
   const adrRecords = await readAdrRecords(rootDir);
   const glossaryRecords = await readGlossaryRecords(rootDir);
+  const releaseNotes = await readReleaseNotes(rootDir);
   const productItems = [
     { text: "Overview", link: "/product/" },
     ...(await readProductAreaRecords(rootDir)).map(toProductNavItem),
@@ -33,6 +37,15 @@ export default async () => {
       config: (md) => linkRepositoryFiles(md, rootDir, "main"),
     },
     head: [["link", { rel: "icon", href: `${base}brand/logo@500x500.png` }]],
+    transformPageData(pageData) {
+      if (pageData.relativePath.startsWith("releases/")) {
+        pageData.frontmatter.pageClass = "releases-page";
+      }
+      // A release note's title and description come from its frontmatter, so the note never repeats them.
+      if (!/^releases\/[^/]+\/v[^/]+\/index\.md$/.test(pageData.relativePath)) return;
+      const note = parseReleaseNote(pageData.relativePath, pageData.relativePath, pageData.frontmatter.release);
+      return { title: note.title, description: note.summary };
+    },
     themeConfig: {
       logo: "/brand/logo@500x500.png",
       search: {
@@ -61,10 +74,13 @@ export default async () => {
             text: "Releases",
             items: [
               { text: "Overview", link: "/releases/" },
+              { text: "Launch stages", link: "/releases/launch-stages" },
               { text: "Release channels", link: "/releases/channels" },
               { text: "Unreleased", link: "/releases/unreleased" },
+              { text: "Write a release note", link: "/releases/write-a-release-note" },
             ],
           },
+          ...toReleaseSidebarGroups(releaseNotes),
         ],
         "/adr/": [
           {

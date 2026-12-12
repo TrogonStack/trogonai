@@ -2,16 +2,14 @@
 import { computed, ref } from "vue";
 import { withBase } from "vitepress";
 import BrandTile from "./BrandTile.vue";
-import { STATUS_LABELS } from "./connectorLabels";
 import { type CapabilityKind, type Connector, data } from "./connectors.data";
+import { PRODUCT_STATUS_LABELS, compareProductStatus } from "./productStatus";
 
 const props = withDefaults(defineProps<{ filters?: boolean; limit?: number; capability?: CapabilityKind }>(), {
   filters: true,
   limit: undefined,
   capability: undefined,
 });
-
-const STATUS_RANK = { available: 0, preview: 1, planned: 2 } as const;
 
 // With `capability`, the gallery lists only connectors that declare it and shows that capability's status.
 const connectors = computed<Connector[]>(() => {
@@ -21,7 +19,7 @@ const connectors = computed<Connector[]>(() => {
       const match = connector.capabilities.find((capability) => capability.kind === props.capability);
       return match ? [{ ...connector, status: match.status }] : [];
     })
-    .sort((left, right) => STATUS_RANK[left.status] - STATUS_RANK[right.status] || left.name.localeCompare(right.name));
+    .sort((left, right) => compareProductStatus(left.status, right.status) || left.name.localeCompare(right.name));
 });
 
 const ALL = "All";
@@ -65,7 +63,7 @@ function compareCategory(left: string, right: string) {
             <span class="connector-row__name">{{ connector.name }}</span>
             <span class="connector-row__summary">{{ connector.summary }}</span>
           </span>
-          <span :class="['connector-row__status', `is-${connector.status}`]">{{ STATUS_LABELS[connector.status] }}</span>
+          <span :class="['connector-row__status', `is-${connector.status}`]">{{ PRODUCT_STATUS_LABELS[connector.status] }}</span>
         </a>
       </li>
     </ul>
@@ -176,11 +174,13 @@ function compareCategory(left: string, right: string) {
   background: var(--vp-c-bg);
 }
 
-.connector-row__status.is-preview {
+.connector-row__status.is-public_preview,
+.connector-row__status.is-private_preview {
   background: var(--vp-c-brand-soft);
   color: var(--vp-c-brand-1);
 }
 
+.connector-row__status.is-deprecated,
 .connector-row__status.is-planned {
   color: var(--vp-c-text-3);
 }

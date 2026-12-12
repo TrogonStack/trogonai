@@ -6,7 +6,7 @@ connector:
   category: Observability
   color: "#F25533"
   capabilities:
-    events: available
+    events: public_preview
 ---
 
 <ConnectorHeader />

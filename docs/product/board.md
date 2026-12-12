@@ -8,7 +8,7 @@ product:
   name: Board
   tagline: Track issues, hand work to an agent, and review the result in one thread.
   order: 9
-  status: preview
+  status: public_preview
   icon: layout-list
   color: "#2563EB"
 ---

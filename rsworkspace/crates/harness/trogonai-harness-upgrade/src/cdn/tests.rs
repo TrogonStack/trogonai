@@ -72,3 +72,24 @@ fn a_host_without_a_slug_still_resolves_the_published_origin() {
     assert_eq!(platform_for("windows", "x86_64"), None);
     assert_eq!(CdnBase::resolve(None).as_str(), CDN_BASE);
 }
+
+#[test]
+fn a_published_asset_is_addressed_the_way_github_spells_a_component_tag() {
+    assert_eq!(
+        CdnBase::published().asset_url("trogonai-agent@v1.2.3", "trogonai-linux-x86_64.tar.gz"),
+        "https://github.com/TrogonStack/trogonai/releases/download/trogonai-agent%40v1.2.3/trogonai-linux-x86_64.tar.gz"
+    );
+}
+
+#[test]
+fn a_loopback_asset_is_addressed_by_the_reference_as_written() {
+    let base = CdnBase::from_override("http://127.0.0.1:43123").expect("a loopback origin");
+    assert_eq!(
+        base.asset_url("trogonai-agent@v1.2.3", "trogonai.tar.gz"),
+        "http://127.0.0.1:43123/trogonai-agent@v1.2.3/trogonai.tar.gz"
+    );
+    assert_eq!(
+        base.asset_url("dev/0123456789abcdef", "trogonai.tar.gz"),
+        "http://127.0.0.1:43123/dev/0123456789abcdef/trogonai.tar.gz"
+    );
+}

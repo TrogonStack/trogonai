@@ -6,7 +6,7 @@ connector:
   category: Productivity
   icon: linear
   capabilities:
-    events: available
+    events: public_preview
     actions: planned
 ---
 

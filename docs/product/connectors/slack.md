@@ -6,7 +6,7 @@ connector:
   category: Communication
   icon: slack
   capabilities:
-    events: available
+    events: public_preview
     channel: planned
 ---
 

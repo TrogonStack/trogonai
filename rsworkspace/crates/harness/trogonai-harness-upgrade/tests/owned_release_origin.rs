@@ -15,6 +15,31 @@ use trogonai_harness_upgrade::{CdnBase, UpgradeError, fetch_target};
 
 const REPO: &str = "https://github.com/TrogonStack/trogonai";
 const API: &str = "https://api.github.com/repos/TrogonStack/trogonai";
+const RELEASE_TAGS: &str = "https://api.github.com/repos/TrogonStack/trogonai/git/matching-refs/tags/trogonai-agent@v";
+
+fn agent_tag(version: &str) -> String {
+    format!("trogonai-agent@v{version}")
+}
+
+/// Where GitHub says a release asset lives, which percent-encodes the `@` of a component tag.
+fn download_url(tag: &str, name: &str) -> String {
+    format!("{REPO}/releases/download/{}/{name}", tag.replace('@', "%40"))
+}
+
+fn tag_refs(tags: &[&str]) -> String {
+    let refs: Vec<_> = tags
+        .iter()
+        .map(|tag| {
+            json!({
+                "ref": format!("refs/tags/{tag}"),
+                "node_id": "REF_kwDO",
+                "url": format!("{API}/git/refs/tags/{tag}"),
+                "object": {"sha": "0123456789abcdef0123456789abcdef01234567", "type": "commit"}
+            })
+        })
+        .collect();
+    Value::Array(refs).to_string()
+}
 
 #[test]
 fn release_notices_link_only_to_the_owned_product() {
@@ -44,7 +69,7 @@ fn release(tag: &str, prerelease: bool) -> Value {
     .into_iter()
     .map(|name| {
         json!({
-            "browser_download_url": format!("{REPO}/releases/download/{tag}/{name}"),
+            "browser_download_url": download_url(tag, &name),
             "name": name, "state": "uploaded"
         })
     })
@@ -52,14 +77,7 @@ fn release(tag: &str, prerelease: bool) -> Value {
     json!({"tag_name": tag, "draft": false, "prerelease": prerelease, "assets": assets})
 }
 
-#[test]
-fn stable_github_metadata_preserves_the_validated_release_tag() {
-    let http = ScriptedTransport::new().answering(ScriptedReply::json(&release("v1.2.3", false).to_string()));
-    let target = block_on(fetch_target(&http, Channel::Stable, &CdnBase::published(), None)).unwrap();
-    assert_eq!(target.version().as_str(), "1.2.3");
-    assert_eq!(target.artifact_ref(), "v1.2.3");
-    let request = &http.sent()[0];
-    assert_eq!(request.url, format!("{API}/releases/latest"));
+fn assert_owned_api_request(request: &trogonai_harness_host::HttpRequest) {
     assert_eq!(request.redirects, trogonai_harness_host::Redirects::Returned);
     assert_eq!(
         request.headers.get("accept").map(String::as_str),
@@ -70,32 +88,73 @@ fn stable_github_metadata_preserves_the_validated_release_tag() {
         Some("2026-03-10")
     );
     assert!(!request.headers.contains_key("authorization"));
+}
+
+#[test]
+fn stable_discovery_finds_the_highest_component_tagged_agent_release() {
+    let latest = agent_tag("1.10.0");
+    let http = ScriptedTransport::new()
+        .answering(ScriptedReply::json(&tag_refs(&[
+            &agent_tag("1.2.3"),
+            &latest,
+            &agent_tag("1.9.9"),
+        ])))
+        .answering(ScriptedReply::json(&release(&latest, false).to_string()));
+    let target = block_on(fetch_target(&http, Channel::Stable, &CdnBase::published(), None)).unwrap();
+    assert_eq!(target.version().as_str(), "1.10.0");
+    assert_eq!(target.artifact_ref(), latest);
+    let sent = http.sent();
+    assert_eq!(
+        sent.iter().map(|request| request.url.clone()).collect::<Vec<_>>(),
+        [RELEASE_TAGS.to_owned(), format!("{API}/releases/tags/{latest}")]
+    );
+    for request in &sent {
+        assert_owned_api_request(request);
+    }
     http.assert_consumed();
 }
 
 #[test]
-fn stable_discovery_refuses_draft_prerelease_or_unsafe_tags() {
-    let mut malformed = vec![json!({}), json!([]), json!({"tag_name":"v1.2.3"})];
-    for tag in [
-        "../1.2.3",
-        "v1.2.3/elsewhere",
-        "%2e%2e",
-        " v1.2.3 ",
-        "v1.2.3?x=1",
-        "v1.2.3#fragment",
-    ] {
-        malformed.push(release(tag, false));
-    }
-    let mut draft = release("v1.2.3", false);
-    draft["draft"] = json!(true);
-    malformed.push(draft);
-    malformed.push(release("v1.2.3", true));
-    for document in malformed {
-        let http = ScriptedTransport::new().answering(ScriptedReply::json(&document.to_string()));
+fn stable_discovery_ignores_every_tag_that_is_not_an_agent_release() {
+    let http = ScriptedTransport::new()
+        .answering(ScriptedReply::json(&tag_refs(&[
+            "v9.9.9",
+            "9.9.9",
+            "acp-nats-stdio@v9.9.9",
+            "trogonai-agent@9.9.9",
+            "trogonai-agent@vv9.9.9",
+            "trogonai-agent@v9.9",
+            "trogonai-agent@v9.9.9-rc.1",
+            "trogonai-agent@v9.9.9/elsewhere",
+            "dev",
+            "dev-0123456789abcdef",
+            &agent_tag("1.2.3"),
+        ])))
+        .answering(ScriptedReply::json(&release(&agent_tag("1.2.3"), false).to_string()));
+    let target = block_on(fetch_target(&http, Channel::Stable, &CdnBase::published(), None)).unwrap();
+    assert_eq!(target.version().as_str(), "1.2.3");
+    assert_eq!(target.artifact_ref(), agent_tag("1.2.3"));
+    http.assert_consumed();
+}
+
+#[test]
+fn stable_discovery_refuses_a_repository_with_no_agent_release_tag() {
+    let mut listings = vec![
+        "[]".to_owned(),
+        "{}".to_owned(),
+        "not json".to_owned(),
+        r#"[{"ref":1}]"#.to_owned(),
+        tag_refs(&["v1.2.3", "1.2.3", "acp-nats-stdio@v1.2.3"]),
+    ];
+    let mut branch: Value = serde_json::from_str(&tag_refs(&[&agent_tag("1.2.3")])).unwrap();
+    branch[0]["ref"] = json!(format!("refs/heads/{}", agent_tag("1.2.3")));
+    listings.push(branch.to_string());
+    for listing in listings {
+        let http = ScriptedTransport::new().answering(ScriptedReply::json(&listing));
         assert_eq!(
             block_on(fetch_target(&http, Channel::Stable, &CdnBase::published(), None)),
             Err(UpgradeError::FetchFailed),
-            "accepted {document}"
+            "accepted {listing}"
         );
         assert_eq!(http.sent().len(), 1);
         http.assert_consumed();
@@ -103,17 +162,61 @@ fn stable_discovery_refuses_draft_prerelease_or_unsafe_tags() {
 }
 
 #[test]
-fn dev_discovery_downloads_only_the_owned_prerelease_manifest() {
-    let http = ScriptedTransport::new()
-        .answering(ScriptedReply::json(&release("dev", true).to_string()))
-        .answering(ScriptedReply::json(
-            r#"{"version":"1.2.3","commit":"0123456789abcdef"}"#,
-        ));
-    let target = block_on(fetch_target(&http, Channel::Dev, &CdnBase::published(), None)).unwrap();
-    assert_eq!(target.revision().unwrap().as_str(), "0123456789abcdef");
-    assert_eq!(http.sent()[0].url, format!("{API}/releases/tags/dev"));
-    assert_eq!(http.sent()[1].url, format!("{REPO}/releases/download/dev/dev.json"));
+fn stable_discovery_refuses_a_tag_listing_larger_than_it_reads() {
+    let http = ScriptedTransport::new().answering(
+        ScriptedReply::new(200)
+            .header("content-length", "1073741824")
+            .body(tag_refs(&[&agent_tag("1.2.3")]).as_bytes()),
+    );
+    assert_eq!(
+        block_on(fetch_target(&http, Channel::Stable, &CdnBase::published(), None)),
+        Err(UpgradeError::FetchFailed)
+    );
+    assert_eq!(http.sent().len(), 1);
     http.assert_consumed();
+}
+
+#[test]
+fn stable_discovery_refuses_draft_prerelease_or_mismatched_releases() {
+    let tag = agent_tag("1.2.3");
+    let mut malformed = vec![json!({}), json!([]), json!({"tag_name": tag})];
+    for other in [
+        "v1.2.3",
+        "1.2.3",
+        "trogonai-agent@v1.2.4",
+        "acp-nats-stdio@v1.2.3",
+        "../1.2.3",
+        "%2e%2e",
+        " trogonai-agent@v1.2.3 ",
+        "trogonai-agent@v1.2.3?x=1",
+        "trogonai-agent@v1.2.3#fragment",
+    ] {
+        malformed.push(release(other, false));
+    }
+    let mut draft = release(&tag, false);
+    draft["draft"] = json!(true);
+    malformed.push(draft);
+    malformed.push(release(&tag, true));
+    for document in malformed {
+        let http = ScriptedTransport::new()
+            .answering(ScriptedReply::json(&tag_refs(&[&tag])))
+            .answering(ScriptedReply::json(&document.to_string()));
+        assert_eq!(
+            block_on(fetch_target(&http, Channel::Stable, &CdnBase::published(), None)),
+            Err(UpgradeError::FetchFailed),
+            "accepted {document}"
+        );
+        assert_eq!(http.sent().len(), 2);
+        http.assert_consumed();
+    }
+}
+
+#[test]
+fn published_dev_discovery_never_requests_a_bare_tag() {
+    let http = ScriptedTransport::new().answering(ScriptedReply::new(404));
+    let result = block_on(fetch_target(&http, Channel::Dev, &CdnBase::published(), None));
+    assert!(http.sent().is_empty());
+    assert_eq!(result, Err(UpgradeError::FetchFailed));
 }
 
 struct ExtractedRelease {
@@ -213,10 +316,11 @@ fn archive_replies(http: ScriptedTransport) -> ScriptedTransport {
 
 #[test]
 fn published_install_and_rollback_resolve_owned_tagged_assets_before_replacement() {
-    for tag in ["v1.2.3", "v1.2.2"] {
+    for version in ["1.2.3", "1.2.2"] {
+        let tag = agent_tag(version);
         let http =
-            archive_replies(ScriptedTransport::new().answering(ScriptedReply::json(&release(tag, false).to_string())));
-        let target = trogonai_harness_upgrade::Target::stable(tag).unwrap();
+            archive_replies(ScriptedTransport::new().answering(ScriptedReply::json(&release(&tag, false).to_string())));
+        let target = trogonai_harness_upgrade::Target::stable(version).unwrap();
         let (outcome, files) = install_with(&http, &target);
         assert_eq!(outcome, Ok(()));
         assert_eq!(
@@ -230,9 +334,9 @@ fn published_install_and_rollback_resolve_owned_tagged_assets_before_replacement
                 .map(|request| request.url.clone())
                 .collect::<Vec<_>>(),
             [
-                format!("{API}/releases/tags/{tag}"),
-                format!("{REPO}/releases/download/{tag}/trogonai-{platform}.tar.gz"),
-                format!("{REPO}/releases/download/{tag}/trogonai-{platform}.tar.gz.sha256"),
+                format!("{API}/releases/tags/trogonai-agent@v{version}"),
+                format!("{REPO}/releases/download/trogonai-agent%40v{version}/trogonai-{platform}.tar.gz"),
+                format!("{REPO}/releases/download/trogonai-agent%40v{version}/trogonai-{platform}.tar.gz.sha256"),
             ]
         );
         http.assert_consumed();
@@ -240,28 +344,25 @@ fn published_install_and_rollback_resolve_owned_tagged_assets_before_replacement
 }
 
 #[test]
-fn a_dev_install_resolves_immutable_revision_tagged_assets() {
+fn published_dev_install_never_requests_a_bare_tag() {
     let target =
         trogonai_harness_upgrade::Target::from_dev_manifest(br#"{"version":"1.2.3","commit":"0123456789abcdef"}"#)
             .unwrap();
-    let tag = "dev-0123456789abcdef";
-    let http =
-        archive_replies(ScriptedTransport::new().answering(ScriptedReply::json(&release(tag, true).to_string())));
-    assert_eq!(install_with(&http, &target).0, Ok(()));
-    assert_eq!(http.sent()[0].url, format!("{API}/releases/tags/{tag}"));
-    assert!(
-        http.sent()[1]
-            .url
-            .starts_with(&format!("{REPO}/releases/download/{tag}/"))
+    let http = ScriptedTransport::new().answering(ScriptedReply::new(404));
+    let (result, files) = install_with(&http, &target);
+    assert!(http.sent().is_empty());
+    assert_eq!(result, Err(UpgradeError::FetchFailed));
+    assert_eq!(
+        files.snapshot("/install/trogonai").as_deref(),
+        Some("previous executable")
     );
-    http.assert_consumed();
 }
 
 #[test]
 fn inaccessible_private_or_missing_releases_do_not_fetch_or_replace_any_binary() {
     for status in [301, 302, 401, 403, 404, 429, 500] {
         let http = ScriptedTransport::new().answering(ScriptedReply::new(status));
-        let (outcome, files) = install_with(&http, &trogonai_harness_upgrade::Target::stable("v1.2.3").unwrap());
+        let (outcome, files) = install_with(&http, &trogonai_harness_upgrade::Target::stable("1.2.3").unwrap());
         assert_eq!(outcome, Err(UpgradeError::FetchFailed));
         assert_eq!(
             files.snapshot("/install/trogonai").as_deref(),
@@ -274,31 +375,37 @@ fn inaccessible_private_or_missing_releases_do_not_fetch_or_replace_any_binary()
 
 #[test]
 fn untrusted_release_assets_are_refused_before_any_archive_download() {
+    let tag = agent_tag("1.2.3");
+    let platform = trogonai_harness_upgrade::PLATFORM.unwrap();
     let mut documents = Vec::new();
     for url in [
-        "https://unrelated.example/binary.tar.gz",
-        "https://github.com/other/project/releases/download/v1.2.3/trogonai.tar.gz",
-        "https://github.com/TrogonStack/trogonai/releases/download/v1.2.3/../binary.tar.gz",
+        "https://unrelated.example/binary.tar.gz".to_owned(),
+        "https://github.com/other/project/releases/download/trogonai-agent%40v1.2.3/trogonai.tar.gz".to_owned(),
+        "https://github.com/TrogonStack/trogonai/releases/download/trogonai-agent%40v1.2.3/../binary.tar.gz".to_owned(),
+        download_url("v1.2.3", &format!("trogonai-{platform}.tar.gz")),
+        download_url("1.2.3", &format!("trogonai-{platform}.tar.gz")),
     ] {
-        let mut document = release("v1.2.3", false);
+        let mut document = release(&tag, false);
         document["assets"][0]["browser_download_url"] = json!(url);
         documents.push(document);
     }
-    let mut duplicate = release("v1.2.3", false);
+    let mut duplicate = release(&tag, false);
     let asset = duplicate["assets"][0].clone();
     duplicate["assets"].as_array_mut().unwrap().push(asset);
     documents.push(duplicate);
-    let mut pending = release("v1.2.3", false);
+    let mut pending = release(&tag, false);
     pending["assets"][0]["state"] = json!("new");
     documents.push(pending);
-    let mut missing = release("v1.2.3", false);
+    let mut missing = release(&tag, false);
     missing["assets"] = json!([]);
     documents.push(missing);
-    documents.push(release("v1.2.4", false));
-    documents.push(release("v1.2.3", true));
+    documents.push(release(&agent_tag("1.2.4"), false));
+    documents.push(release("v1.2.3", false));
+    documents.push(release("1.2.3", false));
+    documents.push(release(&tag, true));
     for document in documents {
         let http = ScriptedTransport::new().answering(ScriptedReply::json(&document.to_string()));
-        let (outcome, files) = install_with(&http, &trogonai_harness_upgrade::Target::stable("v1.2.3").unwrap());
+        let (outcome, files) = install_with(&http, &trogonai_harness_upgrade::Target::stable("1.2.3").unwrap());
         assert_eq!(outcome, Err(UpgradeError::FetchFailed), "accepted {document}");
         assert_eq!(
             files.snapshot("/install/trogonai").as_deref(),
@@ -311,7 +418,16 @@ fn untrusted_release_assets_are_refused_before_any_archive_download() {
 
 #[test]
 fn a_forged_target_cannot_turn_a_release_tag_into_a_path() {
-    for artifact_ref in ["../v1.2.3", "v1.2.3/elsewhere", "v1.2.4", " v1.2.3 "] {
+    for artifact_ref in [
+        "../trogonai-agent@v1.2.3",
+        "trogonai-agent@v1.2.3/elsewhere",
+        "trogonai-agent@v1.2.4",
+        " trogonai-agent@v1.2.3 ",
+        "trogonai-agent@1.2.3",
+        "acp-nats-stdio@v1.2.3",
+        "v1.2.3",
+        "1.2.3",
+    ] {
         let target = trogonai_harness_upgrade::Target::Stable {
             version: trogonai_harness_upgrade::Version::parse("1.2.3").unwrap(),
             artifact_ref: artifact_ref.to_owned(),
@@ -341,7 +457,7 @@ fn cancelling_a_silent_archive_body_does_not_write_a_partial_download() {
     let files = trogonai_harness_host::memory::MemoryFileSystem::new();
     let cancel = trogonai_harness_host::CancelToken::new();
     let dest = std::path::Path::new("/archive.tar.gz");
-    let url = format!("{REPO}/releases/download/v1.2.3/trogonai-test.tar.gz");
+    let url = download_url(&agent_tag("1.2.3"), "trogonai-test.tar.gz");
     let mut operation = Box::pin(trogonai_harness_upgrade::download_file(
         &http,
         &files,
@@ -375,13 +491,14 @@ impl trogonai_harness_host::ProcessSpawn for SilentExtraction {
 
 #[test]
 fn cancellation_interrupts_archive_extraction_before_binary_replacement() {
-    let http =
-        archive_replies(ScriptedTransport::new().answering(ScriptedReply::json(&release("v1.2.3", false).to_string())));
+    let http = archive_replies(
+        ScriptedTransport::new().answering(ScriptedReply::json(&release(&agent_tag("1.2.3"), false).to_string())),
+    );
     let files = MemoryFileSystem::new().with_file("/install/trogonai", "previous executable");
     let processes = SilentExtraction(std::sync::atomic::AtomicBool::new(false));
     let environment = trogonai_harness_host::MapEnvironment::new().with("TMPDIR", "/scratch");
     let cancel = trogonai_harness_host::CancelToken::new();
-    let target = trogonai_harness_upgrade::Target::stable("v1.2.3").unwrap();
+    let target = trogonai_harness_upgrade::Target::stable("1.2.3").unwrap();
     let source = CdnBase::published();
     let host = trogonai_harness_upgrade::UpgradeHost {
         http: &http,
@@ -419,7 +536,7 @@ impl trogonai_harness_host::HttpTransport for SilentHttp {
         &self,
         request: trogonai_harness_host::HttpRequest,
     ) -> Result<trogonai_harness_host::HttpResponse, trogonai_harness_host::HttpError> {
-        assert_eq!(request.url, format!("{API}/releases/latest"));
+        assert_eq!(request.url, RELEASE_TAGS);
         std::future::pending().await
     }
 }
@@ -440,9 +557,6 @@ fn stable_discovery_requests_only_the_owned_github_repository() {
     let outcome = block_on(fetch_target(&http, Channel::Stable, &CdnBase::published(), None));
     assert_eq!(outcome, Err(UpgradeError::FetchFailed));
     assert_eq!(http.sent().len(), 1);
-    assert_eq!(
-        http.sent()[0].url,
-        "https://api.github.com/repos/TrogonStack/trogonai/releases/latest"
-    );
+    assert_eq!(http.sent()[0].url, RELEASE_TAGS);
     http.assert_consumed();
 }

@@ -6,7 +6,7 @@ connector:
   category: Developer tools
   icon: github
   capabilities:
-    events: available
+    events: public_preview
 ---
 
 <ConnectorHeader />

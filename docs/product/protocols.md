@@ -6,7 +6,7 @@ product:
   name: Protocols
   tagline: Connect agents, editors and tools in the protocols they already speak.
   order: 6
-  status: preview
+  status: public_preview
   icon: network
   color: "#6366F1"
 protocols:
