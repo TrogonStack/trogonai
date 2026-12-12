@@ -1,0 +1,907 @@
+{
+  "templates": {
+    "sealRequest": {
+      "type": "trogonai.platform.sealing.v1.SealingLeaseRequest",
+      "payload": {
+        "requesterXkey": "XAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "seal": {
+          "seriesId": {
+            "value": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX.OBJ_files"
+          },
+          "requestedUnits": 8
+        }
+      }
+    },
+    "openRequest": {
+      "type": "trogonai.platform.sealing.v1.SealingLeaseRequest",
+      "payload": {
+        "requesterXkey": "XAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "open": {
+          "keyRef": {
+            "seriesId": {
+              "value": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX.OBJ_files"
+            },
+            "generation": 3
+          },
+          "wrappedDeks": [
+            {
+              "kekRef": {
+                "value": "platform-key"
+              },
+              "wrappingAlgorithm": "WRAPPING_ALGORITHM_ENVELOPE_WRAPPING_V1",
+              "wrappedDek": "AQID"
+            },
+            {
+              "kekRef": {
+                "value": "customer-key"
+              },
+              "wrappingAlgorithm": "WRAPPING_ALGORITHM_ENVELOPE_WRAPPING_V1",
+              "wrappedDek": "BAUG"
+            }
+          ]
+        }
+      }
+    },
+    "boxedReply": {
+      "type": "trogonai.platform.sealing.v1.SealingLeaseReply",
+      "payload": {
+        "xkeySealedGrant": "eGt2MQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      }
+    },
+    "refusal": {
+      "type": "trogonai.platform.sealing.v1.SealingLeaseReply",
+      "payload": {
+        "refusal": "SEALING_LEASE_REFUSAL_NOT_GRANTED"
+      }
+    },
+    "sealGrant": {
+      "type": "trogonai.platform.sealing.v1.SealingLeaseGrant",
+      "payload": {
+        "key": {
+          "keyRef": {
+            "seriesId": {
+              "value": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX.OBJ_files"
+            },
+            "generation": 3
+          },
+          "wrappedDeks": [
+            {
+              "kekRef": {
+                "value": "platform-key"
+              },
+              "wrappingAlgorithm": "WRAPPING_ALGORITHM_ENVELOPE_WRAPPING_V1",
+              "wrappedDek": "AQID"
+            },
+            {
+              "kekRef": {
+                "value": "customer-key"
+              },
+              "wrappingAlgorithm": "WRAPPING_ALGORITHM_ENVELOPE_WRAPPING_V1",
+              "wrappedDek": "BAUG"
+            }
+          ]
+        },
+        "dataKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "lifetime": "60s",
+        "issuerInvalidationRevision": "13",
+        "bucketCutoverAt": "2026-12-11T00:00:00Z",
+        "seal": {
+          "namingKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "reservedUnits": 8
+        }
+      }
+    },
+    "openGrant": {
+      "type": "trogonai.platform.sealing.v1.SealingLeaseGrant",
+      "payload": {
+        "key": {
+          "keyRef": {
+            "seriesId": {
+              "value": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX.OBJ_files"
+            },
+            "generation": 3
+          },
+          "wrappedDeks": [
+            {
+              "kekRef": {
+                "value": "platform-key"
+              },
+              "wrappingAlgorithm": "WRAPPING_ALGORITHM_ENVELOPE_WRAPPING_V1",
+              "wrappedDek": "AQID"
+            },
+            {
+              "kekRef": {
+                "value": "customer-key"
+              },
+              "wrappingAlgorithm": "WRAPPING_ALGORITHM_ENVELOPE_WRAPPING_V1",
+              "wrappedDek": "BAUG"
+            }
+          ]
+        },
+        "dataKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "open": {},
+        "lifetime": "54s",
+        "issuerInvalidationRevision": "0",
+        "bucketCutoverAt": "2026-12-11T00:00:00Z"
+      }
+    },
+    "invalidation": {
+      "type": "trogonai.platform.sealing.v1.SealingKeyInvalidation",
+      "payload": {
+        "reason": "SEALING_KEY_INVALIDATION_REASON_KEY_DISABLED"
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "seal requests units from the current generation",
+      "template": "sealRequest"
+    },
+    {
+      "name": "seal accepts an exact 4096-unit reservation request",
+      "template": "sealRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/seal/requestedUnits",
+          "value": 4096
+        }
+      ]
+    },
+    {
+      "name": "seal refuses zero units",
+      "template": "sealRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/seal/requestedUnits",
+          "value": 0
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "uint32.gte_lte",
+          "fieldPath": [
+            {
+              "fieldName": "seal"
+            },
+            {
+              "fieldName": "requested_units"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "seal refuses more than 4096 units",
+      "template": "sealRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/seal/requestedUnits",
+          "value": 4097
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "uint32.gte_lte",
+          "fieldPath": [
+            {
+              "fieldName": "seal"
+            },
+            {
+              "fieldName": "requested_units"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "seal refuses another store",
+      "template": "sealRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/seal/seriesId/value",
+          "value": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX.OBJ_artifacts"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "seal_lease_request.files_series",
+          "fieldPath": [
+            {
+              "fieldName": "seal"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "seal refuses a series without an account prefix",
+      "template": "sealRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/seal/seriesId/value",
+          "value": "tenant.OBJ_files"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "seal_lease_request.files_series",
+          "fieldPath": [
+            {
+              "fieldName": "seal"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "request refuses a short curve key",
+      "template": "sealRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/requesterXkey",
+          "value": "XABC"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "string.pattern",
+          "fieldPath": [
+            {
+              "fieldName": "requester_xkey"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "request refuses an account key in the curve position",
+      "template": "sealRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/requesterXkey",
+          "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "string.pattern",
+          "fieldPath": [
+            {
+              "fieldName": "requester_xkey"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "request requires an operation",
+      "template": "sealRequest",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/seal"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "required",
+          "fieldPath": [
+            {
+              "fieldName": "operation"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "request cannot combine seal units and an open key",
+      "template": "sealRequest",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/open",
+          "value": {
+            "keyRef": {
+              "seriesId": {
+                "value": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX.OBJ_files"
+              },
+              "generation": 3
+            },
+            "wrappedDeks": [
+              {
+                "kekRef": {
+                  "value": "platform-key"
+                },
+                "wrappingAlgorithm": "WRAPPING_ALGORITHM_ENVELOPE_WRAPPING_V1",
+                "wrappedDek": "AQID"
+              },
+              {
+                "kekRef": {
+                  "value": "customer-key"
+                },
+                "wrappingAlgorithm": "WRAPPING_ALGORITHM_ENVELOPE_WRAPPING_V1",
+                "wrappedDek": "BAUG"
+              }
+            ]
+          }
+        }
+      ],
+      "violations": [
+        "oneof trogonai.platform.sealing.v1.SealingLeaseRequest.operation is already set"
+      ]
+    },
+    {
+      "name": "open accepts exact platform and customer wraps",
+      "template": "openRequest"
+    },
+    {
+      "name": "open accepts a managed generation with one wrap",
+      "template": "openRequest",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/open/wrappedDeks/1"
+        }
+      ]
+    },
+    {
+      "name": "open refuses no stored wraps",
+      "template": "openRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/open/wrappedDeks",
+          "value": []
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "repeated.min_items",
+          "fieldPath": [
+            {
+              "fieldName": "open"
+            },
+            {
+              "fieldName": "wrapped_deks"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "open refuses a third wrap",
+      "template": "openRequest",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/open/wrappedDeks/-",
+          "value": {
+            "kekRef": {
+              "value": "third-key"
+            },
+            "wrappingAlgorithm": "WRAPPING_ALGORITHM_ENVELOPE_WRAPPING_V1",
+            "wrappedDek": "Bw=="
+          }
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "repeated.max_items",
+          "fieldPath": [
+            {
+              "fieldName": "open"
+            },
+            {
+              "fieldName": "wrapped_deks"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "open refuses a repeated KEK reference",
+      "template": "openRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/open/wrappedDeks/1/kekRef/value",
+          "value": "platform-key"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "sealing_lease_key.distinct_keks",
+          "fieldPath": [
+            {
+              "fieldName": "open"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "open refuses an empty wrapped share",
+      "template": "openRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/open/wrappedDeks/0/wrappedDek",
+          "value": ""
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "bytes.min_len",
+          "fieldPath": [
+            {
+              "fieldName": "open"
+            },
+            {
+              "fieldName": "wrapped_deks",
+              "index": "0"
+            },
+            {
+              "fieldName": "wrapped_dek"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "open refuses an unknown wrapping algorithm",
+      "template": "openRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/open/wrappedDeks/0/wrappingAlgorithm",
+          "value": 99
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "enum.defined_only",
+          "fieldPath": [
+            {
+              "fieldName": "open"
+            },
+            {
+              "fieldName": "wrapped_deks",
+              "index": "0"
+            },
+            {
+              "fieldName": "wrapping_algorithm"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "open refuses generation zero",
+      "template": "openRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/open/keyRef/generation",
+          "value": 0
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "uint32.gt",
+          "fieldPath": [
+            {
+              "fieldName": "open"
+            },
+            {
+              "fieldName": "key_ref"
+            },
+            {
+              "fieldName": "generation"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "open refuses a key reference for a different store",
+      "template": "openRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/open/keyRef/seriesId/value",
+          "value": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX.KV_files"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "sealing_lease_key.files_series",
+          "fieldPath": [
+            {
+              "fieldName": "open"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "reply accepts the framing of an xkv1 box",
+      "template": "boxedReply"
+    },
+    {
+      "name": "reply rejects a short xkv1 box",
+      "template": "boxedReply",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/xkeySealedGrant",
+          "value": "eGt2MQ=="
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "bytes.min_len",
+          "fieldPath": [
+            {
+              "fieldName": "xkey_sealed_grant"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "reply rejects purported grant bytes without the xkv1 prefix",
+      "template": "boxedReply",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/xkeySealedGrant",
+          "value": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "bytes.prefix",
+          "fieldPath": [
+            {
+              "fieldName": "xkey_sealed_grant"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "reply requires an outcome",
+      "template": "refusal",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/refusal"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "required",
+          "fieldPath": [
+            {
+              "fieldName": "outcome"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "refusal carries only a reason code",
+      "template": "refusal"
+    },
+    {
+      "name": "refusal refuses an unspecified reason",
+      "template": "refusal",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/refusal",
+          "value": "SEALING_LEASE_REFUSAL_UNSPECIFIED"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "enum.not_in",
+          "fieldPath": [
+            {
+              "fieldName": "refusal"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "refusal refuses an unknown reason",
+      "template": "refusal",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/refusal",
+          "value": 99
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "enum.defined_only",
+          "fieldPath": [
+            {
+              "fieldName": "refusal"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "refusal cannot carry even an encrypted grant",
+      "template": "refusal",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/xkeySealedGrant",
+          "value": "eGt2MQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      ],
+      "violations": [
+        "oneof trogonai.platform.sealing.v1.SealingLeaseReply.outcome is already set"
+      ]
+    },
+    {
+      "name": "inner seal grant accepts 60 seconds and exact reservations",
+      "template": "sealGrant"
+    },
+    {
+      "name": "inner open grant accepts 54 seconds and a zero issuer revision",
+      "template": "openGrant"
+    },
+    {
+      "name": "inner open grant cannot also carry seal-only key material",
+      "template": "openGrant",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/seal",
+          "value": {
+            "namingKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            "reservedUnits": 8
+          }
+        }
+      ],
+      "violations": [
+        "oneof trogonai.platform.sealing.v1.SealingLeaseGrant.operation is already set"
+      ]
+    },
+    {
+      "name": "inner grant requires an operation",
+      "template": "openGrant",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/open"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "required",
+          "fieldPath": [
+            {
+              "fieldName": "operation"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "inner grant refuses an incorrectly sized data key",
+      "template": "openGrant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/dataKey",
+          "value": "AQID"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "bytes.len",
+          "fieldPath": [
+            {
+              "fieldName": "data_key"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "inner seal grant refuses an incorrectly sized naming key",
+      "template": "sealGrant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/seal/namingKey",
+          "value": "AQID"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "bytes.len",
+          "fieldPath": [
+            {
+              "fieldName": "seal"
+            },
+            {
+              "fieldName": "naming_key"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "inner seal grant refuses reservation above the per-seal cap",
+      "template": "sealGrant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/seal/reservedUnits",
+          "value": 4097
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "uint32.gte_lte",
+          "fieldPath": [
+            {
+              "fieldName": "seal"
+            },
+            {
+              "fieldName": "reserved_units"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "inner grant refuses a lifetime below 54 seconds",
+      "template": "openGrant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/lifetime",
+          "value": "53.999999999s"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "duration.gte_lte",
+          "fieldPath": [
+            {
+              "fieldName": "lifetime"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "inner grant refuses a lifetime above 60 seconds",
+      "template": "sealGrant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/lifetime",
+          "value": "60.000000001s"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "duration.gte_lte",
+          "fieldPath": [
+            {
+              "fieldName": "lifetime"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "inner grant refuses a zero bucket cutover",
+      "template": "openGrant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/bucketCutoverAt",
+          "value": "1970-01-01T00:00:00Z"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "timestamp.gt",
+          "fieldPath": [
+            {
+              "fieldName": "bucket_cutover_at"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "invalidation carries a reason only",
+      "template": "invalidation"
+    },
+    {
+      "name": "invalidation refuses an unknown reason",
+      "template": "invalidation",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/reason",
+          "value": 99
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "enum.defined_only",
+          "fieldPath": [
+            {
+              "fieldName": "reason"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "request requires an ephemeral recipient key",
+      "template": "openRequest",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/requesterXkey"
+        }
+      ],
+      "violations": [
+        "required field trogonai.platform.sealing.v1.SealingLeaseRequest.requester_xkey not set"
+      ]
+    },
+    {
+      "name": "grant requires an issuer revision even when it is zero",
+      "template": "openGrant",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/issuerInvalidationRevision"
+        }
+      ],
+      "violations": [
+        "required field trogonai.platform.sealing.v1.SealingLeaseGrant.issuer_invalidation_revision not set"
+      ]
+    },
+    {
+      "name": "grant requires the Files bucket cutover",
+      "template": "openGrant",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/bucketCutoverAt"
+        }
+      ],
+      "violations": [
+        "required field trogonai.platform.sealing.v1.SealingLeaseGrant.bucket_cutover_at not set"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,157 @@
+edition = "2024";
+
+package trogonai.platform.sealing.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+import "trogonai/platform/sealing/v1/data_key_ref.proto";
+import "trogonai/platform/sealing/v1/data_key_series_id.proto";
+import "trogonai/platform/sealing/v1/dek_wrap.proto";
+
+// Core NATS request for a lease on a Files series. The service derives the
+// tenant, workload, store and operation from the authenticated subject and
+// checks that the request selects the same scope before using custody.
+message SealingLeaseRequest {
+  // A fresh public NATS curve key for this request. The service validates
+  // the NKey type and checksum before using it as the box recipient.
+  string requester_xkey = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.pattern = "^X[A-Z2-7]{55}$"
+  ];
+  oneof operation {
+    option (buf.validate.oneof).required = true;
+    SealLeaseRequest seal = 2;
+    // The exact generation and ordered wraps from the stored envelope.
+    SealingLeaseKey open = 3;
+  }
+}
+
+// A reservation from the current generation of a Files store. The service
+// selects that generation and never returns reserved units to its budget.
+message SealLeaseRequest {
+  option (buf.validate.message).cel = {
+    id: "seal_lease_request.files_series"
+    message: "the series must be a tenant account key followed by .OBJ_files"
+    expression: "this.series_id.value.matches('^A[A-Z2-7]{55}[.]OBJ_files$')"
+  };
+
+  DataKeySeriesId series_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  // One unit per started MiB, including one for an empty seal. A single seal
+  // can request up to 4096 units under ADR 0083.
+  uint32 requested_units = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint32 = {
+      gte: 1
+      lte: 4096
+    }
+  ];
+}
+
+// One generation and its wraps in tenant-state order, platform share first.
+// An open preserves every wrap's identity, binding version, bytes and place
+// in the list. Custody checks that exact sequence before unwrapping.
+message SealingLeaseKey {
+  option (buf.validate.message).cel = {
+    id: "sealing_lease_key.files_series"
+    message: "the series must be a tenant account key followed by .OBJ_files"
+    expression: "this.key_ref.series_id.value.matches('^A[A-Z2-7]{55}[.]OBJ_files$')"
+  };
+  option (buf.validate.message).cel = {
+    id: "sealing_lease_key.wrap_bounds"
+    message: "each key reference is at most 4096 bytes and each wrapped share is at most 65536 bytes"
+    expression: "this.wrapped_deks.all(w, size(bytes(w.kek_ref.value)) <= 4096 && size(w.wrapped_dek) <= 65536)"
+  };
+  option (buf.validate.message).cel = {
+    id: "sealing_lease_key.distinct_keks"
+    message: "the platform and customer shares require distinct key references"
+    expression: "size(this.wrapped_deks) != 2 || this.wrapped_deks[0].kek_ref.value != this.wrapped_deks[1].kek_ref.value"
+  };
+
+  DataKeyRef key_ref = 1 [features.field_presence = LEGACY_REQUIRED];
+  // A managed tenant has a platform wrap. A customer-managed tenant also
+  // requires the customer wrap. Current custody state determines the tier.
+  repeated DekWrap wrapped_deks = 2 [(buf.validate.field).repeated = {
+    min_items: 1
+    max_items: 2
+  }];
+}
+
+// The only core NATS reply payload, on the original request inbox.
+message SealingLeaseReply {
+  oneof outcome {
+    option (buf.validate.oneof).required = true;
+    // An authenticated NATS xkv1 box of exactly one binary SealingLeaseGrant,
+    // sealed by the boot-pinned service sender to the requester's ephemeral
+    // curve key. Prefix and size constraints only check its framing.
+    bytes xkey_sealed_grant = 1 [(buf.validate.field).bytes = {
+      min_len: 45
+      max_len: 147456
+      prefix: "xkv1"
+    }];
+    SealingLeaseRefusal refusal = 2 [(buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }];
+  }
+}
+
+// A refusal carries only a reason code and grants no key access.
+enum SealingLeaseRefusal {
+  SEALING_LEASE_REFUSAL_UNSPECIFIED = 0;
+  SEALING_LEASE_REFUSAL_NOT_GRANTED = 1;
+  SEALING_LEASE_REFUSAL_SERIES_NOT_READY = 2;
+  SEALING_LEASE_REFUSAL_UNKNOWN_KEY_REF = 3;
+  SEALING_LEASE_REFUSAL_KEY_USE_DENIED = 4;
+  SEALING_LEASE_REFUSAL_PROVIDER_UNAVAILABLE = 5;
+  SEALING_LEASE_REFUSAL_INTEGRITY_FAILURE = 6;
+}
+
+// Ephemeral plaintext inside the authenticated grant box only. The holder
+// validates the request match and deadline before exposing the data key.
+message SealingLeaseGrant {
+  SealingLeaseKey key = 1 [features.field_presence = LEGACY_REQUIRED];
+  bytes data_key = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).bytes.len = 32
+  ];
+  oneof operation {
+    option (buf.validate.oneof).required = true;
+    SealLeaseReservation seal = 3;
+    google.protobuf.Empty open = 4;
+  }
+  // The holder measures this duration from send time on its monotonic clock.
+  google.protobuf.Duration lifetime = 5 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).duration = {
+      gte: {seconds: 54}
+      lte: {seconds: 60}
+    }
+  ];
+  // The last applied invalidation revision for this series. Zero means the
+  // issuer has applied none. Revisions come from the invalidation KV bucket.
+  uint64 issuer_invalidation_revision = 6 [features.field_presence = LEGACY_REQUIRED];
+  // Files starts sealing-required. This is the recorded bucket cutover, with
+  // a timestamp after the Unix epoch, rather than a stream sequence.
+  google.protobuf.Timestamp bucket_cutover_at = 7 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).timestamp.gt = {seconds: 0}
+  ];
+}
+
+// The seal arm includes the derived naming key and the exact units reserved.
+// The open arm carries neither.
+message SealLeaseReservation {
+  bytes naming_key = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).bytes.len = 32
+  ];
+  uint32 reserved_units = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint32 = {
+      gte: 1
+      lte: 4096
+    }
+  ];
+}
