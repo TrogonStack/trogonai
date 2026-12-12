@@ -77,6 +77,10 @@ impl CredentialBroker {
         self
     }
 
+    pub(crate) fn signs_grants(&self) -> bool {
+        self.grants.is_some()
+    }
+
     /// Signs Workload Authorization Grants with `grants`. Without it every grant request is refused.
     pub fn with_grants(mut self, grants: WorkloadGrants) -> Self {
         self.grants = Some(grants);

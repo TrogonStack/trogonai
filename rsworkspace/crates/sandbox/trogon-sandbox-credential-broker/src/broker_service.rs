@@ -50,8 +50,8 @@ impl BrokerService {
     /// The agent comes from the subject alone; the payload cannot name one. Two checks must both pass before the
     /// broker signs: deployments give each agent's NATS user publish permission on its own subject only, and
     /// `identity`, the JWT-SVID from the [`WORKLOAD_IDENTITY_HEADER`](trogon_sandbox_contract::WORKLOAD_IDENTITY_HEADER)
-    /// header, must attest that agent (see [`WorkloadAttestation`](crate::WorkloadAttestation)). `hop` is the NATS
-    /// connection's [`ConfidentialHop::nats_tls_required`]; without it every grant is refused.
+    /// header, must attest that agent (see [`WorkloadAttestation`](crate::WorkloadAttestation)). `hop` is
+    /// [`ConfidentialHop::nats_tls`] when the client requires TLS; without it every grant is refused.
     pub async fn grant(
         &self,
         subject: &str,

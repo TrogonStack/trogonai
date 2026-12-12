@@ -24,6 +24,7 @@ enum Verb {
 pub struct ServiceSubscriptions {
     service: Arc<BrokerService>,
     client: async_nats::Client,
+    hop: Option<ConfidentialHop>,
     issue: Subscriber,
     revoke: Subscriber,
     rotate: Subscriber,
@@ -34,6 +35,7 @@ impl ServiceSubscriptions {
     pub(crate) fn new(
         service: Arc<BrokerService>,
         client: async_nats::Client,
+        hop: Option<ConfidentialHop>,
         issue: Subscriber,
         revoke: Subscriber,
         rotate: Subscriber,
@@ -42,6 +44,7 @@ impl ServiceSubscriptions {
         Self {
             service,
             client,
+            hop,
             issue,
             revoke,
             rotate,
@@ -54,6 +57,7 @@ impl ServiceSubscriptions {
         let Self {
             service,
             client,
+            hop,
             issue,
             revoke,
             rotate,
@@ -70,15 +74,21 @@ impl ServiceSubscriptions {
                 () = &mut shutdown => break,
                 next = requests.next() => {
                     let Some((verb, message)) = next else { break };
-                    handlers.spawn(Self::handle(Arc::clone(&service), client.clone(), verb, message));
+                    handlers.spawn(Self::handle(Arc::clone(&service), client.clone(), hop.clone(), verb, message));
                 }
             }
         }
         while handlers.join_next().await.is_some() {}
     }
 
-    async fn handle(service: Arc<BrokerService>, client: async_nats::Client, verb: Verb, message: Message) {
-        if let Err(error) = Self::reply(&service, &client, verb, message).await {
+    async fn handle(
+        service: Arc<BrokerService>,
+        client: async_nats::Client,
+        hop: Option<ConfidentialHop>,
+        verb: Verb,
+        message: Message,
+    ) {
+        if let Err(error) = Self::reply(&service, &client, hop.as_ref(), verb, message).await {
             warn!(%error, "credential request failed");
         }
     }
@@ -86,6 +96,7 @@ impl ServiceSubscriptions {
     async fn reply(
         service: &BrokerService,
         client: &async_nats::Client,
+        hop: Option<&ConfidentialHop>,
         verb: Verb,
         message: Message,
     ) -> Result<(), ServiceError> {
@@ -103,11 +114,7 @@ impl ServiceSubscriptions {
                     .as_ref()
                     .and_then(|headers| headers.get(WORKLOAD_IDENTITY_HEADER))
                     .map(|value| value.as_str());
-                // Read per request: async-nats replaces the server info on every reconnect and INFO, so this
-                // reflects the connection now serving the subscription. No info yet counts as not TLS.
-                let hop =
-                    ConfidentialHop::nats_tls_required(client.try_server_info().is_some_and(|info| info.tls_required));
-                service.grant(subject, &message.payload, identity, hop.as_ref()).await?
+                service.grant(subject, &message.payload, identity, hop).await?
             }
         };
         client.publish(reply, Bytes::from(payload)).await?;

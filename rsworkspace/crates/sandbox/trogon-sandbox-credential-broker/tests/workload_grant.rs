@@ -131,7 +131,7 @@ fn attestation(spire: &Spire) -> Result<WorkloadAttestation, Box<dyn Error>> {
 }
 
 fn tls() -> Option<ConfidentialHop> {
-    ConfidentialHop::nats_tls_required(true)
+    Some(ConfidentialHop::nats_tls())
 }
 
 /// A broker that signs acme's grants with an in-memory custody key for callers `spire` attests. Only `triage-7` and
@@ -482,12 +482,9 @@ async fn an_agent_cannot_ask_on_another_agents_subject() -> Result<(), Box<dyn E
     let server = TlsTestServer::start_with_configuration(NATS_USERS).await;
     let spire = Spire::new("spire-1");
     let (service, audit) = broker(&spire)?;
-    let broker_client = server
-        .connect_options(user("broker")?)
-        .await?
-        .connect(server.address())
+    let subscriptions = service
+        .subscribe_requiring_tls(server.connect_options(user("broker")?).await?, server.address())
         .await?;
-    let subscriptions = service.subscribe(broker_client).await?;
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let running = tokio::spawn(subscriptions.run(async move {
         let _ = stopped.await;
@@ -532,89 +529,81 @@ async fn an_agent_cannot_ask_on_another_agents_subject() -> Result<(), Box<dyn E
     Ok(())
 }
 
-/// A server that lets clients in without TLS carries the JWT-SVID in the clear, so the broker refuses every grant
-/// it receives through one.
-#[tokio::test]
-async fn a_plaintext_nats_server_gets_no_grants() -> Result<(), Box<dyn Error>> {
-    let server = CoreTestServer::start_with_config(NATS_USERS).await;
-    let connect = |user: &'static str| {
-        async_nats::ConnectOptions::with_user_and_password(user.into(), user.into()).connect(server.address())
-    };
+/// A broker that signs grants never runs on a client that might reach a server without TLS: a client handed to
+/// `subscribe` is refused, and `subscribe_requiring_tls` neither connects to a plaintext server nor lets its caller
+/// turn TLS optional.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broker_that_signs_grants_runs_only_on_a_client_that_requires_tls() -> Result<(), Box<dyn Error>> {
+    let tls = TlsTestServer::start_with_configuration(NATS_USERS).await;
+    let plaintext = CoreTestServer::start_with_config(NATS_USERS).await;
     let spire = Spire::new("spire-1");
-    let (service, audit) = broker(&spire)?;
-    let subscriptions = service.subscribe(connect("broker").await?).await?;
-    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let running = tokio::spawn(subscriptions.run(async move {
-        let _ = stopped.await;
-    }));
-    let agent = connect("triage").await?;
-    let mut headers = async_nats::HeaderMap::new();
-    headers.insert(WORKLOAD_IDENTITY_HEADER, spire.svid(TRIAGE_ID)?.as_str());
-    let reply = tokio::time::timeout(
-        Duration::from_secs(2),
-        agent.request_with_headers(TRIAGE, headers, Bytes::from(ask(RESOURCE, AS)?)),
-    )
-    .await??;
-    let error = refused(&reply.payload)?;
-    assert!(
-        matches!(&error, CredentialError::ScopeDenied { message } if message.contains("does not require TLS")),
-        "{error:?}"
-    );
-    assert!(audit.events().await.is_empty());
+    let (service, _audit) = broker(&spire)?;
+    trogon_std::tls::install_default_crypto_provider();
+    let broker_options = || async_nats::ConnectOptions::with_user_and_password("broker".into(), "broker".into());
 
-    let _ = stop.send(());
-    running.await?;
+    let plain_client = broker_options().connect(plaintext.address()).await?;
+    assert!(matches!(
+        Arc::clone(&service).subscribe(plain_client).await,
+        Err(ServiceError::GrantsNeedTls)
+    ));
+    assert!(matches!(
+        Arc::clone(&service)
+            .subscribe_requiring_tls(broker_options(), plaintext.address())
+            .await,
+        Err(ServiceError::Connect(_))
+    ));
+    assert!(matches!(
+        Arc::clone(&service)
+            .subscribe_requiring_tls(
+                broker_options().add_root_certificates(tls.ca()).tls_optional(),
+                tls.address()
+            )
+            .await,
+        Err(ServiceError::Connect(_))
+    ));
     Ok(())
 }
 
-/// The TLS check follows the connection: once the broker's client fails over from a server that requires TLS to
-/// one that does not, it refuses grants arriving there, though it subscribed while TLS was required.
+/// The client keeps requiring TLS after it loses its server: it does not fail over to a plaintext server in its
+/// list, so grant requests sent there find no broker.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_failover_to_a_plaintext_server_gets_no_grants() -> Result<(), Box<dyn Error>> {
+async fn a_broker_does_not_fail_over_to_a_plaintext_server() -> Result<(), Box<dyn Error>> {
     let tls = TlsTestServer::start_with_configuration(NATS_USERS).await;
     let plaintext = CoreTestServer::start_with_config(NATS_USERS).await;
     let spire = Spire::new("spire-1");
     let (service, audit) = broker(&spire)?;
     trogon_std::tls::install_default_crypto_provider();
-    let broker_client = async_nats::ConnectOptions::with_user_and_password("broker".into(), "broker".into())
+    let options = async_nats::ConnectOptions::with_user_and_password("broker".into(), "broker".into())
         .add_root_certificates(tls.ca())
-        .tls_optional()
         .retain_servers_order()
         .ignore_discovered_servers()
-        .reconnect_delay_callback(|_| Duration::from_millis(50))
-        .connect(vec![tls.address(), plaintext.address()])
+        .reconnect_delay_callback(|_| Duration::from_millis(50));
+    let subscriptions = service
+        .subscribe_requiring_tls(options, vec![tls.address(), plaintext.address()])
         .await?;
-    assert!(broker_client.server_info().tls_required);
-    let subscriptions = service.subscribe(broker_client.clone()).await?;
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let running = tokio::spawn(subscriptions.run(async move {
         let _ = stopped.await;
     }));
-
     drop(tls);
-    tokio::time::timeout(Duration::from_secs(30), async {
-        while broker_client.server_info().tls_required {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await?;
-    broker_client.flush().await?;
 
     let agent = async_nats::ConnectOptions::with_user_and_password("triage".into(), "triage".into())
         .connect(plaintext.address())
         .await?;
-    let mut headers = async_nats::HeaderMap::new();
-    headers.insert(WORKLOAD_IDENTITY_HEADER, spire.svid(TRIAGE_ID)?.as_str());
-    let reply = tokio::time::timeout(
-        Duration::from_secs(2),
-        agent.request_with_headers(TRIAGE, headers, Bytes::from(ask(RESOURCE, AS)?)),
-    )
-    .await??;
-    let error = refused(&reply.payload)?;
-    assert!(
-        matches!(&error, CredentialError::ScopeDenied { message } if message.contains("does not require TLS")),
-        "{error:?}"
-    );
+    for _ in 0..20 {
+        let mut headers = async_nats::HeaderMap::new();
+        headers.insert(WORKLOAD_IDENTITY_HEADER, spire.svid(TRIAGE_ID)?.as_str());
+        let reply = tokio::time::timeout(
+            Duration::from_secs(2),
+            agent.request_with_headers(TRIAGE, headers, Bytes::from(ask(RESOURCE, AS)?)),
+        )
+        .await?;
+        assert!(
+            matches!(&reply, Err(error) if error.kind() == async_nats::RequestErrorKind::NoResponders),
+            "the broker must not serve the plaintext server: {reply:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert!(audit.events().await.is_empty());
 
     let _ = stop.send(());

@@ -61,19 +61,18 @@ impl ConfidentialHop {
         }))
     }
 
-    /// The token arrived in a NATS message, and the server the receiver is
-    /// connected to advertised `tls_required` in its `INFO`.
+    /// The token arrived in a NATS message on a client connected with TLS
+    /// required (async-nats `ConnectOptions::require_tls(true)`), which refuses
+    /// every server that does not offer TLS on each connect and reconnect.
     ///
     /// NATS is a layer-7 intermediary that terminates TLS, the hop ADR#0098
-    /// allows a JWT-SVID on, provided every network hop is confidential. A
-    /// server that requires TLS refuses every plaintext client on its listener,
-    /// so the publisher's leg is TLS as well as the receiver's. Pass
-    /// `async_nats::ServerInfo::tls_required` of the connection the message came
-    /// in on; `None` when the server does not require TLS, so the token cannot be
-    /// verified at all. Deployments must keep TLS required on every NATS listener
-    /// (ADR#0081) for this hop to hold.
-    pub fn nats_tls_required(server_requires_tls: bool) -> Option<Self> {
-        server_requires_tls.then_some(Self(Hop::NatsTls))
+    /// allows a JWT-SVID on, provided every network hop is confidential. The
+    /// receiver's client guarantees its own leg; deployments must keep TLS
+    /// required on every NATS listener (ADR#0081) so the publisher's leg is TLS
+    /// as well. Call this only for such a client: what a server reports at run
+    /// time cannot say which connection carried a given message.
+    pub fn nats_tls() -> Self {
+        Self(Hop::NatsTls)
     }
 
     pub fn kind(&self) -> HopKind {

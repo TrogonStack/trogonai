@@ -183,7 +183,9 @@ pass:
     [ADR#0098](./0098-attested-workload-identity.md) allows a JWT-SVID. The
     hop is confidential only when the server requires TLS on every listener
     ([ADR#0081](./0081-nats-tls-by-default-and-operator-mode-admission.md)).
-    The broker refuses grants when the server it is connected to does not.
+    The broker signs grants only on a client that requires TLS of every
+    server it connects or reconnects to, and will not start with grants on
+    any other client.
   - The agent's SPIRE entry sets `jwt_svid_include_jti` and a
     `jwt_svid_ttl` of 60 seconds or less. With `jti`, SPIRE mints a fresh
     token for each request instead of serving its cache. The broker refuses

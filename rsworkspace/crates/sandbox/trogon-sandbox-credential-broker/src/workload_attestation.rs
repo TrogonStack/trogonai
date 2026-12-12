@@ -21,7 +21,7 @@ fn refused(message: impl Into<String>) -> CredentialError {
 /// The request carries a JWT-SVID in [`WORKLOAD_IDENTITY_HEADER`](trogon_sandbox_contract::WORKLOAD_IDENTITY_HEADER).
 /// It is accepted only when all of these hold, and refused otherwise:
 ///
-/// - it arrived through a NATS server that requires TLS ([`ConfidentialHop::nats_tls_required`]);
+/// - it arrived through a NATS server that requires TLS ([`ConfidentialHop::nats_tls`]);
 /// - it verifies under the SPIRE JWT bundles, names the broker as its only audience, and expires within
 ///   [`ATTESTATION_MAX_LIFETIME`] (judged with [`ATTESTATION_LEEWAY`] of clock skew);
 /// - the registration of its SPIFFE ID is an agent registration of the subject's tenant and agent;

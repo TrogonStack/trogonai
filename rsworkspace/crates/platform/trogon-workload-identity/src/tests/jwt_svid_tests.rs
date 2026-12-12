@@ -1447,9 +1447,8 @@ fn a_verified_token_returns_its_jti_and_refuses_a_malformed_one() {
 }
 
 #[test]
-fn a_nats_hop_exists_only_when_the_server_requires_tls() {
-    assert!(ConfidentialHop::nats_tls_required(false).is_none());
-    let hop = ConfidentialHop::nats_tls_required(true).unwrap();
+fn a_nats_tls_hop_carries_no_peer_and_verifies_a_token() {
+    let hop = ConfidentialHop::nats_tls();
     assert!(hop.peer_evidence().is_none());
     assert!(hop.unix_peer().is_none());
     let key = ec_key("ec-1");

@@ -17,6 +17,10 @@ pub enum ServiceError {
     Decode(#[from] serde_json::Error),
     #[error("the reply could not be encoded")]
     Encode(#[source] serde_json::Error),
+    #[error("a broker that signs grants runs only on a client that requires TLS")]
+    GrantsNeedTls,
+    #[error("connecting to NATS failed")]
+    Connect(#[from] async_nats::ConnectError),
     #[error("subscribing to the request subjects failed")]
     Subscribe(#[from] async_nats::client::SubscribeError),
     #[error("flushing the subscriptions failed")]
