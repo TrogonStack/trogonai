@@ -150,6 +150,16 @@ fn an_edit_that_stays_under_the_ceiling_is_prepared() {
 }
 
 #[test]
+fn a_step_past_the_ceiling_that_a_later_edit_takes_back_is_prepared() {
+    let before = format!("{}ZZZZZZZZ", "x".repeat(MAX_CONTENT_BYTES - 8));
+    let grown = "y".repeat(16);
+
+    let change = changed(&edits(&[("ZZZZZZZZ", &grown), (&grown, "yyyyyyyy")]), present(&before));
+
+    assert_eq!(change.after_content().len(), MAX_CONTENT_BYTES);
+}
+
+#[test]
 fn a_before_and_after_that_together_pass_the_proof_ceiling_are_refused() {
     let before = "x".repeat(MAX_CONTENT_BYTES);
     let after = "y".repeat(MAX_TOTAL_CONTENT_BYTES - MAX_CONTENT_BYTES + 1);

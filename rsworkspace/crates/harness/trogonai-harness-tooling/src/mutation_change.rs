@@ -194,6 +194,12 @@ fn edited(preimage: &Preimage<String>, edits: &[TextReplacement]) -> Result<Stri
     for (index, edit) in edits.iter().enumerate() {
         edited = Cow::Owned(replaced(&edited, edit).map_err(|reason| refused(index, &reason))?);
     }
+    // Only the file that lands is bounded: a step may grow past the limit and
+    // a later one shrink it back. The decoder's cap on replacement text keeps
+    // every step within the limit plus 4 MiB.
+    if edited.len() > MAX_CONTENT_BYTES {
+        return Err(SemanticError::new(format!("edit_file failed: {POSTIMAGE_TOO_LARGE}")));
+    }
     Ok(edited.into_owned())
 }
 
@@ -215,13 +221,7 @@ fn replaced(content: &str, edit: &TextReplacement) -> Result<String, String> {
     }
 
     let rest = start + old_string.len();
-    let length = start
-        .checked_add(new_string.len())
-        .and_then(|length| length.checked_add(content.len() - rest))
-        .filter(|length| *length <= MAX_CONTENT_BYTES)
-        .ok_or_else(|| POSTIMAGE_TOO_LARGE.to_owned())?;
-
-    let mut edited = String::with_capacity(length);
+    let mut edited = String::with_capacity(start + new_string.len() + (content.len() - rest));
     edited.push_str(&content[..start]);
     edited.push_str(new_string);
     edited.push_str(&content[rest..]);
