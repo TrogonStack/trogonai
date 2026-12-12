@@ -299,10 +299,22 @@ test('light jobs ask RelayRunner for a runner so they never queue behind a Bazel
       const relay = workflow.jobs[`relay-${id}`];
       const job = workflow.jobs[id];
       assert.match(relay.uses, /^relayrunner\/actions\/\.github\/workflows\/relay\.yml@[0-9a-f]{40}$/, `${file}: relay-${id}`);
-      assert.deepEqual(relay.with, { os: 'linux' }, `${file}: relay-${id}`);
       assert.equal(relay.if, job.if, `${file}: relay-${id} if`);
       assert.ok([job.needs].flat().includes(`relay-${id}`), `${file}: ${id} needs its relay`);
-      assert.equal(job['runs-on'], `\${{ needs.relay-${id}.outputs.runner }}`, `${file}: ${id}`);
+      const legs = job.strategy?.matrix;
+      if (legs) {
+        // A routed label runs one job, so each matrix leg needs its own runner.
+        const [axis] = Object.values(legs);
+        assert.deepEqual(yaml.load(relay.with.jobs), { [id]: { os: 'linux', count: axis.length } }, `${file}: relay-${id}`);
+        assert.equal(
+          job['runs-on'],
+          `\${{ fromJSON(needs.relay-${id}.outputs.runners).${id}[strategy.job-index] }}`,
+          `${file}: ${id}`,
+        );
+      } else {
+        assert.deepEqual(relay.with, { os: 'linux' }, `${file}: relay-${id}`);
+        assert.equal(job['runs-on'], `\${{ needs.relay-${id}.outputs.runner }}`, `${file}: ${id}`);
+      }
     }
   }
 });
