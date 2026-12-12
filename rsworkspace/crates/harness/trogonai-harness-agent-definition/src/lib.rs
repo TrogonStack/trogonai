@@ -111,6 +111,3 @@ pub fn is_definition_name(name: &str) -> bool {
 pub fn builtin_text(name: &str) -> Option<&'static str> {
     DefinitionPart::from_name(name).map(DefinitionPart::builtin)
 }
-
-#[cfg(test)]
-mod tests;

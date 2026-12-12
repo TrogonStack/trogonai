@@ -1,4 +1,6 @@
-use super::TOOLS_AND_VERIFICATION_SECTION;
+//! Pins text the lean prompt experiment has to share with the shipped prompt.
+
+use trogonai_harness_agent_definition::TOOLS_AND_VERIFICATION_SECTION;
 
 const BATCH_LINE: &str =
     "- When several tool calls do not depend on each other, make them together in one step instead of one at a time.";
