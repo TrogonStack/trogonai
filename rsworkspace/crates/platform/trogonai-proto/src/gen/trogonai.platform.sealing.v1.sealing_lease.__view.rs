@@ -440,7 +440,7 @@ pub struct SealLeaseRequestView<'a> {
         super::super::__buffa::view::DataKeySeriesIdView<'a>,
     >,
     /// One unit per started MiB, including one for an empty seal. A single seal
-    /// can request up to 4096 units under ADR 0083.
+    /// can request up to 4096 units under ADR#0083.
     ///
     /// Field 2: `requested_units`
     pub requested_units: u32,
@@ -727,7 +727,7 @@ impl SealLeaseRequestOwnedView {
         &self.0.reborrow().series_id
     }
     /// One unit per started MiB, including one for an empty seal. A single seal
-    /// can request up to 4096 units under ADR 0083.
+    /// can request up to 4096 units under ADR#0083.
     ///
     /// Field 2: `requested_units`
     #[must_use]
@@ -2442,8 +2442,8 @@ impl ::serde::Serialize for SealingLeaseGrantOwnedView {
 /// The holder checks reserved_units against requested_units before use.
 #[derive(Clone, Debug, Default)]
 pub struct SealLeaseReservationView<'a> {
-    /// Retained for ADR 0083 Decision 4. Files uses per-delivery object names
-    /// under ADR 0108 Decision 7.
+    /// Retained for ADR#0083 Decision 4. Files uses per-delivery object names
+    /// under ADR#0108 Decision 7.
     ///
     /// Field 1: `naming_key`
     pub naming_key: &'a [u8],
@@ -2697,8 +2697,8 @@ impl SealLeaseReservationOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
-    /// Retained for ADR 0083 Decision 4. Files uses per-delivery object names
-    /// under ADR 0108 Decision 7.
+    /// Retained for ADR#0083 Decision 4. Files uses per-delivery object names
+    /// under ADR#0108 Decision 7.
     ///
     /// Field 1: `naming_key`
     #[must_use]

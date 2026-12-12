@@ -562,7 +562,7 @@ pub struct SealLeaseRequest {
         ::buffa::Inline<DataKeySeriesId>,
     >,
     /// One unit per started MiB, including one for an empty seal. A single seal
-    /// can request up to 4096 units under ADR 0083.
+    /// can request up to 4096 units under ADR#0083.
     ///
     /// Field 2: `requested_units`
     #[serde(
@@ -1759,8 +1759,8 @@ pub mod sealing_lease_grant {
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct SealLeaseReservation {
-    /// Retained for ADR 0083 Decision 4. Files uses per-delivery object names
-    /// under ADR 0108 Decision 7.
+    /// Retained for ADR#0083 Decision 4. Files uses per-delivery object names
+    /// under ADR#0108 Decision 7.
     ///
     /// Field 1: `naming_key`
     #[serde(

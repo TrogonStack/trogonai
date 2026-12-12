@@ -39,7 +39,7 @@ message SealLeaseRequest {
 
   DataKeySeriesId series_id = 1 [features.field_presence = LEGACY_REQUIRED];
   // One unit per started MiB, including one for an empty seal. A single seal
-  // can request up to 4096 units under ADR 0083.
+  // can request up to 4096 units under ADR#0083.
   uint32 requested_units = 2 [
     features.field_presence = LEGACY_REQUIRED,
     (buf.validate.field).uint32 = {
@@ -154,8 +154,8 @@ message SealingLeaseGrant {
 // The seal arm includes the derived naming key and the exact units reserved.
 // The holder checks reserved_units against requested_units before use.
 message SealLeaseReservation {
-  // Retained for ADR 0083 Decision 4. Files uses per-delivery object names
-  // under ADR 0108 Decision 7.
+  // Retained for ADR#0083 Decision 4. Files uses per-delivery object names
+  // under ADR#0108 Decision 7.
   bytes naming_key = 1 [
     features.field_presence = LEGACY_REQUIRED,
     (buf.validate.field).bytes.len = 32
