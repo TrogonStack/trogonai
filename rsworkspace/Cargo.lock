@@ -2151,7 +2151,7 @@ dependencies = [
  "trogon-std",
  "trogon-telemetry",
  "twilight-http",
- "twilight-model 0.18.0",
+ "twilight-model",
 ]
 
 [[package]]
@@ -2209,7 +2209,7 @@ dependencies = [
  "trogon-channel",
  "trogon-std",
  "twilight-http",
- "twilight-model 0.18.0",
+ "twilight-model",
 ]
 
 [[package]]
@@ -2248,7 +2248,7 @@ dependencies = [
  "trogon-std",
  "trogon-telemetry",
  "twilight-http",
- "twilight-model 0.18.0",
+ "twilight-model",
  "wiremock",
 ]
 
@@ -12549,7 +12549,7 @@ dependencies = [
  "trogon-webhooks",
  "trogonai-proto",
  "twilight-gateway",
- "twilight-model 0.18.0",
+ "twilight-model",
  "url",
  "uuid",
 ]
@@ -16456,9 +16456,9 @@ dependencies = [
 
 [[package]]
 name = "twilight-gateway"
-version = "0.17.1"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "59267541c31f888c1587da5e7cbab182ae6efd98faedd9ea2e35a4eef43ff204"
+checksum = "d8c9e5765f6cd5abb3cc936bd6bcf92f69414e2fe247764e150982664441cd50"
 dependencies = [
  "bitflags 2.13.0",
  "fastrand",
@@ -16470,14 +16470,14 @@ dependencies = [
  "tokio-websockets",
  "tracing",
  "twilight-gateway-queue",
- "twilight-model 0.17.1",
+ "twilight-model",
 ]
 
 [[package]]
 name = "twilight-gateway-queue"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "366a73fe47f61a3d522c3aaf70475e60634b0ae59e7b94272ed7496fffa7ceb7"
+checksum = "89d36c3d0dfd786f7fb636feb479d1d65144b2e217fc763e1acd8ac0e9e99778"
 dependencies = [
  "tokio",
  "tracing",
@@ -16502,7 +16502,7 @@ dependencies = [
  "tokio",
  "tracing",
  "twilight-http-ratelimiting",
- "twilight-model 0.18.0",
+ "twilight-model",
  "twilight-validate",
 ]
 
@@ -16516,19 +16516,6 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
-]
-
-[[package]]
-name = "twilight-model"
-version = "0.17.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bf6bb7b93a7f765d89b3388cc710c0ae16104579e06bb30ea1ee6bd41420a8b"
-dependencies = [
- "bitflags 2.13.0",
- "serde",
- "serde-value",
- "serde_repr",
- "time",
 ]
 
 [[package]]
@@ -16550,7 +16537,7 @@ version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b60c92a02111538020a9d3f19fade997c81ab20554d38abecd0c9c10dc9b5ad9"
 dependencies = [
- "twilight-model 0.18.0",
+ "twilight-model",
 ]
 
 [[package]]
