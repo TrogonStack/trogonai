@@ -8,9 +8,8 @@
 use trogonai_harness_contracts::{HostToolReplayPolicy, ToolRisk};
 use trogonai_harness_host::memory::MemoryFileSystem;
 use trogonai_harness_tool_roles::test_components::FILE_TOOLS;
-use trogonai_harness_types::ToolName;
 
-use crate::support::Fixture;
+use crate::support::{Fixture, tool};
 
 #[test]
 fn no_file_tool_that_changes_a_file_declares_a_rerun_safe() {
@@ -19,9 +18,7 @@ fn no_file_tool_that_changes_a_file_declares_a_rerun_safe() {
     };
     let mut changing = Vec::new();
     for name in FILE_TOOLS {
-        let tool = registry
-            .get(&ToolName::new(name).expect("a tool name"))
-            .unwrap_or_else(|| panic!("{name} is served"));
+        let tool = tool(&registry, name);
         if tool.spec().risk == ToolRisk::ReadOnly {
             continue;
         }

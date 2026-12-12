@@ -1,4 +1,6 @@
-//! One `read_file` call through the built `workspace-read-tool` component.
+//! One `read_file` call through the built `workspace-read-tool` component,
+//! and a batch of them run one at a time or together on one task, the way a
+//! step's leading read-only group runs them.
 //!
 //! Needs `target/components/trogonai-workspace-read-tool.wasm`; build it with
 //! `mise run harness:component-workspace-read-tool`.
@@ -9,11 +11,19 @@ use std::path::Path;
 use std::time::Duration;
 
 use criterion::{Criterion, criterion_group, criterion_main};
+use futures_util::StreamExt;
 use trogonai_harness_tool_roles::engine;
 use trogonai_harness_tool_roles::tool_role::{ToolRoleCall, ToolRoleState, describe_and_call, load_tool_component};
 use trogonai_harness_tool_roles::workspace_files::WorkspaceFileLimits;
 
+/// How many reads a batch holds: the default read-group capacity.
+const BATCH: usize = 8;
+
 fn read_call() -> ToolRoleCall {
+    read_of("one-kib.txt")
+}
+
+fn read_of(path: &str) -> ToolRoleCall {
     ToolRoleCall {
         session: "bench-session".to_owned(),
         turn: 1,
@@ -23,7 +33,7 @@ fn read_call() -> ToolRoleCall {
         max_result_bytes: 1024 * 1024,
         deadline_after: Some(Duration::from_secs(5)),
         name: "read_file".to_owned(),
-        input_json: r#"{"path":"one-kib.txt"}"#.to_owned(),
+        input_json: serde_json::json!({ "path": path }).to_string(),
     }
 }
 
@@ -56,6 +66,40 @@ fn component_call(c: &mut Criterion) {
         });
     });
     group.finish();
+
+    for (name, bytes) in [("1kib", 1024), ("48kib", 48 * 1024)] {
+        let files: Vec<String> = (0..BATCH).map(|index| format!("batch-{name}-{index}.txt")).collect();
+        for file in &files {
+            std::fs::write(workspace.path().join(file), "line of text\n".repeat(bytes / 13)).expect("file");
+        }
+        let read = |file: &str| {
+            let mut state = ToolRoleState::new(WorkspaceFileLimits::default());
+            state.files.admit("main", workspace.path()).expect("workspace admitted");
+            let call = describe_and_call(&engine, &component, state, read_of(file));
+            async move { call.await.expect("the call runs").outcome.expect("the guest answers") }
+        };
+        let mut group = c.benchmark_group("tool_role_batch");
+        group.sample_size(30);
+        group.warm_up_time(Duration::from_millis(500));
+        group.measurement_time(Duration::from_secs(3));
+        group.bench_function(format!("read_file_{name}_x{BATCH}_serial"), |b| {
+            b.to_async(&runtime).iter(|| async {
+                for file in &files {
+                    black_box(read(file).await);
+                }
+            });
+        });
+        group.bench_function(format!("read_file_{name}_x{BATCH}_together"), |b| {
+            b.to_async(&runtime).iter(|| async {
+                let outcomes: Vec<_> = futures_util::stream::iter(files.iter().map(|file| read(file)))
+                    .buffer_unordered(BATCH)
+                    .collect()
+                    .await;
+                black_box(outcomes)
+            });
+        });
+        group.finish();
+    }
 }
 
 criterion_group!(benches, component_call);

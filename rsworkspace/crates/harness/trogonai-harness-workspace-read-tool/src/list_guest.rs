@@ -16,6 +16,7 @@ use crate::bindings::trogonstack::trogonai_tool::types::{
 use crate::bindings::trogonstack::trogonai_tool::workspace_read;
 use crate::constants::{
     LIST_DESCRIPTION as DESCRIPTION, LIST_MAX_RAW_ENTRIES as MAX_RAW_ENTRIES, LIST_SCHEMA as SCHEMA,
+    READ_GROUP_CAPACITY,
 };
 use crate::list::{self, Request};
 
@@ -36,7 +37,7 @@ pub(crate) fn definition() -> Definition {
         runs_in_parallel: false,
         execution_policy: Some(HostExecutionPolicy {
             effect: HostEffect::ReadOnly,
-            concurrency: HostConcurrency::Serial,
+            concurrency: HostConcurrency::BoundedRead(READ_GROUP_CAPACITY),
             // Reading again changes nothing, so a recovered session may repeat
             // a read it cannot account for.
             replay: HostReplayPolicy::Idempotent,
