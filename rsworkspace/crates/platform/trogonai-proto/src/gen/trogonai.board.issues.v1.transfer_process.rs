@@ -1806,8 +1806,6 @@ pub mod transfer_process_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::transfer_process_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::transfer_process_event::Event as EventView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -2288,8 +2286,4 @@ pub mod transfer_relationship_intent {
         from_json: ::buffa::type_registry::any_from_json::<Edges>,
         is_wkt: false,
     };
-    #[doc(inline)]
-    pub use super::__buffa::view::transfer_relationship_intent::EdgesView;
-    #[doc(inline)]
-    pub use super::__buffa::view::transfer_relationship_intent::EdgesOwnedView;
 }

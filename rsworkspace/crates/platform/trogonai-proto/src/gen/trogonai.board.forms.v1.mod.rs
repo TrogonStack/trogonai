@@ -16,18 +16,6 @@ include!("trogonai.board.forms.v1.events.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.forms.v1.values.__view.rs");
-        include!("trogonai.board.forms.v1.events.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.board.forms.v1.values.__view_oneof.rs");
-            include!("trogonai.board.forms.v1.events.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -57,81 +45,5 @@ pub mod __buffa {
         reg.register_json_any(super::__ISSUE_FORM_DELETED_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::IssueFormView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueFormOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FormElementView;
-#[doc(inline)]
-pub use self::__buffa::view::FormElementOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FormQuestionView;
-#[doc(inline)]
-pub use self::__buffa::view::FormQuestionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FormInputView;
-#[doc(inline)]
-pub use self::__buffa::view::FormInputOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TextInputView;
-#[doc(inline)]
-pub use self::__buffa::view::TextInputOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TextareaInputView;
-#[doc(inline)]
-pub use self::__buffa::view::TextareaInputOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactsInputView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactsInputOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::UploadInputView;
-#[doc(inline)]
-pub use self::__buffa::view::UploadInputOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SelectInputView;
-#[doc(inline)]
-pub use self::__buffa::view::SelectInputOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::MultiSelectInputView;
-#[doc(inline)]
-pub use self::__buffa::view::MultiSelectInputOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FormAnswerView;
-#[doc(inline)]
-pub use self::__buffa::view::FormAnswerOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ChoicesView;
-#[doc(inline)]
-pub use self::__buffa::view::ChoicesOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactReferencesView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactReferencesOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactReferenceView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactReferenceOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::UploadsView;
-#[doc(inline)]
-pub use self::__buffa::view::UploadsOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::UploadView;
-#[doc(inline)]
-pub use self::__buffa::view::UploadOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueFormEventView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueFormEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueFormSavedView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueFormSavedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueFormDeletedView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueFormDeletedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

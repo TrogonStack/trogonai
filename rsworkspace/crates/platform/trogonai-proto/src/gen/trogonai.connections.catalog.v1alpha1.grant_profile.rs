@@ -1636,8 +1636,4 @@ pub mod user_exchange_profile {
     pub use super::__buffa::oneof::user_exchange_profile::Protocol;
     #[doc(inline)]
     pub use super::__buffa::oneof::user_exchange_profile::SubjectSource;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::user_exchange_profile::Protocol as ProtocolView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::user_exchange_profile::SubjectSource as SubjectSourceView;
 }

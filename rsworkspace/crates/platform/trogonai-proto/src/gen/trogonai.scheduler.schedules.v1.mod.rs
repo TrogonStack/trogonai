@@ -30,38 +30,6 @@ include!("trogonai.scheduler.schedules.v1.resume_schedule.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.scheduler.schedules.v1.schedule.__view.rs");
-        include!("trogonai.scheduler.schedules.v1.delivery.__view.rs");
-        include!("trogonai.scheduler.schedules.v1.message.__view.rs");
-        include!("trogonai.scheduler.schedules.v1.schedule_status.__view.rs");
-        include!("trogonai.scheduler.schedules.v1.create_schedule.__view.rs");
-        include!("trogonai.scheduler.schedules.v1.schedule_completed.__view.rs");
-        include!("trogonai.scheduler.schedules.v1.schedule_created.__view.rs");
-        include!(
-            "trogonai.scheduler.schedules.v1.schedule_occurrence_recorded.__view.rs"
-        );
-        include!(
-            "trogonai.scheduler.schedules.v1.schedule_occurrence_scheduled.__view.rs"
-        );
-        include!("trogonai.scheduler.schedules.v1.schedule_paused.__view.rs");
-        include!("trogonai.scheduler.schedules.v1.schedule_removed.__view.rs");
-        include!("trogonai.scheduler.schedules.v1.schedule_resumed.__view.rs");
-        include!("trogonai.scheduler.schedules.v1.events.__view.rs");
-        include!("trogonai.scheduler.schedules.v1.pause_schedule.__view.rs");
-        include!("trogonai.scheduler.schedules.v1.remove_schedule.__view.rs");
-        include!("trogonai.scheduler.schedules.v1.resume_schedule.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.scheduler.schedules.v1.schedule.__view_oneof.rs");
-            include!("trogonai.scheduler.schedules.v1.delivery.__view_oneof.rs");
-            include!("trogonai.scheduler.schedules.v1.schedule_status.__view_oneof.rs");
-            include!("trogonai.scheduler.schedules.v1.events.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -102,73 +70,5 @@ pub mod __buffa {
         reg.register_json_any(super::__RESUME_SCHEDULE_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DeliveryView;
-#[doc(inline)]
-pub use self::__buffa::view::DeliveryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::MessageView;
-#[doc(inline)]
-pub use self::__buffa::view::MessageOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::HeaderView;
-#[doc(inline)]
-pub use self::__buffa::view::HeaderOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleStatusView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleStatusOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CreateScheduleView;
-#[doc(inline)]
-pub use self::__buffa::view::CreateScheduleOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleCompletedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleCompletedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleCreatedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleCreatedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleOccurrenceRecordedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleOccurrenceRecordedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleOccurrenceScheduledView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleOccurrenceScheduledOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SchedulePausedView;
-#[doc(inline)]
-pub use self::__buffa::view::SchedulePausedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleRemovedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleRemovedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleResumedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleResumedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleEventView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PauseScheduleView;
-#[doc(inline)]
-pub use self::__buffa::view::PauseScheduleOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RemoveScheduleView;
-#[doc(inline)]
-pub use self::__buffa::view::RemoveScheduleOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ResumeScheduleView;
-#[doc(inline)]
-pub use self::__buffa::view::ResumeScheduleOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

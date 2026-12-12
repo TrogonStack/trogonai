@@ -639,8 +639,6 @@ pub mod relationship_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::relationship_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::relationship_event::Event as EventView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

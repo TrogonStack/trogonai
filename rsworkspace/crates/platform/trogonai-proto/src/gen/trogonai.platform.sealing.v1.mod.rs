@@ -25,23 +25,6 @@ include!("trogonai.platform.sealing.v1.sealing_lease.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.platform.sealing.v1.aad_descriptor.__view.rs");
-        include!("trogonai.platform.sealing.v1.data_key_series_id.__view.rs");
-        include!("trogonai.platform.sealing.v1.data_key_ref.__view.rs");
-        include!("trogonai.platform.sealing.v1.dek_wrap.__view.rs");
-        include!("trogonai.platform.sealing.v1.files_generation_record.__view.rs");
-        include!("trogonai.platform.sealing.v1.sealed_content.__view.rs");
-        include!("trogonai.platform.sealing.v1.sealing_key_invalidation.__view.rs");
-        include!("trogonai.platform.sealing.v1.sealing_lease.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.platform.sealing.v1.sealing_lease.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -65,61 +48,5 @@ pub mod __buffa {
         reg.register_json_any(super::__SEAL_LEASE_RESERVATION_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::AadDescriptorView;
-#[doc(inline)]
-pub use self::__buffa::view::AadDescriptorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DataKeySeriesIdView;
-#[doc(inline)]
-pub use self::__buffa::view::DataKeySeriesIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DataKeyRefView;
-#[doc(inline)]
-pub use self::__buffa::view::DataKeyRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DekWrapView;
-#[doc(inline)]
-pub use self::__buffa::view::DekWrapOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FilesGenerationRecordView;
-#[doc(inline)]
-pub use self::__buffa::view::FilesGenerationRecordOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SealedContentView;
-#[doc(inline)]
-pub use self::__buffa::view::SealedContentOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SealingKeyInvalidationView;
-#[doc(inline)]
-pub use self::__buffa::view::SealingKeyInvalidationOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SealingLeaseRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::SealingLeaseRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SealLeaseRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::SealLeaseRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SealingLeaseKeyView;
-#[doc(inline)]
-pub use self::__buffa::view::SealingLeaseKeyOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SealingLeaseReplyView;
-#[doc(inline)]
-pub use self::__buffa::view::SealingLeaseReplyOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SealingLeaseFailureView;
-#[doc(inline)]
-pub use self::__buffa::view::SealingLeaseFailureOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SealingLeaseGrantView;
-#[doc(inline)]
-pub use self::__buffa::view::SealingLeaseGrantOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SealLeaseReservationView;
-#[doc(inline)]
-pub use self::__buffa::view::SealLeaseReservationOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

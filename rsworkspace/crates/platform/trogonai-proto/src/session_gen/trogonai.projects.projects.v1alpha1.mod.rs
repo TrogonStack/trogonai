@@ -15,19 +15,10 @@ include!("trogonai.projects.projects.v1alpha1.identity.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.projects.projects.v1alpha1.identity.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__PROJECT_ID_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::ProjectIdView;
-#[doc(inline)]
-pub use self::__buffa::view::ProjectIdOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

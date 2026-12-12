@@ -15,16 +15,6 @@ include!("trogonai.secrets.broker.state.v1alpha1.state.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.secrets.broker.state.v1alpha1.state.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.secrets.broker.state.v1alpha1.state.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -37,17 +27,5 @@ pub mod __buffa {
         reg.register_json_any(super::__SUCCESSFUL_ACQUISITION_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::StateView;
-#[doc(inline)]
-pub use self::__buffa::view::StateOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AcquisitionView;
-#[doc(inline)]
-pub use self::__buffa::view::AcquisitionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SuccessfulAcquisitionView;
-#[doc(inline)]
-pub use self::__buffa::view::SuccessfulAcquisitionOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

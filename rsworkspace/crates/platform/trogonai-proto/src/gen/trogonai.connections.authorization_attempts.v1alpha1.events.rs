@@ -725,8 +725,6 @@ pub mod authorization_attempt_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::authorization_attempt_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::authorization_attempt_event::Event as EventView;
 }
 /// Genesis, appended with NoStream. Fixes the target, the request and the
 /// callback binding for the attempt's life. The attempt is AwaitingConsent.

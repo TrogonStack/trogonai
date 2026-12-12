@@ -1182,30 +1182,4 @@ pub mod audit_actor {
     };
     #[doc(inline)]
     pub use super::__buffa::oneof::audit_actor::Kind;
-    #[doc(inline)]
-    pub use super::__buffa::view::audit_actor::UnattributedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::audit_actor::UnattributedOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::audit_actor::ApiKeyActorView;
-    #[doc(inline)]
-    pub use super::__buffa::view::audit_actor::ApiKeyActorOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::audit_actor::HumanSessionActorView;
-    #[doc(inline)]
-    pub use super::__buffa::view::audit_actor::HumanSessionActorOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::audit_actor::BreakGlassActorView;
-    #[doc(inline)]
-    pub use super::__buffa::view::audit_actor::BreakGlassActorOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::audit_actor::AgentActorView;
-    #[doc(inline)]
-    pub use super::__buffa::view::audit_actor::AgentActorOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::audit_actor::ServiceActorView;
-    #[doc(inline)]
-    pub use super::__buffa::view::audit_actor::ServiceActorOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::audit_actor::Kind as KindView;
 }

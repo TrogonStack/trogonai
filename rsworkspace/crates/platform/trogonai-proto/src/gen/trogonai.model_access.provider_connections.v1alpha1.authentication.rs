@@ -854,8 +854,6 @@ pub mod gateway_authentication {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::gateway_authentication::Mode;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::gateway_authentication::Mode as ModeView;
 }
 /// Immutable binding configuration under one connection stream. Exactly one
 /// known authentication method is required. Managed admission accepts stored
@@ -1251,8 +1249,6 @@ pub mod credential_binding_configuration {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::credential_binding_configuration::Authentication;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::credential_binding_configuration::Authentication as AuthenticationView;
 }
 /// New identity and digest for any authentication configuration/SecretRef change.
 /// The digest excludes lifecycle and current material versions. Secret custody,

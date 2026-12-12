@@ -15,19 +15,10 @@ include!("trogonai.library.skills.ids.v1alpha1.skill_id.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.library.skills.ids.v1alpha1.skill_id.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__SKILL_ID_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::SkillIdView;
-#[doc(inline)]
-pub use self::__buffa::view::SkillIdOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

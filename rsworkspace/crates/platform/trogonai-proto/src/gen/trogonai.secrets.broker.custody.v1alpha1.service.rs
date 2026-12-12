@@ -646,8 +646,6 @@ pub mod dispatch_acquisition_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::dispatch_acquisition_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::dispatch_acquisition_response::Result as ResultView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -1093,6 +1091,4 @@ pub mod get_custody_operation_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::get_custody_operation_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::get_custody_operation_response::Result as ResultView;
 }

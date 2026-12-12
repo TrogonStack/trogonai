@@ -2173,10 +2173,6 @@ pub mod connection_audit_fact {
     pub use super::__buffa::oneof::connection_audit_fact::Authorization;
     #[doc(inline)]
     pub use super::__buffa::oneof::connection_audit_fact::Fact;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::connection_audit_fact::Authorization as AuthorizationView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::connection_audit_fact::Fact as FactView;
 }
 /// The live checks, the request validation and the budgets passed; the executor
 /// is about to request the credential. Durable before the credential is
@@ -3015,8 +3011,6 @@ pub mod connection_use_completed {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::connection_use_completed::ProviderRequest;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::connection_use_completed::ProviderRequest as ProviderRequestView;
 }
 /// The call was refused before acceptance: a grant, live check, input, budget
 /// or staleness refusal. No credential was requested and nothing was

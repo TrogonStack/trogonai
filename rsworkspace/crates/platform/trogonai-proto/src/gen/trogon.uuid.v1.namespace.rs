@@ -264,6 +264,4 @@ pub mod namespace {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::namespace::Value;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::namespace::Value as ValueView;
 }

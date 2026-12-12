@@ -202,8 +202,6 @@ pub mod request_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::request_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::request_event::Event as EventView;
 }
 /// RequestBound assigns the thread and reply a keyed request lands on. The
 /// binding never changes, so retries reuse the same destination.

@@ -1152,8 +1152,6 @@ pub mod compaction_context_root {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::compaction_context_root::Root;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::compaction_context_root::Root as RootView;
 }
 /// CompactionSessionStart marks a context rooted at this session's start.
 #[derive(Clone, PartialEq, Default)]

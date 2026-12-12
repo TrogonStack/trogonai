@@ -460,8 +460,6 @@ pub mod finding_target {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::finding_target::Target;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::finding_target::Target as TargetView;
 }
 /// What the judge actually received of the run, taken from the run-history read
 /// it was given, so a score can be read against what the judge did not see.

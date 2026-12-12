@@ -16,17 +16,6 @@ include!("trogon.uuid.v1.options.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogon.uuid.v1.namespace.__view.rs");
-        include!("trogon.uuid.v1.options.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogon.uuid.v1.namespace.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -47,18 +36,6 @@ pub mod __buffa {
         reg.register_json_ext(super::__buffa::ext::__ENUM_VALUE_JSON_EXT);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::NamespaceView;
-#[doc(inline)]
-pub use self::__buffa::view::NamespaceOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EnumOptionsView;
-#[doc(inline)]
-pub use self::__buffa::view::EnumOptionsOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EnumValueOptionsView;
-#[doc(inline)]
-pub use self::__buffa::view::EnumValueOptionsOwnedView;
 #[doc(inline)]
 pub use self::__buffa::ext::ENUM;
 #[doc(inline)]

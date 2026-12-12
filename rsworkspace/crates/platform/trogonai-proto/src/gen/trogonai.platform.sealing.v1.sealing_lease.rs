@@ -546,8 +546,6 @@ pub mod sealing_lease_request {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::sealing_lease_request::Operation;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::sealing_lease_request::Operation as OperationView;
 }
 /// A reservation from the current generation of a Files store. The service
 /// selects that generation and never returns reserved units to its budget.
@@ -1113,8 +1111,6 @@ pub mod sealing_lease_reply {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::sealing_lease_reply::Outcome;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::sealing_lease_reply::Outcome as OutcomeView;
 }
 /// A refusal carries a reason and grants no key access.
 #[derive(Clone, PartialEq, Default)]
@@ -1750,8 +1746,6 @@ pub mod sealing_lease_grant {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::sealing_lease_grant::Operation;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::sealing_lease_grant::Operation as OperationView;
 }
 /// The seal arm includes the derived naming key and the exact units reserved.
 /// The holder checks reserved_units against requested_units before use.

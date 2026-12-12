@@ -18,24 +18,6 @@ include!("trogonai.scheduler.schedules.checkpoints.v1.checkpoint.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.scheduler.schedules.checkpoints.v1.delivery.__view.rs");
-        include!("trogonai.scheduler.schedules.checkpoints.v1.message.__view.rs");
-        include!("trogonai.scheduler.schedules.checkpoints.v1.schedule.__view.rs");
-        include!("trogonai.scheduler.schedules.checkpoints.v1.checkpoint.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!(
-                "trogonai.scheduler.schedules.checkpoints.v1.delivery.__view_oneof.rs"
-            );
-            include!(
-                "trogonai.scheduler.schedules.checkpoints.v1.schedule.__view_oneof.rs"
-            );
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -60,25 +42,5 @@ pub mod __buffa {
         reg.register_json_any(super::__SCHEDULE_CHECKPOINT_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::DeliveryView;
-#[doc(inline)]
-pub use self::__buffa::view::DeliveryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::MessageView;
-#[doc(inline)]
-pub use self::__buffa::view::MessageOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::HeaderView;
-#[doc(inline)]
-pub use self::__buffa::view::HeaderOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleCheckpointView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleCheckpointOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

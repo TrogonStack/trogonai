@@ -16,24 +16,6 @@ include!("trogonai.platform.key_custody.audit.v1alpha1.audit_record.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!(
-            "trogonai.platform.key_custody.audit.v1alpha1.provider_attempt.__view.rs"
-        );
-        include!("trogonai.platform.key_custody.audit.v1alpha1.audit_record.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!(
-                "trogonai.platform.key_custody.audit.v1alpha1.provider_attempt.__view_oneof.rs"
-            );
-            include!(
-                "trogonai.platform.key_custody.audit.v1alpha1.audit_record.__view_oneof.rs"
-            );
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -49,17 +31,5 @@ pub mod __buffa {
         reg.register_json_any(super::__KEY_OPERATION_AUDIT_RECORD_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::ProviderAttemptView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderAttemptOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CorrelationIdView;
-#[doc(inline)]
-pub use self::__buffa::view::CorrelationIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::KeyOperationAuditRecordView;
-#[doc(inline)]
-pub use self::__buffa::view::KeyOperationAuditRecordOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

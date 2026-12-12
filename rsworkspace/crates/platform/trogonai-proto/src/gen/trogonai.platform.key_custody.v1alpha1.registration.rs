@@ -268,8 +268,6 @@ pub mod key_backend_owner {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::key_backend_owner::Owner;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::key_backend_owner::Owner as OwnerView;
 }
 /// Genesis facts only, not proof of successful validation. The configuration
 /// owns connection, authentication, and trust, and no key locator. It never

@@ -443,8 +443,6 @@ pub mod open_transaction_capsule_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::open_transaction_capsule_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::open_transaction_capsule_response::Result as ResultView;
 }
 /// What the attempt records: the capsule reference and the challenge for the
 /// authorize URL. The challenge is public by construction.
@@ -1088,8 +1086,6 @@ pub mod consume_transaction_capsule_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::consume_transaction_capsule_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::consume_transaction_capsule_response::Result as ResultView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
