@@ -45,7 +45,7 @@ fn shell_executable_schema() -> ObjectSchema {
         properties: vec![
             Property::new("kind", PropertyValue::one_of(JsonType::String, ["executable"])),
             text("path").described("Absolute path to Bash or zsh."),
-            boolean("clean_start"),
+            boolean("clean_start").described("Skip startup files when true."),
         ],
         required: vec!["kind".to_owned(), "path".to_owned()],
         additional_properties: Some(false),
@@ -78,7 +78,7 @@ fn properties() -> Vec<Property> {
             "run: a persistent TTY, only for interactive programs.",
         ),
         at_most("yield_time_ms", u64::from(MAX_WAIT_CEILING_MS)).described(
-            "run: ms to wait before returning (default 30000); interact: ms to wait for output (default 5000). If still running, interact again; never rerun it.",
+            "run: ms to wait before returning, at most 30000 (default 30000); interact: ms to wait for output (default 5000). If still running, interact again; never rerun it.",
         ),
         at_least("timeout_ms", 1).described(
             "run: a deadline in ms, only when the user asks for one.",
