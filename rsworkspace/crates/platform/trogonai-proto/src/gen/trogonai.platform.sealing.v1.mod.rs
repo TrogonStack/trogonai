@@ -60,6 +60,7 @@ pub mod __buffa {
         reg.register_json_any(super::__SEAL_LEASE_REQUEST_JSON_ANY);
         reg.register_json_any(super::__SEALING_LEASE_KEY_JSON_ANY);
         reg.register_json_any(super::__SEALING_LEASE_REPLY_JSON_ANY);
+        reg.register_json_any(super::__SEALING_LEASE_FAILURE_JSON_ANY);
         reg.register_json_any(super::__SEALING_LEASE_GRANT_JSON_ANY);
         reg.register_json_any(super::__SEAL_LEASE_RESERVATION_JSON_ANY);
     }
@@ -108,6 +109,10 @@ pub use self::__buffa::view::SealingLeaseKeyOwnedView;
 pub use self::__buffa::view::SealingLeaseReplyView;
 #[doc(inline)]
 pub use self::__buffa::view::SealingLeaseReplyOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::SealingLeaseFailureView;
+#[doc(inline)]
+pub use self::__buffa::view::SealingLeaseFailureOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::SealingLeaseGrantView;
 #[doc(inline)]

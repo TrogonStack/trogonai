@@ -24,7 +24,11 @@ pub mod sealing_lease_reply {
     #[derive(Clone, Debug)]
     pub enum Outcome<'a> {
         XkeySealedGrant(&'a [u8]),
-        Refusal(::buffa::EnumValue<super::super::super::super::SealingLeaseRefusal>),
+        Refusal(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::SealingLeaseFailureView<'a>,
+            >,
+        ),
     }
 }
 pub mod sealing_lease_grant {

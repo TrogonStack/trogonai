@@ -57,9 +57,20 @@ pub mod sealing_lease_reply {
     #[derive(Clone, PartialEq, Debug)]
     pub enum Outcome {
         XkeySealedGrant(::buffa::alloc::vec::Vec<u8>),
-        Refusal(::buffa::EnumValue<super::super::super::SealingLeaseRefusal>),
+        Refusal(::buffa::alloc::boxed::Box<super::super::super::SealingLeaseFailure>),
     }
     impl ::buffa::Oneof for Outcome {}
+    impl From<super::super::super::SealingLeaseFailure> for Outcome {
+        fn from(v: super::super::super::SealingLeaseFailure) -> Self {
+            Self::Refusal(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::SealingLeaseFailure>
+    for ::core::option::Option<Outcome> {
+        fn from(v: super::super::super::SealingLeaseFailure) -> Self {
+            Self::Some(Outcome::from(v))
+        }
+    }
     impl ::serde::Serialize for Outcome {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -75,7 +86,7 @@ pub mod sealing_lease_reply {
                     )?;
                 }
                 Self::Refusal(v) => {
-                    map.serialize_entry("refusal", v)?;
+                    map.serialize_entry("refusal", &**v)?;
                 }
             }
             map.end()

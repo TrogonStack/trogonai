@@ -1168,13 +1168,33 @@ impl<'a> ::buffa::MessageView<'a> for SealingLeaseReplyView<'a> {
             2u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
-                    ::buffa::encoding::WireType::Varint,
+                    ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                view.outcome = Some(
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                if let Some(
                     super::super::__buffa::view::oneof::sealing_lease_reply::Outcome::Refusal(
-                        ::buffa::EnumValue::from(::buffa::types::decode_int32(&mut cur)?),
+                        ref mut existing,
                     ),
-                );
+                ) = view.outcome
+                {
+                    ::buffa::MessageView::merge_into_view(
+                        &mut **existing,
+                        sub,
+                        __sub_ctx,
+                    )?;
+                } else {
+                    view.outcome = Some(
+                        super::super::__buffa::view::oneof::sealing_lease_reply::Outcome::Refusal(
+                            ::buffa::alloc::boxed::Box::new(
+                                <super::super::__buffa::view::SealingLeaseFailureView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            ),
+                        ),
+                    );
+                }
             }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
@@ -1196,32 +1216,38 @@ impl<'a> ::buffa::MessageView<'a> for SealingLeaseReplyView<'a> {
         use ::buffa::alloc::string::ToString as _;
         let _ = __buffa_src;
         ::core::result::Result::Ok(super::super::SealingLeaseReply {
-            outcome: self
-                .outcome
-                .as_ref()
-                .map(|v| match v {
-                    super::super::__buffa::view::oneof::sealing_lease_reply::Outcome::XkeySealedGrant(
-                        v,
-                    ) => {
-                        super::super::__buffa::oneof::sealing_lease_reply::Outcome::XkeySealedGrant(
-                            (v).to_vec(),
-                        )
-                    }
-                    super::super::__buffa::view::oneof::sealing_lease_reply::Outcome::Refusal(
-                        v,
-                    ) => {
-                        super::super::__buffa::oneof::sealing_lease_reply::Outcome::Refusal(
-                            *v,
-                        )
-                    }
-                }),
+            outcome: match self.outcome.as_ref() {
+                ::core::option::Option::Some(v) => {
+                    ::core::option::Option::Some(
+                        match v {
+                            super::super::__buffa::view::oneof::sealing_lease_reply::Outcome::XkeySealedGrant(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::sealing_lease_reply::Outcome::XkeySealedGrant(
+                                    (v).to_vec(),
+                                )
+                            }
+                            super::super::__buffa::view::oneof::sealing_lease_reply::Outcome::Refusal(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::sealing_lease_reply::Outcome::Refusal(
+                                    ::buffa::alloc::boxed::Box::new(
+                                        v.to_owned_from_source(__buffa_src)?,
+                                    ),
+                                )
+                            }
+                        },
+                    )
+                }
+                ::core::option::Option::None => ::core::option::Option::None,
+            },
             ..::core::default::Default::default()
         })
     }
 }
 impl<'a> ::buffa::ViewEncode<'a> for SealingLeaseReplyView<'a> {
     #[allow(clippy::needless_borrow, clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
@@ -1235,7 +1261,12 @@ impl<'a> ::buffa::ViewEncode<'a> for SealingLeaseReplyView<'a> {
                 super::super::__buffa::view::oneof::sealing_lease_reply::Outcome::Refusal(
                     x,
                 ) => {
-                    size += 1u64 + ::buffa::types::int32_encoded_len(x.to_i32()) as u64;
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
                 }
             }
         }
@@ -1244,7 +1275,7 @@ impl<'a> ::buffa::ViewEncode<'a> for SealingLeaseReplyView<'a> {
     #[allow(clippy::needless_borrow)]
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::EncodeSink,
     ) {
         #[allow(unused_imports)]
@@ -1259,7 +1290,12 @@ impl<'a> ::buffa::ViewEncode<'a> for SealingLeaseReplyView<'a> {
                 super::super::__buffa::view::oneof::sealing_lease_reply::Outcome::Refusal(
                     x,
                 ) => {
-                    ::buffa::types::put_int32_field(2u32, x.to_i32(), buf);
+                    ::buffa::types::put_len_delimited_header(
+                        2u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
                 }
             }
         }
@@ -1436,6 +1472,272 @@ impl ::serde::Serialize for SealingLeaseReplyOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
+/// A refusal carries a reason and grants no key access.
+#[derive(Clone, Debug, Default)]
+pub struct SealingLeaseFailureView<'a> {
+    /// Field 1: `reason`
+    pub reason: ::buffa::EnumValue<super::super::SealingLeaseRefusal>,
+    #[doc(hidden)]
+    pub __buffa_required_seen_0: u64,
+    #[doc(hidden)]
+    pub __buffa_phantom: ::core::marker::PhantomData<&'a ()>,
+}
+impl<'a> SealingLeaseFailureView<'a> {
+    /**Whether required field `reason` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_reason(&self) -> bool {
+        self.__buffa_required_seen_0 & 1u64 != 0
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for SealingLeaseFailureView<'a> {
+    type Owned = super::super::SealingLeaseFailure;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.reason = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(&mut cur)?,
+                );
+                view.__buffa_required_seen_0 |= 1u64;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<
+        super::super::SealingLeaseFailure,
+        ::buffa::DecodeError,
+    > {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<
+        super::super::SealingLeaseFailure,
+        ::buffa::DecodeError,
+    > {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::SealingLeaseFailure {
+            reason: self.reason,
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for SealingLeaseFailureView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        {
+            let val = self.reason.to_i32();
+            size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_int32_field(1u32, self.reason.to_i32(), buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for SealingLeaseFailureView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            __map.serialize_entry("reason", &self.reason)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for SealingLeaseFailureView<'a> {
+    const PACKAGE: &'static str = "trogonai.platform.sealing.v1";
+    const NAME: &'static str = "SealingLeaseFailure";
+    const FULL_NAME: &'static str = "trogonai.platform.sealing.v1.SealingLeaseFailure";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.platform.sealing.v1.SealingLeaseFailure";
+}
+::buffa::impl_default_view_instance!(SealingLeaseFailureView);
+::buffa::impl_view_reborrow!(SealingLeaseFailureView);
+/** Self-contained, `'static` owned view of a `SealingLeaseFailure` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`SealingLeaseFailureView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`SealingLeaseFailureView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct SealingLeaseFailureOwnedView(
+    ::buffa::OwnedView<SealingLeaseFailureView<'static>>,
+);
+impl SealingLeaseFailureOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            SealingLeaseFailureOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            SealingLeaseFailureOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::SealingLeaseFailure,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            SealingLeaseFailureOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`SealingLeaseFailureView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &SealingLeaseFailureView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::SealingLeaseFailure {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `reason`
+    #[must_use]
+    pub fn reason(&self) -> ::buffa::EnumValue<super::super::SealingLeaseRefusal> {
+        self.0.reborrow().reason
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<SealingLeaseFailureView<'static>>>
+for SealingLeaseFailureOwnedView {
+    fn from(inner: ::buffa::OwnedView<SealingLeaseFailureView<'static>>) -> Self {
+        SealingLeaseFailureOwnedView(inner)
+    }
+}
+impl ::core::convert::From<SealingLeaseFailureOwnedView>
+for ::buffa::OwnedView<SealingLeaseFailureView<'static>> {
+    fn from(wrapper: SealingLeaseFailureOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<SealingLeaseFailureView<'static>>>
+for SealingLeaseFailureOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<SealingLeaseFailureView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::SealingLeaseFailure {
+    type View<'a> = SealingLeaseFailureView<'a>;
+    type ViewHandle = SealingLeaseFailureOwnedView;
+}
+impl ::serde::Serialize for SealingLeaseFailureOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
 /// Ephemeral plaintext inside the authenticated grant box only. The holder
 /// validates the request match and deadline before exposing the data key.
 #[derive(Clone, Debug, Default)]
@@ -1452,8 +1754,10 @@ pub struct SealingLeaseGrantView<'a> {
     pub lifetime: ::buffa::MessageFieldView<
         ::buffa_types::google::protobuf::__buffa::view::DurationView<'a>,
     >,
-    /// The last applied invalidation revision for this series. Zero means the
-    /// issuer has applied none. Revisions come from the invalidation KV bucket.
+    /// The issuer's bucket-wide applied position in SEALING_KEY_INVALIDATIONS.
+    /// Start at the stream's last sequence once the watch has caught up through
+    /// it, then advance to the highest applied revision. The holder requires
+    /// this position to be at least its watermark for the granted series.
     ///
     /// Field 6: `issuer_invalidation_revision`
     pub issuer_invalidation_revision: u64,
@@ -2068,8 +2372,10 @@ impl SealingLeaseGrantOwnedView {
     > {
         &self.0.reborrow().lifetime
     }
-    /// The last applied invalidation revision for this series. Zero means the
-    /// issuer has applied none. Revisions come from the invalidation KV bucket.
+    /// The issuer's bucket-wide applied position in SEALING_KEY_INVALIDATIONS.
+    /// Start at the stream's last sequence once the watch has caught up through
+    /// it, then advance to the highest applied revision. The holder requires
+    /// this position to be at least its watermark for the granted series.
     ///
     /// Field 6: `issuer_invalidation_revision`
     #[must_use]
@@ -2129,9 +2435,12 @@ impl ::serde::Serialize for SealingLeaseGrantOwnedView {
     }
 }
 /// The seal arm includes the derived naming key and the exact units reserved.
-/// The open arm carries neither.
+/// The holder checks reserved_units against requested_units before use.
 #[derive(Clone, Debug, Default)]
 pub struct SealLeaseReservationView<'a> {
+    /// Retained for ADR 0083 Decision 4. Files uses per-delivery object names
+    /// under ADR 0108 Decision 7.
+    ///
     /// Field 1: `naming_key`
     pub naming_key: &'a [u8],
     /// Field 2: `reserved_units`
@@ -2384,6 +2693,9 @@ impl SealLeaseReservationOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
+    /// Retained for ADR 0083 Decision 4. Files uses per-delivery object names
+    /// under ADR 0108 Decision 7.
+    ///
     /// Field 1: `naming_key`
     #[must_use]
     pub fn naming_key(&self) -> &'_ [u8] {

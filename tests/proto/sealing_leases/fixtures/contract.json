@@ -51,7 +51,9 @@
     "refusal": {
       "type": "trogonai.platform.sealing.v1.SealingLeaseReply",
       "payload": {
-        "refusal": "SEALING_LEASE_REFUSAL_NOT_GRANTED"
+        "refusal": {
+          "reason": "SEALING_LEASE_REFUSAL_NOT_GRANTED"
+        }
       }
     },
     "sealGrant": {
@@ -607,7 +609,7 @@
       "patch": [
         {
           "op": "replace",
-          "path": "/refusal",
+          "path": "/refusal/reason",
           "value": "SEALING_LEASE_REFUSAL_UNSPECIFIED"
         }
       ],
@@ -617,6 +619,9 @@
           "fieldPath": [
             {
               "fieldName": "refusal"
+            },
+            {
+              "fieldName": "reason"
             }
           ]
         }
@@ -628,7 +633,7 @@
       "patch": [
         {
           "op": "replace",
-          "path": "/refusal",
+          "path": "/refusal/reason",
           "value": 99
         }
       ],
@@ -638,6 +643,9 @@
           "fieldPath": [
             {
               "fieldName": "refusal"
+            },
+            {
+              "fieldName": "reason"
             }
           ]
         }
@@ -901,6 +909,202 @@
       ],
       "violations": [
         "required field trogonai.platform.sealing.v1.SealingLeaseGrant.bucket_cutover_at not set"
+      ]
+    },
+    {
+      "name": "open accepts a 4096-byte KEK reference and a 65536-byte wrap",
+      "template": "openRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/open/wrappedDeks/0/kekRef/value",
+          "value": "r",
+          "repeat": 4096
+        },
+        {
+          "op": "replace",
+          "path": "/open/wrappedDeks/0/wrappedDek",
+          "value": "\u0000",
+          "repeat": 65536,
+          "encoding": "base64"
+        }
+      ]
+    },
+    {
+      "name": "open refuses a 4097-byte ASCII KEK reference",
+      "template": "openRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/open/wrappedDeks/0/kekRef/value",
+          "value": "r",
+          "repeat": 4097
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "sealing_lease_key.wrap_bounds",
+          "fieldPath": [
+            {
+              "fieldName": "open"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "open accepts a multibyte KEK reference of exactly 4096 UTF-8 bytes",
+      "template": "openRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/open/wrappedDeks/0/kekRef/value",
+          "value": "é",
+          "repeat": 2048
+        }
+      ]
+    },
+    {
+      "name": "open counts UTF-8 bytes instead of characters in the KEK reference",
+      "template": "openRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/open/wrappedDeks/0/kekRef/value",
+          "value": "é",
+          "repeat": 2048,
+          "prefix": "r"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "sealing_lease_key.wrap_bounds",
+          "fieldPath": [
+            {
+              "fieldName": "open"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "open refuses a 65537-byte wrap",
+      "template": "openRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/open/wrappedDeks/0/wrappedDek",
+          "value": "\u0000",
+          "repeat": 65537,
+          "encoding": "base64"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "sealing_lease_key.wrap_bounds",
+          "fieldPath": [
+            {
+              "fieldName": "open"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "reply accepts xkv1 framing of exactly 147456 bytes",
+      "template": "boxedReply",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/xkeySealedGrant",
+          "value": "\u0000",
+          "repeat": 147452,
+          "prefix": "xkv1",
+          "encoding": "base64"
+        }
+      ]
+    },
+    {
+      "name": "reply refuses xkv1 framing of 147457 bytes",
+      "template": "boxedReply",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/xkeySealedGrant",
+          "value": "\u0000",
+          "repeat": 147453,
+          "prefix": "xkv1",
+          "encoding": "base64"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "bytes.max_len",
+          "fieldPath": [
+            {
+              "fieldName": "xkey_sealed_grant"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "inner seal grant refuses a zero reservation",
+      "template": "sealGrant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/seal/reservedUnits",
+          "value": 0
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "uint32.gte_lte",
+          "fieldPath": [
+            {
+              "fieldName": "seal"
+            },
+            {
+              "fieldName": "reserved_units"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "invalidation refuses an unspecified reason",
+      "template": "invalidation",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/reason",
+          "value": "SEALING_KEY_INVALIDATION_REASON_UNSPECIFIED"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "enum.not_in",
+          "fieldPath": [
+            {
+              "fieldName": "reason"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "refusal requires a reason inside its message",
+      "template": "refusal",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/refusal/reason"
+        }
+      ],
+      "violations": [
+        "required field trogonai.platform.sealing.v1.SealingLeaseFailure.reason not set"
       ]
     }
   ]
