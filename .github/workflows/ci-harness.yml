@@ -70,17 +70,12 @@ permissions:
   contents: read
 
 jobs:
-  # Trusted runs send the Rust build and test jobs straight to the sunny-go
-  # self-hosted runners, where they wait for a slot instead of in the
-  # organization's hosted queue, the bottleneck on the Free plan. Fork pull
-  # requests stay hosted. The layout benchmark stays hosted: its ceilings are
-  # medians and a slot shares its box with another job, which would move them.
-  # The nightly fuzz and advisory jobs stay hosted too, so a long fuzz matrix
-  # never holds the slots pull requests wait on.
+  # Every job here finishes in a few minutes, so all of them take hosted
+  # runners and never wait behind a Bazel verify for a self-hosted slot.
   checks:
     name: Spelling, WIT, telemetry, headless build and dependency policy
     if: github.event_name != 'schedule'
-    runs-on: &trusted-runner ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -110,7 +105,7 @@ jobs:
   wasm:
     name: Host-independent crates on wasm32
     if: github.event_name != 'schedule'
-    runs-on: *trusted-runner
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -137,7 +132,7 @@ jobs:
   fuzz-check:
     name: Fuzz seeds and Markdown smoke runs
     if: github.event_name != 'schedule'
-    runs-on: *trusted-runner
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -211,7 +206,7 @@ jobs:
   tla-traces:
     name: Journal handoff traces
     if: github.event_name != 'schedule'
-    runs-on: *trusted-runner
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
