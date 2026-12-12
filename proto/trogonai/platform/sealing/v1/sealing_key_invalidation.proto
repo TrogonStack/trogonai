@@ -1,0 +1,26 @@
+edition = "2024";
+
+package trogonai.platform.sealing.v1;
+
+import "buf/validate/validate.proto";
+
+// Value stored in the PLATFORM SEALING_KEY_INVALIDATIONS KV bucket. The
+// entry's key is the series id and its KV revision supplies ordering. Holders
+// evict for every entry on the series, including one they cannot decode.
+message SealingKeyInvalidation {
+  SealingKeyInvalidationReason reason = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+}
+
+enum SealingKeyInvalidationReason {
+  SEALING_KEY_INVALIDATION_REASON_UNSPECIFIED = 0;
+  SEALING_KEY_INVALIDATION_REASON_KEY_DISABLED = 1;
+  SEALING_KEY_INVALIDATION_REASON_KEY_DESTROYED = 2;
+  SEALING_KEY_INVALIDATION_REASON_KEY_USE_DENIED = 3;
+  SEALING_KEY_INVALIDATION_REASON_COMPROMISE = 4;
+}

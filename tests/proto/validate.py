@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import base64
 from concurrent.futures import ThreadPoolExecutor
 import copy
 from enum import Enum
@@ -34,6 +35,25 @@ class FailurePhase(Enum):
     PARSE = "parse"
 
 
+def patch_value(patch):
+    value = patch["value"]
+    if "repeat" not in patch:
+        return copy.deepcopy(value)
+
+    count = patch["repeat"]
+    prefix = patch.get("prefix", "")
+    if type(count) is not int or count < 0 or not isinstance(value, str) or not isinstance(prefix, str):
+        fail(f"Fixture patch {patch['path']} requires a nonnegative repeat count and text.")
+
+    text = prefix + value * count
+    encoding = patch.get("encoding", "text")
+    if encoding == "text":
+        return text
+    if encoding == "base64":
+        return base64.b64encode(text.encode("utf-8")).decode("ascii")
+    fail(f"Unsupported fixture patch encoding: {encoding}")
+
+
 def patched_payload(payload, patches):
     result = copy.deepcopy(payload)
     for patch in patches:
@@ -51,9 +71,9 @@ def patched_payload(payload, patches):
         if isinstance(target, list):
             index = len(target) if key == "-" else int(key)
             if operation == "add":
-                target.insert(index, copy.deepcopy(patch["value"]))
+                target.insert(index, patch_value(patch))
             elif operation == "replace":
-                target[index] = copy.deepcopy(patch["value"])
+                target[index] = patch_value(patch)
             else:
                 del target[index]
         elif operation == "remove":
@@ -61,7 +81,7 @@ def patched_payload(payload, patches):
         else:
             if operation == "replace" and key not in target:
                 fail(f"Fixture patch cannot replace absent field: {patch['path']}")
-            target[key] = copy.deepcopy(patch["value"])
+            target[key] = patch_value(patch)
     return result
 
 
