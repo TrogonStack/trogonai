@@ -70,12 +70,20 @@ permissions:
   contents: read
 
 jobs:
-  # Every job here finishes in a few minutes, so all of them take hosted
-  # runners and never wait behind a Bazel verify for a self-hosted slot.
+  relay-checks:
+    if: github.event_name != 'schedule'
+    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    with:
+      os: linux
+
+  # Every job here finishes in a few minutes, so each asks RelayRunner for a
+  # hosted runner through a relay and never waits behind a Bazel verify for a
+  # self-hosted slot. The nightly fuzz and advisory jobs stay on GitHub-hosted.
   checks:
     name: Spelling, WIT, telemetry, headless build and dependency policy
     if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
+    needs: relay-checks
+    runs-on: ${{ needs.relay-checks.outputs.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -102,10 +110,17 @@ jobs:
       - name: Check bans, licenses and sources
         run: mise run --skip-tools github:workflows:ci-harness:deny
 
+  relay-wasm:
+    if: github.event_name != 'schedule'
+    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    with:
+      os: linux
+
   wasm:
     name: Host-independent crates on wasm32
     if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
+    needs: relay-wasm
+    runs-on: ${{ needs.relay-wasm.outputs.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -129,10 +144,17 @@ jobs:
       - name: Keep the OS, the std clock and async runtimes out of host-independent crates
         run: mise run --skip-tools github:workflows:ci-harness:wasm-host-guard
 
+  relay-fuzz-check:
+    if: github.event_name != 'schedule'
+    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    with:
+      os: linux
+
   fuzz-check:
     name: Fuzz seeds and Markdown smoke runs
     if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
+    needs: relay-fuzz-check
+    runs-on: ${{ needs.relay-fuzz-check.outputs.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -164,10 +186,17 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  relay-bench:
+    if: github.event_name != 'schedule'
+    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    with:
+      os: linux
+
   bench:
     name: Layout benchmark ceilings
     if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
+    needs: relay-bench
+    runs-on: ${{ needs.relay-bench.outputs.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -203,10 +232,17 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  relay-tla-traces:
+    if: github.event_name != 'schedule'
+    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    with:
+      os: linux
+
   tla-traces:
     name: Journal handoff traces
     if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
+    needs: relay-tla-traces
+    runs-on: ${{ needs.relay-tla-traces.outputs.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

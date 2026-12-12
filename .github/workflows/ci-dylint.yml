@@ -24,15 +24,19 @@ permissions:
   contents: read
 
 jobs:
+  relay-scope:
+    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    with:
+      os: linux
+
   # A pull request lints only the packages it changes, and the whole workspace
   # when it changes what every package is linted with, carries ci:full, or lands
   # on main. A pull request that changes no Rust package gets an empty list, and
   # the dylint job then skips its steps instead of installing the toolchain.
   scope:
     name: Dylint scope
-    # It only reads the diff, so it takes a hosted runner and never waits behind
-    # a Bazel verify for a self-hosted slot.
-    runs-on: ubuntu-latest
+    needs: relay-scope
+    runs-on: ${{ needs.relay-scope.outputs.runner }}
     timeout-minutes: 5
     permissions:
       contents: read

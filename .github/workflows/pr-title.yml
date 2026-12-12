@@ -19,11 +19,15 @@ permissions:
   pull-requests: read
 
 jobs:
+  relay-lint-pr-title:
+    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    with:
+      os: linux
+
   lint-pr-title:
     name: Validate PR Title
-    # The check is one JavaScript action, so it takes a hosted slim runner
-    # rather than wait for a self-hosted slot a full verify may hold.
-    runs-on: ubuntu-slim
+    needs: relay-lint-pr-title
+    runs-on: ${{ needs.relay-lint-pr-title.outputs.runner }}
     steps:
       # A merge queue entry has no pull request, so this step is skipped there.
       # A job whose steps are all skipped still reports success, which is how
