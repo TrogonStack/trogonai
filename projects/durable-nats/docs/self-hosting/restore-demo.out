@@ -1,0 +1,49 @@
+Building the engine and recovery workflow example...
+Starting an isolated NATS 2.14.6 broker...
+Running a workflow to completion...
+promise order-completed/0 is resolved
+promise order-completed-approval is pending
+promise order-completed-approval is resolved
+Completed before backup: {
+  "orderId": "order-completed",
+  "reservationId": "order-completed-reservation",
+  "reservedBy": "worker-completed",
+  "approvedBy": "restore-demo"
+}
+Suspending a workflow on an external wait...
+promise order-suspended/0 is resolved
+promise order-suspended-approval is pending
+2026-12-09T10:50:55.202306Z  INFO async_nats::connector: connected successfully server=4222 max_payload=1048576
+2026-12-09T10:50:55.202475Z  INFO async_nats: event: connected
+2026-12-09T10:50:55.207062Z  INFO async_nats: event: closed
+Suspended before backup: {"state":"pending","reason":"approval","action":"settle_approval","waits":["order-suspended-approval"]}
+Stopping writers and capturing broker storage...
+Destroying broker state and restoring the snapshot...
+Reading the completed run after restore...
+Completed after restore: {
+  "orderId": "order-completed",
+  "reservationId": "order-completed-reservation",
+  "reservedBy": "worker-completed",
+  "approvedBy": "restore-demo"
+}
+2026-12-09T10:50:59.475345Z  INFO async_nats::connector: connected successfully server=4222 max_payload=1048576
+2026-12-09T10:50:59.475652Z  INFO async_nats: event: connected
+Restored wait: {"state":"pending","reason":"approval","action":"settle_approval","waits":["order-suspended-approval"]}
+Resuming the restored workflow on a replacement worker...
+promise order-suspended-approval is resolved
+Suspended run completed after restore: {
+  "orderId": "order-suspended",
+  "reservationId": "order-suspended-reservation",
+  "reservedBy": "worker-suspended",
+  "approvedBy": "restore-demo"
+}
+2026-12-09T10:51:01.280031Z  INFO async_nats::connector: connected successfully server=4222 max_payload=1048576
+2026-12-09T10:51:01.280150Z  INFO async_nats: event: connected
+Restored resources: {"ready":true,"inventoryComplete":true,"originCount":1,"consumers":{"count":1,"ackPending":0,"pending":0,"redelivered":0,"maxAckPending":2,"maxDeliver":0,"ackCapacity":2,"ackCapacityUnknown":false,"ackSaturated":false}}
+Workflow stream: {"subjects":["workflow.requests.*","workflow.timeouts.>"],"retention":"limits","storage":"file","num_replicas":1,"max_age":0,"max_bytes":-1,"allow_msg_schedules":true,"allow_direct":true,"duplicate_window":120000000000}
+State bucket stream: {"subjects":["$KV.WORKFLOW_STATE.>"],"retention":"limits","storage":"file","num_replicas":1,"max_age":0,"max_bytes":-1,"max_msgs_per_subject":1,"discard":"new","allow_direct":true}
+Request consumer: {"name":"workflow-consumer-0","config":{"filter_subject":"workflow.requests.0","ack_policy":"explicit","deliver_policy":"all","max_ack_pending":2,"max_deliver":-1}}
+Backup archive sha256: eec56764d8afb2783e0860e4d4cd2a0d418184b0bb0fb81108b8d2c4e2be70f4
+Observed backup duration: 122 ms
+Observed restore through verification duration: 4948 ms
+PASS: completed state survived, the external wait survived, and the restored run completed on a replacement worker.

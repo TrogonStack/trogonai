@@ -1,0 +1,1617 @@
+defmodule DurableNats.Context do
+  @moduledoc false
+
+  use Agent
+
+  alias DurableNats.{
+    Cancellation,
+    ChildRejectedError,
+    Client,
+    Codec,
+    EngineIncompatibleError,
+    EngineInfo,
+    EngineUnavailableError,
+    ExternalWait,
+    InterruptedError,
+    Journal,
+    NondeterminismError,
+    PayloadTooLargeError,
+    Race,
+    Registry,
+    Replay,
+    Signals,
+    SignalSuspendError,
+    SuspendError,
+    Wire
+  }
+
+  alias DurableNats.Cancellation.Observer
+
+  @max_i64 9_223_372_036_854_775_807
+
+  defstruct [
+    :task_id,
+    :task_version,
+    :seq,
+    :journal,
+    :journal_size,
+    :client,
+    :worker_address,
+    :cancellation,
+    mode: :live,
+    aborted: nil,
+    versions: %{},
+    calls: [],
+    retry_attempt: 0,
+    retry_attempt_scope: :worker_local,
+    replay_tracking: false,
+    replayed_steps: 0,
+    capabilities: nil
+  ]
+
+  @type t :: pid()
+
+  @spec start_link(String.t(), integer(), list(), Client.t(), String.t(), keyword()) ::
+          {:ok, t()} | {:error, term()}
+  def start_link(task_id, task_version, preload, client, worker_address, opts \\ []) do
+    journal = Journal.index(preload)
+
+    Agent.start_link(fn ->
+      %__MODULE__{
+        task_id: task_id,
+        task_version: task_version,
+        seq: 0,
+        journal: journal,
+        journal_size: Journal.size(journal, task_id),
+        client: client,
+        worker_address: worker_address,
+        cancellation: Keyword.get(opts, :cancellation),
+        mode: Keyword.get(opts, :mode, :live),
+        retry_attempt: Keyword.get(opts, :retry_attempt, 0),
+        retry_attempt_scope: Keyword.get(opts, :retry_attempt_scope, :worker_local),
+        replay_tracking: Keyword.get(opts, :replay_tracking, false),
+        capabilities: Keyword.get(opts, :capabilities)
+      }
+    end)
+  end
+
+  @doc """
+  Wait for the first branch the engine settles.
+
+  Branches are `{:run, function, args}`, `{:run, function, args, opts}`,
+  `{:sleep, milliseconds}`, `{:timer_at, timeout_at}`,
+  `{:external, id}`, or `{:external, id, opts}`. A child branch may set
+  `:timeout_ms` or `:timeout_at`; an external branch accepts the same options
+  as `external/3`. Every public race branch must have a finite timeout.
+
+  Returns `{:ok, %DurableNats.Race.Result{}}` with the winning branch index,
+  promise ID, and value. A rejected child returns
+  `{:error, %DurableNats.ChildRejectedError{}}` and a rejected external wait
+  returns `{:error, %DurableNats.ExternalWait.RejectedError{}}`.
+
+  The choice is recorded once. Replay reads it and claims every child branch
+  position, so the same winner is returned without depending on observation
+  order.
+  """
+  @spec race(t(), [Race.branch()]) :: {:ok, Race.Result.t()} | {:error, term()}
+  def race(ctx, branches) when is_list(branches) do
+    ensure_active!(ctx)
+    race_with_timeout_policy(ctx, branches, true)
+  end
+
+  @doc """
+  Wait for a branch or a deadline, whichever the engine settles first.
+
+  `branch` may be an external wait ID, a `DurableNats.ExternalWait`, or any
+  branch accepted by `race/2`. Pass exactly one of `:timeout_at` (absolute
+  Unix milliseconds) or `:timeout_ms` (relative milliseconds).
+
+  Returns `{:ok, {:resolved, value}}` when the branch settles first and
+  `{:ok, :timed_out}` when the timer settles first. The timer wins when both
+  are due at the same engine instant. A rejected branch returns the same
+  typed error as `race/2`.
+  """
+  @spec wait_for(t(), String.t() | ExternalWait.t() | Race.branch(), keyword()) ::
+          {:ok, {:resolved, term()} | :timed_out} | {:error, term()}
+  def wait_for(ctx, branch, opts) when is_list(opts) do
+    ensure_active!(ctx)
+    state = Agent.get(ctx, & &1)
+
+    with {:ok, timeout_at} <- wait_deadline(opts, Client.now_ms(state.client)),
+         {:ok, branch} <- wait_branch(branch) do
+      case race_with_timeout_policy(ctx, [branch, {:timer_at, timeout_at}], false) do
+        {:ok, %Race.Result{index: 1}} -> {:ok, :timed_out}
+        {:ok, %Race.Result{value: value}} -> {:ok, {:resolved, value}}
+        {:error, _reason} = error -> error
+      end
+    end
+  end
+
+  @spec calls(t()) :: [map()]
+  def calls(ctx), do: ctx |> Agent.get(& &1.calls) |> Enum.reverse()
+
+  @spec run(t(), String.t(), list()) ::
+          {:ok, term()}
+          | {:error, %ChildRejectedError{} | %InterruptedError{} | %PayloadTooLargeError{}}
+  def run(ctx, fn_name, args) when is_binary(fn_name) do
+    run(ctx, fn_name, args, [])
+  end
+
+  @doc """
+  Run a child function with options.
+
+  Pass `version: token` to record `workflow:fn-version` on the child promise
+  so only a worker registered for that deployment version can run it.
+  """
+  @spec run(t(), String.t(), list(), keyword()) ::
+          {:ok, term()}
+          | {:error, %ChildRejectedError{} | %InterruptedError{} | %PayloadTooLargeError{}}
+  def run(ctx, fn_name, args, opts) when is_binary(fn_name) and is_list(opts) do
+    ensure_active!(ctx)
+
+    if Registry.reserved?(fn_name) do
+      raise ArgumentError, "function names starting with durable-nats: are reserved: #{fn_name}"
+    end
+
+    version = child_version!(opts)
+    digest = Codec.digest(args)
+
+    step(ctx, :run, fn_name, Journal.fn_identity(fn_name), digest, fn state, child_id ->
+      fence_and_suspend(state, child_id, fn_name, args, digest, version)
+    end)
+  end
+
+  defp child_version!(opts) do
+    case Keyword.fetch(opts, :version) do
+      :error ->
+        nil
+
+      {:ok, nil} ->
+        nil
+
+      {:ok, version} ->
+        case Wire.validate_function_version(version) do
+          :ok ->
+            version
+
+          {:error, :invalid_function_version} ->
+            raise ArgumentError, "invalid function version: #{inspect(version)}"
+        end
+    end
+  end
+
+  @spec sleep(t(), integer()) :: {:ok, nil}
+  def sleep(ctx, ms) when is_integer(ms) do
+    ensure_active!(ctx)
+
+    step(ctx, :sleep, nil, Journal.timer_identity(), nil, fn state, child_id ->
+      fence_timer_and_suspend(state, child_id, ms)
+    end)
+  end
+
+  @doc """
+  Wait for a one-time external value by ID, creating its promise if needed.
+
+  The ID is application-supplied and does not consume a workflow sequence
+  number. A resolved wait returns `{:ok, value}`. A rejected, timed-out, or
+  canceled wait returns `{:error, %DurableNats.ExternalWait.RejectedError{}}`.
+  An ID already used by an ordinary promise returns
+  `{:error, %DurableNats.ExternalWait.NotExternalError{}}`.
+
+  Pass a `DurableNats.ExternalWait` struct to reuse a parsed ID and optional
+  `:timeout_at` deadline across calls.
+  """
+  @spec external(t(), String.t() | ExternalWait.t(), keyword()) ::
+          {:ok, term()} | {:error, term()}
+  def external(ctx, wait, opts \\ [])
+
+  def external(ctx, %ExternalWait{} = wait, _opts), do: await_external(ctx, wait)
+
+  def external(ctx, id, opts) when is_binary(id) do
+    case ExternalWait.new(id, opts) do
+      {:ok, wait} -> await_external(ctx, wait)
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  def external(_ctx, id, _opts), do: {:error, {:invalid_external_wait_id, id}}
+
+  @doc """
+  Bind the current task's lease to a signal inbox generation.
+
+  The task ID comes from the current lease. Bind does not consume a message.
+  A generation older than the active one returns `generation_closed`; a
+  terminal inbox returns `workflow_finished`.
+  """
+  @spec signal_bind(t(), String.t(), pos_integer()) ::
+          {:ok, map()} | {:error, term()}
+  def signal_bind(ctx, inbox, generation)
+      when is_binary(inbox) and is_integer(generation) and generation > 0 do
+    ensure_active!(ctx)
+    state = Agent.get(ctx, & &1)
+
+    call = %{
+      seq: state.seq,
+      child_id: state.task_id,
+      kind: :signal_bind,
+      name: "signal.bind",
+      inbox: inbox,
+      generation: generation
+    }
+
+    if state.mode == :replay do
+      replay_signal_call(ctx, call)
+    else
+      ensure_active_state!(state)
+
+      Signals.bind(state.client,
+        inbox: inbox,
+        generation: generation,
+        task_id: state.task_id
+      )
+    end
+  end
+
+  @doc """
+  Receive from a signal inbox as the current task.
+
+  The task ID and acquisition version come from the current lease. Pass
+  `wait: true` to suspend the task when no message is available. The engine
+  suspends the task as part of the receive, so the worker does not send
+  `task.suspend` again.
+
+  Signal calls are live effects: a read-only replay stops before sending them.
+  """
+  @spec signal_receive(t(), String.t(), String.t(), keyword() | map()) ::
+          {:ok, map()} | {:error, term()}
+  def signal_receive(ctx, inbox, signal, opts \\ [])
+      when is_binary(inbox) and is_binary(signal) and (is_list(opts) or is_map(opts)) do
+    ensure_active!(ctx)
+    state = Agent.get(ctx, & &1)
+
+    call = %{
+      seq: state.seq,
+      child_id: state.task_id,
+      kind: :signal_receive,
+      name: "signal.receive",
+      inbox: inbox,
+      signal: signal
+    }
+
+    if state.mode == :replay do
+      replay_signal_call(ctx, call)
+    else
+      ensure_active_state!(state)
+
+      request_opts =
+        opts
+        |> signal_options()
+        |> Map.put(:inbox, inbox)
+        |> Map.put(:signal, signal)
+        |> Map.put(:task_id, state.task_id)
+        |> Map.put(:version, state.task_version)
+
+      case Signals.receive(state.client, request_opts) do
+        {:ok, %{waiting: true}} ->
+          raise SignalSuspendError,
+            task_id: state.task_id,
+            inbox: inbox,
+            signal: signal
+
+        other ->
+          other
+      end
+    end
+  end
+
+  defp signal_options(opts) when is_list(opts), do: Map.new(opts)
+  defp signal_options(opts) when is_map(opts), do: opts
+
+  defp replay_signal_call(ctx, call) do
+    record(ctx, Map.put(call, :outcome, :new_effect))
+    raise Replay.Halt, reason: {:new_effect, call}
+  end
+
+  @doc "Current wall-clock time in milliseconds since the Unix epoch, recorded in the journal."
+  @spec now(t()) :: integer()
+  def now(ctx) do
+    client = Agent.get(ctx, & &1.client)
+    recorded(ctx, :now, Registry.now_name(), &Client.now_ms/1, [client])
+  end
+
+  @doc "A float in [0, 1), recorded in the journal."
+  @spec random(t()) :: float()
+  def random(ctx), do: recorded(ctx, :random, Registry.random_name(), &:rand.uniform/0, [])
+
+  @doc "An RFC 4122 version 4 UUID string, recorded in the journal."
+  @spec uuid(t()) :: String.t()
+  def uuid(ctx), do: recorded(ctx, :uuid, Registry.uuid_name(), &generate_uuid/0, [])
+
+  @doc """
+  Application failures already charged to this task's retry policy.
+
+  When `retry_attempt_scope/1` is `:run_wide`, this is the retained engine
+  count. When it is `:worker_local`, this is the count in this worker process.
+  It is `0` on the first execution and increments only when an application
+  failure is charged. Transport failures, lease loss, suspension, and replay
+  divergence do not increment it.
+
+  Do not branch workflow logic on it: the value is not journaled, so the same
+  run can take a different branch after replacement. The determinism lint
+  reports reads of it; use it for metrics and logs only.
+  """
+  @spec retry_attempt(t()) :: non_neg_integer()
+  def retry_attempt(ctx), do: Agent.get(ctx, & &1.retry_attempt)
+
+  @doc """
+  Where `retry_attempt/1` is accounted for this execution.
+
+  `:run_wide` means the engine retains the count across workers.
+  `:worker_local` means this worker owns the count and a replacement starts
+  fresh. Do not branch workflow logic on the scope.
+  """
+  @spec retry_attempt_scope(t()) :: :run_wide | :worker_local
+  def retry_attempt_scope(ctx), do: Agent.get(ctx, & &1.retry_attempt_scope)
+
+  @doc """
+  Whether the worker has observed cancellation for this execution.
+
+  The flag is read-only. Once it is true, the next durable context operation
+  raises `DurableNats.RunCanceledError` before it writes to the engine.
+  """
+  @spec canceled?(t()) :: boolean()
+  def canceled?(ctx), do: ctx |> cancellation_pid() |> Observer.canceled?()
+
+  @doc "Alias for `canceled?/1`."
+  @spec canceled(t()) :: boolean()
+  def canceled(ctx), do: canceled?(ctx)
+
+  @doc "Alias for `canceled?/1`."
+  @spec is_canceled(t()) :: boolean()
+  def is_canceled(ctx), do: canceled?(ctx)
+
+  @doc "The cancellation record or heartbeat notice observed for this run."
+  @spec cancellation(t()) ::
+          DurableNats.Cancellation.Record.t()
+          | DurableNats.Cancellation.Notice.t()
+          | nil
+  def cancellation(ctx), do: ctx |> cancellation_pid() |> Observer.cancellation()
+
+  @doc "The parent run named by a `parent_canceled` refusal, when known."
+  @spec cancellation_parent(t()) :: String.t() | nil
+  def cancellation_parent(ctx), do: ctx |> cancellation_pid() |> Observer.parent_id()
+
+  @doc """
+  Register the single cleanup hook for this execution.
+
+  The hook is a zero-arity function. It starts after the worker observes
+  cancellation, runs under the worker's cleanup timeout, and may return
+  `{certainty, evidence}` where certainty is `none`, `completed`, or
+  `unknown`. A second registration raises
+  `DurableNats.CleanupHookAlreadyRegisteredError`.
+  """
+  @spec register_cleanup_hook(t(), function()) :: :ok
+  def register_cleanup_hook(ctx, hook) do
+    ensure_active!(ctx)
+
+    case ctx |> cancellation_pid() |> Observer.register_hook(hook) do
+      :ok -> :ok
+      {:error, error} -> raise error
+    end
+  end
+
+  @doc "Alias for `register_cleanup_hook/2`."
+  @spec on_cancel(t(), function()) :: :ok
+  def on_cancel(ctx, hook), do: register_cleanup_hook(ctx, hook)
+
+  @doc "Alias for `register_cleanup_hook/2`."
+  @spec on_cleanup(t(), function()) :: :ok
+  def on_cleanup(ctx, hook), do: register_cleanup_hook(ctx, hook)
+
+  @doc false
+  @spec replayed_steps(t()) :: non_neg_integer()
+  def replayed_steps(ctx), do: Agent.get(ctx, & &1.replayed_steps)
+
+  @spec version(t(), String.t(), pos_integer()) :: non_neg_integer()
+  def version(ctx, change_id, latest)
+      when is_binary(change_id) and is_integer(latest) and latest > 0 do
+    ensure_active!(ctx)
+    state = Agent.get(ctx, & &1)
+
+    case Map.fetch(state.versions, change_id) do
+      {:ok, decided} ->
+        decided
+
+      :error ->
+        decided = aborting(ctx, fn -> decide_version(state, change_id, latest) end)
+        Agent.update(ctx, &%{&1 | versions: Map.put(&1.versions, change_id, decided)})
+
+        record(ctx, %{
+          seq: nil,
+          child_id: marker_id(state, change_id),
+          kind: :version,
+          name: change_id,
+          outcome: {:resolved, decided}
+        })
+
+        decided
+    end
+  end
+
+  defp recorded(ctx, kind, name, producer, producer_args) do
+    ensure_active!(ctx)
+
+    {:ok, value} =
+      step(ctx, kind, name, Journal.fn_identity(name), nil, fn state, child_id ->
+        value = apply(producer, producer_args)
+        record_value(state, child_id, name, value)
+      end)
+
+    value
+  end
+
+  defp generate_uuid do
+    <<prefix::48, _version::4, middle::12, _variant::2, suffix::62>> =
+      :crypto.strong_rand_bytes(16)
+
+    <<a::binary-size(8), b::binary-size(4), c::binary-size(4), d::binary-size(4),
+      e::binary-size(12)>> =
+      Base.encode16(<<prefix::48, 4::4, middle::12, 2::2, suffix::62>>, case: :lower)
+
+    "#{a}-#{b}-#{c}-#{d}-#{e}"
+  end
+
+  defp race_with_timeout_policy(ctx, branches, require_finite) do
+    ensure_active!(ctx)
+    state = Agent.get(ctx, & &1)
+
+    capability_check =
+      if state.mode == :replay, do: :ok, else: ensure_settlement_capability(state)
+
+    with :ok <- capability_check,
+         {:ok, normalized} <-
+           Race.normalize(branches, Client.now_ms(state.client), require_finite) do
+      execute_race(ctx, normalized)
+    end
+  end
+
+  defp ensure_settlement_capability(state) do
+    case capability_status(state) do
+      {:known, true} ->
+        :ok
+
+      {:known, false} ->
+        {:error, missing_race_capability(nil)}
+
+      :unknown ->
+        discover_race_capability(state)
+    end
+  end
+
+  defp capability_status(state) do
+    case state.capabilities do
+      nil ->
+        case state.client.capabilities do
+          nil -> :unknown
+          capabilities -> {:known, capability_present?(capabilities)}
+        end
+
+      capabilities ->
+        {:known, capability_present?(capabilities)}
+    end
+  end
+
+  defp capability_present?(%MapSet{} = capabilities),
+    do: MapSet.member?(capabilities, Race.settlement_capability())
+
+  defp capability_present?(capabilities) when is_map(capabilities),
+    do: Map.get(capabilities, Race.settlement_capability()) == true
+
+  defp capability_present?(_capabilities), do: false
+
+  defp discover_race_capability(state) do
+    case Client.engine_info(state.client) do
+      {:ok, %EngineInfo{} = info} ->
+        if capability_present?(info.capabilities) do
+          :ok
+        else
+          {:error, missing_race_capability(info)}
+        end
+
+      {:error, %EngineIncompatibleError{} = error} ->
+        {:error,
+         %{
+           error
+           | missing_capabilities:
+               MapSet.put(error.missing_capabilities, Race.settlement_capability())
+         }}
+
+      {:error, %EngineUnavailableError{} = error} ->
+        raise DurableNats.TransientError,
+          reason: {:engine_capability_discovery, Exception.message(error)}
+
+      {:error, reason} ->
+        if Client.infrastructure_error?(reason) do
+          raise DurableNats.TransientError, reason: {:engine_capability_discovery, reason}
+        else
+          {:error, missing_race_capability(nil)}
+        end
+    end
+  end
+
+  defp missing_race_capability(engine_info) do
+    %EngineIncompatibleError{
+      message: "race requires engine capability #{Race.settlement_capability()}",
+      missing_capabilities: MapSet.new([Race.settlement_capability()]),
+      engine_info: engine_info,
+      status: nil
+    }
+  end
+
+  defp wait_deadline(opts, now_ms) do
+    timeout_at = Keyword.get(opts, :timeout_at, :missing)
+    timeout_ms = Keyword.get(opts, :timeout_ms, :missing)
+
+    cond do
+      timeout_at != :missing and timeout_ms != :missing ->
+        {:error, :timed_wait_requires_exactly_one_deadline}
+
+      timeout_at == :missing and timeout_ms == :missing ->
+        {:error, :timed_wait_requires_exactly_one_deadline}
+
+      timeout_at != :missing ->
+        if is_integer(timeout_at) and timeout_at >= 0 and
+             timeout_at < Race.max_timeout_at() do
+          {:ok, timeout_at}
+        else
+          {:error, {:invalid_timeout_at, timeout_at}}
+        end
+
+      is_integer(timeout_ms) and timeout_ms >= 0 ->
+        {:ok, min(now_ms + timeout_ms, Race.max_timeout_at() - 1)}
+
+      is_float(timeout_ms) and timeout_ms >= 0 ->
+        {:ok, min(now_ms + floor(timeout_ms), Race.max_timeout_at() - 1)}
+
+      true ->
+        {:error, {:invalid_timeout_ms, timeout_ms}}
+    end
+  end
+
+  defp wait_branch(%ExternalWait{} = wait), do: {:ok, {:external, wait}}
+  defp wait_branch(id) when is_binary(id), do: {:ok, {:external, id}}
+  defp wait_branch(branch) when is_tuple(branch), do: {:ok, branch}
+  defp wait_branch(branch), do: {:error, {:invalid_timed_wait_branch, branch}}
+
+  defp execute_race(ctx, branches) do
+    ensure_active!(ctx)
+    {choice_id, choice_state} = claim_position(ctx)
+    choice_identity = Journal.fn_identity(Race.choice_name())
+
+    with {:ok, choice} <-
+           claim_race_child(
+             ctx,
+             choice_state,
+             choice_id,
+             :race_choice,
+             Race.choice_name(),
+             choice_identity,
+             nil,
+             choice_create_data(choice_state)
+           ),
+         {:ok, promises, external_ids} <- claim_race_branches(ctx, branches) do
+      state = Agent.get(ctx, & &1)
+
+      case decode_choice(choice) do
+        {:recorded, record} ->
+          finish_recorded_race(ctx, state, choice, branches, promises, record)
+
+        :unrecorded ->
+          record_race_winner(ctx, state, choice, branches, promises, external_ids)
+      end
+    end
+  end
+
+  defp claim_position(ctx) do
+    Agent.get_and_update(ctx, fn state ->
+      child_id = "#{state.task_id}/#{state.seq}"
+      {{child_id, state}, %{state | seq: state.seq + 1}}
+    end)
+  end
+
+  defp choice_create_data(state) do
+    %{
+      "timeoutAt" => Race.max_timeout_at(),
+      "param" => %{},
+      "tags" => %{
+        "workflow:scope" => "local",
+        "workflow:branch" => state.task_id,
+        "workflow:parent" => state.task_id,
+        "workflow:fn" => Race.choice_name()
+      }
+    }
+  end
+
+  defp run_create_data(state, branch) do
+    tags = %{
+      "workflow:fn" => branch.fn_name,
+      "workflow:target" => state.worker_address,
+      "workflow:args" => branch.digest
+    }
+
+    tags =
+      case Map.get(branch, :version) do
+        nil -> tags
+        version -> Map.put(tags, "workflow:fn-version", version)
+      end
+
+    %{
+      "timeoutAt" => branch.timeout_at,
+      "param" => Codec.encode(branch.args),
+      "tags" => Map.put(tags, "workflow:parent", state.task_id)
+    }
+  end
+
+  defp timer_create_data(state, branch) do
+    %{
+      "timeoutAt" => branch.timeout_at,
+      "param" => %{},
+      "tags" => %{
+        "workflow:timer" => "true",
+        "workflow:parent" => state.task_id
+      }
+    }
+  end
+
+  defp claim_race_branches(ctx, branches) do
+    branches
+    |> Enum.reduce_while({:ok, [], []}, fn branch, {:ok, promises, external_ids} ->
+      case claim_race_branch(ctx, branch) do
+        {:ok, promise, external_id} ->
+          {:cont,
+           {:ok, [promise | promises],
+            if(external_id, do: [external_id | external_ids], else: external_ids)}}
+
+        {:error, reason} ->
+          {:halt, {:error, reason}}
+      end
+    end)
+    |> case do
+      {:ok, promises, external_ids} ->
+        {:ok, Enum.reverse(promises), Enum.reverse(external_ids)}
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  defp claim_race_branch(ctx, %{kind: :run} = branch) do
+    {child_id, state} = claim_position(ctx)
+
+    {:ok, promise} =
+      claim_race_child(
+        ctx,
+        state,
+        child_id,
+        :run,
+        branch.fn_name,
+        Journal.fn_identity(branch.fn_name),
+        branch.digest,
+        run_create_data(state, branch)
+      )
+
+    {:ok, promise, nil}
+  end
+
+  defp claim_race_branch(ctx, %{kind: :timer} = branch) do
+    {child_id, state} = claim_position(ctx)
+
+    {:ok, promise} =
+      claim_race_child(
+        ctx,
+        state,
+        child_id,
+        :sleep,
+        nil,
+        Journal.timer_identity(),
+        nil,
+        timer_create_data(state, branch)
+      )
+
+    {:ok, promise, nil}
+  end
+
+  defp claim_race_branch(ctx, %{kind: :external} = branch) do
+    state = Agent.get(ctx, & &1)
+
+    case claim_race_external(ctx, state, branch.wait) do
+      {:ok, promise} -> {:ok, promise, branch.wait.id}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  defp claim_race_child(ctx, state, child_id, kind, name, identity, digest, create_data) do
+    call = %{seq: state.seq, child_id: child_id, kind: kind, name: name}
+
+    case Map.fetch(state.journal, child_id) do
+      {:ok, promise} ->
+        verify!(child_id, promise, identity, digest)
+        record(ctx, Map.put(call, :outcome, record_outcome(promise)))
+        {:ok, promise}
+
+      :error ->
+        record(ctx, Map.put(call, :outcome, :missing))
+
+        if state.mode == :replay do
+          raise Replay.Halt, reason: {:new_effect, call}
+        end
+
+        case fence_create(state, child_id, create_data) do
+          {:ok, resp} ->
+            verify_created({:ok, resp}, child_id, identity, digest)
+
+            case created_promise(resp) do
+              nil ->
+                case Client.get_promise(state.client, child_id) do
+                  {:ok, promise} -> {:ok, promise}
+                  {:error, reason} -> refused!(reason, child_id, :race_branch_create)
+                end
+
+              promise ->
+                {:ok, promise}
+            end
+
+          {:error, %PayloadTooLargeError{} = error} ->
+            {:error, error}
+
+          {:error, reason} ->
+            refused!(reason, child_id, :race_branch_create)
+        end
+    end
+  end
+
+  defp claim_race_external(ctx, state, %ExternalWait{} = wait) do
+    call = %{seq: state.seq, child_id: wait.id, kind: :external, name: wait.id}
+
+    case Client.get_promise(state.client, wait.id) do
+      {:ok, promise} ->
+        read_race_external(ctx, state, call, wait, promise)
+
+      {:error, {404, _, _}} ->
+        if state.mode == :replay do
+          record(ctx, Map.put(call, :outcome, :missing))
+          raise Replay.Halt, reason: {:new_effect, call}
+        end
+
+        case fence_create(state, wait.id, ExternalWait.create_request(wait)) do
+          {:ok, resp} ->
+            case created_promise(resp) do
+              nil ->
+                case Client.get_promise(state.client, wait.id) do
+                  {:ok, promise} -> read_race_external(ctx, state, call, wait, promise)
+                  {:error, reason} -> refused!(reason, wait.id, :race_external_create)
+                end
+
+              promise ->
+                read_race_external(ctx, state, call, wait, promise)
+            end
+
+          {:error, %PayloadTooLargeError{} = error} ->
+            {:error, error}
+
+          {:error, reason} ->
+            refused!(reason, wait.id, :race_external_create)
+        end
+
+      {:error, reason} ->
+        refused!(reason, wait.id, :race_external_read)
+    end
+  end
+
+  defp read_race_external(ctx, _state, call, %ExternalWait{} = wait, promise) do
+    if ExternalWait.external?(promise) do
+      record(ctx, Map.put(call, :outcome, record_outcome(promise)))
+      {:ok, promise}
+    else
+      record(ctx, Map.put(call, :outcome, {:error, :not_external}))
+      {:error, %ExternalWait.NotExternalError{id: wait.id}}
+    end
+  end
+
+  defp record_outcome(promise) do
+    if Wire.settled?(promise) do
+      value = Codec.decode(promise.value)
+      {if(promise.state == "resolved", do: :resolved, else: :rejected), value}
+    else
+      :pending
+    end
+  end
+
+  defp decode_choice(choice) do
+    cond do
+      not Wire.settled?(choice) ->
+        :unrecorded
+
+      choice.state == "resolved" ->
+        {:recorded, decode_race_choice!(choice)}
+
+      true ->
+        raise NondeterminismError,
+          kind: :choice,
+          child_id: choice.id,
+          expected: "a resolved race choice",
+          found: choice.state
+    end
+  end
+
+  defp decode_race_choice!(promise) do
+    value = Codec.decode(promise.value)
+
+    valid? =
+      is_map(value) and value["v"] == 1 and is_integer(value["index"]) and
+        value["index"] >= 0 and is_binary(value["promiseId"]) and
+        value["promiseId"] != "" and is_list(value["externalIds"]) and
+        Enum.all?(value["externalIds"], &is_binary/1)
+
+    if valid? do
+      %{
+        index: value["index"],
+        promise_id: value["promiseId"],
+        external_ids: value["externalIds"]
+      }
+    else
+      raise NondeterminismError,
+        kind: :choice,
+        child_id: promise.id,
+        expected: "a valid race choice record",
+        found: inspect(value)
+    end
+  end
+
+  defp finish_recorded_race(_ctx, state, choice, branches, promises, record) do
+    record = validate_choice_index!(choice, record, length(branches))
+    validate_external_ids!(choice, record, external_branch_ids(branches))
+    winner = Enum.at(promises, record.index)
+    validate_choice_winner!(choice, record, winner)
+    cleanup_losing_timers(state, branches, promises, record.index)
+    race_outcome(Enum.at(branches, record.index), winner)
+  end
+
+  defp record_race_winner(ctx, state, choice, branches, promises, external_ids) do
+    if state.mode == :replay do
+      raise Replay.Halt, reason: {:frontier, choice.id}
+    end
+
+    case select_settlement_winner(promises) do
+      nil ->
+        raise SuspendError,
+          child_id: choice.id,
+          child_ids: Enum.map(promises, & &1.id)
+
+      {index, winner} ->
+        record = %{
+          "v" => 1,
+          "index" => index,
+          "promiseId" => winner.id,
+          "externalIds" => external_ids
+        }
+
+        stored = settle_race_choice(state, choice.id, record)
+        stored_record = decode_race_choice!(stored)
+
+        stored_record =
+          validate_choice_index!(stored, stored_record, length(branches))
+
+        validate_external_ids!(stored, stored_record, external_ids)
+        recorded_winner = Enum.at(promises, stored_record.index)
+        validate_choice_winner!(stored, stored_record, recorded_winner)
+
+        cleanup_losing_timers(
+          Agent.get(ctx, & &1),
+          branches,
+          promises,
+          stored_record.index
+        )
+
+        race_outcome(Enum.at(branches, stored_record.index), recorded_winner)
+    end
+  end
+
+  defp validate_choice_index!(choice, record, branch_count) do
+    if record.index < branch_count do
+      record
+    else
+      raise NondeterminismError,
+        kind: :choice,
+        child_id: choice.id,
+        expected: "a branch index below #{branch_count}",
+        found: record.index
+    end
+  end
+
+  defp validate_choice_winner!(choice, record, nil) do
+    raise NondeterminismError,
+      kind: :choice,
+      child_id: choice.id,
+      expected: "a recorded winner among the race branches",
+      found: record.promise_id
+  end
+
+  defp validate_choice_winner!(choice, record, winner) do
+    if winner.id == record.promise_id and Wire.settled?(winner) do
+      :ok
+    else
+      raise NondeterminismError,
+        kind: :choice,
+        child_id: choice.id,
+        expected: "#{record.promise_id} to be settled at index #{record.index}",
+        found: "#{winner.id} is #{winner.state}"
+    end
+  end
+
+  defp external_branch_ids(branches) do
+    for %{kind: :external, wait: %ExternalWait{id: id}} <- branches, do: id
+  end
+
+  defp validate_external_ids!(choice, record, external_ids) do
+    if record.external_ids == external_ids do
+      :ok
+    else
+      raise NondeterminismError,
+        kind: :choice,
+        child_id: choice.id,
+        expected: inspect(external_ids),
+        found: inspect(record.external_ids)
+    end
+  end
+
+  defp select_settlement_winner(promises) do
+    Enum.with_index(promises)
+    |> Enum.reduce({nil, nil}, fn {promise, index}, best ->
+      cond do
+        not Wire.settled?(promise) ->
+          best
+
+        true ->
+          case Map.get(promise, :settlementSeq) do
+            nil ->
+              raise EngineIncompatibleError,
+                message: "race requires engine capability #{Race.settlement_capability()}"
+
+            sequence ->
+              case best do
+                {nil, nil} ->
+                  {{index, promise}, sequence}
+
+                {_winner, best_sequence} when sequence < best_sequence ->
+                  {{index, promise}, sequence}
+
+                _ ->
+                  best
+              end
+          end
+      end
+    end)
+    |> case do
+      {nil, nil} -> nil
+      {winner, _sequence} -> winner
+    end
+  end
+
+  defp settle_race_choice(state, choice_id, record) do
+    data = %{
+      "id" => choice_id,
+      "state" => "resolved",
+      "value" => Codec.encode(record)
+    }
+
+    case fence(state, "promise.settle", data) do
+      {:ok, resp} ->
+        case created_promise(resp) do
+          nil ->
+            case Client.get_promise(state.client, choice_id) do
+              {:ok, promise} -> promise
+              {:error, reason} -> refused!(reason, choice_id, :race_choice_write)
+            end
+
+          promise ->
+            promise
+        end
+
+      {:error, reason} ->
+        refused!(reason, choice_id, :race_choice_write)
+    end
+  end
+
+  defp cleanup_losing_timers(%{mode: :replay}, _branches, _promises, _winner_index), do: :ok
+
+  defp cleanup_losing_timers(state, branches, promises, winner_index) do
+    branches
+    |> Enum.zip(promises)
+    |> Enum.each(fn {branch, promise} ->
+      if branch.kind == :timer and branch.index != winner_index and
+           promise.state == "pending" do
+        case fence(state, "promise.settle", %{
+               "id" => promise.id,
+               "state" => "resolved",
+               "value" => %{}
+             }) do
+          {:ok, _resp} -> :ok
+          {:error, reason} -> refused!(reason, promise.id, :race_timer_cleanup)
+        end
+      end
+    end)
+  end
+
+  defp race_outcome(%{kind: :run} = branch, promise) do
+    value = Codec.decode(promise.value)
+
+    cond do
+      Journal.interrupted?(promise) ->
+        {:error, %InterruptedError{child_id: promise.id}}
+
+      promise.state == "resolved" ->
+        {:ok, %Race.Result{index: branch.index, promise_id: promise.id, value: value}}
+
+      true ->
+        {:error,
+         %ChildRejectedError{
+           child_id: promise.id,
+           state: promise.state,
+           reason: value
+         }}
+    end
+  end
+
+  defp race_outcome(%{kind: :timer} = branch, promise) do
+    if promise.state == "resolved" do
+      {:ok, %Race.Result{index: branch.index, promise_id: promise.id, value: nil}}
+    else
+      {:error,
+       %ChildRejectedError{
+         child_id: promise.id,
+         state: promise.state,
+         reason: Codec.decode(promise.value)
+       }}
+    end
+  end
+
+  defp race_outcome(%{kind: :external} = branch, promise) do
+    value = Codec.decode(promise.value)
+
+    if promise.state == "resolved" do
+      {:ok, %Race.Result{index: branch.index, promise_id: promise.id, value: value}}
+    else
+      {:error,
+       %ExternalWait.RejectedError{
+         id: promise.id,
+         state: promise.state,
+         reason: value
+       }}
+    end
+  end
+
+  defp record_value(state, child_id, name, value) do
+    encoded = Codec.encode(value)
+
+    with {:ok, resp} <-
+           fence_create(state, child_id, %{
+             "timeoutAt" => @max_i64,
+             "param" => encoded,
+             "tags" => %{
+               "workflow:fn" => name,
+               "workflow:parent" => state.task_id
+             }
+           }),
+         :ok <- verify_created({:ok, resp}, child_id, Journal.fn_identity(name), nil),
+         {:ok, retained} <- retained_param(resp, encoded) do
+      settle_retained(state, child_id, retained)
+    else
+      {:error, reason} -> refused!(reason, child_id, :recorded_write)
+    end
+  end
+
+  defp retained_param(resp, fallback) do
+    case created_promise(resp) do
+      nil -> {:ok, fallback}
+      promise -> {:ok, promise.param}
+    end
+  end
+
+  defp settle_retained(state, child_id, encoded) do
+    case settle_recorded(state, child_id, encoded) do
+      {:ok, resp} -> {:ok, settled_value(resp, encoded)}
+      {:error, reason} -> refused!(reason, child_id, :recorded_write)
+    end
+  end
+
+  defp settled_value(resp, fallback) do
+    case created_promise(resp) do
+      %{state: state, value: value} when state in ["resolved", "rejected"] ->
+        Codec.decode(value)
+
+      _ ->
+        Codec.decode(fallback)
+    end
+  end
+
+  defp settle_recorded(state, child_id, encoded) do
+    fence(state, "promise.settle", %{"id" => child_id, "state" => "resolved", "value" => encoded})
+  end
+
+  defp finish_recorded(ctx, state, call, promise) do
+    fallback = Codec.decode(promise.param)
+
+    value =
+      case state.mode do
+        :replay ->
+          fallback
+
+        :live ->
+          {:ok, settled} = settle_retained(state, call.child_id, promise.param)
+          settled
+      end
+
+    record(ctx, Map.put(call, :outcome, {:resolved, value}))
+    {:ok, value}
+  end
+
+  @doc false
+  @spec aborted(t()) :: Exception.t() | nil
+  def aborted(ctx), do: Agent.get(ctx, & &1.aborted)
+
+  defp aborting(ctx, fun) do
+    fun.()
+  rescue
+    e in [DurableNats.TransientError, DurableNats.LeaseLostError] ->
+      Agent.update(ctx, &%{&1 | aborted: &1.aborted || e})
+      reraise e, __STACKTRACE__
+  end
+
+  @doc false
+  @spec unconsumed(t()) :: Exception.t() | nil
+  def unconsumed(ctx) do
+    state = Agent.get(ctx, & &1)
+
+    if state.seq < state.journal_size do
+      child_id = "#{state.task_id}/#{state.seq}"
+
+      %NondeterminismError{
+        kind: :unconsumed,
+        child_id: child_id,
+        expected: Journal.identity(state.journal[child_id]),
+        found: "returned"
+      }
+    end
+  end
+
+  defp step(ctx, kind, name, identity, digest, create) do
+    {child_id, state} =
+      Agent.get_and_update(ctx, fn s ->
+        child_id = "#{s.task_id}/#{s.seq}"
+        replayed = s.replay_tracking and replay_step?(s.journal, child_id, kind)
+        next = %{s | seq: s.seq + 1}
+        next = if replayed, do: %{next | replayed_steps: next.replayed_steps + 1}, else: next
+        {{child_id, s}, next}
+      end)
+
+    seq = state.seq
+    call = %{seq: seq, child_id: child_id, kind: kind, name: name}
+
+    case Map.fetch(state.journal, child_id) do
+      :error ->
+        record(ctx, Map.put(call, :outcome, :missing))
+        if state.mode == :replay, do: raise(Replay.Halt, reason: {:new_effect, call})
+        aborting(ctx, fn -> create.(state, child_id) end)
+
+      {:ok, promise} ->
+        verify!(child_id, promise, identity, digest)
+        aborting(ctx, fn -> existing(ctx, state, call, promise) end)
+    end
+  end
+
+  defp replay_step?(journal, child_id, kind) do
+    case Map.fetch(journal, child_id) do
+      {:ok, promise} -> kind in [:now, :random, :uuid] or DurableNats.Wire.settled?(promise)
+      :error -> false
+    end
+  end
+
+  defp existing(ctx, state, call, promise) do
+    cond do
+      call.kind in [:now, :random, :uuid] and not DurableNats.Wire.settled?(promise) ->
+        finish_recorded(ctx, state, call, promise)
+
+      not DurableNats.Wire.settled?(promise) ->
+        record(ctx, Map.put(call, :outcome, :pending))
+
+        if state.mode == :replay,
+          do: raise(Replay.Halt, reason: {:frontier, call.child_id}),
+          else: raise(SuspendError, child_id: call.child_id)
+
+      Journal.interrupted?(promise) ->
+        record(ctx, Map.put(call, :outcome, :interrupted))
+        {:error, %InterruptedError{child_id: call.child_id}}
+
+      true ->
+        value = Codec.decode(promise.value)
+
+        record(
+          ctx,
+          Map.put(
+            call,
+            :outcome,
+            {if(promise.state == "resolved", do: :resolved, else: :rejected), value}
+          )
+        )
+
+        cond do
+          call.kind == :sleep ->
+            {:ok, nil}
+
+          call.kind == :run and
+              promise.state in ["rejected", "rejected_timedout", "rejected_canceled"] ->
+            {:error,
+             %ChildRejectedError{
+               child_id: call.child_id,
+               state: promise.state,
+               reason: value
+             }}
+
+          true ->
+            {:ok, value}
+        end
+    end
+  end
+
+  defp await_external(ctx, %ExternalWait{} = wait) do
+    ensure_active!(ctx)
+    state = Agent.get(ctx, & &1)
+    call = %{seq: state.seq, child_id: wait.id, kind: :external, name: wait.id}
+
+    case Client.get_promise(state.client, wait.id) do
+      {:ok, promise} ->
+        read_external(ctx, state, call, wait, promise)
+
+      {:error, {404, _, _}} ->
+        create_external(ctx, state, call, wait)
+
+      {:error, reason} ->
+        refused!(reason, wait.id, :external_read)
+    end
+  end
+
+  defp create_external(ctx, state, call, %ExternalWait{} = wait) do
+    if state.mode == :replay do
+      record(ctx, Map.put(call, :outcome, :missing))
+      raise Replay.Halt, reason: {:new_effect, call}
+    else
+      case fence_create(state, wait.id, ExternalWait.create_request(wait)) do
+        {:error, %PayloadTooLargeError{} = error} ->
+          {:error, error}
+
+        {:error, reason} ->
+          refused!(reason, wait.id, :fence)
+
+        {:ok, resp} ->
+          case created_promise(resp) do
+            nil ->
+              case Client.get_promise(state.client, wait.id) do
+                {:ok, promise} -> read_external(ctx, state, call, wait, promise)
+                {:error, reason} -> refused!(reason, wait.id, :external_create)
+              end
+
+            promise ->
+              read_external(ctx, state, call, wait, promise)
+          end
+      end
+    end
+  end
+
+  defp created_promise(resp) do
+    case get_in(resp, [:data, :action, :data, :promise]) do
+      %{tags: _} = promise -> promise
+      %{"tags" => _} = promise -> DurableNats.Wire.normalize_promise(promise)
+      _ -> nil
+    end
+  end
+
+  defp read_external(ctx, state, call, %ExternalWait{} = wait, promise) do
+    cond do
+      not ExternalWait.external?(promise) ->
+        record(ctx, Map.put(call, :outcome, {:error, :not_external}))
+        {:error, %ExternalWait.NotExternalError{id: wait.id}}
+
+      not DurableNats.Wire.settled?(promise) ->
+        record(ctx, Map.put(call, :outcome, :pending))
+
+        if state.mode == :replay do
+          raise Replay.Halt, reason: {:frontier, wait.id}
+        else
+          raise SuspendError, child_id: wait.id
+        end
+
+      true ->
+        value = Codec.decode(promise.value)
+        outcome = if promise.state == "resolved", do: :resolved, else: :rejected
+        record(ctx, Map.put(call, :outcome, {outcome, value}))
+
+        if promise.state == "resolved" do
+          {:ok, value}
+        else
+          {:error,
+           %ExternalWait.RejectedError{
+             id: wait.id,
+             state: promise.state,
+             reason: value
+           }}
+        end
+    end
+  end
+
+  defp record(ctx, call) do
+    Agent.update(ctx, fn s ->
+      if s.mode == :replay, do: %{s | calls: [call | s.calls]}, else: s
+    end)
+  end
+
+  defp verify!(child_id, promise, identity, digest) do
+    verify_identity!(child_id, promise, identity)
+    verify_args!(child_id, promise, digest)
+  end
+
+  defp verify_args!(_child_id, _promise, nil), do: :ok
+
+  defp verify_args!(child_id, promise, found) do
+    case Journal.args_digest(promise) do
+      nil ->
+        :ok
+
+      ^found ->
+        :ok
+
+      expected ->
+        raise NondeterminismError,
+          kind: :args,
+          child_id: child_id,
+          expected: expected,
+          found: found
+    end
+  end
+
+  defp verify_identity!(child_id, promise, found) do
+    case Journal.identity(promise) do
+      nil -> :ok
+      ^found -> :ok
+      expected -> raise NondeterminismError, child_id: child_id, expected: expected, found: found
+    end
+  end
+
+  defp fence_and_suspend(state, child_id, fn_name, args, digest, version) do
+    tags = %{
+      "workflow:fn" => fn_name,
+      "workflow:target" => state.worker_address,
+      "workflow:args" => digest,
+      "workflow:parent" => state.task_id
+    }
+
+    tags =
+      case version do
+        nil -> tags
+        version -> Map.put(tags, "workflow:fn-version", version)
+      end
+
+    case fence_create(state, child_id, %{
+           "timeoutAt" => Client.now_ms(state.client) + 24 * 60 * 60 * 1_000,
+           "param" => Codec.encode(args),
+           "tags" => tags
+         }) do
+      {:error, %PayloadTooLargeError{} = error} ->
+        {:error, error}
+
+      {:error, reason} ->
+        refused!(reason, child_id, :fence)
+
+      {:ok, resp} ->
+        verify_created({:ok, resp}, child_id, Journal.fn_identity(fn_name), digest)
+        raise SuspendError, child_id: child_id
+    end
+  end
+
+  defp fence_timer_and_suspend(state, child_id, ms) do
+    case fence_create(state, child_id, %{
+           "timeoutAt" => Client.now_ms(state.client) + ms,
+           "param" => %{},
+           "tags" => %{
+             "workflow:timer" => "true",
+             "workflow:parent" => state.task_id
+           }
+         }) do
+      {:error, %PayloadTooLargeError{} = error} ->
+        {:error, error}
+
+      {:error, reason} ->
+        refused!(reason, child_id, :fence)
+
+      {:ok, resp} ->
+        verify_created({:ok, resp}, child_id, Journal.timer_identity(), nil)
+        raise SuspendError, child_id: child_id
+    end
+  end
+
+  defp refused!(reason, child_id, operation) do
+    case reason do
+      %DurableNats.RunCanceledError{} ->
+        raise reason
+
+      %DurableNats.ParentCanceledError{} ->
+        raise reason
+
+      _ ->
+        cond do
+          Client.infrastructure_error?(reason) ->
+            raise DurableNats.TransientError, reason: {operation, child_id, reason}
+
+          Client.lease_lost?(reason) ->
+            raise DurableNats.LeaseLostError, child_id: child_id, reason: reason
+
+          true ->
+            raise DurableNats.RequestError, child_id: child_id, reason: reason
+        end
+    end
+  end
+
+  defp verify_created({:ok, resp}, child_id, identity, digest) do
+    case get_in(resp, [:data, :action, :data, :promise]) do
+      %{tags: _} = promise ->
+        verify!(child_id, promise, identity, digest)
+
+      %{"tags" => _} = promise ->
+        verify!(child_id, DurableNats.Wire.normalize_promise(promise), identity, digest)
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp fence_create(state, child_id, data) do
+    fence(state, "promise.create", Map.put(data, "id", child_id))
+  end
+
+  defp fence(state, kind, data) do
+    ensure_active_state!(state)
+
+    result =
+      state.client
+      |> Client.raw_request("task.fence", %{
+        "id" => state.task_id,
+        "version" => state.task_version,
+        "action" => %{"kind" => kind, "data" => data}
+      })
+      |> refuse_inner(kind)
+
+    case result do
+      {:error, reason} ->
+        if Client.lease_lost?(reason) do
+          Observer.discover(Map.get(state, :cancellation))
+        end
+
+        case Cancellation.Error.parent_canceled(reason, data) do
+          %DurableNats.ParentCanceledError{} = error ->
+            Observer.observe_parent(Map.get(state, :cancellation), error.parent_id)
+            {:error, error}
+
+          _ ->
+            {:error, reason}
+        end
+
+      other ->
+        other
+    end
+  end
+
+  defp refuse_inner({:ok, resp}, kind) do
+    case get_in(resp, [:data, :action, :head, :status]) do
+      status when is_integer(status) and status >= 400 -> {:error, {status, kind, resp.data}}
+      _ -> {:ok, resp}
+    end
+  end
+
+  defp refuse_inner(error, _kind), do: error
+
+  defp marker_id(state, change_id), do: "#{state.task_id}/version/#{change_id}"
+
+  defp decide_version(state, change_id, latest) do
+    marker = marker_id(state, change_id)
+
+    case read_marker(state, marker) do
+      {:resolved, stored} ->
+        stored
+
+      {:pending, stored} ->
+        if state.mode == :live, do: settle_version(state, marker, stored)
+        stored
+
+      :absent ->
+        decided = if state.seq < state.journal_size, do: 0, else: latest
+        if state.mode == :live, do: persist_version(state, change_id, marker, decided)
+        decided
+    end
+  end
+
+  defp read_marker(state, marker) do
+    case Map.fetch(state.journal, marker) do
+      {:ok, promise} -> resolved_marker(promise)
+      :error -> fetch_marker(state, marker)
+    end
+  end
+
+  defp fetch_marker(state, marker) do
+    case Client.get_promise(state.client, marker) do
+      {:ok, promise} ->
+        resolved_marker(promise)
+
+      {:error, {404, _, _}} ->
+        :absent
+
+      {:error, reason} ->
+        refused!(reason, marker, :version_marker_read)
+    end
+  end
+
+  defp resolved_marker(%{state: "resolved", value: value}) do
+    case Codec.decode(value) do
+      stored when is_integer(stored) -> {:resolved, stored}
+      _ -> :absent
+    end
+  end
+
+  defp resolved_marker(%{state: "pending", param: param}) do
+    case Codec.decode(param) do
+      stored when is_integer(stored) -> {:pending, stored}
+      _ -> :absent
+    end
+  end
+
+  defp resolved_marker(_), do: :absent
+
+  defp persist_version(state, change_id, marker, decided) do
+    with {:ok, _} <-
+           fence(state, "promise.create", %{
+             "id" => marker,
+             "timeoutAt" => @max_i64,
+             "param" => Codec.encode(decided),
+             "tags" => %{"workflow:version" => change_id}
+           }) do
+      settle_version(state, marker, decided)
+    else
+      {:error, reason} -> refused!(reason, marker, :version_marker_write)
+    end
+  end
+
+  defp settle_version(state, marker, decided) do
+    case fence(state, "promise.settle", %{
+           "id" => marker,
+           "state" => "resolved",
+           "value" => Codec.encode(decided)
+         }) do
+      {:ok, _} ->
+        :ok
+
+      {:error, reason} ->
+        refused!(reason, marker, :version_marker_write)
+    end
+  end
+
+  defp cancellation_pid(ctx), do: Agent.get(ctx, & &1.cancellation)
+
+  defp ensure_active!(ctx) do
+    ctx
+    |> cancellation_pid()
+    |> Observer.ensure_active!()
+  end
+
+  defp ensure_active_state!(state) do
+    Observer.ensure_active!(Map.get(state, :cancellation))
+  end
+end

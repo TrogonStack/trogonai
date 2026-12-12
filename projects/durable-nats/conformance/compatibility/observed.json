@@ -1,0 +1,746 @@
+{
+  "acceptance": {
+    "allSelectedCasesObserved": true,
+    "completedCases": [
+      "default-worker-on-new-engine",
+      "old-engine-capability-gate",
+      "mixed-workers-on-new-engine",
+      "rollback-retained-run",
+      "old-sdk-default-worker-on-new-engine",
+      "old-sdk-retained-run-old-to-new",
+      "old-sdk-to-new-sdk-retained-run",
+      "ts-default-worker-on-old-engine",
+      "ts-old-engine-capability-gate",
+      "ts-external-wait-old-to-new",
+      "ts-timer-old-to-new",
+      "ts-mixed-workers-on-new-engine",
+      "rust-default-worker-on-old-engine",
+      "rust-old-engine-capability-gate",
+      "rust-external-wait-old-to-new",
+      "rust-timer-old-to-new",
+      "rust-mixed-workers-on-new-engine",
+      "elixir-default-worker-on-old-engine",
+      "elixir-old-engine-capability-gate",
+      "elixir-external-wait-old-to-new",
+      "elixir-timer-old-to-new",
+      "elixir-mixed-workers-on-new-engine"
+    ],
+    "selectedCases": [
+      "default-worker-on-new-engine",
+      "old-engine-capability-gate",
+      "mixed-workers-on-new-engine",
+      "rollback-retained-run",
+      "old-sdk-default-worker-on-new-engine",
+      "old-sdk-retained-run-old-to-new",
+      "old-sdk-to-new-sdk-retained-run",
+      "ts-default-worker-on-old-engine",
+      "ts-old-engine-capability-gate",
+      "ts-external-wait-old-to-new",
+      "ts-timer-old-to-new",
+      "ts-mixed-workers-on-new-engine",
+      "rust-default-worker-on-old-engine",
+      "rust-old-engine-capability-gate",
+      "rust-external-wait-old-to-new",
+      "rust-timer-old-to-new",
+      "rust-mixed-workers-on-new-engine",
+      "elixir-default-worker-on-old-engine",
+      "elixir-old-engine-capability-gate",
+      "elixir-external-wait-old-to-new",
+      "elixir-timer-old-to-new",
+      "elixir-mixed-workers-on-new-engine"
+    ]
+  },
+  "broker": {
+    "image": "nats:2.14.6",
+    "jetStream": true
+  },
+  "cases": [
+    {
+      "case": "default-worker-on-new-engine",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case default-worker-on-new-engine --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 229,
+      "observed": {
+        "connectDiscovery": {
+          "capabilities": [
+            "engine.info.v1"
+          ],
+          "engineVersion": "0.1.0",
+          "protocolVersion": "2026-04-01",
+          "scope": "responding_instance"
+        },
+        "engine": "new",
+        "natsDiscovery": {
+          "capabilities": [
+            "engine.info.v1"
+          ],
+          "protocolVersion": "2026-04-01",
+          "scope": "responding_instance"
+        },
+        "result": {
+          "value": {
+            "case": 1
+          },
+          "worker": "default"
+        },
+        "sdkRevision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+        "workerDiscoveryProbe": false,
+        "workerMode": "default, no capability sets"
+      },
+      "passed": true
+    },
+    {
+      "case": "old-engine-capability-gate",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case old-engine-capability-gate --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 1166,
+      "observed": {
+        "defaultWorkerResult": "default-old",
+        "engine": "old",
+        "gatedUserCodeCalls": 0,
+        "gatedWorker": {
+          "legacyStatus": 501,
+          "message": "engine does not support engine.info: status=501",
+          "missingCapabilities": [],
+          "type": "EngineIncompatibleError"
+        },
+        "requiredCapability": "engine.info.v1",
+        "sdkRevision": "083ef6894a81eef55c900027f23f06e9af3ec029"
+      },
+      "passed": true
+    },
+    {
+      "case": "mixed-workers-on-new-engine",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case mixed-workers-on-new-engine --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 3761,
+      "observed": {
+        "engine": "new",
+        "gatedWorkerDiscovery": {
+          "capabilities": [
+            "engine.info.v1"
+          ],
+          "protocolVersion": "2026-04-01"
+        },
+        "invocations": 12,
+        "sdkRevision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+        "servedBy": {
+          "default": 4,
+          "gated": 8
+        },
+        "workerModes": [
+          "default",
+          "required engine.info.v1"
+        ]
+      },
+      "passed": true
+    },
+    {
+      "case": "rollback-retained-run",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case rollback-retained-run --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 1307,
+      "observed": {
+        "error": null,
+        "externalWaitSettledThrough": "old",
+        "finalState": "resolved",
+        "result": {
+          "completedBy": "default-worker",
+          "decision": {
+            "approved": true
+          }
+        },
+        "resumedOn": "old",
+        "retainedStateAfterOldEngineStart": "pending",
+        "runCompleted": true,
+        "sdkRevision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+        "startedOn": "new",
+        "suspendedStateBeforeRollback": "suspended"
+      },
+      "passed": true
+    },
+    {
+      "case": "old-sdk-default-worker-on-new-engine",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case old-sdk-default-worker-on-new-engine --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 1744,
+      "observed": {
+        "engine": "new",
+        "finalState": "resolved",
+        "result": {
+          "value": {
+            "case": "old-sdk"
+          },
+          "worker": "old-sdk-default"
+        },
+        "sdkRevision": "85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+        "sdkVersion": "0.1.0",
+        "workerMode": "default, no discovery API"
+      },
+      "passed": true
+    },
+    {
+      "case": "old-sdk-retained-run-old-to-new",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case old-sdk-retained-run-old-to-new --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 2412,
+      "observed": {
+        "error": null,
+        "externalWaitSettledThrough": "new",
+        "finalState": "resolved",
+        "result": {
+          "completedBy": "old-sdk-worker",
+          "decision": {
+            "approved": true
+          }
+        },
+        "resumedOn": "new",
+        "retainedStateAfterNewEngineStart": "pending",
+        "runCompleted": true,
+        "sdkRevision": "85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+        "startedOn": "old",
+        "suspendedStateBeforeUpgrade": "suspended",
+        "suspension": "lfc call on a pre-created external promise",
+        "waitStateAfterNewEngineStart": "pending"
+      },
+      "passed": true
+    },
+    {
+      "case": "old-sdk-to-new-sdk-retained-run",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case old-sdk-to-new-sdk-retained-run --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 2987,
+      "observed": {
+        "error": null,
+        "externalWaitSettledThrough": "new",
+        "finalState": "resolved",
+        "result": {
+          "completedBy": "new-sdk-worker",
+          "decision": {
+            "approved": true
+          }
+        },
+        "resumedOn": "new",
+        "retainedStateAfterNewEngineStart": "pending",
+        "runCompleted": true,
+        "startedOn": "old",
+        "suspendedStateBeforeUpgrade": "suspended",
+        "suspension": "lfc call on a pre-created external promise",
+        "waitStateAfterNewEngineStart": "pending",
+        "waitStateAfterSettlement": "resolved",
+        "workerSdkRevision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+        "writerSdkRevision": "85e1b319a8cee8d6e8c48a8c744437437c1985c6"
+      },
+      "passed": true
+    },
+    {
+      "case": "ts-default-worker-on-old-engine",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case ts-default-worker-on-old-engine --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 1311,
+      "observed": {
+        "engine": "old",
+        "finalState": "resolved",
+        "result": {
+          "child": {
+            "child": 42
+          },
+          "stepped": 42,
+          "value": 21,
+          "worker": "ts-default"
+        },
+        "sdk": "typescript",
+        "sdkRevision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+        "sdkVersion": "0.1.0",
+        "taskState": "fulfilled",
+        "workerDiscoveryProbe": false,
+        "workerMode": "default, no capability sets",
+        "workflowCompletions": 1
+      },
+      "passed": true
+    },
+    {
+      "case": "ts-old-engine-capability-gate",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case ts-old-engine-capability-gate --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 1374,
+      "observed": {
+        "defaultWorkerResult": {
+          "child": {
+            "child": 42
+          },
+          "stepped": 42,
+          "value": 21,
+          "worker": "ts-default"
+        },
+        "engine": "old",
+        "finalState": "resolved",
+        "gatedUserCodeCalls": 0,
+        "gatedWorker": {
+          "message": "engine does not support engine.info: status=400; missing required capabilities: engine.info.v1",
+          "missingCapabilities": [
+            "engine.info.v1"
+          ],
+          "status": 400,
+          "type": "EngineIncompatibleError",
+          "userCodeCalls": 0
+        },
+        "gatedWorkerStarted": false,
+        "requiredCapability": "engine.info.v1",
+        "sdk": "typescript",
+        "sdkRevision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+        "sdkVersion": "0.1.0"
+      },
+      "passed": true
+    },
+    {
+      "case": "ts-external-wait-old-to-new",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case ts-external-wait-old-to-new --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 2710,
+      "observed": {
+        "error": null,
+        "externalWaitSettledThrough": "new",
+        "finalState": "resolved",
+        "result": {
+          "completedBy": "ts-worker",
+          "decision": {
+            "approved": true
+          }
+        },
+        "resumedOn": "new",
+        "retainedStateAfterNewEngineStart": "pending",
+        "runCompleted": true,
+        "sdk": "typescript",
+        "sdkRevision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+        "sdkVersion": "0.1.0",
+        "startedOn": "old",
+        "suspendedStateBeforeUpgrade": "suspended",
+        "suspension": "external wait",
+        "taskState": "fulfilled",
+        "waitStateAfterNewEngineStart": "pending",
+        "waitStateAfterSettlement": "resolved"
+      },
+      "passed": true
+    },
+    {
+      "case": "ts-timer-old-to-new",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case ts-timer-old-to-new --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 17064,
+      "observed": {
+        "error": null,
+        "finalState": "resolved",
+        "result": {
+          "completedBy": "ts-timer-worker",
+          "timer": "fired"
+        },
+        "resumedOn": "new",
+        "runCompleted": true,
+        "sdk": "typescript",
+        "sdkRevision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+        "sdkVersion": "0.1.0",
+        "startedOn": "old",
+        "suspendedStateBeforeUpgrade": "suspended",
+        "taskResumesAfterTimerFire": [
+          "compat-ts-timer-upgrade-run.0"
+        ],
+        "taskStateAfterTimerFire": "pending",
+        "timerDelayMs": 10000,
+        "timerId": "compat-ts-timer-upgrade-run.0",
+        "timerSettledAt": 1796892730235,
+        "timerStateAfterNewEngineStart": "resolved",
+        "timerStateBeforeUpgrade": "pending",
+        "workerRunningWhenTimerFired": false,
+        "workflowCompletions": 1
+      },
+      "passed": true
+    },
+    {
+      "case": "ts-mixed-workers-on-new-engine",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case ts-mixed-workers-on-new-engine --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 2352,
+      "observed": {
+        "delivery": "plain subscription; task acquire selects the handler",
+        "engine": "new",
+        "gatedWorkerDiscovery": {
+          "capabilities": [
+            "engine.info.v1"
+          ],
+          "protocolVersion": "2026-04-01"
+        },
+        "handlerInvocations": 12,
+        "runsCompleted": 12,
+        "runsStarted": 12,
+        "sdk": "typescript",
+        "sdkRevision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+        "sdkVersion": "0.1.0",
+        "servedBy": {
+          "ts-mixed-default": 4,
+          "ts-mixed-gated": 8
+        },
+        "splitAssertion": "not required; the acquire race can leave either worker at zero",
+        "workerAdmission": {
+          "default": {
+            "admitted": true,
+            "subscribed": true
+          },
+          "gated": {
+            "admitted": true,
+            "subscribed": true
+          }
+        },
+        "workerModes": [
+          "default",
+          "required engine.info.v1"
+        ]
+      },
+      "passed": true
+    },
+    {
+      "case": "rust-default-worker-on-old-engine",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case rust-default-worker-on-old-engine --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 3200,
+      "observed": {
+        "engine": "old",
+        "finalState": "resolved",
+        "result": {
+          "child": {
+            "child": 42
+          },
+          "stepped": 42,
+          "value": 21,
+          "worker": "rust-default"
+        },
+        "sdk": "rust",
+        "sdkRevision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+        "sdkVersion": "0.1.0",
+        "taskState": "fulfilled",
+        "workerDiscoveryProbe": false,
+        "workerMode": "default, no capability sets",
+        "workflowCompletions": 1
+      },
+      "passed": true
+    },
+    {
+      "case": "rust-old-engine-capability-gate",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case rust-old-engine-capability-gate --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 3088,
+      "observed": {
+        "defaultWorkerResult": {
+          "child": {
+            "child": 42
+          },
+          "stepped": 42,
+          "value": 21,
+          "worker": "rust-default"
+        },
+        "engine": "old",
+        "finalState": "resolved",
+        "gatedUserCodeCalls": 0,
+        "gatedWorker": {
+          "message": "engine does not support engine.info: status=501",
+          "missingCapabilities": [],
+          "status": 501,
+          "type": "ClientError::EngineIncompatible",
+          "userCodeCalls": 0
+        },
+        "gatedWorkerStarted": false,
+        "requiredCapability": "engine.info.v1",
+        "sdk": "rust",
+        "sdkRevision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+        "sdkVersion": "0.1.0"
+      },
+      "passed": true
+    },
+    {
+      "case": "rust-external-wait-old-to-new",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case rust-external-wait-old-to-new --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 4137,
+      "observed": {
+        "error": null,
+        "externalWaitSettledThrough": "new",
+        "finalState": "resolved",
+        "result": {
+          "completedBy": "rust-worker",
+          "decision": {
+            "approved": true
+          }
+        },
+        "resumedOn": "new",
+        "retainedStateAfterNewEngineStart": "pending",
+        "runCompleted": true,
+        "sdk": "rust",
+        "sdkRevision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+        "sdkVersion": "0.1.0",
+        "startedOn": "old",
+        "suspendedStateBeforeUpgrade": "suspended",
+        "suspension": "external wait",
+        "taskState": "fulfilled",
+        "waitStateAfterNewEngineStart": "pending",
+        "waitStateAfterSettlement": "resolved"
+      },
+      "passed": true
+    },
+    {
+      "case": "rust-timer-old-to-new",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case rust-timer-old-to-new --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 18139,
+      "observed": {
+        "error": null,
+        "finalState": "resolved",
+        "result": {
+          "completedBy": "rust-timer-worker",
+          "timer": "fired"
+        },
+        "resumedOn": "new",
+        "runCompleted": true,
+        "sdk": "rust",
+        "sdkRevision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+        "sdkVersion": "0.1.0",
+        "startedOn": "old",
+        "suspendedStateBeforeUpgrade": "suspended",
+        "taskResumesAfterTimerFire": [
+          "compat-rust-timer-upgrade-run/0"
+        ],
+        "taskStateAfterTimerFire": "pending",
+        "timerDelayMs": 10000,
+        "timerId": "compat-rust-timer-upgrade-run/0",
+        "timerSettledAt": 1796892761911,
+        "timerStateAfterNewEngineStart": "resolved",
+        "timerStateBeforeUpgrade": "pending",
+        "workerRunningWhenTimerFired": false,
+        "workflowCompletions": 1
+      },
+      "passed": true
+    },
+    {
+      "case": "rust-mixed-workers-on-new-engine",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case rust-mixed-workers-on-new-engine --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 5779,
+      "observed": {
+        "delivery": "plain subscription; task acquire selects the handler",
+        "engine": "new",
+        "gatedWorkerDiscovery": {
+          "capabilities": [
+            "engine.info.v1"
+          ],
+          "protocolVersion": "2026-04-01"
+        },
+        "handlerInvocations": 12,
+        "runsCompleted": 12,
+        "runsStarted": 12,
+        "sdk": "rust",
+        "sdkRevision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+        "sdkVersion": "0.1.0",
+        "servedBy": {
+          "rust-mixed-default": 5,
+          "rust-mixed-gated": 7
+        },
+        "splitAssertion": "not required; the acquire race can leave either worker at zero",
+        "workerAdmission": {
+          "default": {
+            "admitted": true,
+            "subscribed": true
+          },
+          "gated": {
+            "admitted": true,
+            "subscribed": true
+          }
+        },
+        "workerModes": [
+          "default",
+          "required engine.info.v1"
+        ]
+      },
+      "passed": true
+    },
+    {
+      "case": "elixir-default-worker-on-old-engine",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case elixir-default-worker-on-old-engine --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 1996,
+      "observed": {
+        "engine": "old",
+        "finalState": "resolved",
+        "result": {
+          "child": {
+            "child": 42
+          },
+          "stepped": 42,
+          "value": 21,
+          "worker": "elixir-default"
+        },
+        "sdk": "elixir",
+        "sdkRevision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+        "sdkVersion": "0.1.0",
+        "taskState": "fulfilled",
+        "workerDiscoveryProbe": false,
+        "workerMode": "default, no capability sets",
+        "workflowCompletions": 1
+      },
+      "passed": true
+    },
+    {
+      "case": "elixir-old-engine-capability-gate",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case elixir-old-engine-capability-gate --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 2221,
+      "observed": {
+        "defaultWorkerResult": {
+          "child": {
+            "child": 42
+          },
+          "stepped": 42,
+          "value": 21,
+          "worker": "elixir-default"
+        },
+        "engine": "old",
+        "finalState": "resolved",
+        "gatedUserCodeCalls": 0,
+        "gatedWorker": {
+          "message": "engine does not support engine.info: status=501",
+          "missingCapabilities": [],
+          "status": 501,
+          "type": "EngineIncompatibleError",
+          "userCodeCalls": 0
+        },
+        "gatedWorkerStarted": false,
+        "requiredCapability": "engine.info.v1",
+        "sdk": "elixir",
+        "sdkRevision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+        "sdkVersion": "0.1.0"
+      },
+      "passed": true
+    },
+    {
+      "case": "elixir-external-wait-old-to-new",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case elixir-external-wait-old-to-new --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 3320,
+      "observed": {
+        "error": null,
+        "externalWaitSettledThrough": "new",
+        "finalState": "resolved",
+        "result": {
+          "completedBy": "elixir-worker",
+          "decision": {
+            "approved": true
+          }
+        },
+        "resumedOn": "new",
+        "retainedStateAfterNewEngineStart": "pending",
+        "runCompleted": true,
+        "sdk": "elixir",
+        "sdkRevision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+        "sdkVersion": "0.1.0",
+        "startedOn": "old",
+        "suspendedStateBeforeUpgrade": "suspended",
+        "suspension": "external wait",
+        "taskState": "fulfilled",
+        "waitStateAfterNewEngineStart": "pending",
+        "waitStateAfterSettlement": "resolved"
+      },
+      "passed": true
+    },
+    {
+      "case": "elixir-timer-old-to-new",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case elixir-timer-old-to-new --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 20179,
+      "observed": {
+        "error": null,
+        "finalState": "resolved",
+        "result": {
+          "completedBy": "elixir-timer-worker",
+          "timer": "fired"
+        },
+        "resumedOn": "new",
+        "runCompleted": true,
+        "sdk": "elixir",
+        "sdkRevision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+        "sdkVersion": "0.1.0",
+        "startedOn": "old",
+        "suspendedStateBeforeUpgrade": "suspended",
+        "taskResumesAfterTimerFire": [
+          "compat-elixir-timer-upgrade-run/0"
+        ],
+        "taskStateAfterTimerFire": "pending",
+        "timerDelayMs": 10000,
+        "timerId": "compat-elixir-timer-upgrade-run/0",
+        "timerSettledAt": 1796892792028,
+        "timerStateAfterNewEngineStart": "resolved",
+        "timerStateBeforeUpgrade": "pending",
+        "workerRunningWhenTimerFired": false,
+        "workflowCompletions": 1
+      },
+      "passed": true
+    },
+    {
+      "case": "elixir-mixed-workers-on-new-engine",
+      "command": "python3 conformance/compatibility/run_compatibility.py --case elixir-mixed-workers-on-new-engine --new-engine <new-engine> --old-engine <old-engine> --python-sdk-source <python-sdk-source> --old-python-sdk-source <old-python-sdk-source> --ts-sdk-source <ts-sdk-source> --rust-sdk-source <rust-sdk-source> --elixir-sdk-source <elixir-sdk-source> --new-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6 --sdk-revision 083ef6894a81eef55c900027f23f06e9af3ec029 --old-sdk-revision 85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+      "durationMs": 12255,
+      "observed": {
+        "delivery": "queue group workflow-consumers",
+        "engine": "new",
+        "gatedWorkerDiscovery": {
+          "capabilities": [
+            "engine.info.v1"
+          ],
+          "protocolVersion": "2026-04-01"
+        },
+        "handlerInvocations": 12,
+        "runsCompleted": 12,
+        "runsStarted": 12,
+        "sdk": "elixir",
+        "sdkRevision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+        "sdkVersion": "0.1.0",
+        "servedBy": {
+          "elixir-mixed-default": 6,
+          "elixir-mixed-gated": 6
+        },
+        "splitAssertion": "both workers served at least one",
+        "workerAdmission": {
+          "default": {
+            "admitted": true,
+            "subscribed": true
+          },
+          "gated": {
+            "admitted": true,
+            "subscribed": true
+          }
+        },
+        "workerModes": [
+          "default",
+          "required engine.info.v1"
+        ]
+      },
+      "passed": true
+    }
+  ],
+  "engines": {
+    "new": {
+      "binarySha256": "17dea6cd88243838f626ac2d59e6c6c11bb6b9b5571cf99cb37a55d71915f883",
+      "revision": "083ef6894a81eef55c900027f23f06e9af3ec029"
+    },
+    "old": {
+      "binarySha256": "427a14650c281cf0cecd3fa1b62115d0648eb904e3c781a1e7fbbdfa1e361ccb",
+      "revision": "85e1b319a8cee8d6e8c48a8c744437437c1985c6"
+    }
+  },
+  "generatedAt": "2026-12-10T08:51:39Z",
+  "harnessSha256": "67687d4a6f21ea24e7c6f115c696247dc7a70488fda35973979369e9aa1368e9",
+  "schema": 1,
+  "sdk": {
+    "language": "python",
+    "oldRevision": "85e1b319a8cee8d6e8c48a8c744437437c1985c6",
+    "oldSourceSha256": "f64a7d17ed914d3cb077d0bb68ce93442590fdc69b0281735eadde6a4c1f2fb0",
+    "oldVersion": "0.1.0",
+    "revision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+    "sourceSha256": "be7b5ed47feae3f3a48facb47eef3b671c984b4216ee0bff8e661ae6f9b6fb48",
+    "version": "0.1.0"
+  },
+  "sdkDriverSha256": "1e1a39543b80101b8c426447b3385ed3e04f4041ca1d2ad9e00c114f4a852e6d",
+  "sdkSources": {
+    "elixir": {
+      "revision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+      "sourceSha256": "610d401e8c65b5fffa9913a39c728a414339b6dc52be160cc88159eba782b32f",
+      "version": "0.1.0"
+    },
+    "rust": {
+      "revision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+      "sourceSha256": "8e0e4ee1e1ba9429f79f564c698b0f2cbde490bceedffc964281c0fdab208acf",
+      "version": "0.1.0"
+    },
+    "typescript": {
+      "revision": "083ef6894a81eef55c900027f23f06e9af3ec029",
+      "sourceSha256": "4e6267c4c0c7372c3d74f92d2ce3048c0ae5ffa2750458054ab8fe6ab7deb898",
+      "version": "0.1.0"
+    }
+  }
+}

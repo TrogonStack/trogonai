@@ -1,0 +1,133 @@
+//! `dev` subcommand: start the durable-nats server in ephemeral dev mode.
+//!
+//! Uses testcontainers to spin up a NATS 2.14.6 container with JetStream enabled,
+//! providing a fresh store without requiring a pre-existing NATS cluster.
+
+use clap::Args as ClapArgs;
+use testcontainers::{
+    core::{IntoContainerPort, WaitFor},
+    runners::AsyncRunner,
+    GenericImage, ImageExt,
+};
+use tokio::sync::watch;
+
+#[derive(ClapArgs, Debug)]
+#[command(
+    about = "Start the durable-nats server in ephemeral dev mode (testcontainers NATS, fresh store)"
+)]
+pub struct Args {
+    /// Total number of partitions
+    #[arg(long, default_value_t = 1)]
+    pub partitions: usize,
+
+    /// Partition indices to handle (default: all)
+    #[arg(long, action = clap::ArgAction::Append)]
+    pub subscribe: Vec<usize>,
+
+    /// Enable debug endpoints
+    #[arg(long, default_value_t = true)]
+    pub debug: bool,
+
+    /// Task retry interval in milliseconds
+    #[arg(long, default_value_t = durable_nats::protocol::TASK_RETRY_TTL, value_parser = clap::value_parser!(i64).range(1..=31_536_000_000))]
+    pub retry_ttl: i64,
+
+    /// Maximum request deliveries before JetStream emits a repair advisory.
+    #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+    pub max_deliver: Option<i64>,
+
+    /// Maximum time in milliseconds one task acquisition may keep ownership
+    /// through heartbeats (default: no limit)
+    #[arg(long, value_parser = clap::value_parser!(i64).range(1..=31_536_000_000))]
+    pub task_execution_limit: Option<i64>,
+}
+
+pub async fn run(a: Args) -> anyhow::Result<()> {
+    let container = GenericImage::new("nats", "2.14.6")
+        .with_exposed_port(4222.tcp())
+        .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
+        .with_cmd(["-js"])
+        .start()
+        .await
+        .map_err(|e| anyhow::anyhow!("start NATS container: {e}"))?;
+
+    let host_port = container
+        .get_host_port_ipv4(4222)
+        .await
+        .map_err(|e| anyhow::anyhow!("get host port: {e}"))?;
+
+    let nats_url = format!("nats://127.0.0.1:{host_port}");
+    tracing::info!(nats_url = %nats_url, "NATS container started");
+
+    let nc = async_nats::connect(&nats_url)
+        .await
+        .map_err(|e| anyhow::anyhow!("connect: {e}"))?;
+    durable_nats::server::validate_broker_version(&nc)?;
+    let js = async_nats::jetstream::new(nc.clone());
+
+    durable_nats::stream::ensure_stream(&js, a.partitions).await?;
+
+    let (tx, rx) = watch::channel(true);
+
+    tokio::spawn(async move {
+        shutdown_signal().await;
+        let _ = tx.send(false);
+    });
+
+    let (ready, started) = tokio::sync::oneshot::channel();
+    let debug = a.debug;
+    tokio::spawn(async move {
+        if started.await.is_ok() {
+            println!("durable-nats dev server started (testcontainers NATS, fresh store).");
+            if debug {
+                println!("Debug endpoints enabled. Press Ctrl+C to stop.");
+            } else {
+                println!("Press Ctrl+C to stop.");
+            }
+        }
+    });
+
+    let result = durable_nats::server::serve_with_debug_flag_max_deliver_and_limit(
+        rx,
+        nc.clone(),
+        js,
+        nats_url,
+        a.retry_ttl,
+        a.partitions,
+        a.subscribe,
+        a.debug,
+        durable_nats::debug::DebugMode::default(),
+        Some(ready),
+        a.max_deliver,
+        a.task_execution_limit,
+    )
+    .await;
+
+    nc.flush().await.ok();
+    // container is dropped here, which auto-removes it
+    drop(container);
+
+    result
+}
+
+/// Resolves when SIGINT or SIGTERM is received.
+async fn shutdown_signal() {
+    use tokio::signal;
+
+    let ctrl_c = async {
+        signal::ctrl_c().await.expect("ctrl_c handler");
+    };
+
+    #[cfg(unix)]
+    {
+        use signal::unix::{signal as unix_signal, SignalKind};
+        let mut sigterm = unix_signal(SignalKind::terminate()).expect("sigterm handler");
+        tokio::select! {
+            _ = ctrl_c => {}
+            _ = sigterm.recv() => {}
+        }
+    }
+
+    #[cfg(not(unix))]
+    ctrl_c.await;
+}

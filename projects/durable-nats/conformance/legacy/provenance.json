@@ -1,0 +1,25 @@
+{
+  "fixture": "wire_scenario_legacy.json",
+  "generator": "durable-nats engine conformance generator",
+  "protocolVersion": "2026-04-01",
+  "writtenAt": "2026-07-09",
+  "steps": 23,
+  "sha256": "6219972ffa795bd789b42cffa20ea8b43924eaea6f639ff7c4f531afebd654a7",
+  "readerContract": "Every request and response envelope remains readable by current readers. The fixture is not replayed as a state-machine expectation.",
+  "behaviorChanges": [
+    {
+      "step": 6,
+      "legacy": "task.suspend awaiting a non-external promise returned 200 and suspended the task.",
+      "current": "The same request returns 422 with \"awaited promise is not external\"."
+    },
+    {
+      "step": 22,
+      "legacy": "task.create targeting an existing targetless promise returned 422 with \"promise has no target\".",
+      "current": "The equivalent request returns 400 with \"bad request\"."
+    }
+  ],
+  "shapeNotes": [
+    "The nested action head in step 6 omits workflow:origin. Current readers still accept an absent origin; top-level NATS admission still requires a non-empty origin.",
+    "The fixture is retained byte-for-byte as legacy evidence. Do not regenerate it with the current engine."
+  ]
+}

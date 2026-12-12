@@ -1,0 +1,142 @@
+# Inspect a run before replaying it
+
+How to inspect a run's recorded summary and list runs of a function before you deploy a change to it. These commands issue `promise.get` and `promise.search` requests in the selected origin. They do not directly replay application functions, but normal engine processing can expire promises, migrate timers, persist state, and publish outboxes whose deliveries cause workers to execute application code. These commands are not a non-mutating store export.
+
+The journal layout they read is defined in [`replay-semantics.md`](./replay-semantics.md).
+
+## Explain the wait
+
+`promises inspect` turns the same retained records into an actionable reason. It
+uses one `run.inspect` request in the selected origin. It does not scan other
+origins and it does not claim to know which workers are registered.
+
+```sh
+durable-nats promises inspect <root-id> --nats-url nats://127.0.0.1:4222 --origin default
+```
+
+```text
+run order-1042
+function checkout
+state pending
+observedAt 1770000000000
+reason approval
+authority authoritative
+action settle_approval
+A retained callback shows the run is waiting on an external approval. Settle the listed wait ID.
+wait order-1042/approval
+waits order-1042/approval
+task suspended
+```
+
+Add `--json` for the full read model. The reason object has a stable shape:
+
+```json
+{
+  "kind": "approval",
+  "action": "settle_approval",
+  "authority": "authoritative",
+  "detail": "A retained callback shows the run is waiting on an external approval. Settle the listed wait ID.",
+  "waitId": "order-1042/approval",
+  "waitIds": ["order-1042/approval"],
+  "state": "pending"
+}
+```
+
+The TypeScript handle returns the same reason:
+
+```ts
+const inspection = await handle.inspect({ timeoutMs: 5_000 });
+process.stdout.write(`${inspection.reason.kind} ${inspection.reason.action}\n`);
+```
+
+The SDK sends `run.inspect` over the NATS request path, including when the
+client uses Connect-RPC for its other operations. It does not require a worker.
+
+### Reasons and authority
+
+| `kind` | What was read | `authority` | Action |
+|---|---|---|---|
+| `terminal` | The root promise is settled. `outcome` is `resolved`, `rejected`, `canceled`, `timed_out`, `interrupted`, or the stored state. | `authoritative` | Use the retained outcome. An interrupted terminal outcome still needs effect reconciliation. |
+| `timer` | A pending timer child and its `timeoutAt`. `dueAt` is the earliest pending timer deadline. | `authoritative` | Wait until the due time, or inspect timer recovery if it is overdue. Actual delivery can happen later. |
+| `approval` | A pending external wait and retained callback edges from this run or its recorded dependencies. `waitId` is the settlement target. Callback traversal is cycle-safe. | `authoritative` | Settle the listed wait. This works for arbitrary wait IDs that do not consume a journal sequence. |
+| `interrupted` | An in-flight marker with no outcome, or a child rejection carrying `workflow:error=interrupted`. | `unknown` | Reconcile the external effect before retrying. A pending marker can also belong to an attempt that is running now. |
+| `child` | A pending journal child. | `observed` | Inspect the child. Concurrent children mean this does not prove the child is the only blocker. |
+| `unknown` | Retained state does not identify a blocker. | `unknown` | Use `missingEvidence`. For a targeted run, check worker registration and capacity. |
+
+`authority` describes the evidence, not a promise that nothing changes after
+the read. `observedAt` is the engine time of this snapshot. `observations`
+contains the timer, wait, child, in-flight and task records used to choose the
+reason. `missingEvidence` names evidence the backend does not retain.
+
+Worker registration and capacity are not retained in run state. A targeted run
+with no timer, approval, child or interrupted-effect evidence therefore returns
+`unknown` with `action: "check_workers"`; it does not fabricate a fleet view.
+
+### Deadlines, cancellation and races
+
+`handle.inspect({ timeoutMs, signal })` bounds the caller's wait. Its default is
+30 seconds. `handle.result({ timeoutMs, signal })` bounds a result wait, whose
+default is 60 seconds. Aborting or timing out either call is local: it does not
+settle, cancel or retry the durable run. The result wait retires its listener
+and poll timers. A transport read already in flight can finish late; its result
+is ignored after the caller has stopped waiting.
+
+The CLI inspection is one request with a 30 second reply bound. A timeout or a
+missing root exits non-zero.
+
+Status can briefly lag a completed effect or result. A worker can finish a
+provider call before it records the outcome, and a timer or approval can be
+settled just before the run resumes. A root `pending` state is therefore not
+proof that no effect happened. A terminal root state is authoritative once
+observed, but a later inspection can legitimately differ from this snapshot.
+
+## Show one run's journal
+
+```sh
+durable-nats promises journal <root-id> --nats-url nats://127.0.0.1:4222 --origin default
+```
+
+The command loads the root promise, then probes its children from position 0 the way the SDKs do. At each position it checks both `<root>/<seq>` and `<root>/d<seq>`, tries the `.` separator as well until the layout is known, and stops at the first position where nothing exists. It then lists the version markers and in-flight markers under the root.
+
+```text
+run order-1042
+function checkout
+state pending
+layout /
+
+SEQ  CHILD                      KIND      IDENTITY             STATE     VALUE
+0    order-1042/0               call      charge               resolved  {"ok":true}
+1    order-1042/1               sleep     timer                resolved
+2    order-1042/2               call      ship                 pending
+-    order-1042/version/fraud   version   fraud                resolved  1
+-    order-1042/inflight/0      inflight  0                    pending
+```
+
+| Column | Meaning |
+|---|---|
+| `SEQ` | Position in the journal; markers have none |
+| `CHILD` | Promise ID of the child or marker |
+| `KIND` | `call`, `detached`, `sleep`, `now`, `random`, `version`, `inflight`, or `unknown` when the child carries no identity tag |
+| `IDENTITY` | The function name (`workflow:fn`, falling back to `workflow:target`), `timer` for sleeps, the reserved name for `now` and `random`, the change ID for version markers, the marker index for in-flight markers |
+| `STATE` | The promise state |
+| `VALUE` | The settled value decoded and shortened; a rejection carrying `workflow:error` is prefixed with its kind, such as `[interrupted]` |
+
+A pending in-flight marker means an attempt of a non-idempotent function started and left no outcome. A pending child is where a live run is waiting.
+
+Add `--json` for machine use. The output has `root`, `layout` (`slash`, `dot`, or `null` when the run has no children), `entries`, `versions`, and `inflight`. JSON still uses shortened value summaries and the same child discovery that stops at the first missing position. Neither format is a lossless export of parameters, values, or raw records.
+
+## List the runs of a function
+
+```sh
+durable-nats promises runs --fn checkout --state pending
+```
+
+This searches on the `workflow:fn` tag, follows cursors until the results are exhausted, and filters journal children. It excludes every promise carrying `workflow:parent`, including cron roots whose parent is their own id. The search is scoped to the selected `--origin`; it is neither a global run inventory nor a lossless cron inventory. `--state` is optional; without it matching runs in every state are listed. With `--json` the output is an object with a `runs` array, each item carrying `id`, `state`, `function`, `createdAt`, `timeoutAt`, and a shortened `value`.
+
+## Replay pending runs before a deploy
+
+1. List the pending runs of the function you are about to change with `promises runs --fn <name> --state pending --json`.
+1. For a run that looks suspicious, read its journal with `promises journal <id>` to see where it is waiting and which version markers it already carries.
+1. Run your SDK's batch replay (see [Replaying every pending run](./replay-semantics.md#replaying-every-pending-run)) with the code you are about to deploy, and deploy only when it reports safe to deploy. Account separately for runs omitted by the inventory filters above.
+
+The journal command summarizes stored records without directly replaying application functions; its engine requests can still change state and trigger delivery as described above. Divergence is reported by the SDK replay, which compares the stored identities against the calls your code makes.

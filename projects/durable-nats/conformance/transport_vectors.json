@@ -1,0 +1,1065 @@
+{
+  "cases": [
+    {
+      "data": {
+        "id": "vec-param-absent",
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "http": {
+        "layer": "engine",
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-param-absent",
+          "param": {},
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "status": 200
+      },
+      "httpBody": {
+        "id": "vec-param-absent",
+        "origin": "vec-origin",
+        "param": null,
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "id": "param-absent",
+      "kind": "promise.create",
+      "nats": {
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-param-absent",
+          "param": {},
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "status": 200
+      }
+    },
+    {
+      "data": {
+        "id": "vec-param-empty-object",
+        "param": {},
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "http": {
+        "layer": "engine",
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-param-empty-object",
+          "param": {},
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "status": 200
+      },
+      "httpBody": {
+        "id": "vec-param-empty-object",
+        "origin": "vec-origin",
+        "param": {},
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "id": "param-empty-object",
+      "kind": "promise.create",
+      "nats": {
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-param-empty-object",
+          "param": {},
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "status": 200
+      }
+    },
+    {
+      "data": {
+        "id": "vec-param-empty-data",
+        "param": {
+          "data": ""
+        },
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "http": {
+        "layer": "engine",
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-param-empty-data",
+          "param": {},
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "status": 200
+      },
+      "httpBody": {
+        "id": "vec-param-empty-data",
+        "origin": "vec-origin",
+        "param": {
+          "data": ""
+        },
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "id": "param-empty-data",
+      "kind": "promise.create",
+      "nats": {
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-param-empty-data",
+          "param": {
+            "data": ""
+          },
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "status": 200
+      },
+      "note": "NATS preserves an explicitly empty Value field; Connect proto3 JSON collapses it to an empty Value."
+    },
+    {
+      "data": {
+        "id": "vec-param-empty-headers",
+        "param": {
+          "headers": {}
+        },
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "http": {
+        "layer": "engine",
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-param-empty-headers",
+          "param": {},
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "status": 200
+      },
+      "httpBody": {
+        "id": "vec-param-empty-headers",
+        "origin": "vec-origin",
+        "param": {
+          "headers": {}
+        },
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "id": "param-empty-headers",
+      "kind": "promise.create",
+      "nats": {
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-param-empty-headers",
+          "param": {
+            "headers": {}
+          },
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "status": 200
+      },
+      "note": "NATS preserves an explicitly empty Value field; Connect proto3 JSON collapses it to an empty Value."
+    },
+    {
+      "data": {
+        "id": "vec-param-null-data",
+        "param": {
+          "data": null
+        },
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "http": {
+        "layer": "engine",
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-param-null-data",
+          "param": {},
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "status": 200
+      },
+      "httpBody": {
+        "id": "vec-param-null-data",
+        "origin": "vec-origin",
+        "param": {
+          "data": null
+        },
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "id": "param-null-data",
+      "kind": "promise.create",
+      "nats": {
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-param-null-data",
+          "param": {},
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "status": 200
+      }
+    },
+    {
+      "data": {
+        "id": "vec-param-null",
+        "param": null,
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "http": {
+        "layer": "engine",
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-param-null",
+          "param": {},
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "status": 200
+      },
+      "httpBody": {
+        "id": "vec-param-null",
+        "origin": "vec-origin",
+        "param": null,
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "id": "param-null",
+      "kind": "promise.create",
+      "nats": {
+        "data": "bad request",
+        "status": 400
+      },
+      "note": "NATS rejects a null param. Proto3 JSON accepts null for a message field, so HTTP creates the promise with an empty param."
+    },
+    {
+      "data": {
+        "id": "vec-param-array-empty",
+        "param": [],
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "http": {
+        "layer": "engine",
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-param-array-empty",
+          "param": {},
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "status": 200
+      },
+      "httpBody": {
+        "id": "vec-param-array-empty",
+        "origin": "vec-origin",
+        "param": [],
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "id": "param-array-empty",
+      "kind": "promise.create",
+      "nats": {
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-param-array-empty",
+          "param": {},
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "status": 200
+      },
+      "note": "The serde-derived Value reader accepts an empty JSON array as an empty struct; proto3 JSON requires a message object."
+    },
+    {
+      "data": {
+        "id": "vec-param-array-nonempty",
+        "param": [
+          1
+        ],
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "http": {
+        "error": "invalid type: integer `1`, expected a map",
+        "layer": "proto",
+        "status": 400
+      },
+      "httpBody": {
+        "id": "vec-param-array-nonempty",
+        "origin": "vec-origin",
+        "param": [
+          1
+        ],
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "id": "param-array-nonempty",
+      "kind": "promise.create",
+      "nats": {
+        "data": "bad request",
+        "status": 400
+      },
+      "note": "Both transports reject the value. NATS reaches the engine and returns a bad-request envelope; Connect rejects it while parsing the proto3 Value."
+    },
+    {
+      "data": {
+        "id": "vec-param-number-data",
+        "param": {
+          "data": 123
+        },
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "http": {
+        "error": "invalid type: integer `123`, expected a string or null",
+        "layer": "proto",
+        "status": 400
+      },
+      "httpBody": {
+        "id": "vec-param-number-data",
+        "origin": "vec-origin",
+        "param": {
+          "data": 123
+        },
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "id": "param-number-data",
+      "kind": "promise.create",
+      "nats": {
+        "data": "bad request",
+        "status": 400
+      },
+      "note": "Both transports reject the value. NATS reaches the engine and returns a bad-request envelope; Connect rejects it while parsing the proto3 Value."
+    },
+    {
+      "data": {
+        "id": "vec-param-unknown-field",
+        "param": {
+          "data": "eA",
+          "future": 1
+        },
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "http": {
+        "layer": "engine",
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-param-unknown-field",
+          "param": {
+            "data": "eA"
+          },
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "status": 200
+      },
+      "httpBody": {
+        "id": "vec-param-unknown-field",
+        "origin": "vec-origin",
+        "param": {
+          "data": "eA",
+          "future": 1
+        },
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "id": "param-unknown-field",
+      "kind": "promise.create",
+      "nats": {
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-param-unknown-field",
+          "param": {
+            "data": "eA"
+          },
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "status": 200
+      }
+    },
+    {
+      "data": {
+        "id": "vec-tags-null",
+        "param": {},
+        "tags": null,
+        "timeoutAt": 1700086400000
+      },
+      "http": {
+        "layer": "engine",
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-tags-null",
+          "param": {},
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "status": 200
+      },
+      "httpBody": {
+        "id": "vec-tags-null",
+        "origin": "vec-origin",
+        "param": {},
+        "tags": null,
+        "timeoutAt": 1700086400000
+      },
+      "id": "tags-null",
+      "kind": "promise.create",
+      "nats": {
+        "data": "bad request",
+        "status": 400
+      },
+      "note": "NATS rejects a null tags map. Proto3 JSON treats null as an empty map."
+    },
+    {
+      "data": {
+        "id": "vec-timeout-missing",
+        "param": {},
+        "tags": {}
+      },
+      "http": {
+        "layer": "engine",
+        "promise": {
+          "createdAt": 0,
+          "id": "vec-timeout-missing",
+          "param": {},
+          "settledAt": 0,
+          "settlementSeq": 1,
+          "state": "rejected_timedout",
+          "tags": {},
+          "timeoutAt": 0
+        },
+        "status": 200
+      },
+      "httpBody": {
+        "id": "vec-timeout-missing",
+        "origin": "vec-origin",
+        "param": {},
+        "tags": {},
+        "timeoutAt": null
+      },
+      "id": "timeout-missing",
+      "kind": "promise.create",
+      "nats": {
+        "data": "bad request",
+        "status": 400
+      },
+      "note": "NATS requires timeoutAt. The proto3 request field defaults to zero, so HTTP creates an already-expired promise."
+    },
+    {
+      "data": {
+        "id": "vec-timeout-null",
+        "param": {},
+        "tags": {},
+        "timeoutAt": null
+      },
+      "http": {
+        "layer": "engine",
+        "promise": {
+          "createdAt": 0,
+          "id": "vec-timeout-null",
+          "param": {},
+          "settledAt": 0,
+          "settlementSeq": 1,
+          "state": "rejected_timedout",
+          "tags": {},
+          "timeoutAt": 0
+        },
+        "status": 200
+      },
+      "httpBody": {
+        "id": "vec-timeout-null",
+        "origin": "vec-origin",
+        "param": {},
+        "tags": {},
+        "timeoutAt": null
+      },
+      "id": "timeout-null",
+      "kind": "promise.create",
+      "nats": {
+        "data": "bad request",
+        "status": 400
+      },
+      "note": "NATS requires timeoutAt. The proto3 request field defaults to zero, so HTTP creates an already-expired promise."
+    },
+    {
+      "data": {
+        "id": "vec-timeout-zero",
+        "param": {},
+        "tags": {},
+        "timeoutAt": 0
+      },
+      "http": {
+        "layer": "engine",
+        "promise": {
+          "createdAt": 0,
+          "id": "vec-timeout-zero",
+          "param": {},
+          "settledAt": 0,
+          "settlementSeq": 1,
+          "state": "rejected_timedout",
+          "tags": {},
+          "timeoutAt": 0
+        },
+        "status": 200
+      },
+      "httpBody": {
+        "id": "vec-timeout-zero",
+        "origin": "vec-origin",
+        "param": {},
+        "tags": {},
+        "timeoutAt": 0
+      },
+      "id": "timeout-zero",
+      "kind": "promise.create",
+      "nats": {
+        "promise": {
+          "createdAt": 0,
+          "id": "vec-timeout-zero",
+          "param": {},
+          "settledAt": 0,
+          "settlementSeq": 1,
+          "state": "rejected_timedout",
+          "tags": {},
+          "timeoutAt": 0
+        },
+        "status": 200
+      }
+    },
+    {
+      "data": {
+        "id": "vec-timeout-negative",
+        "param": {},
+        "tags": {},
+        "timeoutAt": -1
+      },
+      "http": {
+        "data": "bad request",
+        "layer": "engine",
+        "status": 400
+      },
+      "httpBody": {
+        "id": "vec-timeout-negative",
+        "origin": "vec-origin",
+        "param": {},
+        "tags": {},
+        "timeoutAt": -1
+      },
+      "id": "timeout-negative",
+      "kind": "promise.create",
+      "nats": {
+        "data": "bad request",
+        "status": 400
+      }
+    },
+    {
+      "data": {
+        "id": "vec-timeout-i64-max",
+        "param": {},
+        "tags": {},
+        "timeoutAt": 9223372036854775807
+      },
+      "http": {
+        "layer": "engine",
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-timeout-i64-max",
+          "param": {},
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 253402300799999
+        },
+        "status": 200
+      },
+      "httpBody": {
+        "id": "vec-timeout-i64-max",
+        "origin": "vec-origin",
+        "param": {},
+        "tags": {},
+        "timeoutAt": 9223372036854775807
+      },
+      "id": "timeout-i64-max",
+      "kind": "promise.create",
+      "nats": {
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-timeout-i64-max",
+          "param": {},
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 253402300799999
+        },
+        "status": 200
+      },
+      "note": "Both transports preserve the integer and the engine clamps timeoutAt to MAX_TIMESTAMP_MS."
+    },
+    {
+      "data": {
+        "id": "vec-timeout-beyond-safe-integer",
+        "param": {},
+        "tags": {},
+        "timeoutAt": 9007199254740993
+      },
+      "http": {
+        "layer": "engine",
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-timeout-beyond-safe-integer",
+          "param": {},
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 253402300799999
+        },
+        "status": 200
+      },
+      "httpBody": {
+        "id": "vec-timeout-beyond-safe-integer",
+        "origin": "vec-origin",
+        "param": {},
+        "tags": {},
+        "timeoutAt": 9007199254740993
+      },
+      "id": "timeout-beyond-safe-integer",
+      "kind": "promise.create",
+      "nats": {
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-timeout-beyond-safe-integer",
+          "param": {},
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 253402300799999
+        },
+        "status": 200
+      },
+      "note": "Both transports preserve the integer and the engine clamps timeoutAt to MAX_TIMESTAMP_MS."
+    },
+    {
+      "data": {
+        "id": "vec-timeout-overflow",
+        "param": {},
+        "tags": {},
+        "timeoutAt": 9223372036854775808
+      },
+      "http": {
+        "error": "invalid value: integer `9223372036854775808`, expected an i64 value",
+        "layer": "proto",
+        "status": 400
+      },
+      "httpBody": {
+        "id": "vec-timeout-overflow",
+        "origin": "vec-origin",
+        "param": {},
+        "tags": {},
+        "timeoutAt": 9223372036854775808
+      },
+      "id": "timeout-overflow",
+      "kind": "promise.create",
+      "nats": {
+        "data": "bad request",
+        "status": 400
+      },
+      "note": "Both transports reject an integer outside the i64 range; Connect rejects it during proto3 parsing."
+    },
+    {
+      "data": {
+        "id": "vec-timeout-float",
+        "param": {},
+        "tags": {},
+        "timeoutAt": 1.0
+      },
+      "http": {
+        "layer": "engine",
+        "promise": {
+          "createdAt": 1,
+          "id": "vec-timeout-float",
+          "param": {},
+          "settledAt": 1,
+          "settlementSeq": 1,
+          "state": "rejected_timedout",
+          "tags": {},
+          "timeoutAt": 1
+        },
+        "status": 200
+      },
+      "httpBody": {
+        "id": "vec-timeout-float",
+        "origin": "vec-origin",
+        "param": {},
+        "tags": {},
+        "timeoutAt": 1.0
+      },
+      "id": "timeout-float",
+      "kind": "promise.create",
+      "nats": {
+        "data": "bad request",
+        "status": 400
+      },
+      "note": "NATS requires a JSON integer. Proto3 JSON accepts integral floats and decimal strings for int64."
+    },
+    {
+      "data": {
+        "id": "vec-timeout-string",
+        "param": {},
+        "tags": {},
+        "timeoutAt": "1700000000000"
+      },
+      "http": {
+        "layer": "engine",
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-timeout-string",
+          "param": {},
+          "settledAt": 1700000000000,
+          "settlementSeq": 1,
+          "state": "rejected_timedout",
+          "tags": {},
+          "timeoutAt": 1700000000000
+        },
+        "status": 200
+      },
+      "httpBody": {
+        "id": "vec-timeout-string",
+        "origin": "vec-origin",
+        "param": {},
+        "tags": {},
+        "timeoutAt": "1700000000000"
+      },
+      "id": "timeout-string",
+      "kind": "promise.create",
+      "nats": {
+        "data": "bad request",
+        "status": 400
+      },
+      "note": "NATS requires a JSON integer. Proto3 JSON accepts integral floats and decimal strings for int64."
+    },
+    {
+      "data": {
+        "future": 1,
+        "id": "vec-unknown-top-level",
+        "param": {},
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "http": {
+        "layer": "engine",
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-unknown-top-level",
+          "param": {},
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "status": 200
+      },
+      "httpBody": {
+        "id": "vec-unknown-top-level",
+        "origin": "vec-origin",
+        "param": {},
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "id": "unknown-top-level",
+      "kind": "promise.create",
+      "nats": {
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-unknown-top-level",
+          "param": {},
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "status": 200
+      },
+      "note": "Unknown fields are ignored by both transports and dropped from stored values."
+    },
+    {
+      "data": {
+        "id": "vec-unknown-value-field",
+        "param": {
+          "future": 1
+        },
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "http": {
+        "layer": "engine",
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-unknown-value-field",
+          "param": {},
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "status": 200
+      },
+      "httpBody": {
+        "id": "vec-unknown-value-field",
+        "origin": "vec-origin",
+        "param": {
+          "future": 1
+        },
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "id": "unknown-value-field",
+      "kind": "promise.create",
+      "nats": {
+        "promise": {
+          "createdAt": 1700000000000,
+          "id": "vec-unknown-value-field",
+          "param": {},
+          "state": "pending",
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "status": 200
+      },
+      "note": "Unknown fields are ignored by both transports and dropped from stored values."
+    }
+  ],
+  "description": "The same promise.create payload through NATS JSON and Connect proto3 JSON. `nats` and `http` are the observed outcomes; cases with a note are intentional transport differences, not equality claims.",
+  "nowBase": 1700000000000,
+  "origin": "vec-origin",
+  "recordVectors": [
+    {
+      "http": {
+        "createdAt": 1700000000000,
+        "id": "vec-settled",
+        "param": {},
+        "settledAt": 1700000000001,
+        "settlementSeq": 7,
+        "state": "resolved",
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "id": "promise-settlement-seq-present",
+      "nats": {
+        "createdAt": 1700000000000,
+        "id": "vec-settled",
+        "param": {},
+        "settledAt": 1700000000001,
+        "settlementSeq": 7,
+        "state": "resolved",
+        "tags": {},
+        "timeoutAt": 1700086400000,
+        "value": {}
+      },
+      "record": "promise"
+    },
+    {
+      "http": {
+        "createdAt": 1700000000000,
+        "id": "vec-old-settled",
+        "param": {},
+        "settledAt": 1700000000001,
+        "state": "resolved",
+        "tags": {},
+        "timeoutAt": 1700086400000
+      },
+      "id": "promise-settlement-seq-absent",
+      "nats": {
+        "createdAt": 1700000000000,
+        "id": "vec-old-settled",
+        "param": {},
+        "settledAt": 1700000000001,
+        "state": "resolved",
+        "tags": {},
+        "timeoutAt": 1700086400000,
+        "value": {}
+      },
+      "record": "promise"
+    },
+    {
+      "http": {
+        "attempt": 3,
+        "id": "vec-task",
+        "pid": "worker-1",
+        "resumes": [],
+        "state": "acquired",
+        "ttl": 5000,
+        "version": 2
+      },
+      "id": "task-attempt-present",
+      "nats": {
+        "attempt": 3,
+        "id": "vec-task",
+        "pid": "worker-1",
+        "resumes": [],
+        "state": "acquired",
+        "ttl": 5000,
+        "version": 2
+      },
+      "record": "task"
+    },
+    {
+      "http": {
+        "id": "vec-old-task",
+        "pid": "worker-1",
+        "resumes": [],
+        "state": "acquired",
+        "ttl": 5000,
+        "version": 2
+      },
+      "id": "task-attempt-absent",
+      "nats": {
+        "id": "vec-old-task",
+        "pid": "worker-1",
+        "resumes": [],
+        "state": "acquired",
+        "ttl": 5000,
+        "version": 2
+      },
+      "record": "task"
+    },
+    {
+      "http": {
+        "attempt": 3,
+        "attemptCount": 2,
+        "failureClass": "business",
+        "id": "vec-retry-task",
+        "nextRetryAt": 1700000005000,
+        "pid": "worker-1",
+        "policyId": "policy-a",
+        "resumes": [],
+        "state": "pending",
+        "ttl": 5000,
+        "version": 2
+      },
+      "id": "task-retry-envelope-present",
+      "nats": {
+        "attempt": 3,
+        "attemptCount": 2,
+        "failureClass": "business",
+        "id": "vec-retry-task",
+        "nextRetryAt": 1700000005000,
+        "pid": "worker-1",
+        "policyId": "policy-a",
+        "resumes": [],
+        "state": "pending",
+        "ttl": 5000,
+        "version": 2
+      },
+      "record": "task"
+    }
+  ],
+  "version": "2026-04-01",
+  "versionTransportVectors": [
+    {
+      "httpBody": {
+        "declaration": [
+          {
+            "function": "work",
+            "version": "v2"
+          },
+          {
+            "function": "legacy-fn"
+          }
+        ],
+        "id": "run",
+        "origin": "vec-origin",
+        "pid": "worker-1",
+        "ttl": 5000,
+        "version": 0
+      },
+      "id": "acquire-with-declaration",
+      "kind": "task.acquire",
+      "natsData": {
+        "declaration": [
+          {
+            "function": "work",
+            "version": "v2"
+          },
+          {
+            "function": "legacy-fn"
+          }
+        ],
+        "id": "run",
+        "pid": "worker-1",
+        "ttl": 5000,
+        "version": 0
+      }
+    },
+    {
+      "httpBody": {
+        "id": "run",
+        "origin": "vec-origin",
+        "pid": "worker-1",
+        "ttl": 5000,
+        "version": 0
+      },
+      "id": "acquire-without-declaration",
+      "kind": "task.acquire",
+      "natsData": {
+        "id": "run",
+        "pid": "worker-1",
+        "ttl": 5000,
+        "version": 0
+      }
+    },
+    {
+      "httpBody": {
+        "declaration": [
+          {
+            "function": "work",
+            "version": "v2"
+          }
+        ],
+        "group": "main",
+        "origin": "vec-origin"
+      },
+      "id": "announce-with-declaration",
+      "kind": "worker.announce",
+      "natsData": {
+        "declaration": [
+          {
+            "function": "work",
+            "version": "v2"
+          }
+        ],
+        "group": "main"
+      }
+    },
+    {
+      "httpBody": {
+        "group": "main",
+        "origin": "vec-origin"
+      },
+      "id": "announce-without-declaration",
+      "kind": "worker.announce",
+      "natsData": {
+        "group": "main"
+      }
+    }
+  ]
+}

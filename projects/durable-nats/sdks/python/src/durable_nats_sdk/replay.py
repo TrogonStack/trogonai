@@ -1,0 +1,333 @@
+"""Offline replay debugger.
+
+Re-runs a stored execution with the code currently registered, without
+writing anything: every call is checked against the journal, settled
+children return their stored outcome, and the first call that would write
+(create a promise, settle a child, suspend) stops the replay.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from durable_nats_sdk.codec import JsonCodec
+from durable_nats_sdk.durable import CoroutineEngine, _make_envelope, _promise_get
+from durable_nats_sdk.errors import NondeterminismError
+from durable_nats_sdk.journal import FN_TAG, TARGET_TAG
+from durable_nats_sdk.network import Network
+from durable_nats_sdk.report import (
+    Completed,
+    Corrupt,
+    Diverged,
+    Failed,
+    ReplayHalt,
+    ReplayRecorder,
+    PendingReplaySummary,
+    ReplayReport,
+)
+from durable_nats_sdk.wire import DurablePromise
+
+
+REPLAY_READ_KINDS = frozenset(
+    {
+        "engine.info",
+        "promise.get",
+        "promise.search",
+        "task.get",
+        "task.search",
+        "schedule.get",
+        "schedule.search",
+        "run.inspect",
+    }
+)
+
+_REPLAY_TRACKED_OPERATIONS = REPLAY_READ_KINDS | frozenset(
+    {
+        "promise.create",
+        "promise.settle",
+        "promise.register_listener",
+        "promise.register_callback",
+        "promise.timeout",
+        "task.create",
+        "task.acquire",
+        "task.release",
+        "task.suspend",
+        "task.fulfill",
+        "task.fence",
+        "task.halt",
+        "task.continue",
+        "task.heartbeat",
+        "task.timeout",
+        "schedule.create",
+        "schedule.delete",
+        "schedule.timeout",
+        "signal.send",
+        "signal.receive",
+        "signal.bind",
+        "signal.receipt",
+        "signal.close",
+        "debug.start",
+        "debug.stop",
+        "debug.reset",
+        "debug.tick",
+        "debug.snap",
+        "subscribe",
+    }
+)
+
+
+class ReplayWriteError(RuntimeError):
+    """A replay attempted an operation that could mutate stored state."""
+
+    def __init__(self, operation: str) -> None:
+        self.operation = operation
+        super().__init__(f"replay attempted a write: {operation}")
+
+
+class ReadOnlyNetwork(Network):
+    """Network wrapper that permits only read operations.
+
+    The wrapped network may be a local backend or a live transport. Every
+    call is counted by operation kind in ``calls``; the keys are the known
+    protocol operations plus ``other``, so arbitrary operation names cannot
+    grow the mapping. ``subscribe`` and ``close`` are refused so a replay
+    cannot consume deliveries or tear down the caller's transport.
+    """
+
+    def __init__(
+        self,
+        inner: Network,
+        *,
+        spy: Callable[[str], None] | None = None,
+    ) -> None:
+        self._inner = inner
+        self._spy = spy
+        self._calls: Counter[str] = Counter()
+
+    @property
+    def calls(self) -> Mapping[str, int]:
+        return dict(self._calls)
+
+    def _record(self, operation: str) -> None:
+        key = operation if operation in _REPLAY_TRACKED_OPERATIONS else "other"
+        self._calls[key] += 1
+        if self._spy is not None:
+            self._spy(operation)
+
+    async def send(self, envelope: Any) -> Any:
+        operation = envelope.kind
+        self._record(operation)
+        if operation not in REPLAY_READ_KINDS:
+            raise ReplayWriteError(operation)
+        return await self._inner.send(envelope)
+
+    async def subscribe(self, subject: str, queue_group: str | None = None) -> Any:
+        self._record("subscribe")
+        raise ReplayWriteError("subscribe")
+
+    async def close(self) -> None:
+        return None
+
+    @property
+    def delivery_state(self) -> str | None:
+        return self._inner.delivery_state
+
+    def add_connection_listener(self, callback: Callable[[str], None]) -> None:
+        self._inner.add_connection_listener(callback)
+
+    def _remove_connection_listener(self, callback: Callable[[str], None]) -> None:
+        self._inner._remove_connection_listener(callback)
+
+
+def _resolve_root_fn(
+    root: DurablePromise,
+    param: Any,
+    registry: Mapping[str, Callable[..., Any]],
+) -> tuple[Callable[..., Any], tuple, dict]:
+    candidates = [root.tags.get(FN_TAG, "")]
+    args: tuple = ()
+    kwargs: dict = {}
+    if isinstance(param, dict):
+        candidates.append(param.get("func", ""))
+        args = tuple(param.get("args", ()))
+        kwargs = param.get("kwargs", {})
+    candidates.append(root.tags.get(TARGET_TAG, ""))
+    for name in candidates:
+        if name and name in registry:
+            return registry[name], args, kwargs
+    raise LookupError(f"no function registered for root {root.id}: tried {[c for c in candidates if c]}")
+
+
+async def replay(
+    network: Network,
+    registry: Mapping[str, Callable[..., Any]],
+    root_id: str,
+) -> ReplayReport:
+    """Replay the execution rooted at ``root_id`` against ``registry``.
+
+    ``registry`` maps function names (``name`` or ``name@version``) to
+    callables and may hold patched code. Nothing is written to the network
+    and no worker is contacted.
+    """
+    guarded = ReadOnlyNetwork(network)
+    codec = JsonCodec()
+    root = await _promise_get(guarded, root_id)
+    if root is None:
+        raise LookupError(f"promise not found: {root_id}")
+
+    try:
+        param = codec.decode(root.param)
+    except Exception as err:
+        return ReplayReport(root_id=root_id, calls=(), outcome=Corrupt(str(err)))
+    fn, args, kwargs = _resolve_root_fn(root, param, registry)
+
+    recorder = ReplayRecorder()
+    engine = CoroutineEngine(
+        network=guarded,
+        codec=codec,
+        registry=dict(registry),
+        task_id=root_id,
+        pid="replay",
+        recorder=recorder,
+    )
+
+    try:
+        value = await engine.run(fn, args, kwargs)
+    except ReplayHalt as halt:
+        outcome = halt.outcome
+    except ReplayWriteError:
+        raise
+    except NondeterminismError as err:
+        outcome = Diverged(err.child_id, err.expected, err.found, err.kind)
+    except Exception as err:
+        if root.is_rejected:
+            try:
+                stored = codec.decode(root.value)
+            except Exception as decode_err:
+                outcome = Corrupt(str(decode_err))
+                return ReplayReport(root_id=root_id, calls=tuple(recorder.calls), outcome=outcome)
+        else:
+            stored = None
+        outcome = Failed(str(err), (str(err) == stored) if root.is_rejected else None)
+    else:
+        if root.is_resolved:
+            try:
+                matches = codec.decode(root.value) == value
+            except Exception as decode_err:
+                return ReplayReport(
+                    root_id=root_id,
+                    calls=tuple(recorder.calls),
+                    outcome=Corrupt(str(decode_err)),
+                )
+        else:
+            matches = None
+        outcome = Completed(value, matches)
+
+    return ReplayReport(root_id=root_id, calls=tuple(recorder.calls), outcome=outcome)
+
+
+_CHILD_ID = re.compile(r".+/\d+$")
+DEFAULT_PAGE_SIZE = 100
+
+
+def _inventory_integer(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.isdecimal():
+        return int(value)
+    return None
+
+
+async def replay_pending(
+    network: Network,
+    registry: Mapping[str, Callable[..., Any]],
+    function: str,
+    page_size: int = DEFAULT_PAGE_SIZE,
+    limit: int | None = None,
+) -> PendingReplaySummary:
+    """Replay every pending root run of ``function`` against ``registry``.
+
+    Runs are listed with ``promise.search`` (state ``pending``, tag
+    ``workflow:fn`` equal to ``function``), following cursors. Roots are told
+    from children by ID: every child is named ``<parent>/<seq>``, so a result
+    whose ID ends in ``/<digits>`` is skipped. Version and in-flight markers
+    carry no ``workflow:fn`` tag, and recorded now/random/UUID promises carry a
+    reserved one, so the tag filter already excludes them. A root whose own ID
+    ends in ``/<digits>`` is therefore not found. ``limit`` caps the runs
+    replayed. Nothing is written: only ``promise.search`` and ``promise.get``
+    are used.
+    """
+    guarded = ReadOnlyNetwork(network)
+    reports: list[ReplayReport] = []
+    counts: dict[str, int] = {}
+    cursor: str | None = None
+    truncated = False
+    inventory_uncertain = False
+    seen_root_ids: set[str] = set()
+    last_root_id: str | None = None
+    inventory_token: str | None = None
+    inventory_revision: int | None = None
+    inventory_count: int | None = None
+    while True:
+        data: dict[str, Any] = {"state": "pending", "tags": {FN_TAG: function}, "limit": page_size}
+        if cursor is not None:
+            data["cursor"] = cursor
+        if inventory_token is not None:
+            data["inventoryToken"] = inventory_token
+        resp = await guarded.send(_make_envelope("promise.search", data))
+        page_promises = resp.data.get("promises", [])
+        next_cursor = resp.data.get("cursor")
+        page_token = resp.data.get("inventoryToken")
+        page_revision = _inventory_integer(resp.data.get("inventoryRevision"))
+        page_count = _inventory_integer(resp.data.get("inventoryCount"))
+        page_complete = resp.data.get("inventoryComplete")
+        if (
+            not isinstance(page_token, str)
+            or page_revision is None
+            or page_count is None
+            or not isinstance(page_complete, bool)
+            or page_complete != (next_cursor is None)
+            or (inventory_token is not None and page_token != inventory_token)
+            or (inventory_revision is not None and page_revision != inventory_revision)
+            or (inventory_count is not None and page_count != inventory_count)
+        ):
+            inventory_uncertain = True
+        inventory_token = page_token if isinstance(page_token, str) else None
+        inventory_revision = page_revision
+        inventory_count = page_count
+        if page_size and len(page_promises) >= page_size and not next_cursor:
+            inventory_uncertain = True
+        for raw in page_promises:
+            promise = DurablePromise.model_validate(raw)
+            if _CHILD_ID.match(promise.id):
+                continue
+            if promise.id in seen_root_ids or (
+                last_root_id is not None and promise.id <= last_root_id
+            ):
+                inventory_uncertain = True
+            seen_root_ids.add(promise.id)
+            last_root_id = promise.id
+            if limit is not None and len(reports) >= limit:
+                truncated = True
+                break
+            report = await replay(guarded, registry, promise.id)
+            reports.append(report)
+            name = type(report.outcome).__name__
+            counts[name] = counts.get(name, 0) + 1
+        if truncated:
+            break
+        cursor = next_cursor
+        if not cursor:
+            break
+    return PendingReplaySummary(
+        function=function,
+        reports=tuple(reports),
+        counts=counts,
+        truncated=truncated,
+        inventory_uncertain=inventory_uncertain,
+    )

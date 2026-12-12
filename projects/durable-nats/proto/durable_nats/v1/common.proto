@@ -1,0 +1,71 @@
+syntax = "proto3";
+
+package durable_nats.v1;
+
+// Value carries an optional data payload and optional headers, mirroring
+// protocol.Value in Rust.
+message Value {
+  map<string, string> headers = 1;
+  string data = 2;
+}
+
+// Promise mirrors protocol.Promise.
+message Promise {
+  string id = 1;
+  string state = 2;
+  Value param = 3;
+  Value value = 4;
+  map<string, string> tags = 5;
+  int64 timeout_at = 6;
+  int64 created_at = 7;
+  optional int64 settled_at = 8;
+  optional uint64 settlement_seq = 9;
+}
+
+// Task mirrors protocol.Task.
+message Task {
+  string id = 1;
+  string state = 2;
+  int32 version = 3;
+  repeated string resumes = 4;
+  optional int64 ttl = 5;
+  optional string pid = 6;
+  optional uint64 attempt = 7;
+  optional uint64 attempt_count = 8;
+  optional string policy_id = 9;
+  optional string failure_class = 10;
+  optional int64 next_retry_at = 11;
+  TaskParking parked = 12;
+}
+
+// One (function, version) pair a worker serves. A missing version means the
+// legacy function name.
+message WorkerFunction {
+  string function = 1;
+  optional string version = 2;
+}
+
+// Diagnostics for a versioned task that was dispatched and has not been
+// acquired. The engine has no subscriber counts, so this does not claim
+// capacity is absent.
+message TaskParking {
+  string reason = 1;
+  string function = 2;
+  string version = 3;
+  string subject = 4;
+  uint64 dispatch_count = 5;
+  int64 last_dispatch_at = 6;
+}
+
+// Schedule mirrors protocol.Schedule.
+message Schedule {
+  string id = 1;
+  string cron = 2;
+  string promise_id = 3;
+  int64 promise_timeout = 4;
+  Value promise_param = 5;
+  map<string, string> promise_tags = 6;
+  int64 created_at = 7;
+  int64 next_run_at = 8;
+  optional int64 last_run_at = 9;
+}
