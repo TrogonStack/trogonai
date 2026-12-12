@@ -6,7 +6,7 @@ connector:
   category: Cloud
   icon: googlecloud
   capabilities:
-    events: available
+    events: public_preview
 ---
 
 <ConnectorHeader />

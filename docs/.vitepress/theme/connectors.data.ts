@@ -2,8 +2,9 @@ import * as simpleIcons from "simple-icons";
 import { createContentLoader } from "vitepress";
 import { z } from "zod";
 import { EXTRA_BRAND_ICONS } from "./extraBrandIcons";
+import { ProductStatusSchema, compareProductStatus } from "./productStatus";
 
-const CapabilityStatus = z.enum(["available", "preview", "planned"]);
+const CapabilityStatus = ProductStatusSchema;
 
 const Capabilities = z
   .object({
@@ -46,8 +47,6 @@ export type Connector = {
 declare const data: Connector[];
 export { data };
 
-const STATUS_RANK: Record<CapabilityStatus, number> = { available: 0, preview: 1, planned: 2 };
-
 export default createContentLoader("product/connectors/*.md", {
   transform(pages) {
     return pages
@@ -69,7 +68,7 @@ export function toConnector(url: string, raw: unknown): Connector {
   const capabilities = (Object.entries(connector.capabilities) as Array<[CapabilityKind, CapabilityStatus]>).map(
     ([kind, status]) => ({ kind, status }),
   );
-  const status = capabilities.map((capability) => capability.status).sort(compareStatus)[0];
+  const status = capabilities.map((capability) => capability.status).sort(compareProductStatus)[0];
 
   return {
     url,
@@ -92,8 +91,4 @@ function findIcon(url: string, slug: string) {
   }
 
   return icon;
-}
-
-function compareStatus(left: CapabilityStatus, right: CapabilityStatus) {
-  return STATUS_RANK[left] - STATUS_RANK[right];
 }

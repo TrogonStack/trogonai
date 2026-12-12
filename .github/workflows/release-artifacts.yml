@@ -4,9 +4,7 @@ on:
   push:
     tags:
       - "acp-nats-stdio@v*"
-      # trogonai-agent releases carry no component prefix: the self-upgrade
-      # only accepts a tag that is a bare version.
-      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "trogonai-agent@v*"
 
 env:
   CARGO_TERM_COLOR: always
@@ -122,14 +120,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: mise run --skip-tools github:workflows:release-artifacts:release-upload
 
-      - name: Keep trogonai-agent the latest release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: mise run --skip-tools github:workflows:release-artifacts:mark-latest-agent-release
-
   agent-build:
     name: Build trogonai-agent (${{ matrix.platform }})
-    if: startsWith(github.ref_name, 'v')
+    if: startsWith(github.ref_name, 'trogonai-agent@v')
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     permissions:
@@ -204,7 +197,7 @@ jobs:
   agent-upload:
     name: Upload trogonai-agent to release
     needs: agent-build
-    if: startsWith(github.ref_name, 'v')
+    if: startsWith(github.ref_name, 'trogonai-agent@v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -232,8 +225,3 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: mise run --skip-tools github:workflows:release-artifacts:agent-release-upload
-
-      - name: Mark the latest release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: mise run --skip-tools github:workflows:release-artifacts:mark-latest-agent-release
