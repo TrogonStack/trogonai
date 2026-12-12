@@ -1,0 +1,25 @@
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum Refusal {
+    None,
+    Uninitialized,
+    Pointer,
+    Translation,
+    Permission,
+    Missing,
+    Budget,
+    Code,
+    RoRange,
+    RoAlignment,
+    RoZone,
+    Owner,
+    ProcRange,
+    ProcZone,
+    RootPointer,
+    NotRootVnode,
+    NotDirectoryVnode,
+    MountPointer,
+    NotRootMount,
+    RootChanged,
+    MountChanged,
+}

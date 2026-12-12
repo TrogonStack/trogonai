@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Local Darwin console · TrogonAI</title>
+    <link rel="stylesheet" href="./console.css" />
+  </head>
+  <body>
+    <header><span>TrogonAI</span><span>Sandbox</span></header>
+    <main>
+      <h1>Local Darwin console</h1>
+      <div class="workspace">
+        <aside>
+          <h2>Machine</h2>
+          <form id="setup">
+            <fieldset id="configuration">
+              <label>Image directory<input id="directory" type="file" webkitdirectory multiple required /></label>
+              <p class="hint">
+                Choose a local folder containing the emulator and packed disk. Files stay in this browser.
+              </p>
+              <label
+                >Start from<select id="source">
+                  <option value="cold">Cold boot</option>
+                  <option value="warm">Image boot snapshot</option>
+                  <option value="checkpoint">Saved checkpoint</option>
+                </select></label
+              >
+              <label id="restore" hidden>Checkpoint file<input id="checkpoint" type="file" /></label>
+              <details id="boot-settings">
+                <summary>Boot settings</summary>
+                <label>Memory (MiB)<input id="memory" type="number" min="2" max="2048" value="512" required /></label>
+                <label>Kernel arguments<input id="arguments" value="serial=3 rd=disk0s2 -s" /></label>
+              </details>
+              <details id="package-mirror">
+                <summary>Local package mirror</summary>
+                <label>
+                  Package directory
+                  <input id="mirror-directory" type="file" webkitdirectory multiple aria-describedby="mirror-hint" />
+                </label>
+                <p class="hint" id="mirror-hint">
+                  This machine can read files and subfolders from the selected directory at
+                  <code>http://10.0.2.2:8080/</code>. Choose a directory for each start.
+                </p>
+                <button id="clear-mirror" type="button" hidden>Clear selection</button>
+              </details>
+              <label class="toggle"><input type="checkbox" id="metal" /> Enable Metal via WebGPU</label>
+              <button type="submit" class="primary">Start machine</button>
+            </fieldset>
+          </form>
+          <label id="machine-picker" hidden>Active machine<select id="machines"></select></label>
+          <button id="fork" disabled>Fork machine</button>
+          <button id="save" disabled>Save checkpoint</button>
+          <button id="stop" disabled>Stop machine</button>
+          <p id="feedback" role="status"></p>
+        </aside>
+        <section aria-labelledby="console-heading" class="console">
+          <div class="bar">
+            <h2 id="console-heading">Serial console</h2>
+            <span id="status" role="status">Stopped</span>
+          </div>
+          <pre id="transcript" tabindex="0" aria-label="Guest serial output"></pre>
+          <form id="command">
+            <label for="input">Guest input</label>
+            <div class="input-row">
+              <input id="input" autocomplete="off" spellcheck="false" disabled />
+              <button id="send" disabled>Send</button
+              ><button type="button" id="interrupt" disabled aria-label="Interrupt guest command">Ctrl+C</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </main>
+    <script type="module" src="./console.js"></script>
+  </body>
+</html>

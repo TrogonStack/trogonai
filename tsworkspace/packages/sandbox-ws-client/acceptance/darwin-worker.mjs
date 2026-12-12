@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { Sandbox, SandboxWsClient, tenantId } from '../dist/index.js';
+import { darwinGuest } from './darwin-target.mjs';
 
 const env = process.env;
 const exec = promisify(execFile);
@@ -16,9 +17,7 @@ const transform = `sed 's/^Hello, World!$/Goodbye, World!/' "$1" > "$2" && cat "
 const grantWaitMs = (Number(env.SANDBOX_DARWIN_STARTUP_SECONDS) + 60) * 1000;
 const metalFixtures = env.TROGON_SANDBOX_TEST_METAL_FIXTURES;
 const guest = {
-  os: 'darwin',
-  architecture: 'arm64',
-  execution_mode: 'native',
+  ...darwinGuest(env),
   ...(metalFixtures ? { accelerator: 'metal' } : {}),
 };
 const image = JSON.parse(env.SANDBOX_DARWIN_IMAGE);
@@ -157,6 +156,7 @@ async function acceptance() {
       try {
         const child = await Sandbox.fromSnapshot(client, receipt, {
           tenant: tenantId(env.SANDBOX_TENANT),
+          guest,
           networkPolicy: 'deny-all',
           timeoutMs: grantWaitMs,
         });

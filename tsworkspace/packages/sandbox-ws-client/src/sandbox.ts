@@ -1047,7 +1047,7 @@ export const MACHINE_SIZE_PRESETS = {
 export type MachineSizePreset = keyof typeof MACHINE_SIZE_PRESETS;
 
 export interface CreateSandboxOptions {
-  /** Required native guest platform. */
+  /** Required guest platform. An omitted execution mode accepts native or Wasm. Software CPU emulation requires explicit selection. */
   guest?: GuestTarget;
   /** Machine size preset. Explicit `vcpus`, `memoryMib` and `diskMib` override it. */
   size?: MachineSizePreset;
@@ -1187,12 +1187,13 @@ const secretBindingSchema = z.object({
   }),
 });
 
+export const exposedPortsSchema = z
+  .array(z.number().int().min(1).max(65535))
+  .max(MAX_EXPOSED_PORTS)
+  .refine((ports) => new Set(ports).size === ports.length, 'ports must be distinct');
+
 const createOptionsSchema = z.object({
-  ports: z
-    .array(z.number().int().min(1).max(65535))
-    .max(MAX_EXPOSED_PORTS)
-    .refine((ports) => new Set(ports).size === ports.length, 'ports must be distinct')
-    .optional(),
+  ports: exposedPortsSchema.optional(),
   secrets: z.array(secretBindingSchema).max(MAX_SECRET_BINDINGS).optional(),
   requiredCapabilities: capabilityRequirementsSchema.optional(),
   guest: guestTargetSchema.optional(),
@@ -1484,7 +1485,7 @@ export class Sandbox {
     }
     const snapshotGuest: GuestTarget | undefined =
       spec.image.kind === 'native_snapshot' && spec.image.reference.provider === 'darwin_vm'
-        ? { os: 'darwin', architecture: 'arm64', execution_mode: 'native' }
+        ? { os: 'darwin', architecture: 'arm64' }
         : undefined;
     const typed = parseCreateOptions({ ...opts, guest: opts.guest ?? spec.platform?.guest ?? snapshotGuest }, spec.env);
     if (typed.guest !== undefined) {

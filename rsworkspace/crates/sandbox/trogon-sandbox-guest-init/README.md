@@ -25,3 +25,11 @@ netfilter support, and orphan reaping. They are not run by Cargo.
 
 Other sandbox crates: `trogon-sandbox-contract` defines the validated lease, command and
 operation contracts whose agent this init starts.
+
+## Managed Darwin guest startup
+
+The separate `trogon-sandbox-darwin-init` binary prepares an operator-built Darwin guest for the Wasmtime machine host. Install it and the server-enabled actor under `/usr/libexec/` inside the guest, together with `darwin/wasm/com.trogon.sandbox.actor.plist` in the guest launch-daemon directory.
+
+The helper requires `--managed-wasm-guest --interface en0`, an `ext4` root mount and a compatible Darwin environment. It prepares the writable root and isolated network before replacing itself with the actor. The actor receives the lease bootstrap sector through `192.0.2.1:8111` and accepts authenticated reverse control through `192.0.2.1:8110`. The native Darwin worker uses the separate plist under `darwin/native/`.
+
+See [Configure a Darwin worker with Wasmtime](../../../../docs/how-to/sandbox/run-a-wasm-darwin-worker.md) for image preparation, packed-disk identity and manifest generation. Real-OS readiness and full SDK/CLI acceptance remain unverified for this backend; binary delivery is deferred.
