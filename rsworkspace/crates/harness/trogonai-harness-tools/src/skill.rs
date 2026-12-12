@@ -199,10 +199,10 @@ impl SkillTool {
                 description: SKILL_DESCRIPTION.into(),
                 input_schema: ObjectSchema::open(
                     vec![
-                        ("name", Property::string("Skill name from the list.")),
-                        ("location", Property::string("The skill's advertised location.")),
+                        ("name", Property::string("From the list.")),
+                        ("location", Property::string("As advertised.")),
                         ("resource", Property::string("Relative resource; defaults to SKILL.md.")),
-                        ("offset", Property::integer("Byte offset from next_offset.")),
+                        ("offset", Property::integer("The next_offset.")),
                     ],
                     vec!["name"],
                 )
