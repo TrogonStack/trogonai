@@ -619,21 +619,32 @@ fn error_objects(
 }
 
 fn structured_error_code(body: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
-    body.get("code").and_then(serde_json::Value::as_str).or_else(|| {
-        ["error", "providerError"].into_iter().find_map(|key| {
-            let error = body.get(key)?;
-            error_object_code(error).or_else(|| error.get("error").and_then(error_object_code))
+    named_code(body.get("code"))
+        .or_else(|| {
+            ["error", "providerError"].into_iter().find_map(|key| {
+                let error = body.get(key)?;
+                error_object_code(error).or_else(|| error.get("error").and_then(error_object_code))
+            })
         })
-    })
+        // The body's own `type` comes last: on a wrapper event (`error`,
+        // `response.failed`) it names the event, not the failure.
+        .or_else(|| specific_type(body.get("type")))
 }
 
 fn error_object_code(value: &serde_json::Value) -> Option<&str> {
-    value.get("code").and_then(serde_json::Value::as_str).or_else(|| {
-        value
-            .get("type")
-            .and_then(serde_json::Value::as_str)
-            .filter(|kind| !matches!(*kind, "error" | "AI_APICallError"))
-    })
+    named_code(value.get("code")).or_else(|| specific_type(value.get("type")))
+}
+
+/// A `code` that names the failure. An HTTP status echoed as a string
+/// (`"429"`) names nothing, so the `type` beside it decides.
+fn named_code(code: Option<&serde_json::Value>) -> Option<&str> {
+    code.and_then(serde_json::Value::as_str)
+        .filter(|code| !code.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+fn specific_type(kind: Option<&serde_json::Value>) -> Option<&str> {
+    kind.and_then(serde_json::Value::as_str)
+        .filter(|kind| !matches!(*kind, "error" | "AI_APICallError"))
 }
 
 /// An incremental update from a provider.

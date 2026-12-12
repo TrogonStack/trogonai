@@ -135,3 +135,42 @@ fn an_empty_balance_named_only_in_prose_is_not_read_as_quota() {
     let body = r#"{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}"#;
     assert!(!names_quota_exhaustion(&object(body)));
 }
+
+/// One quota refusal in each place a provider or router puts it, with `code`
+/// as a name, as an HTTP status echoed as a string, or missing.
+const QUOTA_SHAPES: [&str; 8] = [
+    r#"{"type":"insufficient_quota","code":"429"}"#,
+    r#"{"type":"insufficient_quota"}"#,
+    r#"{"error":{"type":"insufficient_quota","code":"429"}}"#,
+    r#"{"error":{"type":"insufficient_quota"}}"#,
+    r#"{"providerError":{"type":"insufficient_quota","code":"429"}}"#,
+    r#"{"providerError":{"type":"insufficient_quota"}}"#,
+    r#"{"code":"429","error":{"type":"insufficient_quota"}}"#,
+    r#"{"error":{"code":"429","details":{"error_code":"enforced_spend_limit_reached"}}}"#,
+];
+
+#[test]
+fn quota_is_read_bare_or_nested_and_past_a_status_code() {
+    for body in QUOTA_SHAPES {
+        assert!(names_quota_exhaustion(&object(body)), "in a stream: {body}");
+        assert!(
+            matches!(
+                ProviderError::from_upstream(429, body.into()),
+                ProviderError::QuotaExhausted
+            ),
+            "over HTTP: {body}"
+        );
+    }
+}
+
+#[test]
+fn a_status_code_beside_a_rate_limit_type_stays_retryable() {
+    for body in [
+        r#"{"type":"rate_limit_exceeded","code":"429"}"#,
+        r#"{"error":{"type":"rate_limit_error","code":"429"}}"#,
+        r#"{"code":"429"}"#,
+        r#"{"type":"response.failed","error":{"code":"rate_limit_exceeded"}}"#,
+    ] {
+        assert!(!names_quota_exhaustion(&object(body)), "{body}");
+    }
+}

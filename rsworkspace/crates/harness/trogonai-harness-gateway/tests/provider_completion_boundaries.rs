@@ -383,6 +383,8 @@ fn a_chat_completions_quota_refusal_inside_an_open_stream_ends_as_the_http_refus
         r#"{"code":"insufficient_quota","message":"You exceeded your current quota."}"#,
         r#"{"code":"organization_spend_limit_exceeded"}"#,
         r#"{"type":"rate_limit_error","details":{"error_code":"enforced_spend_limit_reached"}}"#,
+        // A router that echoes the HTTP status as `code` leaves the quota in `type`.
+        r#"{"type":"insufficient_quota","code":"429","message":"You exceeded your current quota."}"#,
     ] {
         let wire = format!("data: {{\"error\":{error}}}\n\ndata: [DONE]\n\n");
         let events = read(Route::Configured, &wire, 7);
