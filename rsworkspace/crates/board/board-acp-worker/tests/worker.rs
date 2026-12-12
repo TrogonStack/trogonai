@@ -19,9 +19,11 @@ use agent_client_protocol::v1::schema::{
     TextContent, ToolCallUpdate, ToolCallUpdateFields,
 };
 use board_acp_worker::{PermissionPolicy, TaskClient, Turn, WorkerSettings, run_one};
-use board_client::tasks::create_plan;
+use board_client::tasks::{self, RunTarget, create_plan};
 use board_client::trogonai::board::v1 as api;
 use board_domain::board::{AccessContext, Permission, Principal};
+use board_domain::task::TaskCommand;
+use board_domain::thread::{ThreadAction, ThreadCommand};
 use board_runtime::test_support as board_nats;
 use board_runtime::{Store, access::Caller};
 use board_server::{Gateway, auth::Authority};
@@ -131,7 +133,12 @@ impl AgentHandler for FakeAgent {
                 ))
                 .await?;
         }
-        Ok(PromptResponse::new(StopReason::EndTurn))
+        let reason = if text.text.contains("partial") {
+            StopReason::MaxTokens
+        } else {
+            StopReason::EndTurn
+        };
+        Ok(PromptResponse::new(reason))
     }
     async fn cancel(&self, args: CancelNotification) -> agent_client_protocol::Result<()> {
         self.seen.cancelled.lock().unwrap().push(args.session_id.0.to_string());
@@ -142,11 +149,15 @@ impl AgentHandler for FakeAgent {
 struct BoardFixture {
     client: board_client::BoardClient,
     board: String,
-    _nats: board_nats::Server,
+    nats: board_nats::Server,
     _server: tokio::task::JoinHandle<std::io::Result<()>>,
 }
 
 async fn board() -> BoardFixture {
+    board_with_router(std::convert::identity).await
+}
+
+async fn board_with_router(wrap: impl FnOnce(axum::Router) -> axum::Router) -> BoardFixture {
     let nats = board_nats::Server::start().await;
     let owner = Ulid::new().to_string();
     let gateway = Gateway {
@@ -155,7 +166,8 @@ async fn board() -> BoardFixture {
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
+    let router = wrap(gateway.router());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let client = board_client::connect(&endpoint, connectrpc::Protocol::Connect, Some(&owner), None).unwrap();
     let board = format!("brd-{}", Ulid::new().to_string().to_lowercase());
     client
@@ -169,7 +181,7 @@ async fn board() -> BoardFixture {
     BoardFixture {
         client,
         board,
-        _nats: nats,
+        nats,
         _server: server,
     }
 }
@@ -304,6 +316,146 @@ async fn a_ready_task_is_answered_by_the_agent_and_completed() {
         panic!("a deny policy still picks the reject option")
     };
     assert_eq!(selected.option_id.to_string(), "no");
+}
+
+/// Advance the reactor to the end of the lost worker's lease without sleeping.
+async fn expire_claim(fixture: &BoardFixture, id: &str, lease: &api::Lease) {
+    let store = Store::open(fixture.nats.jetstream().await).await.unwrap();
+    Box::pin(store.thread(
+        &fixture.board,
+        &ThreadCommand {
+            actor: "board.reactor".into(),
+            actor_profile: None,
+            actor_is_workload: false,
+            can_write_locked: true,
+            thread_id: id.into(),
+            idempotency_key: None,
+            action: ThreadAction::Task {
+                command: TaskCommand::Expire { epoch: lease.epoch },
+                now_ms: lease.expires_at_ms,
+            },
+        },
+    ))
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn worker_loss_after_first_result_write_leaves_one_answer_after_expiry() {
+    // Hold the first successful result response at the gateway. Dropping run_one
+    // here kills the worker before it can send any follow-up command.
+    let (signal, committed) = tokio::sync::oneshot::channel();
+    let signal = Arc::new(Mutex::new(Some(signal)));
+    let fixture = board_with_router(|router| {
+        router.layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| {
+                let signal = signal.clone();
+                async move {
+                    let path = request.uri().path();
+                    let result = path.ends_with("/WriteMessage") || path.ends_with("/ChangeTask");
+                    let response = next.run(request).await;
+                    if result && response.status().is_success() {
+                        let first = signal.lock().unwrap().take();
+                        if let Some(signal) = first {
+                            signal.send(()).unwrap();
+                            std::future::pending::<()>().await;
+                        }
+                    }
+                    response
+                }
+            },
+        ))
+    })
+    .await;
+    let id = ready_task(&fixture, "Check the guide").await;
+    with_agent(Arc::new(Seen::default()), PermissionPolicy::Deny, |bridge, client| async move {
+        let stop = CancellationToken::new();
+        let settings = settings(&fixture, Duration::from_secs(60));
+        tokio::select! {
+            result = Box::pin(run_one(&fixture.client, bridge.as_ref(), &client, &settings, &stop)) => panic!("worker exited before interruption: {result:?}"),
+            result = tokio::time::timeout(WAIT, committed) => result.expect("first result write").unwrap(),
+        }
+        let state = thread(&fixture, &id).await;
+        if let Some(lease) = state.task.as_option().unwrap().lease.as_option() {
+            Box::pin(expire_claim(&fixture, &id, lease)).await;
+        }
+        let recovered = run_one(&fixture.client, bridge.as_ref(), &client, &settings, &stop).await.unwrap();
+        let state = thread(&fixture, &id).await;
+        assert_eq!(state.task.as_option().unwrap().state, "completed");
+        assert_eq!(state.messages.len(), 2, "expected the root and one answer");
+        assert_eq!(state.messages[1].content.as_option().unwrap().markdown, "The guide has a Rollback heading.");
+        assert_eq!(recovered, Turn::Idle);
+    }).await;
+}
+
+#[tokio::test]
+async fn only_the_live_claim_can_complete_with_a_reply_and_retry_it() {
+    let fixture = board().await;
+    let id = ready_task(&fixture, "Check the guide").await;
+    let claim = async |key: &str| {
+        tasks::claim_task(
+            &fixture.client,
+            &fixture.board,
+            RunTarget::Thread(id.clone()),
+            60_000,
+            key,
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .0
+    };
+    let lost = claim("lost").await;
+    Box::pin(expire_claim(&fixture, &id, &lost.lease)).await;
+    let winner = claim("takeover").await;
+    assert!(winner.epoch() > lost.epoch());
+    let complete = async |task: &tasks::HeldTask, text: &str| {
+        tasks::complete_with_reply(&fixture.client, &fixture.board, task, text).await
+    };
+    assert!(complete(&lost, "stale").await.is_err());
+    assert!(complete(&winner, "  ").await.is_err());
+    let state = thread(&fixture, &id).await;
+    assert_eq!(state.messages.len(), 1);
+    assert_eq!(state.task.as_option().unwrap().state, "claimed");
+
+    complete(&winner, "accepted").await.unwrap();
+    complete(&winner, "accepted").await.unwrap();
+    assert!(complete(&winner, "changed").await.is_err());
+    assert!(complete(&lost, "late").await.is_err());
+    let state = thread(&fixture, &id).await;
+    assert_eq!(state.task.as_option().unwrap().state, "completed");
+    assert_eq!(state.messages.len(), 2);
+    assert_eq!(state.messages[1].content.as_option().unwrap().markdown, "accepted");
+}
+
+#[tokio::test]
+async fn a_truncated_turn_keeps_its_partial_reply_and_fails_the_task() {
+    let fixture = board().await;
+    let id = ready_task(&fixture, "partial answer").await;
+    with_agent(
+        Arc::new(Seen::default()),
+        PermissionPolicy::Deny,
+        |bridge, client| async move {
+            let turn = run_one(
+                &fixture.client,
+                bridge.as_ref(),
+                &client,
+                &settings(&fixture, Duration::from_secs(3)),
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+            assert!(matches!(turn, Turn::Failed { ref task, .. } if *task == id), "{turn:?}");
+            let state = thread(&fixture, &id).await;
+            assert_eq!(state.task.as_option().unwrap().state, "failed");
+            assert_eq!(state.messages.len(), 2);
+            assert_eq!(
+                state.messages[1].content.as_option().unwrap().markdown,
+                "The guide has a Rollback heading."
+            );
+        },
+    )
+    .await;
 }
 
 #[tokio::test]
