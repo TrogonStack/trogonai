@@ -15153,7 +15153,7 @@ dependencies = [
 
 [[package]]
 name = "trogonai-harness-cli"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "async-nats",
  "async-trait",
@@ -16191,7 +16191,7 @@ dependencies = [
 
 [[package]]
 name = "trogonai-harness-tui-app"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures-channel",
