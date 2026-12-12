@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Run one Board task end to end: the worker hands it to a sealed agent, which reads the workspace and posts a checked answer"
+# Needs `mise run demo:init` and `mise run demo:up` first. Extra arguments go to
+# trogonai-demo (--keep, --timeout, --nats-url); see `trogonai-demo --help`.
+set -euo pipefail
+
+root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+nats_url="nats://127.0.0.1:${DEMO_NATS_PORT:-34222}"
+exec "$root/rsworkspace/target/debug/trogonai-demo" --nats-url "$nats_url" "$@"

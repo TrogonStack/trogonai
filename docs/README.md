@@ -48,6 +48,7 @@ contract that other systems consume.
 
 - See how a release team uses [Board](./product/board.md) to triage issues and review worker results.
 - [Hand an issue to a worker](./get-started/board/first-worker-handoff.md) and read its answer in the issue discussion.
+- [Run the autonomous demo](./get-started/board/autonomous-demo.md): one command runs a Board task through a sealed agent and checks the answer.
 - See how Board uses [JetStream and tenant identity](./architecture/board.md).
 - Follow the [tenant setup and authenticated smoke test](./how-to/board/run-for-a-tenant.md).
 - Configure the [protocol compatibility mount](./how-to/board/protocol-compatibility.md).

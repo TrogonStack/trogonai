@@ -1,0 +1,36 @@
+[package]
+name = "board-demo"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "One-command end-to-end demo: a Board task answered by the harness agent over ACP on NATS."
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[[bin]]
+name = "trogonai-demo"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+axum = { workspace = true }
+board-client = { workspace = true }
+board-domain = { workspace = true }
+board-runtime = { workspace = true }
+board-server = { workspace = true }
+clap = { workspace = true, features = ["env"] }
+connectrpc = { workspace = true }
+humantime = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["macros", "net", "process", "rt-multi-thread", "time"] }
+ulid = { workspace = true }
+async-nats = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

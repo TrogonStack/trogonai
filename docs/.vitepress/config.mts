@@ -122,6 +122,7 @@ export default async () => {
             items: [
               { text: "Product Overview", link: "/product/board" },
               { text: "Hand an Issue to a Worker", link: "/get-started/board/first-worker-handoff" },
+              { text: "Run the Autonomous Demo", link: "/get-started/board/autonomous-demo" },
               { text: "Architecture", link: "/architecture/board" },
               { text: "Run Board for a Tenant", link: "/how-to/board/run-for-a-tenant" },
               { text: "Deploy Board on Kubernetes", link: "/how-to/board/deploy-on-kubernetes" },

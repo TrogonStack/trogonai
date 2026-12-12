@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Start the demo's NATS (JetStream, loopback only) and wait until it is healthy"
+# DEMO_NATS_PORT picks the host port (default 34222).
+set -euo pipefail
+
+exec mise run compose:up demo --wait
