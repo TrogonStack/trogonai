@@ -12,7 +12,9 @@ Usage::
     python realrepo/summarize.py runs/<name>/results.jsonl
 
 Tasks in ``generate.EXCLUDED`` are left out, so older runs that still
-include them are scored like current ones.
+include them are scored like current ones. That list names real-repo tasks
+only, so a results file of another suite, such as Terminal-Bench, is scored
+as it stands. ``results`` may also be a ``results/<name>`` directory.
 
 When the rows carry token counts, as ``export.py`` writes them, it also
 reports tokens per solved task and compares arms on the same trials: pairs
@@ -195,15 +197,24 @@ def paired_input(usage: Usage) -> dict[tuple[str, str], Paired]:
     return result
 
 
-def _per_solve(trials: list[tuple[int | None, int | None, bool]], i: int) -> str:
-    """Tokens per solved trial over the trials that report count ``i``, with
-    the solves that make the denominator; unknown counts are left out, not 0."""
+def per_solve(
+    trials: list[tuple[int | None, int | None, bool]], i: int
+) -> tuple[float | None, int, int]:
+    """Tokens per solved trial over the trials that report count ``i``, the
+    trials it counted and the solves that make the denominator. Unknown counts
+    are left out, not 0; with no solve there is no figure."""
     counted = [t for t in trials if t[i] is not None]
     solved = sum(t[2] for t in counted)
     if not solved:
-        return f"-  ({len(counted)} counted, 0 solved)"
-    total = sum(t[i] for t in counted)
-    return f"{total / solved:,.0f}  ({len(counted)} counted, {solved} solved)"
+        return None, len(counted), 0
+    return sum(t[i] for t in counted) / solved, len(counted), solved
+
+
+def _per_solve(trials: list[tuple[int | None, int | None, bool]], i: int) -> str:
+    value, counted, solved = per_solve(trials, i)
+    if value is None:
+        return f"-  ({counted} counted, 0 solved)"
+    return f"{value:,.0f}  ({counted} counted, {solved} solved)"
 
 
 def token_report(usage: Usage) -> str:
@@ -232,8 +243,12 @@ if __name__ == "__main__":
     from generate import EXCLUDED
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("results", type=Path, help="a bench.py results.jsonl")
+    parser.add_argument(
+        "results", type=Path, help="a bench.py results.jsonl or a directory holding one"
+    )
     args = parser.parse_args()
+    if args.results.is_dir():
+        args.results = args.results / "results.jsonl"
     lines = args.results.read_text().splitlines()
     print(report(*load(lines, set(EXCLUDED))))
     if usage := load_usage(lines, set(EXCLUDED)):

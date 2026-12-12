@@ -1,10 +1,17 @@
-"""Run agents on the real-repo tasks through OpenEnv's capture proxy.
+"""Run agents on a task suite through OpenEnv's capture proxy.
+
+The suite is the local real-repo tasks (the default) or a pinned registry
+dataset such as ``terminal-bench/terminal-bench@5``, chosen with ``--suite``;
+see ``suites.py``. A registry suite is downloaded into a git-ignored cache on
+first use.
 
 Every model request goes through one ``CaptureServer`` that holds the
 upstream key, so the agents only ever see a per-rollout session id, and
-every arm's traffic is recorded the same way. The tasks give the agent no
-network; each trial allowlists only the capture host, so an agent cannot
-fetch the upstream fix.
+every arm's traffic is recorded the same way. Each trial allowlists only the
+capture host for the agent. The real-repo tasks give the agent no network, so
+it cannot fetch the upstream fix. A registry task keeps its own network
+settings and its own CPU, memory and disk limits: Terminal-Bench tasks leave
+the network open, so there the allowlist changes nothing.
 
 The native agent needs HTTPS for a non-loopback endpoint, so the same
 capture app is also served over TLS with a per-run CA. The other agents use
@@ -15,6 +22,18 @@ Usage (the upstream key comes from ``OPENENV_LLM_API_KEY``)::
     python realrepo/bench.py --host-ip <address the sandbox reaches> \\
         --llm-url <OpenAI-compatible base URL> --model <model> \\
         --artifact trogonai-linux-x86_64.tar.gz --attempts 3 --out runs/<name>
+
+    python realrepo/bench.py --suite terminal-bench/terminal-bench@5 --limit 3 ...
+
+``--only`` and ``--limit`` pick a subset: ``--only`` names tasks, then
+``--limit`` keeps the first N in name order.
+
+The ``oracle`` and ``nop`` harnesses are Harbor's own reference agents. They
+make no model call, so a run of only those needs no endpoint, key or
+artifact; they check that a suite's tasks and verifiers work.
+
+Each run writes ``<out>/suite.json``, the suite's manifest (reference, task
+versions and digests) and the flags that shaped the run, for ``run.json``.
 """
 
 from __future__ import annotations
@@ -31,8 +50,12 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import suites
+
 HERE = Path(__file__).resolve().parent
 NATIVE = "trogonai-agent"
+# Harbor's reference agents: no model call, so no capture proxy.
+MODEL_FREE = frozenset({"oracle", "nop"})
 AGENT_TIMEOUT = 2400
 # The native agent's adapter defaults suit the scripted smoke; a real task
 # needs the model's real limits and the task's own time budget.
@@ -78,12 +101,15 @@ def serve(app: Any, port: int, cert: Path, key: Path, timeout_s: float = 30.0) -
         time.sleep(0.1)
 
 
-def seal_trials(host_ip: str) -> None:
-    """Allowlist the capture host for the agent phase and drop CPU limits.
+def seal_trials(host_ip: str, ignore_cpu_limit: bool) -> None:
+    """Allowlist the capture host for the agent phase.
 
-    The tasks set the agent phase to no-network; Harbor turns that into an
-    allowlist of exactly the run's extra hosts. CPU limits need a cgroup CPU
-    controller, which a rootless Docker host may not delegate.
+    Harbor turns the allowlist into the agent phase's egress policy: a task
+    that sets no network keeps the public network and Harbor ignores the
+    extra host, and a task that closes it opens exactly this host. The task's
+    own CPU, memory and disk limits stay as written. ``ignore_cpu_limit``
+    drops only the CPU cap, which needs a cgroup CPU controller that a
+    rootless Docker host may not delegate.
     """
     from harbor.models.trial.config import ResourceMode
     from openenv.harbor import rollout
@@ -93,7 +119,8 @@ def seal_trials(host_ip: str) -> None:
     def sealed(*args: Any, **kwargs: Any) -> Any:
         config = build(*args, **kwargs)
         config.agent.extra_allowed_hosts = [host_ip]
-        config.environment.cpu_enforcement_policy = ResourceMode.IGNORE
+        if ignore_cpu_limit:
+            config.environment.cpu_enforcement_policy = ResourceMode.IGNORE
         return config
 
     rollout.build_trial_config = sealed
@@ -110,37 +137,88 @@ def native_limits() -> None:
     )
 
 
+async def run_model_free(
+    task_dir: Path,
+    harness: str,
+    trials_dir: Path,
+    trial_name: str,
+    timeout: float,
+    ignore_cpu_limit: bool,
+) -> dict[str, Any]:
+    """Run Harbor's ``oracle`` or ``nop`` agent on one task, with no model.
+
+    Returns the fields of a ``results.jsonl`` row that come from the trial.
+    """
+    from harbor.models.trial.config import (
+        AgentConfig,
+        EnvironmentConfig,
+        ResourceMode,
+        TaskConfig,
+        TrialConfig,
+        VerifierConfig,
+    )
+    from harbor.trial.trial import Trial
+
+    environment = EnvironmentConfig(type="docker", delete=True)
+    if ignore_cpu_limit:
+        environment.cpu_enforcement_policy = ResourceMode.IGNORE
+    config = TrialConfig(
+        task=TaskConfig(path=task_dir),
+        agent=AgentConfig(name=harness, override_timeout_sec=timeout),
+        environment=environment,
+        verifier=VerifierConfig(),
+        trial_name=trial_name,
+        trials_dir=trials_dir,
+    )
+    exception = None
+    reward = None
+    try:
+        trial = await Trial.create(config)
+        result = await trial.run()
+        rewards = (
+            result.verifier_result.rewards if result.verifier_result else None
+        ) or {}
+        reward = rewards.get("reward")
+        if result.exception_info is not None:
+            exception = result.exception_info.exception_type
+    except Exception as error:  # noqa: BLE001 - a trial failure is a row, not a crash
+        exception = type(error).__name__
+    return {
+        "reward": reward,
+        "ok": reward is not None and exception is None,
+        "exception": exception,
+        "turns": None,
+    }
+
+
+def trial_name(task: str, attempt: int) -> str:
+    """The name OpenEnv gives a trial: prefix, task cut to 28 characters, hex."""
+    return f"{task}-a{attempt}-{task[:28]}-{uuid.uuid4().hex[:8]}"
+
+
 async def main(args: argparse.Namespace) -> None:
-    from openenv.core.harness.capture import CaptureServer
-
-    from trogonai_harbor.bootstrap import run_rollout
-    from trogonai_harbor.smoke import make_certificates
-
+    suite = suites.resolve(args.suite)
+    names = suites.select(suite, args.only, args.limit)
+    tasks = [suite.path(name) for name in names]
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    tasks = sorted(p for p in Path(args.tasks).iterdir() if (p / "task.toml").is_file())
-    if args.only:
-        tasks = [t for t in tasks if t.name in args.only]
-
-    certs = Path(tempfile.mkdtemp(prefix="certs-", dir=out))
-    ca, cert, key = make_certificates(certs, f"IP:{args.host_ip}")
-    capture = CaptureServer(
-        llm_url=args.llm_url,
-        model=args.model,
-        port=args.port,
-        api_key=os.environ["OPENENV_LLM_API_KEY"],
-        capture_level="text",
-        max_output_tokens=NATIVE_LIMITS["max_output_tokens"],
-        admin_key=uuid.uuid4().hex,
+    # Registry tasks keep their own CPU limit unless the host cannot enforce it.
+    ignore_cpu = args.ignore_cpu_limit
+    if ignore_cpu is None:
+        ignore_cpu = suite.ref is None
+    (out / "suite.json").write_text(
+        json.dumps(
+            {
+                **suite.manifest(),
+                "selected": names,
+                "agent_timeout_seconds": args.agent_timeout,
+                "cpu_limit_enforced": not ignore_cpu,
+            },
+            indent=2,
+        )
+        + "\n"
     )
-    serve(capture.app, args.port, cert, key)
-    os.environ["TROGONAI_AGENT_ARTIFACT"] = str(Path(args.artifact).resolve())
-    os.environ["TROGONAI_HARBOR_EXTRA_CA_FILE"] = str(ca)
-    seal_trials(args.host_ip)
-    native_limits()
-
-    http_url = f"http://{args.host_ip}:{args.port}"
-    https_url = f"https://{args.host_ip}:{args.port + 1}"
+    needs_model = [h for h in args.harness if h not in MODEL_FREE]
     results = out / "results.jsonl"
     # A rerun skips what a previous run of the same --out finished.
     lines = results.read_text().splitlines() if results.exists() else []
@@ -153,32 +231,78 @@ async def main(args: argparse.Namespace) -> None:
         if (harness, task.name, attempt) not in done
     ]
     gate = asyncio.Semaphore(args.concurrency)
+    capture = None
+    if needs_model:
+        missing = [
+            flag
+            for flag in ("host_ip", "llm_url", "model", "artifact")
+            if not getattr(args, flag)
+        ]
+        if missing:
+            raise SystemExit(
+                f"{', '.join(m.replace('_', '-') for m in missing)} required to run "
+                f"{', '.join(needs_model)}"
+            )
+        from openenv.core.harness.capture import CaptureServer
+
+        from trogonai_harbor.smoke import make_certificates
+
+        certs = Path(tempfile.mkdtemp(prefix="certs-", dir=out))
+        ca, cert, key = make_certificates(certs, f"IP:{args.host_ip}")
+        capture = CaptureServer(
+            llm_url=args.llm_url,
+            model=args.model,
+            port=args.port,
+            api_key=os.environ["OPENENV_LLM_API_KEY"],
+            capture_level="text",
+            max_output_tokens=NATIVE_LIMITS["max_output_tokens"],
+            admin_key=uuid.uuid4().hex,
+        )
+        serve(capture.app, args.port, cert, key)
+        os.environ["TROGONAI_AGENT_ARTIFACT"] = str(Path(args.artifact).resolve())
+        os.environ["TROGONAI_HARBOR_EXTRA_CA_FILE"] = str(ca)
+        seal_trials(args.host_ip, ignore_cpu)
+        native_limits()
+        http_url = f"http://{args.host_ip}:{args.port}"
+        https_url = f"https://{args.host_ip}:{args.port + 1}"
 
     async def one(harness: str, task: Path, attempt: int) -> None:
         async with gate:
             started = time.time()
-            result = await run_rollout(
-                task_dir=task,
-                harness=harness,
-                sandbox="docker",
-                registry=capture.registry,
-                intercept_url=https_url if harness == NATIVE else http_url,
-                model=args.model,
-                trials_dir=out / harness,
-                session_prefix=f"{task.name}-a{attempt}",
-                agent_timeout_sec=AGENT_TIMEOUT,
-                capture_level="text",
-                purpose="eval",
-            )
+            if harness in MODEL_FREE:
+                name = trial_name(task.name, attempt)
+                fields = await run_model_free(
+                    task, harness, out / harness, name, args.agent_timeout, ignore_cpu
+                )
+            else:
+                from trogonai_harbor.bootstrap import run_rollout
+
+                result = await run_rollout(
+                    task_dir=task,
+                    harness=harness,
+                    sandbox="docker",
+                    registry=capture.registry,
+                    intercept_url=https_url if harness == NATIVE else http_url,
+                    model=args.model,
+                    trials_dir=out / harness,
+                    session_prefix=f"{task.name}-a{attempt}",
+                    agent_timeout_sec=args.agent_timeout,
+                    capture_level="text",
+                    purpose="eval",
+                )
+                name = result.trial_name
+                fields = {
+                    "reward": result.reward,
+                    "ok": result.ok,
+                    "exception": result.exception_type,
+                    "turns": result.n_turns,
+                }
         row = {
             "harness": harness,
             "task": task.name,
             "attempt": attempt,
-            "trial": result.trial_name,
-            "reward": result.reward,
-            "ok": result.ok,
-            "exception": result.exception_type,
-            "turns": result.n_turns,
+            "trial": name,
+            **fields,
             "seconds": round(time.time() - started),
         }
         with results.open("a") as f:
@@ -190,15 +314,43 @@ async def main(args: argparse.Namespace) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--host-ip", required=True, help="address the sandbox reaches the capture proxy on")
-    parser.add_argument("--llm-url", required=True)
-    parser.add_argument("--model", required=True)
-    parser.add_argument("--artifact", required=True, help="native agent release archive")
+    parser.add_argument(
+        "--host-ip", help="address the sandbox reaches the capture proxy on"
+    )
+    parser.add_argument("--llm-url")
+    parser.add_argument("--model")
+    parser.add_argument("--artifact", help="native agent release archive")
     parser.add_argument("--harness", nargs="+", default=[NATIVE, "opencode", "pi"])
-    parser.add_argument("--tasks", default=str(HERE / "tasks"))
+    parser.add_argument(
+        "--suite",
+        "--tasks",
+        dest="suite",
+        default=suites.LOCAL,
+        help="realrepo (default), a directory of Harbor tasks, or a registry "
+        "reference such as terminal-bench/terminal-bench@5",
+    )
     parser.add_argument("--only", nargs="*", help="task names to run")
+    parser.add_argument("--limit", type=int, help="run only the first N tasks, by name")
     parser.add_argument("--attempts", type=int, default=1)
     parser.add_argument("--concurrency", type=int, default=6)
     parser.add_argument("--port", type=int, default=18710)
+    parser.add_argument(
+        "--agent-timeout",
+        type=float,
+        default=AGENT_TIMEOUT,
+        help="seconds each agent phase may run, whatever the task declares "
+        f"(default {AGENT_TIMEOUT})",
+    )
+    parser.add_argument(
+        "--ignore-cpu-limit",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="do not enforce the task's CPU limit (default: not enforced for "
+        "realrepo, enforced for a registry suite)",
+    )
     parser.add_argument("--out", required=True)
-    asyncio.run(main(parser.parse_args()))
+    args = parser.parse_args()
+    try:
+        asyncio.run(main(args))
+    except suites.SuiteError as error:
+        raise SystemExit(f"suite: {error}") from None
