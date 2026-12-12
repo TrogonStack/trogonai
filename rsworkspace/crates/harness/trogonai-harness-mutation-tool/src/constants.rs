@@ -38,7 +38,7 @@ pub(crate) const TOOL: Tool = Tool {
 #[cfg(tool_edit)]
 pub(crate) const TOOL: Tool = Tool {
     name: "edit_file",
-    description: "Change an existing file by replacing one exact occurrence of old_string with new_string. old_string must match exactly, whitespace included, and occur once, so read the file first and include enough lines to make it unique. Paths are workspace-relative.",
+    description: "Change an existing file by replacing one exact occurrence of old_string with new_string. old_string must match exactly, whitespace included, and occur once, so read the file first and include enough lines to make it unique. Merge nearby changes into one call whose old_string spans them. Paths are workspace-relative.",
     schema: concat!(
         r#"{"type":"object","properties":{"#,
         r#""path":{"type":"string"},"#,

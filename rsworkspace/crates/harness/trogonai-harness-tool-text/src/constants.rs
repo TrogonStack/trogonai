@@ -1,8 +1,12 @@
 //! The descriptions and argument schemas, one pair per tool.
 
 /// `read_file`: what the model is told the tool does.
+///
+/// It states the inline cap so the model asks for ranges that come back whole
+/// instead of paging a preview again (#2438). The two sizes are the result
+/// store's; a test in `trogonai-harness-tools` keeps them equal.
 pub const READ_FILE_DESCRIPTION: &str = concat!(
-    "Read one file as numbered lines, optionally line_count lines from start_line; use it instead of cat, head or tail in shell. Complete PNG, JPEG, GIF, and WebP reads attach the image for vision-capable models. ",
+    "Read one file as numbered lines, optionally line_count lines from start_line; use it instead of cat, head or tail in shell. A result over 6 KB comes back as a 3 KB preview, so read a large file in ranges of about 120 lines, several per step. Complete PNG, JPEG, GIF, and WebP reads attach the image for vision-capable models. ",
     external_paths!()
 );
 
@@ -11,7 +15,7 @@ pub const READ_FILE_SCHEMA: &str = concat!(
     r#"{"type":"object","properties":{"#,
     r#""path":{"type":"string"},"#,
     r#""start_line":{"type":"integer","minimum":1,"description":"1-based; defaults to 1."},"#,
-    r#""line_count":{"type":"integer","minimum":1,"description":"Number of lines; bounded."}"#,
+    r#""line_count":{"type":"integer","minimum":1,"description":"Number of lines."}"#,
     r#"},"required":["path"]}"#
 );
 
