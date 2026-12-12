@@ -8,6 +8,20 @@ use serde_json::{Value, json};
 use trogon_sandbox_contract::{Digest, GuestExecutionMode};
 use trogon_sandbox_darwin_runtime::{DarwinRuntime, digest_boot_file};
 
+#[test]
+fn packed_disk_digest_help_points_to_packer() -> Result<()> {
+    let output = Command::new(env!("CARGO_BIN_EXE_trogon-sandbox-darwin-image"))
+        .arg("--help")
+        .output()?;
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout)?;
+    assert!(
+        help.contains("trogon-sandbox-pack-disk"),
+        "packed disk digest help must identify the command that prints it"
+    );
+    Ok(())
+}
+
 fn image_command(dir: &Path) -> Result<Command> {
     image_command_with_limits(dir, 1, 16)
 }

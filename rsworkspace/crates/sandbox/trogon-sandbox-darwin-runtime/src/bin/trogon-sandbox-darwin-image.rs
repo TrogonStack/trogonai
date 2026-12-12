@@ -33,7 +33,7 @@ struct Args {
     /// WebAssembly core module used by the configured host.
     #[arg(long, requires = "packed_disk_digest")]
     module: Option<PathBuf>,
-    /// SHA-256 content digest of the packed disk's expanded bytes.
+    /// Packed disk content digest printed by trogon-sandbox-pack-disk.
     #[arg(long, requires = "module")]
     packed_disk_digest: Option<Digest>,
     /// JSON array of native tenant directory grants, with paths relative to the grant file.
