@@ -363,6 +363,40 @@ async fn native_tombstone_and_corruption_never_reinitialize_or_reserve() {
 }
 
 #[tokio::test]
+async fn native_registry_refuses_unknown_fields_in_nested_timestamps() {
+    let (_server, registry) = registry().await;
+    let series = series();
+    let subject = registry.scope.subject(&files_key(&series).unwrap());
+    let at = SystemTime::UNIX_EPOCH + Duration::new(1, 1);
+    let encoded = entry(&series, 1, units(7), at).encode();
+    let valid = FilesGenerationRecord::decode_from_slice(&encoded).unwrap();
+    // One second, one nanosecond, and an unknown varint field.
+    let timestamp = buffa_types::google::protobuf::Timestamp::decode_from_slice(&[8, 1, 16, 1, 24, 1]).unwrap();
+    for record in [
+        FilesGenerationRecord {
+            created_at: timestamp.clone().into(),
+            ..valid.clone()
+        },
+        FilesGenerationRecord {
+            last_reserved_at: timestamp.into(),
+            ..valid
+        },
+    ] {
+        registry
+            .context
+            .publish(subject.clone(), record.encode_to_vec().into())
+            .await
+            .unwrap()
+            .await
+            .unwrap();
+        assert!(matches!(
+            registry.current(&series).await,
+            Err(FilesGenerationError::Corrupt)
+        ));
+    }
+}
+
+#[tokio::test]
 async fn native_registry_rechecks_durability_before_charging() {
     let (_server, registry) = registry().await;
     let series = series();
