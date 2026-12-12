@@ -150,3 +150,43 @@ body {
     max-width: 1104px;
   }
 }
+
+.releases-page .vp-doc {
+  --vp-code-color: var(--vp-c-text-1);
+  --vp-code-bg: color-mix(in srgb, var(--vp-c-text-1) 7%, transparent);
+}
+
+.dark .releases-page {
+  --vp-c-brand-1: #b9acff;
+  --vp-c-brand-2: #d0c7ff;
+}
+
+/* Release notes: the "More details" toggle under each change, as written in docs/releases/write-a-release-note.md. */
+.vp-doc details.release-source-toggle {
+  margin: 8px 0 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--vp-c-text-2);
+  font-size: 14px;
+}
+
+.vp-doc details.release-source-toggle > summary {
+  width: fit-content;
+  color: var(--vp-c-text-2);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.vp-doc details.release-source-toggle > summary:hover {
+  color: var(--vp-c-brand-1);
+}
+
+.vp-doc details.release-source-toggle[open] {
+  padding: 4px 0 4px 14px;
+  border-left: 2px solid var(--vp-c-divider);
+}
+
+.vp-doc details.release-source-toggle > :not(summary) {
+  margin: 8px 0;
+}

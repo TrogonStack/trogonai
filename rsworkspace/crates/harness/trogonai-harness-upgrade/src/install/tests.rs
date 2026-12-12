@@ -208,11 +208,17 @@ fn an_install_asks_for_the_artifact_and_its_digest_under_the_release_it_named() 
     let sent = fixture.http.sent();
     assert_eq!(
         sent[0].url,
-        format!("http://127.0.0.1:43123/0.2.11/trogonai-{}.tar.gz", platform())
+        format!(
+            "http://127.0.0.1:43123/trogonai-agent@v0.2.11/trogonai-{}.tar.gz",
+            platform()
+        )
     );
     assert_eq!(
         sent[1].url,
-        format!("http://127.0.0.1:43123/0.2.11/trogonai-{}.tar.gz.sha256", platform())
+        format!(
+            "http://127.0.0.1:43123/trogonai-agent@v0.2.11/trogonai-{}.tar.gz.sha256",
+            platform()
+        )
     );
 }
 

@@ -2,7 +2,8 @@
 import { computed } from "vue";
 import { useData } from "vitepress";
 import BrandTile from "./BrandTile.vue";
-import { CAPABILITY_LABELS, STATUS_LABELS } from "./connectorLabels";
+import { CAPABILITY_LABELS } from "./connectorLabels";
+import { PRODUCT_STATUS_LABELS } from "./productStatus";
 import { data as connectors } from "./connectors.data";
 
 const { page } = useData();
@@ -34,7 +35,7 @@ const connector = computed(() => {
       <tbody>
         <tr v-for="capability in connector.capabilities" :key="capability.kind">
           <td>{{ CAPABILITY_LABELS[capability.kind].name }}</td>
-          <td>{{ STATUS_LABELS[capability.status] }}</td>
+          <td>{{ PRODUCT_STATUS_LABELS[capability.status] }}</td>
           <td>{{ CAPABILITY_LABELS[capability.kind].description }}</td>
         </tr>
       </tbody>

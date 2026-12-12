@@ -5,10 +5,10 @@ use serde_json::Value;
 use trogonai_harness_types::Channel;
 
 use crate::revision::{InvalidRevisionError, Revision};
-use crate::version::{InvalidVersionError, Version, compare_versions};
+use crate::version::{InvalidVersionError, Version, compare_versions, is_valid_version};
 
 mod constants;
-pub use constants::MAX_MANIFEST_BYTES;
+pub use constants::{MAX_MANIFEST_BYTES, RELEASE_TAG_PREFIX};
 
 /// A release manifest the runtime will not act on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -100,22 +100,41 @@ pub enum Target {
 }
 
 impl Target {
-    /// The release this tag names.
+    /// The published release of this version.
     ///
-    /// The artifact reference keeps the tag as it was written, `v` and all,
-    /// while the version is the normalized form: one of them addresses a file
-    /// on a host and the other is compared against the running build, and
-    /// making them the same string would break whichever one loses.
+    /// The artifact reference is the release tag, [`RELEASE_TAG_PREFIX`]
+    /// followed by the version, while the version is what is compared against
+    /// the running build: one of them addresses a release on a host and the
+    /// other names a build, and the repository tags releases of other
+    /// components too, so a version alone does not say which release is meant.
     ///
     /// # Errors
     ///
-    /// Returns [`InvalidVersionError`] when the tag is not a version.
+    /// Returns [`InvalidVersionError`] when the text is not a version.
     pub fn stable(raw_version: &str) -> Result<Self, InvalidVersionError> {
-        let trimmed = raw_version.trim_matches([' ', '\t', '\r', '\n']);
+        let version = Version::parse(raw_version.trim_matches([' ', '\t', '\r', '\n']))?;
         Ok(Self::Stable {
-            version: Version::parse(trimmed)?,
-            artifact_ref: trimmed.to_owned(),
+            artifact_ref: format!("{RELEASE_TAG_PREFIX}{version}"),
+            version,
         })
+    }
+
+    /// The release this tag names, when it is a stable release tag.
+    ///
+    /// Only [`RELEASE_TAG_PREFIX`] followed directly by a version is one:
+    /// nothing is trimmed and no other spelling of the version is read, so a
+    /// tag of another component, or a version tagged without the component,
+    /// never names a release of this one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidVersionError`] when the tag is not a stable release tag.
+    pub fn from_release_tag(tag: &str) -> Result<Self, InvalidVersionError> {
+        let version = tag.strip_prefix(RELEASE_TAG_PREFIX).ok_or(InvalidVersionError)?;
+        if !is_valid_version(version) {
+            return Err(InvalidVersionError);
+        }
+        Self::stable(version)
     }
 
     /// The dev build this manifest names.

@@ -6,7 +6,7 @@ product:
   name: Channels
   tagline: Talk to agents from the chat apps people already use.
   order: 3
-  status: available
+  status: public_preview
   icon: messages-square
   color: "#2563EB"
 ---
@@ -28,8 +28,8 @@ capability. Set it in the connector's page under
 ```yaml
 connector:
   capabilities:
-    events: available
-    channel: planned # available, preview or planned
+    events: public_preview
+    channel: planned # a launch stage, in_progress or planned
 ```
 
 ## Learn more

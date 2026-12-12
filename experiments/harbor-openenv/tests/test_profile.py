@@ -81,3 +81,11 @@ def test_outcome_keeps_agent_exit_and_limits_separate_from_reward(tmp_path) -> N
     assert "session-test" not in outcome["profile_dir"]
     assert "reward" not in outcome
     assert "session-test" not in json.dumps(outcome)
+
+
+def test_the_default_archive_comes_from_the_component_tagged_release(tmp_path) -> None:
+    agent = make_agent(tmp_path, version="1.2.3")
+    assert agent._artifact_url("linux-x86_64") == (
+        "https://github.com/TrogonStack/trogonai/releases/download/"
+        "trogonai-agent%40v1.2.3/trogonai-linux-x86_64.tar.gz"
+    )

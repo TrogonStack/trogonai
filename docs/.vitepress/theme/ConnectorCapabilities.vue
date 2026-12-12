@@ -3,9 +3,10 @@ import { withBase } from "vitepress";
 import BrandTile from "./BrandTile.vue";
 import Icon from "./Icon.vue";
 import { data } from "./connectors.data";
+import { isLaunched } from "./productStatus";
 
 const eventSources = data.filter((connector) =>
-  connector.capabilities.some((capability) => capability.kind === "events" && capability.status === "available"),
+  connector.capabilities.some((capability) => capability.kind === "events" && isLaunched(capability.status)),
 );
 
 const telegram = data.find((connector) => connector.name === "Telegram");
@@ -17,7 +18,7 @@ const telegram = data.find((connector) => connector.name === "Telegram");
       <header>
         <span class="connector-caps__icon"><Icon name="radio" :size="18" /></span>
         <h3>Events</h3>
-        <span class="connector-caps__pill is-go">Available</span>
+        <span class="connector-caps__pill is-go">Public Preview</span>
       </header>
       <p class="connector-caps__lede">Hear what happens.</p>
       <p>Every connector here delivers its provider's events, ready for any agent that subscribes.</p>

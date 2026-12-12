@@ -70,9 +70,14 @@ impl CdnBase {
         matches!(self.0, ReleaseOrigin::GitHub)
     }
 
+    /// Where `name` is published under the release `tag`.
+    ///
+    /// GitHub reports a download URL with the `@` of a component tag
+    /// percent-encoded, and a published asset is accepted only at exactly the
+    /// URL GitHub reports, so the published origin spells it the same way.
     pub(crate) fn asset_url(&self, tag: &str, name: &str) -> String {
         match &self.0 {
-            ReleaseOrigin::GitHub => format!("{CDN_BASE}/releases/download/{tag}/{name}"),
+            ReleaseOrigin::GitHub => format!("{CDN_BASE}/releases/download/{}/{name}", tag.replace('@', "%40")),
             ReleaseOrigin::Loopback(origin) => format!("{origin}/{tag}/{name}"),
         }
     }

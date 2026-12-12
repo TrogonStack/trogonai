@@ -85,7 +85,8 @@ import { PRODUCT_STATUS_LABELS } from "./productStatus";
   font-weight: 500;
 }
 
-.product-card__status.is-preview {
+.product-card__status.is-public_preview,
+.product-card__status.is-private_preview {
   background: var(--vp-c-brand-soft);
   color: var(--vp-c-brand-1);
 }
@@ -95,6 +96,7 @@ import { PRODUCT_STATUS_LABELS } from "./productStatus";
   color: color-mix(in srgb, #f59e0b 70%, var(--vp-c-text-1));
 }
 
+.product-card__status.is-deprecated,
 .product-card__status.is-planned {
   color: var(--vp-c-text-3);
 }

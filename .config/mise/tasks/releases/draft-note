@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+#MISE description="Draft a component's release note from the commits it ships, crediting their authors"
+#USAGE arg "<component>" help="Release component from .github/release-please-config.json, such as trogonai-agent"
+#USAGE arg "<version>" help="Version without the leading v, such as 0.2.0"
+#USAGE flag "--from <ref>" help="Start after this ref instead of the previous release tag"
+#USAGE flag "--to <ref>" help="End at this ref instead of the release tag"
+#USAGE flag "--print" help="Print the draft instead of writing docs/releases/<component>/v<version>/index.md"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+args=("$usage_component" "$usage_version")
+[[ -n "${usage_from:-}" ]] && args+=(--from "$usage_from")
+[[ -n "${usage_to:-}" ]] && args+=(--to "$usage_to")
+[[ "${usage_print:-false}" == "true" ]] && args+=(--print)
+exec node .config/mise/lib/release-note-draft.mjs "${args[@]}"

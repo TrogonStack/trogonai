@@ -6,7 +6,7 @@ connector:
   category: Communication
   icon: discord
   capabilities:
-    events: available
+    events: public_preview
     channel: planned
 ---
 

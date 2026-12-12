@@ -6,7 +6,7 @@ product:
   name: Agents
   tagline: Define an agent once, revise it safely and run any revision on demand.
   order: 2
-  status: preview
+  status: public_preview
   icon: bot
   color: "#14B8A6"
 guarantees:

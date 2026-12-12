@@ -30,12 +30,14 @@ gh release upload "$tag" "${assets[@]}" --clobber
 
 # The upgrader refuses a draft, a prerelease, a missing or duplicated asset,
 # an asset still uploading, and a download URL outside this repository, so
-# check the published release the same way before calling it done.
+# check the published release the same way before calling it done. GitHub
+# percent-encodes the tag in a download URL, so the @ reads as %40.
 release="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}")"
 problems="$(
-    jq -r --arg tag "$tag" --arg base "https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}" \
+    jq -r --arg tag "$tag" --arg repo "https://github.com/${GITHUB_REPOSITORY}" \
         --args '
         . as $release
+        | "\($repo)/releases/download/\($tag | @uri)" as $base
         | [
             (if $release.tag_name != $tag then "tag_name is \($release.tag_name)" else empty end),
             (if $release.draft != false then "the release is a draft" else empty end),
