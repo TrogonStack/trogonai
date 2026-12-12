@@ -6,6 +6,10 @@ on:
       - opened
       - edited
       - synchronize
+  # A merge queue entry has no pull request to read a title from. The check
+  # still reports there, because branch rules require it on the queue commit.
+  merge_group:
+    types: [checks_requested]
 
 concurrency:
   group: pr-title-${{ github.ref }}
@@ -20,9 +24,15 @@ jobs:
     # Trusted runs go straight to the sunny-go self-hosted runners and wait for
     # a slot there instead of in the organization's hosted queue, the
     # bottleneck on the Free plan. The check is one JavaScript action. Fork pull requests stay hosted.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
+    # The queue entry check only reports, so it takes a hosted slim runner
+    # rather than wait for a self-hosted slot a full verify may hold.
+    runs-on: ${{ github.event_name == 'merge_group' && 'ubuntu-slim' || (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     steps:
-      - uses: amannn/action-semantic-pull-request@48f256284bd46cdaab1048c3721360e808335d50 # v6.1.1
+      # A merge queue entry has no pull request, so this step is skipped there.
+      # A job whose steps are all skipped still reports success, which is how
+      # the check passes on the queue commit.
+      - if: ${{ github.event_name == 'pull_request' }}
+        uses: amannn/action-semantic-pull-request@48f256284bd46cdaab1048c3721360e808335d50 # v6.1.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
