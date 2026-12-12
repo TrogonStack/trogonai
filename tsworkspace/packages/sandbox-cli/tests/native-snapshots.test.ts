@@ -9,6 +9,29 @@ import { baseArgv, onRequest, sendResult, startFakeGateway, stopFakeGateway, typ
 
 const reference = { provider: 'darwin_vm', id: 'worker-bound-snapshot', expires_at: 1900000000 };
 const receipt = { reference, bytes: 16, clientState: { version: 1, sourceSandboxId: 'source', servers: [] } };
+const CLIENT_STATE_LIMIT_BYTES = 64 * 1024;
+
+function clientStateAtLimit(extraBytes = 0) {
+  const args = Array.from({ length: 126 }, () => 'x'.repeat(512));
+  const clientState = {
+    ...receipt.clientState,
+    servers: [
+      {
+        id: 'server',
+        executionId: 'before',
+        params: { cmd: 'serve', args, port: 3000, timeoutMs: 1000, preview: false },
+        environmentKeys: [],
+        overrideEnvironmentKeys: [],
+        redactedEnvironmentKeys: [],
+      },
+    ],
+  };
+  const paddingIndex = args.push('') - 1;
+  args[paddingIndex] = 'x'.repeat(
+    CLIENT_STATE_LIMIT_BYTES + extraBytes - Buffer.byteLength(JSON.stringify(clientState)),
+  );
+  return clientState;
+}
 
 describe('CLI native snapshot lifecycle', () => {
   let gateway: FakeGateway;
@@ -210,22 +233,10 @@ describe('CLI native snapshot lifecycle', () => {
     expect(payload).toEqual({ digest: value });
   });
 
-  it('preserves a validated managed-server restart plan from a snapshot receipt', async () => {
-    const clientState = {
-      version: 1,
-      sourceSandboxId: 'source',
-      servers: [
-        {
-          id: 'server',
-          executionId: 'before',
-          params: { cmd: 'serve', port: 3000, timeoutMs: 1000, preview: false },
-          environmentKeys: [],
-          overrideEnvironmentKeys: [],
-          redactedEnvironmentKeys: [],
-        },
-      ],
-    };
-    await writeFile(path, JSON.stringify({ ...receipt, clientState }));
+  it('restores a snapshot receipt with a maximum-sized managed-server restart plan', async () => {
+    const clientState = clientStateAtLimit();
+    expect(Buffer.byteLength(JSON.stringify(clientState))).toBe(CLIENT_STATE_LIMIT_BYTES);
+    await writeFile(path, `${JSON.stringify({ ...receipt, clientState }, null, 2)}\n`);
     let started = false;
     onRequest(gateway, 'sandbox_lease', (frame, socket) =>
       sendResult(socket, frame.id, {
@@ -252,6 +263,16 @@ describe('CLI native snapshot lifecycle', () => {
     expect(started).toBe(true);
   });
 
+  it('rejects restart state above the SDK limit before connecting', async () => {
+    const clientState = clientStateAtLimit(1);
+    await writeFile(path, JSON.stringify({ ...receipt, clientState }));
+    const connected = vi.fn();
+    gateway.wss.on('connection', connected);
+    expect(await runCli(baseArgv(gateway, ['create', '--from-snapshot', path]))).toBe(1);
+    expect(stderr.mock.calls.flat().join('')).toContain('invalid server restart state');
+    expect(connected).not.toHaveBeenCalled();
+  });
+
   it.each(['invalid', 'oversized', 'conflict', 'directory'])(
     'rejects %s snapshot input before connecting',
     async (kind) => {
@@ -260,7 +281,7 @@ describe('CLI native snapshot lifecycle', () => {
         requests += 1;
       });
       if (kind === 'invalid') await writeFile(path, JSON.stringify({ provider: 'darwin_vm', id: '../unsafe' }));
-      if (kind === 'oversized') await writeFile(path, ' '.repeat(65537));
+      if (kind === 'oversized') await writeFile(path, JSON.stringify(reference).padEnd(512 * 1024 + 1));
       if (kind === 'directory') {
         await rm(path);
         await mkdir(path);
@@ -269,6 +290,8 @@ describe('CLI native snapshot lifecycle', () => {
       expect(await runCli(baseArgv(gateway, args))).toBe(1);
       expect(requests).toBe(0);
       if (kind === 'directory') expect(stderr.mock.calls.flat().join('')).toContain('regular file');
+      if (kind === 'oversized')
+        expect(stderr.mock.calls.flat().join('')).toContain('snapshot JSON file exceeds 512 KiB');
     },
   );
 });
