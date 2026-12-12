@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Report the PR title check on a merge queue entry, which has no pull request to read a title from"
+set -euo pipefail
+
+echo "The pull request title was validated before this entry joined the merge queue."
