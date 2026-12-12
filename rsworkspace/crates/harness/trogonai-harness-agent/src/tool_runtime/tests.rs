@@ -181,6 +181,7 @@ fn host_edit_registry() -> Registry {
             input_schema: serde_json::json!({"type": "object"}),
             risk: ToolRisk::Irreversible,
             permission_target: PermissionTarget::PathExisting,
+            permission_category: None,
         },
         approval_policy: ApprovalPolicy::AskOnly,
         requires_approval: true,

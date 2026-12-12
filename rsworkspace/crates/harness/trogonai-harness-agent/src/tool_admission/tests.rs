@@ -362,6 +362,7 @@ fn a_tool_named_like_a_change_to_a_file_without_declaring_one_opens_its_row_firs
                 input_schema: serde_json::json!({}),
                 permission_target: PermissionTarget::PathExisting,
                 risk: ToolRisk::ReadOnly,
+                permission_category: None,
             },
         }))
         .expect("a distinct name");

@@ -363,6 +363,7 @@ impl Bench {
                         input_schema: serde_json::json!({}),
                         risk: ToolRisk::Irreversible,
                         permission_target: PermissionTarget::PathCreateParent,
+                        permission_category: None,
                     },
                 }))
                 .expect("distinct tool names");
