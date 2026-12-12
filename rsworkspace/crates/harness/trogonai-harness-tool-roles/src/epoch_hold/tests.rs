@@ -38,7 +38,7 @@ async fn spin_for(engine: &Engine, spin: Duration) -> Result<(), wasmtime::Error
 #[tokio::test]
 async fn a_held_engine_ticks_and_interrupts_a_spinning_guest() {
     let engine = engine().expect("engine");
-    let _hold = EpochHold::new(&engine);
+    let _hold = EpochHold::new(&engine).expect("hold");
     let spun = spin_for(&engine, EPOCH_TICK * 50).await;
     assert!(spun.is_err(), "a held engine's epoch must reach the guest");
 }
@@ -46,8 +46,8 @@ async fn a_held_engine_ticks_and_interrupts_a_spinning_guest() {
 #[tokio::test]
 async fn an_engine_without_a_hold_does_not_tick() {
     let engine = engine().expect("engine");
-    drop(EpochHold::new(&engine));
-    let _other = EpochHold::new(&crate::engine().expect("another engine"));
+    drop(EpochHold::new(&engine).expect("hold"));
+    let _other = EpochHold::new(&crate::engine().expect("another engine")).expect("hold");
     spin_for(&engine, EPOCH_TICK * 5)
         .await
         .expect("no tick reaches an engine after its last hold is dropped");
@@ -58,7 +58,7 @@ fn taking_and_dropping_a_hold_does_not_wait_for_a_tick() {
     let engine = engine().expect("engine");
     let started = Instant::now();
     for _ in 0..100 {
-        drop(EpochHold::new(&engine));
+        drop(EpochHold::new(&engine).expect("hold"));
     }
     // A thread joined per hold waited out a whole tick each: 100 ticks.
     assert!(
@@ -75,11 +75,30 @@ fn overlapping_holds_keep_one_entry_until_the_last_is_dropped() {
         let held = held();
         slot(&held, &engine).map_or(0, |index| held[index].1)
     };
-    let first = EpochHold::new(&engine);
-    let second = EpochHold::new(&engine);
+    let first = EpochHold::new(&engine).expect("hold");
+    let second = EpochHold::new(&engine).expect("hold");
     assert_eq!(count(), 2);
     drop(first);
     assert_eq!(count(), 1);
     drop(second);
     assert_eq!(count(), 0);
+}
+
+#[test]
+fn a_failed_ticker_start_is_an_error_and_the_next_hold_tries_again() {
+    let started = Mutex::new(false);
+    let failed = start_once(&started, || Err(io::Error::other("no threads left")));
+    assert!(failed.is_err(), "a failed start reaches the caller");
+    let mut spawns = 0;
+    start_once(&started, || {
+        spawns += 1;
+        Ok(())
+    })
+    .expect("the retry starts the ticker");
+    start_once(&started, || {
+        spawns += 1;
+        Ok(())
+    })
+    .expect("a running ticker is not started again");
+    assert_eq!(spawns, 1);
 }

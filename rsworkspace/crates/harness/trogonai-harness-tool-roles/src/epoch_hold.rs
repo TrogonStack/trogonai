@@ -8,7 +8,8 @@
 //! a shared table, and a single thread ticks each engine in the table once
 //! per [`EPOCH_TICK`].
 
-use std::sync::{Condvar, Mutex, MutexGuard, Once, PoisonError};
+use std::io;
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use wasmtime::Engine;
 
@@ -20,8 +21,9 @@ static HELD: Mutex<Vec<(Engine, usize)>> = Mutex::new(Vec::new());
 /// Wakes the ticker when the first hold arrives after an idle spell.
 static WAKE: Condvar = Condvar::new();
 
-/// Starts the ticker thread once; it runs for the rest of the process.
-static TICKER: Once = Once::new();
+/// Whether the ticker thread is running; once started it runs for the rest of
+/// the process. A failed start leaves it `false` so the next hold tries again.
+static TICKER: Mutex<bool> = Mutex::new(false);
 
 /// Keeps an engine's epoch advancing every [`EPOCH_TICK`] while held.
 ///
@@ -38,8 +40,11 @@ pub(crate) struct EpochHold {
 
 impl EpochHold {
     /// Counts one call on `engine` until the hold is dropped.
-    pub(crate) fn new(engine: &Engine) -> Self {
-        TICKER.call_once(start_ticker);
+    ///
+    /// Fails, without counting the call, when the ticker thread is not
+    /// running and cannot be started; a later hold starts it again.
+    pub(crate) fn new(engine: &Engine) -> io::Result<Self> {
+        start_once(&TICKER, spawn_ticker)?;
         let mut held = held();
         match slot(&held, engine) {
             Some(index) => held[index].1 += 1,
@@ -48,7 +53,7 @@ impl EpochHold {
                 WAKE.notify_one();
             }
         }
-        Self { engine: engine.clone() }
+        Ok(Self { engine: engine.clone() })
     }
 }
 
@@ -73,7 +78,18 @@ fn slot(held: &[(Engine, usize)], engine: &Engine) -> Option<usize> {
     held.iter().position(|(held, _)| Engine::same(held, engine))
 }
 
-fn start_ticker() {
+/// Runs `spawn` unless `started` says an earlier run succeeded, and records
+/// success so it never runs twice.
+fn start_once(started: &Mutex<bool>, spawn: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    let mut started = started.lock().unwrap_or_else(PoisonError::into_inner);
+    if !*started {
+        spawn()?;
+        *started = true;
+    }
+    Ok(())
+}
+
+fn spawn_ticker() -> io::Result<()> {
     std::thread::Builder::new()
         .name("trogonai-wasm-epoch".to_owned())
         .spawn(|| {
@@ -88,7 +104,7 @@ fn start_ticker() {
                 }
             }
         })
-        .expect("the epoch ticker thread starts");
+        .map(drop)
 }
 
 #[cfg(test)]

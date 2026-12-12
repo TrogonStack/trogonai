@@ -12,7 +12,7 @@ async fn run_spinning(state: ToolRoleState) -> String {
     let module = Module::new(&engine, r#"(module (func (export "spin") (loop $again (br $again))))"#).expect("module");
     let interruption = state.interruption();
     let mut store = tool_role_store(&engine, state);
-    let _epoch = EpochHold::new(&engine);
+    let _epoch = EpochHold::new(&engine).expect("epoch hold");
     let instance = Instance::new_async(&mut store, &module, &[]).await.expect("instance");
     let spin = instance.get_typed_func::<(), ()>(&mut store, "spin").expect("export");
     interruption.interrupt();
@@ -44,7 +44,7 @@ async fn an_uninterrupted_store_yields_instead_of_trapping() {
     )
     .expect("module");
     let mut store = tool_role_store(&engine, state());
-    let _epoch = EpochHold::new(&engine);
+    let _epoch = EpochHold::new(&engine).expect("epoch hold");
     let instance = Instance::new_async(&mut store, &module, &[]).await.expect("instance");
     let count = instance
         .get_typed_func::<i32, i32>(&mut store, "count")
