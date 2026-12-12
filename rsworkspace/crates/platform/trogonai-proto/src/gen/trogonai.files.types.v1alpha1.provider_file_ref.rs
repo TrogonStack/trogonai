@@ -267,8 +267,6 @@ pub mod provider_file_ref {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::provider_file_ref::Kind;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::provider_file_ref::Kind as KindView;
 }
 /// A Slack file, identified by the receiving team and the file id.
 #[derive(Clone, PartialEq, Default)]

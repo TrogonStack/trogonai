@@ -501,8 +501,6 @@ pub mod get_staged_token_bundle_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::get_staged_token_bundle_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::get_staged_token_bundle_response::Result as ResultView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -1116,8 +1114,6 @@ pub mod protect_stage_promotion_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::protect_stage_promotion_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::protect_stage_promotion_response::Result as ResultView;
 }
 /// Custody verifies the protection and the committed activation, then derives
 /// the live reference and generation from authorized history and the CAS write.
@@ -1513,8 +1509,6 @@ pub mod promote_token_bundle_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::promote_token_bundle_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::promote_token_bundle_response::Result as ResultView;
 }
 /// The acknowledged live promotion, also returned on exact retries.
 #[derive(Clone, PartialEq, Default)]
@@ -2038,8 +2032,6 @@ pub mod close_stage_request {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::close_stage_request::Evidence;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::close_stage_request::Evidence as EvidenceView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize)]
@@ -2304,8 +2296,6 @@ pub mod close_stage_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::close_stage_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::close_stage_response::Result as ResultView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

@@ -585,8 +585,6 @@ pub mod provider_connection_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::provider_connection_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::provider_connection_event::Event as EventView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

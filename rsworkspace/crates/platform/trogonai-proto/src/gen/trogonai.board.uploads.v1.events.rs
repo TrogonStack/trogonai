@@ -322,8 +322,6 @@ pub mod upload_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::upload_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::upload_event::Event as EventView;
 }
 /// UploadStarted issues the upload ticket. The ticket admits one payload until
 /// it expires.

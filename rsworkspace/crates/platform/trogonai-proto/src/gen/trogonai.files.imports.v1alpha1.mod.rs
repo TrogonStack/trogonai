@@ -31,37 +31,6 @@ include!("trogonai.files.imports.v1alpha1.start_file_import_attempt.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!(
-            "trogonai.files.imports.v1alpha1.abandon_file_import_attempt.__view.rs"
-        );
-        include!("trogonai.files.imports.v1alpha1.file_fetch_failed.__view.rs");
-        include!(
-            "trogonai.files.imports.v1alpha1.file_import_attempt_started.__view.rs"
-        );
-        include!(
-            "trogonai.files.imports.v1alpha1.file_import_connection_changed.__view.rs"
-        );
-        include!("trogonai.files.imports.v1alpha1.file_import_requested.__view.rs");
-        include!("trogonai.files.imports.v1alpha1.file_import_retried.__view.rs");
-        include!("trogonai.files.imports.v1alpha1.file_import_shared.__view.rs");
-        include!("trogonai.files.imports.v1alpha1.file_stored.__view.rs");
-        include!("trogonai.files.imports.v1alpha1.events.__view.rs");
-        include!("trogonai.files.imports.v1alpha1.get_file_import.__view.rs");
-        include!("trogonai.files.imports.v1alpha1.import_file.__view.rs");
-        include!("trogonai.files.imports.v1alpha1.record_file_fetch_failure.__view.rs");
-        include!("trogonai.files.imports.v1alpha1.record_file_stored.__view.rs");
-        include!("trogonai.files.imports.v1alpha1.retry_file_import.__view.rs");
-        include!("trogonai.files.imports.v1alpha1.start_file_import_attempt.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.files.imports.v1alpha1.events.__view_oneof.rs");
-            include!("trogonai.files.imports.v1alpha1.get_file_import.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -92,85 +61,5 @@ pub mod __buffa {
         reg.register_json_any(super::__START_FILE_IMPORT_ATTEMPT_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::AbandonFileImportAttemptView;
-#[doc(inline)]
-pub use self::__buffa::view::AbandonFileImportAttemptOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FileFetchFailedView;
-#[doc(inline)]
-pub use self::__buffa::view::FileFetchFailedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportAttemptStartedView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportAttemptStartedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportConnectionChangedView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportConnectionChangedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportRequestedView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportRequestedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportRetriedView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportRetriedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportSharedView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportSharedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FileStoredView;
-#[doc(inline)]
-pub use self::__buffa::view::FileStoredOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportEventView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GetFileImportRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::GetFileImportRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GetFileImportResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::GetFileImportResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportStatusView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportStatusOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportPendingView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportPendingOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportStoredStatusView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportStoredStatusOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportFailedStatusView;
-#[doc(inline)]
-pub use self::__buffa::view::FileImportFailedStatusOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ImportFileView;
-#[doc(inline)]
-pub use self::__buffa::view::ImportFileOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RecordFileFetchFailureView;
-#[doc(inline)]
-pub use self::__buffa::view::RecordFileFetchFailureOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RecordFileStoredView;
-#[doc(inline)]
-pub use self::__buffa::view::RecordFileStoredOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RetryFileImportView;
-#[doc(inline)]
-pub use self::__buffa::view::RetryFileImportOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::StartFileImportAttemptView;
-#[doc(inline)]
-pub use self::__buffa::view::StartFileImportAttemptOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

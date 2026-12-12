@@ -9,11 +9,11 @@ use trogonai_harness_types::Channel;
 
 use crate::cdn::{CdnBase, GITHUB_API_BASE};
 use crate::progress::UpgradeError;
-use crate::target::{MAX_MANIFEST_BYTES, Target};
+use crate::target::{MAX_MANIFEST_BYTES, RELEASE_TAG_PREFIX, Target};
 
 mod constants;
 pub use constants::MAX_LATEST_VERSION_BYTES;
-use constants::{MAX_RELEASE_BYTES, REQUIRED_STATUS};
+use constants::{MAX_RELEASE_BYTES, MAX_RELEASE_TAGS_BYTES, REQUIRED_STATUS};
 
 /// The build `channel` is offering at `base`.
 ///
@@ -32,20 +32,17 @@ pub async fn fetch_target(
             Target::stable(&latest).map_err(|_| UpgradeError::FetchFailed)
         }
         Channel::Dev => {
-            let url = if base.is_published() {
-                let release = github_release(http, "tags/dev", cancel).await?;
-                release.check("dev", Channel::Dev)?;
-                release.asset(base, "dev.json")?
-            } else {
-                format!("{base}/dev.json")
-            };
+            if base.is_published() {
+                return Err(UpgradeError::FetchFailed);
+            }
+            let url = format!("{base}/dev.json");
             let manifest = fetch_text_bounded(http, &url, MAX_MANIFEST_BYTES, cancel).await?;
             Target::from_dev_manifest(&manifest).map_err(|_| UpgradeError::FetchFailed)
         }
     }
 }
 
-/// The latest stable release tag, or the version supplied by a loopback fixture.
+/// The version of the latest stable release, or the version supplied by a loopback fixture.
 ///
 /// # Errors
 ///
@@ -56,15 +53,37 @@ pub async fn fetch_latest_version(
     cancel: Option<&CancelToken>,
 ) -> Result<String, UpgradeError> {
     if base.is_published() {
-        let release = github_release(http, "latest", cancel).await?;
-        let target = Target::stable(&release.tag).map_err(|_| UpgradeError::FetchFailed)?;
-        release.check(target.artifact_ref(), Channel::Stable)?;
-        return Ok(release.tag);
+        let target = latest_release(http, cancel).await?;
+        return Ok(target.version().as_str().to_owned());
     }
     let url = format!("{base}/latest.txt");
     let raw = fetch_text_bounded(http, &url, MAX_LATEST_VERSION_BYTES, cancel).await?;
     let text = String::from_utf8(raw).map_err(|_| UpgradeError::FetchFailed)?;
     Ok(text.trim_matches([' ', '\t', '\r', '\n']).to_owned())
+}
+
+/// The highest stable release tag, once its release is confirmed published.
+///
+/// The repository releases other components too, so the release GitHub calls
+/// the latest need not be one of this product's. Listing only the tags that
+/// start with [`RELEASE_TAG_PREFIX`] keeps every other component out of the
+/// answer, and GitHub sends that listing whole rather than in pages.
+async fn latest_release(http: &dyn HttpTransport, cancel: Option<&CancelToken>) -> Result<Target, UpgradeError> {
+    let url = format!("{GITHUB_API_BASE}/git/matching-refs/tags/{RELEASE_TAG_PREFIX}");
+    let raw = fetch_request_bounded(http, github_request(url), MAX_RELEASE_TAGS_BYTES, cancel).await?;
+    let listing: Value = serde_json::from_slice(&raw).map_err(|_| UpgradeError::FetchFailed)?;
+    let target = listing
+        .as_array()
+        .ok_or(UpgradeError::FetchFailed)?
+        .iter()
+        .filter_map(|entry| entry.get("ref").and_then(Value::as_str))
+        .filter_map(|reference| reference.strip_prefix("refs/tags/"))
+        .filter_map(|tag| Target::from_release_tag(tag).ok())
+        .max_by(|left, right| left.version().cmp(right.version()))
+        .ok_or(UpgradeError::FetchFailed)?;
+    let release = github_release(http, &format!("tags/{}", target.artifact_ref()), cancel).await?;
+    release.check(target.artifact_ref(), Channel::Stable)?;
+    Ok(target)
 }
 
 pub(crate) struct ReleaseAssets {
@@ -79,31 +98,34 @@ pub(crate) async fn release_assets(
     platform: &str,
     cancel: Option<&CancelToken>,
 ) -> Result<ReleaseAssets, UpgradeError> {
-    let tag = release_tag(target)?;
+    let artifact = validated_artifact(target)?;
     let archive_name = format!("trogonai-{platform}.tar.gz");
     let checksum_name = format!("trogonai-{platform}.tar.gz.sha256");
     if !base.is_published() {
         return Ok(ReleaseAssets {
-            archive: base.asset_url(target.artifact_ref(), &archive_name),
-            checksum: base.asset_url(target.artifact_ref(), &checksum_name),
+            archive: base.asset_url(artifact, &archive_name),
+            checksum: base.asset_url(artifact, &checksum_name),
         });
     }
-    let release = github_release(http, &format!("tags/{tag}"), cancel).await?;
-    release.check(&tag, target.channel())?;
+    if target.channel() == Channel::Dev {
+        return Err(UpgradeError::FetchFailed);
+    }
+    let release = github_release(http, &format!("tags/{artifact}"), cancel).await?;
+    release.check(artifact, Channel::Stable)?;
     Ok(ReleaseAssets {
         archive: release.asset(base, &archive_name)?,
         checksum: release.asset(base, &checksum_name)?,
     })
 }
 
-fn release_tag(target: &Target) -> Result<String, UpgradeError> {
+fn validated_artifact(target: &Target) -> Result<&str, UpgradeError> {
     match target {
         Target::Stable { version, artifact_ref } => {
-            let validated = Target::stable(artifact_ref).map_err(|_| UpgradeError::FetchFailed)?;
-            if validated.version() != version || validated.artifact_ref() != artifact_ref {
+            let validated = Target::from_release_tag(artifact_ref).map_err(|_| UpgradeError::FetchFailed)?;
+            if validated.version() != version {
                 return Err(UpgradeError::FetchFailed);
             }
-            Ok(artifact_ref.clone())
+            Ok(artifact_ref)
         }
         Target::Dev {
             revision, artifact_ref, ..
@@ -111,7 +133,7 @@ fn release_tag(target: &Target) -> Result<String, UpgradeError> {
             if artifact_ref != &format!("dev/{revision}") {
                 return Err(UpgradeError::FetchFailed);
             }
-            Ok(format!("dev-{revision}"))
+            Ok(artifact_ref)
         }
     }
 }
@@ -159,6 +181,17 @@ async fn github_release(
     cancel: Option<&CancelToken>,
 ) -> Result<GitHubRelease, UpgradeError> {
     let url = format!("{GITHUB_API_BASE}/releases/{selector}");
+    let raw = fetch_request_bounded(http, github_request(url), MAX_RELEASE_BYTES, cancel).await?;
+    let document: Value = serde_json::from_slice(&raw).map_err(|_| UpgradeError::FetchFailed)?;
+    let tag = document
+        .get("tag_name")
+        .and_then(Value::as_str)
+        .ok_or(UpgradeError::FetchFailed)?
+        .to_owned();
+    Ok(GitHubRelease { tag, document })
+}
+
+fn github_request(url: String) -> HttpRequest {
     let mut request = HttpRequest::get(url);
     request.redirects = Redirects::Returned;
     request
@@ -170,14 +203,7 @@ async fn github_release(
     request
         .headers
         .insert("user-agent".to_owned(), "trogonai-rust-upgrade".to_owned());
-    let raw = fetch_request_bounded(http, request, MAX_RELEASE_BYTES, cancel).await?;
-    let document: Value = serde_json::from_slice(&raw).map_err(|_| UpgradeError::FetchFailed)?;
-    let tag = document
-        .get("tag_name")
-        .and_then(Value::as_str)
-        .ok_or(UpgradeError::FetchFailed)?
-        .to_owned();
-    Ok(GitHubRelease { tag, document })
+    request
 }
 
 /// Everything `url` answers with, so long as it is no more than `max_bytes`.

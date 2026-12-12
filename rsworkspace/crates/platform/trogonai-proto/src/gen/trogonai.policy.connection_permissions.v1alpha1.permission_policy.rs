@@ -534,8 +534,6 @@ pub mod connection_target {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::connection_target::Target;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::connection_target::Target as TargetView;
 }
 /// Narrows this permit only, never a separate ancestor permit. A ceiling
 /// names one connector; another connector never matches. Applicable restrictions

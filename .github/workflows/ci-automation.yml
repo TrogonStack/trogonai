@@ -40,11 +40,14 @@ permissions:
   contents: read
 
 jobs:
+  relay-verify:
+    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    with:
+      os: linux
+
   verify:
-    # Trusted runs go straight to the sunny-go self-hosted runners and wait for
-    # a slot there instead of in the organization's hosted queue. Python and
-    # Node come from mise. Fork pull requests and reruns stay hosted.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
+    needs: relay-verify
+    runs-on: ${{ needs.relay-verify.outputs.runner }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

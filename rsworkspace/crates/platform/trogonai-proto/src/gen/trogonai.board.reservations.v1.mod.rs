@@ -15,16 +15,6 @@ include!("trogonai.board.reservations.v1.events.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.reservations.v1.events.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.board.reservations.v1.events.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -41,33 +31,5 @@ pub mod __buffa {
         reg.register_json_any(super::__TRANSFER_CLAIM_SETTLED_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::ReservationEventView;
-#[doc(inline)]
-pub use self::__buffa::view::ReservationEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ReservedView;
-#[doc(inline)]
-pub use self::__buffa::view::ReservedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ReleasedView;
-#[doc(inline)]
-pub use self::__buffa::view::ReleasedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SharedView;
-#[doc(inline)]
-pub use self::__buffa::view::SharedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TransferClaimView;
-#[doc(inline)]
-pub use self::__buffa::view::TransferClaimOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TransferClaimAcquiredView;
-#[doc(inline)]
-pub use self::__buffa::view::TransferClaimAcquiredOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TransferClaimSettledView;
-#[doc(inline)]
-pub use self::__buffa::view::TransferClaimSettledOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

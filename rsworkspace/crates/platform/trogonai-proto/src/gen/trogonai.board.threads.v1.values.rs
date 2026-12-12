@@ -2378,8 +2378,6 @@ pub mod attachment {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::attachment::Source;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::attachment::Source as SourceView;
 }
 /// The bytes were uploaded to Board under the attachment id.
 #[derive(Clone, PartialEq, Default)]
@@ -6239,8 +6237,6 @@ pub mod connector_delivery {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::connector_delivery::Action;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::connector_delivery::Action as ActionView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -8925,8 +8921,6 @@ pub mod conversation_action {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::conversation_action::Action;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::conversation_action::Action as ActionView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -11209,8 +11203,6 @@ pub mod task_status {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::task_status::State;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::task_status::State as StateView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

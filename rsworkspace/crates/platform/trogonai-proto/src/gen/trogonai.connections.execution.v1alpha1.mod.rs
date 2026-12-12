@@ -16,17 +16,6 @@ include!("trogonai.connections.execution.v1alpha1.catalog_read.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.connections.execution.v1alpha1.receipt.__view.rs");
-        include!("trogonai.connections.execution.v1alpha1.catalog_read.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.connections.execution.v1alpha1.receipt.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -44,37 +33,5 @@ pub mod __buffa {
         reg.register_json_any(super::__CATALOG_READ_CLAIM_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::ExecutionAuthorityRefView;
-#[doc(inline)]
-pub use self::__buffa::view::ExecutionAuthorityRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ExecutionAuditReceiptView;
-#[doc(inline)]
-pub use self::__buffa::view::ExecutionAuditReceiptOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ExecutionCompletionView;
-#[doc(inline)]
-pub use self::__buffa::view::ExecutionCompletionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ExecutionReceiptView;
-#[doc(inline)]
-pub use self::__buffa::view::ExecutionReceiptOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ExecutionAuthorityRootView;
-#[doc(inline)]
-pub use self::__buffa::view::ExecutionAuthorityRootOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CompletionReservationView;
-#[doc(inline)]
-pub use self::__buffa::view::CompletionReservationOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CompletionBudgetView;
-#[doc(inline)]
-pub use self::__buffa::view::CompletionBudgetOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CatalogReadClaimView;
-#[doc(inline)]
-pub use self::__buffa::view::CatalogReadClaimOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

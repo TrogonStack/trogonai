@@ -847,8 +847,6 @@ pub mod credential_subject {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::credential_subject::Subject;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::credential_subject::Subject as SubjectView;
 }
 /// Identity-only connection association. Configuration pins are irrelevant to
 /// storage containment, but the custody project cannot be inferred from a bare

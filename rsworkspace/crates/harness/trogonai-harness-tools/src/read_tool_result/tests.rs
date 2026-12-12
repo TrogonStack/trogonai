@@ -86,6 +86,6 @@ fn a_call_that_is_not_a_call_says_which_part_is_wrong() {
 
 #[test]
 fn the_description_states_the_window_sizes_the_tool_applies() {
-    assert!(DESCRIPTION.contains(&format!("{} KiB when no count is given", READ_DEFAULT_BYTES / 1024)));
-    assert!(DESCRIPTION.contains(&format!("at most {} KiB per call", READ_MAX_BYTES / 1024)));
+    assert!(DESCRIPTION.contains(&format!("default {} KiB", READ_DEFAULT_BYTES / 1024)));
+    assert!(DESCRIPTION.contains(&format!("at most {} KiB)", READ_MAX_BYTES / 1024)));
 }

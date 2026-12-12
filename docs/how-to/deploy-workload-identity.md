@@ -552,6 +552,41 @@ candidate still needs validated live registration, durable platform activation
 acknowledgement and a final generation check. Issuer signing and native audit
 logs do not replace that gate.
 
+## Let the credential broker attest grant callers
+
+The credential broker signs a Workload Authorization Grant
+([ADR#0106](../adr/0106-workload-authorization-grants-roles.md)) only for a
+caller whose JWT-SVID attests the agent it asks for. Configure it with:
+
+- `SANDBOX_CREDENTIAL_BROKER_SPIFFE_ID` (flag `--spiffe-id`): the broker's own
+  SPIFFE ID. Agents request their JWT-SVID with this as the only audience. It
+  also names the trust domain of agent subjects and of the registrations read.
+  Unset, every grant request is refused.
+- `SPIFFE_ENDPOINT_SOCKET` (flag `--workload-api-socket`): the local SPIRE
+  agent's Workload API socket. The broker follows the `FetchJWTBundles` stream,
+  so key rotation needs no restart. Bundle files are not accepted. The bundles
+  stay trusted for 30 seconds after the stream is lost, then every grant is
+  refused until it returns. For agents in another trust domain, the broker's
+  own entry must federate with that domain.
+- `SANDBOX_CREDENTIAL_GRANT_REGISTRATIONS` (flag `--grant-registration`,
+  repeatable): comma-separated `tenant/project@recovery-fence` scopes. For each
+  scope, the broker reads the live registration snapshot the producer
+  publishes ([ADR#0098](../adr/0098-attested-workload-identity.md)). It reads
+  it every second and refuses a stream that is not the
+  provisioned profile, a stream recreated after startup, a delete or purge
+  marker, an expired snapshot and one that rolls back an accepted revision.
+  Any of these withdraws that scope until a good read. A recreated stream needs
+  a broker restart.
+
+The broker's NATS user may read only the live buckets it is configured with:
+`$JS.API.STREAM.INFO.KV_<bucket>` and `$JS.API.STREAM.MSG.GET.KV_<bucket>`.
+With a SPIFFE ID set, every broker connection requires TLS, so NATS must
+require TLS on every listener
+([ADR#0081](../adr/0081-nats-tls-by-default-and-operator-mode-admission.md)). A server that does not
+offer TLS refuses startup. Register each agent with `jwt_svid_include_jti` and
+a JWT-SVID TTL of 60 seconds or less. Accepted JWT-SVID IDs are held in memory,
+so run one broker replica. The Helm chart sets these from `workloadGrants`.
+
 ## Isolate live authority streams
 
 Use the [registration operations procedure](./operate-workload-registration.md)

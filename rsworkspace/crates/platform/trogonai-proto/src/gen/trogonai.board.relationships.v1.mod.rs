@@ -15,16 +15,6 @@ include!("trogonai.board.relationships.v1.events.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.relationships.v1.events.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.board.relationships.v1.events.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -44,45 +34,5 @@ pub mod __buffa {
         reg.register_json_any(super::__TRANSFER_EDGE_QUARANTINED_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::RelationshipEventView;
-#[doc(inline)]
-pub use self::__buffa::view::RelationshipEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RelocatedView;
-#[doc(inline)]
-pub use self::__buffa::view::RelocatedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RelatedAddedView;
-#[doc(inline)]
-pub use self::__buffa::view::RelatedAddedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RelatedRemovedView;
-#[doc(inline)]
-pub use self::__buffa::view::RelatedRemovedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ChildPlacedView;
-#[doc(inline)]
-pub use self::__buffa::view::ChildPlacedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ChildRemovedView;
-#[doc(inline)]
-pub use self::__buffa::view::ChildRemovedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DependencyAddedView;
-#[doc(inline)]
-pub use self::__buffa::view::DependencyAddedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DependencyRemovedView;
-#[doc(inline)]
-pub use self::__buffa::view::DependencyRemovedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TransferRelationshipDecisionView;
-#[doc(inline)]
-pub use self::__buffa::view::TransferRelationshipDecisionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TransferEdgeQuarantinedView;
-#[doc(inline)]
-pub use self::__buffa::view::TransferEdgeQuarantinedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

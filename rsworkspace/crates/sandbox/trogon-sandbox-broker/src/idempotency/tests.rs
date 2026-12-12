@@ -32,6 +32,7 @@ fn pending(tenant: &str, key: &str, id: &str) -> Result<LeaseRecord, Box<dyn std
         worker_id: Some(trogon_sandbox_contract::WorkerId::new("worker-a")?),
         quota_reservation: None,
         dispatch_attempt: Some(trogon_sandbox_contract::LeaseDispatchAttempt {
+            required_cpu_time_limit: Default::default(),
             epoch: None,
             id: trogon_sandbox_contract::DispatchAttemptId::new(format!("attempt-{id}"))?,
             idempotency_key: LeaseRequestKey::new(key)?,

@@ -943,8 +943,6 @@ pub mod acquisition_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::acquisition_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::acquisition_event::Event as EventView;
 }
 /// Genesis is appended under NoStream after live authorization and acknowledged
 /// operation audit. No custody read, cache lookup or provider effect precedes
@@ -2127,8 +2125,6 @@ pub mod acquisition_failure_record {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::acquisition_failure_record::Origin;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::acquisition_failure_record::Origin as OriginView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

@@ -262,6 +262,4 @@ pub mod hold_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::hold_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::hold_event::Event as EventView;
 }

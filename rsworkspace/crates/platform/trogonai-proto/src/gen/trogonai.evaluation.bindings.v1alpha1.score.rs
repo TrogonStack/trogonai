@@ -591,8 +591,6 @@ pub mod score {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::score::Value;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::score::Value as ValueView;
 }
 /// Why a judge did not decide, and the evidence it would still need. The judge
 /// gets one fetch round before it abstains, recorded in JudgeInputCoverage, so

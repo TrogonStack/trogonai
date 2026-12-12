@@ -246,16 +246,17 @@ fn spawn_process(workspace: &TempDir, config: &Path, ready: &Path) -> ChildGuard
     let directory = config.parent().expect("config directory");
     let stdout = std::fs::File::create(directory.join("stdout.log")).expect("stdout log");
     let stderr = std::fs::File::create(directory.join("stderr.log")).expect("stderr log");
-    let child = Command::new(env!("CARGO_BIN_EXE_trogon-key-custody"))
-        .arg("--config")
-        .arg(config)
-        .arg("--ready-file")
-        .arg(ready)
-        .current_dir(workspace.path())
-        .stdout(Stdio::from(stdout))
-        .stderr(Stdio::from(stderr))
-        .spawn()
-        .expect("spawn key custody process");
+    let child =
+        Command::new(std::path::absolute(env!("CARGO_BIN_EXE_trogon-key-custody")).expect("key custody binary path"))
+            .arg("--config")
+            .arg(config)
+            .arg("--ready-file")
+            .arg(ready)
+            .current_dir(workspace.path())
+            .stdout(Stdio::from(stdout))
+            .stderr(Stdio::from(stderr))
+            .spawn()
+            .expect("spawn key custody process");
     ChildGuard(child)
 }
 

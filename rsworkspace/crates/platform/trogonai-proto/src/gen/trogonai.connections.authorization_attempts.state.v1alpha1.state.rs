@@ -268,8 +268,6 @@ pub mod state {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::state::State;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::state::State as StateView;
 }
 /// The target, request, callback binding, capsule reference and expiry are fixed
 /// at genesis and never change (ADR#0094 Decision 1). The exchange origin is

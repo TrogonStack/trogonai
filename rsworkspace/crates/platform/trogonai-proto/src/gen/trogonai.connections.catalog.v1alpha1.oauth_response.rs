@@ -715,8 +715,6 @@ pub mod o_auth_bearer_type_source {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::o_auth_bearer_type_source::Source;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::o_auth_bearer_type_source::Source as SourceView;
 }
 /// The encoding is chosen by the release; the broker never tries both. Values
 /// are unsigned integral seconds. Negative, fractional, overflowing, nonfinite
@@ -1739,6 +1737,4 @@ pub mod omitted_access_expiry {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::omitted_access_expiry::Policy;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::omitted_access_expiry::Policy as PolicyView;
 }

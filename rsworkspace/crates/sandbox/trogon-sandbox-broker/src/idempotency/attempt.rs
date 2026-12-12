@@ -46,7 +46,8 @@ pub(super) fn validate_attempt_replacement(
         && record.worker_id == expected.worker_id
         && before.id == after.id
         && before.idempotency_key == after.idempotency_key
-        && before.accounting == after.accounting)
+        && before.accounting == after.accounting
+        && before.required_cpu_time_limit == after.required_cpu_time_limit)
     {
         return Err(IdempotencyStoreError::ReplacementChangesIdentity);
     }

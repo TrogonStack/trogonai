@@ -563,8 +563,6 @@ pub mod acquire_credential_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::acquire_credential_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::acquire_credential_response::Result as ResultView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -964,6 +962,4 @@ pub mod get_credential_acquisition_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::get_credential_acquisition_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::get_credential_acquisition_response::Result as ResultView;
 }

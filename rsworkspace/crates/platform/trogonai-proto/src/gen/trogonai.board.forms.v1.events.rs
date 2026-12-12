@@ -261,8 +261,6 @@ pub mod issue_form_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::issue_form_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::issue_form_event::Event as EventView;
 }
 /// IssueFormSaved records a create or edit. The form carries its new revision.
 #[derive(Clone, PartialEq, Default)]

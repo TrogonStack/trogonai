@@ -742,8 +742,6 @@ pub mod reactor_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::reactor_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::reactor_event::Event as EventView;
 }
 /// CommandIssued records the command a lane decided for a step before the
 /// reactor runs it. A reactor that restarts finds it and runs the same command

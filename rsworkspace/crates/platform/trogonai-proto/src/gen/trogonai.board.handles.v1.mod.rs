@@ -15,16 +15,6 @@ include!("trogonai.board.handles.v1.events.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.handles.v1.events.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.board.handles.v1.events.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -38,21 +28,5 @@ pub mod __buffa {
         reg.register_json_any(super::__HANDLE_OWNER_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::HandleEventView;
-#[doc(inline)]
-pub use self::__buffa::view::HandleEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::HandleReservedView;
-#[doc(inline)]
-pub use self::__buffa::view::HandleReservedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::HandleReleasedView;
-#[doc(inline)]
-pub use self::__buffa::view::HandleReleasedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::HandleOwnerView;
-#[doc(inline)]
-pub use self::__buffa::view::HandleOwnerOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

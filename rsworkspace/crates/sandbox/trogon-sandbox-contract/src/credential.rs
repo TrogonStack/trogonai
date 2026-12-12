@@ -46,5 +46,5 @@ pub use credential_transform::CredentialTransform;
 pub use git_credential_operation::GitCredentialOperation;
 pub use git_repository_url::{GitRepositoryUrl, GitRepositoryUrlError};
 pub use workload_grant_outcome::WorkloadGrantOutcome;
-pub use workload_grant_request::WorkloadGrantRequest;
+pub use workload_grant_request::{WORKLOAD_IDENTITY_HEADER, WorkloadGrantRequest};
 pub use workload_grant_response::WorkloadGrantResponse;

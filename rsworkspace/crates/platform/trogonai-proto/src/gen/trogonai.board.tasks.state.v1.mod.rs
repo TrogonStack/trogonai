@@ -15,11 +15,6 @@ include!("trogonai.board.tasks.state.v1.snapshots.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.tasks.state.v1.snapshots.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__TASK_GRAPH_STATE_SNAPSHOT_JSON_ANY);
@@ -27,17 +22,5 @@ pub mod __buffa {
         reg.register_json_any(super::__TASK_PLAN_STATE_SNAPSHOT_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::TaskGraphStateSnapshotView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskGraphStateSnapshotOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskReactorStateSnapshotView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskReactorStateSnapshotOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskPlanStateSnapshotView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskPlanStateSnapshotOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

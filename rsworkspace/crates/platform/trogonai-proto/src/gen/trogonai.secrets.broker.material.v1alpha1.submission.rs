@@ -919,10 +919,6 @@ pub mod static_credential_submission {
     pub use super::__buffa::oneof::static_credential_submission::Action;
     #[doc(inline)]
     pub use super::__buffa::oneof::static_credential_submission::Material;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::static_credential_submission::Action as ActionView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::static_credential_submission::Material as MaterialView;
 }
 /// The ciphertext encodes exactly one StaticCredentialSubmission.
 #[derive(Clone, PartialEq, Default)]

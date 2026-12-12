@@ -1306,6 +1306,4 @@ pub mod connection_grant_terms {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::connection_grant_terms::Holder;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::connection_grant_terms::Holder as HolderView;
 }

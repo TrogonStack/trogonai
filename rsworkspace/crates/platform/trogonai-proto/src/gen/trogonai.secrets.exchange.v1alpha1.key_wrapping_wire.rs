@@ -1348,8 +1348,6 @@ pub mod wrap_dek_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::wrap_dek_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::wrap_dek_response::Result as ResultView;
 }
 /// Complete immutable pair for the data owner's atomic persistence/CAS. A
 /// migration uses a fresh authorized KeyRef and retains its original operation
@@ -2190,8 +2188,6 @@ pub mod unwrap_dek_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::unwrap_dek_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::unwrap_dek_response::Result as ResultView;
 }
 /// EPHEMERAL INNER PLAINTEXT ONLY, delivered under the captured finite deadline.
 /// No reusable data-key cache is authorized by this wire. ADR#0083 sealing leases

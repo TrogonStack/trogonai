@@ -60,6 +60,7 @@ test('changes to what every package is linted with select the whole workspace', 
 test('main, ci:full and an unreadable history select the whole workspace', () => {
   const all = { packages: 'all', runTests: true };
   assert.deepEqual(scope({ files: [], event: 'push', fullLabel: false, workspaceRoot: tree }), all);
+  assert.deepEqual(scope({ files: [], event: 'merge_group', fullLabel: false, workspaceRoot: tree }), all);
   assert.deepEqual(pr(['README.md'], { fullLabel: true }), all);
   assert.deepEqual(pr(null), all);
 });

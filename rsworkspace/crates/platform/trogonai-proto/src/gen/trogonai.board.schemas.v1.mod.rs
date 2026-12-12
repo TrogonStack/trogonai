@@ -15,16 +15,6 @@ include!("trogonai.board.schemas.v1.events.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.schemas.v1.events.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.board.schemas.v1.events.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -38,21 +28,5 @@ pub mod __buffa {
         reg.register_json_any(super::__BOARD_SCHEMA_REGISTERED_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::SchemaEventView;
-#[doc(inline)]
-pub use self::__buffa::view::SchemaEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SchemaVersionRegisteredView;
-#[doc(inline)]
-pub use self::__buffa::view::SchemaVersionRegisteredOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::BoardSchemaEventView;
-#[doc(inline)]
-pub use self::__buffa::view::BoardSchemaEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::BoardSchemaRegisteredView;
-#[doc(inline)]
-pub use self::__buffa::view::BoardSchemaRegisteredOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

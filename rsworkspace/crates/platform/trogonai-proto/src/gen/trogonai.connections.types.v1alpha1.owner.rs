@@ -325,8 +325,6 @@ pub mod connection_owner {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::connection_owner::Owner;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::connection_owner::Owner as OwnerView;
 }
 /// The custody project is the owner, so project_id equals the custody
 /// ConnectionRef.resource_parent.project_id (ADR#0093 Decisions 1 and 2).

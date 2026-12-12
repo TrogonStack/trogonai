@@ -29,6 +29,7 @@ plugins:
     opt:
       - json=true
       - unknown_fields=false
+      - views=false
       - exclude_package=.buf.validate
       - exclude_package=.elixirpb
   - local: [.config/mise/lib/proto-plugin, protoc-gen-buffa-packaging]

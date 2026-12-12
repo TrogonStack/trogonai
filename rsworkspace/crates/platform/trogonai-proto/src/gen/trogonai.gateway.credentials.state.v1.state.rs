@@ -708,8 +708,6 @@ pub mod credential_state_snapshot {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::credential_state_snapshot::State;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::credential_state_snapshot::State as StateView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

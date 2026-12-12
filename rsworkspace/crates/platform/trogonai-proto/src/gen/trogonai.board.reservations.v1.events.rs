@@ -447,8 +447,6 @@ pub mod reservation_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::reservation_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::reservation_event::Event as EventView;
 }
 /// Reserved records the thread that owns the reservation key.
 #[derive(Clone, PartialEq, Default)]

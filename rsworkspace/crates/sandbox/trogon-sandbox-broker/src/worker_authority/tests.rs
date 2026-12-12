@@ -124,6 +124,9 @@ struct BrokenStore;
 
 #[async_trait]
 impl ActiveLeaseStore for BrokenStore {
+    async fn get_or_insert(&self, _: &LeaseRecord) -> Result<LeaseRecord, ActiveLeaseStoreError> {
+        Err(ActiveLeaseStoreError::nats(std::io::Error::other("kv unavailable")))
+    }
     async fn put(&self, _: &LeaseRecord) -> Result<(), ActiveLeaseStoreError> {
         Err(ActiveLeaseStoreError::nats(std::io::Error::other("kv unavailable")))
     }

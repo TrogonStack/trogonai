@@ -586,6 +586,4 @@ pub mod file_import_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::file_import_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::file_import_event::Event as EventView;
 }

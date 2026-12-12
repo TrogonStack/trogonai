@@ -1503,8 +1503,6 @@ pub mod close_stage {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::close_stage::Outcome;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::close_stage::Outcome as OutcomeView;
 }
 /// Establishes or advances the connection's live token set from a staged
 /// bundle, after ActivateConnection committed and custody re-sealed the bundle

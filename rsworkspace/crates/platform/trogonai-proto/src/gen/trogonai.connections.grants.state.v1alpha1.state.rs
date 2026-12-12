@@ -268,8 +268,6 @@ pub mod state {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::state::State;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::state::State as StateView;
 }
 /// Terms are copied from genesis and only expires_at moves, by renewal of an
 /// Activated grant. Revoked and Expired are terminal. A revocation reason is

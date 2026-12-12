@@ -10,7 +10,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail, ensure};
 use fs2::FileExt;
 use serde::Deserialize;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::{Mutex, OnceCell};
 use trogon_sandbox_actor_agent::BindLeaseRequest;
@@ -25,6 +25,12 @@ use crate::manifest::Manifest;
 use crate::snapshot_custody::{Capture, ColdDiskSnapshots, Store, private_dir};
 
 use crate::constants::LEASE_PREFIX;
+
+mod host_capture;
+#[cfg(test)]
+mod host_process_tests;
+pub(crate) mod host_publication;
+pub(crate) mod host_restore;
 
 pub struct DarwinRuntime {
     manifest: Manifest,
@@ -99,6 +105,11 @@ impl DarwinRuntime {
         self.manifest.guest()
     }
 
+    pub fn enforces_cpu_time_limit(&self) -> bool {
+        cfg!(any(target_os = "linux", target_os = "macos"))
+            && matches!(self.backend.get(), Some(crate::preflight::Backend::Wasmtime))
+    }
+
     pub fn supports_file_ops(&self) -> bool {
         self.manifest.structured_file_ops
     }
@@ -108,7 +119,10 @@ impl DarwinRuntime {
     }
 
     pub fn supports_cold_snapshots(&self) -> bool {
-        cfg!(all(target_os = "macos", target_arch = "aarch64")) && self.manifest.cold_disk_snapshots.is_some()
+        self.manifest.cold_disk_snapshots.is_some()
+            && (self.manifest.module.is_some()
+                && matches!(self.backend.get(), Some(crate::preflight::Backend::Wasmtime))
+                || self.manifest.module.is_none() && cfg!(all(target_os = "macos", target_arch = "aarch64")))
     }
 
     pub async fn delete_snapshot(
@@ -193,20 +207,21 @@ impl DarwinRuntime {
             }
             _ => None,
         };
-        self.backend().await?;
+        let backend = self.backend().await?;
         ensure!(
-            !payload
-                .request
-                .required_capabilities
-                .as_ref()
-                .is_some_and(|req| req.needs_cpu_time_limit.is_required()),
-            "native Darwin cannot guarantee a cumulative CPU time limit"
+            self.enforces_cpu_time_limit()
+                || !payload
+                    .request
+                    .required_capabilities
+                    .as_ref()
+                    .is_some_and(|req| req.needs_cpu_time_limit.is_required()),
+            "this execution backend cannot guarantee a cumulative CPU time limit"
         );
         let keys = LeaseCredentials::generate()?;
-        let dir = tempfile::Builder::new()
+        let mut dir = tempfile::Builder::new()
             .prefix(LEASE_PREFIX)
             .tempdir_in(&self.directory)?;
-        let lock = private_file(&dir.path().join("owner.lock"))?;
+        let mut lock = private_file(&dir.path().join("owner.lock"))?;
         FileExt::lock_shared(&lock)?;
         let control_disk = dir.path().join("boot-control.img");
         let mut disk = private_file(&control_disk)?;
@@ -229,14 +244,20 @@ impl DarwinRuntime {
                 .target
                 .as_ref()
                 .context("cold restore requires targeted dispatch")?;
-            self.snapshots.restore(
+            (dir, lock) = host_restore::Restore::new(
+                &self.snapshots,
                 &payload.request.tenant,
                 &target.worker_id,
                 reference,
                 &compatibility,
-                &restore_disk,
-            )?;
-            &restore_disk
+            )
+            .prepare(backend, dir, lock, stop)
+            .await?;
+            if m.module.is_some() {
+                &m.disk.path
+            } else {
+                &restore_disk
+            }
         } else {
             &m.disk.path
         };
@@ -281,6 +302,15 @@ impl DarwinRuntime {
             .arg(dir.path())
             .arg("--control-disk")
             .arg(control_disk);
+        if m.module.is_some() && matches!(spec.image(), SandboxImage::NativeSnapshot { .. }) {
+            host.arg("--disk-snapshot").arg(&restore_disk);
+        }
+        if let (Some(module), Some(digest)) = (&m.module, &m.packed_disk_digest) {
+            host.arg("--module")
+                .arg(&module.path)
+                .arg("--disk-sha256")
+                .arg(digest.hex());
+        }
         if resources.metal {
             host.arg("--metal");
         }
@@ -324,6 +354,7 @@ impl DarwinRuntime {
                 host.arg("--share-writable");
             }
         }
+        ensure!(!stop.is_cancelled(), "guest allocation cancelled");
         let mut child = host
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -331,12 +362,33 @@ impl DarwinRuntime {
             .kill_on_drop(true)
             .spawn()?;
         let stdout = child.stdout.take().context("host stdout missing")?;
+        let (outcome, cpu_stop) = tokio::sync::watch::channel(None);
         let mut process = HostProcess {
+            cpu_stop,
+            budget: None,
             child: Some(Arc::new(Mutex::new(child))),
             dir: Some(dir.keep()),
             lock: Some(lock),
             events: None,
         };
+        match crate::cpu_budget::supervise(
+            backend,
+            process.child.as_ref().context("guest host missing")?.clone(),
+            Duration::from_secs(u64::from(spec.cpu_seconds().get())),
+            outcome,
+        )
+        .await
+        {
+            Ok(budget) => process.budget = budget,
+            Err(error) => {
+                process
+                    .stop()
+                    .await
+                    .context("failed to reclaim unsupervised guest host")?;
+                return Err(error.context(crate::CpuStop::AccountingLost));
+            }
+        }
+        let startup_budget = process.capture_budget();
         let startup = async {
             let mut line = Vec::new();
             let mut events = BufReader::new(stdout);
@@ -412,6 +464,7 @@ impl DarwinRuntime {
                                 "guest does not support structured operations in its working directory"
                             );
                         }
+                        ensure!(!process.budget_ended(), "guest CPU supervision ended during bind");
                         return Ok(guest);
                     }
                     Err(e)
@@ -425,12 +478,16 @@ impl DarwinRuntime {
                 }
             }
         };
-        let bound = tokio::select! {
-            biased;
-            () = stop.cancelled() => Err(anyhow::anyhow!("guest allocation cancelled")),
-            result = tokio::time::timeout(Duration::from_secs(u64::from(m.startup_seconds.get())), startup) =>
-                result.context("guest failed to bind before its boot deadline").and_then(|v| v),
-        };
+        let bound = startup_budget
+            .run(async {
+                tokio::select! {
+                    biased;
+                    () = stop.cancelled() => Err(anyhow::anyhow!("guest allocation cancelled")),
+                    result = tokio::time::timeout(Duration::from_secs(u64::from(m.startup_seconds.get())), startup) =>
+                        result.context("guest failed to bind before its boot deadline").and_then(|v| v),
+                }
+            })
+            .await;
         match bound {
             Ok(control) => Ok(DarwinLease {
                 process,
@@ -464,6 +521,8 @@ fn private_file(path: &Path) -> io::Result<File> {
 }
 
 struct HostProcess {
+    cpu_stop: tokio::sync::watch::Receiver<Option<crate::CpuStop>>,
+    budget: Option<tokio::task::JoinHandle<()>>,
     child: Option<Arc<Mutex<Child>>>,
     dir: Option<PathBuf>,
     lock: Option<File>,
@@ -471,15 +530,29 @@ struct HostProcess {
 }
 
 impl HostProcess {
+    fn budget_ended(&self) -> bool {
+        self.budget.as_ref().is_some_and(tokio::task::JoinHandle::is_finished)
+    }
+    fn capture_budget(&self) -> crate::cpu_budget::CaptureBudget {
+        crate::cpu_budget::CaptureBudget::new(self.budget.as_ref().map(|_| self.cpu_stop.clone()))
+    }
     async fn stop(&mut self) -> Result<()> {
+        let supervised = self.budget.is_some();
         if let Some(child) = &self.child {
             let mut child = child.lock().await;
             drop(child.stdin.take());
-            let grace = Duration::from_secs(5);
+            let grace = if supervised {
+                Duration::from_millis(250)
+            } else {
+                Duration::from_secs(5)
+            };
             if tokio::time::timeout(grace, child.wait()).await.is_err() {
                 child.kill().await?;
             }
             child.wait().await?;
+        }
+        if let Some(task) = self.budget.take() {
+            task.abort();
         }
         self.child.take();
         if let Some(dir) = &self.dir {
@@ -493,6 +566,9 @@ impl HostProcess {
 
 impl Drop for HostProcess {
     fn drop(&mut self) {
+        if let Some(task) = self.budget.take() {
+            task.abort();
+        }
         if let Some(child) = self.child.take() {
             if let Ok(mut child) = child.try_lock() {
                 drop(child.stdin.take());
@@ -532,15 +608,17 @@ struct SnapshotSource {
     compatibility: String,
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-enum CaptureEvent {
-    SnapshotSaved { id: String },
-    SnapshotRefused { id: String, reason: String },
-}
-
 impl DarwinLease {
+    pub fn cpu_cleanup_required(&self) -> bool {
+        self.process.budget_ended()
+    }
+    pub fn cpu_stop(&self) -> Option<crate::CpuStop> {
+        (*self.process.cpu_stop.borrow())
+            .or_else(|| self.process.budget_ended().then_some(crate::CpuStop::AccountingLost))
+    }
     pub async fn snapshot(&mut self, name: &str) -> Result<NativeSnapshotReceipt> {
+        let budget = self.process.capture_budget();
+        budget.check()?;
         let source = self
             .capture
             .as_ref()
@@ -552,56 +630,21 @@ impl DarwinLease {
             name,
             source.compatibility.clone(),
         )?;
-        if let Some(receipt) = source.store.existing(&capture)? {
+        if let Some(receipt) = host_publication::existing(&source.store, &capture, &budget).await? {
             return Ok(receipt);
         }
-        let _gate = self.control.quiesce().await?;
+        let _gate = budget.run(self.control.quiesce()).await?;
         let id = capture.disk_id();
         let mut request =
             serde_json::to_vec(&crate::snapshot_request::SnapshotRequest::Snapshot { id, guest_synced: true })?;
         request.push(b'\n');
-        let mut child = self.process.child.as_ref().context("host exited")?.lock().await;
-        let stdin = child.stdin.as_mut().context("host command pipe closed")?;
+        let child = self.process.child.as_ref().context("host exited")?;
         let events = self.process.events.as_mut().context("host receipt pipe closed")?;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
-        tokio::time::timeout_at(deadline, async {
-            loop {
-                stdin.write_all(&request).await?;
-                loop {
-                    let mut line = Vec::new();
-                    (&mut *events).take(4097).read_until(b'\n', &mut line).await?;
-                    ensure!(
-                        line.len() <= 4096 && line.last() == Some(&b'\n'),
-                        "invalid host snapshot response"
-                    );
-                    match serde_json::from_slice::<CaptureEvent>(&line)? {
-                        CaptureEvent::SnapshotSaved { id: returned } if returned == id => {
-                            return Ok::<_, anyhow::Error>(());
-                        }
-                        CaptureEvent::SnapshotRefused { id: returned, reason } if returned == id => {
-                            if reason == "guest_busy" {
-                                break;
-                            }
-                            bail!("host refused cold disk capture: {reason}");
-                        }
-                        _ => continue,
-                    }
-                }
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-        })
-        .await
-        .context("cold disk capture deadline elapsed")??;
+        host_capture::request(child, events, id, &request, &budget, deadline).await?;
+        budget.check()?;
         let path = source.staging.join(format!("{id}.img"));
-        let (store, policy) = (source.store.clone(), source.policy);
-        tokio::task::spawn_blocking(move || {
-            let receipt = store.publish(capture, &path, policy);
-            let cleanup = std::fs::remove_file(path);
-            let receipt = receipt?;
-            cleanup?;
-            Ok(receipt)
-        })
-        .await?
+        host_publication::publish(source.store.clone(), capture, path, source.policy, &budget).await
     }
     pub fn control(&self) -> &GuestControl {
         &self.control

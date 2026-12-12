@@ -264,8 +264,6 @@ pub mod state {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::state::State;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::state::State as StateView;
 }
 /// Resource parent, origin, connector and issuer are copied from genesis and
 /// the kind from activation; a rotation replaces only the SecretRef of its

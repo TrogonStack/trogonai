@@ -15,11 +15,6 @@ include!("trogonai.board.threads.state.v1.state.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.threads.state.v1.state.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__THREAD_STATE_SNAPSHOT_JSON_ANY);
@@ -28,21 +23,5 @@ pub mod __buffa {
         reg.register_json_any(super::__RECEIPT_ENTRY_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::ThreadStateSnapshotView;
-#[doc(inline)]
-pub use self::__buffa::view::ThreadStateSnapshotOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::MessageEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::MessageEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ActorReceiptsView;
-#[doc(inline)]
-pub use self::__buffa::view::ActorReceiptsOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ReceiptEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::ReceiptEntryOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

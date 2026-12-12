@@ -1360,6 +1360,4 @@ pub mod key_backend_health {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::key_backend_health::Status;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::key_backend_health::Status as StatusView;
 }

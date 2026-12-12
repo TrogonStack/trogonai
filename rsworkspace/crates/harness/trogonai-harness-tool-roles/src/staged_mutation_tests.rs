@@ -325,6 +325,25 @@ async fn an_approved_edit_replaces_the_previewed_text() {
     assert_eq!(session.roots.read("notes.txt"), "one 2 three");
 }
 
+#[tokio::test]
+async fn an_approved_multi_edit_commits_every_replacement_in_order() {
+    let Some(session) = Serving::new().await else {
+        return;
+    };
+    session.roots.write("notes.txt", "one two three");
+    let lease = session.lease(
+        "edit_file",
+        &serde_json::json!({"path":"notes.txt","edits":[
+            {"old_string":"one","new_string":"1"},
+            {"old_string":"three","new_string":"3"},
+        ]}),
+    );
+
+    commit(&lease).await.expect("the approved edits commit");
+
+    assert_eq!(session.roots.read("notes.txt"), "1 two 3");
+}
+
 /// A file as large as the native preparation takes, short of its bound.
 fn twelve_mebibytes() -> String {
     let mut text = "a".repeat(12 * 1024 * 1024);

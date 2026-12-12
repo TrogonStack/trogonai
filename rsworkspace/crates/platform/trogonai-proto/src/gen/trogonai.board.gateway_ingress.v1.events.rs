@@ -386,8 +386,6 @@ pub mod provider_location {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::provider_location::Location;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::provider_location::Location as LocationView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -884,8 +882,6 @@ pub mod gateway_binding_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::gateway_binding_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::gateway_binding_event::Event as EventView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -1752,8 +1748,6 @@ pub mod gateway_ingress_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::gateway_ingress_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::gateway_ingress_event::Event as EventView;
 }
 /// GatewayDeliveryHeader is one header of the original gateway delivery.
 #[derive(Clone, PartialEq, Default)]

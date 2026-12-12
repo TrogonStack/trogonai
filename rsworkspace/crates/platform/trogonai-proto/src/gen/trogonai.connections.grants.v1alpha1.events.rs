@@ -458,8 +458,6 @@ pub mod connection_grant_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::connection_grant_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::connection_grant_event::Event as EventView;
 }
 /// Genesis, written under NoStream. Fixes every term of the grant.
 #[derive(Clone, PartialEq, Default)]

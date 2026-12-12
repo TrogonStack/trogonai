@@ -26,13 +26,17 @@ permissions:
   contents: read
 
 jobs:
-  # Trusted runs send both jobs straight to the sunny-go self-hosted runners,
-  # where they wait for a slot instead of in the organization's hosted queue,
-  # the bottleneck on the Free plan. Neither needs sudo, apt or a Docker
-  # daemon. Fork pull requests stay hosted.
+  relay-ratchets:
+    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    with:
+      os: linux
+
+  # Both jobs finish in a couple of minutes, so they take hosted runners and
+  # never wait behind a Bazel verify for a self-hosted slot.
   ratchets:
     name: File size and ignored-test ratchets
-    runs-on: &trusted-runner ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
+    needs: relay-ratchets
+    runs-on: ${{ needs.relay-ratchets.outputs.runner }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,9 +55,15 @@ jobs:
       - name: Ignored-test inventory is current
         run: mise run --skip-tools github:workflows:ci-sandbox-ratchets:ignored-tests
 
+  relay-substrate-bindings:
+    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    with:
+      os: linux
+
   substrate-bindings:
     name: Substrate worker bindings are current
-    runs-on: *trusted-runner
+    needs: relay-substrate-bindings
+    runs-on: ${{ needs.relay-substrate-bindings.outputs.runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

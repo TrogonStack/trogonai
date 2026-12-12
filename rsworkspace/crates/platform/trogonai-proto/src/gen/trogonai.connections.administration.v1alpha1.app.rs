@@ -785,8 +785,6 @@ pub mod rotate_app_registration_credential {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::rotate_app_registration_credential::Replacement;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::rotate_app_registration_credential::Replacement as ReplacementView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize)]
@@ -1365,8 +1363,6 @@ pub mod update_provider_app_request {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::update_provider_app_request::Change;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::update_provider_app_request::Change as ChangeView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

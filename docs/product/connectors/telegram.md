@@ -6,8 +6,8 @@ connector:
   category: Communication
   icon: telegram
   capabilities:
-    events: available
-    channel: available
+    events: public_preview
+    channel: public_preview
 ---
 
 <ConnectorHeader />

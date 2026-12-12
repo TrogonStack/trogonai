@@ -16,17 +16,6 @@ include!("trogonai.board.artifacts.v1.events.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.artifacts.v1.values.__view.rs");
-        include!("trogonai.board.artifacts.v1.events.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.board.artifacts.v1.events.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -48,53 +37,5 @@ pub mod __buffa {
         reg.register_json_any(super::__ARTIFACT_TRANSFER_RELEASED_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::NewArtifactView;
-#[doc(inline)]
-pub use self::__buffa::view::NewArtifactOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactMediaView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactMediaOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::UploadView;
-#[doc(inline)]
-pub use self::__buffa::view::UploadOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactReceiptView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactReceiptOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskOutputReceiptView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskOutputReceiptOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactEventView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactOutcomeView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactOutcomeOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DeletedArtifactView;
-#[doc(inline)]
-pub use self::__buffa::view::DeletedArtifactOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::MovedArtifactView;
-#[doc(inline)]
-pub use self::__buffa::view::MovedArtifactOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactTransferFencedView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactTransferFencedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactTransferReleasedView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactTransferReleasedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

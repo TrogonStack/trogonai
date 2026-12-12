@@ -153,11 +153,10 @@ fn forbidden_quota_text_does_not_become_a_retryable_quota_refusal() {
     assert!(result.rejected_the_credential());
 }
 
-#[test]
-fn basic_agent_returns_quota_refusal_without_resending() {
-    let transport = Arc::new(
-        ScriptedTransport::new().answering(ScriptedReply::new(429).body(br#"{"error":{"code":"insufficient_quota"}}"#)),
-    );
+/// Runs one prompt against a gateway answering `reply`, and answers how the
+/// run ended and how many requests it sent.
+fn run_agent(reply: ScriptedReply) -> (Result<trogonai_harness_agent::TurnReport, AgentError>, usize) {
+    let transport = Arc::new(ScriptedTransport::new().answering(reply));
     let provider = Arc::new(GatewayProvider::new(
         transport.clone(),
         Credential::new("quota-fixture-secret").unwrap(),
@@ -179,11 +178,46 @@ fn basic_agent_returns_quota_refusal_without_resending() {
         tool_result_store: None,
     };
     let result = block_on(agent.run(vec![Message::user("hello")], &context, |_| {}));
-    assert!(matches!(
-        result,
-        Err(AgentError::Provider(
-            trogonai_harness_contracts::ProviderError::QuotaExhausted
-        ))
-    ));
-    assert_eq!(transport.sent().len(), 1);
+    (result, transport.sent().len())
+}
+
+fn assert_quota_refusal_without_resending(reply: ScriptedReply, shape: &str) {
+    let (result, sent) = run_agent(reply);
+    assert!(
+        matches!(
+            result,
+            Err(AgentError::Provider(
+                trogonai_harness_contracts::ProviderError::QuotaExhausted
+            ))
+        ),
+        "{shape}: {result:?}"
+    );
+    assert_eq!(sent, 1, "{shape}");
+}
+
+/// The error objects a provider sends when no wait will clear the refusal.
+const QUOTA_ERRORS: &[&str] = &[
+    r#"{"code":"insufficient_quota"}"#,
+    r#"{"type":"insufficient_quota","code":"credit_balance_exhausted"}"#,
+    r#"{"code":"organization_spend_limit_exceeded"}"#,
+    r#"{"type":"rate_limit_error","details":{"error_code":"enforced_spend_limit_reached"}}"#,
+    r#"{"type":"rate_limit_error","details":{"error_code":"linked_organization_spend_limit_reached"}}"#,
+];
+
+#[test]
+fn basic_agent_returns_quota_refusal_without_resending() {
+    for error in QUOTA_ERRORS {
+        let body = format!(r#"{{"type":"error","error":{error}}}"#);
+        assert_quota_refusal_without_resending(ScriptedReply::new(429).body(body.as_bytes()), error);
+    }
+}
+
+#[test]
+fn a_quota_refusal_inside_an_open_stream_ends_the_turn_as_the_http_refusal_does() {
+    for error in QUOTA_ERRORS {
+        let wire = format!(
+            "data: {{\"type\":\"error\",\"error\":{error}}}\n\ndata: {{\"type\":\"finish\",\"finishReason\":{{\"unified\":\"error\"}}}}\n\n"
+        );
+        assert_quota_refusal_without_resending(ScriptedReply::new(200).body(wire.as_bytes()), error);
+    }
 }

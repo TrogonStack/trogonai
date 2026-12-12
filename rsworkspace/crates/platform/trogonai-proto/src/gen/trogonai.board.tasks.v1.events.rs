@@ -380,8 +380,6 @@ pub mod task_claim_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::task_claim_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::task_claim_event::Event as EventView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -1342,8 +1340,6 @@ pub mod task_graph_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::task_graph_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::task_graph_event::Event as EventView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -2146,8 +2142,6 @@ pub mod task_plan_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::task_plan_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::task_plan_event::Event as EventView;
 }
 /// The idempotency receipt of one task plan: the request fingerprint and the
 /// thread ids generated for it, so a retry with the same key creates the same threads.
@@ -2688,8 +2682,6 @@ pub mod task_reactor_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::task_reactor_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::task_reactor_event::Event as EventView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

@@ -1127,8 +1127,6 @@ pub mod api_destination {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::api_destination::Authentication;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::api_destination::Authentication as AuthenticationView;
 }
 /// Places one access credential on a request. Role existence, its selected
 /// authentication method and compatible credential kind are checked at publish
@@ -1527,8 +1525,6 @@ pub mod credential_injection {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::credential_injection::Placement;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::credential_injection::Placement as PlacementView;
 }
 /// A lower-case HTTP field name and a public constant scheme prefix. Neither
 /// field may contain a credential or personal data. The value is prefix plus

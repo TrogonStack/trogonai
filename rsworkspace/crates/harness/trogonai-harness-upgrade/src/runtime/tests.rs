@@ -44,7 +44,7 @@ fn a_newer_target_reports_that_it_was_installed() {
 
 #[test]
 fn an_older_stable_target_is_reported_as_nothing_to_do_not_as_a_downgrade() {
-    let target = Target::stable("v0.0.1").expect("a target");
+    let target = Target::stable("0.0.1").expect("a target");
 
     let result = complete_run_result(
         &running("0.0.2"),

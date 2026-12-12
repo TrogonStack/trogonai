@@ -1009,6 +1009,4 @@ pub mod provider_key_locator {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::provider_key_locator::Provider;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::provider_key_locator::Provider as ProviderView;
 }

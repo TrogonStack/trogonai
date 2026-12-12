@@ -243,7 +243,7 @@ impl Agent {
                 // loop only forwards them for progress display.
                 StreamEvent::ToolCallStarted { .. } | StreamEvent::ToolArguments { .. } => {}
                 StreamEvent::Finished(outcome) => {
-                    finished = Some(*outcome);
+                    finished = Some(crate::gateway_step::quota_refused_in_stream(*outcome)?);
                     break;
                 }
             }

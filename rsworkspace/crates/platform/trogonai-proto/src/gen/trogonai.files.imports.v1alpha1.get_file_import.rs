@@ -659,8 +659,6 @@ pub mod file_import_status {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::file_import_status::Kind;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::file_import_status::Kind as KindView;
 }
 /// The latest attempt is open.
 #[derive(Clone, PartialEq, Default)]

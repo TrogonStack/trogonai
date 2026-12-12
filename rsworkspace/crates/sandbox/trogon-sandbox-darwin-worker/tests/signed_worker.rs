@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+#[path = "support/wasm_fixture/mod.rs"]
+mod wasm_fixture;
 use trogon_sandbox_protocol::terminal_receipt::{TerminalQuery, TerminalReason, TerminalReceipt, TerminalTrust};
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 #[path = "support/public_stack.rs"]
@@ -320,7 +322,9 @@ fn validate_test_max_leases(dir: &Path) -> Result<()> {
             "invalid test capacity accepted"
         );
     }
-    let invalid = parse_test_max_leases(Some(OsStr::new("65536"))).unwrap_err();
+    let Err(invalid) = parse_test_max_leases(Some(OsStr::new("65536"))) else {
+        anyhow::bail!("invalid test capacity accepted");
+    };
     ensure!(
         std::error::Error::source(&invalid).is_some_and(|source| source.is::<std::num::ParseIntError>()),
         "test capacity lost typed parse error"
@@ -391,6 +395,11 @@ async fn signed_worker() -> Result<()> {
         None => fixture_manifest(dir)?,
     };
     let manifest_json: Value = serde_json::from_reader(File::open(&manifest)?)?;
+    wasm_fixture::verify_module(
+        &manifest_json,
+        first_party,
+        SystemEnv.var_os("SANDBOX_ARM64_CORE").as_deref(),
+    )?;
     let managed_slots = SystemEnv
         .var_os("TROGON_SANDBOX_TEST_MANAGED_WORKSPACE_SLOTS_CONFIG")
         .map(PathBuf::from);
@@ -447,6 +456,7 @@ async fn signed_worker() -> Result<()> {
         .arg(worker.as_str())
         .arg("--terminal-signer-file")
         .arg(key_config.path())
+        .env_remove("TROGON_SANDBOX_WASM_BOOT_DIAGNOSTICS")
         .env("SANDBOX_WORKER_AUTHORITY", "off")
         .env("TROGON_SANDBOX_TEST_BOOT_GATE", dir.join("boot-delay"))
         .env("SANDBOX_DISPATCH_VERIFY", "require")
@@ -691,6 +701,7 @@ async fn restart_cleanup_scope(
         .arg(worker.as_str())
         .arg("--terminal-signer-file")
         .arg(terminal_signer)
+        .env_remove("TROGON_SANDBOX_WASM_BOOT_DIAGNOSTICS")
         .env("SANDBOX_WORKER_AUTHORITY", "off")
         .env("SANDBOX_DISPATCH_VERIFY", "require")
         .env("SANDBOX_FENCE_EPOCH", "require")

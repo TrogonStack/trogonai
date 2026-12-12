@@ -50,7 +50,7 @@ fn mcp_configuration(profile: &Profile) -> std::path::PathBuf {
         profile.home().join(".trogonai-agent/mcp.json"),
         json!({"mcp":{"wire":{
             "command":"/usr/bin/python3",
-            "args":["-I","-S",stale_tool_scenarios::fixture(),"stdio-mutable",wire],
+            "args":["-I","-S",stale_tool_scenarios::fixture(),"stdio-mutable-large",wire],
             "required":true
         }}})
         .to_string(),
@@ -71,6 +71,14 @@ fn full_access(profile: &Profile) {
     let path = profile.home().join(".trogonai-agent/settings.json");
     let mut settings: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     settings["permission_mode"] = json!("yolo");
+    std::fs::write(path, settings.to_string()).unwrap();
+}
+
+/// Leaves the fixture's MCP tools behind search, so a tool is registered only once selected.
+fn defer_mcp_tools(profile: &Profile) {
+    let path = profile.home().join(".trogonai-agent/settings.json");
+    let mut settings: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    settings["context_limits"] = json!({"mcp_upfront_schema_bytes": 0});
     std::fs::write(path, settings.to_string()).unwrap();
 }
 
@@ -102,6 +110,7 @@ fn a_fresh_native_resume_registers_a_remembered_tool_before_its_first_call() {
         Reply::Text("RESUME_WORKER_DONE"),
     ]);
     let profile = stale_tool_scenarios::prepared_profile("resume-worker-ready", &provider);
+    defer_mcp_tools(&profile);
     provider.retain_requests(&profile);
     let wire = mcp_configuration(&profile);
     let first_deadline = Instant::now() + Duration::from_secs(30);
@@ -130,13 +139,13 @@ fn a_fresh_native_resume_registers_a_remembered_tool_before_its_first_call() {
 
     let requests = provider.requests();
     assert_eq!(requests.len(), 5);
-    assert!(
-        !requests[3]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|tool| tool["function"]["name"] == "mcp_wire_echo_0")
-    );
+    let resumed_tools: Vec<_> = requests[3]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .collect();
+    assert!(!resumed_tools.contains(&"mcp_wire_echo_0"), "{resumed_tools:?}");
     let answer = pty_harness::tool_result(&requests[4], "first-after-resume");
     assert!(answer.contains("executed-variant-0"), "{answer}");
     assert_eq!(stale_tool_scenarios::executions(&wire).len(), 2);

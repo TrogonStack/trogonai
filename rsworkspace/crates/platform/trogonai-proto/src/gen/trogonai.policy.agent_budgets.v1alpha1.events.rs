@@ -328,6 +328,4 @@ pub mod agent_budget_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::agent_budget_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::agent_budget_event::Event as EventView;
 }

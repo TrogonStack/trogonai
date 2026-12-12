@@ -15,16 +15,6 @@ include!("trogonai.gateway.credentials.state.v1.state.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.gateway.credentials.state.v1.state.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.gateway.credentials.state.v1.state.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -44,45 +34,5 @@ pub mod __buffa {
         reg.register_json_any(super::__CLEANUP_FAILED_CREDENTIAL_STATE_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::CredentialStateSnapshotView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialStateSnapshotOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialMissingStateView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialMissingStateOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PendingCredentialWriteStateView;
-#[doc(inline)]
-pub use self::__buffa::view::PendingCredentialWriteStateOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ActiveCredentialStateView;
-#[doc(inline)]
-pub use self::__buffa::view::ActiveCredentialStateOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FailedCredentialWriteStateView;
-#[doc(inline)]
-pub use self::__buffa::view::FailedCredentialWriteStateOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RotationPendingCredentialStateView;
-#[doc(inline)]
-pub use self::__buffa::view::RotationPendingCredentialStateOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RevokedCredentialStateView;
-#[doc(inline)]
-pub use self::__buffa::view::RevokedCredentialStateOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DestroyRequestedCredentialStateView;
-#[doc(inline)]
-pub use self::__buffa::view::DestroyRequestedCredentialStateOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DestroyedCredentialStateView;
-#[doc(inline)]
-pub use self::__buffa::view::DestroyedCredentialStateOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CleanupFailedCredentialStateView;
-#[doc(inline)]
-pub use self::__buffa::view::CleanupFailedCredentialStateOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

@@ -203,8 +203,6 @@ pub mod dead_letter_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::dead_letter_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::dead_letter_event::Event as EventView;
 }
 /// DeliveryDeadLettered records that one watcher delivery exhausted its retries.
 #[derive(Clone, PartialEq, Default)]

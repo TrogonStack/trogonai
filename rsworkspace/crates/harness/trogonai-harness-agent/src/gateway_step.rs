@@ -15,7 +15,7 @@ use trogonai_harness_gateway::capabilities::Capabilities;
 use trogonai_harness_gateway::{CallOrigin, HttpStatus, TracedNetworkCall};
 use trogonai_harness_host::{CancelToken, Clock};
 use trogonai_harness_text::boundary::prefix_by_bytes;
-use trogonai_harness_types::completion::{Disposition, ProviderCompletion};
+use trogonai_harness_types::completion::{Disposition, ProviderCompletion, ProviderFailureCause};
 use trogonai_harness_types::memory::{StoredOutput, ToolResultMemory};
 use trogonai_harness_types::{FinishReason, Message, ModelFailureDiagnostic, TokenCount, ToolName, TurnTokens};
 
@@ -244,7 +244,9 @@ pub async fn stream_gateway_completion(
         clock: step.telemetry.is_some().then_some(step.clock),
         at: None,
     };
-    let outcome = drive(provider, request, step.cancel, step.interrupt, &mut timed).await;
+    let outcome = drive(provider, request, step.cancel, step.interrupt, &mut timed)
+        .await
+        .and_then(quota_refused_in_stream);
     let first_output_at = timed.at;
     let error = match outcome {
         Ok(completion) => {
@@ -288,6 +290,17 @@ pub async fn stream_gateway_completion(
         error,
         metric: Box::new(metric),
     })
+}
+
+/// A stream the provider ended on a spend cap is the same refusal as a 429
+/// quota body, so it settles as that error and the turn ends the same way
+/// whichever way the refusal arrived.
+pub(crate) fn quota_refused_in_stream(completion: ProviderCompletion) -> Result<ProviderCompletion, ProviderError> {
+    if completion.provider_failure_cause == Some(ProviderFailureCause::QuotaExhausted) {
+        Err(ProviderError::QuotaExhausted)
+    } else {
+        Ok(completion)
+    }
 }
 
 /// Drives one provider stream to its settled completion.

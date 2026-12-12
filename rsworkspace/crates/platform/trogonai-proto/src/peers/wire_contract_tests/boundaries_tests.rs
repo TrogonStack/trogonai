@@ -1,7 +1,6 @@
 use std::fmt::Debug;
 
-use buffa::bytes::Bytes;
-use buffa::{DecodeError, DecodeOptions, Enumeration, HasMessageView, Message};
+use buffa::{DecodeError, DecodeOptions, Enumeration, Message};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -9,7 +8,7 @@ use serde_json::json;
 use super::{assert_json_codec, assert_malformed, assert_wire_codec, fixtures};
 use crate::peers::{state_v1alpha1 as state, v1alpha1 as proto};
 
-fn field_contract<M: Message + HasMessageView>(length_delimited: &[u8], varints: &[u8], nested: &[u8]) {
+fn field_contract<M: Message>(length_delimited: &[u8], varints: &[u8], nested: &[u8]) {
     assert_malformed::<M>(&[0], DecodeError::InvalidFieldNumber);
     for (expected, fields) in [(2_u8, length_delimited), (0, varints)] {
         let actual = if expected == 2 { 0 } else { 2 };
@@ -92,23 +91,14 @@ fn peer_rpc_inputs_and_replies_share_strict_field_and_nested_decoding() {
     field_contract::<proto::AcknowledgeBatchResponse>(&[1], &[], &[1]);
 }
 
-fn collection_limit<M: Message + HasMessageView>(wire: &[u8]) {
+fn collection_limit<M: Message>(wire: &[u8]) {
     let forbidden = DecodeOptions::new().with_element_memory_limit(0);
     assert_eq!(
         forbidden.decode_from_slice::<M>(wire).err(),
         Some(DecodeError::ElementMemoryLimitExceeded)
     );
-    assert_eq!(
-        M::decode_view_with_options(wire, &forbidden).err(),
-        Some(DecodeError::ElementMemoryLimitExceeded)
-    );
-    assert_eq!(
-        M::decode_view_handle_with_options(Bytes::copy_from_slice(wire), &forbidden).err(),
-        Some(DecodeError::ElementMemoryLimitExceeded)
-    );
     let allowed = DecodeOptions::new().with_element_memory_limit(4096);
     assert!(allowed.decode_from_slice::<M>(wire).is_ok());
-    assert!(M::decode_view_with_options(wire, &allowed).is_ok());
 }
 
 #[test]

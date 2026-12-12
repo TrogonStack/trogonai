@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use clap::Parser;
 use clap::error::ContextKind;
+use tokio_util::sync::CancellationToken;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_credential_broker::{BrokerArgs, BrokerRunError, FenceMode};
 
@@ -40,7 +41,7 @@ fn an_invalid_key_or_mode_is_rejected() {
 #[tokio::test]
 async fn connecting_to_a_closed_port_fails() -> Result<(), Box<dyn Error>> {
     let args = parse(&["--nats-url", "nats://127.0.0.1:1"])?;
-    let result = tokio::time::timeout(Duration::from_secs(20), args.connect()).await?;
+    let result = tokio::time::timeout(Duration::from_secs(20), args.connect(&CancellationToken::new())).await?;
     assert!(matches!(result, Err(BrokerRunError::Connect(_))));
     Ok(())
 }
@@ -76,5 +77,94 @@ fn a_rejected_kms_key_is_not_echoed_in_the_error() -> Result<(), Box<dyn Error>>
         let rendered = err.to_string();
         assert!(!rendered.contains(key), "{rendered}");
     }
+    Ok(())
+}
+
+#[test]
+fn workload_grants_need_the_spiffe_id_socket_and_registrations_together() -> Result<(), Box<dyn Error>> {
+    let args = parse(&[
+        "--spiffe-id",
+        "spiffe://trogon.test/credential-broker",
+        "--workload-api-socket",
+        "unix:///run/spire/agent-sockets/api.sock",
+        "--grant-registration",
+        "acme/tickets@3,globex/tickets@1",
+    ])?;
+    let scopes: Vec<_> = args
+        .grant_registrations
+        .iter()
+        .map(|scope| (scope.tenant(), scope.project(), scope.recovery_fence().get()))
+        .collect();
+    assert_eq!(scopes, [("acme", "tickets", 3), ("globex", "tickets", 1)]);
+    assert!(parse(&["--spiffe-id", "spiffe://trogon.test/credential-broker"]).is_err());
+    assert!(parse(&["--grant-registration", "acme/tickets@1"]).is_err());
+    Ok(())
+}
+
+#[test]
+fn a_malformed_grant_setting_is_rejected() {
+    let with = |socket: &str, scope: &str| {
+        parse(&[
+            "--spiffe-id",
+            "spiffe://trogon.test/credential-broker",
+            "--workload-api-socket",
+            socket,
+            "--grant-registration",
+            scope,
+        ])
+    };
+    assert!(with("unix:///run/api.sock", "acme/tickets@1").is_ok());
+    assert!(with("tcp://127.0.0.1:1", "acme/tickets@1").is_err());
+    for scope in ["acme/tickets", "acme@1", "acme/tickets@0", "/tickets@1", "acme/a/b@1"] {
+        assert!(with("unix:///run/api.sock", scope).is_err(), "{scope}");
+    }
+    assert!(
+        parse(&[
+            "--spiffe-id",
+            "not-a-spiffe-id",
+            "--workload-api-socket",
+            "unix:///run/api.sock",
+            "--grant-registration",
+            "acme/tickets@1",
+        ])
+        .is_err()
+    );
+}
+
+#[tokio::test]
+async fn a_broker_that_signs_grants_refuses_plaintext_nats() -> Result<(), Box<dyn Error>> {
+    let server = JetStreamTestServer::start().await;
+    let args = parse(&[
+        "--nats-url",
+        server.address(),
+        "--spiffe-id",
+        "spiffe://trogon.test/credential-broker",
+        "--workload-api-socket",
+        "unix:///run/spire/agent-sockets/api.sock",
+        "--grant-registration",
+        "acme/tickets@1",
+    ])?;
+    let result = tokio::time::timeout(Duration::from_secs(20), args.connect(&CancellationToken::new())).await?;
+    assert!(matches!(result, Err(BrokerRunError::Connect(_))));
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_scope_with_two_recovery_fences_is_refused_before_connecting() -> Result<(), Box<dyn Error>> {
+    let args = parse(&[
+        "--nats-url",
+        "tls://127.0.0.1:1",
+        "--spiffe-id",
+        "spiffe://trogon.test/credential-broker",
+        "--workload-api-socket",
+        "unix:///run/spire/agent-sockets/api.sock",
+        "--grant-registration",
+        "acme/tickets@1,acme/billing@1,acme/tickets@2",
+    ])?;
+    let result = args.connect(&CancellationToken::new()).await;
+    assert!(matches!(
+        result,
+        Err(BrokerRunError::DuplicateGrantRegistration { tenant, project }) if tenant == "acme" && project == "tickets"
+    ));
     Ok(())
 }

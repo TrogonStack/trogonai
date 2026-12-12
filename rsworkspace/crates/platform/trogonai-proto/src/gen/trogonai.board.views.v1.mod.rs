@@ -16,17 +16,6 @@ include!("trogonai.board.views.v1.events.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.views.v1.values.__view.rs");
-        include!("trogonai.board.views.v1.events.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.board.views.v1.events.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -44,37 +33,5 @@ pub mod __buffa {
         reg.register_json_any(super::__VIEW_PINS_REPLACED_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::SavedViewView;
-#[doc(inline)]
-pub use self::__buffa::view::SavedViewOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ViewSpecView;
-#[doc(inline)]
-pub use self::__buffa::view::ViewSpecOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ViewPinView;
-#[doc(inline)]
-pub use self::__buffa::view::ViewPinOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ViewCatalogView;
-#[doc(inline)]
-pub use self::__buffa::view::ViewCatalogOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ViewCatalogEventView;
-#[doc(inline)]
-pub use self::__buffa::view::ViewCatalogEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ViewSavedView;
-#[doc(inline)]
-pub use self::__buffa::view::ViewSavedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ViewRemovedView;
-#[doc(inline)]
-pub use self::__buffa::view::ViewRemovedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ViewPinsReplacedView;
-#[doc(inline)]
-pub use self::__buffa::view::ViewPinsReplacedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

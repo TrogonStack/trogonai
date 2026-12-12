@@ -476,6 +476,4 @@ pub mod tool_definition_parent {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::tool_definition_parent::Scope;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::tool_definition_parent::Scope as ScopeView;
 }

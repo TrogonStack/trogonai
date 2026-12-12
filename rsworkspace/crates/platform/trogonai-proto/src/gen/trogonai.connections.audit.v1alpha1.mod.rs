@@ -16,17 +16,6 @@ include!("trogonai.connections.audit.v1alpha1.audit_fact.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.connections.audit.v1alpha1.budget.__view.rs");
-        include!("trogonai.connections.audit.v1alpha1.audit_fact.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.connections.audit.v1alpha1.audit_fact.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -44,37 +33,5 @@ pub mod __buffa {
         reg.register_json_any(super::__CONNECTION_USE_DENIED_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionBudgetDecisionView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionBudgetDecisionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GrantedUseView;
-#[doc(inline)]
-pub use self::__buffa::view::GrantedUseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::WorkloadUseView;
-#[doc(inline)]
-pub use self::__buffa::view::WorkloadUseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegatedUseView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegatedUseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionAuditFactView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionAuditFactOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionUseAcceptedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionUseAcceptedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionUseCompletedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionUseCompletedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionUseDeniedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionUseDeniedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

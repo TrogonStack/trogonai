@@ -10,15 +10,23 @@ pub struct VerifiedJwtSvid {
     workload_id: WorkloadId,
     audience: String,
     expires_at: SystemTime,
+    jwt_id: Option<String>,
     hop: HopKind,
 }
 
 impl VerifiedJwtSvid {
-    pub(crate) fn new(workload_id: WorkloadId, audience: String, expires_at: SystemTime, hop: HopKind) -> Self {
+    pub(crate) fn new(
+        workload_id: WorkloadId,
+        audience: String,
+        expires_at: SystemTime,
+        jwt_id: Option<String>,
+        hop: HopKind,
+    ) -> Self {
         Self {
             workload_id,
             audience,
             expires_at,
+            jwt_id,
             hop,
         }
     }
@@ -34,6 +42,12 @@ impl VerifiedJwtSvid {
 
     pub fn expires_at(&self) -> SystemTime {
         self.expires_at
+    }
+
+    /// The token's `jti`, when it carries one (SPIRE adds it to the JWT-SVIDs of an entry with
+    /// `jwt_svid_include_jti`). A receiver that refuses replays keys on it until [`Self::expires_at`].
+    pub fn jwt_id(&self) -> Option<&str> {
+        self.jwt_id.as_deref()
     }
 
     /// How the token reached the verifier, for logging.

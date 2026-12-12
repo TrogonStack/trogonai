@@ -1239,6 +1239,4 @@ pub mod provider_account_ref {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::provider_account_ref::Account;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::provider_account_ref::Account as AccountView;
 }

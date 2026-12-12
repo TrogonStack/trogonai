@@ -15,16 +15,6 @@ include!("trogonai.board.uploads.v1.events.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.uploads.v1.events.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.board.uploads.v1.events.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -38,21 +28,5 @@ pub mod __buffa {
         reg.register_json_any(super::__UPLOAD_FINISHED_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::UploadEventView;
-#[doc(inline)]
-pub use self::__buffa::view::UploadEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::UploadStartedView;
-#[doc(inline)]
-pub use self::__buffa::view::UploadStartedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PayloadSelectedView;
-#[doc(inline)]
-pub use self::__buffa::view::PayloadSelectedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::UploadFinishedView;
-#[doc(inline)]
-pub use self::__buffa::view::UploadFinishedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

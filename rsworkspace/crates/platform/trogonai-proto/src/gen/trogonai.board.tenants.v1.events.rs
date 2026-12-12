@@ -422,8 +422,6 @@ pub mod tenant_definitions_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::tenant_definitions_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::tenant_definitions_event::Event as EventView;
 }
 /// DefinitionChanged records a definition create, update, retire, or delete.
 #[derive(Clone, PartialEq, Default)]
@@ -1103,8 +1101,6 @@ pub mod definition {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::definition::Kind;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::definition::Kind as KindView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -1829,8 +1825,6 @@ pub mod field_kind {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::field_kind::Kind;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::field_kind::Kind as KindView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

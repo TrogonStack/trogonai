@@ -21,28 +21,6 @@ include!("trogonai.platform.workload_identity.v1alpha1.stored_registration_appro
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!(
-            "trogonai.platform.workload_identity.v1alpha1.workload_principal.__view.rs"
-        );
-        include!(
-            "trogonai.platform.workload_identity.v1alpha1.registration_binding.__view.rs"
-        );
-        include!(
-            "trogonai.platform.workload_identity.v1alpha1.workload_peer_evidence.__view.rs"
-        );
-        include!(
-            "trogonai.platform.workload_identity.v1alpha1.credential_activation.__view.rs"
-        );
-        include!(
-            "trogonai.platform.workload_identity.v1alpha1.registration_snapshot.__view.rs"
-        );
-        include!(
-            "trogonai.platform.workload_identity.v1alpha1.stored_registration_approval.__view.rs"
-        );
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__WORKLOAD_PRINCIPAL_JSON_ANY);
@@ -53,29 +31,5 @@ pub mod __buffa {
         reg.register_json_any(super::__STORED_REGISTRATION_APPROVAL_V1_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::WorkloadPrincipalView;
-#[doc(inline)]
-pub use self::__buffa::view::WorkloadPrincipalOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RegistrationBindingView;
-#[doc(inline)]
-pub use self::__buffa::view::RegistrationBindingOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::WorkloadPeerEvidenceView;
-#[doc(inline)]
-pub use self::__buffa::view::WorkloadPeerEvidenceOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialActivationView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialActivationOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RegistrationSnapshotView;
-#[doc(inline)]
-pub use self::__buffa::view::RegistrationSnapshotOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::StoredRegistrationApprovalV1View;
-#[doc(inline)]
-pub use self::__buffa::view::StoredRegistrationApprovalV1OwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;
