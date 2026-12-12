@@ -95,9 +95,7 @@ impl FilesGeneration {
 
     pub(super) fn decode(series: &SeriesId, bytes: &[u8]) -> Result<Self, FilesGenerationError> {
         let wire = FilesGenerationRecord::decode_from_slice(bytes).map_err(|_| FilesGenerationError::Corrupt)?;
-        // This store has one writer. Reject unknown fields, duplicate scalars and alternate encodings.
-        if wire.encode_to_vec() != bytes
-            || wire.sealing_state != files_generation_record::SealingState::Sealed
+        if wire.sealing_state != files_generation_record::SealingState::Sealed
             || wire.cutover != files_generation_record::Cutover::AtCreation
         {
             return Err(FilesGenerationError::Corrupt);
@@ -121,7 +119,13 @@ impl FilesGeneration {
             .as_option()
             .and_then(parse_time)
             .ok_or(FilesGenerationError::Corrupt)?;
-        Self::new(key_ref, wraps, created_at, reserved, last_reserved_at).map_err(|_| FilesGenerationError::Corrupt)
+        let generation = Self::new(key_ref, wraps, created_at, reserved, last_reserved_at)
+            .map_err(|_| FilesGenerationError::Corrupt)?;
+        // Re-encoding the domain value drops nested unknown fields preserved by buffa types.
+        if generation.encode().as_ref() != bytes {
+            return Err(FilesGenerationError::Corrupt);
+        }
+        Ok(generation)
     }
 }
 
