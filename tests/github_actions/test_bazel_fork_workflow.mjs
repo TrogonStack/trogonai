@@ -42,9 +42,10 @@ test('Bazel result runs fast validation by default and gates the full suites on 
   ]) {
     const context = { github: { event_name: event, event: { pull_request: { labels: labels.map((name) => ({ name })) } } } };
     context.env = { FULL_BAZEL: evaluate(bazel.env.FULL_BAZEL, context) };
-    // Nothing chooses a runner in front of the jobs: trusted first attempts go
-    // straight to the self-hosted label, and fork pull requests, reruns and
-    // runs with SELF_HOSTED_RUNNERS=off stay hosted.
+    // Nothing chooses a runner in front of the jobs: trusted runs, reruns
+    // included, go straight to the self-hosted label because a full verify
+    // runs out of disk on hosted. Fork pull requests and runs with
+    // SELF_HOSTED_RUNNERS=off stay hosted.
     assert.equal(bazel.jobs['choose-runner'], undefined);
     assert.equal(bazel.jobs.verify.needs, undefined);
     const self = 'sunny-go-trogonstack-linux-x64';
@@ -53,7 +54,7 @@ test('Bazel result runs fast validation by default and gates the full suites on 
     const main = 'sunny-go-trogonstack-main';
     for (const [head, attempt, variable, selfHosted] of [
       ['example/project', 1, 'on', true], ['example/project', 1, undefined, true],
-      ['example/project', 2, 'on', false], ['example/project', 1, 'off', false],
+      ['example/project', 2, 'on', true], ['example/project', 1, 'off', false],
       ['contributor/project', 1, 'on', false], ['contributor/project', 2, 'off', false],
     ]) {
       const placed = {
@@ -61,15 +62,11 @@ test('Bazel result runs fast validation by default and gates the full suites on 
         github: { ...context.github, repository: 'example/project', run_attempt: attempt, event: { pull_request: { ...context.github.event.pull_request, head: { repo: { full_name: head } } } } },
         vars: variable === undefined ? {} : { SELF_HOSTED_RUNNERS: variable },
       };
-      const expected = (event === 'pull_request' ? selfHosted : attempt === 1 && variable !== 'off') ? (event === 'push' ? main : self) : 'ubuntu-latest';
+      const expected = (event === 'pull_request' ? selfHosted : variable !== 'off') ? (event === 'push' ? main : self) : 'ubuntu-latest';
       assert.equal(evaluate(bazel.jobs.verify['runs-on'], placed), expected);
       // A full run's result job only reads the other jobs' results, so it
       // stays hosted and never holds a cancelled run open for a busy slot.
       assert.equal(evaluate(gate['runs-on'], placed), mode ? 'ubuntu-latest' : expected);
-      // The watcher runs only when a pull request's verify was sent to
-      // self-hosted. A push to main waits for a slot instead of falling back.
-      const watched = evaluate(bazel.jobs['watch-self-hosted-queue'].if, placed);
-      assert.equal(watched, String(mode && event === 'pull_request' && expected === self), `${event} ${head} ${attempt} ${variable}`);
     }
     assert.equal(evaluate(bazel.jobs.verify.if, context), String(mode));
     assert.equal(evaluate(fast.if, context), String(!mode));
@@ -85,28 +82,20 @@ test('Bazel result runs fast validation by default and gates the full suites on 
   }
 });
 
-test('the queue watcher starts beside verify and requeues through a workflow that outlives it', () => {
-  const watcher = bazel.jobs['watch-self-hosted-queue'];
-  assert.equal(watcher.needs, undefined);
-  assert.equal(watcher['runs-on'], 'ubuntu-latest');
-  assert.deepEqual(watcher.permissions, { actions: 'write' });
-  const step = watcher.steps.find((item) => item.uses?.startsWith('TrogonStack/github-actions/actions/runs-on-fallback-watch-queue@'));
-  assert.equal(step.with['job-name'], 'verify');
-  assert.equal(step.with['requeue-workflow'], 'ci-requeue.yml');
-  assert.ok(!bazel.jobs.result.needs.includes('watch-self-hosted-queue'));
-  const requeue = workflows.find((workflow) => workflow.name === 'CI Requeue');
-  assert.deepEqual(requeue.permissions, { actions: 'write' });
-  assert.ok(requeue.jobs.rerun.steps.some((item) => item.with?.['workflow-path'] === '.github/workflows/ci-bazel.yml'));
+test('verify waits for a self-hosted slot instead of moving to hosted', () => {
+  assert.equal(bazel.jobs['watch-self-hosted-queue'], undefined);
+  assert.equal(workflows.find((workflow) => workflow.name === 'CI Requeue'), undefined);
+  assert.doesNotMatch(bazel.jobs.verify['runs-on'], /run_attempt/);
 });
 
-test('every trusted runner expression falls back to hosted on reruns and when the variable is off', () => {
+test('every trusted runner expression falls back to hosted when the variable is off', () => {
   const files = fs.readdirSync(path.join(root, '.github/workflows')).filter((file) => file.endsWith('.yml'));
   let pinned = 0;
   for (const file of files) {
     const text = fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8');
     for (const line of text.split('\n').filter((item) => item.includes('sunny-go-trogonstack-linux-x64') && item.includes('runs-on:'))) {
       pinned += 1;
-      assert.match(line, /github\.run_attempt == 1 && vars\.SELF_HOSTED_RUNNERS != 'off'/, `${file}: ${line}`);
+      assert.match(line, /vars\.SELF_HOSTED_RUNNERS != 'off'/, `${file}: ${line}`);
       assert.match(line, /\|\| 'ubuntu-latest' \}\}$/, `${file}: ${line}`);
     }
   }
