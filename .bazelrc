@@ -20,6 +20,13 @@ test --test_output=errors
 # became a new line and buried the errors. Keep warnings, errors, failing test
 # output, cache statistics and the test summary.
 common:ci --curses=no
+
+# Bazel's default lockfile mode rewrites a stale MODULE.bazel.lock inside the
+# runner and carries on, so a pull request that changed Cargo.toml, Cargo.lock or
+# the mise tool pins merged without refreshing it. In CI a stale lock fails the
+# command that loads the module graph (github:workflows:ci-bazel:validate-pr on
+# pull requests, verify on full runs). Refresh it with `bazel mod deps`.
+common:ci --lockfile_mode=error
 common:ci --noshow_loading_progress
 common:ci --show_progress_rate_limit=60
 build:ci --show_result=0
