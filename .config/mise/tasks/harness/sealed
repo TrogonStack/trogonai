@@ -121,7 +121,6 @@ def masked_paths() -> tuple[list[Path], list[Path]]:
 
 def seatbelt(files: list[Path], sockets: list[Path]) -> list[str]:
     quoted = " ".join(f"(subpath {json.dumps(str(p))})" for p in [*files, *sockets])
-    # launchd's ssh-agent socket can be found again without SSH_AUTH_SOCK.
     # Where ssh-agent listens, found again without SSH_AUTH_SOCK.
     agents = [
         r'(regex #"^/private/tmp/com\.apple\.launchd\.[^/]+/Listeners$")',

@@ -37,10 +37,14 @@ class Sealed(unittest.TestCase):
         agent = subprocess.Popen(["ssh-agent", "-D", "-a", str(socket)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(agent.wait)
         self.addCleanup(agent.terminate)
-        for _ in range(100):
-            if socket.exists():
+        # Without a live agent, "ssh-add=2" below would prove nothing.
+        live = os.environ | {"SSH_AUTH_SOCK": str(socket)}
+        for _ in range(200):
+            if subprocess.run(["ssh-add", "-l"], env=live, capture_output=True).returncode == 1:
                 break
             time.sleep(0.05)
+        else:
+            self.fail("ssh-agent did not start")
         script = (
             'echo "token=${GH_TOKEN:-none}${GITHUB_TOKEN:-none} agent=${SSH_AUTH_SOCK:-none}";'
             ' SSH_AUTH_SOCK="$1" ssh-add -l >/dev/null 2>&1; echo "ssh-add=$?";'
