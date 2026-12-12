@@ -91,11 +91,11 @@ impl FileMutationTool for Declared {
                 .map(str::to_owned)
                 .ok_or_else(|| ToolError::InvalidArguments(format!("{field} is required")))
         };
-        Ok(MutationInput::Edit {
-            path: text("path")?,
-            old_string: text("old_string")?,
-            new_string: text("new_string")?,
-        })
+        Ok(MutationInput::edit(
+            text("path")?,
+            text("old_string")?,
+            text("new_string")?,
+        ))
     }
 }
 

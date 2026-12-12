@@ -762,11 +762,14 @@ pub fn decode(definition: &Definition, arguments: &str) -> Result<MutationInput,
             path: string("path")?,
             content: string("content")?,
         },
-        Some(FileMutation::Edit) if object.len() == 3 => MutationInput::Edit {
-            path: string("path")?,
-            old_string: string("old_string")?,
-            new_string: string("new_string")?,
-        },
+        Some(FileMutation::Edit)
+            if object
+                .keys()
+                .all(|key| matches!(key.as_str(), "path" | "old_string" | "new_string" | "edits")) =>
+        {
+            trogonai_harness_tooling::mutation_arguments::edit_input(&value)
+                .map_err(|_| StagedMutationError::InvalidRequest)?
+        }
         _ => return Err(StagedMutationError::Denied),
     };
     if input.path().len() > 4096 {

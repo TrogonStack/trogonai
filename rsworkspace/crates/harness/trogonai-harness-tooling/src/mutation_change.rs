@@ -5,8 +5,10 @@
 //! `old_string` that matches twice needs more context around it, and a postimage
 //! over the limit needs a smaller edit. [`SemanticError`] is that sentence.
 
+use std::borrow::Cow;
+
 use crate::mutation::{PreparedContent, SemanticError};
-use trogonai_harness_contracts::mutation::{MutationInput, Preimage};
+use trogonai_harness_contracts::mutation::{MutationInput, Preimage, TextReplacement};
 use trogonai_harness_text::{
     FileChangePreview, FileReview, MAX_REQUEST_PROJECTION_BYTES, PathTail, PreviewOptions, PreviewPath, PreviewRow,
     PreviewSummary, ProjectedLine, build_bounded_preview,
@@ -41,9 +43,7 @@ impl MutationChange {
     pub fn derive(input: &MutationInput, preimage: Preimage<String>) -> Result<Self, SemanticError> {
         let after_content = match input {
             MutationInput::Write { content, .. } => content.clone(),
-            MutationInput::Edit {
-                old_string, new_string, ..
-            } => edited(&preimage, old_string, new_string)?,
+            MutationInput::Edit { edits, .. } => edited(&preimage, edits)?,
         };
 
         let before_content = match &preimage {
@@ -169,28 +169,49 @@ impl MutationChange {
     }
 }
 
-fn edited(preimage: &Preimage<String>, old_string: &str, new_string: &str) -> Result<String, SemanticError> {
-    if old_string == new_string {
-        return Err(SemanticError::new(
-            "edit_file failed: old_string and new_string are identical",
-        ));
+/// Applies the replacements in order, each to what the one before left, so a
+/// call either lands whole or the model is told which replacement to fix.
+fn edited(preimage: &Preimage<String>, edits: &[TextReplacement]) -> Result<String, SemanticError> {
+    // A single replacement keeps the wording of a single-edit call; one of
+    // several is named by its position in `edits`, and the sentence says the
+    // file was left alone.
+    let refused = |index: usize, reason: &str| {
+        SemanticError::new(if edits.len() == 1 {
+            format!("edit_file failed: {reason}")
+        } else {
+            format!("edit_file failed: edits[{index}]: {reason}; no edits were applied")
+        })
+    };
+    if let Some(index) = edits.iter().position(|edit| edit.old_string == edit.new_string) {
+        return Err(refused(index, "old_string and new_string are identical"));
     }
     let Preimage::Present { content, .. } = preimage else {
         return Err(SemanticError::new(IDENTITY_CHANGED));
     };
+    // The first replacement reads the preimage in place; each later one reads
+    // what the one before built.
+    let mut edited = Cow::Borrowed(content.as_str());
+    for (index, edit) in edits.iter().enumerate() {
+        edited = Cow::Owned(replaced(&edited, edit).map_err(|reason| refused(index, &reason))?);
+    }
+    Ok(edited.into_owned())
+}
+
+fn replaced(content: &str, edit: &TextReplacement) -> Result<String, String> {
+    let TextReplacement { old_string, new_string } = edit;
 
     // An empty `old_string` is a call the model is told to fix, not an
     // insertion at the front of the file.
-    let mut found = content.match_indices(old_string).map(|(start, _)| start);
+    let mut found = content.match_indices(old_string.as_str()).map(|(start, _)| start);
     let Some(start) = found.next().filter(|_| !old_string.is_empty()) else {
-        return Err(SemanticError::new("edit_file failed: old_string not found in file"));
+        return Err("old_string not found in file".to_owned());
     };
     let others = found.count();
     if others > 0 {
-        return Err(SemanticError::new(format!(
-            "edit_file failed: old_string is not unique (found {} occurrences), provide more context",
+        return Err(format!(
+            "old_string is not unique (found {} occurrences), provide more context",
             others + 1
-        )));
+        ));
     }
 
     let rest = start + old_string.len();
@@ -198,7 +219,7 @@ fn edited(preimage: &Preimage<String>, old_string: &str, new_string: &str) -> Re
         .checked_add(new_string.len())
         .and_then(|length| length.checked_add(content.len() - rest))
         .filter(|length| *length <= MAX_CONTENT_BYTES)
-        .ok_or_else(|| SemanticError::new(POSTIMAGE_TOO_LARGE))?;
+        .ok_or_else(|| POSTIMAGE_TOO_LARGE.to_owned())?;
 
     let mut edited = String::with_capacity(length);
     edited.push_str(&content[..start]);

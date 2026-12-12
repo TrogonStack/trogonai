@@ -2,7 +2,7 @@
 
 //! What a mutation would leave behind, and what it refuses to leave behind.
 
-use trogonai_harness_contracts::mutation::{MutationInput, Preimage};
+use trogonai_harness_contracts::mutation::{MutationInput, Preimage, TextReplacement};
 use trogonai_harness_text::{PathTail, PreviewOp};
 use trogonai_harness_tooling::{MAX_CONTENT_BYTES, MAX_TOTAL_CONTENT_BYTES, MutationChange};
 use trogonai_harness_types::ContentHash;
@@ -22,10 +22,19 @@ fn write(content: &str) -> MutationInput {
 }
 
 fn edit(old_string: &str, new_string: &str) -> MutationInput {
+    MutationInput::edit("notes.txt".to_owned(), old_string.to_owned(), new_string.to_owned())
+}
+
+fn edits(pairs: &[(&str, &str)]) -> MutationInput {
     MutationInput::Edit {
         path: "notes.txt".to_owned(),
-        old_string: old_string.to_owned(),
-        new_string: new_string.to_owned(),
+        edits: pairs
+            .iter()
+            .map(|(old_string, new_string)| TextReplacement {
+                old_string: (*old_string).to_owned(),
+                new_string: (*new_string).to_owned(),
+            })
+            .collect(),
     }
 }
 
@@ -241,4 +250,47 @@ fn a_prepared_change_carries_the_texts_its_preview_and_review_were_built_from() 
     assert_eq!(content.preview.summary().additions, 1);
     assert_eq!(content.review.additions(), 1);
     assert!(!content.review.viewport(0, 8).rows().is_empty());
+}
+
+#[test]
+fn several_edits_land_in_order_each_on_what_the_one_before_left() {
+    let change = changed(
+        &edits(&[("alpha", "beta"), ("beta\nmiddle", "beta\ncentre"), ("end", "finish")]),
+        present("alpha\nmiddle\nend\n"),
+    );
+
+    assert_eq!(change.after_content(), "beta\ncentre\nfinish\n");
+}
+
+#[test]
+fn one_edit_that_does_not_apply_refuses_the_whole_call_and_names_itself() {
+    let message = refusal(
+        &edits(&[("alpha", "beta"), ("missing", "found"), ("end", "finish")]),
+        present("alpha\nend\n"),
+    );
+
+    assert_eq!(
+        message,
+        "edit_file failed: edits[1]: old_string not found in file; no edits were applied"
+    );
+}
+
+#[test]
+fn an_edit_made_ambiguous_by_an_earlier_one_is_refused_by_position() {
+    let message = refusal(&edits(&[("one", "two"), ("two", "three")]), present("one two\n"));
+
+    assert_eq!(
+        message,
+        "edit_file failed: edits[1]: old_string is not unique (found 2 occurrences), provide more context; no edits were applied"
+    );
+}
+
+#[test]
+fn an_identical_pair_among_several_edits_is_named_before_the_file_is_read() {
+    let message = refusal(&edits(&[("a", "b"), ("same", "same")]), Preimage::Absent);
+
+    assert_eq!(
+        message,
+        "edit_file failed: edits[1]: old_string and new_string are identical; no edits were applied"
+    );
 }

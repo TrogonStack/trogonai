@@ -232,11 +232,11 @@ fn a_write_of_what_is_already_there_writes_nothing_and_says_so() {
 #[test]
 fn a_change_the_file_cannot_carry_is_refused_before_anything_is_written() {
     let fixture = Fixture::new(workspace_with_file("before\n"));
-    let input = MutationInput::Edit {
-        path: "parent/note.txt".to_owned(),
-        old_string: "nothing like this".to_owned(),
-        new_string: "after\n".to_owned(),
-    };
+    let input = MutationInput::edit(
+        "parent/note.txt".to_owned(),
+        "nothing like this".to_owned(),
+        "after\n".to_owned(),
+    );
     let authorization = FileExecutionAuthorization::new(input, proof(&fixture.files));
 
     let result = block_on(execute(

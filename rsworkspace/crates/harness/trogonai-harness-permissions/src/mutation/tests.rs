@@ -24,11 +24,7 @@ fn write(path: &str) -> MutationInput {
 }
 
 fn edit(path: &str) -> MutationInput {
-    MutationInput::Edit {
-        path: path.to_owned(),
-        old_string: String::new(),
-        new_string: String::new(),
-    }
+    MutationInput::edit(path.to_owned(), String::new(), String::new())
 }
 
 fn rules(entries: &[(&str, &str, PermissionAction)]) -> PermissionRuleSet {

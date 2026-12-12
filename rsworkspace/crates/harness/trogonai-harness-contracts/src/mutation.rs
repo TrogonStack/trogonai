@@ -706,18 +706,37 @@ pub enum MutationInput {
         /// What to write.
         content: String,
     },
-    /// Replace one span of a file's contents.
+    /// Replace spans of a file's contents, in order, all or none.
     Edit {
         /// The path as the model named it.
         path: String,
-        /// The text to find.
-        old_string: String,
-        /// The text to put in its place.
-        new_string: String,
+        /// The replacements, each applied to what the one before left. Never empty.
+        edits: Vec<TextReplacement>,
     },
 }
 
+/// One exact-text replacement within an `edit_file` call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextReplacement {
+    /// The text to find, which must occur exactly once.
+    pub old_string: String,
+    /// The text to put in its place.
+    pub new_string: String,
+}
+
 impl MutationInput {
+    /// An edit that replaces one span, the shape of a single-edit call.
+    #[must_use]
+    pub fn edit(path: impl Into<String>, old_string: impl Into<String>, new_string: impl Into<String>) -> Self {
+        Self::Edit {
+            path: path.into(),
+            edits: vec![TextReplacement {
+                old_string: old_string.into(),
+                new_string: new_string.into(),
+            }],
+        }
+    }
+
     /// The path the call named.
     #[must_use]
     pub fn path(&self) -> &str {

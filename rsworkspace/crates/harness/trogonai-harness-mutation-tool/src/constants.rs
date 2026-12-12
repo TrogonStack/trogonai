@@ -38,13 +38,16 @@ pub(crate) const TOOL: Tool = Tool {
 #[cfg(tool_edit)]
 pub(crate) const TOOL: Tool = Tool {
     name: "edit_file",
-    description: "Change an existing file by replacing one exact occurrence of old_string with new_string. old_string must match exactly, whitespace included, and occur once, so read the file first and include enough lines to make it unique. Merge nearby changes into one call whose old_string spans them. Paths are workspace-relative.",
+    description: "Change an existing file by replacing one exact occurrence of old_string with new_string. old_string must match exactly, whitespace included, and occur once, so read the file first and include enough lines to make it unique. Merge nearby changes into one call whose old_string spans them; for separate changes to one file, pass edits instead, applied in order, all or none. Paths are workspace-relative.",
     schema: concat!(
         r#"{"type":"object","properties":{"#,
         r#""path":{"type":"string"},"#,
         r#""old_string":{"type":"string","description":"Must occur once."},"#,
-        r#""new_string":{"type":"string"}"#,
-        r#"},"required":["path","old_string","new_string"]}"#
+        r#""new_string":{"type":"string"},"#,
+        r#""edits":{"type":"array","items":{"type":"object","properties":{"#,
+        r#""old_string":{"type":"string"},"new_string":{"type":"string"}"#,
+        r#"},"required":["old_string","new_string"]}}"#,
+        r#"},"required":["path"]}"#
     ),
     risk: Risk::Irreversible,
     permission_target: PermissionTarget::PathExistingParent,
