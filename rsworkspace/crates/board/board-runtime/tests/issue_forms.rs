@@ -88,7 +88,7 @@ fn questionnaire() -> IssueForm {
 
 #[tokio::test]
 async fn forms_validate_answers_pin_versions_and_recover_keyed_submissions_after_deletion() {
-    let broker = common::Server::start().await;
+    let broker = common::Server::start_restartable().await;
     let js = broker.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();
     let owner = caller("owner");

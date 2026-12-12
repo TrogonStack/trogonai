@@ -1,0 +1,11 @@
+edition = "2024";
+
+package trogonai.platform.sealing.v1;
+
+// The binding version under which one share was wrapped (ADR#0030 Decision 2).
+// An opener refuses an unknown value. Unspecified and unknown values are
+// invalid.
+enum WrappingAlgorithm {
+  WRAPPING_ALGORITHM_UNSPECIFIED = 0;
+  WRAPPING_ALGORITHM_ENVELOPE_WRAPPING_V1 = 1;
+}

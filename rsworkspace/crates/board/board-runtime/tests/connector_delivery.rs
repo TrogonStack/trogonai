@@ -52,7 +52,14 @@ struct Fixture {
 
 impl Fixture {
     async fn start() -> anyhow::Result<Self> {
-        let broker = Server::start().await;
+        Self::start_on(Server::start().await).await
+    }
+
+    async fn start_restartable() -> anyhow::Result<Self> {
+        Self::start_on(Server::start_restartable().await).await
+    }
+
+    async fn start_on(broker: Server) -> anyhow::Result<Self> {
         let store = Store::open(broker.jetstream().await).await?;
         let manager = caller(Principal::Person("manager".to_owned().try_into()?));
         let connector = caller(Principal::Workload("connector".to_owned().try_into()?));
@@ -323,7 +330,7 @@ async fn duplicate_import_is_settled_by_the_thread_stream_alone() -> anyhow::Res
 
 #[tokio::test]
 async fn generic_delivery_preserves_implicit_origins_all_receipts_and_restart_status() -> anyhow::Result<()> {
-    let mut fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start_restartable().await?;
     let root = fixture.imported().await?;
     let source = "delivery:room:root";
     let initial = fixture
@@ -564,7 +571,7 @@ async fn copy_and_subthread_aliases_resolve_to_the_canonical_native_message() ->
 
 #[tokio::test]
 async fn import_and_delivery_commit_only_the_native_thread_subject() -> anyhow::Result<()> {
-    let mut fixture = Fixture::start().await?;
+    let mut fixture = Fixture::start_restartable().await?;
     let competitor = fixture.native().await?;
     let stream = fixture.broker.jetstream().await.get_stream("BOARD_EVENTS").await?;
     let before = stream.get_info().await?.state.last_sequence;

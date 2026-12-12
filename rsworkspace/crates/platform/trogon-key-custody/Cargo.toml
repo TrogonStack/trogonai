@@ -38,8 +38,9 @@ trogon-decider-runtime = { workspace = true }
 trogon-key-management = { workspace = true }
 trogon-key-management-openbao = { workspace = true }
 trogon-nats = { workspace = true }
+trogon-sealing = { workspace = true }
 trogon-std = { workspace = true, features = ["signal"] }
-trogonai-proto = { workspace = true, features = ["key-custody"] }
+trogonai-proto = { workspace = true, features = ["key-custody", "sealing"] }
 zeroize = { workspace = true }
 
 [dev-dependencies]

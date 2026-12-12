@@ -197,6 +197,13 @@ async fn greets(address: &str) -> bool {
     matches!(tokio::time::timeout(CONNECT_TIMEOUT, greeting).await, Ok(Some(greeting)) if &greeting == GREETING)
 }
 
+fn free_loopback_port() -> u16 {
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|listener| listener.local_addr())
+        .expect("pick a free host port")
+        .port()
+}
+
 /// An isolated NATS server with JetStream enabled.
 pub struct JetStreamTestServer(TestServer);
 
@@ -339,11 +346,27 @@ impl RestartableTestServer {
     }
 
     async fn start_with(command: NatsServerCmd) -> Self {
-        let port = std::net::TcpListener::bind(("127.0.0.1", 0))
-            .and_then(|listener| listener.local_addr())
-            .expect("pick a free host port")
-            .port();
-        Self(TestServer::start_retrying(|| image(&command).with_mapped_port(port, NATS_CLIENT_PORT.tcp())).await)
+        // Docker reassigns a dynamic port on every restart, so the port is chosen here, once per start attempt:
+        // a retry after a port conflict (another process took the port between the probe and Docker's bind)
+        // picks a fresh one, and the mapping that finally starts is the one every restart keeps.
+        Self(
+            TestServer::start_retrying(|| {
+                image(&command)
+                    .with_mapped_port(free_loopback_port(), NATS_CLIENT_PORT.tcp())
+                    // An unauthenticated test broker has no business on the host's other interfaces.
+                    .with_host_config_modifier(|host| {
+                        for mapping in host
+                            .port_bindings
+                            .as_mut()
+                            .into_iter()
+                            .flat_map(|bindings| bindings.values_mut().flatten().flatten())
+                        {
+                            mapping.host_ip = Some("127.0.0.1".to_owned());
+                        }
+                    })
+            })
+            .await,
+        )
     }
 
     /// The `host:port` this server is reachable on, across restarts.

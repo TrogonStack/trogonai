@@ -163,7 +163,7 @@ async fn inbox_deduplication_and_thread_order_survive_restart() -> anyhow::Resul
         role_cap: Default::default(),
         delegated_cap: None,
     };
-    let broker = Server::start().await;
+    let broker = Server::start_restartable().await;
     let store = Store::open(broker.jetstream().await).await?;
     let queue = store.pull_watchers().await?;
     queue
@@ -246,7 +246,7 @@ async fn competing_inbox_workers_preserve_lanes_and_fence_retried_leases_after_r
         role_cap: Default::default(),
         delegated_cap: None,
     };
-    let broker = Server::start().await;
+    let broker = Server::start_restartable().await;
     let store = Store::open(broker.jetstream().await).await?;
     let worker = Store::open(broker.jetstream().await).await?;
     let queue = store.pull_watchers().await?;
@@ -383,7 +383,7 @@ async fn malformed_inbox_batch_is_refused_atomically_before_deduplication() -> a
         role_cap: Default::default(),
         delegated_cap: None,
     };
-    let broker = Server::start().await;
+    let broker = Server::start_restartable().await;
     let store = Store::open(broker.jetstream().await).await?;
     let queue = store.pull_watchers().await?;
     queue

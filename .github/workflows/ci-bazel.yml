@@ -6,20 +6,29 @@ on:
     branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, labeled]
+  # The merge queue builds each entry on top of main plus the entries ahead of
+  # it. Branch rules require Bazel result on that commit too, so it gets the
+  # full verification a push to main gets, before the merge lands.
+  merge_group:
+    types: [checks_requested]
     # No paths filter: branch rules require Bazel result, and a pull request
     # the filter skipped would wait forever on a check nothing reports.
 
 concurrency:
   group: ci-bazel-${{ github.ref }}
-  # Runs on main finish so their uploads fill the sunny-go remote cache; a
-  # newer push queues behind the running one instead of cancelling it.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # A newer push supersedes the running verify, on main too: each full run
+  # holds a runner for about an hour, and the actions a cancelled run already
+  # finished stay in the sunny-go remote cache for the next one.
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 env:
-  FULL_BAZEL: &full-bazel ${{ github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+  FULL_BAZEL: &full-bazel ${{ github.event_name == 'push' || github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+  # Runs that may write the Bazel remote cache: a push to main, and a merge
+  # queue entry, which is main plus changes branch rules already approved.
+  CACHE_WRITER: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) }}
 
 jobs:
   # Trusted runs send the job that does their Bazel work straight to the
@@ -34,25 +43,29 @@ jobs:
   # Each slot keeps its own extracted Bazel repositories, so verify's crate
   # actions never read files another slot's user extracted.
   #
-  # Self-hosted needs all three: a trusted run, a first attempt, and the
-  # SELF_HOSTED_RUNNERS repository variable not set to off. A rerun, including
-  # the one watch-self-hosted-queue starts, lands on hosted runners, and
-  # setting the variable to off sends every job there at once.
+  # Self-hosted needs a trusted run and the SELF_HOSTED_RUNNERS repository
+  # variable not set to off; setting it to off sends every job hosted at once.
+  # A rerun stays self-hosted too: a full verify on a hosted runner has no
+  # remote cache and fills the disk before it finishes, so pull request runs
+  # 48886072566 and 48897745701 failed with "No space left on device" after
+  # falling back. Waiting for a slot is slower but finishes.
   #
   # Pushes to main ask for sunny-go-trogonstack-main instead of the pool
   # label. One slot carries that label alone, so no pull request can take it,
   # and every pool slot carries it as well, so main's verify takes the held
   # slot when it is free and any pool slot otherwise. Without it, main queued
   # behind every pull request for a slot: run 47267776820 waited about 35
-  # minutes.
+  # minutes. A merge queue entry asks for it too, so it takes the held slot
+  # and never waits behind the pool or falls back to a hosted runner.
   verify:
     if: *full-bazel
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && (github.event_name == 'push' && 'sunny-go-trogonstack-main' || 'sunny-go-trogonstack-linux-x64') || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.SELF_HOSTED_RUNNERS != 'off' && ((github.event_name == 'push' || github.event_name == 'merge_group') && 'sunny-go-trogonstack-main' || 'sunny-go-trogonstack-linux-x64') || 'ubuntu-latest' }}
     # A full run takes 80 to 95 minutes on a self-hosted runner. Without a
     # limit, one that hangs holds its runner slot for six hours.
     timeout-minutes: 240
-    # Only a push to main declares the bazel-writer environment.
-    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'bazel-writer' || '' }}
+    # Only a push to main or a merge queue entry for main declares the
+    # bazel-writer environment, whose deployment branches must allow both.
+    environment: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/'))) && 'bazel-writer' || '' }}
     permissions:
       contents: read
       id-token: write
@@ -70,7 +83,7 @@ jobs:
           CARGO_NET_RETRY: '10'
         with:
           install_args: bazel buf go kubeconform node rust github:nats-io/nats-server github:bytecodealliance/wasm-tools github:open-telemetry/weaver github:rhysd/actionlint cargo:protoc-gen-buffa cargo:protoc-gen-buffa-packaging cargo:cargo-deny
-          cache_save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          cache_save: ${{ env.CACHE_WRITER == 'true' }}
 
       - name: Free runner disk
         if: ${{ runner.environment == 'github-hosted' }}
@@ -79,7 +92,7 @@ jobs:
       # Warns and moves on when the secrets are unset or joining fails.
       - name: Join tailnet as cache writer
         id: tailnet-writer
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && runner.environment == 'self-hosted' }}
+        if: ${{ env.CACHE_WRITER == 'true' && runner.environment == 'self-hosted' }}
         run: mise run --skip-tools github:workflows:ci-bazel:tailnet-writer
         env:
           TS_BAZEL_WRITER_CLIENT_ID: ${{ secrets.TS_BAZEL_WRITER_CLIENT_ID }}
@@ -93,7 +106,7 @@ jobs:
         id: cache-config
         run: mise run --skip-tools github:workflows:ci-bazel:cache-config
         env:
-          SUNNY_GO_CACHE_PASSWORD: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.SUNNY_GO_CACHE_PASSWORD || '' }}
+          SUNNY_GO_CACHE_PASSWORD: ${{ env.CACHE_WRITER == 'true' && secrets.SUNNY_GO_CACHE_PASSWORD || '' }}
 
       - name: Restore Bazel cache
         id: bazel-cache
@@ -166,7 +179,7 @@ jobs:
           retention-days: 7
 
       - name: Trim Bazel disk cache
-        if: ${{ !cancelled() && steps.bazel-cache.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && steps.bazel-cache.outcome == 'success' && env.CACHE_WRITER == 'true' }}
         run: mise run --skip-tools github:workflows:ci-bazel:trim-disk-cache
 
       # Bazel's disk cache is keyed by action inputs, so what a failing run
@@ -175,7 +188,7 @@ jobs:
       # Self-hosted runners skip the restore step and read the remote cache
       # directly, so only hosted runners reach this save.
       - name: Save Bazel cache
-        if: ${{ !cancelled() && steps.bazel-cache.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && steps.bazel-cache.outcome == 'success' && env.CACHE_WRITER == 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -197,41 +210,15 @@ jobs:
         if: ${{ always() && steps.tailnet-writer.outcome != 'skipped' }}
         run: mise run --skip-tools github:workflows:ci-bazel:tailnet-writer-cleanup
 
-  # Nothing reserves a self-hosted runner for verify, so it can wait behind
-  # another run, or for up to 24 hours if every self-hosted runner goes
-  # offline. Past the limit this cancels the run and has ci-requeue.yml run it
-  # again. The requeued run is attempt 2, so verify falls back to hosted.
-  #
-  # Pushes to main never fall back. A full verify on a hosted runner has no
-  # remote cache and fills the runner's disk before it finishes: main run
-  # 47235082111 waited past the limit for a slot, was requeued to hosted, and
-  # its tests and lint both failed with "No space left on device" after an
-  # hour and a half. A main run that waits for a self-hosted slot finishes and
-  # fills the cache; one that falls back only spends hosted minutes on a
-  # failure. The runner slots are monitored, and setting SELF_HOSTED_RUNNERS
-  # to off is still the way to send everything hosted.
-  watch-self-hosted-queue:
-    if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      actions: write
-    steps:
-      - name: Watch verify's queue
-        uses: TrogonStack/github-actions/actions/runs-on-fallback-watch-queue@5a31768301365e9980bb9e5f020155b694a8148c # runs-on-fallback-watch-queue@v0.0.1
-        with:
-          job-name: verify
-          # A verify takes about 16 minutes, so a job that lost its runner to
-          # another run usually gets one back sooner than this.
-          queue-limit-seconds: '1200'
-          max-run-attempts: '3'
-          requeue-workflow: ci-requeue.yml
-
   # The gate writes to the storage branch and comments on the pull request, so
   # it runs apart from verify, which keeps a read-only token.
+  #
+  # A merge queue entry skips it: the pull request already passed this gate,
+  # the action reports on pull requests and baselines on main, and neither
+  # exists for a queue entry. The merge then reaches main, which records it.
   coverage:
     needs: verify
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -362,7 +349,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
   cargo:
-    if: &full-pr ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+    if: &full-pr ${{ github.event_name == 'merge_group' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
     uses: ./.github/workflows/ci-cargo.yml
     # ci-cargo.yml's release binary job needs id-token, which a called
     # workflow cannot get unless its caller grants it.
@@ -372,9 +359,10 @@ jobs:
       id-token: write
 
   # Dylint runs on every pull request, scoped to the Rust packages it changes
-  # unless ci:full selects the whole workspace.
+  # unless ci:full selects the whole workspace. A merge queue entry lints the
+  # whole workspace, as a push to main does.
   dylint:
-    if: ${{ github.event_name == 'pull_request' }}
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
     uses: ./.github/workflows/ci-dylint.yml
     permissions:
       actions: write
@@ -400,13 +388,9 @@ jobs:
     if: ${{ always() }}
     # On a run without ci:full this loads every Bazel package and runs
     # actionlint, so it waits for a self-hosted slot rather than for the
-    # hosted queue. On a full run it only reads the other jobs' results and
-    # runs hosted: watch-self-hosted-queue cancels a run whose verify waited
-    # too long for a self-hosted slot, and ci-requeue.yml can only rerun it
-    # once it has finished. A result job waiting for one of those same busy
-    # slots kept the cancelled run open past the requeue's timeout, so the
-    # rerun never started.
-    runs-on: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full') && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
+    # hosted queue. On a full run it only reads the other jobs' results, so
+    # it runs hosted rather than holding a busy self-hosted slot.
+    runs-on: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full') && github.event.pull_request.head.repo.full_name == github.repository && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -441,8 +425,8 @@ jobs:
           SELECTED: 'true'
           JOB_RESULTS: >-
             ${{ needs.verify.result }}
-            ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && needs['fork-coverage'].result || needs.coverage.result }}
-            ${{ github.event_name == 'pull_request' && format('{0} {1} {2} {3} {4}', needs.cargo.result, needs.dylint.result, needs.sandbox-conformance.result, needs.sandbox-windows.result, needs.sandbox-ratchets.result) || '' }}
+            ${{ github.event_name != 'merge_group' && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && needs['fork-coverage'].result || needs.coverage.result) || '' }}
+            ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && format('{0} {1} {2} {3} {4}', needs.cargo.result, needs.dylint.result, needs.sandbox-conformance.result, needs.sandbox-windows.result, needs.sandbox-ratchets.result) || '' }}
         run: mise run --skip-tools github:workflows:ci-bazel:result
 
       # Dylint is the one supplemental job every pull request runs, so it gates

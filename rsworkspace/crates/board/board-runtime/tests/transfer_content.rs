@@ -173,7 +173,7 @@ async fn a_fresh_key_retries_a_rejected_transfer_at_the_same_issue_revision() ->
 
 #[tokio::test]
 async fn a_legal_256_kib_non_ascii_form_upload_survives_an_independent_store_handoff() -> Result<()> {
-    let source_server = common::Server::start().await;
+    let source_server = common::Server::start_dedicated().await;
     let destination_server = common::Server::start().await;
     let destination_js = destination_server.jetstream().await;
     let source = Store::open(source_server.jetstream().await)
@@ -263,8 +263,10 @@ async fn a_legal_256_kib_non_ascii_form_upload_survives_an_independent_store_han
         .transfer_issue(A, &callers, &issue.id, B, Some(issue.revision), "first")
         .await
         .unwrap_err();
+    let source_address = source_server.address();
     drop(source);
     drop(source_server);
+    assert!(!common::accepts_connections(&source_address).await);
 
     let destination = Store::open(destination_js).await?;
     assert_eq!(destination.get_issue_attachment(B, &guest, &issue.id, 1).await?, upload);
