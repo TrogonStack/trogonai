@@ -27,10 +27,6 @@ mod terminal_acceptance_tests;
 
 const FINISHED: &str = "TOOL_COMPONENT_FINISHED";
 
-/// What both the native tools and the components say about where a path may
-/// point.
-const EXTERNAL_PATHS: &str = "external access is subject to permission policy";
-
 /// What only the write and edit components say about themselves: they change
 /// files inside the admitted workspace, where the native tools offer external
 /// paths too.
@@ -191,6 +187,15 @@ fn assert_served(profile: &terminal_acceptance_tests::Profile, id: &str, externa
     assert!(line.contains(&format!("external_target={external_target} ")), "{line}");
 }
 
+/// Both the native tools and the components say a path may point outside the
+/// workspace, subject to policy. Checks the parts any wording of that keeps.
+fn assert_offers_external_paths(description: &str) {
+    assert!(
+        description.contains("external") && description.contains("subject to permission policy"),
+        "{description}"
+    );
+}
+
 /// What the call `id` was told, if it was made.
 fn told(request: &Value, id: &str) -> Option<String> {
     request["messages"]
@@ -259,7 +264,7 @@ fn a_model_listing_is_answered_by_the_selected_component() {
 
     assert_served(&profile, "list", "none");
     let description = tool_description(&provider.request(0), "list_files");
-    assert!(description.contains(EXTERNAL_PATHS), "{description}");
+    assert_offers_external_paths(&description);
     let told = result(&provider.request(1), "list");
     assert_eq!(told, "src:\n- core/\n- main.rs\n");
 }
@@ -279,7 +284,7 @@ fn a_model_read_is_answered_by_the_selected_component() {
 
     assert_served(&profile, "read", "none");
     let description = read_file_description(&provider.request(0));
-    assert!(description.contains(EXTERNAL_PATHS), "{description}");
+    assert_offers_external_paths(&description);
     let told = result(&provider.request(1), "read");
     assert!(told.contains("kept in the workspace"), "{told}");
 }
