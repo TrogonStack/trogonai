@@ -11,9 +11,10 @@ on:
 
 concurrency:
   group: ci-bazel-${{ github.ref }}
-  # Runs on main finish so their uploads fill the sunny-go remote cache; a
-  # newer push queues behind the running one instead of cancelling it.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # A newer push supersedes the running verify, on main too: each full run
+  # holds a runner for about an hour, and the actions a cancelled run already
+  # finished stay in the sunny-go remote cache for the next one.
+  cancel-in-progress: true
 
 permissions:
   contents: read
