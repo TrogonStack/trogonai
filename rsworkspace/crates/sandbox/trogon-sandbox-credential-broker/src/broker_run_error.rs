@@ -13,4 +13,6 @@ pub enum BrokerRunError {
     Audience(#[source] trogon_workload_identity::JwtVerifierError),
     #[error("a grant registration scope is invalid")]
     Registration(#[source] trogon_workload_registration::RegistrationError),
+    #[error("grant registration {tenant}/{project} is configured more than once; give each scope one recovery fence")]
+    DuplicateGrantRegistration { tenant: String, project: String },
 }

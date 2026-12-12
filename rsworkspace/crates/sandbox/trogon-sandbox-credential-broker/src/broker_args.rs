@@ -70,6 +70,7 @@ impl BrokerArgs {
     /// configured, every NATS connection requires TLS (ADR#0081), and the SPIRE bundle stream and the registration
     /// readers run until `drivers` is cancelled.
     pub async fn connect(&self, drivers: &CancellationToken) -> Result<ServiceSubscriptions, BrokerRunError> {
+        self.check_grant_registrations()?;
         let signs_grants = self.spiffe_id.is_some();
         let client = ConnectOptions::new()
             .require_tls(signs_grants)
@@ -92,6 +93,21 @@ impl BrokerArgs {
         self.observability.health().started_with_nats(&client);
         info!(nats_url = %self.nats_url, signs_grants, "credential broker subscribed");
         Ok(subscriptions)
+    }
+
+    /// Refuses two grant registrations for one tenant and project: they would hold one registration slot, and each
+    /// poller would withdraw the other's set.
+    fn check_grant_registrations(&self) -> Result<(), BrokerRunError> {
+        let mut seen = std::collections::BTreeSet::new();
+        for scope in &self.grant_registrations {
+            if !seen.insert((scope.tenant(), scope.project())) {
+                return Err(BrokerRunError::DuplicateGrantRegistration {
+                    tenant: scope.tenant().to_owned(),
+                    project: scope.project().to_owned(),
+                });
+            }
+        }
+        Ok(())
     }
 
     /// Starts what grant attestation reads, or returns `None` when no SPIFFE ID is configured.

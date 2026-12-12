@@ -148,3 +148,23 @@ async fn a_broker_that_signs_grants_refuses_plaintext_nats() -> Result<(), Box<d
     assert!(matches!(result, Err(BrokerRunError::Connect(_))));
     Ok(())
 }
+
+#[tokio::test]
+async fn one_scope_with_two_recovery_fences_is_refused_before_connecting() -> Result<(), Box<dyn Error>> {
+    let args = parse(&[
+        "--nats-url",
+        "tls://127.0.0.1:1",
+        "--spiffe-id",
+        "spiffe://trogon.test/credential-broker",
+        "--workload-api-socket",
+        "unix:///run/spire/agent-sockets/api.sock",
+        "--grant-registration",
+        "acme/tickets@1,acme/billing@1,acme/tickets@2",
+    ])?;
+    let result = args.connect(&CancellationToken::new()).await;
+    assert!(matches!(
+        result,
+        Err(BrokerRunError::DuplicateGrantRegistration { tenant, project }) if tenant == "acme" && project == "tickets"
+    ));
+    Ok(())
+}
