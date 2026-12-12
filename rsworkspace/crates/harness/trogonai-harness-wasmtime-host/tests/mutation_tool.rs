@@ -180,9 +180,10 @@ async fn the_write_and_edit_roles_describe_the_native_tool_contracts() -> anyhow
             ));
             assert!(matches!(definition.file_mutation, Some(FileMutation::Edit)));
             assert!(matches!(definition.presentation.activity, ActivityKind::Edit));
+            assert_eq!(schema["required"], serde_json::json!(["path"]));
             assert_eq!(
-                schema["required"],
-                serde_json::json!(["path", "old_string", "new_string"])
+                schema["properties"]["edits"]["items"]["required"],
+                serde_json::json!(["old_string", "new_string"])
             );
         }
     }
@@ -273,6 +274,42 @@ async fn an_edit_replaces_exactly_one_occurrence() -> anyhow::Result<()> {
     .expect("built");
     assert!(matches!(failure(missing), CallError::Failed(_)));
     assert!(!root.path("gone.txt").exists());
+    Ok(())
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
+#[tokio::test]
+async fn edits_apply_in_order_or_leave_the_file_alone() -> anyhow::Result<()> {
+    let root = TempRoot::new("edits");
+    root.write("src/lib.rs", "fn one() {}\nfn two() {}\n");
+    let Some(done) = run(
+        EDIT,
+        root.approving(),
+        r#"{"path":"src/lib.rs","edits":[{"old_string":"fn one","new_string":"fn first"},{"old_string":"fn first() {}\nfn two","new_string":"fn first() {}\nfn second"}]}"#,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    success(&done);
+    assert_eq!(root.read("src/lib.rs"), "fn first() {}\nfn second() {}\n");
+    assert_released(&done);
+
+    let refused = run(
+        EDIT,
+        root.approving(),
+        r#"{"path":"src/lib.rs","edits":[{"old_string":"fn first","new_string":"fn one"},{"old_string":"missing","new_string":"x"}]}"#,
+    )
+    .await?
+    .expect("built");
+    match failure(refused) {
+        CallError::Failed(found) => assert_eq!(
+            found,
+            "edit_file failed: edits[1]: old_string not found in file; no edits were applied"
+        ),
+        other => panic!("expected the second edit to be named: {other:?}"),
+    }
+    assert_eq!(root.read("src/lib.rs"), "fn first() {}\nfn second() {}\n");
     Ok(())
 }
 

@@ -444,8 +444,7 @@ async fn missing_parent(path: &str, at: &impl Fn(String) -> WorkspacePath) -> Re
 
 #[cfg(tool_edit)]
 async fn prepare(input: &Value, path: &str, at: &impl Fn(String) -> WorkspacePath) -> Result<Prepared, CallError> {
-    let old_string = string_field(input, "old_string")?;
-    let new_string = string_field(input, "new_string")?;
+    let edits = edits_field(input)?;
     let file = workspace_read::open(at(path.to_owned()))
         .await
         .map_err(map_workspace_error)?;
@@ -459,7 +458,7 @@ async fn prepare(input: &Value, path: &str, at: &impl Fn(String) -> WorkspacePat
     let bytes = read_whole(&file, metadata.len).await?;
     let before =
         String::from_utf8(bytes).map_err(|_| CallError::Failed("file contents are not valid UTF-8".to_owned()))?;
-    let after = replace_once(&before, &old_string, &new_string)?;
+    let after = edited(before, &edits)?;
     Ok(Prepared {
         message: format!("edited {path} ({} bytes)", after.len()),
         precondition: Precondition::Matches(metadata.revision),
@@ -468,23 +467,65 @@ async fn prepare(input: &Value, path: &str, at: &impl Fn(String) -> WorkspacePat
     })
 }
 
+/// The replacements a call names: `edits`, or the one `old_string` and
+/// `new_string` pair.
 #[cfg(tool_edit)]
-fn replace_once(before: &str, old: &str, new: &str) -> Result<String, CallError> {
-    if old == new {
-        return Err(CallError::Failed(
-            "edit_file failed: old_string and new_string are identical".to_owned(),
+fn edits_field(input: &Value) -> Result<Vec<(String, String)>, CallError> {
+    let Some(edits) = input.get("edits") else {
+        return Ok(vec![(
+            string_field(input, "old_string")?,
+            string_field(input, "new_string")?,
+        )]);
+    };
+    if input.get("old_string").is_some() || input.get("new_string").is_some() {
+        return Err(CallError::InvalidArguments(
+            "give either old_string and new_string or edits, not both".to_owned(),
         ));
     }
-    let occurrences = if old.is_empty() { 0 } else { before.matches(old).count() };
-    match occurrences {
-        0 => Err(CallError::Failed(
-            "edit_file failed: old_string not found in file".to_owned(),
-        )),
-        1 => Ok(before.replacen(old, new, 1)),
-        found => Err(CallError::Failed(format!(
-            "edit_file failed: old_string is not unique (found {found} occurrences), provide more context"
-        ))),
+    let edits = edits
+        .as_array()
+        .filter(|edits| !edits.is_empty())
+        .ok_or_else(|| CallError::InvalidArguments("edits must be a non-empty array".to_owned()))?;
+    edits
+        .iter()
+        .map(|edit| Ok((string_field(edit, "old_string")?, string_field(edit, "new_string")?)))
+        .collect()
+}
+
+/// Applies the replacements in order, each to what the one before left; one
+/// that does not apply refuses the whole call, naming it when there are several.
+#[cfg(tool_edit)]
+fn edited(before: String, edits: &[(String, String)]) -> Result<String, CallError> {
+    let refused = |index: usize, reason: String| {
+        CallError::Failed(if edits.len() == 1 {
+            format!("edit_file failed: {reason}")
+        } else {
+            format!("edit_file failed: edits[{index}]: {reason}; no edits were applied")
+        })
+    };
+    if let Some(index) = edits.iter().position(|(old, new)| old == new) {
+        return Err(refused(index, "old_string and new_string are identical".to_owned()));
     }
+    edits.iter().enumerate().try_fold(before, |text, (index, (old, new))| {
+        replace_once(text, old, new).map_err(|reason| refused(index, reason))
+    })
+}
+
+#[cfg(tool_edit)]
+fn replace_once(mut text: String, old: &str, new: &str) -> Result<String, String> {
+    let mut found = text.match_indices(old).map(|(start, _)| start);
+    let Some(start) = found.next().filter(|_| !old.is_empty()) else {
+        return Err("old_string not found in file".to_owned());
+    };
+    let others = found.count();
+    if others > 0 {
+        return Err(format!(
+            "old_string is not unique (found {} occurrences), provide more context",
+            others + 1
+        ));
+    }
+    text.replace_range(start..start + old.len(), new);
+    Ok(text)
 }
 
 #[cfg(tool_edit)]

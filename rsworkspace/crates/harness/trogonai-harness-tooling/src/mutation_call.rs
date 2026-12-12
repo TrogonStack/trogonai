@@ -10,7 +10,7 @@ use trogonai_harness_contracts::mutation::{
     MutationInput, ResolutionFailure, ResolvedFileMutationTargets, TraversalScope,
 };
 use trogonai_harness_permissions::mutation::FileTargetPreparer;
-use trogonai_harness_types::{ContentHash, ToolCall, ToolCallId, ToolName};
+use trogonai_harness_types::{ContentHash, ContentHasher, ToolCall, ToolCallId, ToolName};
 use trogonai_harness_workspace::WorkspaceRoot;
 
 use crate::registry::Registry;
@@ -176,13 +176,13 @@ pub enum FileMutationActionIdentity {
         /// What would be written.
         content: ContentHash,
     },
-    /// Replacing one span of a file's contents.
+    /// Replacing spans of a file's contents.
     Edit {
         /// The entry being edited.
         target: ContentHash,
-        /// The text to find.
+        /// The texts to find, in order.
         old_string: ContentHash,
-        /// The text to put in its place.
+        /// The texts to put in their place, in order.
         new_string: ContentHash,
     },
 }
@@ -197,15 +197,32 @@ impl FileMutationActionIdentity {
                 target,
                 content: ContentHash::of(content.as_bytes()),
             },
-            MutationInput::Edit {
-                old_string, new_string, ..
-            } => Self::Edit {
+            MutationInput::Edit { edits, .. } => Self::Edit {
                 target,
-                old_string: ContentHash::of(old_string.as_bytes()),
-                new_string: ContentHash::of(new_string.as_bytes()),
+                old_string: joined(edits.iter().map(|edit| edit.old_string.as_str())),
+                new_string: joined(edits.iter().map(|edit| edit.new_string.as_str())),
             },
         }
     }
+}
+
+/// One digest over every replacement's side, in order.
+///
+/// A single replacement hashes its text alone, so a single-edit call keeps the
+/// identity it always had; several are length-prefixed so no two lists of
+/// texts share a digest.
+fn joined<'a>(mut texts: impl ExactSizeIterator<Item = &'a str>) -> ContentHash {
+    if texts.len() == 1
+        && let Some(text) = texts.next()
+    {
+        return ContentHash::of(text.as_bytes());
+    }
+    let mut hasher = ContentHasher::new();
+    for text in texts {
+        hasher.update(&(text.len() as u64).to_le_bytes());
+        hasher.update(text.as_bytes());
+    }
+    hasher.finish()
 }
 
 /// Reads a call as a change to a file, and resolves what it would touch.
