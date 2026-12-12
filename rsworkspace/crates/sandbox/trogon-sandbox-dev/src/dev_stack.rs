@@ -67,6 +67,7 @@ async fn supervise(
 
     let mut running = Vec::new();
     let started = start(&args, &plan, &token, &mut running, &mut shutdown).await;
+    let was_ready = matches!(started, Ok(true));
     let outcome = match started {
         Ok(true) => {
             on_ready(&DevReady {
@@ -86,8 +87,28 @@ async fn supervise(
         Ok(false) => Ok(()),
         Err(error) => Err(error),
     };
-    stop_all(&mut running).await;
+    let cleanup = plan
+        .services
+        .iter()
+        .find(|spec| was_ready && worker == crate::WorkerKind::Docker && spec.name == "worker");
+    stop_all(&mut running, cleanup).await?;
     outcome
+}
+
+async fn cleanup_docker_worker(worker: &crate::ProcessSpec) -> Result<(), DevError> {
+    let mut command = tokio::process::Command::new(&worker.program);
+    command
+        .envs(&worker.env)
+        .arg("--cleanup-owned-containers")
+        .kill_on_drop(true);
+    let status = tokio::time::timeout(Duration::from_secs(60), command.status())
+        .await
+        .map_err(|_| DevError::CleanupDeadline)?
+        .map_err(DevError::CleanupWorker)?;
+    if !status.success() {
+        return Err(DevError::CleanupExit(status));
+    }
+    Ok(())
 }
 
 /// Spawns the plan into `running`. `Ok(false)` means shutdown arrived before the stack was ready.
@@ -128,13 +149,18 @@ async fn start(
     }
 }
 
-async fn stop_all(running: &mut [RunningProcess]) {
+async fn stop_all(running: &mut [RunningProcess], cleanup: Option<&crate::ProcessSpec>) -> Result<(), DevError> {
     for process in running.iter_mut().rev() {
         let _ = process.child.start_kill();
     }
     for process in running.iter_mut().rev() {
-        let _ = process.child.wait().await;
+        process.child.wait().await.map_err(DevError::WaitForChild)?;
     }
+    // The worker can no longer create containers while its shutdown sweep runs.
+    if let Some(worker) = cleanup {
+        cleanup_docker_worker(worker).await?;
+    }
+    Ok(())
 }
 
 /// Installs the shutdown handlers and returns a future that resolves on Ctrl-C everywhere, plus SIGTERM on unix so a
@@ -162,3 +188,6 @@ pub fn shutdown_signal() -> Result<impl Future<Output = ()>, DevError> {
         let _ = tokio::signal::ctrl_c().await;
     })
 }
+
+#[cfg(all(test, unix))]
+mod tests;

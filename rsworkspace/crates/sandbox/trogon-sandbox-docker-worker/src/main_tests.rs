@@ -49,3 +49,22 @@ fn explicit_args_parse_successfully() -> anyhow::Result<()> {
     assert_eq!(args.max_concurrent_leases, 8);
     Ok(())
 }
+
+#[test]
+fn cleanup_requires_exclusive_state_directory_ownership() -> anyhow::Result<()> {
+    let mut argv = vec![
+        "trogon-sandbox-docker-worker",
+        "--egress-proxy-image",
+        "test-proxy:dev",
+        "--state-dir",
+        "test-worker",
+        "--cleanup-owned-containers",
+    ];
+    assert!(<super::Args as clap::Parser>::try_parse_from(&argv)?.cleanup_owned_containers);
+    argv.extend(["--owner", "another-owner"]);
+    assert!(matches!(
+        <super::Args as clap::Parser>::try_parse_from(&argv),
+        Err(error) if error.kind() == clap::error::ErrorKind::ArgumentConflict
+    ));
+    Ok(())
+}

@@ -8,6 +8,14 @@ use crate::PlanError;
 /// A step of starting or supervising the local stack failed.
 #[derive(Debug, thiserror::Error)]
 pub enum DevError {
+    #[error("wait for a development stack process: {0}")]
+    WaitForChild(#[source] std::io::Error),
+    #[error("Docker worker cleanup exceeded 60 seconds")]
+    CleanupDeadline,
+    #[error("run Docker worker cleanup: {0}")]
+    CleanupWorker(#[source] std::io::Error),
+    #[error("Docker worker cleanup exited with {0}")]
+    CleanupExit(std::process::ExitStatus),
     #[error(transparent)]
     Plan(#[from] PlanError),
     #[error("create scratch directory: {0}")]
