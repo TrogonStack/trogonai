@@ -436,7 +436,7 @@ webpki-roots = "=1.0.12"
 ruzstd = "=0.9.1"
 signal-hook = { version = "=0.4.6", default-features = false }
 webpki-root-certs = "=1.0.12"
-deno_core = "=0.414.0"
+deno_core = "=0.413.0"
 walkdir = "=3.1.0"
 uuid = { version = "=1.24.0", features = ["v4", "v7"] }
 prost = "=0.14.6"
