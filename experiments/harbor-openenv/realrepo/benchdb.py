@@ -376,6 +376,7 @@ def _runs(conn: sqlite3.Connection, suite: str | None, shown: str) -> list[sqlit
 
 def settings_of(run: sqlite3.Row) -> dict[str, Any]:
     """What a reader needs to judge whether two runs compare."""
+    recorded = json.loads(run["settings"])
     return {
         "suite": run["suite"],
         "run": run["name"],
@@ -390,7 +391,8 @@ def settings_of(run: sqlite3.Row) -> dict[str, Any]:
         "agent_timeout_seconds": run["agent_timeout_seconds"],
         "sandbox": run["sandbox"],
         "capture_level": run["capture_level"],
-        "native_limits": json.loads(run["settings"]).get("native_limits"),
+        "native_limits": recorded.get("native_limits"),
+        "cpu_limit_enforced": recorded.get("cpu_limit_enforced"),
     }
 
 
@@ -410,6 +412,7 @@ def _comparable(runs: list[dict[str, Any]]) -> tuple:
             "harbor",
             "openenv",
             "native_limits",
+            "cpu_limit_enforced",
         )
     )
 
@@ -667,6 +670,7 @@ def settings_lines(s: dict[str, Any]) -> list[str]:
         "sandbox",
         "capture_level",
         "native_limits",
+        "cpu_limit_enforced",
         "harbor",
         "openenv",
     ):

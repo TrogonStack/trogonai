@@ -125,7 +125,7 @@ def seal_trials(host_ip: str, ignore_cpu_limit: bool) -> None:
     rollout.build_trial_config = sealed
 
 
-def native_limits(timeout: float = AGENT_TIMEOUT) -> None:
+def native_limits(timeout: int = AGENT_TIMEOUT) -> None:
     """Give the native agent the model's limits and the run's own time budget,
     the same ``--agent-timeout`` Harbor enforces."""
     from openenv.harbor import seams
@@ -353,9 +353,9 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=18710)
     parser.add_argument(
         "--agent-timeout",
-        type=float,
+        type=int,
         default=AGENT_TIMEOUT,
-        help="seconds each agent phase may run, whatever the task declares "
+        help="whole seconds each agent phase may run, whatever the task declares "
         f"(default {AGENT_TIMEOUT})",
     )
     parser.add_argument(

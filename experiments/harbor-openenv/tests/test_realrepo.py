@@ -4,12 +4,14 @@ import importlib.util
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 import pytest
 from harbor.models.task.task import Task
 
 REALREPO = Path(__file__).resolve().parents[1] / "realrepo"
+sys.path.insert(0, str(REALREPO))
 TEMPLATE = REALREPO / "template"
 TASKS = sorted(p for p in (REALREPO / "tasks").iterdir() if p.is_dir())
 

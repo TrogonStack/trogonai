@@ -239,6 +239,7 @@ def test_runs_differing_only_in_versions_or_limits_are_flagged(tmp_path: Path) -
         ("harbor", {"harbor": "0.26.0"}),
         ("openenv", {"openenv": "0.16.0"}),
         ("limits", {"native_limits": {"context_window": 1}}),
+        ("cpu", {"cpu_limit_enforced": False}),
     ):
         root = tmp_path / name / "results"
         write_run(root, "2026-12-01-a", MAIN)
@@ -262,12 +263,15 @@ def test_native_limits_reach_the_projection_and_the_rendered_settings(
 ) -> None:
     root = tmp_path / "results"
     limits = {"context_window": 262144, "max_output_tokens": 65536}
-    write_run(root, "2026-12-01-a", MAIN, native_limits=limits)
+    write_run(root, "2026-12-01-a", MAIN, native_limits=limits, cpu_limit_enforced=True)
     path = tmp_path / "db.sqlite"
     benchdb.build(path, [root])
     settings = board(path)["settings"][0]
     assert settings["native_limits"] == limits
-    assert any("native_limits" in line for line in benchdb.settings_lines(settings))
+    assert settings["cpu_limit_enforced"] is True
+    lines = benchdb.settings_lines(settings)
+    assert any("native_limits" in line for line in lines)
+    assert any("cpu_limit_enforced" in line for line in lines)
 
 
 def test_the_task_grid_counts_passes_over_attempts(db: Path) -> None:

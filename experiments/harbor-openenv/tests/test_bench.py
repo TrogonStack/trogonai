@@ -19,7 +19,7 @@ SAVED = {
     "suite": "realrepo",
     "tasks": [],
     "selected": ["a"],
-    "agent_timeout_seconds": 2400.0,
+    "agent_timeout_seconds": 2400,
     "cpu_limit_enforced": False,
 }
 
@@ -37,7 +37,7 @@ def test_a_resume_with_another_budget_or_suite_is_refused(tmp_path: Path) -> Non
     path = tmp_path / "suite.json"
     bench.write_settings(path, SAVED)
     for change in (
-        {"agent_timeout_seconds": 60.0},
+        {"agent_timeout_seconds": 60},
         {"cpu_limit_enforced": True},
         {"suite": "other"},
     ):
