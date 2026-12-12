@@ -18,6 +18,41 @@ The [shared context at commit time](shared-context-commit/README.md) experiment 
 
 The [invoke recursion experiment](invoke-recursion/README.md) measures whether letting a code-mode program call the model and keep values for its Session, as [ADR#0105](../../docs/adr/0105-programs-call-the-model-through-child-sessions-and-keep-session-scoped-values.md) proposes, answers a long-recall workload with fewer tokens than today's script and subagent tools.
 
+## Running without your GitHub or SSH credentials
+
+A benchmark or agent test runs a model that executes shell commands, often
+unprompted. Start it through `harness:sealed`, so that it cannot act on GitHub
+or a remote host as you:
+
+```sh
+mise run harness:sealed -- \
+  --settings /path/to/settings.json --pass-env MY_PROVIDER_KEY \
+  --mcp-config /path/to/mcp.json -- \
+  "$PWD/rsworkspace/target/debug/trogonai-agent" ask --yolo "..."
+```
+
+The command gets a throwaway `HOME`, no `GH_TOKEN`, `GITHUB_TOKEN` or SSH agent,
+no git credential helper, and only the variables named with `--pass-env`. The
+real `gh` and SSH credential files are masked with `sandbox-exec` on macOS and
+`bwrap` on Linux. It does not start unless `gh auth status` and `ssh-add -l` fail
+inside, and every MCP server named by `--mcp-config` or the working directory's
+`.mcp.json` is ready in `trogonai-agent mcp list --connect`. A project server you
+have not trusted counts as not ready: name it in `--mcp-config` instead.
+
+Name the script or binary to run, not a mise task: mise finds its tools through
+the real `HOME`. `mise run check:harness-sealed` tests the wrapper.
+
+It guards against a model using your credentials by accident, not a hostile one:
+
+- The network stays open. The [real-repo benchmark](../harbor-openenv/realrepo/README.md)
+  is the setup that closes it.
+- A command that can reach a Docker socket can mount your files into a container.
+  `--pass-env DOCKER_HOST` hands one over where it is not at the default path.
+- The harness cannot nest its own `sandbox-exec` confinement inside this one, so
+  tests of that confinement fail here.
+
+`harness:eval-delegation` already runs this way.
+
 ## Benchmark thresholds
 
 `thresholds.tsv` is a ceiling for each Criterion benchmark. Run `cargo bench`
