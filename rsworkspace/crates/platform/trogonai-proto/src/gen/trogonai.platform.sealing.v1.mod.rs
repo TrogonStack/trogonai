@@ -6,6 +6,7 @@ include!("trogonai.platform.sealing.v1.data_key_series_id.rs");
 include!("trogonai.platform.sealing.v1.data_key_ref.rs");
 include!("trogonai.platform.sealing.v1.wrapping_algorithm.rs");
 include!("trogonai.platform.sealing.v1.dek_wrap.rs");
+include!("trogonai.platform.sealing.v1.files_generation_record.rs");
 include!("trogonai.platform.sealing.v1.sealing_algorithm.rs");
 include!("trogonai.platform.sealing.v1.sealed_content.rs");
 #[allow(
@@ -29,6 +30,7 @@ pub mod __buffa {
         include!("trogonai.platform.sealing.v1.data_key_series_id.__view.rs");
         include!("trogonai.platform.sealing.v1.data_key_ref.__view.rs");
         include!("trogonai.platform.sealing.v1.dek_wrap.__view.rs");
+        include!("trogonai.platform.sealing.v1.files_generation_record.__view.rs");
         include!("trogonai.platform.sealing.v1.sealed_content.__view.rs");
     }
     /// Register this package's `Any` type entries and extension entries.
@@ -37,6 +39,7 @@ pub mod __buffa {
         reg.register_json_any(super::__DATA_KEY_SERIES_ID_JSON_ANY);
         reg.register_json_any(super::__DATA_KEY_REF_JSON_ANY);
         reg.register_json_any(super::__DEK_WRAP_JSON_ANY);
+        reg.register_json_any(super::__FILES_GENERATION_RECORD_JSON_ANY);
         reg.register_json_any(super::__SEALED_CONTENT_JSON_ANY);
     }
 }
@@ -56,6 +59,10 @@ pub use self::__buffa::view::DataKeyRefOwnedView;
 pub use self::__buffa::view::DekWrapView;
 #[doc(inline)]
 pub use self::__buffa::view::DekWrapOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::FilesGenerationRecordView;
+#[doc(inline)]
+pub use self::__buffa::view::FilesGenerationRecordOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::SealedContentView;
 #[doc(inline)]
