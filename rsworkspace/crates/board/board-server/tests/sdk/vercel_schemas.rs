@@ -66,8 +66,8 @@ impl Fixture {
 
     fn authority() -> Arc<TestAuthority> {
         Arc::new(TestAuthority {
-            owner: Ulid::new().to_string(),
-            observer: Ulid::new().to_string(),
+            owner: Ulid::generate().to_string(),
+            observer: Ulid::generate().to_string(),
         })
     }
 
@@ -85,7 +85,7 @@ impl Fixture {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let endpoint = format!("http://{}", listener.local_addr()?);
         let mount = format!("{endpoint}/compat/vercel");
-        let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+        let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
         let store = gateway.store.clone();
         let team = team.or_else(|| (!bindings.projects.is_empty()).then_some("team_mountedconformance"));
         let router = gateway.router_with_vercel_config(&board, mount.parse()?, "test-audience", team, bindings)?;

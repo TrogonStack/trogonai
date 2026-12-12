@@ -332,7 +332,7 @@ impl AttachmentImports {
             command: StepCommand::ImportAttachment,
             command_id: import_command_id(board, message, attachment, file_import_id).to_string(),
             failures: 0,
-            attempt: ulid::Ulid::new().to_string(),
+            attempt: ulid::Ulid::generate().to_string(),
             lease_until_ms: now.saturating_add(self.attempt_lease.as_millis() as u64),
             retry_floor: None,
         };
@@ -465,7 +465,7 @@ impl AttachmentImports {
             command,
             command_id: import_command_id(board, message, attachment_id, step).to_string(),
             failures: 0,
-            attempt: ulid::Ulid::new().to_string(),
+            attempt: ulid::Ulid::generate().to_string(),
             lease_until_ms: now.saturating_add(self.attempt_lease.as_millis() as u64),
             retry_floor: Some(chosen_floor),
         };
@@ -573,7 +573,7 @@ impl AttachmentImports {
             command: pending.command,
             command_id: pending.command_id.clone(),
             failures: pending.failures,
-            attempt: ulid::Ulid::new().to_string(),
+            attempt: ulid::Ulid::generate().to_string(),
             lease_until_ms: now.saturating_add(self.attempt_lease.as_millis() as u64),
             retry_floor: pending.retry_floor,
         };

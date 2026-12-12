@@ -1451,7 +1451,7 @@ impl Gateway {
             labels: p.labels.into_iter().collect(),
             lease_ms: p.lease_ms,
             wait_ms: p.wait_ms,
-            idempotency_key: p.idempotency_key.unwrap_or_else(|| ulid::Ulid::new().to_string()),
+            idempotency_key: p.idempotency_key.unwrap_or_else(|| ulid::Ulid::generate().to_string()),
         };
         let queue = TaskQueue::open(&self.store).await.map_err(service_error)?;
         let mut out = api::ClaimNextResponse::default();

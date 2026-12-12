@@ -189,8 +189,8 @@ async fn start_board_for(client: ConformanceClient) -> anyhow::Result<Conformanc
     let broker = common::Server::start().await;
     let auth = Arc::new(ConformanceAuthority(
         ProfileAuthority(TestAuthority {
-            owner: Ulid::new().to_string(),
-            observer: Ulid::new().to_string(),
+            owner: Ulid::generate().to_string(),
+            observer: Ulid::generate().to_string(),
         }),
         client,
     ));
@@ -201,7 +201,7 @@ async fn start_board_for(client: ConformanceClient) -> anyhow::Result<Conformanc
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_apps(
         &board,
         mount.parse()?,

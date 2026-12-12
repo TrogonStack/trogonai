@@ -97,7 +97,7 @@ impl AgentHandler for FakeAgent {
     async fn new_session(&self, _: NewSessionRequest) -> agent_client_protocol::Result<NewSessionResponse> {
         Ok(NewSessionResponse::new(format!(
             "s{}",
-            Ulid::new().to_string().to_lowercase()
+            Ulid::generate().to_string().to_lowercase()
         )))
     }
     async fn prompt(&self, args: PromptRequest) -> agent_client_protocol::Result<PromptResponse> {
@@ -148,7 +148,7 @@ struct BoardFixture {
 
 async fn board() -> BoardFixture {
     let nats = board_nats::Server::start().await;
-    let owner = Ulid::new().to_string();
+    let owner = Ulid::generate().to_string();
     let gateway = Gateway {
         store: Store::open(nats.jetstream().await).await.unwrap(),
         auth: Arc::new(Operator(owner.clone())),
@@ -157,7 +157,7 @@ async fn board() -> BoardFixture {
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
     let client = board_client::connect(&endpoint, connectrpc::Protocol::Connect, Some(&owner), None).unwrap();
-    let board = format!("brd-{}", Ulid::new().to_string().to_lowercase());
+    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
     client
         .mutate_board(api::MutateBoardRequest {
             board_id: board.clone(),
@@ -206,7 +206,7 @@ where
     Fut: Future<Output = ()>,
 {
     let server = JetStreamTestServer::start().await;
-    let prefix = AcpPrefix::new(format!("w{}", Ulid::new().to_string().to_lowercase())).unwrap();
+    let prefix = AcpPrefix::new(format!("w{}", Ulid::generate().to_string().to_lowercase())).unwrap();
     let js = server.jetstream().await;
     // The streams acp-host provisions; the global methods stay request/reply.
     let streams = [AcpStream::Commands, AcpStream::Responses, AcpStream::ClientOps];

@@ -121,8 +121,8 @@ async fn vercel_create_and_claim_commits_readiness_and_lease_together() -> anyho
 async fn vercel_adopted_task_root_edit_holds_work_and_invalidates_its_lease() -> anyhow::Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(vercel_profiles_tests::ProfileAuthority(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     }));
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
@@ -131,7 +131,7 @@ async fn vercel_adopted_task_root_edit_holds_work_and_invalidates_its_lease() ->
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     board_client::connect(&endpoint, Protocol::Connect, Some(&auth.0.owner), None)?
@@ -664,8 +664,8 @@ async fn vercel_task_feed_shows_a_claim_leaving_the_ready_filter_without_a_token
 async fn vercel_task_assignment_limits_future_claims_and_preserves_the_current_lease() -> anyhow::Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(vercel_profiles_tests::ProfileAuthority(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     }));
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
@@ -674,7 +674,7 @@ async fn vercel_task_assignment_limits_future_claims_and_preserves_the_current_l
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     board_client::connect(&endpoint, Protocol::Connect, Some(&auth.0.owner), None)?
@@ -812,8 +812,8 @@ async fn vercel_task_block_clears_the_claim_and_unblocks_ready_work() -> anyhow:
 async fn vercel_tasks_attach_to_threads_and_keep_authorized_state() -> anyhow::Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
@@ -822,7 +822,7 @@ async fn vercel_tasks_attach_to_threads_and_keep_authorized_state() -> anyhow::R
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let native = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
@@ -984,8 +984,8 @@ async fn vercel_tasks_attach_to_threads_and_keep_authorized_state() -> anyhow::R
 async fn vercel_task_claims_require_current_token_and_epoch() -> anyhow::Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
@@ -994,7 +994,7 @@ async fn vercel_task_claims_require_current_token_and_epoch() -> anyhow::Result<
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let native = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;

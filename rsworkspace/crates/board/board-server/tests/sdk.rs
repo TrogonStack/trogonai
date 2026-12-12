@@ -220,8 +220,8 @@ impl Authority for TestAuthority {
 async fn connect_and_grpc_share_authenticated_jetstream_writes_reads_and_tombstones() {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let store = Store::open(broker.jetstream().await).await.unwrap();
     let handler = Arc::new(Gateway {
@@ -238,7 +238,7 @@ async fn connect_and_grpc_share_authenticated_jetstream_writes_reads_and_tombsto
     let grpc = board_client::connect(&endpoint, Protocol::Grpc, Some(&auth.owner), None).unwrap();
     let denied = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.observer), None).unwrap();
     let anonymous = board_client::connect(&endpoint, Protocol::Connect, None, None).unwrap();
-    let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
     let request = api::GetBoardRequest {
         board_id: board.clone(),
         ..Default::default()
@@ -373,7 +373,7 @@ async fn connect_and_grpc_share_authenticated_jetstream_writes_reads_and_tombsto
 }
 
 async fn assert_rest_schedule_cancel(client: &board_client::BoardClient, endpoint: &str, bearer: &str, board: &str) {
-    let id = format!("sch-{}", Ulid::new().to_string().to_lowercase());
+    let id = format!("sch-{}", Ulid::generate().to_string().to_lowercase());
     let due = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -701,7 +701,7 @@ async fn assert_metadata_api(
     credential: &str,
     board: &str,
 ) {
-    let catalog_board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let catalog_board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
     client
         .mutate_board(api::MutateBoardRequest {
             board_id: catalog_board.clone(),

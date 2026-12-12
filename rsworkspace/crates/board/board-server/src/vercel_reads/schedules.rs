@@ -120,7 +120,7 @@ pub(super) async fn create(
     let scheduler = Schedules::open(&reads.gateway.store)
         .await
         .map_err(|_| ReadError::UNAVAILABLE)?;
-    let id = format!("sch-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let id = format!("sch-{}", Ulid::generate().to_string().to_ascii_lowercase());
     let result = scheduler
         .create_vercel(
             &reads.board,

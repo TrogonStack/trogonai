@@ -609,7 +609,7 @@ impl Store {
         if let Some(allowed) = &watcher.owner.delegated_cap {
             caller.access = caller.access.narrow(allowed);
         }
-        let key = key.unwrap_or_else(|| ulid::Ulid::new().to_string());
+        let key = key.unwrap_or_else(|| ulid::Ulid::generate().to_string());
         Box::pin(self.write_system_message(
             board,
             &caller,

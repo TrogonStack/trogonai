@@ -1063,7 +1063,7 @@ fn schedule_pending(occurrence: &Occurrence, command: StepCommand, lease_until_m
         command,
         command_id: occurrence.key.clone(),
         failures: 0,
-        attempt: ulid::Ulid::new().to_string(),
+        attempt: ulid::Ulid::generate().to_string(),
         lease_until_ms,
         retry_floor: None,
     }

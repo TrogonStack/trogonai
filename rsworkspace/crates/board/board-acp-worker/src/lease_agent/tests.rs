@@ -30,7 +30,7 @@ fn executable(path: &std::path::Path) {
 #[cfg(unix)]
 #[test]
 fn a_bare_agent_name_is_found_on_the_search_path() {
-    let root = std::env::temp_dir().join(format!("lease-agent-{}", ulid::Ulid::new()));
+    let root = std::env::temp_dir().join(format!("lease-agent-{}", ulid::Ulid::generate()));
     let (empty, plain, bin) = (root.join("empty"), root.join("plain"), root.join("bin"));
     for dir in [&empty, &plain, &bin] {
         std::fs::create_dir_all(dir).unwrap();

@@ -61,7 +61,7 @@ pub struct VercelBatchReceipt {
 
 fn receipt_subject(board: &str, actor: &str, id: Option<&str>) -> Result<String> {
     board_id(board)?;
-    let nonce = id.is_none().then(|| Ulid::new().to_string());
+    let nonce = id.is_none().then(|| Ulid::generate().to_string());
     let key = Sha256::digest(serde_json::to_vec(&(actor, id, nonce))?);
     Ok(format!(
         "trogonai.board.v1.events.{board}.task_batch.{}",
@@ -111,7 +111,7 @@ impl Store {
         order(input.tasks.iter().map(|task| task.needs.as_slice()), &keys)
             .map_err(|_| TaskError::InvalidDependencies)?;
 
-        let attempt_id = Ulid::new().to_string().to_lowercase();
+        let attempt_id = Ulid::generate().to_string().to_lowercase();
         let mut manifest = TaskBatchManifest {
             chunk_count: None,
             plan_digest: None,
@@ -127,7 +127,7 @@ impl Store {
                     if let Ok(root) = crate::issues::admission::TEST_ROOT.try_with(Clone::clone) {
                         return root;
                     }
-                    format!("thr-{}", Ulid::new().to_string().to_lowercase())
+                    format!("thr-{}", Ulid::generate().to_string().to_lowercase())
                 })
                 .collect(),
         };

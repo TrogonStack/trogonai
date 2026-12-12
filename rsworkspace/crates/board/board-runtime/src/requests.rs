@@ -47,7 +47,7 @@ impl Binding {
 }
 
 fn generate_ids(mut command: ThreadCommand) -> ThreadCommand {
-    let id = |prefix| format!("{prefix}-{}", ulid::Ulid::new().to_string().to_ascii_lowercase());
+    let id = |prefix| format!("{prefix}-{}", ulid::Ulid::generate().to_string().to_ascii_lowercase());
     if command.thread_id.is_empty() {
         command.thread_id = id("thr");
     }

@@ -109,7 +109,7 @@ impl Mcp {
 #[tokio::test]
 async fn stdio_discovery_and_authorized_tools_use_real_gateway_and_jetstream() -> Result<()> {
     let broker = common::Server::start().await;
-    let fixture = Arc::new(AuthorityFixture(Ulid::new().to_string()));
+    let fixture = Arc::new(AuthorityFixture(Ulid::generate().to_string()));
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
         auth: fixture.clone(),
@@ -122,7 +122,7 @@ async fn stdio_discovery_and_authorized_tools_use_real_gateway_and_jetstream() -
     let tools = list["tools"].as_array().context("tool catalog")?;
     assert!(tools.iter().any(|tool| tool["name"] == "board_mutate_board"));
     assert!(tools.iter().all(|tool| tool["name"] != "board_narrow_handle"));
-    let board = format!("brd-{}", Ulid::new().to_string().to_lowercase());
+    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
     let created = authorized
         .request(
             3,
@@ -350,7 +350,7 @@ async fn stdio_discovery_and_authorized_tools_use_real_gateway_and_jetstream() -
     );
     let matches = authorized.request(33,"tools/call",json!({"name":"board_discover_issues","arguments":{"filter":{"tenantFields":{"zones":{"multiSelect":{"values":["b"]}}}}}})).await?;
     assert_eq!(matches["structuredContent"]["issues"][0]["boardId"], board);
-    let mut untrusted = Mcp::open(&endpoint, &Ulid::new().to_string()).await?;
+    let mut untrusted = Mcp::open(&endpoint, &Ulid::generate().to_string()).await?;
     let denied = untrusted.request(2, "tools/call", params).await?;
     assert_eq!(denied["isError"], true);
     assert!(denied["structuredContent"].get("name").is_none());

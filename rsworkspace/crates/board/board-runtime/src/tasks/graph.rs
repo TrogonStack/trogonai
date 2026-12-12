@@ -163,7 +163,7 @@ impl TaskQueue<'_> {
         let mut command = input.clone();
         let key = command
             .idempotency_key
-            .get_or_insert_with(|| format!("board.graph.{}", ulid::Ulid::new()))
+            .get_or_insert_with(|| format!("board.graph.{}", ulid::Ulid::generate()))
             .clone();
         let mut conflicts = 0;
         while conflicts < super::constants::GRAPH_RETRIES {
@@ -198,7 +198,7 @@ impl TaskQueue<'_> {
                 return self.store.append_thread(board, &command, seen.position).await;
             }
             let proposal = v1::TaskNeedsProposed {
-                proposal: ulid::Ulid::new().to_string(),
+                proposal: ulid::Ulid::generate().to_string(),
                 task: command.thread_id.clone(),
                 needs: needs.into_iter().collect(),
                 actor: command.actor.clone(),

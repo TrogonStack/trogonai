@@ -97,8 +97,8 @@ impl Fixture {
         let broker = common::Server::start().await;
         let auth = Arc::new(SourceAuthority(
             TestAuthority {
-                owner: Ulid::new().to_string(),
-                observer: Ulid::new().to_string(),
+                owner: Ulid::generate().to_string(),
+                observer: Ulid::generate().to_string(),
             },
             owner_id,
         ));
@@ -106,7 +106,7 @@ impl Fixture {
             store: Store::open(broker.jetstream().await).await?,
             auth: auth.clone(),
         };
-        let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+        let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let origin = format!("http://{}", listener.local_addr()?);
         let mount = format!("{origin}/compat/vercel");
