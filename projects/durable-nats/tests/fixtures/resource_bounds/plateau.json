@@ -1,0 +1,65 @@
+{
+  "workload": {
+    "origins": 4,
+    "cycles_per_origin": 1,
+    "plateau_cycles": 4,
+    "plateau_double_cycles": 8,
+    "task_ttl_ms": 60000,
+    "execution_limit_ms": 300000,
+    "promise_timeout_at": 4000000000000
+  },
+  "offline": {
+    "state_bytes_per_finished_origin": 844,
+    "promises_per_finished_origin": 2,
+    "tasks_per_finished_origin": 2,
+    "pending_tasks": 0,
+    "acquired_tasks": 0,
+    "suspended_tasks": 0,
+    "acquisition_bookkeeping_entries": 0,
+    "timers_for_finished_work": 0,
+    "outbox_messages": 0,
+    "plateau_state_bytes_at_n": 2819,
+    "plateau_state_bytes_at_2n": 5463,
+    "plateau_state_bytes_per_cycle": 661,
+    "plateau_promises_per_cycle": 2,
+    "plateau_tasks_per_cycle": 2,
+    "state_bytes_tolerance": 16,
+    "per_cycle_tolerance": 8
+  },
+  "live": {
+    "origins": 4,
+    "cycles_per_origin": 4,
+    "max_payload_bytes": 32768,
+    "before": {
+      "workflow_messages": 0,
+      "workflow_bytes": 0,
+      "kv_messages": 1,
+      "kv_bytes": 221,
+      "kv_keys": 1,
+      "origin_keys": 0,
+      "chunk_keys": 0,
+      "receipt_keys": 0,
+      "reserved_keys": 1,
+      "consumers": 1,
+      "consumer_pending": 0,
+      "consumer_ack_pending": 0
+    },
+    "after": {
+      "workflow_messages": 96,
+      "workflow_bytes": 42192,
+      "kv_messages": 5,
+      "kv_bytes": 11375,
+      "kv_keys": 5,
+      "origin_keys": 4,
+      "chunk_keys": 0,
+      "receipt_keys": 0,
+      "reserved_keys": 1,
+      "consumers": 1,
+      "consumer_pending": 0,
+      "consumer_ack_pending": 0
+    },
+    "stream_count_tolerance": 8,
+    "byte_tolerance": 16384,
+    "key_count_tolerance": 8
+  }
+}

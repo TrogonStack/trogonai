@@ -6,6 +6,13 @@
 docs/node_modules
 rsworkspace/target
 projects/hydro-verification/target
+projects/durable-nats/target
+projects/durable-nats/conformance/compatibility/rust_driver/target
+projects/durable-nats/sdks/rust/durable-nats-sdk/target
+projects/durable-nats/sdks/ts/node_modules
+projects/durable-nats/sdks/python/.venv
+projects/durable-nats/sdks/elixir/durable_nats_sdk/_build
+projects/durable-nats/sdks/elixir/durable_nats_sdk/deps
 tsworkspace/node_modules
 tsworkspace/apps/console/node_modules
 tsworkspace/packages/board-hosting/node_modules

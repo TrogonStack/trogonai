@@ -1,0 +1,67 @@
+# Payload protection vectors
+
+Shared conformance cases for protected durable payloads. The normative format
+is [the payload protection contract](../../docs/payload-protection.md).
+
+## Files
+
+- `vectors.json` contains fixed test keys and nonces, positive protected
+  Values, negative Values with expected typed errors, and fingerprint cases.
+- `generate.mjs` regenerates `vectors.json` using only Node built-ins. It also
+  opens every positive Value, checks every negative Value, and verifies every
+  fingerprint.
+
+The key material and nonces are test-only. Do not use them in a deployed
+system.
+
+## Run
+
+```sh
+mise exec -- node conformance/payload_protection/generate.mjs --check
+```
+
+Run the generator without `--check` only after an intentional contract change.
+Review the resulting diff.
+
+## Consume the vectors in an SDK
+
+Register `testMaterial.keys` as the test keyring. Each key entry contains an
+encryption key and a separate fingerprint key, both encoded as
+base64url without padding.
+
+For each `positive` entry:
+
+1. Read `origin`, `promiseId`, `field`, and `alias` as the local protection
+   context.
+1. Open `wireValue` with the named alias, the context, and the envelope rules.
+1. Compare the plaintext bytes with `plaintextBase64`.
+1. Decode those plaintext bytes with the contract's canonical value encoding
+   and compare the logical value with `value`.
+1. Reconstruct the AAD and compare it with `aad`.
+1. Seal the same plaintext with the supplied `nonce` and compare the complete
+   `wireValue`. Use the low-level seal operation with `plaintextBase64`; do not
+   substitute the SDK's own JSON serializer for the supplied plaintext bytes.
+
+A high-level codec test can also verify a logical round trip. It does not
+replace these byte-level checks.
+
+For each `negative` entry, run the strict protected reader with the entry's
+context and keyring. The reader opens the envelope and then decodes the
+plaintext, following the reader procedure in the contract. The result must be
+exactly `expectedError`; when present, `expectedReason` must also match. Do
+not accept a raw base64, JSON, or crypto exception in place of the typed
+error.
+
+Most negative entries use the shared test keyring. `useKeyFromAlias` replaces
+the named test key with another test key to exercise a wrong key under the
+same alias. An entry with `operation: "schedule.create"` tests the SDK's
+protected schedule refusal, not an envelope open.
+
+For each `fingerprints` entry, canonicalize `arguments` with the contract's
+binary encoding, compare `canonicalArgumentEncoding`, compute HMAC-SHA256 with
+the alias's fingerprint key, and compare `expectedFingerprint`. Entries with
+`sameFingerprintAs` must produce the same fingerprint. Entries in
+`invalidFingerprints` must be rejected with their stated typed error.
+
+The same cases run in all four SDKs. Cross-SDK replay still requires the
+existing codec and journal compatibility described in the public contract.

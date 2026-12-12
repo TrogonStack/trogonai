@@ -1,0 +1,26 @@
+[package]
+name = "durable-nats-wasm-worker"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Prototype Wasm worker kind for durable-nats: guest host calls are journaled through the SDK context."
+
+[dependencies]
+async-trait = "0.1"
+base64 = "0.22"
+reqwest = "0.12"
+serde = { version = "1", features = ["derive"] }
+durable-nats-sdk = { path = "../../sdks/rust/durable-nats-sdk" }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
+thiserror = "1"
+tokio = { version = "1", features = ["net"] }
+wasmtime = { version = "47.0.3", default-features = false, features = ["runtime", "cranelift", "wat", "async"] }
+
+[dev-dependencies]
+futures = "0.3"
+testcontainers = "0.20"
+tokio = { version = "1", features = ["full"] }
+wat = "1"
+
+[workspace]

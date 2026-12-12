@@ -6,3 +6,10 @@ useDefault = true
 [[allowlists]]
 description = "SigV4 conformance vectors signed with the published example access key"
 paths = ['''^rsworkspace/crates/sandbox/trogon-sandbox-egress-proxy/tests/fixtures/aws-sigv4-suite/''']
+
+[[allowlists]]
+description = "durable-nats conformance fixtures: fixed sequential test keys and an opaque inventory pagination cursor"
+paths = [
+  '''^projects/durable-nats/conformance/payload_protection/vectors\.json$''',
+  '''^projects/durable-nats/conformance/permissions/observed\.json$''',
+]

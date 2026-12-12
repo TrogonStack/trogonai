@@ -1,0 +1,435 @@
+{
+  "artifacts": {
+    "engineBinary": {
+      "bytes": 82468752,
+      "path": "target/debug/durable-nats",
+      "sha256": "c223c529e5d34bd2e612853ec447fff0930afccbf6f457e21a411ffa04c071e9"
+    },
+    "guide": {
+      "bytes": 10471,
+      "path": "docs/broker-permissions.md",
+      "sha256": "132af7084419de36246c3f3ccee0a28d23a4ef4579403fc1f55a7d182dcdc89a"
+    },
+    "runner": {
+      "bytes": 32914,
+      "path": "conformance/permissions/run.py",
+      "sha256": "545dd3c2c8e1ed7f4f6513c295ee35a1886eb3e7066b461a9a2e224df2ac981e"
+    },
+    "sdkFlow": {
+      "bytes": 7085,
+      "path": "conformance/permissions/sdk_flow.py",
+      "sha256": "5f78254d75f762bba963df64e7f9032fba6682fc33a976cd8f3556e50d269e8e"
+    }
+  },
+  "broker": {
+    "image": "nats:2.14.6",
+    "jetStream": true,
+    "portMapping": "loopback-random"
+  },
+  "cliAuthentication": {
+    "limitation": "CLI commands cannot authenticate with a username/password URL. Repair and status use the same loopback operator mapping.",
+    "method": "same async-nats 0.42 connect path as the engine"
+  },
+  "commands": [
+    "<repo>/target/debug/durable-nats connect-serve --nats-url nats://127.0.0.1:<nats-port> --http-addr 127.0.0.1:<http-port> --partitions 1",
+    "mise exec -- uv run --frozen python <repo>/conformance/permissions/sdk_flow.py worker --nats-url nats://worker:<worker-password>@127.0.0.1:<nats-port> --transport nats --http-url http://127.0.0.1:<http-port> --group permissions-smoke",
+    "mise exec -- uv run --frozen python <repo>/conformance/permissions/sdk_flow.py client --nats-url nats://client:<client-password>@127.0.0.1:<nats-port> --transport nats --http-url http://127.0.0.1:<http-port> --group permissions-smoke --id permissions-8054-f01323d9-nats --exercise-heartbeat",
+    "mise exec -- uv run --frozen python <repo>/conformance/permissions/sdk_flow.py worker --nats-url nats://worker:<worker-password>@127.0.0.1:<nats-port> --transport connect --http-url http://127.0.0.1:<http-port> --group permissions-smoke",
+    "mise exec -- uv run --frozen python <repo>/conformance/permissions/sdk_flow.py client --nats-url nats://client:<client-password>@127.0.0.1:<nats-port> --transport connect --http-url http://127.0.0.1:<http-port> --group permissions-smoke --id permissions-8054-f01323d9-connect",
+    "mise exec -- uv run --frozen python <repo>/conformance/permissions/sdk_flow.py worker --nats-url nats://connect-worker:<connect-worker-password>@127.0.0.1:<nats-port> --transport connect --http-url http://127.0.0.1:<http-port> --group permissions-smoke",
+    "mise exec -- uv run --frozen python <repo>/conformance/permissions/sdk_flow.py client --nats-url nats://connect-client:<connect-client-password>@127.0.0.1:<nats-port> --transport connect --http-url http://127.0.0.1:<http-port> --group permissions-smoke --id permissions-8054-f01323d9-connect-restricted",
+    "mise exec -- uv run --frozen python <repo>/conformance/permissions/sdk_flow.py worker --nats-url nats://connect-worker:<connect-worker-password>@127.0.0.1:<nats-port> --transport connect --http-url http://127.0.0.1:<http-port> --group permissions-smoke",
+    "mise exec -- uv run --frozen python <repo>/conformance/permissions/sdk_flow.py client --nats-url nats://http-client:<http-client-password>@127.0.0.1:<nats-port> --transport connect --http-url http://127.0.0.1:<http-port> --group permissions-smoke --id permissions-8054-f01323d9-connect-http-only --poll",
+    "<repo>/target/debug/durable-nats repair --nats-url nats://127.0.0.1:<nats-port> --stream-seq 1 --origin permissions-smoke --dry-run",
+    "<repo>/target/debug/durable-nats repair --nats-url nats://127.0.0.1:<nats-port> --stream-seq 1 --origin permissions-smoke",
+    "<repo>/target/debug/durable-nats status --nats-url nats://127.0.0.1:<nats-port> --origin permissions-smoke --json",
+    "<repo>/target/debug/durable-nats status --nats-url nats://127.0.0.1:<nats-port> --all --json",
+    "mise exec -- uv run --frozen python <repo>/conformance/permissions/sdk_flow.py negative-stream-create --nats-url nats://client:<client-password>@127.0.0.1:<nats-port>"
+  ],
+  "engine": {
+    "commit": "c840deaddc6835637be413e2ce9b4ba5ff3762f7",
+    "dirty": true,
+    "workingTreeSha256": "6aee1f17b27b532fa8dbdb3d2b58b7a12245a0c29b0942877ae340000cab683f"
+  },
+  "engineAuthentication": {
+    "method": "no_auth_user operator",
+    "reason": "The engine's async-nats 0.42 connect path ignores URL userinfo. A direct credentialed URL was rejected with authorization violation.",
+    "securityNote": "The no_auth_user mapping is restricted to this disposable loopback check and is not a production configuration."
+  },
+  "engineRestarted": true,
+  "flows": [
+    {
+      "clientIdentity": "client",
+      "clientSettlement": "resolved",
+      "durationMs": 17031,
+      "echo": "broker-boundary",
+      "event": "client-result",
+      "label": "nats",
+      "paced": "heartbeat-observed",
+      "passed": true,
+      "pollingOnly": false,
+      "transport": "nats",
+      "wallMs": 17195,
+      "workerIdentity": "worker"
+    },
+    {
+      "clientIdentity": "client",
+      "clientSettlement": "resolved",
+      "durationMs": 76,
+      "echo": "broker-boundary",
+      "event": "client-result",
+      "label": "connect",
+      "passed": true,
+      "pollingOnly": false,
+      "transport": "connect",
+      "wallMs": 314,
+      "workerIdentity": "worker"
+    },
+    {
+      "clientIdentity": "connect-client",
+      "clientSettlement": "resolved",
+      "durationMs": 108,
+      "echo": "broker-boundary",
+      "event": "client-result",
+      "label": "connect-restricted",
+      "passed": true,
+      "pollingOnly": false,
+      "transport": "connect",
+      "wallMs": 393,
+      "workerIdentity": "connect-worker"
+    },
+    {
+      "clientIdentity": "http-client",
+      "clientSettlement": "resolved",
+      "durationMs": 245,
+      "echo": "broker-boundary",
+      "event": "client-result",
+      "label": "connect-http-only",
+      "passed": true,
+      "pollingOnly": true,
+      "transport": "connect",
+      "wallMs": 453,
+      "workerIdentity": "connect-worker"
+    }
+  ],
+  "generatedAt": "2026-12-09T11:33:52Z",
+  "heartbeat": {
+    "observed": true,
+    "task": "permissions-8054-f01323d9-nats-paced"
+  },
+  "negativeCase": {
+    "denied": true,
+    "errors": [
+      "nats: permissions violation for publish to \"$js.api.stream.create.permission_probe\""
+    ],
+    "event": "negative-result",
+    "passed": true,
+    "subject": "$JS.API.STREAM.CREATE.PERMISSION_PROBE"
+  },
+  "observedOperations": {
+    "client": {
+      "publish": [
+        "$JS.API.STREAM.CREATE.PERMISSION_PROBE",
+        "workflow.requests.cGVybWlzc2lvbnMtc21va2U"
+      ],
+      "subscribe": [
+        "_INBOX.>"
+      ]
+    },
+    "connect-client": {
+      "publish": [],
+      "subscribe": [
+        "_INBOX.>"
+      ]
+    },
+    "connect-worker": {
+      "publish": [],
+      "subscribe": [
+        "workers.permissions-smoke"
+      ]
+    },
+    "operator": {
+      "publish": [
+        "$JS.ACK.WORKFLOW.>",
+        "$JS.API.CONSUMER.CREATE.KV_WORKFLOW_STATE",
+        "$JS.API.CONSUMER.CREATE.WORKFLOW.>",
+        "$JS.API.CONSUMER.LIST.WORKFLOW",
+        "$JS.API.CONSUMER.MSG.NEXT.WORKFLOW.>",
+        "$JS.API.DIRECT.GET.KV_WORKFLOW_STATE",
+        "$JS.API.DIRECT.GET.KV_WORKFLOW_STATE.>",
+        "$JS.API.INFO",
+        "$JS.API.STREAM.CREATE.KV_WORKFLOW_STATE",
+        "$JS.API.STREAM.CREATE.WORKFLOW",
+        "$JS.API.STREAM.INFO.KV_WORKFLOW_STATE",
+        "$JS.API.STREAM.INFO.WORKFLOW",
+        "$JS.API.STREAM.MSG.GET.KV_WORKFLOW_STATE",
+        "$JS.API.STREAM.MSG.GET.WORKFLOW",
+        "$JS.API.STREAM.PURGE.KV_WORKFLOW_STATE",
+        "$JS.API.STREAM.PURGE.WORKFLOW",
+        "$JS.API.STREAM.UPDATE.WORKFLOW",
+        "$KV.WORKFLOW_STATE.>",
+        "_INBOX.>",
+        "workers.permissions-smoke",
+        "workflow.internal.noreply",
+        "workflow.requests.>",
+        "workflow.timeouts.>"
+      ],
+      "subscribe": [
+        "_INBOX.>"
+      ]
+    },
+    "worker": {
+      "publish": [
+        "workflow.requests.cGVybWlzc2lvbnMtc21va2U"
+      ],
+      "subscribe": [
+        "_INBOX.>",
+        "workers.permissions-smoke"
+      ]
+    }
+  },
+  "passed": true,
+  "permissionViolations": [
+    {
+      "action": "publish",
+      "subject": "$JS.API.STREAM.CREATE.PERMISSION_PROBE",
+      "user": "client"
+    }
+  ],
+  "permissions": {
+    "client": {
+      "publish": [
+        "workflow.requests.cGVybWlzc2lvbnMtc21va2U"
+      ],
+      "subscribe": [
+        "_INBOX.>"
+      ]
+    },
+    "connect-client": {
+      "publish": [],
+      "subscribe": [
+        "_INBOX.>"
+      ]
+    },
+    "connect-worker": {
+      "publish": [],
+      "subscribe": [
+        "workers.permissions-smoke"
+      ]
+    },
+    "http-client": {
+      "publish": [],
+      "subscribe": []
+    },
+    "operator": {
+      "publish": [
+        "$JS.API.INFO",
+        "$JS.API.STREAM.INFO.WORKFLOW",
+        "$JS.API.STREAM.CREATE.WORKFLOW",
+        "$JS.API.STREAM.UPDATE.WORKFLOW",
+        "$JS.API.STREAM.PURGE.WORKFLOW",
+        "$JS.API.STREAM.MSG.GET.WORKFLOW",
+        "$JS.API.STREAM.INFO.KV_WORKFLOW_STATE",
+        "$JS.API.STREAM.CREATE.KV_WORKFLOW_STATE",
+        "$JS.API.STREAM.PURGE.KV_WORKFLOW_STATE",
+        "$JS.API.STREAM.MSG.GET.KV_WORKFLOW_STATE",
+        "$JS.API.DIRECT.GET.KV_WORKFLOW_STATE",
+        "$JS.API.DIRECT.GET.KV_WORKFLOW_STATE.>",
+        "$JS.API.CONSUMER.CREATE.WORKFLOW.>",
+        "$JS.API.CONSUMER.LIST.WORKFLOW",
+        "$JS.API.CONSUMER.MSG.NEXT.WORKFLOW.>",
+        "$JS.API.CONSUMER.CREATE.KV_WORKFLOW_STATE",
+        "$JS.ACK.WORKFLOW.>",
+        "$KV.WORKFLOW_STATE.>",
+        "_INBOX.>",
+        "workers.>",
+        "workflow.internal.noreply",
+        "workflow.requests.>",
+        "workflow.timeouts.>"
+      ],
+      "subscribe": [
+        "_INBOX.>"
+      ]
+    },
+    "worker": {
+      "publish": [
+        "workflow.requests.cGVybWlzc2lvbnMtc21va2U"
+      ],
+      "subscribe": [
+        "_INBOX.>",
+        "workers.permissions-smoke"
+      ]
+    }
+  },
+  "repair": {
+    "dryRun": {
+      "kind": "promise.create",
+      "message_id": "durable-repair-1",
+      "origin": "permissions-smoke",
+      "payload_digest": "8ccdf0249373afb62c6af1560235cdd98fb02126293e02118be0302e88899586",
+      "published": false,
+      "stream": "WORKFLOW",
+      "stream_seq": 1,
+      "subject": "workflow.requests.0"
+    },
+    "republished": {
+      "kind": "promise.create",
+      "message_id": "durable-repair-1",
+      "origin": "permissions-smoke",
+      "payload_digest": "8ccdf0249373afb62c6af1560235cdd98fb02126293e02118be0302e88899586",
+      "published": true,
+      "stream": "WORKFLOW",
+      "stream_seq": 1,
+      "subject": "workflow.requests.0"
+    }
+  },
+  "resourceBoundary": {
+    "addedBuckets": [],
+    "addedDurableConsumers": [],
+    "addedStreams": [],
+    "equal": true,
+    "removedBuckets": [],
+    "removedDurableConsumers": [],
+    "removedStreams": []
+  },
+  "resourcesAfter": {
+    "buckets": [
+      "WORKFLOW_STATE"
+    ],
+    "durableConsumers": [
+      "WORKFLOW/workflow-consumer-0"
+    ],
+    "streams": [
+      "WORKFLOW"
+    ]
+  },
+  "resourcesBefore": {
+    "buckets": [
+      "WORKFLOW_STATE"
+    ],
+    "durableConsumers": [
+      "WORKFLOW/workflow-consumer-0"
+    ],
+    "streams": [
+      "WORKFLOW"
+    ]
+  },
+  "runId": "8054-f01323d9",
+  "schema": 1,
+  "status": {
+    "acquiredTasks": 0,
+    "inventoryRevision": 56,
+    "inventoryUncertain": false,
+    "observedAt": 1796816055369,
+    "oldestAcquiredAgeMs": null,
+    "oldestPendingAgeMs": null,
+    "oldestRunnableAgeMs": null,
+    "oldestTaskAgeMs": null,
+    "origin": "permissions-smoke",
+    "overduePromises": 0,
+    "overdueTasks": 0,
+    "pendingPromises": 0,
+    "pendingTasks": 0,
+    "pendingUnknownEffects": 0,
+    "queuedMessages": 0,
+    "queuedTimeouts": 0,
+    "ready": true,
+    "revision": 56,
+    "stateBytes": 4271
+  },
+  "statusAll": {
+    "acquiredTasks": 0,
+    "consumers": {
+      "ackCapacity": 2,
+      "ackCapacityUnknown": false,
+      "ackPending": 0,
+      "ackSaturated": false,
+      "count": 1,
+      "maxAckPending": 2,
+      "maxDeliver": 0,
+      "pending": 0,
+      "redelivered": 0
+    },
+    "corruptOrigins": 0,
+    "inventoryComplete": true,
+    "inventoryCount": 1,
+    "inventoryRevision": 56,
+    "inventoryToken": "eyJidWNrZXQiOiJXT1JLRkxPV19TVEFURSIsImV4cGlyZXNBdCI6MTc5NjgxNjM1NTM4MywiZmlsdGVyIjoibm9uLXJlc2VydmVkLW9yaWdpbi1rZXlzIiwiaW52ZW50b3J5VW5jZXJ0YWluIjpmYWxzZSwia2V5Q291bnQiOjEsImtleURpZ2VzdCI6Ijg5YjNhZjUxNjM1OGUyM2MzMzg0NmRkMDI2MTIzZTYzMzg4NDQzMDA1ZjJjNDE4NTM0NzA3ZmQ1NDk3YzM0OWUiLCJwYWdlU2l6ZSI6MTI4LCJyZWFkZXIiOiJzdGF0dXMiLCJyZXZpc2lvbiI6NTYsInRydW5jYXRlZCI6ZmFsc2UsInZlcnNpb24iOjF9",
+    "inventoryUncertain": false,
+    "maxStateBytes": 4271,
+    "observedAt": 1796816055383,
+    "oldestAcquiredAgeMs": null,
+    "oldestPendingAgeMs": null,
+    "oldestRunnableAgeMs": null,
+    "oldestTaskAgeMs": null,
+    "originCount": 1,
+    "overduePromises": 0,
+    "overdueTasks": 0,
+    "pendingPromises": 0,
+    "pendingTasks": 0,
+    "pendingUnknownEffects": 0,
+    "queuedMessages": 0,
+    "queuedTimeouts": 0,
+    "ready": true,
+    "truncated": false
+  },
+  "tighteningObservations": [
+    {
+      "denials": [
+        {
+          "action": "publish",
+          "neededFor": "state-blob maintenance",
+          "subject": "$JS.API.STREAM.PURGE.KV_WORKFLOW_STATE",
+          "user": "operator"
+        },
+        {
+          "action": "publish",
+          "neededFor": "blob garbage-collection control read",
+          "subject": "$JS.API.DIRECT.GET.KV_WORKFLOW_STATE.$KV.WORKFLOW_STATE.blob.gc.control",
+          "user": "operator"
+        },
+        {
+          "action": "publish",
+          "neededFor": "direct state reads",
+          "subject": "$JS.API.DIRECT.GET.KV_WORKFLOW_STATE",
+          "user": "operator"
+        }
+      ],
+      "stage": "operator KV narrowing"
+    },
+    {
+      "denials": [
+        {
+          "action": "publish",
+          "neededFor": "status --all durable consumer inventory",
+          "subject": "$JS.API.CONSUMER.LIST.WORKFLOW",
+          "user": "operator"
+        }
+      ],
+      "stage": "aggregate status"
+    },
+    {
+      "denials": [
+        {
+          "action": "publish",
+          "neededFor": "delivery of the response generated by the repaired request",
+          "subject": "workflow.internal.noreply",
+          "user": "operator"
+        }
+      ],
+      "stage": "repair republish"
+    },
+    {
+      "denials": [
+        {
+          "action": "publish",
+          "neededFor": "expected denial, not a required permission",
+          "subject": "$JS.API.STREAM.CREATE.PERMISSION_PROBE",
+          "user": "client"
+        }
+      ],
+      "stage": "negative client probe"
+    }
+  ],
+  "unexpectedPermissionViolations": []
+}

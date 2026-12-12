@@ -1,0 +1,1723 @@
+"""Coroutine execution engine for the durable-nats Python SDK.
+
+User functions may be:
+  1. Plain async functions  - awaited directly (no replay).
+  2. Plain sync functions   - called directly (no replay).
+  3. Generator functions    - driven by this engine with deterministic replay.
+
+Generator protocol
+------------------
+The generator yields :class:`~durable_nats_sdk.effects.Effect` objects.
+For each effect the engine:
+
+1. Computes a deterministic child promise ID: ``f"{parent_id}/{seq}"``.
+2. Checks whether that child promise is already settled (via ``promise.get``).
+   - If settled  -> feed the value back with ``gen.send(value)`` without
+     re-executing any side effects.
+   - If pending  -> execute the child (create promise + optionally local run).
+     For LFI effects the child is executed inline (recursive call to the
+     engine). For LFC/remote effects the parent suspends via ``task.suspend``
+     and waits for the server to re-deliver the ``execute`` message.
+3. When the generator is exhausted (StopIteration), the engine resolves the
+   parent promise and fulfills the task.
+
+Divergence and interruption
+---------------------------
+Each child records its call identity in its tags. A call that finds a child
+with a different identity raises :class:`NondeterminismError`; the worker
+releases the task instead of settling it. An inline child of a function
+registered as not idempotent that is still pending in the loaded journal is
+rejected as interrupted instead of being run again.
+
+Replay
+------
+On each ``execute`` message the engine rebuilds the generator from the start,
+replaying all already-settled children by fetching their promise values and
+injecting them via ``gen.send`` without re-executing side effects. Only the
+first unsettled step actually executes new work.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import logging
+import math
+import random
+import time
+import uuid
+from dataclasses import dataclass
+from typing import Any, Callable
+
+from durable_nats_sdk.codec import JsonCodec
+from durable_nats_sdk.context import Context
+from durable_nats_sdk.effects import (
+    DetachedEffect,
+    Effect,
+    ExternalWaitEffect,
+    LfcEffect,
+    LfiEffect,
+    NowEffect,
+    RandomEffect,
+    RaceBranchEffect,
+    RaceEffect,
+    SignalBindEffect,
+    SignalReceiveEffect,
+    SleepEffect,
+    UuidEffect,
+    VersionEffect,
+)
+from durable_nats_sdk.errors import (
+    ParentCanceledError,
+    AttemptAbortedError,
+    AttemptSuspendedError,
+    EffectInterruptedError,
+    EngineDiscoveryError,
+    EngineIncompatibleError,
+    NondeterminismError,
+    NotExternalError,
+    RaceBranchTimeoutError,
+    RaceRejectedError,
+    RaceSettlementOrderError,
+    RunCanceledError,
+    StoreUnavailableError,
+    SuspendRefusedError,
+)
+from durable_nats_sdk.cancellation import CancellationState
+from durable_nats_sdk.events import ReplayTracker
+from durable_nats_sdk.journal import (
+    NOW_FN,
+    RACE_FN,
+    RANDOM_FN,
+    UUID_FN,
+    ARGS_TAG,
+    ERROR_HEADER,
+    FN_TAG,
+    GLOBAL_SCOPE,
+    PARENT_TAG,
+    SCOPE_TAG,
+    INTERRUPTED,
+    TARGET_TAG,
+    TIMER_TAG,
+    VERSION_TAG,
+    CallIdentity,
+    DivergenceKind,
+    Journal,
+    args_digest,
+)
+from durable_nats_sdk.network import (
+    Network,
+    ServerError,
+    UnknownReplyError,
+    discover_engine,
+    is_ambiguous_reply,
+    is_infrastructure_error,
+    network_now_ms,
+)
+from durable_nats_sdk.race import RaceResult, TimedWaitResult
+from durable_nats_sdk.report import (
+    CallKind,
+    Corrupt,
+    Frontier,
+    NewEffect,
+    OutcomeState,
+    ReplayedCall,
+    ReplayHalt,
+    ReplayRecorder,
+    StoredOutcome,
+)
+from durable_nats_sdk.signals import (
+    SignalBindOptions,
+    SignalReceiveOptions,
+    Signals,
+)
+from durable_nats_sdk.wire import (
+    DurablePromise,
+    Envelope,
+    FUNCTION_VERSION_TAG,
+    Head,
+    PromiseCreateData,
+    PromiseSettleData,
+    SETTLEMENT_SEQUENCE_CAPABILITY,
+    Value,
+    VERSION,
+    normalize_function_version,
+    split_function_reference,
+)
+from durable_nats_sdk.waits import (
+    EXTERNAL_WAIT_TIMEOUT_AT,
+    EXTERNAL_WAIT_TAG,
+    external_wait_create_data,
+    is_external_wait,
+)
+
+logger = logging.getLogger(__name__)
+
+_DEFAULT_TIMEOUT_MS = 24 * 60 * 60 * 1000
+NEVER_EXPIRES = 2**63 - 1
+
+SHOULD_RESUME_STATUS = 300
+
+_ATTEMPT_ENDING = (AttemptSuspendedError, NondeterminismError, StoreUnavailableError, SuspendRefusedError)
+
+
+@dataclass(frozen=True)
+class TaskLease:
+    """The task a worker holds while an engine runs, and the version it acquired.
+
+    Children are promises, not tasks: a remote call made anywhere under the
+    task suspends this task.
+    """
+
+    task_id: str
+    version: int
+
+
+def _make_envelope(kind: str, data: dict[str, Any]) -> Envelope:
+    return Envelope(
+        kind=kind,
+        head=Head(**{"corrId": "", "version": VERSION, "workflow:origin": ""}),
+        data=data,
+    )
+
+
+async def _promise_get(network: Network, promise_id: str) -> DurablePromise | None:
+    """Fetch a promise, returning None on 404."""
+    try:
+        env = _make_envelope("promise.get", {"id": promise_id})
+        resp = await network.send(env)
+        return DurablePromise.model_validate(resp.data["promise"])
+    except ServerError as e:
+        if e.status == 404 and not isinstance(e, UnknownReplyError):
+            return None
+        raise
+
+
+async def load_journal(network: Network, parent_id: str) -> Journal:
+    """Probe ``<parent>/0``, ``<parent>/1``, ... until the first 404."""
+    children: dict[str, DurablePromise] = {}
+    seq = 0
+    while True:
+        child_id = f"{parent_id}/{seq}"
+        try:
+            child = await _promise_get(network, child_id)
+        except Exception as e:
+            if is_ambiguous_reply(e):
+                raise
+            raise StoreUnavailableError(f"journal load failed at {child_id}: {e}") from e
+        if child is None:
+            return Journal(children)
+        children[child_id] = child
+        seq += 1
+
+
+def interrupted_value(codec: JsonCodec) -> Value:
+    return codec.encode(INTERRUPTED).model_copy(update={"headers": {ERROR_HEADER: INTERRUPTED}})
+
+
+def is_interrupted(promise: DurablePromise) -> bool:
+    return (promise.value.headers or {}).get(ERROR_HEADER) == INTERRUPTED
+
+
+async def _promise_create(
+    network: Network,
+    codec: JsonCodec,
+    promise_id: str,
+    param: Any,
+    tags: dict[str, str] | None = None,
+    timeout_ms: int | None = None,
+    never_expires: bool = False,
+) -> DurablePromise:
+    """Create a promise, idempotent (returns existing on 200)."""
+    now_ms = network_now_ms(network)
+    encoded_param = codec.encode(param) if param is not None else Value()
+    timeout_at = (
+        NEVER_EXPIRES
+        if never_expires
+        else now_ms + (
+            timeout_ms if timeout_ms is not None else _DEFAULT_TIMEOUT_MS
+        )
+    )
+
+    create_data = PromiseCreateData(
+        id=promise_id,
+        timeoutAt=timeout_at,
+        param=encoded_param,
+        tags=tags or {},
+    )
+    env = _make_envelope("promise.create", create_data.to_dict())
+    resp = await network.send(env)
+    return DurablePromise.model_validate(resp.data["promise"])
+
+
+async def _settle_promise(
+    network: Network,
+    codec: JsonCodec,
+    promise_id: str,
+    state: str,
+    value: Any,
+    headers: dict[str, str] | None = None,
+) -> DurablePromise | None:
+    """Settle a promise with state='resolved'|'rejected'.
+
+    Returns the record the engine retained when the reply carries one. A settle
+    that loses to an earlier one gets the first settlement back, so the returned
+    value can differ from ``value``.
+    """
+    encoded_value = codec.encode(value) if value is not None else Value()
+    if headers:
+        encoded_value = encoded_value.model_copy(update={"headers": headers})
+    settle = PromiseSettleData(id=promise_id, state=state, value=encoded_value)
+    env = _make_envelope("promise.settle", settle.to_dict())
+    try:
+        resp = await network.send(env)
+    except ServerError as e:
+        # 409 means already settled - idempotent. An unknown reply is never
+        # treated as a settlement, even when its HTTP status is 409.
+        if e.status != 409 or isinstance(e, UnknownReplyError):
+            raise
+        return None
+    retained = (resp.data or {}).get("promise") if resp is not None else None
+    return DurablePromise.model_validate(retained) if retained else None
+
+
+def _is_suspendable_promise(promise: DurablePromise) -> bool:
+    """Whether the engine accepts this promise as a task.suspend target."""
+    tags = promise.tags
+    return (
+        bool(tags.get(TARGET_TAG))
+        or tags.get(TIMER_TAG) == "true"
+        or tags.get(EXTERNAL_WAIT_TAG) == "true"
+        or tags.get("workflow:scope") == "global"
+    )
+
+
+class CoroutineEngine:
+    """Drives a generator coroutine with deterministic replay.
+
+    One instance per task execution. On each ``execute`` the engine runs
+    the generator from scratch, replaying settled children instantly, until
+    it either finishes or hits an unsettled child (at which point it
+    suspends via ``task.suspend``).
+
+    With a ``recorder`` the engine runs read-only: nothing is created,
+    settled, or suspended, and the run stops with a :class:`ReplayHalt` at
+    the first call it cannot answer from the journal.
+    """
+
+    def __init__(
+        self,
+        network: Network,
+        codec: JsonCodec,
+        registry: dict[str, Callable[..., Any]],
+        task_id: str,
+        pid: str,
+        dependencies: dict[str, Any] | None = None,
+        worker_target: str | None = None,
+        non_idempotent: frozenset[str] = frozenset(),
+        recorder: ReplayRecorder | None = None,
+        lease: TaskLease | None = None,
+        retry_attempt: int = 0,
+        retry_attempt_scope: str = "worker-local",
+        replay_tracker: ReplayTracker | None = None,
+        cancellation: CancellationState | None = None,
+    ) -> None:
+        self._network = network
+        self._codec = codec
+        self._registry = registry
+        self._task_id = task_id
+        self._pid = pid
+        self._dependencies = dependencies or {}
+        self._worker_target = worker_target
+        self._non_idempotent = non_idempotent
+        self._recorder = recorder
+        self._lease = lease
+        self._retry_attempt = retry_attempt
+        self._retry_attempt_scope = retry_attempt_scope
+        self._replay_tracker = replay_tracker
+        self._cancellation = cancellation or CancellationState(task_id)
+        self._journal = Journal()
+        self._effect_failed = False
+        self._race_tasks: set[asyncio.Task[None]] = set()
+        self._race_task_errors: list[BaseException] = []
+
+    @property
+    def effect_failed(self) -> bool:
+        """Whether a call failed on the server or the network during the run."""
+        return self._effect_failed
+
+    async def run_unless_aborted(self, fn: Callable[..., Any], args: tuple, kwargs: dict) -> Any:
+        """Like `run`, but never lets a function outcome stand after a call failed.
+
+        Raises `AttemptAbortedError` when a call failed on the server or the
+        network, even if the function caught the failure and returned.
+        """
+        try:
+            result = await self.run(fn, args, kwargs)
+        except _ATTEMPT_ENDING:
+            raise
+        except Exception as exc:
+            if self._effect_failed:
+                raise AttemptAbortedError(f"a call failed on the server or the network: {exc}") from exc
+            raise
+        if self._effect_failed:
+            raise AttemptAbortedError("a call failed on the server or the network and the function returned")
+        return result
+
+    async def run(self, fn: Callable[..., Any], args: tuple, kwargs: dict) -> Any:
+        """Execute `fn` with the coroutine engine.
+
+        Returns the final value. Raises on error.
+        For generator functions: drives the generator with replay.
+        For async/sync functions: calls directly (no replay).
+        """
+        ctx = Context(
+            corr_id=self._task_id,
+            attempt=0,
+            dependencies=self._dependencies,
+            retry_attempt=self._retry_attempt,
+            retry_attempt_scope=self._retry_attempt_scope,
+            cancellation=self._cancellation,
+        )
+
+        if inspect.isgeneratorfunction(fn):
+            return await self._drive_generator(fn, ctx, args, kwargs)
+        else:
+            result = fn(ctx, *args, **kwargs)
+            if asyncio.iscoroutine(result):
+                result = await result
+            return result
+
+    async def _drive_generator(
+        self,
+        fn: Callable[..., Any],
+        ctx: Context,
+        args: tuple,
+        kwargs: dict,
+    ) -> Any:
+        """Drive a generator coroutine to completion with replay.
+
+        Replays already-settled children instantly; suspends on the first
+        unsettled one.
+        """
+        self._journal = await load_journal(self._network, self._task_id)
+        ctx._reset_seq()
+        gen = fn(ctx, *args, **kwargs)
+
+        value_to_send: Any = None
+        exc_to_throw: BaseException | None = None
+
+        while True:
+            # Step the generator
+            try:
+                if exc_to_throw is not None:
+                    effect = gen.throw(exc_to_throw)
+                    exc_to_throw = None
+                else:
+                    effect = gen.send(value_to_send)
+                    value_to_send = None
+            except StopIteration as stop:
+                if not self._effect_failed:
+                    self._check_unconsumed(ctx)
+                return stop.value
+            except (*_ATTEMPT_ENDING, ReplayHalt):
+                raise
+            except Exception:
+                if not self._effect_failed:
+                    self._check_unconsumed(ctx)
+                raise
+
+            # Dispatch the effect
+            try:
+                value_to_send = await self._dispatch_effect(effect)
+            except (*_ATTEMPT_ENDING, ReplayHalt):
+                gen.close()
+                raise
+            except Exception as e:
+                if is_ambiguous_reply(e):
+                    gen.close()
+                    raise
+                if is_infrastructure_error(e):
+                    self._effect_failed = True
+                exc_to_throw = e
+
+    async def _dispatch_effect(self, effect: Effect) -> Any:
+        """Execute one effect, with replay if the child is already settled."""
+        self._cancellation.raise_if_canceled(self._task_id)
+        try:
+            return await self._dispatch_effect_inner(effect)
+        except ParentCanceledError as exc:
+            self._cancellation.observe(parent_id=exc.parent or None)
+            raise
+
+    async def _dispatch_effect_inner(self, effect: Effect) -> Any:
+        if isinstance(effect, SignalBindEffect):
+            return await self._dispatch_signal_bind(effect)
+        if isinstance(effect, SignalReceiveEffect):
+            return await self._dispatch_signal_receive(effect)
+        if isinstance(effect, RaceEffect):
+            return await self._dispatch_race(effect)
+        if isinstance(effect, ExternalWaitEffect):
+            return await self._dispatch_external(effect)
+        if isinstance(effect, VersionEffect):
+            return await self._dispatch_version(effect)
+
+        kind, identity, fn_name = self._describe(effect)
+        stored = self._journal.get(effect.child_id)
+        if stored is not None:
+            self._check_identity(stored, identity)
+            self._check_args(stored, effect)
+
+        if self._recorder is not None:
+            return self._replay_call(effect, kind, fn_name, stored)
+        if self._replay_tracker is not None and stored is not None:
+            if isinstance(effect, DetachedEffect) or stored.is_settled:
+                self._replay_tracker.replayed_steps += 1
+        if isinstance(effect, (NowEffect, RandomEffect, UuidEffect)):
+            return await self._dispatch_recorded(effect, stored, identity)
+        if isinstance(effect, SleepEffect):
+            return await self._dispatch_sleep(effect, stored, identity)
+        if isinstance(effect, DetachedEffect):
+            return await self._dispatch_detached(effect, stored, identity, fn_name)
+        return await self._dispatch_invoke(effect, stored, identity, fn_name)
+
+    def _halt_signal_replay(self, child_id: str, kind: CallKind) -> None:
+        if self._recorder is not None:
+            raise ReplayHalt(NewEffect(child_id, kind, None))
+
+    async def _dispatch_signal_bind(self, effect: SignalBindEffect) -> Any:
+        self._halt_signal_replay(
+            f"{self._task_id}/signal.bind/{effect.inbox}/{effect.generation}",
+            CallKind.SIGNAL_BIND,
+        )
+        if self._lease is None:
+            raise RuntimeError("ctx.signal_bind requires a worker task context")
+        signals = Signals(self._network, self._codec)
+        return await signals.bind(
+            SignalBindOptions(
+                inbox=effect.inbox,
+                generation=effect.generation,
+                task_id=self._lease.task_id,
+            )
+        )
+
+    async def _dispatch_signal_receive(self, effect: SignalReceiveEffect) -> Any:
+        self._halt_signal_replay(
+            f"{self._task_id}/signal.receive/{effect.inbox}/{effect.signal}",
+            CallKind.SIGNAL_RECEIVE,
+        )
+        if self._lease is None:
+            raise RuntimeError("ctx.signal_receive requires a worker task context")
+        signals = Signals(self._network, self._codec)
+        result = await signals.receive(
+            SignalReceiveOptions(
+                inbox=effect.inbox,
+                signal=effect.signal,
+                task_id=self._lease.task_id,
+                version=self._lease.version,
+                generation=effect.generation,
+                cursor=effect.cursor,
+                wait=effect.wait,
+            )
+        )
+        if result.waiting and result.message is None:
+            # signal.receive already suspended the task in the engine. The
+            # worker must not send task.suspend for this suspension.
+            raise AttemptSuspendedError(
+                self._lease.task_id, f"signal:{effect.inbox}/{effect.signal}"
+            )
+        return result
+
+    def _effect_name_version(
+        self, effect: LfiEffect | LfcEffect | DetachedEffect
+    ) -> tuple[str, str | None]:
+        return _effect_function_ref(
+            effect.fn, effect.version, self._registry
+        )
+
+    def _describe(self, effect: Effect) -> tuple[CallKind, CallIdentity, str | None]:
+        if isinstance(effect, SleepEffect):
+            return CallKind.SLEEP, CallIdentity.timer(), None
+        if isinstance(effect, NowEffect):
+            return CallKind.NOW, CallIdentity.function(NOW_FN), NOW_FN
+        if isinstance(effect, RandomEffect):
+            return CallKind.RANDOM, CallIdentity.function(RANDOM_FN), RANDOM_FN
+        if isinstance(effect, UuidEffect):
+            return CallKind.UUID, CallIdentity.function(UUID_FN), UUID_FN
+        name, version = self._effect_name_version(effect)
+        if isinstance(effect, LfcEffect):
+            kind = CallKind.RPC
+        elif isinstance(effect, DetachedEffect):
+            kind = CallKind.DETACHED
+        else:
+            kind = CallKind.STEP
+        fn_ref = name if version is None else f"{name}@{version}"
+        return kind, CallIdentity.function(fn_ref), fn_ref
+
+    def _check_identity(self, stored: DurablePromise, found: CallIdentity) -> None:
+        expected = CallIdentity.from_tags(stored.tags)
+        expected_ref, expected_explicit = _stored_call_identity(stored)
+        found_ref = _call_identity_ref(found)
+        if expected is None or expected_ref == found_ref:
+            return
+        if not expected_explicit and _legacy_identity_matches(
+            expected_ref, found_ref
+        ):
+            return
+        self._mark_replay_diverged()
+        raise NondeterminismError(stored.id, expected, found)
+
+    def _mark_replay_diverged(self) -> None:
+        if self._replay_tracker is not None:
+            self._replay_tracker.matched = False
+
+    def _check_unconsumed(self, ctx: Context) -> None:
+        claimed = ctx._seq
+        if len(self._journal) <= claimed:
+            return
+        child_id = f"{self._task_id}/{claimed}"
+        stored = self._journal.get(child_id)
+        identity = CallIdentity.from_tags(stored.tags) if stored is not None else None
+        self._mark_replay_diverged()
+        raise NondeterminismError(
+            child_id,
+            f"{child_id} {identity if identity is not None else 'unknown'}",
+            "returned",
+            DivergenceKind.UNCONSUMED,
+        )
+
+    @staticmethod
+    def _effect_args_digest(effect: Effect) -> str | None:
+        if isinstance(effect, (LfiEffect, LfcEffect, DetachedEffect)):
+            canonical = JsonCodec.canonical_bytes({"args": list(effect.args), "kwargs": effect.kwargs})
+            return args_digest(canonical)
+        return None
+
+    def _check_args(self, stored: DurablePromise, effect: Effect) -> None:
+        current = self._effect_args_digest(effect)
+        recorded = stored.tags.get(ARGS_TAG)
+        if current is not None and recorded and recorded != current:
+            self._mark_replay_diverged()
+            raise NondeterminismError(stored.id, recorded, current, DivergenceKind.ARGS)
+
+    def _settled_value(self, promise: DurablePromise) -> Any:
+        if promise.is_resolved:
+            return self._codec.decode(promise.value)
+        if is_interrupted(promise):
+            raise EffectInterruptedError(promise.id)
+        reason = self._codec.decode(promise.value)
+        raise ValueError(f"child promise rejected: {reason}")
+
+    def _stored_outcome(self, promise: DurablePromise) -> StoredOutcome:
+        if promise.is_pending:
+            return StoredOutcome(OutcomeState.PENDING)
+        state = OutcomeState.RESOLVED if promise.is_resolved else OutcomeState.REJECTED
+        return StoredOutcome(state, self._codec.decode(promise.value))
+
+    def _replay_call(
+        self,
+        effect: Effect,
+        kind: CallKind,
+        fn_name: str | None,
+        stored: DurablePromise | None,
+    ) -> Any:
+        """Answer a call from the journal without writing, or halt the replay."""
+        assert self._recorder is not None
+        child_id = effect.child_id
+        if stored is None:
+            raise ReplayHalt(NewEffect(child_id, kind, fn_name))
+        self._recorder.record(
+            ReplayedCall(
+                seq=int(child_id.rsplit("/", 1)[1]),
+                child_id=child_id,
+                kind=kind,
+                fn=fn_name,
+                outcome=self._stored_outcome(stored),
+            )
+        )
+        if kind is CallKind.DETACHED:
+            return child_id
+        if stored.is_pending:
+            raise ReplayHalt(Frontier(child_id))
+        if kind is CallKind.SLEEP:
+            return None
+        return self._settled_value(stored)
+
+    async def _dispatch_version(self, effect: VersionEffect) -> int:
+        """Decide a code-change version, persisting the decision unless replaying."""
+        try:
+            marker = await _promise_get(self._network, effect.marker_id)
+        except Exception as e:
+            if is_ambiguous_reply(e):
+                raise
+            raise StoreUnavailableError(f"version marker read failed: {e}") from e
+        if marker is not None and marker.is_resolved:
+            return int(self._codec.decode(marker.value))
+
+        if marker is not None:
+            version = int(self._codec.decode(marker.param))
+        else:
+            version = 0 if effect.position < len(self._journal) else effect.latest
+        if self._recorder is not None:
+            return version
+
+        try:
+            if marker is None:
+                await _promise_create(
+                    self._network,
+                    self._codec,
+                    effect.marker_id,
+                    version,
+                    tags={VERSION_TAG: effect.change_id},
+                    never_expires=True,
+                )
+            await _settle_promise(self._network, self._codec, effect.marker_id, "resolved", version)
+        except Exception as e:
+            if isinstance(e, ParentCanceledError):
+                raise
+            if is_ambiguous_reply(e):
+                raise
+            raise StoreUnavailableError(f"version marker write failed: {e}") from e
+        return version
+
+    async def _dispatch_external(self, effect: ExternalWaitEffect) -> Any:
+        """Create or read the external promise, then suspend until it settles."""
+        if self._recorder is not None:
+            return await self._replay_external(effect)
+
+        wait_id = effect.wait_id
+        promise = await _promise_get(self._network, wait_id.value)
+        if promise is None:
+            create = external_wait_create_data(wait_id, effect.timeout_at)
+            env = _make_envelope("promise.create", create.to_dict())
+            resp = await self._network.send(env)
+            promise = DurablePromise.model_validate(resp.data["promise"])
+
+        if not is_external_wait(promise):
+            raise NotExternalError(wait_id.value)
+        if promise.is_settled:
+            return self._settled_value(promise)
+
+        await self._suspend_on(wait_id.value)
+        return await self._poll_until_settled(wait_id.value)
+
+    async def _replay_external(self, effect: ExternalWaitEffect) -> Any:
+        """Answer an external wait read-only, or halt at its frontier."""
+        assert self._recorder is not None
+        wait_id = effect.wait_id.value
+        promise = await _promise_get(self._network, wait_id)
+        if promise is None:
+            raise ReplayHalt(NewEffect(wait_id, CallKind.EXTERNAL, None))
+        if not is_external_wait(promise):
+            raise NotExternalError(wait_id)
+        self._recorder.record(
+            ReplayedCall(
+                seq=None,
+                child_id=wait_id,
+                kind=CallKind.EXTERNAL,
+                fn=None,
+                outcome=self._stored_outcome(promise),
+            )
+        )
+        if promise.is_pending:
+            raise ReplayHalt(Frontier(wait_id))
+        return self._settled_value(promise)
+
+    async def _require_settlement_sequence(self) -> None:
+        """Fail before a race creates anything when the engine cannot order it."""
+        try:
+            info = await discover_engine(self._network)
+        except EngineIncompatibleError:
+            raise
+        except EngineDiscoveryError as e:
+            raise StoreUnavailableError(f"engine discovery failed: {e}") from e
+        if SETTLEMENT_SEQUENCE_CAPABILITY in info.capabilities:
+            return
+        raise EngineIncompatibleError(
+            "race requires engine capability: " + SETTLEMENT_SEQUENCE_CAPABILITY,
+            missing_capabilities=frozenset({SETTLEMENT_SEQUENCE_CAPABILITY}),
+            engine_info=info,
+        )
+
+    def _race_branch_identity(
+        self, branch: RaceBranchEffect
+    ) -> tuple[CallIdentity, str | None]:
+        if isinstance(branch, SleepEffect):
+            return CallIdentity.timer(), None
+        name, version = self._effect_name_version(branch)
+        fn_ref = name if version is None else f"{name}@{version}"
+        return CallIdentity.function(fn_ref), fn_ref
+
+    def _race_branch_id(self, branch: RaceBranchEffect) -> str:
+        if isinstance(branch, ExternalWaitEffect):
+            return branch.wait_id.value
+        return branch.child_id
+
+    def _race_branch_descriptor(self, branch: RaceBranchEffect) -> dict[str, Any]:
+        if isinstance(branch, LfiEffect):
+            name, version = self._effect_name_version(branch)
+            descriptor = {
+                "kind": "lfi",
+                "id": branch.child_id,
+                "fn": name,
+                "args": self._effect_args_digest(branch),
+            }
+            if version is not None:
+                descriptor["version"] = version
+            return descriptor
+        if isinstance(branch, LfcEffect):
+            name, version = self._effect_name_version(branch)
+            descriptor = {
+                "kind": "lfc",
+                "id": branch.child_id,
+                "fn": name,
+                "args": self._effect_args_digest(branch),
+            }
+            if version is not None:
+                descriptor["version"] = version
+            return descriptor
+        if isinstance(branch, SleepEffect):
+            return {
+                "kind": "sleep",
+                "id": branch.child_id,
+                "durationMs": max(0, math.ceil(branch.duration * 1000)),
+            }
+        return {
+            "kind": "external",
+            "id": branch.wait_id.value,
+            "timeoutAt": branch.timeout_at,
+        }
+
+    def _race_args_digest(self, effect: RaceEffect) -> str:
+        descriptors = [self._race_branch_descriptor(branch) for branch in effect.branches]
+        return args_digest(JsonCodec.canonical_bytes(descriptors))
+
+    def _check_race_choice(
+        self, choice: DurablePromise, effect: RaceEffect
+    ) -> None:
+        self._check_identity(choice, CallIdentity.function(RACE_FN))
+        recorded = choice.tags.get(ARGS_TAG)
+        current = self._race_args_digest(effect)
+        if recorded and recorded != current:
+            self._mark_replay_diverged()
+            raise NondeterminismError(
+                choice.id, recorded, current, DivergenceKind.ARGS
+            )
+
+    async def _read_race_choice(
+        self, effect: RaceEffect
+    ) -> DurablePromise | None:
+        choice = self._journal.get(effect.choice_id)
+        if choice is None:
+            choice = await _promise_get(self._network, effect.choice_id)
+        if choice is not None:
+            self._check_race_choice(choice, effect)
+        return choice
+
+    async def _ensure_race_choice(self, effect: RaceEffect) -> DurablePromise:
+        choice = await self._read_race_choice(effect)
+        if choice is not None:
+            return choice
+        param = {
+            "race": [
+                self._race_branch_descriptor(branch)
+                for branch in effect.branches
+            ]
+        }
+        choice = await _promise_create(
+            self._network,
+            self._codec,
+            effect.choice_id,
+            param,
+            tags={
+                FN_TAG: RACE_FN,
+                ARGS_TAG: self._race_args_digest(effect),
+                PARENT_TAG: self._task_id,
+            },
+            never_expires=True,
+        )
+        self._check_race_choice(choice, effect)
+        return choice
+
+    async def _read_race_branch(
+        self, branch: RaceBranchEffect
+    ) -> DurablePromise | None:
+        if isinstance(branch, ExternalWaitEffect):
+            promise = await _promise_get(self._network, branch.wait_id.value)
+            if promise is not None and not is_external_wait(promise):
+                raise NotExternalError(branch.wait_id.value)
+            return promise
+        stored = self._journal.get(branch.child_id)
+        if stored is None:
+            stored = await _promise_get(self._network, branch.child_id)
+        if stored is not None:
+            identity, _ = self._race_branch_identity(branch)
+            self._check_identity(stored, identity)
+            if isinstance(branch, (LfiEffect, LfcEffect)):
+                self._check_args(stored, branch)
+        return stored
+
+    async def _ensure_race_branch(
+        self,
+        branch: RaceBranchEffect,
+        *,
+        allow_unbounded_external: bool,
+    ) -> tuple[DurablePromise, bool]:
+        from_journal = (
+            not isinstance(branch, ExternalWaitEffect)
+            and self._journal.get(branch.child_id) is not None
+        )
+        stored = await self._read_race_branch(branch)
+        if stored is not None:
+            if (
+                isinstance(branch, ExternalWaitEffect)
+                and stored.is_pending
+                and not allow_unbounded_external
+                and stored.timeout_at >= EXTERNAL_WAIT_TIMEOUT_AT
+            ):
+                raise RaceBranchTimeoutError(
+                    "an external race branch must have a finite timeout_at"
+                )
+            return stored, from_journal
+        if isinstance(branch, ExternalWaitEffect):
+            create = external_wait_create_data(
+                branch.wait_id, branch.timeout_at
+            )
+            env = _make_envelope("promise.create", create.to_dict())
+            resp = await self._network.send(env)
+            stored = DurablePromise.model_validate(resp.data["promise"])
+            if not is_external_wait(stored):
+                raise NotExternalError(branch.wait_id.value)
+            return stored, False
+        if isinstance(branch, SleepEffect):
+            duration_ms = max(0, math.ceil(branch.duration * 1000))
+            stored = await _promise_create(
+                self._network,
+                self._codec,
+                branch.child_id,
+                {"sleep": branch.duration},
+                tags={TIMER_TAG: "true", PARENT_TAG: self._task_id},
+                timeout_ms=duration_ms,
+            )
+            self._check_identity(stored, CallIdentity.timer())
+            return stored, False
+        identity, fn_name = self._race_branch_identity(branch)
+        name, version = self._effect_name_version(branch)
+        param = {
+            "func": fn_name,
+            "args": list(branch.args),
+            "kwargs": branch.kwargs,
+        }
+        tags = {
+            FN_TAG: name,
+            ARGS_TAG: self._effect_args_digest(branch),
+            PARENT_TAG: self._task_id,
+        }
+        if version is not None:
+            tags[FUNCTION_VERSION_TAG] = version
+        if isinstance(branch, LfcEffect) and self._worker_target is not None:
+            tags[TARGET_TAG] = self._worker_target
+        stored = await _promise_create(
+            self._network,
+            self._codec,
+            branch.child_id,
+            param,
+            tags=tags,
+        )
+        self._check_identity(stored, identity)
+        self._check_args(stored, branch)
+        return stored, False
+
+    async def _refresh_race_branch(
+        self, branch: RaceBranchEffect
+    ) -> DurablePromise:
+        promise = await self._read_race_branch(branch)
+        if promise is None:
+            raise StoreUnavailableError(
+                f"race branch promise is missing: {self._race_branch_id(branch)}"
+            )
+        return promise
+
+    def _select_race_winner(
+        self, branch_promises: list[DurablePromise]
+    ) -> int | None:
+        best: tuple[int, int] | None = None
+        for index, promise in enumerate(branch_promises):
+            if not promise.is_settled:
+                continue
+            if promise.settlement_seq is None:
+                raise RaceSettlementOrderError(promise.id)
+            key = (promise.settlement_seq, index)
+            if best is None or key < best:
+                best = key
+        return None if best is None else best[1]
+
+    async def _start_race_lfi(
+        self,
+        branch: LfiEffect,
+        stored: DurablePromise,
+        from_journal: bool,
+        *,
+        detach: bool = False,
+    ) -> None:
+        if not stored.is_pending:
+            return
+        _, fn_name = self._race_branch_identity(branch)
+        if from_journal and fn_name in self._non_idempotent:
+            await _settle_promise(
+                self._network,
+                self._codec,
+                branch.child_id,
+                "rejected",
+                INTERRUPTED,
+                headers={ERROR_HEADER: INTERRUPTED},
+            )
+            return
+        fn = (
+            branch.fn
+            if callable(branch.fn)
+            else self._registry.get(fn_name or "")
+        )
+        if fn is None:
+            await _settle_promise(
+                self._network,
+                self._codec,
+                branch.child_id,
+                "rejected",
+                f"function not found in registry: {branch.fn}",
+            )
+            return
+        try:
+            await self._execute_local(branch, branch.child_id, detach=detach)
+        except _ATTEMPT_ENDING:
+            raise
+        except RunCanceledError:
+            raise
+        except Exception as e:
+            if is_ambiguous_reply(e) or is_infrastructure_error(e):
+                raise
+
+    async def _wait_for_any_race_branch(self, promise_ids: list[str]) -> None:
+        delay = 0.1
+        while True:
+            for promise_id in promise_ids:
+                promise = await _promise_get(self._network, promise_id)
+                if promise is not None and promise.is_settled:
+                    return
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 1.0)
+
+    def _decode_race_choice(self, choice: DurablePromise) -> tuple[int, str]:
+        try:
+            value = self._codec.decode(choice.value)
+        except Exception as e:
+            raise StoreUnavailableError(
+                f"race choice {choice.id} is unreadable: {e}"
+            ) from e
+        if not isinstance(value, dict):
+            raise StoreUnavailableError(
+                f"race choice {choice.id} has an invalid value"
+            )
+        index = value.get("index")
+        promise_id = value.get("promiseId")
+        if (
+            isinstance(index, bool)
+            or not isinstance(index, int)
+            or not isinstance(promise_id, str)
+            or not promise_id
+        ):
+            raise StoreUnavailableError(
+                f"race choice {choice.id} has an invalid winner"
+            )
+        return index, promise_id
+
+    async def _record_race_choice(
+        self,
+        effect: RaceEffect,
+        winner_index: int,
+        winner_id: str,
+    ) -> DurablePromise:
+        choice = await self._ensure_race_choice(effect)
+        if choice.is_settled:
+            return choice
+        retained = await _settle_promise(
+            self._network,
+            self._codec,
+            effect.choice_id,
+            "resolved",
+            {"index": winner_index, "promiseId": winner_id},
+        )
+        if retained is not None and retained.is_settled:
+            return retained
+        settled = await _promise_get(self._network, effect.choice_id)
+        if settled is None or not settled.is_settled:
+            raise StoreUnavailableError(
+                f"race choice {effect.choice_id} was not recorded"
+            )
+        return settled
+
+    async def _cleanup_losing_timers(
+        self, effect: RaceEffect, winner_index: int
+    ) -> None:
+        for index, branch in enumerate(effect.branches):
+            if index == winner_index or not isinstance(branch, SleepEffect):
+                continue
+            timer = await _promise_get(self._network, branch.child_id)
+            if timer is not None and timer.is_pending:
+                await _settle_promise(
+                    self._network,
+                    self._codec,
+                    branch.child_id,
+                    "resolved",
+                    None,
+                )
+
+    def _race_branch_value(
+        self, promise: DurablePromise, index: int
+    ) -> Any:
+        if promise.is_resolved:
+            return self._codec.decode(promise.value)
+        if is_interrupted(promise):
+            raise EffectInterruptedError(promise.id)
+        if promise.settlement_seq is None:
+            raise RaceSettlementOrderError(promise.id)
+        raise RaceRejectedError(
+            index=index,
+            promise_id=promise.id,
+            reason=self._codec.decode(promise.value),
+            state=promise.state,
+            settlement_seq=promise.settlement_seq,
+        )
+
+    def _race_outcome(
+        self,
+        effect: RaceEffect,
+        winner_index: int,
+        winner: DurablePromise,
+    ) -> RaceResult | TimedWaitResult:
+        if winner.settlement_seq is None:
+            raise RaceSettlementOrderError(winner.id)
+        if effect.timed_wait:
+            if effect.timer_index is not None and winner_index == effect.timer_index:
+                return TimedWaitResult(
+                    value=None,
+                    timed_out=True,
+                    index=winner_index,
+                    promise_id=winner.id,
+                    settlement_seq=winner.settlement_seq,
+                    state=winner.state,
+                )
+            return TimedWaitResult(
+                value=self._race_branch_value(winner, winner_index),
+                timed_out=False,
+                index=winner_index,
+                promise_id=winner.id,
+                settlement_seq=winner.settlement_seq,
+                state=winner.state,
+            )
+        return RaceResult(
+            index=winner_index,
+            promise_id=winner.id,
+            value=self._race_branch_value(winner, winner_index),
+            settlement_seq=winner.settlement_seq,
+            state=winner.state,
+        )
+
+    async def _finish_recorded_race(
+        self, effect: RaceEffect, choice: DurablePromise
+    ) -> RaceResult | TimedWaitResult:
+        winner_index, winner_id = self._decode_race_choice(choice)
+        if winner_index < 0 or winner_index >= len(effect.branches):
+            self._mark_replay_diverged()
+            raise NondeterminismError(
+                choice.id,
+                f"a branch index below {len(effect.branches)}",
+                str(winner_index),
+                DivergenceKind.CHOICE,
+            )
+        branch_promises = [
+            await self._refresh_race_branch(branch)
+            for branch in effect.branches
+        ]
+        winner = branch_promises[winner_index]
+        if winner.id != winner_id:
+            self._mark_replay_diverged()
+            raise NondeterminismError(
+                choice.id,
+                f"{winner_id} at index {winner_index}",
+                winner.id,
+                DivergenceKind.CHOICE,
+            )
+        if not winner.is_settled:
+            self._mark_replay_diverged()
+            raise NondeterminismError(
+                choice.id,
+                f"{winner_id} to be settled",
+                f"{winner.id} is {winner.state}",
+                DivergenceKind.CHOICE,
+            )
+        await self._cleanup_losing_timers(effect, winner_index)
+        return self._race_outcome(effect, winner_index, winner)
+
+    async def _dispatch_race(
+        self, effect: RaceEffect
+    ) -> RaceResult | TimedWaitResult:
+        if self._recorder is not None:
+            return await self._replay_race(effect)
+
+        await self._require_settlement_sequence()
+
+        choice = await self._read_race_choice(effect)
+        if choice is not None and choice.is_settled:
+            return await self._finish_recorded_race(effect, choice)
+
+        branch_promises: list[DurablePromise] = []
+        from_journal: list[bool] = []
+        for branch in effect.branches:
+            stored, was_in_journal = await self._ensure_race_branch(
+                branch,
+                allow_unbounded_external=effect.allow_unbounded_external,
+            )
+            branch_promises.append(stored)
+            from_journal.append(was_in_journal)
+
+        for branch, stored, was_in_journal in zip(
+            effect.branches, branch_promises, from_journal
+        ):
+            if isinstance(branch, LfiEffect) and stored.is_pending:
+                task = asyncio.create_task(
+                    self._run_race_lfi_branch(
+                        branch, stored, was_in_journal
+                    )
+                )
+                self._race_tasks.add(task)
+                task.add_done_callback(self._race_tasks.discard)
+
+        await self._ensure_race_choice(effect)
+
+        while True:
+            if self._race_task_errors:
+                raise self._race_task_errors.pop(0)
+            branch_promises = [
+                await self._refresh_race_branch(branch)
+                for branch in effect.branches
+            ]
+            winner_index = self._select_race_winner(branch_promises)
+            if winner_index is not None:
+                recorded = await self._record_race_choice(
+                    effect,
+                    winner_index,
+                    branch_promises[winner_index].id,
+                )
+                return await self._finish_recorded_race(effect, recorded)
+
+            pending = [p for p in branch_promises if p.is_pending]
+            if not pending:
+                raise StoreUnavailableError("race has no pending branch")
+
+            internal = [
+                promise
+                for promise in pending
+                if not _is_suspendable_promise(promise)
+            ]
+            if self._lease is None or internal:
+                await self._wait_for_any_race_branch(
+                    [promise.id for promise in pending]
+                )
+            else:
+                should_resume = await self._suspend_on_many(
+                    [promise.id for promise in pending]
+                )
+                if not should_resume:
+                    raise AttemptSuspendedError(
+                        self._lease.task_id, pending[0].id
+                    )
+
+            await asyncio.sleep(0)
+            choice = await self._read_race_choice(effect)
+            if choice is not None and choice.is_settled:
+                return await self._finish_recorded_race(effect, choice)
+
+    async def _replay_race(
+        self, effect: RaceEffect
+    ) -> RaceResult | TimedWaitResult:
+        assert self._recorder is not None
+        choice = await self._read_race_choice(effect)
+        if choice is not None:
+            self._recorder.record(
+                ReplayedCall(
+                    seq=self._race_seq(effect.choice_id),
+                    child_id=effect.choice_id,
+                    kind=CallKind.RACE,
+                    fn=RACE_FN,
+                    outcome=self._stored_outcome(choice),
+                )
+            )
+
+        branch_promises: list[DurablePromise] = []
+        for branch in effect.branches:
+            promise = await self._read_race_branch(branch)
+            kind, fn_name = self._race_replay_kind(branch)
+            if promise is None:
+                raise ReplayHalt(
+                    NewEffect(self._race_branch_id(branch), kind, fn_name)
+                )
+            self._recorder.record(
+                ReplayedCall(
+                    seq=(
+                        None
+                        if isinstance(branch, ExternalWaitEffect)
+                        else self._race_seq(branch.child_id)
+                    ),
+                    child_id=self._race_branch_id(branch),
+                    kind=kind,
+                    fn=fn_name,
+                    outcome=self._stored_outcome(promise),
+                )
+            )
+            branch_promises.append(promise)
+
+        if choice is None:
+            raise ReplayHalt(
+                NewEffect(effect.choice_id, CallKind.RACE, RACE_FN)
+            )
+        if choice.is_pending:
+            raise ReplayHalt(Frontier(effect.choice_id))
+
+        try:
+            winner_index, winner_id = self._decode_race_choice(choice)
+        except StoreUnavailableError as e:
+            raise ReplayHalt(Corrupt(str(e))) from e
+        if (
+            winner_index < 0
+            or winner_index >= len(effect.branches)
+            or branch_promises[winner_index].id != winner_id
+        ):
+            raise ReplayHalt(Corrupt("race choice names an unknown branch"))
+        winner = branch_promises[winner_index]
+        if winner.is_pending:
+            raise ReplayHalt(Frontier(winner.id))
+        return self._race_outcome(effect, winner_index, winner)
+
+    async def _run_race_lfi_branch(
+        self,
+        branch: LfiEffect,
+        stored: DurablePromise,
+        from_journal: bool,
+    ) -> None:
+        try:
+            await self._start_race_lfi(
+                branch, stored, from_journal, detach=True
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            self._race_task_errors.append(e)
+
+    def _race_replay_kind(
+        self, branch: RaceBranchEffect
+    ) -> tuple[CallKind, str | None]:
+        if isinstance(branch, LfiEffect):
+            return CallKind.STEP, self._race_branch_identity(branch)[1]
+        if isinstance(branch, LfcEffect):
+            return CallKind.RPC, self._race_branch_identity(branch)[1]
+        if isinstance(branch, SleepEffect):
+            return CallKind.SLEEP, None
+        return CallKind.EXTERNAL, None
+
+    @staticmethod
+    def _race_seq(child_id: str) -> int:
+        return int(child_id.rsplit("/", 1)[1])
+
+    async def _dispatch_invoke(
+        self,
+        effect: LfiEffect | LfcEffect,
+        stored: DurablePromise | None,
+        identity: CallIdentity,
+        fn_name: str | None,
+    ) -> Any:
+        """Handle LFI / LFC effects with deterministic replay."""
+        child_id = effect.child_id
+        from_journal = stored is not None
+
+        if stored is None:
+            name, version = self._effect_name_version(effect)
+            fn_ref = name if version is None else f"{name}@{version}"
+            param = {"func": fn_ref, "args": list(effect.args), "kwargs": effect.kwargs}
+            # For LFC children, set workflow:target so the network creates a task
+            # and dispatches an execute message. LFI runs inline so target is
+            # irrelevant.
+            tags = {
+                FN_TAG: name,
+                ARGS_TAG: self._effect_args_digest(effect),
+                PARENT_TAG: self._task_id,
+            }
+            if version is not None:
+                tags[FUNCTION_VERSION_TAG] = version
+            if isinstance(effect, LfcEffect) and self._worker_target is not None:
+                tags[TARGET_TAG] = self._worker_target
+            stored = await _promise_create(self._network, self._codec, child_id, param, tags=tags)
+            self._check_identity(stored, identity)
+            self._check_args(stored, effect)
+
+        if stored.is_settled:
+            return self._settled_value(stored)
+
+        if isinstance(effect, LfiEffect):
+            if from_journal and fn_name in self._non_idempotent:
+                await _settle_promise(
+                    self._network,
+                    self._codec,
+                    child_id,
+                    "rejected",
+                    INTERRUPTED,
+                    headers={ERROR_HEADER: INTERRUPTED},
+                )
+                raise EffectInterruptedError(child_id)
+            return await self._execute_local(effect, child_id)
+
+        # Remote: suspend parent and let server dispatch to a worker
+        await self._suspend_on(child_id)
+        return await self._poll_until_settled(child_id)
+
+    async def _execute_local(
+        self, effect: LfiEffect, child_id: str, *, detach: bool = False
+    ) -> Any:
+        """Run child function inline and settle the child promise.
+
+        ``detach`` runs the child without the parent's task lease so it can
+        settle independently while a race waits on sibling branches.
+        """
+        if callable(effect.fn):
+            fn = effect.fn
+        else:
+            name, version = self._effect_name_version(effect)
+            fn_ref = name if version is None else f"{name}@{version}"
+            fn = self._registry.get(fn_ref)
+        if fn is None:
+            raise ValueError(f"function not found in registry: {effect.fn}")
+
+        child_engine = CoroutineEngine(
+            network=self._network,
+            codec=self._codec,
+            registry=self._registry,
+            task_id=child_id,
+            pid=self._pid,
+            dependencies=self._dependencies,
+            worker_target=self._worker_target,
+            non_idempotent=self._non_idempotent,
+            lease=None if detach else self._lease,
+            retry_attempt=self._retry_attempt,
+            retry_attempt_scope=self._retry_attempt_scope,
+            replay_tracker=self._replay_tracker,
+            cancellation=self._cancellation,
+        )
+        try:
+            result = await child_engine.run_unless_aborted(fn, effect.args, effect.kwargs)
+            self._cancellation.raise_if_canceled(child_id)
+            await _settle_promise(self._network, self._codec, child_id, "resolved", result)
+            return result
+        except _ATTEMPT_ENDING:
+            raise
+        except RunCanceledError:
+            raise
+        except Exception as e:
+            if is_ambiguous_reply(e):
+                raise
+            if self._cancellation.canceled:
+                raise
+            await _settle_promise(self._network, self._codec, child_id, "rejected", str(e))
+            raise
+
+    async def _dispatch_recorded(
+        self,
+        effect: NowEffect | RandomEffect | UuidEffect,
+        stored: DurablePromise | None,
+        identity: CallIdentity,
+    ) -> int | float | str:
+        """Record a now/random/UUID value as an inline child, or return the stored one."""
+        child_id = effect.child_id
+        if isinstance(effect, NowEffect):
+            fn_name = NOW_FN
+        elif isinstance(effect, RandomEffect):
+            fn_name = RANDOM_FN
+        else:
+            fn_name = UUID_FN
+        if stored is None:
+            stored = await _promise_create(
+                self._network,
+                self._codec,
+                child_id,
+                None,
+                tags={FN_TAG: fn_name, PARENT_TAG: self._task_id},
+            )
+            self._check_identity(stored, identity)
+        if stored.is_settled:
+            return self._settled_value(stored)
+        if isinstance(effect, NowEffect):
+            value = network_now_ms(self._network)
+        elif isinstance(effect, RandomEffect):
+            value = random.random()
+        else:
+            value = str(uuid.uuid4())
+        retained = await _settle_promise(self._network, self._codec, child_id, "resolved", value)
+        # Another attempt may have recorded first. The journal's value is the one
+        # every replay will see, so it wins over the one generated here.
+        if retained is not None and retained.is_settled:
+            return self._settled_value(retained)
+        return value
+
+    async def _dispatch_sleep(
+        self,
+        effect: SleepEffect,
+        stored: DurablePromise | None,
+        identity: CallIdentity,
+    ) -> None:
+        """Wait on the durable timer promise for this sleep."""
+        child_id = effect.child_id
+
+        if stored is None:
+            duration_ms = max(0, math.ceil(effect.duration * 1000))
+            stored = await _promise_create(
+                self._network,
+                self._codec,
+                child_id,
+                {"sleep": effect.duration},
+                tags={TIMER_TAG: "true", PARENT_TAG: self._task_id},
+                timeout_ms=duration_ms,
+            )
+            self._check_identity(stored, identity)
+
+        await self._poll_until_settled(child_id)
+        return None
+
+    async def _dispatch_detached(
+        self,
+        effect: DetachedEffect,
+        stored: DurablePromise | None,
+        identity: CallIdentity,
+        fn_name: str | None,
+    ) -> str:
+        """Handle detached fire-and-forget invocation."""
+        child_id = effect.child_id
+
+        if stored is not None:
+            return child_id  # already created
+
+        name, version = self._effect_name_version(effect)
+        fn_ref = name if version is None else f"{name}@{version}"
+        param = {"func": fn_ref, "args": list(effect.args), "kwargs": effect.kwargs}
+        tags = {
+            FN_TAG: name,
+            ARGS_TAG: self._effect_args_digest(effect),
+            SCOPE_TAG: GLOBAL_SCOPE,
+        }
+        if version is not None:
+            tags[FUNCTION_VERSION_TAG] = version
+        created = await _promise_create(
+            self._network,
+            self._codec,
+            child_id,
+            param,
+            tags=tags,
+        )
+        self._check_identity(created, identity)
+        self._check_args(created, effect)
+
+        # Fire and forget - schedule as background task
+        fn = effect.fn if callable(effect.fn) else self._registry.get(fn_ref)
+        if fn is not None:
+            child_engine = CoroutineEngine(
+                network=self._network,
+                codec=self._codec,
+                registry=self._registry,
+                task_id=child_id,
+                pid=self._pid,
+                dependencies=self._dependencies,
+                worker_target=self._worker_target,
+                non_idempotent=self._non_idempotent,
+            )
+            asyncio.create_task(_run_detached(child_engine, fn, effect.args, effect.kwargs, child_id, self._network, self._codec))
+        return child_id
+
+    async def _suspend_on(self, awaited_id: str) -> None:
+        """Suspend the held task, registering a callback on `awaited_id`.
+
+        Without a lease, as in a detached child that outlives the attempt
+        that started it, there is no task to suspend and the call is awaited.
+        After a successful suspend the attempt ends with
+        :class:`AttemptSuspendedError`. When the server answers that the
+        awaited promise already settled, the task is not suspended and the
+        call carries on.
+
+        Each action must be a full request envelope `{kind, data}` (head
+        defaults to empty on the server). Sending the flat
+        `{awaiter, awaited}` shape produces a 400 from the real server.
+        """
+        if self._lease is None:
+            return
+        action = {
+            "kind": "promise.register_callback",
+            "data": {"awaiter": self._lease.task_id, "awaited": awaited_id},
+        }
+        env = _make_envelope(
+            "task.suspend",
+            {
+                "id": self._lease.task_id,
+                "version": self._lease.version,
+                "actions": [action],
+            },
+        )
+        try:
+            resp = await self._network.send(env)
+        except Exception as e:
+            if is_infrastructure_error(e):
+                raise StoreUnavailableError(f"task.suspend failed: {e}") from e
+            if isinstance(e, UnknownReplyError):
+                raise
+            if not isinstance(e, ServerError):
+                raise
+            raise SuspendRefusedError(self._lease.task_id, e.status) from e
+        if resp.head.status != SHOULD_RESUME_STATUS:
+            raise AttemptSuspendedError(self._lease.task_id, awaited_id)
+
+    async def _suspend_on_many(self, awaited_ids: list[str]) -> bool:
+        """Suspend on several promises in one task.suspend.
+
+        Returns True when the engine reports that at least one awaited
+        promise had already settled, so the caller must re-read the branches
+        instead of treating the task as suspended.
+        """
+        if self._lease is None:
+            return False
+        actions = [
+            {
+                "kind": "promise.register_callback",
+                "data": {"awaiter": self._lease.task_id, "awaited": awaited_id},
+            }
+            for awaited_id in awaited_ids
+        ]
+        env = _make_envelope(
+            "task.suspend",
+            {
+                "id": self._lease.task_id,
+                "version": self._lease.version,
+                "actions": actions,
+            },
+        )
+        try:
+            resp = await self._network.send(env)
+        except Exception as e:
+            if is_infrastructure_error(e):
+                raise StoreUnavailableError(f"task.suspend failed: {e}") from e
+            if isinstance(e, UnknownReplyError):
+                raise
+            if not isinstance(e, ServerError):
+                raise
+            raise SuspendRefusedError(self._lease.task_id, e.status) from e
+        return resp.head.status == SHOULD_RESUME_STATUS
+
+    async def _poll_until_settled(self, promise_id: str) -> Any:
+        """Poll until a promise is settled, then return its value."""
+        delay = 0.1
+        max_delay = 4.0
+        while True:
+            p = await _promise_get(self._network, promise_id)
+            if p is not None and p.is_settled:
+                return self._settled_value(p)
+            await self._network.wait_for_promise(promise_id, delay)
+            delay = min(delay * 2, max_delay)
+
+
+async def _run_detached(
+    engine: CoroutineEngine,
+    fn: Callable,
+    args: tuple,
+    kwargs: dict,
+    child_id: str,
+    network: Network,
+    codec: JsonCodec,
+) -> None:
+    """Run a detached function as a background task."""
+    try:
+        result = await engine.run_unless_aborted(fn, args, kwargs)
+        await _settle_promise(network, codec, child_id, "resolved", result)
+    except _ATTEMPT_ENDING:
+        logger.error("detached child left unsettled child_id=%s", child_id)
+    except Exception as e:
+        await _settle_promise(network, codec, child_id, "rejected", str(e))
+
+
+def _fn_name(fn: Callable, registry: dict[str, Callable]) -> str:
+    """Find the registered name for a callable, or use __name__."""
+    for name, registered_fn in registry.items():
+        if registered_fn is fn:
+            return name
+    return getattr(fn, "__name__", str(fn))
+
+
+def _call_identity_ref(identity: CallIdentity) -> str | None:
+    if identity.fn is None:
+        return None
+    name, version = split_function_reference(identity.fn)
+    return name if version is None else f"{name}@{version}"
+
+
+def _legacy_identity_matches(
+    expected_ref: str | None, found_ref: str | None
+) -> bool:
+    if expected_ref is None or found_ref is None:
+        return False
+    expected_name, expected_version = split_function_reference(expected_ref)
+    found_name, found_version = split_function_reference(found_ref)
+    if expected_name != found_name:
+        return False
+    legacy_versions = {None, "1"}
+    return (
+        expected_version in legacy_versions
+        and found_version in legacy_versions
+    )
+
+
+def _stored_call_identity(
+    promise: DurablePromise,
+) -> tuple[str | None, bool]:
+    tags = promise.tags
+    if tags.get(TIMER_TAG, "") == "true":
+        return None, False
+    name = tags.get(FN_TAG, "") or tags.get(TARGET_TAG, "")
+    if not name:
+        return None, False
+    base, reference_version = split_function_reference(name)
+    version = tags.get(FUNCTION_VERSION_TAG)
+    explicit = version is not None
+    if version is None:
+        version = reference_version
+    ref = base if version is None else f"{base}@{version}"
+    return ref, explicit
+
+
+def _effect_function_ref(
+    fn: str | Callable[..., Any],
+    version: str | None,
+    registry: dict[str, Callable],
+) -> tuple[str, str | None]:
+    """Resolve a child's function name and explicit deployment version.
+
+    A callable's registry key never supplies the version: call-site version
+    is explicit. String references may use ``name@version`` sugar.
+    """
+    if isinstance(fn, str):
+        name, reference_version = split_function_reference(fn)
+    else:
+        name, _ = split_function_reference(_fn_name(fn, registry))
+        reference_version = None
+    requested = normalize_function_version(version)
+    if reference_version is not None:
+        reference_version = normalize_function_version(reference_version)
+        if requested is not None and requested != reference_version:
+            raise ValueError(
+                "version option conflicts with the name@version reference"
+            )
+        requested = reference_version
+    return name, requested

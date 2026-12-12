@@ -1,0 +1,1699 @@
+/**
+ * Durable coroutine engine.
+ *
+ * User functions are JavaScript generators:
+ *
+ *   function* myFn(ctx, ...args) {
+ *     const a = yield* ctx.run(childFn, x);
+ *     return a + 1;
+ *   }
+ *
+ * The engine:
+ *   1. Runs the generator, intercepting each yielded Effect.
+ *   2. For local runs: executes child inline, settles its promise, feeds value back.
+ *   3. For remote/sleep: creates promise+task on the server, suspends when pending.
+ *   4. On resume (replay): fetches settled child promises by deterministic ID,
+ *      replays without re-executing.
+ *   5. Structured concurrency: flushes all in-flight local work before suspending.
+ */
+
+import { randomUUID } from "node:crypto";
+import { workerSubject, type Network } from "./network.js";
+import type { Codec } from "./codec.js";
+import type {
+  DurablePromise,
+  Value,
+  RequestEnvelope,
+  PromiseCreateData,
+  PromiseSettleData,
+  TaskCreateData,
+  TaskSuspendData,
+} from "./wire.js";
+import { VERSION } from "./wire.js";
+import type {
+  SignalBindData,
+  SignalBindResponseData,
+  SignalReceiveData,
+  SignalReceiveResponseData,
+} from "./wire.js";
+import { normalizeSignalReceiveData } from "./signals.js";
+import { EXTERNAL_WAIT_TAG, EXTERNAL_WAIT_TIMEOUT_AT } from "./waits.js";
+import type { RetryPolicy } from "./retry.js";
+import { Never } from "./retry.js";
+import type { FunctionRegistry, RegisteredFn } from "./registry.js";
+import type { TraceCollector } from "./trace.js";
+import { noOpTrace } from "./trace.js";
+import {
+  InterruptedError,
+  EngineIncompatibleError,
+  NondeterminismError,
+  VersionMarkerError,
+  JournalLoadError,
+  InfrastructureError,
+  identitiesConflict,
+  isNotFound,
+  isInfrastructureError,
+  statusOf,
+  isLeaseConflict,
+  LeaseLostError,
+  TaskCreateError,
+  ValueDecodeError,
+  WorkflowInputValidationError,
+  decodeStoredValue,
+  invalidInputFailureValue,
+  isReleasable,
+  identityOf,
+  payloadTooLargeFromValue,
+  RETURNED,
+  ARGS_TAG,
+  interruptedValue,
+  isInterruptedValue,
+  isUnrecognizedReply,
+  mapCancellationError,
+  ParentCanceledError,
+} from "./errors.js";
+import type { ContextCancellation } from "./cancellation.js";
+import { validateWorkflowInput } from "./definition.js";
+import type { ReplayCall, ReplayCallKind, StoredOutcome } from "./replay.js";
+
+// ---------------------------------------------------------------------------
+// Effect discriminated union: what the Context methods yield.
+// ---------------------------------------------------------------------------
+
+export type Effect =
+  | RunEffect
+  | BeginRunEffect
+  | RpcEffect
+  | SleepEffect
+  | DetachedEffect
+  | VersionEffect
+  | RecordedEffect
+  | RaceEffect
+  | SignalBindEffect
+  | SignalReceiveEffect;
+
+/** ctx.signalBind(): non-consuming generation handoff for a signal inbox. */
+export interface SignalBindEffect {
+  kind: "signal-bind";
+  inbox: string;
+  generation: number;
+  seq?: undefined;
+}
+
+/** ctx.signalReceive(): consume one message or suspend the task while waiting. */
+export interface SignalReceiveEffect {
+  kind: "signal-receive";
+  inbox: string;
+  signal: string;
+  generation?: number;
+  cursor?: number;
+  wait: boolean;
+  seq?: undefined;
+}
+
+/** Engine capability required by race and timed wait. */
+export const SETTLEMENT_SEQUENCE_CAPABILITY = "promise.settlement_sequence.v1";
+
+/** Reserved identity name for the journaled race choice child. */
+export const RACE_CHOICE_NAME = "durable-nats:race";
+
+/** Effects a race branch may contribute. Each consumes at most one sequence position. */
+export type RaceBranchEffect = RunEffect | RpcEffect | SleepEffect;
+
+/** The journaled record of one race outcome. */
+export interface RaceChoiceEffect {
+  kind: "race-choice";
+  id: string;
+  seq: number;
+  fnName: string;
+  createReq: PromiseCreateData;
+}
+
+/** A deterministic first-settlement-wins choice over child, timer, and external branches. */
+export interface RaceEffect {
+  kind: "race";
+  /** The choice child ID, also used as the replay frontier when no choice exists. */
+  id: string;
+  /** Highest sequence position claimed by the choice and its child-producing branches. */
+  seq: number;
+  choice: RaceChoiceEffect;
+  branches: readonly RaceBranchEffect[];
+  /** Public races reject branches whose timeout is not a finite epoch-ms value. */
+  requireFiniteTimeouts: boolean;
+}
+
+/** Typed result of a race. The winning branch's rejection is thrown instead. */
+export interface RaceResult<T> {
+  /** Zero-based index of the winning branch. */
+  readonly index: number;
+  /** Promise ID of the winning branch. */
+  readonly promiseId: string;
+  /** Value of the winning branch. */
+  readonly value: T;
+}
+
+/** Result of a timed wait: the awaited branch won, or the timer did. */
+export type TimedWaitResult<T> =
+  | { readonly kind: "resolved"; readonly value: T }
+  | { readonly kind: "timedOut" };
+
+/** ctx.now(), ctx.random() and ctx.uuid(): a value journaled as an inline child promise. */
+export interface RecordedEffect {
+  kind: "now" | "random" | "uuid";
+  id: string;
+  /** Sequence number claimed by the call. */
+  seq: number;
+  /** Reserved identity name, `durable-nats:now`, `durable-nats:random` or `durable-nats:uuid`. */
+  fnName: string;
+  createReq: PromiseCreateData;
+}
+
+export interface VersionEffect {
+  kind: "version";
+  /** Marker promise ID, `<parent>.version.<changeId>`. */
+  id: string;
+  /** Sequence position at the time of the call; the call does not consume it. */
+  seq: number;
+  changeId: string;
+  latest: number;
+  createReq: PromiseCreateData;
+}
+
+export interface RunEffect {
+  kind: "run";
+  /** Deterministic child ID, set by the Context. */
+  id: string;
+  /** Sequence number claimed by the call. */
+  seq: number;
+  fn: (...args: unknown[]) => unknown;
+  fnName: string;
+  args: unknown[];
+  /** Promise.create request to send to the server. */
+  createReq: PromiseCreateData;
+}
+
+export interface RpcEffect {
+  kind: "rpc";
+  id: string;
+  /** Sequence number claimed by the call. */
+  seq: number;
+  fnName: string;
+  args: unknown[];
+  createReq: PromiseCreateData;
+}
+
+export interface SleepEffect {
+  kind: "sleep";
+  id: string;
+  /** Sequence number claimed by the call; absent for effects built outside Context. */
+  seq?: number;
+  /** Absolute epoch ms when the sleep should expire. */
+  until: number;
+  createReq: PromiseCreateData;
+}
+
+export interface DetachedEffect {
+  kind: "detached";
+  id: string;
+  /** Sequence number claimed by the call. */
+  seq: number;
+  fnName: string;
+  args: unknown[];
+  createReq: PromiseCreateData;
+}
+
+/**
+ * beginRun: fan-out local child. Like RunEffect, but the generator receives
+ * a Future<T> sentinel immediately so it can continue without blocking. The
+ * engine queues execution in localWork and flushes concurrently when the
+ * generator returns or suspends.
+ */
+export interface BeginRunEffect {
+  kind: "begin-run";
+  /** Deterministic child ID. */
+  id: string;
+  /** Sequence number claimed by the call. */
+  seq: number;
+  fn: (...args: unknown[]) => unknown;
+  fnName: string;
+  args: unknown[];
+  createReq: PromiseCreateData;
+}
+
+/**
+ * Future<T>: proxy returned by ctx.beginRun().
+ *
+ * The coroutine receives this as the yielded value. It can be awaited later
+ * via `yield* ctx.awaitFuture(future)` or just ignored (fire-and-forget style).
+ * The id matches the deterministic child promise ID.
+ */
+export class Future<T> {
+  readonly kind = "future" as const;
+  /** Promise resolves/rejects when the child settles. */
+  readonly promise: Promise<T>;
+  private resolve!: (v: T) => void;
+  private reject!: (e: unknown) => void;
+
+  constructor(public readonly id: string) {
+    this.promise = new Promise<T>((res, rej) => {
+      this.resolve = res;
+      this.reject = rej;
+    });
+  }
+
+  /** Called by the engine when the child completes. */
+  _settle(value: T): void {
+    this.resolve(value);
+  }
+
+  /** Called by the engine when the child errors. */
+  _fail(err: unknown): void {
+    this.reject(err);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Results returned to the worker.
+// ---------------------------------------------------------------------------
+
+export type CoroutineResult =
+  | { type: "done"; value: unknown }
+  | { type: "error"; error: unknown }
+  | {
+      type: "suspended";
+      awaiting: string[];
+      /** The engine already suspended the task; the worker must not send task.suspend. */
+      alreadySuspended?: boolean;
+    };
+
+// ---------------------------------------------------------------------------
+// Coroutine engine.
+// ---------------------------------------------------------------------------
+
+export interface CoroutineOptions {
+  /** Network for server interactions. */
+  network: Network;
+  /** Codec for encode/decode. */
+  codec: Codec;
+  /** Worker process ID (for task.create). */
+  pid: string;
+  /** Task lease TTL ms. */
+  ttl: number;
+  /** Worker group (for task target). */
+  group: string;
+  /** Function registry for local dispatch. */
+  registry: FunctionRegistry;
+  /** Owning workflow task for signal inbox operations. Defaults to the run id. */
+  taskId?: string;
+  /** Acquisition version of the owning task. Required for a waiting receive. */
+  taskVersion?: number;
+  /** Preloaded child promises (from task.acquire response). */
+  preload?: DurablePromise[];
+  /**
+   * Settled values the worker already decoded for this preload list, by
+   * promise id. A child that was pending at preload has no entry, so a value
+   * it gains later is still decoded when read.
+   */
+  preloaded?: ReadonlyMap<string, unknown>;
+  /** Trace collector for observability. Defaults to no-op. */
+  trace?: TraceCollector;
+  /** Replay mode: nothing is written and every call is reported to the observer. */
+  replay?: ReplayObserver;
+  /** Engine capabilities observed during admission. */
+  capabilities?: ReadonlySet<string>;
+  /** Resolves engine capabilities when admission did not discover them. */
+  discoverCapabilities?: () => Promise<ReadonlySet<string> | undefined>;
+  /** Internal worker hook for bounded replay measurements. */
+  observeReplay?: ((observation: ReplayObservation) => void) | undefined;
+  /** Cancellation observation shared with child contexts. */
+  cancellation?: ContextCancellation | undefined;
+  /** Called when a child or marker create is fenced by a canceled parent. */
+  onParentCanceled?: ((parentId: string) => void) | undefined;
+}
+
+export interface ReplayObserver {
+  record(call: ReplayCall): void;
+}
+
+export interface ReplayObservation {
+  readonly recordedSteps: number;
+  readonly matched: boolean;
+}
+
+export type ReplayHaltReason =
+  | { type: "new-effect"; childId: string }
+  | { type: "frontier"; childId: string };
+
+/** Thrown by the engine in replay mode when a call would write or wait. */
+export class ReplayHalt extends Error {
+  constructor(readonly reason: ReplayHaltReason) {
+    super(`replay halted: ${reason.type} at ${reason.childId}`);
+    this.name = "ReplayHalt";
+  }
+}
+
+/** Promises of a parent's journal, in sequence order. */
+export interface Journal {
+  /** Number of children found before the first sequence position with no child. */
+  length: number;
+  ids: ReadonlySet<string>;
+}
+
+/**
+ * Loads a parent's journal by probing `<parent>.0`, `<parent>.1`, ... until the
+ * first position with no child. A position holds `<parent>.<seq>` or, for a
+ * detached call, `<parent>.d<seq>`. Settled and pending children are both kept
+ * in the cache. Any failure other than a 404 raises JournalLoadError.
+ */
+export async function loadJournal(
+  parentId: string,
+  network: Network,
+  cache: Map<string, DurablePromise>,
+): Promise<Journal> {
+  const ids = new Set<string>();
+  for (let seq = 0; ; seq++) {
+    let hit: string | undefined;
+    for (const id of [`${parentId}.${seq}`, `${parentId}.d${seq}`]) {
+      let found: DurablePromise | undefined;
+      try {
+        found = cache.get(id) ?? (await fetchPromiseStrict(id, network));
+      } catch (err) {
+        if (isUnrecognizedReply(err)) throw err;
+        if (statusOf(err) !== undefined && !isInfrastructureError(err)) throw err;
+        throw new JournalLoadError(id, err);
+      }
+      if (found) {
+        cache.set(id, found);
+        ids.add(id);
+        hit = id;
+        break;
+      }
+    }
+    if (!hit) break;
+  }
+  return { length: ids.size, ids };
+}
+
+async function fetchPromiseStrict(id: string, network: Network): Promise<DurablePromise | undefined> {
+  const getEnv: RequestEnvelope<{ id: string }> = {
+    kind: "promise.get",
+    head: { corrId: "", version: "" },
+    data: { id },
+  };
+  try {
+    const resp = await network.send<{ id: string }, { promise: DurablePromise }>(getEnv);
+    return resp.data.promise;
+  } catch (err) {
+    if (isNotFound(err)) return undefined;
+    throw err;
+  }
+}
+
+async function createMarker(
+  createReq: PromiseCreateData,
+  opts: CoroutineOptions,
+  cache: Map<string, DurablePromise>,
+): Promise<void> {
+  if (cache.has(createReq.id)) return;
+  const promise = await sendPromiseCreate(createReq, opts);
+  cache.set(createReq.id, promise);
+}
+
+async function settleMarker(
+  id: string,
+  value: number | string,
+  opts: CoroutineOptions,
+  cache: Map<string, DurablePromise>,
+): Promise<DurablePromise | undefined> {
+  const resp = await opts.network.send<PromiseSettleData, { promise: DurablePromise }>({
+    kind: "promise.settle",
+    head: { corrId: "", version: "" },
+    data: { id, state: "resolved", value: opts.codec.encode(value) },
+  });
+  const settled = resp.data?.promise;
+  if (settled) cache.set(id, settled);
+  return settled;
+}
+
+async function fetchPromise(id: string, network: Network): Promise<DurablePromise | undefined> {
+  const getEnv: RequestEnvelope<{ id: string }> = {
+    kind: "promise.get",
+    head: { corrId: "", version: "" },
+    data: { id },
+  };
+  try {
+    const resp = await network.send<{ id: string }, { promise: DurablePromise }>(getEnv);
+    return resp.data.promise;
+  } catch (err) {
+    if (isNotFound(err)) return undefined;
+    throw err;
+  }
+}
+
+/**
+ * Runs a generator function to completion or until it must suspend.
+ *
+ * @param promiseId  - The ID of the promise/task being executed (parent context ID).
+ * @param gen        - The generator returned by calling the user function.
+ * @param opts       - Engine options.
+ * @returns CoroutineResult
+ */
+export async function runCoroutine(
+  promiseId: string,
+  gen: Generator<Effect, unknown, unknown>,
+  opts: CoroutineOptions,
+): Promise<CoroutineResult> {
+  const trace = opts.trace ?? noOpTrace;
+  let replayedSteps = 0;
+  let replayMatched = true;
+  let replayObserved = false;
+  let onReplayStep: (() => void) | undefined;
+  if (opts.observeReplay !== undefined) {
+    onReplayStep = () => {
+      replayedSteps++;
+    };
+  }
+
+  // Build a cache from preloaded promises.
+  const cache = new Map<string, DurablePromise>();
+  for (const p of opts.preload ?? []) {
+    cache.set(p.id, p);
+  }
+  const journal = await loadJournal(promiseId, opts.network, cache);
+  if (opts.observeReplay !== undefined) {
+    replayObserved = journal.length > 0;
+  }
+
+  // In-flight local work: childId -> { promise, future }
+  // Each entry holds the execution Promise and the Future proxy given to the generator.
+  const localWork = new Map<string, { exec: Promise<CoroutineResult>; future: Future<unknown> }>();
+
+  // Pending remote suspensions: IDs this coroutine is waiting on.
+  const remoteAwaiting: string[] = [];
+
+  let claimed = 0;
+
+  trace.run(promiseId);
+
+  try {
+    try {
+      return await drive();
+    } catch (err) {
+      if (err instanceof NondeterminismError) replayMatched = false;
+      if (
+        isUnrecognizedReply(err) ||
+        isReleasable(err) ||
+        err instanceof ReplayHalt ||
+        err instanceof ValueDecodeError
+      ) {
+        await Promise.allSettled([...localWork.values()].map((w) => w.exec));
+        throw err;
+      }
+      if (opts.replay || !isInfrastructureError(err)) throw err;
+      await Promise.allSettled([...localWork.values()].map((w) => w.exec));
+      throw new InfrastructureError(promiseId, err);
+    }
+  } finally {
+    if (replayObserved) {
+      opts.observeReplay?.({
+        recordedSteps: replayedSteps,
+        matched: replayMatched,
+      });
+    }
+  }
+
+  async function claim(effect: ChildEffect, kind: ReplayCallKind): Promise<DurablePromise> {
+    if (!opts.replay) {
+      const replayStep = journal.ids.has(effect.id) ? onReplayStep : undefined;
+      return getOrCreatePromise(effect.id, effect.createReq, opts, cache, replayStep);
+    }
+    const existing = await getExistingPromise(effect.id, effect.createReq, opts, cache);
+    opts.replay.record({
+      seq: effect.seq ?? null,
+      childId: effect.id,
+      kind,
+      fnName: "fnName" in effect ? effect.fnName : undefined,
+      stored: existing ? storedOutcome(existing, opts) : { state: "absent" },
+    });
+    if (!existing) {
+      throw new ReplayHalt({ type: "new-effect", childId: effect.id });
+    }
+    return existing;
+  }
+
+  function haltAtFrontier(childId: string): never {
+    throw new ReplayHalt({ type: "frontier", childId });
+  }
+
+  async function interruptIfNeeded(
+    effect: RunEffect | BeginRunEffect,
+    childPromise: DurablePromise,
+  ): Promise<InterruptedError | undefined> {
+    if (opts.replay || childPromise.state !== "pending" || !journal.ids.has(effect.id)) {
+      return undefined;
+    }
+    const registered = opts.registry.get(
+      effect.fnName,
+      effect.createReq.tags?.["workflow:fn-version"],
+    );
+    if (!registered || registered.idempotent || isGeneratorFunction(registered.fn)) {
+      return undefined;
+    }
+    await settleChildPromise(effect.id, "rejected", undefined, opts, cache, interruptedValue());
+    return new InterruptedError(effect.id);
+  }
+
+  type RaceOutcome =
+    | {
+        type: "settled";
+        result: RaceResult<unknown>;
+        isError: boolean;
+        error?: unknown;
+      }
+    | { type: "suspended"; awaiting: string[] };
+
+  async function runRace(effect: RaceEffect): Promise<RaceOutcome> {
+    await requireSettlementSequence(opts);
+    if (effect.requireFiniteTimeouts) assertFiniteRaceBranches(effect.branches);
+
+    const choice = await claim(effect.choice, "race");
+    if (choice.state !== "pending" && choice.state !== "resolved") {
+      throw new ValueDecodeError(
+        choice.id,
+        "value",
+        new Error(`race choice settled as ${choice.state}`),
+      );
+    }
+    const recorded = choice.state === "resolved" ? decodeRaceChoice(choice, opts) : undefined;
+    if (recorded !== undefined && (recorded.index < 0 || recorded.index >= effect.branches.length)) {
+      throw new ValueDecodeError(
+        choice.id,
+        "value",
+        new Error(`race choice names branch ${recorded.index} of ${effect.branches.length}`),
+      );
+    }
+
+    // Every child-producing branch keeps its fixed sequence position, even
+    // after a winner is already recorded.
+    const branchPromises: DurablePromise[] = [];
+    for (const branch of effect.branches) {
+      branchPromises.push(await claim(branch, replayKindForBranch(branch)));
+    }
+
+    if (recorded !== undefined) {
+      const winner = branchPromises[recorded.index]!;
+      if (winner.id !== recorded.promiseId || winner.state === "pending") {
+        throw new ValueDecodeError(
+          choice.id,
+          "value",
+          new Error(`race choice names ${recorded.promiseId}, but the branch is ${winner.id} (${winner.state})`),
+        );
+      }
+      if (!opts.replay) {
+        await cleanupLosingTimers(effect, recorded.index, branchPromises, opts, cache);
+      }
+      const value = decodeOutcome(winner, opts);
+      const isError = winner.state !== "resolved";
+      return {
+        type: "settled",
+        result: {
+          index: recorded.index,
+          promiseId: winner.id,
+          value,
+        },
+        isError,
+        ...(isError ? { error: value } : {}),
+      };
+    }
+
+    if (opts.replay) haltAtFrontier(choice.id);
+
+    const awaiting: string[] = [];
+
+    // Start every remote child before waiting on any branch.
+    for (let index = 0; index < effect.branches.length; index++) {
+      const branch = effect.branches[index]!;
+      if (branch.kind === "rpc" && branchPromises[index]!.state === "pending") {
+        trace.rpc(branch.id);
+        if (!isVersionedChild(branch.createReq)) {
+          await createTask(branch.id, branch.createReq, opts);
+        }
+      }
+    }
+
+    // Local children execute inline. A suspended local child contributes the
+    // external waits of its own subtree to the race's suspension set.
+    for (let index = 0; index < effect.branches.length; index++) {
+      const branch = effect.branches[index]!;
+      const childPromise = branchPromises[index]!;
+      if (branch.kind !== "run" || childPromise.state !== "pending") continue;
+      const interrupted = await interruptIfNeeded(branch, childPromise);
+      if (interrupted) {
+        branchPromises[index] = cache.get(branch.id) ?? childPromise;
+        continue;
+      }
+      trace.run(branch.id);
+      const childResult = await executeLocalChild(branch, childPromise.timeoutAt, opts, cache);
+      branchPromises[index] = cache.get(branch.id) ?? childPromise;
+      if (childResult.type === "suspended") {
+        awaiting.push(...childResult.awaiting);
+      }
+    }
+
+    for (let index = 0; index < effect.branches.length; index++) {
+      const branch = effect.branches[index]!;
+      if (branchPromises[index]!.state !== "pending") continue;
+      if (branch.kind === "rpc" || branch.kind === "sleep") {
+        awaiting.push(branchPromises[index]!.id);
+      }
+    }
+
+    const winnerIndex = selectSettlementWinner(branchPromises);
+    if (winnerIndex !== undefined) {
+      const winner = branchPromises[winnerIndex]!;
+      const storedChoice = await settleRaceChoice(
+        effect.choice,
+        {
+          v: 1,
+          index: winnerIndex,
+          promiseId: winner.id,
+          externalIds: externalBranchIds(effect.branches),
+        },
+        opts,
+        cache,
+      );
+      const stored = decodeRaceChoice(storedChoice, opts);
+      const recordedWinner = branchPromises[stored.index];
+      if (recordedWinner === undefined || recordedWinner.id !== stored.promiseId) {
+        throw new ValueDecodeError(
+          storedChoice.id,
+          "value",
+          new Error(`race choice names ${stored.promiseId}, which is not a branch`),
+        );
+      }
+      await cleanupLosingTimers(effect, stored.index, branchPromises, opts, cache);
+      const value = decodeOutcome(recordedWinner, opts);
+      const isError = recordedWinner.state !== "resolved";
+      return {
+        type: "settled",
+        result: {
+          index: stored.index,
+          promiseId: recordedWinner.id,
+          value,
+        },
+        isError,
+        ...(isError ? { error: value } : {}),
+      };
+    }
+
+    const flushResult = await flushLocalWork(localWork, opts, cache);
+    const allAwaiting = dedupeIds([
+      ...remoteAwaiting,
+      ...awaiting,
+      ...flushResult.suspended,
+    ]);
+    if (allAwaiting.length === 0) {
+      throw new Error(`race "${effect.id}" has no pending external branch to await`);
+    }
+    return { type: "suspended", awaiting: allAwaiting };
+  }
+
+  function assertJournalConsumed(): void {
+    for (let position = claimed; position < journal.length; position++) {
+      const id = [`${promiseId}.${position}`, `${promiseId}.d${position}`].find((childId) => journal.ids.has(childId));
+      if (!id) return;
+      const stored = identityOf(cache.get(id)?.tags);
+      if (stored.kind === "unknown") continue;
+      throw new NondeterminismError(id, stored, RETURNED, { kind: "unconsumed" });
+    }
+  }
+
+  async function drive(): Promise<CoroutineResult> {
+    let input: unknown = undefined;
+    let isError = false;
+
+    while (true) {
+      let iteration: IteratorResult<Effect, unknown>;
+      try {
+        iteration = isError
+          ? gen.throw(input)
+          : gen.next(input);
+      } catch (err) {
+        assertJournalConsumed();
+        // Generator threw: flush and report error.
+        await flushLocalWork(localWork, opts, cache);
+        trace.reject(promiseId, err);
+        return { type: "error", error: err };
+      }
+
+      if (iteration.done) {
+        assertJournalConsumed();
+        // Generator returned: flush local work.
+        const flushResult = await flushLocalWork(localWork, opts, cache);
+        if (flushResult.suspended.length > 0) {
+          const allAwaiting = [...remoteAwaiting, ...flushResult.suspended];
+          trace.suspend(promiseId, allAwaiting);
+          return { type: "suspended", awaiting: allAwaiting };
+        }
+        if (flushResult.error !== undefined) {
+          trace.reject(promiseId, flushResult.error);
+          return { type: "error", error: flushResult.error };
+        }
+        trace.return(promiseId, iteration.value);
+        return { type: "done", value: iteration.value };
+      }
+
+      const effect = iteration.value;
+      if (effect.kind !== "version" && effect.seq !== undefined) claimed = Math.max(claimed, effect.seq + 1);
+
+      // Reset for next iteration.
+      isError = false;
+      input = undefined;
+
+      switch (effect.kind) {
+        case "run": {
+          // Local durable child, sequential execution.
+          const childId = effect.id;
+          trace.spawn(childId, effect.fnName, effect.args);
+          const childPromise = await claim(effect, "step");
+
+          if (childPromise.state !== "pending") {
+            // Replay fast-path: child already settled.
+            input = decodeOutcome(childPromise, opts);
+            isError = childPromise.state !== "resolved";
+            continue;
+          }
+
+          if (opts.replay) haltAtFrontier(childId);
+
+          const interrupted = await interruptIfNeeded(effect, childPromise);
+          if (interrupted) {
+            trace.reject(childId, interrupted);
+            input = interrupted;
+            isError = true;
+            continue;
+          }
+
+          // Execute the child immediately (sequential local execution).
+          trace.run(childId);
+          const childResult = await executeLocalChild(effect, childPromise.timeoutAt, opts, cache);
+
+          if (childResult.type === "suspended") {
+            // Child generator suspended (has remote dependencies).
+            // Propagate suspension upward.
+            trace.suspend(promiseId, childResult.awaiting);
+            return { type: "suspended", awaiting: [...remoteAwaiting, ...childResult.awaiting] };
+          }
+
+          if (childResult.type === "error") {
+            trace.reject(childId, childResult.error);
+            input = childResult.error;
+            isError = true;
+          } else {
+            trace.return(childId, childResult.value);
+            input = childResult.value;
+            isError = false;
+          }
+          continue;
+        }
+
+        case "begin-run": {
+          // Fan-out: queue child execution in localWork, feed Future back immediately.
+          const childId = effect.id;
+          trace.spawn(childId, effect.fnName, effect.args);
+          const childPromise = await claim(effect, "step");
+
+          const future = new Future<unknown>(childId);
+
+          if (childPromise.state !== "pending") {
+            // Replay: settle future immediately.
+            if (childPromise.state === "resolved") {
+              future._settle(decodePromiseValue(childPromise, opts));
+            } else {
+              future.promise.catch(() => {});
+              future._fail(decodeOutcome(childPromise, opts));
+            }
+          } else if (opts.replay) {
+            haltAtFrontier(childId);
+          } else {
+            const interrupted = await interruptIfNeeded(effect, childPromise);
+            if (interrupted) {
+              trace.reject(childId, interrupted);
+              future.promise.catch(() => {});
+              future._fail(interrupted);
+              input = future;
+              continue;
+            }
+            // Start execution concurrently.
+            const runEffect: RunEffect = {
+              kind: "run",
+              id: childId,
+              seq: effect.seq,
+              fn: effect.fn,
+              fnName: effect.fnName,
+              args: effect.args,
+              createReq: effect.createReq,
+            };
+            trace.run(childId);
+            const execPromise = executeLocalChild(runEffect, childPromise.timeoutAt, opts, cache).then(
+              (result) => {
+                if (result.type === "done") {
+                  trace.return(childId, result.value);
+                  future._settle(result.value);
+                } else if (result.type === "error") {
+                  trace.reject(childId, result.error);
+                  future._fail(result.error);
+                }
+                // suspended: future stays pending; caller can handle via flush
+                return result;
+              },
+            );
+            localWork.set(childId, { exec: execPromise, future });
+          }
+
+          // Feed the future proxy back to the generator, it continues immediately.
+          input = future;
+          continue;
+        }
+
+        case "rpc":
+        case "sleep": {
+          // Remote: create promise+task on server, then suspend.
+          const childId = effect.id;
+          const childPromise = await claim(effect, effect.kind);
+
+          if (effect.createReq.tags?.[EXTERNAL_WAIT_TAG] === "true" && childPromise.tags[EXTERNAL_WAIT_TAG] !== "true") {
+            input = new Error(`promise "${childId}" is not an external wait`);
+            isError = true;
+            continue;
+          }
+
+          if (childPromise.state !== "pending") {
+            // Already settled (replay).
+            input = decodeOutcome(childPromise, opts);
+            isError = childPromise.state !== "resolved";
+            continue;
+          }
+
+          if (opts.replay) haltAtFrontier(childId);
+
+          // For sleep: the promise IS the timer (no task needed).
+          // For rpc: create the task on the remote target.
+          if (effect.kind === "rpc") {
+            trace.rpc(childId);
+            if (!isVersionedChild(effect.createReq)) {
+              await createTask(childId, effect.createReq, opts);
+            }
+          }
+
+          remoteAwaiting.push(childId);
+          // Must flush local work and suspend.
+          const flushResult = await flushLocalWork(localWork, opts, cache);
+          const allAwaiting = [...remoteAwaiting, ...flushResult.suspended];
+          trace.suspend(promiseId, allAwaiting);
+          return { type: "suspended", awaiting: allAwaiting };
+        }
+
+        case "race": {
+          const outcome = await runRace(effect);
+          if (outcome.type === "suspended") {
+            trace.suspend(promiseId, outcome.awaiting);
+            return { type: "suspended", awaiting: outcome.awaiting };
+          }
+          input = outcome.isError ? outcome.error : outcome.result;
+          isError = outcome.isError;
+          continue;
+        }
+
+        case "detached": {
+          // Fire-and-forget: create remote task but don't await.
+          const childId = effect.id;
+          trace.spawn(childId, effect.fnName, effect.args);
+          await claim(effect, "detached");
+          // Create task if the promise is still pending.
+          const childP = cache.get(childId);
+          if (
+            !opts.replay &&
+            childP &&
+            childP.state === "pending" &&
+            !isVersionedChild(effect.createReq)
+          ) {
+            await createTask(childId, effect.createReq, opts);
+          }
+          // Feed undefined back, caller doesn't await.
+          input = undefined;
+          continue;
+        }
+
+        case "version": {
+          input = await decideVersion(effect, journal, opts, cache);
+          continue;
+        }
+
+        case "signal-bind": {
+          const taskId = opts.taskId ?? promiseId;
+          if (opts.replay) {
+            const childId = `${taskId}/signal.bind/${effect.inbox}/${effect.generation}`;
+            opts.replay.record({
+              seq: null,
+              childId,
+              kind: "signal-bind",
+              fnName: undefined,
+              stored: { state: "absent" },
+            });
+            throw new ReplayHalt({ type: "new-effect", childId });
+          }
+          const data: SignalBindData = {
+            inbox: effect.inbox,
+            generation: effect.generation,
+            taskId,
+          };
+          const resp = await opts.network.send<SignalBindData, SignalBindResponseData>({
+            kind: "signal.bind",
+            head: { corrId: "", version: "" },
+            data,
+          });
+          input = {
+            inbox: typeof resp.data?.inbox === "string" ? resp.data.inbox : effect.inbox,
+            activeGeneration: Number(resp.data?.activeGeneration ?? 0),
+            taskId: typeof resp.data?.taskId === "string" ? resp.data.taskId : taskId,
+          };
+          continue;
+        }
+
+        case "signal-receive": {
+          const taskId = opts.taskId ?? promiseId;
+          if (opts.replay) {
+            const childId = `${taskId}/signal.receive/${effect.inbox}/${effect.signal}`;
+            opts.replay.record({
+              seq: null,
+              childId,
+              kind: "signal-receive",
+              fnName: undefined,
+              stored: { state: "absent" },
+            });
+            throw new ReplayHalt({ type: "new-effect", childId });
+          }
+          if (effect.wait && opts.taskVersion === undefined) {
+            throw new Error(
+              "ctx.signalReceive({ wait: true }) requires a worker task context",
+            );
+          }
+          const data: SignalReceiveData = {
+            inbox: effect.inbox,
+            signal: effect.signal,
+            taskId,
+            ...(effect.wait && opts.taskVersion !== undefined
+              ? { version: opts.taskVersion }
+              : {}),
+            ...(effect.generation !== undefined
+              ? { generation: effect.generation }
+              : {}),
+            ...(effect.cursor !== undefined ? { cursor: effect.cursor } : {}),
+            wait: effect.wait,
+          };
+          const resp = await opts.network.send<
+            SignalReceiveData,
+            SignalReceiveResponseData
+          >({
+            kind: "signal.receive",
+            head: { corrId: "", version: "" },
+            data,
+          });
+          const normalized = normalizeSignalReceiveData(
+            resp.data as unknown as Record<string, unknown>,
+          );
+          if (normalized.waiting) {
+            trace.suspend(promiseId, []);
+            return { type: "suspended", awaiting: [], alreadySuspended: true };
+          }
+          input = normalized;
+          continue;
+        }
+
+        case "now":
+        case "random":
+        case "uuid": {
+          const childPromise = await claim(effect, effect.kind);
+          if (opts.replay && childPromise.state !== "resolved") haltAtFrontier(effect.id);
+          input = await decideRecorded(effect, childPromise, opts, cache);
+          continue;
+        }
+
+        default: {
+          const _exhaustive: never = effect;
+          void _exhaustive;
+          input = undefined;
+          continue;
+        }
+      }
+    }
+  }
+}
+
+type ChildEffect =
+  | RunEffect
+  | BeginRunEffect
+  | RpcEffect
+  | SleepEffect
+  | DetachedEffect
+  | RecordedEffect
+  | RaceChoiceEffect;
+
+interface RaceChoiceRecord {
+  v: 1;
+  index: number;
+  promiseId: string;
+  externalIds: string[];
+}
+
+function replayKindForBranch(branch: RaceBranchEffect): ReplayCallKind {
+  switch (branch.kind) {
+    case "run":
+      return "step";
+    case "rpc":
+      return "rpc";
+    case "sleep":
+      return "sleep";
+  }
+}
+
+function dedupeIds(ids: readonly string[]): string[] {
+  return [...new Set(ids)];
+}
+
+function externalBranchIds(branches: readonly RaceBranchEffect[]): string[] {
+  return branches
+    .filter((branch) => branch.createReq.tags?.[EXTERNAL_WAIT_TAG] === "true")
+    .map((branch) => branch.id);
+}
+
+function assertFiniteRaceBranches(branches: readonly RaceBranchEffect[]): void {
+  for (const branch of branches) {
+    const timeoutAt = branch.createReq.timeoutAt;
+    if (!Number.isSafeInteger(timeoutAt) || timeoutAt < 0 || timeoutAt >= EXTERNAL_WAIT_TIMEOUT_AT) {
+      throw new RangeError(
+        `race branch "${branch.id}" has no finite timeout; every race branch needs one`,
+      );
+    }
+  }
+}
+
+async function requireSettlementSequence(opts: CoroutineOptions): Promise<void> {
+  if (opts.replay) return;
+
+  const localCapabilities = (
+    opts.network as { capabilities?: { promiseSettlementSequence?: unknown } }
+  ).capabilities;
+  if (localCapabilities && typeof localCapabilities.promiseSettlementSequence === "boolean") {
+    if (localCapabilities.promiseSettlementSequence) return;
+    throw missingSettlementSequence();
+  }
+
+  if (opts.capabilities?.has(SETTLEMENT_SEQUENCE_CAPABILITY)) return;
+  if (opts.capabilities === undefined && opts.discoverCapabilities !== undefined) {
+    const discovered = await opts.discoverCapabilities();
+    if (discovered?.has(SETTLEMENT_SEQUENCE_CAPABILITY)) return;
+  }
+  throw missingSettlementSequence();
+}
+
+function missingSettlementSequence(): EngineIncompatibleError {
+  return new EngineIncompatibleError(
+    `race requires engine capability ${SETTLEMENT_SEQUENCE_CAPABILITY}`,
+    { missingCapabilities: [SETTLEMENT_SEQUENCE_CAPABILITY] },
+  );
+}
+
+function selectSettlementWinner(branches: readonly DurablePromise[]): number | undefined {
+  let winner: number | undefined;
+  let winnerSeq: number | undefined;
+  for (let index = 0; index < branches.length; index++) {
+    const branch = branches[index]!;
+    if (branch.state === "pending") continue;
+    if (branch.settlementSeq === undefined) {
+      throw missingSettlementSequence();
+    }
+    if (winnerSeq === undefined || branch.settlementSeq < winnerSeq) {
+      winner = index;
+      winnerSeq = branch.settlementSeq;
+    }
+  }
+  return winner;
+}
+
+function decodeRaceChoice(promise: DurablePromise, opts: CoroutineOptions): RaceChoiceRecord {
+  const value = decodeStoredValue(opts.codec, promise.value, promise.id, "value");
+  const invalid = (detail: string): ValueDecodeError =>
+    new ValueDecodeError(promise.id, "value", new Error(detail));
+  if (typeof value !== "object" || value === null) {
+    throw invalid("race choice value is not an object");
+  }
+  const record = value as Partial<RaceChoiceRecord>;
+  if (record.v !== 1) throw invalid("race choice has an unsupported version");
+  if (!Number.isInteger(record.index) || (record.index as number) < 0) {
+    throw invalid("race choice has an invalid branch index");
+  }
+  if (typeof record.promiseId !== "string" || record.promiseId.length === 0) {
+    throw invalid("race choice has an invalid winning promise ID");
+  }
+  if (
+    !Array.isArray(record.externalIds) ||
+    !record.externalIds.every((id) => typeof id === "string")
+  ) {
+    throw invalid("race choice has invalid external wait IDs");
+  }
+  return record as RaceChoiceRecord;
+}
+
+async function settleRaceChoice(
+  choice: RaceChoiceEffect,
+  record: RaceChoiceRecord,
+  opts: CoroutineOptions,
+  cache: Map<string, DurablePromise>,
+): Promise<DurablePromise> {
+  const data: PromiseSettleData = {
+    id: choice.id,
+    state: "resolved",
+    value: opts.codec.encode(record),
+  };
+  const env: RequestEnvelope<PromiseSettleData> = {
+    kind: "promise.settle",
+    head: { corrId: "", version: "" },
+    data,
+  };
+  const resp = await opts.network.send<PromiseSettleData, { promise: DurablePromise }>(env);
+  const settled = resp.data.promise;
+  cache.set(choice.id, settled);
+  return settled;
+}
+
+async function cleanupLosingTimers(
+  effect: RaceEffect,
+  winnerIndex: number,
+  branchPromises: readonly DurablePromise[],
+  opts: CoroutineOptions,
+  cache: Map<string, DurablePromise>,
+): Promise<void> {
+  for (let index = 0; index < effect.branches.length; index++) {
+    if (index === winnerIndex) continue;
+    const branch = effect.branches[index]!;
+    if (branch.kind !== "sleep") continue;
+    if (branch.createReq.tags?.["workflow:timer"] !== "true") continue;
+    if (branchPromises[index]?.state !== "pending") continue;
+    const data: PromiseSettleData = {
+      id: branch.id,
+      state: "resolved",
+      value: {},
+    };
+    const env: RequestEnvelope<PromiseSettleData> = {
+      kind: "promise.settle",
+      head: { corrId: "", version: "" },
+      data,
+    };
+    const resp = await opts.network.send<PromiseSettleData, { promise: DurablePromise }>(env);
+    if (resp.data?.promise) cache.set(branch.id, resp.data.promise);
+  }
+}
+
+async function decideRecorded(
+  effect: RecordedEffect,
+  existing: DurablePromise,
+  opts: CoroutineOptions,
+  cache: Map<string, DurablePromise>,
+): Promise<number | string> {
+  if (existing.state !== "pending") return decodePromiseValue(existing, opts) as number | string;
+  const value = freshRecordedValue(effect.kind, opts.network);
+  try {
+    const settled = await settleMarker(effect.id, value, opts, cache);
+    // Another attempt may have settled this child first. The engine keeps the
+    // first settlement, so return the retained value rather than the local one.
+    if (settled !== undefined && settled.state !== "pending") {
+      return decodePromiseValue(settled, opts) as number | string;
+    }
+  } catch (err) {
+    if (isUnrecognizedReply(err)) throw err;
+    if (statusOf(err) !== undefined && !isInfrastructureError(err)) throw err;
+    throw new VersionMarkerError(effect.id, err);
+  }
+  return value;
+}
+
+function freshRecordedValue(kind: RecordedEffect["kind"], network: Network): number | string {
+  switch (kind) {
+    case "now":
+      return network.now?.() ?? Date.now();
+    case "random":
+      return Math.random();
+    case "uuid":
+      return randomUUID();
+  }
+}
+
+async function decideVersion(
+  effect: VersionEffect,
+  journal: Journal,
+  opts: CoroutineOptions,
+  cache: Map<string, DurablePromise>,
+): Promise<number> {
+  let marker: DurablePromise | undefined;
+  let version: number;
+  try {
+    marker = cache.get(effect.id) ?? (await fetchPromiseStrict(effect.id, opts.network));
+    if (marker) cache.set(effect.id, marker);
+    if (marker?.state === "resolved") {
+      version = decodePromiseValue(marker, opts) as number;
+    } else {
+      version = marker
+        ? (decodeStoredValue(opts.codec, marker.param, marker.id, "param") as number)
+        : effect.seq < journal.length
+          ? 0
+          : effect.latest;
+      if (!opts.replay) {
+        await createMarker({ ...effect.createReq, param: opts.codec.encode(version) }, opts, cache);
+        await settleMarker(effect.id, version, opts, cache);
+      }
+    }
+  } catch (err) {
+    if (err instanceof ValueDecodeError) throw err;
+    if (isUnrecognizedReply(err)) throw err;
+    if (statusOf(err) !== undefined && !isInfrastructureError(err)) throw err;
+    throw new VersionMarkerError(effect.id, err);
+  }
+  opts.replay?.record({
+    seq: effect.seq,
+    childId: effect.id,
+    kind: "version",
+    fnName: effect.changeId,
+    stored: marker ? storedOutcome(marker, opts) : { state: "absent" },
+  });
+  return version;
+}
+
+// ---------------------------------------------------------------------------
+// PendingHandle: sentinel fed to generator for pending local children.
+// The Context.run implementation receives this and awaits the actual work.
+// ---------------------------------------------------------------------------
+
+export class PendingHandle {
+  readonly kind = "pending-handle" as const;
+  constructor(public readonly id: string) {}
+}
+
+// ---------------------------------------------------------------------------
+// Execute a local child coroutine/function.
+// ---------------------------------------------------------------------------
+
+async function executeLocalChild(
+  effect: RunEffect,
+  timeoutAt: number,
+  opts: CoroutineOptions,
+  cache: Map<string, DurablePromise>,
+): Promise<CoroutineResult> {
+  const childId = effect.id;
+  const registered = opts.registry.get(
+    effect.fnName,
+    effect.createReq.tags?.["workflow:fn-version"],
+  );
+  const fn = registered?.fn ?? effect.fn;
+  const retryPolicy: RetryPolicy = registered?.retry ?? new Never();
+
+  let childArgs = effect.args;
+  try {
+    childArgs = validateWorkflowInput(effect.fnName, registered?.validate, effect.args);
+  } catch (error) {
+    if (!(error instanceof WorkflowInputValidationError)) throw error;
+    await settleChildPromise(
+      childId,
+      "rejected",
+      error,
+      opts,
+      cache,
+      invalidInputFailureValue(error),
+    );
+    return { type: "error", error };
+  }
+
+  let attempt = 0;
+  while (true) {
+    const delay = retryPolicy.nextDelayMs(attempt);
+    if (delay === null) {
+      const err = new Error(`Function "${effect.fnName}" exhausted retry attempts`);
+      await settleChildPromise(childId, "rejected", err, opts, cache);
+      return { type: "error", error: err };
+    }
+    if (delay > 0) {
+      await sleep(delay);
+    }
+
+    try {
+      const { Context } = await import("./context.js");
+      const childCtx = new Context({
+        corrId: childId,
+        attempt,
+        retryAttempt: attempt,
+        network: opts.network,
+        codec: opts.codec,
+        pid: opts.pid,
+        ttl: opts.ttl,
+        group: opts.group,
+        registry: opts.registry,
+        parentTimeout: timeoutAt,
+        cancellation: opts.cancellation,
+      });
+      let result: unknown;
+      if (isGeneratorFunction(fn)) {
+        // Run nested coroutine.
+        const childGen = (fn as GeneratorFn)(childCtx, ...childArgs);
+        const childResult = await runCoroutine(childId, childGen, { ...opts, preload: [] });
+        if (childResult.type === "suspended") {
+          // Propagate suspension: caller must also suspend.
+          return childResult;
+        }
+        if (childResult.type === "error") {
+          throw childResult.error;
+        }
+        result = childResult.value;
+      } else {
+        result = await Promise.resolve((fn as RegularFn)(childCtx, ...childArgs));
+      }
+
+      await settleChildPromise(childId, "resolved", result, opts, cache);
+      return { type: "done", value: result };
+    } catch (err) {
+      if (isUnrecognizedReply(err)) throw err;
+      if (
+        isReleasable(err) ||
+        err instanceof ValueDecodeError ||
+        isInfrastructureError(err) ||
+        statusOf(err) !== undefined
+      ) {
+        throw err;
+      }
+      attempt++;
+      const nextDelay = retryPolicy.nextDelayMs(attempt);
+      if (nextDelay === null) {
+        await settleChildPromise(childId, "rejected", err, opts, cache);
+        return { type: "error", error: err };
+      }
+      // Will retry on next loop iteration.
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Flush all in-flight local work entries.
+// ---------------------------------------------------------------------------
+
+interface FlushResult {
+  suspended: string[];
+  error?: unknown;
+}
+
+async function flushLocalWork(
+  localWork: Map<string, { exec: Promise<CoroutineResult>; future: Future<unknown> }>,
+  _opts: CoroutineOptions,
+  _cache: Map<string, DurablePromise>,
+): Promise<FlushResult> {
+  if (localWork.size === 0) {
+    return { suspended: [] };
+  }
+
+  const entries = [...localWork.entries()];
+  localWork.clear();
+
+  const results = await Promise.all(
+    entries.map(async ([id, { exec }]) => ({ id, result: await exec })),
+  );
+
+  const suspended: string[] = [];
+  let firstError: unknown;
+
+  for (const { id, result } of results) {
+    if (result.type === "suspended") {
+      suspended.push(...result.awaiting);
+    } else if (result.type === "error" && firstError === undefined) {
+      firstError = result.error;
+      // Child promise was already settled as rejected in executeLocalChild.
+      void id;
+    }
+  }
+
+  return { suspended, error: firstError };
+}
+
+// ---------------------------------------------------------------------------
+// Server interaction helpers.
+// ---------------------------------------------------------------------------
+
+async function getExistingPromise(
+  id: string,
+  createReq: PromiseCreateData,
+  opts: CoroutineOptions,
+  cache: Map<string, DurablePromise>,
+  onReplayStep?: () => void,
+): Promise<DurablePromise | undefined> {
+  const existing = cache.get(id) ?? (await fetchPromise(id, opts.network));
+  if (!existing) return undefined;
+  onReplayStep?.();
+  cache.set(id, existing);
+  assertSameCall(id, existing, createReq);
+  return existing;
+}
+
+function assertSameCall(id: string, stored: DurablePromise, createReq: PromiseCreateData): void {
+  const expected = identityOf(stored.tags);
+  const found = identityOf(createReq.tags);
+  if (identitiesConflict(expected, found)) {
+    throw new NondeterminismError(id, expected, found);
+  }
+  const storedDigest = stored.tags?.[ARGS_TAG];
+  const foundDigest = createReq.tags?.[ARGS_TAG];
+  if (storedDigest !== undefined && foundDigest !== undefined && storedDigest !== foundDigest) {
+    throw new NondeterminismError(id, expected, found, { kind: "args", expected: storedDigest, found: foundDigest });
+  }
+}
+
+async function getOrCreatePromise(
+  id: string,
+  createReq: PromiseCreateData,
+  opts: CoroutineOptions,
+  cache: Map<string, DurablePromise>,
+  onReplayStep?: () => void,
+): Promise<DurablePromise> {
+  const existing = await getExistingPromise(id, createReq, opts, cache, onReplayStep);
+  if (existing) return existing;
+
+  const p = await sendPromiseCreate(createReq, opts);
+  assertSameCall(id, p, createReq);
+  cache.set(id, p);
+  return p;
+}
+
+function parentCanceledFrom(
+  error: unknown,
+  createReq: PromiseCreateData,
+  opts: CoroutineOptions,
+): unknown {
+  const mapped = mapCancellationError(error, "promise.create", {
+    parentId: createReq.tags?.["workflow:parent"],
+  });
+  if (!(mapped instanceof ParentCanceledError)) return error;
+  opts.onParentCanceled?.(mapped.parentId);
+  return mapped;
+}
+
+async function sendPromiseCreate(
+  createReq: PromiseCreateData,
+  opts: CoroutineOptions,
+): Promise<DurablePromise> {
+  const createEnv: RequestEnvelope<PromiseCreateData> = {
+    kind: "promise.create",
+    head: { corrId: "", version: "" },
+    data: createReq,
+  };
+  try {
+    const resp = await opts.network.send<
+      PromiseCreateData,
+      { promise: DurablePromise }
+    >(createEnv);
+    return resp.data.promise;
+  } catch (error) {
+    throw parentCanceledFrom(error, createReq, opts);
+  }
+}
+
+async function createTask(
+  id: string,
+  createReq: PromiseCreateData,
+  opts: CoroutineOptions,
+): Promise<void> {
+  const rawTarget = createReq.tags?.["workflow:target"] ?? workerSubject(opts.group);
+  // Normalize target to nats:// URL for NATS backends; LocalNetwork accepts plain subjects.
+  const target = rawTarget.startsWith("nats://") ? rawTarget : `nats://${rawTarget}`;
+  const actionData: PromiseCreateData = {
+    ...createReq,
+    tags: {
+      ...(createReq.tags ?? {}),
+      "workflow:target": target,
+    },
+  };
+  // task.create action must be a full request envelope (server parses it as RawRequest).
+  const taskData: TaskCreateData = {
+    pid: opts.pid,
+    ttl: opts.ttl,
+    action: {
+      kind: "promise.create",
+      head: { corrId: "", version: VERSION },
+      data: actionData,
+    },
+  };
+  const env: RequestEnvelope<TaskCreateData> = {
+    kind: "task.create",
+    head: { corrId: "", version: "" },
+    data: taskData,
+  };
+  try {
+    await opts.network.send(env);
+  } catch (err) {
+    if (isUnrecognizedReply(err)) throw err;
+    const parentCanceled = parentCanceledFrom(err, actionData, opts);
+    if (parentCanceled instanceof ParentCanceledError) throw parentCanceled;
+    if (isInfrastructureError(err)) throw new TaskCreateError(id, err);
+    // Ignore conflicts (409): task may already exist.
+    if (statusOf(err) !== 409) throw err;
+  }
+}
+
+function isVersionedChild(createReq: PromiseCreateData): boolean {
+  return createReq.tags?.["workflow:fn-version"] !== undefined;
+}
+
+async function settleChildPromise(
+  id: string,
+  state: "resolved" | "rejected",
+  value: unknown,
+  opts: CoroutineOptions,
+  cache: Map<string, DurablePromise>,
+  encodedOverride?: Value,
+): Promise<void> {
+  const encoded: Value = encodedOverride ?? (state === "resolved"
+    ? opts.codec.encode(value)
+    : opts.codec.encode(value instanceof Error ? { message: (value as Error).message } : value));
+
+  const data: PromiseSettleData = {
+    id,
+    state,
+    value: encoded,
+  };
+  const env: RequestEnvelope<PromiseSettleData> = {
+    kind: "promise.settle",
+    head: { corrId: "", version: "" },
+    data,
+  };
+  try {
+    const resp = await opts.network.send<PromiseSettleData, { promise: DurablePromise }>(env);
+    const settled = resp.data?.promise;
+    if (settled) {
+      const previous = cache.get(id);
+      cache.set(id, { ...settled, tags: { ...previous?.tags, ...settled.tags } });
+    }
+  } catch (err) {
+    // A conflict can mean another attempt already settled this child.
+    if (isLeaseConflict(err)) return;
+    throw err;
+  }
+}
+
+export async function sendTaskSuspend(
+  taskId: string,
+  version: number,
+  awaiting: string[],
+  network: Network,
+): Promise<{ shouldResume: boolean; preload?: DurablePromise[] }> {
+  return sendTaskSuspendObserved(taskId, version, awaiting, network, undefined);
+}
+
+export async function sendTaskSuspendObserved(
+  taskId: string,
+  version: number,
+  awaiting: string[],
+  network: Network,
+  onCommitted: (() => void) | undefined,
+): Promise<{ shouldResume: boolean; preload?: DurablePromise[] }> {
+  // Each action must be a full request envelope matching the server's nested parse.
+  const actions = awaiting.map((awaitedId) => ({
+    kind: "promise.register_callback",
+    head: { corrId: "", version: VERSION },
+    data: { awaiter: taskId, awaited: awaitedId },
+  }));
+
+  const data: TaskSuspendData = {
+    id: taskId,
+    version,
+    actions,
+  };
+
+  const env: RequestEnvelope<TaskSuspendData> = {
+    kind: "task.suspend",
+    head: { corrId: "", version: "" },
+    data,
+  };
+
+  try {
+    const resp = await network.send<TaskSuspendData, { preload?: DurablePromise[] }>(env);
+    // Server returns 300 if the task should resume immediately.
+    const shouldResume = resp.head.status === 300;
+    const preload = resp.data?.preload;
+    if (!shouldResume) onCommitted?.();
+    return preload === undefined ? { shouldResume } : { shouldResume, preload };
+  } catch (err) {
+    if (isUnrecognizedReply(err)) throw err;
+    if (isInfrastructureError(err)) throw new InfrastructureError(taskId, err);
+    const status = statusOf(err);
+    if (isLeaseConflict(err)) throw new LeaseLostError(taskId, version, err);
+    if (status === 404) return { shouldResume: false };
+    throw err;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Utility.
+// ---------------------------------------------------------------------------
+
+type GeneratorFn = (ctx: unknown, ...args: unknown[]) => Generator<Effect, unknown, unknown>;
+type RegularFn = (ctx: unknown, ...args: unknown[]) => unknown;
+
+function isGeneratorFunction(fn: unknown): boolean {
+  if (typeof fn !== "function") return false;
+  const ctor = fn.constructor;
+  if (!ctor) return false;
+  const name = ctor.name ?? "";
+  return name === "GeneratorFunction" || name === "AsyncGeneratorFunction";
+}
+
+function decodePromiseValue(p: DurablePromise, opts: CoroutineOptions): unknown {
+  if (opts.preloaded?.has(p.id)) return opts.preloaded.get(p.id);
+  return decodeStoredValue(opts.codec, p.value, p.id, "value");
+}
+
+function decodeOutcome(p: DurablePromise, opts: CoroutineOptions): unknown {
+  if (p.state !== "resolved" && isInterruptedValue(p.value)) {
+    return new InterruptedError(p.id);
+  }
+  if (p.state !== "resolved") {
+    const payloadError = payloadTooLargeFromValue(p.value);
+    if (payloadError !== undefined) return payloadError;
+  }
+  return decodePromiseValue(p, opts);
+}
+
+function storedOutcome(p: DurablePromise, opts: CoroutineOptions): StoredOutcome {
+  if (p.state === "pending") return { state: "pending" };
+  if (p.state === "resolved") return { state: "resolved", value: decodePromiseValue(p, opts) };
+  return { state: "rejected", error: decodeOutcome(p, opts) };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}

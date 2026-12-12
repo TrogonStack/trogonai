@@ -1,0 +1,875 @@
+{
+  "nowBase": 1700000000000,
+  "origin": "test-origin",
+  "steps": [
+    {
+      "description": "promise.create bare (no tags, no task)",
+      "request": {
+        "data": {
+          "id": "promise-bare",
+          "param": {},
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "head": {
+          "corrId": "c01",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "promise.create"
+      },
+      "response": {
+        "data": {
+          "promise": {
+            "createdAt": 1700000000000,
+            "id": "promise-bare",
+            "param": {},
+            "state": "pending",
+            "tags": {},
+            "timeoutAt": 1700086400000,
+            "value": {}
+          }
+        },
+        "head": {
+          "corrId": "c01",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "promise.create"
+      },
+      "step": 1
+    },
+    {
+      "description": "promise.create with workflow:target (creates pending task at version 0)",
+      "request": {
+        "data": {
+          "id": "task-main",
+          "param": {},
+          "tags": {
+            "workflow:target": "nats://workers/main"
+          },
+          "timeoutAt": 1700086400000
+        },
+        "head": {
+          "corrId": "c02",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "promise.create"
+      },
+      "response": {
+        "data": {
+          "promise": {
+            "createdAt": 1700000000000,
+            "id": "task-main",
+            "param": {},
+            "state": "pending",
+            "tags": {
+              "workflow:target": "nats://workers/main"
+            },
+            "timeoutAt": 1700086400000,
+            "value": {}
+          }
+        },
+        "head": {
+          "corrId": "c02",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "promise.create"
+      },
+      "step": 2
+    },
+    {
+      "description": "promise.get for task-main",
+      "request": {
+        "data": {
+          "id": "task-main"
+        },
+        "head": {
+          "corrId": "c03",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "promise.get"
+      },
+      "response": {
+        "data": {
+          "promise": {
+            "createdAt": 1700000000000,
+            "id": "task-main",
+            "param": {},
+            "state": "pending",
+            "tags": {
+              "workflow:target": "nats://workers/main"
+            },
+            "timeoutAt": 1700086400000,
+            "value": {}
+          }
+        },
+        "head": {
+          "corrId": "c03",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "promise.get"
+      },
+      "step": 3
+    },
+    {
+      "description": "task.create re-acquires pending task-main -> version 1, state acquired",
+      "request": {
+        "data": {
+          "action": {
+            "data": {
+              "id": "task-main",
+              "param": {},
+              "tags": {
+                "workflow:target": "nats://workers/main"
+              },
+              "timeoutAt": 1700086400000
+            },
+            "head": {
+              "corrId": "c04-action",
+              "version": "2026-04-01",
+              "workflow:origin": "test-origin"
+            },
+            "kind": "promise.create"
+          },
+          "pid": "pid-worker-1",
+          "ttl": 30000
+        },
+        "head": {
+          "corrId": "c04",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "task.create"
+      },
+      "response": {
+        "data": {
+          "preload": [],
+          "promise": {
+            "createdAt": 1700000000000,
+            "id": "task-main",
+            "param": {},
+            "state": "pending",
+            "tags": {
+              "workflow:target": "nats://workers/main"
+            },
+            "timeoutAt": 1700086400000,
+            "value": {}
+          },
+          "task": {
+            "id": "task-main",
+            "pid": "pid-worker-1",
+            "resumes": [],
+            "state": "acquired",
+            "ttl": 30000,
+            "version": 1
+          }
+        },
+        "head": {
+          "corrId": "c04",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "task.create"
+      },
+      "step": 4
+    },
+    {
+      "description": "task.heartbeat for task-main at version 1",
+      "request": {
+        "data": {
+          "pid": "pid-worker-1",
+          "tasks": [
+            {
+              "id": "task-main",
+              "version": 1
+            }
+          ]
+        },
+        "head": {
+          "corrId": "c05",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "task.heartbeat"
+      },
+      "response": {
+        "data": {},
+        "head": {
+          "corrId": "c05",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "task.heartbeat"
+      },
+      "step": 5
+    },
+    {
+      "description": "task.suspend task-main (version 1) awaiting promise-bare; returns 200 (suspended)",
+      "request": {
+        "data": {
+          "actions": [
+            {
+              "data": {
+                "awaited": "promise-bare",
+                "awaiter": "task-main"
+              },
+              "head": {
+                "corrId": "c06-action",
+                "version": "2026-04-01"
+              },
+              "kind": "promise.register_callback"
+            }
+          ],
+          "id": "task-main",
+          "version": 1
+        },
+        "head": {
+          "corrId": "c06",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "task.suspend"
+      },
+      "response": {
+        "data": {},
+        "head": {
+          "corrId": "c06",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "task.suspend"
+      },
+      "step": 6
+    },
+    {
+      "description": "promise.settle promise-bare as resolved; wakes suspended task-main",
+      "request": {
+        "data": {
+          "id": "promise-bare",
+          "state": "resolved",
+          "value": {}
+        },
+        "head": {
+          "corrId": "c07",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "promise.settle"
+      },
+      "response": {
+        "data": {
+          "promise": {
+            "createdAt": 1700000000000,
+            "id": "promise-bare",
+            "param": {},
+            "settledAt": 1700000000000,
+            "state": "resolved",
+            "tags": {},
+            "timeoutAt": 1700086400000,
+            "value": {}
+          }
+        },
+        "head": {
+          "corrId": "c07",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "promise.settle"
+      },
+      "step": 7
+    },
+    {
+      "description": "task.acquire task-main at version 1 -> version 2, state acquired",
+      "request": {
+        "data": {
+          "id": "task-main",
+          "pid": "pid-worker-1",
+          "ttl": 30000,
+          "version": 1
+        },
+        "head": {
+          "corrId": "c08",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "task.acquire"
+      },
+      "response": {
+        "data": {
+          "preload": [],
+          "promise": {
+            "createdAt": 1700000000000,
+            "id": "task-main",
+            "param": {},
+            "state": "pending",
+            "tags": {
+              "workflow:target": "nats://workers/main"
+            },
+            "timeoutAt": 1700086400000,
+            "value": {}
+          },
+          "task": {
+            "id": "task-main",
+            "pid": "pid-worker-1",
+            "resumes": [],
+            "state": "acquired",
+            "ttl": 30000,
+            "version": 2
+          }
+        },
+        "head": {
+          "corrId": "c08",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "task.acquire"
+      },
+      "step": 8
+    },
+    {
+      "description": "task.fulfill task-main at version 2, settles promise as resolved",
+      "request": {
+        "data": {
+          "action": {
+            "data": {
+              "id": "task-main",
+              "state": "resolved",
+              "value": {}
+            },
+            "head": {
+              "corrId": "c09-action",
+              "version": "2026-04-01",
+              "workflow:origin": "test-origin"
+            },
+            "kind": "promise.settle"
+          },
+          "id": "task-main",
+          "version": 2
+        },
+        "head": {
+          "corrId": "c09",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "task.fulfill"
+      },
+      "response": {
+        "data": {
+          "promise": {
+            "createdAt": 1700000000000,
+            "id": "task-main",
+            "param": {},
+            "settledAt": 1700000000000,
+            "state": "resolved",
+            "tags": {
+              "workflow:target": "nats://workers/main"
+            },
+            "timeoutAt": 1700086400000,
+            "value": {}
+          }
+        },
+        "head": {
+          "corrId": "c09",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "task.fulfill"
+      },
+      "step": 9
+    },
+    {
+      "description": "promise.get promise-bare (now settled/resolved)",
+      "request": {
+        "data": {
+          "id": "promise-bare"
+        },
+        "head": {
+          "corrId": "c10",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "promise.get"
+      },
+      "response": {
+        "data": {
+          "promise": {
+            "createdAt": 1700000000000,
+            "id": "promise-bare",
+            "param": {},
+            "settledAt": 1700000000000,
+            "state": "resolved",
+            "tags": {},
+            "timeoutAt": 1700086400000,
+            "value": {}
+          }
+        },
+        "head": {
+          "corrId": "c10",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "promise.get"
+      },
+      "step": 10
+    },
+    {
+      "description": "promise.register_listener on settled promise-bare with address _INBOX.conf-test",
+      "request": {
+        "data": {
+          "address": "_INBOX.conf-test",
+          "awaited": "promise-bare"
+        },
+        "head": {
+          "corrId": "c11",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "promise.register_listener"
+      },
+      "response": {
+        "data": {
+          "promise": {
+            "createdAt": 1700000000000,
+            "id": "promise-bare",
+            "param": {},
+            "settledAt": 1700000000000,
+            "state": "resolved",
+            "tags": {},
+            "timeoutAt": 1700086400000,
+            "value": {}
+          }
+        },
+        "head": {
+          "corrId": "c11",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "promise.register_listener"
+      },
+      "step": 11
+    },
+    {
+      "description": "schedule.create sched-1 with cron=0 * * * * (every hour at minute 0)",
+      "request": {
+        "data": {
+          "cron": "0 * * * *",
+          "id": "sched-1",
+          "promiseId": "sched-p-{{.id}}",
+          "promiseParam": {},
+          "promiseTags": {},
+          "promiseTimeout": 60000
+        },
+        "head": {
+          "corrId": "c12",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "schedule.create"
+      },
+      "response": {
+        "data": {
+          "schedule": {
+            "createdAt": 1700000000000,
+            "cron": "0 * * * *",
+            "id": "sched-1",
+            "nextRunAt": 1700002800000,
+            "promiseId": "sched-p-{{.id}}",
+            "promiseParam": {},
+            "promiseTags": {},
+            "promiseTimeout": 60000
+          }
+        },
+        "head": {
+          "corrId": "c12",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "schedule.create"
+      },
+      "step": 12
+    },
+    {
+      "description": "schedule.get sched-1",
+      "request": {
+        "data": {
+          "id": "sched-1"
+        },
+        "head": {
+          "corrId": "c13",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "schedule.get"
+      },
+      "response": {
+        "data": {
+          "schedule": {
+            "createdAt": 1700000000000,
+            "cron": "0 * * * *",
+            "id": "sched-1",
+            "nextRunAt": 1700002800000,
+            "promiseId": "sched-p-{{.id}}",
+            "promiseParam": {},
+            "promiseTags": {},
+            "promiseTimeout": 60000
+          }
+        },
+        "head": {
+          "corrId": "c13",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "schedule.get"
+      },
+      "step": 13
+    },
+    {
+      "description": "schedule.delete sched-1",
+      "request": {
+        "data": {
+          "id": "sched-1"
+        },
+        "head": {
+          "corrId": "c14",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "schedule.delete"
+      },
+      "response": {
+        "data": {},
+        "head": {
+          "corrId": "c14",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "schedule.delete"
+      },
+      "step": 14
+    },
+    {
+      "description": "promise.get no-such-promise -> 404",
+      "request": {
+        "data": {
+          "id": "no-such-promise"
+        },
+        "head": {
+          "corrId": "c15",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "promise.get"
+      },
+      "response": {
+        "data": "not found",
+        "head": {
+          "corrId": "c15",
+          "status": 404,
+          "version": "2026-04-01"
+        },
+        "kind": "promise.get"
+      },
+      "step": 15
+    },
+    {
+      "description": "task.acquire task-main (now fulfilled) -> 409 conflict",
+      "request": {
+        "data": {
+          "id": "task-main",
+          "pid": "pid-worker-2",
+          "ttl": 30000,
+          "version": 2
+        },
+        "head": {
+          "corrId": "c16",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "task.acquire"
+      },
+      "response": {
+        "data": "conflict",
+        "head": {
+          "corrId": "c16",
+          "status": 409,
+          "version": "2026-04-01"
+        },
+        "kind": "task.acquire"
+      },
+      "step": 16
+    },
+    {
+      "description": "schedule.create with invalid cron -> 400 bad request",
+      "request": {
+        "data": {
+          "cron": "not-a-cron",
+          "id": "sched-bad",
+          "promiseId": "p-{{.id}}",
+          "promiseParam": {},
+          "promiseTags": {},
+          "promiseTimeout": 60000
+        },
+        "head": {
+          "corrId": "c17",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "schedule.create"
+      },
+      "response": {
+        "data": "bad request",
+        "head": {
+          "corrId": "c17",
+          "status": 400,
+          "version": "2026-04-01"
+        },
+        "kind": "schedule.create"
+      },
+      "step": 17
+    },
+    {
+      "description": "task.create with a targetless nested action (no workflow:target tag) on a fresh promise -> 200, task acquired at version 1, promise pending",
+      "request": {
+        "data": {
+          "action": {
+            "data": {
+              "id": "task-targetless",
+              "param": {},
+              "tags": {},
+              "timeoutAt": 1700086400000
+            },
+            "head": {
+              "corrId": "c18-action",
+              "version": "2026-04-01",
+              "workflow:origin": "test-origin"
+            },
+            "kind": "promise.create"
+          },
+          "pid": "pid-worker-3",
+          "ttl": 30000
+        },
+        "head": {
+          "corrId": "c18",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "task.create"
+      },
+      "response": {
+        "data": {
+          "preload": [],
+          "promise": {
+            "createdAt": 1700000000000,
+            "id": "task-targetless",
+            "param": {},
+            "state": "pending",
+            "tags": {},
+            "timeoutAt": 1700086400000,
+            "value": {}
+          },
+          "task": {
+            "id": "task-targetless",
+            "pid": "pid-worker-3",
+            "resumes": [],
+            "state": "acquired",
+            "ttl": 30000,
+            "version": 1
+          }
+        },
+        "head": {
+          "corrId": "c18",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "task.create"
+      },
+      "step": 18
+    },
+    {
+      "description": "promise.settle task-targetless as resolved",
+      "request": {
+        "data": {
+          "id": "task-targetless",
+          "state": "resolved",
+          "value": {}
+        },
+        "head": {
+          "corrId": "c19",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "promise.settle"
+      },
+      "response": {
+        "data": {
+          "promise": {
+            "createdAt": 1700000000000,
+            "id": "task-targetless",
+            "param": {},
+            "settledAt": 1700000000000,
+            "state": "resolved",
+            "tags": {},
+            "timeoutAt": 1700086400000,
+            "value": {}
+          }
+        },
+        "head": {
+          "corrId": "c19",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "promise.settle"
+      },
+      "step": 19
+    },
+    {
+      "description": "task.get task-targetless -> 200, observed fulfilled since its backing promise settled",
+      "request": {
+        "data": {
+          "id": "task-targetless"
+        },
+        "head": {
+          "corrId": "c20",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "task.get"
+      },
+      "response": {
+        "data": {
+          "task": {
+            "id": "task-targetless",
+            "resumes": [],
+            "state": "fulfilled",
+            "version": 1
+          }
+        },
+        "head": {
+          "corrId": "c20",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "task.get"
+      },
+      "step": 20
+    },
+    {
+      "description": "promise.create bare promise-existing-bare (setup for step 22's 422 case)",
+      "request": {
+        "data": {
+          "id": "promise-existing-bare",
+          "param": {},
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "head": {
+          "corrId": "c21",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "promise.create"
+      },
+      "response": {
+        "data": {
+          "promise": {
+            "createdAt": 1700000000000,
+            "id": "promise-existing-bare",
+            "param": {},
+            "state": "pending",
+            "tags": {},
+            "timeoutAt": 1700086400000,
+            "value": {}
+          }
+        },
+        "head": {
+          "corrId": "c21",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "promise.create"
+      },
+      "step": 21
+    },
+    {
+      "description": "task.create targeting existing targetless promise-existing-bare -> 422 (promise has no target)",
+      "request": {
+        "data": {
+          "action": {
+            "data": {
+              "id": "promise-existing-bare",
+              "param": {},
+              "tags": {},
+              "timeoutAt": 1700086400000
+            },
+            "head": {
+              "corrId": "c22-action",
+              "version": "2026-04-01",
+              "workflow:origin": "test-origin"
+            },
+            "kind": "promise.create"
+          },
+          "pid": "pid-worker-3",
+          "ttl": 30000
+        },
+        "head": {
+          "corrId": "c22",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "task.create"
+      },
+      "response": {
+        "data": "promise has no target",
+        "head": {
+          "corrId": "c22",
+          "status": 422,
+          "version": "2026-04-01"
+        },
+        "kind": "task.create"
+      },
+      "step": 22
+    },
+    {
+      "description": "promise.register_callback awaiter=task-main (fulfilled) awaited=task-targetless (already settled) -> 200 returning the settled record",
+      "request": {
+        "data": {
+          "awaited": "task-targetless",
+          "awaiter": "task-main"
+        },
+        "head": {
+          "corrId": "c23",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "promise.register_callback"
+      },
+      "response": {
+        "data": {
+          "promise": {
+            "createdAt": 1700000000000,
+            "id": "task-targetless",
+            "param": {},
+            "settledAt": 1700000000000,
+            "state": "resolved",
+            "tags": {},
+            "timeoutAt": 1700086400000,
+            "value": {}
+          }
+        },
+        "head": {
+          "corrId": "c23",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "promise.register_callback"
+      },
+      "step": 23
+    }
+  ],
+  "version": "2026-04-01"
+}
