@@ -39,7 +39,7 @@
 //!    when one of them is this verifier, because any of those receivers could
 //!    replay it to the others.
 //! 6. `exp` is present and in the future (within a bounded leeway), and no
-//!    further ahead than the lifetime ceiling; `nbf`, when present, has passed.
+//!    further ahead than the lifetime ceiling plus the leeway; `nbf`, when present, has passed.
 //!    Both are judged against one reading of the clock, fractions included.
 //! 7. `jti`, when present, is a non-empty string of at most
 //!    [`MAX_JWT_ID_BYTES`](crate::constants::MAX_JWT_ID_BYTES); it is returned for replay checks.
@@ -88,7 +88,7 @@ impl JwtSvidVerifier {
         }
     }
 
-    /// Ceiling on how far ahead of now `exp` may be. Default 300 seconds.
+    /// Ceiling on how far ahead of now `exp` may be, plus the leeway. Default 300 seconds.
     pub fn with_max_lifetime(mut self, max_lifetime: Duration) -> Result<Self, JwtVerifierError> {
         if max_lifetime.is_zero() || max_lifetime > MAX_JWT_SVID_LIFETIME_CEILING {
             return Err(JwtVerifierError::LifetimeCeilingInvalid);
@@ -196,7 +196,8 @@ impl JwtSvidVerifier {
         if exp.saturating_add(self.leeway) <= now {
             return Err(JwtSvidError::Expired);
         }
-        if exp.saturating_sub(now) > self.max_lifetime {
+        // The leeway also covers a verifier clock behind the issuer's, which makes a token look longer-lived.
+        if exp.saturating_sub(now) > self.max_lifetime.saturating_add(self.leeway) {
             return Err(JwtSvidError::LifetimeTooLong);
         }
         if let Some(value) = parsed.claims.get("nbf")

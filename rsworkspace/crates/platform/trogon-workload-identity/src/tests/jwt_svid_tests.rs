@@ -385,12 +385,13 @@ fn refuses_a_missing_expiry() {
 #[test]
 fn refuses_a_lifetime_over_the_ceiling() {
     let key = ec_key("ec-1");
-    let claims = json!({"sub": SUB, "aud": [AUD], "exp": NOW + 301});
+    let claims = json!({"sub": SUB, "aud": [AUD], "exp": NOW + 331});
     assert_eq!(
         refused(&verifier_for(&[&key]), &ec_token(&key, &claims)),
         JwtSvidError::LifetimeTooLong
     );
-    let at_ceiling = json!({"sub": SUB, "aud": [AUD], "exp": NOW + 300});
+    // A verifier clock up to the 30-second leeway behind the issuer's still accepts a token at the ceiling.
+    let at_ceiling = json!({"sub": SUB, "aud": [AUD], "exp": NOW + 330});
     assert!(
         verifier_for(&[&key])
             .verify(&ec_token(&key, &at_ceiling), &hop())

@@ -566,3 +566,58 @@ async fn a_plaintext_nats_server_gets_no_grants() -> Result<(), Box<dyn Error>> 
     running.await?;
     Ok(())
 }
+
+/// The TLS check follows the connection: once the broker's client fails over from a server that requires TLS to
+/// one that does not, it refuses grants arriving there, though it subscribed while TLS was required.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failover_to_a_plaintext_server_gets_no_grants() -> Result<(), Box<dyn Error>> {
+    let tls = TlsTestServer::start_with_configuration(NATS_USERS).await;
+    let plaintext = CoreTestServer::start_with_config(NATS_USERS).await;
+    let spire = Spire::new("spire-1");
+    let (service, audit) = broker(&spire)?;
+    trogon_std::tls::install_default_crypto_provider();
+    let broker_client = async_nats::ConnectOptions::with_user_and_password("broker".into(), "broker".into())
+        .add_root_certificates(tls.ca())
+        .tls_optional()
+        .retain_servers_order()
+        .ignore_discovered_servers()
+        .reconnect_delay_callback(|_| Duration::from_millis(50))
+        .connect(vec![tls.address(), plaintext.address()])
+        .await?;
+    assert!(broker_client.server_info().tls_required);
+    let subscriptions = service.subscribe(broker_client.clone()).await?;
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let running = tokio::spawn(subscriptions.run(async move {
+        let _ = stopped.await;
+    }));
+
+    drop(tls);
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while broker_client.server_info().tls_required {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await?;
+    broker_client.flush().await?;
+
+    let agent = async_nats::ConnectOptions::with_user_and_password("triage".into(), "triage".into())
+        .connect(plaintext.address())
+        .await?;
+    let mut headers = async_nats::HeaderMap::new();
+    headers.insert(WORKLOAD_IDENTITY_HEADER, spire.svid(TRIAGE_ID)?.as_str());
+    let reply = tokio::time::timeout(
+        Duration::from_secs(2),
+        agent.request_with_headers(TRIAGE, headers, Bytes::from(ask(RESOURCE, AS)?)),
+    )
+    .await??;
+    let error = refused(&reply.payload)?;
+    assert!(
+        matches!(&error, CredentialError::ScopeDenied { message } if message.contains("does not require TLS")),
+        "{error:?}"
+    );
+    assert!(audit.events().await.is_empty());
+
+    let _ = stop.send(());
+    running.await?;
+    Ok(())
+}

@@ -13197,6 +13197,7 @@ dependencies = [
  "trogon-sandbox-contract",
  "trogon-sandbox-observability",
  "trogon-sandbox-protocol",
+ "trogon-std",
  "trogon-wag-issuer",
  "trogon-workload-identity",
  "uuid",
