@@ -143,8 +143,8 @@ impl Bridge {
 async fn stock_hosted_intake_creates_first_roots_and_materializes_first_seen_replies() -> Result<()> {
     let bridge = Bridge {
         auth: Arc::new(TestAuthority {
-            owner: Ulid::new().to_string(),
-            observer: Ulid::new().to_string(),
+            owner: Ulid::generate().to_string(),
+            observer: Ulid::generate().to_string(),
         }),
         http: Client::new(),
         hosting: crate::vercel_schemas_tests::hosting_package()?,
@@ -160,7 +160,7 @@ async fn stock_hosted_intake_creates_first_roots_and_materializes_first_seen_rep
         root_thread: "hosted-source:C0123ABC:1730000000.000001".into(),
         reply_thread: "hosted-source:C0123ABC:1730000000.000002".into(),
     };
-    let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
     let broker = common::Server::start_restartable().await;
     let mount = NativeMount::open(&broker, bridge.auth.clone(), &board).await?;
     bridge.setup(&mount).await?;

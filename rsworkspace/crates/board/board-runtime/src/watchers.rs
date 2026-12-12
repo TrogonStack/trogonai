@@ -298,7 +298,7 @@ impl Watchers {
             command: StepCommand::DeliverEvent,
             command_id: event.cursor.0.clone(),
             failures,
-            attempt: ulid::Ulid::new().to_string(),
+            attempt: ulid::Ulid::generate().to_string(),
             lease_until_ms: self.lease_until(issued_at),
             retry_floor: None,
         };
@@ -338,7 +338,7 @@ impl Watchers {
         reactors::fault(delivery.board, FaultPoint::Resumed).await?;
         let taken_at = clock_ms()?;
         let held = Pending {
-            attempt: ulid::Ulid::new().to_string(),
+            attempt: ulid::Ulid::generate().to_string(),
             lease_until_ms: self.lease_until(taken_at),
             ..recorded.clone()
         };

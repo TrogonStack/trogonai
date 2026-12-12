@@ -44,8 +44,8 @@ impl Cli {
 async fn fixture() -> Result<(Cli, common::Server, tokio::task::JoinHandle<std::io::Result<()>>)> {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
@@ -64,7 +64,7 @@ async fn fixture() -> Result<(Cli, common::Server, tokio::task::JoinHandle<std::
                     .join(format!("board{}", std::env::consts::EXE_SUFFIX))
             }),
         endpoint,
-        board: format!("brd-{}", Ulid::new().to_string().to_lowercase()),
+        board: format!("brd-{}", Ulid::generate().to_string().to_lowercase()),
         owner: auth.owner.clone(),
     };
     Ok((cli, broker, server))

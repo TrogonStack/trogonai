@@ -16,8 +16,8 @@ fn read<T: DeserializeOwned>(value: Value) -> T {
 async fn editable_clones_match_catalogs_and_recheck_both_boards_and_source_revision() -> Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let store = Store::open(broker.jetstream().await).await?;
     let gateway = Gateway {
@@ -29,7 +29,7 @@ async fn editable_clones_match_catalogs_and_recheck_both_boards_and_source_revis
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
     let owner = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
     let observer = board_client::connect(&endpoint, Protocol::Grpc, Some(&auth.observer), None)?;
-    let board = || format!("brd-{}", Ulid::new().to_string().to_lowercase());
+    let board = || format!("brd-{}", Ulid::generate().to_string().to_lowercase());
     let from = board();
     let to = board();
     let grant = |b: &str, permissions: &[&str]| {

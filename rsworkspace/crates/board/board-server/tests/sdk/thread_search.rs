@@ -7,15 +7,15 @@ use ulid::Ulid;
 async fn searches_current_replies_across_readable_channels() -> anyhow::Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
         auth: auth.clone(),
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
     let base = format!("http://{}/v1/boards/{board}", listener.local_addr()?);
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
     let http = reqwest::Client::new();

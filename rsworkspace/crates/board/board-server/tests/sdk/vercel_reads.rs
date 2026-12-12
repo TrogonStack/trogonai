@@ -9,8 +9,8 @@ use trogon_std::env::{ReadEnv, SystemEnv};
 async fn vercel_discovery_and_thread_read_use_current_board_authority() -> anyhow::Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
@@ -19,7 +19,7 @@ async fn vercel_discovery_and_thread_read_use_current_board_authority() -> anyho
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let native = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
@@ -257,7 +257,7 @@ async fn vercel_discovery_and_thread_read_use_current_board_authority() -> anyho
     let mut agent = owner.clone();
     agent.profile = Some("reviewer".into());
     for actor in [&machine, &agent] {
-        let thread = format!("thr-{}", Ulid::new().to_string().to_ascii_lowercase());
+        let thread = format!("thr-{}", Ulid::generate().to_string().to_ascii_lowercase());
         gateway
             .store
             .write_message(

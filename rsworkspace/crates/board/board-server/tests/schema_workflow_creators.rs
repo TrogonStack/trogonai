@@ -86,8 +86,8 @@ impl Fixture {
     async fn start(configured: bool) -> anyhow::Result<Self> {
         let broker = test_support::Server::start().await;
         let auth = Arc::new(WorkflowAuthority {
-            owner: Ulid::new().to_string(),
-            workflow: Ulid::new().to_string(),
+            owner: Ulid::generate().to_string(),
+            workflow: Ulid::generate().to_string(),
         });
         let store = Store::open(broker.jetstream().await).await?;
         let gateway = Gateway {
@@ -97,7 +97,7 @@ impl Fixture {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let origin = format!("http://{}", listener.local_addr()?);
         let mount = format!("{origin}/compat/vercel");
-        let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+        let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
         let bindings = VercelBindings {
             projects: if configured {
                 vec![VercelProjectBinding {

@@ -5,8 +5,8 @@ use std::time::Duration;
 async fn vercel_events_poll_resume_long_poll_and_sse_on_jetstream() -> anyhow::Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
@@ -15,7 +15,7 @@ async fn vercel_events_poll_resume_long_poll_and_sse_on_jetstream() -> anyhow::R
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let native = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
@@ -84,7 +84,7 @@ async fn vercel_events_poll_resume_long_poll_and_sse_on_jetstream() -> anyhow::R
     );
 
     let jetstream = broker.jetstream().await;
-    let unrelated_board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let unrelated_board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
     let unrelated_subject = format!("trogonai.board.v1.events.{unrelated_board}.board.state");
     for _ in 0..2_100 {
         jetstream
