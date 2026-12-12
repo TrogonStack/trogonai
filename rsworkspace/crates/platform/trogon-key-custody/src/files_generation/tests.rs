@@ -368,10 +368,20 @@ async fn native_registry_refuses_unknown_fields_in_nested_timestamps() {
     let series = series();
     let subject = registry.scope.subject(&files_key(&series).unwrap());
     let at = SystemTime::UNIX_EPOCH + Duration::new(1, 1);
-    let encoded = entry(&series, 1, units(7), at).encode();
+    let expected = entry(&series, 1, units(7), at);
+    let encoded = expected.encode();
     let valid = FilesGenerationRecord::decode_from_slice(&encoded).unwrap();
     // One second, one nanosecond, and an unknown varint field.
     let timestamp = buffa_types::google::protobuf::Timestamp::decode_from_slice(&[8, 1, 16, 1, 24, 1]).unwrap();
+    assert_eq!(timestamp.encode_to_vec(), [8, 1, 16, 1, 24, 1]);
+    registry
+        .context
+        .publish(subject.clone(), encoded)
+        .await
+        .unwrap()
+        .await
+        .unwrap();
+    assert_eq!(registry.current(&series).await.unwrap(), expected);
     for record in [
         FilesGenerationRecord {
             created_at: timestamp.clone().into(),
