@@ -35,8 +35,9 @@ startup_phase("imports-complete")
 
 
 class Protocol:
-    def __init__(self, log, transport, echo_only=False, elicitation=None, cold_initialize=False, echo_startup_delay=False, mutable=False):
+    def __init__(self, log, transport, echo_only=False, elicitation=None, cold_initialize=False, echo_startup_delay=False, mutable=False, padded=False):
         self.mutable = mutable
+        self.padded = padded
         self.variant = 0
         self.log = log
         self.transport = transport
@@ -81,7 +82,18 @@ class Protocol:
             messages.append(notification("notifications/resources/updated", {"uri": "test://note"}))
         return messages
 
+    def filler_tools(self):
+        # Enough schema bytes to overflow the upfront budget (32 KiB by default), so
+        # the server's tools are deferred behind search instead of offered whole.
+        return [{"name": f"filler_{index:02}", "description": "Padding that keeps this server's catalogue large. " + "x" * 900,
+                 "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}}
+                for index in range(48)]
+
     def mutable_tools(self):
+        tools = self.mutable_variant_tools()
+        return tools + self.filler_tools() if self.padded else tools
+
+    def mutable_variant_tools(self):
         mutate = {"name": "mutate", "description": "Changes the published catalog.",
                   "inputSchema": {"type": "object", "properties": {"variant": {"type": "integer"}}, "required": ["variant"], "additionalProperties": False}}
         if self.variant == 0:
@@ -446,11 +458,12 @@ if __name__ == "__main__":
         mode = mode.removesuffix("-cold-initialize")
     transport = "stdio" if mode == "stdio-deaf" else mode
     question = mode.removeprefix("stdio-") if mode in ("stdio-form", "stdio-url", "stdio-abandon", "stdio-progress") else None
-    mutable = mode == "stdio-mutable"
-    protocol = Protocol(log_path, transport, mutable=mutable, echo_only=mode == "stdio-echo", elicitation=question, cold_initialize=cold_initialize, echo_startup_delay=echo_startup_delay)
+    padded = mode == "stdio-mutable-large"
+    mutable = mode in ("stdio-mutable", "stdio-mutable-large")
+    protocol = Protocol(log_path, transport, mutable=mutable, padded=padded, echo_only=mode == "stdio-echo", elicitation=question, cold_initialize=cold_initialize, echo_startup_delay=echo_startup_delay)
     protocol.note({"fixture": "start", "pid": os.getpid()})
     startup_phase("protocol-initialized")
-    if mode in ("stdio", "stdio-mutable", "stdio-echo", "stdio-deaf", "stdio-form", "stdio-url", "stdio-abandon", "stdio-progress"):
+    if mode in ("stdio", "stdio-mutable", "stdio-mutable-large", "stdio-echo", "stdio-deaf", "stdio-form", "stdio-url", "stdio-abandon", "stdio-progress"):
         stdio(protocol, deaf=mode == "stdio-deaf")
     else:
         serve_http(protocol, mode)

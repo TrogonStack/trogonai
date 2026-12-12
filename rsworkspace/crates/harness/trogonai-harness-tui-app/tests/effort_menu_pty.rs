@@ -329,7 +329,9 @@ impl TmuxTrogonai {
         )
         .unwrap();
         let home = home.canonicalize().expect("the scratch home exists");
-        let socket = scratch_root().join(format!("trogonai-tmux-{unique}"));
+        // A Unix socket path holds about 100 bytes, which macOS' per-user temp directory
+        // alone nearly fills, so the socket sits directly under /tmp as the other tmux tests do.
+        let socket = PathBuf::from(format!("/tmp/trogonai-tmux-{unique}"));
         std::fs::write(home.join("tmux.conf"), "set -g remain-on-exit on\nset -g status off\n")
             .expect("the isolated tmux configuration is writable");
         let mut server = Self {
