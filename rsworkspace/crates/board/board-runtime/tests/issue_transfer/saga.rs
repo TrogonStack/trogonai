@@ -65,7 +65,7 @@ async fn event_types(stream: &Stream, subject: &str) -> Result<Vec<String>> {
 
 #[tokio::test]
 async fn destination_owns_edits_and_history_after_source_stops() -> Result<()> {
-    let source_server = common::Server::start().await;
+    let source_server = common::Server::start_dedicated().await;
     let target_server = common::Server::start().await;
     let target_js = target_server.jetstream().await;
     let source = Store::open(source_server.jetstream().await)
@@ -118,8 +118,10 @@ async fn destination_owns_edits_and_history_after_source_stops() -> Result<()> {
             .await
             .is_err()
     );
+    let source_address = source_server.address();
     drop(source);
     drop(source_server);
+    assert!(!common::accepts_connections(&source_address).await);
 
     let destination = Store::open(target_js).await?;
     let updated = destination
@@ -252,8 +254,8 @@ async fn independent_destination_records_one_decision_per_attempt() -> Result<()
 
 #[tokio::test]
 async fn accepted_transfer_recovers_after_source_completion_cannot_commit() -> Result<()> {
-    let source_server = common::Server::start().await;
-    let target_server = common::Server::start().await;
+    let source_server = common::Server::start_restartable().await;
+    let target_server = common::Server::start_restartable().await;
     let source_js = source_server.jetstream().await;
     let target_js = target_server.jetstream().await;
     let stream = capacity_limited_stream(&source_js).await?;
@@ -330,8 +332,8 @@ async fn accepted_transfer_recovers_after_source_completion_cannot_commit() -> R
 
 #[tokio::test]
 async fn unavailable_destination_decision_leaves_source_fenced_across_restart() -> Result<()> {
-    let source_server = common::Server::start().await;
-    let target_server = common::Server::start().await;
+    let source_server = common::Server::start_restartable().await;
+    let target_server = common::Server::start_restartable().await;
     let source_js = source_server.jetstream().await;
     let target_js = target_server.jetstream().await;
     let stream = capacity_limited_stream(&target_js).await?;
@@ -399,9 +401,9 @@ async fn unavailable_destination_decision_leaves_source_fenced_across_restart() 
 
 #[tokio::test]
 async fn cross_source_key_collision_keeps_winner_and_unlocks_loser() -> Result<()> {
-    let source_a_server = common::Server::start().await;
-    let source_c_server = common::Server::start().await;
-    let destination_server = common::Server::start().await;
+    let source_a_server = common::Server::start_restartable().await;
+    let source_c_server = common::Server::start_restartable().await;
+    let destination_server = common::Server::start_restartable().await;
     let collision = Box::pin(reject_competing_transfer(
         &source_a_server,
         &source_c_server,
@@ -650,7 +652,7 @@ async fn assert_transfer_locked(
 
 #[tokio::test]
 async fn interrupted_deletion_recovers_each_fence_before_content_is_available() -> Result<()> {
-    let broker = common::Server::start().await;
+    let broker = common::Server::start_restartable().await;
     let js = broker.jetstream().await;
     let stream = capacity_limited_stream(&js).await?;
     let store = Store::open(js.clone()).await?;

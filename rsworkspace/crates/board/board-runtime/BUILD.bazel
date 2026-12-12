@@ -6,9 +6,9 @@ workspace_crate(
         "src/test_support.rs",
         "src/**/fixtures/*.json",
     ],
-    data = ["@mise//tools/nats-server"],
-    env = {"BOARD_TEST_NATS_SERVER": "$(rootpath @mise//tools/nats-server)"},
     integration_tests = {
         "*": {"tags": ["requires-network"]},
     },
+    # The unit tests start NATS in a container through Docker.
+    unit_test_tags = ["requires-network"],
 )

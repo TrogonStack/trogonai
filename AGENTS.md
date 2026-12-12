@@ -8,6 +8,11 @@ For a Rust fix, show that its new test fails without it:
 
 Follow repository ADRs during implementation and review.
 
+A Rust test that needs NATS uses `trogon_nats::test_support` (see
+[ADR 0010](docs/adr/0010-testcontainers-for-infrastructure-tests.md)) and never
+spawns `nats-server` itself, so the testcontainers watchdog removes the server
+when a run is killed.
+
 When an experiment or benchmark compares conditions, follow the
 [run controlled experiments](.agents/skills/run-controlled-experiments/SKILL.md)
 skill and the Measurements section of `experiments/README.md`.

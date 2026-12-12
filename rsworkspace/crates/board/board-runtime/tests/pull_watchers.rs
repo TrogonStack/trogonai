@@ -23,7 +23,7 @@ async fn leased_match_survives_broker_restart_and_replacement_fences_ack() -> an
         role_cap: Default::default(),
         delegated_cap: None,
     };
-    let broker = common::Server::start().await;
+    let broker = common::Server::start_restartable().await;
     let store = Store::open(broker.jetstream().await).await?;
     let queue = store.pull_watchers().await?;
     let registration = queue
@@ -126,7 +126,7 @@ async fn watcher_wake_reservation_survives_restart_and_fences_competing_dispatch
         path: "/board".into(),
         branch: Some("review".into()),
     };
-    let broker = common::Server::start().await;
+    let broker = common::Server::start_restartable().await;
     let store = Store::open(broker.jetstream().await).await?;
     let queue = store.pull_watchers().await?;
     let registration = queue

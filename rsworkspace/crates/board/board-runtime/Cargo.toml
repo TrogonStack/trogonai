@@ -9,7 +9,7 @@ publish = false
 workspace = true
 
 [features]
-test-support = ["dep:tempfile"]
+test-support = ["trogon-nats/test-support"]
 
 [dependencies]
 board-domain = { workspace = true }
@@ -34,7 +34,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt-multi-thread", "sync", "time"] }
 
 jsonschema = { workspace = true }
 
@@ -52,8 +52,6 @@ trogon-nats.workspace = true
 trogon-audit.workspace = true
 uuid = { workspace = true, features = ["v5"] }
 
-tempfile = { workspace = true, optional = true }
-
 [dev-dependencies]
 tempfile = { workspace = true }
 trogon-decider = { workspace = true, features = ["test-support"] }
@@ -61,3 +59,7 @@ trogon-decider-nats-server = { workspace = true }
 trogon-files-service = { workspace = true }
 trogon-identity-types = { workspace = true }
 trogon-nats = { workspace = true, features = ["test-support"] }
+
+# The watchdog removes this crate's test containers when a test run is killed; it builds only on Unix.
+[target.'cfg(unix)'.dev-dependencies]
+testcontainers-modules = { workspace = true, features = ["watchdog"] }
