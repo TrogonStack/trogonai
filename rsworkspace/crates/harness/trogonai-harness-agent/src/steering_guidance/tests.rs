@@ -51,6 +51,7 @@ fn immediate_steering_resets_recovery_to_a_clean_transport_state() {
     let mut pacing = RetryPacing::Implicit {
         cause: FailureCause::RateLimited,
         attempt: 2,
+        waited: std::time::Duration::from_secs(1),
     };
     let mut tool_evidence = ToolEvidence::Uncertain;
 

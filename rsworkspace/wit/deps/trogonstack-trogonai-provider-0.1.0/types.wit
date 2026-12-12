@@ -302,6 +302,7 @@ interface types {
     non-retryable,
     rate-limited,
     malformed-answer,
+    quota-exhausted,
   }
 
   record tool-call-started {
