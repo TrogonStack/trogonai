@@ -15,16 +15,6 @@ include!("trogonai.board.tasks.v1.events.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.tasks.v1.events.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.board.tasks.v1.events.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -52,77 +42,5 @@ pub mod __buffa {
         reg.register_json_any(super::__REACTION_CHECKPOINT_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::TaskClaimEventView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskClaimEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ClaimOpenedView;
-#[doc(inline)]
-pub use self::__buffa::view::ClaimOpenedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ClaimPinnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ClaimPinnedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ClaimMissedView;
-#[doc(inline)]
-pub use self::__buffa::view::ClaimMissedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ClaimWonView;
-#[doc(inline)]
-pub use self::__buffa::view::ClaimWonOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskGraphEventView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskGraphEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskRegisteredView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskRegisteredOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskNeedsProposedView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskNeedsProposedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskNeedsCommittedView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskNeedsCommittedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskNeedsAbandonedView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskNeedsAbandonedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskPlanEventView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskPlanEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskPlanRecordedView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskPlanRecordedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskReactorEventView;
-#[doc(inline)]
-pub use self::__buffa::view::TaskReactorEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ReactionPlannedView;
-#[doc(inline)]
-pub use self::__buffa::view::ReactionPlannedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ReactionTargetView;
-#[doc(inline)]
-pub use self::__buffa::view::ReactionTargetOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ReactionSettledView;
-#[doc(inline)]
-pub use self::__buffa::view::ReactionSettledOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ReactorCursorImportedView;
-#[doc(inline)]
-pub use self::__buffa::view::ReactorCursorImportedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ReactionCheckpointView;
-#[doc(inline)]
-pub use self::__buffa::view::ReactionCheckpointOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

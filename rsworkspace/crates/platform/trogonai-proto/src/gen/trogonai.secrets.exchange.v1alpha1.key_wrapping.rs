@@ -1289,6 +1289,4 @@ pub mod key_wrapping_target {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::key_wrapping_target::Selection;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::key_wrapping_target::Selection as SelectionView;
 }

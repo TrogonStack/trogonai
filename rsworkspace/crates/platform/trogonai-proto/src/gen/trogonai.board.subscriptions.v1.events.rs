@@ -266,8 +266,6 @@ pub mod subscription_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::subscription_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::subscription_event::Event as EventView;
 }
 /// ThreadSubscribed records that notifications start after the board stream
 /// position.

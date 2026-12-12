@@ -1,9 +1,8 @@
 use std::fmt::Debug;
 
-use buffa::bytes::Bytes;
 use buffa::json_helpers::ProtoElemJson;
 use buffa::type_registry::TypeRegistry;
-use buffa::{Enumeration, HasMessageView, Message, MessageName};
+use buffa::{Enumeration, Message, MessageName};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -20,18 +19,12 @@ struct ProtoBatch<M> {
 
 fn public_contract<M>(registry: &TypeRegistry, fixture: Value, diagnostic_fragments: &[&str])
 where
-    M: Message + MessageName + HasMessageView + ProtoElemJson + Serialize + DeserializeOwned + Debug + PartialEq,
-    for<'a> M::View<'a>: Debug + Serialize,
-    M::ViewHandle: Debug + Serialize,
+    M: Message + MessageName + ProtoElemJson + Serialize + DeserializeOwned + Debug + PartialEq,
 {
     let message: M = serde_json::from_value(fixture.clone()).unwrap();
     let wire = message.encode_to_vec();
-    let view = M::decode_view(&wire).unwrap();
-    let owned_diagnostic = format!("{message:?}");
-    let view_diagnostic = format!("{view:?}");
-    drop(view);
-    let retained = M::decode_view_handle(Bytes::from(wire.clone())).unwrap();
-    for diagnostic in [owned_diagnostic, view_diagnostic, format!("{retained:?}")] {
+    {
+        let diagnostic = format!("{message:?}");
         assert!(
             diagnostic.contains(M::NAME),
             "diagnostic lost the protobuf message identity"

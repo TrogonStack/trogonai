@@ -715,8 +715,6 @@ pub mod artifact_outcome {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::artifact_outcome::Outcome;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::artifact_outcome::Outcome as OutcomeView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

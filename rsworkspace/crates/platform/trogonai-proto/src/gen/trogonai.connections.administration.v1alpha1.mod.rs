@@ -17,24 +17,6 @@ include!("trogonai.connections.administration.v1alpha1.release.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.connections.administration.v1alpha1.status.__view.rs");
-        include!("trogonai.connections.administration.v1alpha1.app.__view.rs");
-        include!("trogonai.connections.administration.v1alpha1.release.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!(
-                "trogonai.connections.administration.v1alpha1.status.__view_oneof.rs"
-            );
-            include!("trogonai.connections.administration.v1alpha1.app.__view_oneof.rs");
-            include!(
-                "trogonai.connections.administration.v1alpha1.release.__view_oneof.rs"
-            );
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -64,61 +46,5 @@ pub mod __buffa {
         );
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::OAuthRegistrationStatusView;
-#[doc(inline)]
-pub use self::__buffa::view::OAuthRegistrationStatusOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderAppStatusView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderAppStatusOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CreateProviderAppRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::CreateProviderAppRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CreateProviderAppResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::CreateProviderAppResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ActivateAppRegistrationView;
-#[doc(inline)]
-pub use self::__buffa::view::ActivateAppRegistrationOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RotateAppRegistrationCredentialView;
-#[doc(inline)]
-pub use self::__buffa::view::RotateAppRegistrationCredentialOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::UpdateProviderAppRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::UpdateProviderAppRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::UpdateProviderAppResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::UpdateProviderAppResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GetProviderAppResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::GetProviderAppResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ListProviderAppsResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::ListProviderAppsResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PublishConnectorReleaseRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::PublishConnectorReleaseRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PublishConnectorReleaseResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::PublishConnectorReleaseResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ChangeConnectorReleaseStandingRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::ChangeConnectorReleaseStandingRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ChangeConnectorReleaseStandingResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::ChangeConnectorReleaseStandingResponseOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

@@ -676,8 +676,6 @@ pub mod execution_authority_ref {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::execution_authority_ref::Authorization;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::execution_authority_ref::Authorization as AuthorizationView;
 }
 /// Protected receipt from the authoritative audit stream, independently verified
 /// before use. Neither an id nor an unsigned sequence supplied by a worker is an
@@ -1285,8 +1283,6 @@ pub mod execution_completion {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::execution_completion::AuditOutcome;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::execution_completion::AuditOutcome as AuditOutcomeView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

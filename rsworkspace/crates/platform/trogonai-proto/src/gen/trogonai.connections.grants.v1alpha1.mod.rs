@@ -19,20 +19,6 @@ include!("trogonai.connections.grants.v1alpha1.faults.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.connections.grants.v1alpha1.grant.__view.rs");
-        include!("trogonai.connections.grants.v1alpha1.commands.__view.rs");
-        include!("trogonai.connections.grants.v1alpha1.events.__view.rs");
-        include!("trogonai.connections.grants.v1alpha1.faults.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.connections.grants.v1alpha1.grant.__view_oneof.rs");
-            include!("trogonai.connections.grants.v1alpha1.events.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -70,97 +56,5 @@ pub mod __buffa {
         reg.register_json_any(super::__CONNECTION_GRANT_NOT_ORPHANED_ERROR_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::SessionAttemptHolderView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionAttemptHolderOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::WorkloadHolderView;
-#[doc(inline)]
-pub use self::__buffa::view::WorkloadHolderOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantTermsView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantTermsOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PrepareConnectionGrantView;
-#[doc(inline)]
-pub use self::__buffa::view::PrepareConnectionGrantOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ActivateConnectionGrantView;
-#[doc(inline)]
-pub use self::__buffa::view::ActivateConnectionGrantOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RenewConnectionGrantView;
-#[doc(inline)]
-pub use self::__buffa::view::RenewConnectionGrantOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RevokeConnectionGrantView;
-#[doc(inline)]
-pub use self::__buffa::view::RevokeConnectionGrantOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ExpireConnectionGrantView;
-#[doc(inline)]
-pub use self::__buffa::view::ExpireConnectionGrantOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RevokeOrphanedConnectionGrantView;
-#[doc(inline)]
-pub use self::__buffa::view::RevokeOrphanedConnectionGrantOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantEventView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantPreparedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantPreparedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantActivatedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantActivatedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantRenewedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantRenewedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantRevokedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantRevokedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantExpiredView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantExpiredOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantCommandInvalidErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantCommandInvalidErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantIssuanceRefusedErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantIssuanceRefusedErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantAlreadyExistsErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantAlreadyExistsErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantNotFoundErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantNotFoundErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantLifecycleConflictErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantLifecycleConflictErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantRenewalOutOfBoundsErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantRenewalOutOfBoundsErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantNotYetExpiredErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantNotYetExpiredErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantNotOrphanedErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionGrantNotOrphanedErrorOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

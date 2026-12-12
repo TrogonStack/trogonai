@@ -262,8 +262,6 @@ pub mod state {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::state::State;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::state::State as StateView;
 }
 /// Pending is the result of the single claim. Links and the exchange
 /// reservation belong to this operation and survive uncertain settlement.

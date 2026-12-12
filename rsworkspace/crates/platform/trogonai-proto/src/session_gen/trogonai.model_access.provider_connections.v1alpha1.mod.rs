@@ -17,23 +17,6 @@ include!("trogonai.model_access.provider_connections.v1alpha1.configuration.rs")
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!(
-            "trogonai.model_access.provider_connections.v1alpha1.identity.__view.rs"
-        );
-        include!(
-            "trogonai.model_access.provider_connections.v1alpha1.configuration.__view.rs"
-        );
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!(
-                "trogonai.model_access.provider_connections.v1alpha1.configuration.__view_oneof.rs"
-            );
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -57,53 +40,5 @@ pub mod __buffa {
         reg.register_json_any(super::__PROVIDER_CONNECTION_CONFIGURATION_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::ProviderConnectionIdView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderConnectionIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialBindingIdView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialBindingIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SecretRefView;
-#[doc(inline)]
-pub use self::__buffa::view::SecretRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderIdView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderModelIdentifierView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderModelIdentifierOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderSubjectFingerprintView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderSubjectFingerprintOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::NetworkEndpointView;
-#[doc(inline)]
-pub use self::__buffa::view::NetworkEndpointOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DeploymentLocalEndpointView;
-#[doc(inline)]
-pub use self::__buffa::view::DeploymentLocalEndpointOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderEndpointView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderEndpointOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CatalogModelPinView;
-#[doc(inline)]
-pub use self::__buffa::view::CatalogModelPinOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderModelOfferingView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderModelOfferingOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderConnectionConfigurationView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderConnectionConfigurationOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

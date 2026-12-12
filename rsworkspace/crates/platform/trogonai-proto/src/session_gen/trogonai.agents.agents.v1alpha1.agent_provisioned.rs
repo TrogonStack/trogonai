@@ -680,6 +680,4 @@ pub mod agent_provisioned {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::agent_provisioned::ForkOrigin;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::agent_provisioned::ForkOrigin as ForkOriginView;
 }

@@ -15,19 +15,10 @@ include!("trogon.content.v1alpha1.content.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogon.content.v1alpha1.content.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__CONTENT_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::ContentView;
-#[doc(inline)]
-pub use self::__buffa::view::ContentOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

@@ -1,17 +1,12 @@
-use buffa::bytes::Bytes;
 use buffa::type_registry::TypeRegistry;
 use buffa::{DecodeError, DecodeOptions, Enumeration, Message, MessageField, UnknownFields};
 use serde_json::{Value, json};
 
 use super::{assert_collection_limit, assert_json_codec, assert_malformed, assert_proto_sequence, assert_wire_codec};
-use crate::r#gen::elixirpb::{self, FileOptions, FileOptionsOwnedView};
-use crate::r#gen::trogon::error::v1alpha1::field_options::{ValuePolicy, ValuePolicyView};
-use crate::r#gen::trogon::error::v1alpha1::message_options::{
-    HelpLink, HelpLinkOwnedView, MetadataEntry, MetadataEntryOwnedView, Template, TemplateOwnedView,
-};
-use crate::r#gen::trogon::error::v1alpha1::{
-    self as error, Code, FieldOptions, FieldOptionsOwnedView, MessageOptions, MessageOptionsOwnedView, Visibility,
-};
+use crate::r#gen::elixirpb::{self, FileOptions};
+use crate::r#gen::trogon::error::v1alpha1::field_options::ValuePolicy;
+use crate::r#gen::trogon::error::v1alpha1::message_options::{HelpLink, MetadataEntry, Template};
+use crate::r#gen::trogon::error::v1alpha1::{self as error, Code, FieldOptions, MessageOptions, Visibility};
 
 fn template_json() -> Value {
     json!({
@@ -351,7 +346,7 @@ fn descriptor_registry_routes_options_by_extendee_number_and_fully_qualified_nam
 }
 
 #[test]
-fn elixir_module_override_retains_absent_empty_and_replaced_package_names() {
+fn elixir_module_override_keeps_absent_empty_and_replaced_package_names() {
     let absent = assert_json_codec::<FileOptions>(json!({}));
     let empty = assert_json_codec::<FileOptions>(json!({"modulePrefix": ""}));
     let named = assert_json_codec::<FileOptions>(json!({"modulePrefix": "Example"}));
@@ -362,146 +357,29 @@ fn elixir_module_override_retains_absent_empty_and_replaced_package_names() {
     assert_ne!(absent, empty);
     let alias: FileOptions = serde_json::from_value(json!({"module_prefix": "Example"})).expect("field alias");
     assert_eq!(alias, named);
-    let mut source = named.clone();
-    let retained = FileOptionsOwnedView::from_owned(&source).expect("retained file options");
-    source.clear();
-    drop(source);
-    assert_eq!(retained.module_prefix(), Some("Example"));
-    assert_eq!(retained.to_owned_message(), named);
-    assert_eq!(
-        serde_json::to_value(retained.view()).expect("retained JSON"),
-        json!({"modulePrefix": "Example"})
-    );
-    assert_eq!(retained.bytes().as_ref(), b"\x0a\x07Example");
-    assert_eq!(retained.into_bytes().as_ref(), b"\x0a\x07Example");
 }
 
 #[test]
-fn retained_error_template_survives_source_reuse_and_preserves_nested_details() {
-    let mut template: Template = serde_json::from_value(template_json()).expect("template");
-    let retained = TemplateOwnedView::from_owned(&template).expect("retained template");
-    template.clear();
-    assert_eq!(template, Template::default());
-    assert_eq!(retained.domain(), "scheduler.example");
-    assert_eq!(retained.reason(), "LIMIT_REACHED");
-    assert_eq!(retained.message(), "Capacity unavailable");
-    assert_eq!(retained.code(), Code::ResourceExhausted);
-    assert_eq!(retained.visibility(), Visibility::Public);
-    assert_eq!(retained.help_links().len(), 1);
-    assert_eq!(retained.metadata().len(), 1);
-    assert_eq!(
-        serde_json::to_value(retained.view()).expect("retained JSON"),
-        template_json()
-    );
-    assert_eq!(
-        serde_json::to_value(retained.to_owned_message()).expect("owned JSON"),
-        template_json()
-    );
-    assert_eq!(
-        retained.bytes().len(),
-        retained.to_owned_message().try_encode_to_vec().expect("wire").len()
-    );
-    let bytes = retained.into_bytes();
-    let transferred = TemplateOwnedView::decode(bytes).expect("transferred template");
-    assert_eq!(
-        serde_json::to_value(transferred).expect("transferred JSON"),
-        template_json()
-    );
-
-    let mut options = MessageOptions {
-        template: MessageField::some(transferred_template()),
-    };
-    let retained = MessageOptionsOwnedView::from_owned(&options).expect("retained message options");
-    options.clear();
-    assert!(retained.template().is_set());
-    assert_eq!(
-        serde_json::to_value(retained.view()).expect("retained annotation"),
-        json!({"template": template_json()})
-    );
-    assert_eq!(retained.to_owned_message().template.domain, "scheduler.example");
-    let original = retained.bytes().clone();
-    assert_eq!(retained.into_bytes(), original);
-}
-
-fn transferred_template() -> Template {
-    serde_json::from_value(template_json()).expect("template")
-}
-
-#[test]
-fn retained_help_and_metadata_own_strings_after_source_clear() {
-    let mut help = HelpLink {
-        url: "https://example.com/limits".to_owned(),
-        description: "Limits".to_owned(),
-    };
-    let retained = HelpLinkOwnedView::from_owned(&help).expect("retained help");
-    help.clear();
-    assert_eq!(help, HelpLink::default());
-    assert_eq!(retained.url(), "https://example.com/limits");
-    assert_eq!(retained.description(), "Limits");
-    let expected = json!({"url": "https://example.com/limits", "description": "Limits"});
-    assert_eq!(serde_json::to_value(retained.view()).expect("help view"), expected);
-    assert_eq!(
-        serde_json::to_value(retained.to_owned_message()).expect("owned help"),
-        expected
-    );
-    let original = retained.bytes().clone();
-    assert_eq!(retained.into_bytes(), original);
-
-    let mut metadata = MetadataEntry {
-        key: "limit".to_owned(),
-        value: "jobs".to_owned(),
-        visibility: Visibility::Private.into(),
-    };
-    let retained = MetadataEntryOwnedView::from_owned(&metadata).expect("retained metadata");
-    metadata.clear();
-    assert_eq!(metadata, MetadataEntry::default());
-    assert_eq!(retained.key(), "limit");
-    assert_eq!(retained.value(), "jobs");
-    assert_eq!(retained.visibility(), Visibility::Private);
-    let expected = json!({"key": "limit", "value": "jobs", "visibility": "VISIBILITY_PRIVATE"});
-    assert_eq!(serde_json::to_value(retained.view()).expect("metadata view"), expected);
-    assert_eq!(
-        serde_json::to_value(retained.to_owned_message()).expect("owned metadata"),
-        expected
-    );
-    let original = retained.bytes().clone();
-    assert_eq!(retained.into_bytes(), original);
-}
-
-#[test]
-fn retained_field_policy_keeps_selected_alternative_and_original_wire() {
+fn field_policy_keeps_selected_alternative_and_decode_size_bound() {
     for policy in [
         ValuePolicy::DefaultValue("fallback".to_owned()),
         ValuePolicy::Value("fixed".to_owned()),
     ] {
-        let mut source = FieldOptions {
+        let source = FieldOptions {
             visibility: Visibility::Private.into(),
             value_policy: Some(policy.clone()),
         };
-        let retained = FieldOptionsOwnedView::from_owned(&source).expect("retained field options");
-        source.clear();
-        assert_eq!(source, FieldOptions::default());
-        assert_eq!(retained.visibility(), Visibility::Private);
-        match (policy, retained.value_policy()) {
-            (ValuePolicy::DefaultValue(expected), Some(ValuePolicyView::DefaultValue(actual)))
-            | (ValuePolicy::Value(expected), Some(ValuePolicyView::Value(actual))) => assert_eq!(expected, *actual),
-            other => panic!("policy changed: {other:?}"),
-        }
-        assert_eq!(
-            serde_json::to_value(retained.view()).expect("policy view"),
-            serde_json::to_value(retained.to_owned_message()).expect("owned policy")
-        );
-        let original = retained.bytes().clone();
-        assert_eq!(retained.into_bytes(), original);
+        let decoded = FieldOptions::decode_from_slice(&source.encode_to_vec()).expect("field options");
+        assert_eq!(decoded.value_policy, Some(policy));
+        assert_eq!(decoded, source);
     }
     let wire = b"\x12\x08fallback\x1a\x05fixed\xf8\x07\x01";
     let limit = DecodeOptions::new().with_max_message_size(wire.len() - 1);
     assert_eq!(
-        FieldOptionsOwnedView::decode_with_options(Bytes::copy_from_slice(wire), &limit).err(),
+        limit.decode_from_slice::<FieldOptions>(wire).err(),
         Some(DecodeError::MessageTooLarge)
     );
-    let retained = FieldOptionsOwnedView::decode(Bytes::copy_from_slice(wire)).expect("original field options");
-    assert_eq!(retained.into_bytes().as_ref(), wire);
+    assert!(FieldOptions::decode_from_slice(wire).is_ok());
 }
 
 #[test]

@@ -1,15 +1,13 @@
-use buffa::bytes::Bytes;
-use buffa::{DecodeError, DecodeOptions, HasMessageView, Message, OwnedView};
+use buffa::Message;
 use buffa_types::google::protobuf::Duration;
 use serde_json::json;
 
-use super::retained_fixture::retained_detail;
 use super::{assert_json_codec, assert_wire_codec};
 use crate::google::r#type::date_time::TimeOffset;
-use crate::google::r#type::{DateTime, DateTimeOwnedView, DateTimeView, TimeZone, TimeZoneOwnedView, TimeZoneView};
+use crate::google::r#type::{DateTime, TimeZone};
 
 #[test]
-fn civil_datetime_preserves_all_coordinates_through_retained_transfer() {
+fn civil_datetime_preserves_all_coordinates_through_the_codec() {
     for offset in [
         json!({"utcOffset": "-18000s"}),
         json!({"timeZone": {"id": "America/New_York", "version": "2025b"}}),
@@ -20,27 +18,19 @@ fn civil_datetime_preserves_all_coordinates_through_retained_transfer() {
             .as_object_mut()
             .expect("datetime object")
             .extend(offset.as_object().expect("offset object").clone());
-        retained_detail!(DateTime, DateTimeOwnedView, DateTimeView<'static>, expected, |handle| {
-            assert_eq!(handle.year(), 2026);
-            assert_eq!(handle.month(), 9);
-            assert_eq!(handle.day(), 5);
-            assert_eq!(handle.hours(), 11);
-            assert_eq!(handle.minutes(), 12);
-            assert_eq!(handle.seconds(), 13);
-            assert_eq!(handle.nanos(), 123_456_789);
-            assert!(handle.time_offset().is_some());
-        });
+        let datetime = assert_json_codec::<DateTime>(expected);
+        assert_eq!(datetime.year, 2026);
+        assert_eq!(datetime.month, 9);
+        assert_eq!(datetime.day, 5);
+        assert_eq!(datetime.hours, 11);
+        assert_eq!(datetime.minutes, 12);
+        assert_eq!(datetime.seconds, 13);
+        assert_eq!(datetime.nanos, 123_456_789);
+        assert!(datetime.time_offset.is_some());
     }
-    retained_detail!(
-        TimeZone,
-        TimeZoneOwnedView,
-        TimeZoneView<'static>,
-        json!({"id": "Europe/Paris", "version": "2025b"}),
-        |handle| {
-            assert_eq!(handle.id(), "Europe/Paris");
-            assert_eq!(handle.version(), "2025b");
-        }
-    );
+    let zone = assert_json_codec::<TimeZone>(json!({"id": "Europe/Paris", "version": "2025b"}));
+    assert_eq!(zone.id, "Europe/Paris");
+    assert_eq!(zone.version, "2025b");
 }
 
 #[test]
@@ -79,8 +69,8 @@ fn repeated_timezone_fragments_merge_until_an_offset_replaces_them() {
     assert_wire_codec(timezone, &expected);
     let expected = assert_json_codec::<DateTime>(json!({"utcOffset": "1s"}));
     assert_wire_codec(&[timezone.as_slice(), b"\x42\x02\x08\x01"].concat(), &expected);
-    let view = DateTime::decode_view(b"").expect("civil datetime without offset");
-    assert!(view.time_offset.is_none());
+    let absent = DateTime::decode_from_slice(b"").expect("civil datetime without offset");
+    assert!(absent.time_offset.is_none());
 }
 
 #[test]

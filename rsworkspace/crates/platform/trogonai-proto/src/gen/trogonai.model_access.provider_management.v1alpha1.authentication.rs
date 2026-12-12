@@ -1109,8 +1109,6 @@ pub mod credential_presentation {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::credential_presentation::Presentation;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::credential_presentation::Presentation as PresentationView;
 }
 /// Provider-specific subscription authentication forwards the client's own
 /// subscription credential. The client owns sign-in and refresh.
@@ -2325,6 +2323,4 @@ pub mod provider_authentication_specification {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::provider_authentication_specification::Method;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::provider_authentication_specification::Method as MethodView;
 }

@@ -266,6 +266,4 @@ pub mod model_ceiling_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::model_ceiling_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::model_ceiling_event::Event as EventView;
 }

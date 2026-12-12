@@ -44,6 +44,7 @@ plugins:
     opt:
       - json=true
       - unknown_fields=false
+      - views=false
   - local: [.config/mise/lib/proto-plugin, protoc-gen-buffa-packaging]
     out: rsworkspace/crates/platform/trogonai-proto/src/gen
     include_imports: true

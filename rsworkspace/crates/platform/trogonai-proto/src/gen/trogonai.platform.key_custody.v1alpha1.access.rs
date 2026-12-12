@@ -2548,8 +2548,6 @@ pub mod open_bao_authentication {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::open_bao_authentication::Method;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::open_bao_authentication::Method as MethodView;
 }
 /// Customer-operated OpenBao is the only adapter that accepts a customer
 /// endpoint; the AWS and Google Cloud service endpoints are derived from the
@@ -3153,6 +3151,4 @@ pub mod key_backend_access {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::key_backend_access::Provider;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::key_backend_access::Provider as ProviderView;
 }

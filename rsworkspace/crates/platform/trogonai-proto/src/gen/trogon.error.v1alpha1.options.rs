@@ -772,18 +772,6 @@ pub mod message_options {
         from_json: ::buffa::type_registry::any_from_json::<MetadataEntry>,
         is_wkt: false,
     };
-    #[doc(inline)]
-    pub use super::__buffa::view::message_options::TemplateView;
-    #[doc(inline)]
-    pub use super::__buffa::view::message_options::TemplateOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::message_options::HelpLinkView;
-    #[doc(inline)]
-    pub use super::__buffa::view::message_options::HelpLinkOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::message_options::MetadataEntryView;
-    #[doc(inline)]
-    pub use super::__buffa::view::message_options::MetadataEntryOwnedView;
 }
 /// FieldOptions defines field-level options for error payload message fields.
 ///
@@ -1070,6 +1058,4 @@ pub mod field_options {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::field_options::ValuePolicy;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::field_options::ValuePolicy as ValuePolicyView;
 }

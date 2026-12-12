@@ -656,16 +656,6 @@ pub mod schedule_target {
     };
     #[doc(inline)]
     pub use super::__buffa::oneof::schedule_target::Target;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule_target::PostView;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule_target::PostOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule_target::ReplyView;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule_target::ReplyOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::schedule_target::Target as TargetView;
 }
 /// ScheduleSpec is the recurrence and delivery definition for a Board schedule.
 #[derive(Clone, PartialEq, Default)]
@@ -3311,28 +3301,6 @@ pub mod schedule_status {
     };
     #[doc(inline)]
     pub use super::__buffa::oneof::schedule_status::State;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule_status::PendingView;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule_status::PendingOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule_status::DeliveringView;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule_status::DeliveringOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule_status::FinishedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule_status::FinishedOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule_status::CanceledView;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule_status::CanceledOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule_status::AccessRevokedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::schedule_status::AccessRevokedOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::schedule_status::State as StateView;
 }
 /// ScheduleView is the complete state of one Board schedule aggregate.
 #[derive(Clone, PartialEq, Default)]
