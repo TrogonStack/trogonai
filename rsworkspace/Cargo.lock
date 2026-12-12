@@ -14651,6 +14651,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-sealing"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "buffa",
+ "hex",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon-key-management",
+ "trogonai-proto",
+ "zeroize",
+]
+
+[[package]]
 name = "trogon-secret-store"
 version = "0.1.0"
 dependencies = [
