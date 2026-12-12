@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
+use trogonai_harness_contracts::provider::names_quota_exhaustion;
 use trogonai_harness_host::cancel::CancelToken;
 use trogonai_harness_text::{serialized_equal, values_equal};
 use trogonai_harness_types::ModelFailureDiagnostic;
@@ -825,14 +826,19 @@ impl Reducer {
             ModelFailureDiagnostic::new(message).as_str()
         ));
         self.provider_failure_detail = Some(detail.as_str().to_owned());
-        // A provider that is busy or briefly down answers differently when asked
-        // again, so a known busy or server-side code leaves the cause unset and
-        // the runtime retries. Any code `named_failure_kind` does not know is
-        // about this request, so the turn ends.
-        self.provider_failure_cause = match named_failure_kind(code) {
-            Some(StreamFailureKind::RateLimited) => Some(ProviderFailureCause::RateLimited),
-            Some(_) => None,
-            None => Some(ProviderFailureCause::NonRetryable),
+        // An account out of credit ends the turn as the same refusal over HTTP
+        // does. A provider that is busy or briefly down answers differently
+        // when asked again, so a known busy or server-side code leaves the
+        // cause unset and the runtime retries. Any code `named_failure_kind`
+        // does not know is about this request, so the turn ends.
+        self.provider_failure_cause = if names_quota_exhaustion(fields) {
+            Some(ProviderFailureCause::QuotaExhausted)
+        } else {
+            match named_failure_kind(code) {
+                Some(StreamFailureKind::RateLimited) => Some(ProviderFailureCause::RateLimited),
+                Some(_) => None,
+                None => Some(ProviderFailureCause::NonRetryable),
+            }
         };
     }
 

@@ -6,7 +6,7 @@ connector:
   category: Observability
   icon: datadog
   capabilities:
-    events: available
+    events: public_preview
 ---
 
 <ConnectorHeader />

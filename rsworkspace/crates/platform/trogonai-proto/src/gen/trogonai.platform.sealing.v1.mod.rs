@@ -9,6 +9,8 @@ include!("trogonai.platform.sealing.v1.dek_wrap.rs");
 include!("trogonai.platform.sealing.v1.files_generation_record.rs");
 include!("trogonai.platform.sealing.v1.sealing_algorithm.rs");
 include!("trogonai.platform.sealing.v1.sealed_content.rs");
+include!("trogonai.platform.sealing.v1.sealing_key_invalidation.rs");
+include!("trogonai.platform.sealing.v1.sealing_lease.rs");
 #[allow(
     non_camel_case_types,
     dead_code,
@@ -23,6 +25,11 @@ include!("trogonai.platform.sealing.v1.sealed_content.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
+    pub mod oneof {
+        #[allow(unused_imports)]
+        use super::*;
+        include!("trogonai.platform.sealing.v1.sealing_lease.__oneof.rs");
+    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__AAD_DESCRIPTOR_JSON_ANY);
@@ -31,6 +38,14 @@ pub mod __buffa {
         reg.register_json_any(super::__DEK_WRAP_JSON_ANY);
         reg.register_json_any(super::__FILES_GENERATION_RECORD_JSON_ANY);
         reg.register_json_any(super::__SEALED_CONTENT_JSON_ANY);
+        reg.register_json_any(super::__SEALING_KEY_INVALIDATION_JSON_ANY);
+        reg.register_json_any(super::__SEALING_LEASE_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__SEAL_LEASE_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__SEALING_LEASE_KEY_JSON_ANY);
+        reg.register_json_any(super::__SEALING_LEASE_REPLY_JSON_ANY);
+        reg.register_json_any(super::__SEALING_LEASE_FAILURE_JSON_ANY);
+        reg.register_json_any(super::__SEALING_LEASE_GRANT_JSON_ANY);
+        reg.register_json_any(super::__SEAL_LEASE_RESERVATION_JSON_ANY);
     }
 }
 #[doc(inline)]

@@ -550,11 +550,7 @@ impl ProviderError {
     /// Classifies a structured HTTP upstream refusal without guessing from prose.
     #[must_use]
     pub fn from_upstream(status: u16, message: String) -> Self {
-        if status == 429
-            && serde_json::from_str::<serde_json::Value>(&message)
-                .ok()
-                .is_some_and(|value| refusal_names_quota_exhaustion(&value))
-        {
+        if refuses_for_quota(status, &message) {
             Self::QuotaExhausted
         } else {
             Self::Upstream { status, message }
@@ -580,32 +576,30 @@ impl ProviderError {
     }
 }
 
-/// Whether one provider error object says the account is out of quota rather
-/// than busy: by its `code` or `type`, or by Anthropic's `details.error_code`.
-///
-/// Both an HTTP refusal and an error inside an open stream are judged by this,
-/// so a spend cap ends the turn whichever way it arrives.
+/// Whether an HTTP refusal is a `429` whose body names quota, by the same
+/// test [`names_quota_exhaustion`] applies to an error inside a stream.
 #[must_use]
-pub fn names_quota_exhaustion(error: &serde_json::Map<String, serde_json::Value>) -> bool {
-    ["code", "type"]
-        .into_iter()
-        .filter_map(|key| error.get(key)?.as_str())
-        .chain(detail_error_code(error))
-        .any(|code| QUOTA_EXHAUSTED_CODES.contains(&code))
+pub fn refuses_for_quota(status: u16, body: &str) -> bool {
+    status == 429
+        && serde_json::from_str::<serde_json::Value>(body)
+            .ok()
+            .is_some_and(|value| value.as_object().is_some_and(names_quota_exhaustion))
 }
 
-/// An HTTP refusal's explicit code keeps authority over nested words; only
-/// the detail code Anthropic adds beside its generic `rate_limit_error` type
-/// is read on top of it.
-fn refusal_names_quota_exhaustion(value: &serde_json::Value) -> bool {
-    structured_error_code(value)
+/// Whether a provider error body says the account is out of credit or over a
+/// spend cap rather than busy.
+///
+/// The body is the whole error a provider sent, as an HTTP refusal or as one
+/// event inside a stream already open; both are judged by this one test, so a
+/// spend cap ends the turn whichever way it arrives. The first explicit `code`
+/// (or a `type` more specific than a wrapper's) decides, so nested words never
+/// outrank it; Anthropic's `details.error_code` beside its generic
+/// `rate_limit_error` is read on top of it.
+#[must_use]
+pub fn names_quota_exhaustion(body: &serde_json::Map<String, serde_json::Value>) -> bool {
+    structured_error_code(body)
         .into_iter()
-        .chain(
-            value
-                .get("error")
-                .and_then(serde_json::Value::as_object)
-                .and_then(detail_error_code),
-        )
+        .chain(error_objects(body).filter_map(detail_error_code))
         .any(|code| QUOTA_EXHAUSTED_CODES.contains(&code))
 }
 
@@ -613,22 +607,44 @@ fn detail_error_code(error: &serde_json::Map<String, serde_json::Value>) -> Opti
     error.get("details")?.get("error_code")?.as_str()
 }
 
-fn structured_error_code(value: &serde_json::Value) -> Option<&str> {
-    value.get("code").and_then(serde_json::Value::as_str).or_else(|| {
-        ["error", "providerError"].into_iter().find_map(|key| {
-            let error = value.get(key)?;
-            error_object_code(error).or_else(|| error.get("error").and_then(error_object_code))
+/// The body and the error objects it wraps, outermost first.
+fn error_objects(
+    body: &serde_json::Map<String, serde_json::Value>,
+) -> impl Iterator<Item = &serde_json::Map<String, serde_json::Value>> {
+    std::iter::once(body).chain(["error", "providerError"].into_iter().flat_map(|key| {
+        let error = body.get(key).and_then(serde_json::Value::as_object);
+        let inner = error.and_then(|error| error.get("error")?.as_object());
+        error.into_iter().chain(inner)
+    }))
+}
+
+fn structured_error_code(body: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
+    named_code(body.get("code"))
+        .or_else(|| {
+            ["error", "providerError"].into_iter().find_map(|key| {
+                let error = body.get(key)?;
+                error_object_code(error).or_else(|| error.get("error").and_then(error_object_code))
+            })
         })
-    })
+        // The body's own `type` comes last: on a wrapper event (`error`,
+        // `response.failed`) it names the event, not the failure.
+        .or_else(|| specific_type(body.get("type")))
 }
 
 fn error_object_code(value: &serde_json::Value) -> Option<&str> {
-    value.get("code").and_then(serde_json::Value::as_str).or_else(|| {
-        value
-            .get("type")
-            .and_then(serde_json::Value::as_str)
-            .filter(|kind| !matches!(*kind, "error" | "AI_APICallError"))
-    })
+    named_code(value.get("code")).or_else(|| specific_type(value.get("type")))
+}
+
+/// A `code` that names the failure. An HTTP status echoed as a string
+/// (`"429"`) names nothing, so the `type` beside it decides.
+fn named_code(code: Option<&serde_json::Value>) -> Option<&str> {
+    code.and_then(serde_json::Value::as_str)
+        .filter(|code| !code.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+fn specific_type(kind: Option<&serde_json::Value>) -> Option<&str> {
+    kind.and_then(serde_json::Value::as_str)
+        .filter(|kind| !matches!(*kind, "error" | "AI_APICallError"))
 }
 
 /// An incremental update from a provider.

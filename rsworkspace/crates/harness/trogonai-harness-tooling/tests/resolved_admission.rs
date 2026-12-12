@@ -141,11 +141,11 @@ impl FileMutationTool for Declared {
                 path: text("path")?,
                 content: text("content")?,
             }),
-            Some(Change::Edit) => Ok(MutationInput::Edit {
-                path: text("path")?,
-                old_string: text("old_string")?,
-                new_string: text("new_string")?,
-            }),
+            Some(Change::Edit) => Ok(MutationInput::edit(
+                text("path")?,
+                text("old_string")?,
+                text("new_string")?,
+            )),
             None => Err(ToolError::InvalidArguments("this tool changes no file".to_owned())),
         }
     }

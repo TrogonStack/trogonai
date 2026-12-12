@@ -708,6 +708,12 @@ message Renew {
 message LeaseEpoch {
   uint64 epoch = 1;
 }
+
+// Atomically post a Markdown reply and complete the task under its live lease.
+message CompleteWithReply {
+  uint64 epoch = 1;
+  string markdown = 2;
+}
 message Fail {
   uint64 epoch = 1;
   string reason = 2;
@@ -742,6 +748,7 @@ message ChangeTaskRequest {
     ChangeNeeds needs = 15;
     LeaseEpoch accept_review = 16;
     LeaseEpoch close_review = 17;
+    CompleteWithReply complete_with_reply = 18;
   }
 }
 message TaskArtifactOutput {

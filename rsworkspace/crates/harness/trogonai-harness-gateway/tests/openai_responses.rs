@@ -794,7 +794,7 @@ fn assert_out_of_credits_is_named(events: Vec<serde_json::Value>) {
     assert_eq!(completion.finish_reason, Some(FinishReason::ProviderError));
     assert_eq!(
         completion.provider_failure_cause,
-        Some(ProviderFailureCause::NonRetryable)
+        Some(ProviderFailureCause::QuotaExhausted)
     );
     let detail = completion.provider_failure_detail.expect("a reason");
     assert!(detail.contains("credit_balance_exhausted"), "{detail}");

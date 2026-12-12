@@ -6,7 +6,7 @@ connector:
   category: Communication
   icon: whatsapp
   capabilities:
-    events: preview
+    events: in_progress
 ---
 
 <ConnectorHeader />
@@ -15,7 +15,6 @@ connector:
 
 The gateway receives signed WhatsApp Business Cloud API webhooks and publishes
 inbound messages for the configured Messaging account and business phone number
-to JetStream. This source is in Preview pending live delivery verification
-with Meta.
+to JetStream. Live message delivery from Meta still needs verification.
 
 [Set up WhatsApp message ingestion](/how-to/receive-whatsapp-messages).

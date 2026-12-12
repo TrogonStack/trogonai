@@ -154,18 +154,18 @@ pub(crate) async fn work(
         Err(error) => return fail(board, settings, &task, format!("the agent session failed: {error}")).await,
     };
     let answered = !text.trim().is_empty();
-    if answered {
-        tasks::reply(board, &settings.board, &task, &text).await?;
-    }
     let reason = match stop_reason {
         StopReason::EndTurn if answered => {
-            tasks::complete(board, &settings.board, &task).await?;
+            tasks::complete_with_reply(board, &settings.board, &task, &text).await?;
             info!(task = %task.id, "Completed a task");
             return Ok(Turn::Completed { task: task.id });
         }
         StopReason::EndTurn => "the agent ended its turn without an answer".to_owned(),
         other => format!("the agent's turn ended with {other:?}"),
     };
+    if answered {
+        tasks::reply(board, &settings.board, &task, &text).await?;
+    }
     fail(board, settings, &task, reason).await
 }
 

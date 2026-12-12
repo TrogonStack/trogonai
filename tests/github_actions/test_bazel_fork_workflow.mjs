@@ -279,10 +279,10 @@ test('Validate PR Title reports on a merge queue entry without a pull request', 
   const [lint] = job.steps;
   assert.equal(evaluate(lint.if, { github: { event_name: 'merge_group' }, vars: {} }), 'false');
   assert.equal(evaluate(lint.if, { github: { event_name: 'pull_request' }, vars: {} }), 'true');
-  assert.equal(job['runs-on'], 'ubuntu-slim');
+  assert.equal(job['runs-on'], '${{ needs.relay-lint-pr-title.outputs.runner }}');
 });
 
-test('light jobs stay on hosted runners so they never queue behind a Bazel verify', () => {
+test('light jobs ask RelayRunner for a runner so they never queue behind a Bazel verify', () => {
   const light = {
     'ci-automation.yml': ['verify'],
     'ci-buf-breaking.yml': ['breaking'],
@@ -296,7 +296,25 @@ test('light jobs stay on hosted runners so they never queue behind a Bazel verif
   for (const [file, ids] of Object.entries(light)) {
     const workflow = yaml.load(fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8'));
     for (const id of ids) {
-      assert.match(workflow.jobs[id]['runs-on'], /^ubuntu-(latest|slim)$/, `${file}: ${id}`);
+      const relay = workflow.jobs[`relay-${id}`];
+      const job = workflow.jobs[id];
+      assert.match(relay.uses, /^relayrunner\/actions\/\.github\/workflows\/relay\.yml@[0-9a-f]{40}$/, `${file}: relay-${id}`);
+      assert.equal(relay.if, job.if, `${file}: relay-${id} if`);
+      assert.ok([job.needs].flat().includes(`relay-${id}`), `${file}: ${id} needs its relay`);
+      const legs = job.strategy?.matrix;
+      if (legs) {
+        // A routed label runs one job, so each matrix leg needs its own runner.
+        const [axis] = Object.values(legs);
+        assert.deepEqual(yaml.load(relay.with.jobs), { [id]: { os: 'linux', count: axis.length } }, `${file}: relay-${id}`);
+        assert.equal(
+          job['runs-on'],
+          `\${{ fromJSON(needs.relay-${id}.outputs.runners).${id}[strategy.job-index] }}`,
+          `${file}: ${id}`,
+        );
+      } else {
+        assert.deepEqual(relay.with, { os: 'linux' }, `${file}: relay-${id}`);
+        assert.equal(job['runs-on'], `\${{ needs.relay-${id}.outputs.runner }}`, `${file}: ${id}`);
+      }
     }
   }
 });

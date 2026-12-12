@@ -157,7 +157,7 @@ pub async fn run(
             "SANDBOX_DARWIN_FILE_OPS",
             manifest["structured_file_ops"].as_bool().unwrap_or(false).to_string(),
         )
-        .env("SANDBOX_DARWIN_MODE", "native");
+        .env("SANDBOX_DARWIN_MODE", super::wasm_fixture::mode(manifest));
     if let Some(lifecycle) = &lifecycle {
         lifecycle.prepare()?;
     }

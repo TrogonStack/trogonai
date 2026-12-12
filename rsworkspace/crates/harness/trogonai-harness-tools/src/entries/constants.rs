@@ -1,5 +1,5 @@
-// The external-path sentence is the shared one, kept whole: it is the model's
-// only account of what it may reach outside the workspace.
+// The external-path sentence is the shared one: it is the model's only account
+// of what it may reach outside the workspace.
 pub(super) const FILE_INFO_DESCRIPTION: &str = concat!(
     "Show whether a path exists, its type, size, and modified time. ",
     trogonai_harness_tool_text::external_paths!()

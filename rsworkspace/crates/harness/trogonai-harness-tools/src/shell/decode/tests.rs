@@ -59,7 +59,7 @@ fn null_fields_are_omitted_and_cross_action_fields_are_refused() {
 #[test]
 fn action_specific_observation_defaults_apply_when_yield_time_is_omitted() {
     let run = try_decode(&json!({ "action": "run", "command": "true" })).expect("a run without yield_time_ms");
-    assert_eq!(run.yield_time_ms, 30_000);
+    assert_eq!(run.yield_time_ms, 120_000);
     let interact = try_decode(&json!({
         "action": "interact",
         "session_id": "shell-session",

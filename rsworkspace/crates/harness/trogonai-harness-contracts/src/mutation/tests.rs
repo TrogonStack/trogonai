@@ -259,11 +259,7 @@ fn a_mutation_input_names_its_path_whichever_tool_it_came_from() {
         path: "note.txt".to_owned(),
         content: "hi".to_owned(),
     };
-    let edit = MutationInput::Edit {
-        path: "note.txt".to_owned(),
-        old_string: "hi".to_owned(),
-        new_string: "bye".to_owned(),
-    };
+    let edit = MutationInput::edit("note.txt".to_owned(), "hi".to_owned(), "bye".to_owned());
 
     assert_eq!(write.path(), "note.txt");
     assert_eq!(edit.path(), "note.txt");

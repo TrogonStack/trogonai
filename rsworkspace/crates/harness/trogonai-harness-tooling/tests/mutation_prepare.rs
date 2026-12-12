@@ -73,11 +73,7 @@ fn proof(files: &MemoryFileSystem, scope: TraversalScope) -> PolicyEvaluatedFile
 }
 
 fn edit() -> MutationInput {
-    MutationInput::Edit {
-        path: "parent/note.txt".to_owned(),
-        old_string: "before".to_owned(),
-        new_string: "after".to_owned(),
-    }
+    MutationInput::edit("parent/note.txt".to_owned(), "before".to_owned(), "after".to_owned())
 }
 
 fn change(files: &MemoryFileSystem, input: &MutationInput, targets: &PolicyEvaluatedFileTargets) -> MutationChange {
@@ -250,11 +246,7 @@ fn a_proof_built_for_another_file_does_not_authorize_this_one() {
         .with_file("/workspace/parent/other.txt", "before\n");
     let targets = walked(
         &files,
-        &MutationInput::Edit {
-            path: "parent/other.txt".to_owned(),
-            old_string: "before".to_owned(),
-            new_string: "after".to_owned(),
-        },
+        &MutationInput::edit("parent/other.txt".to_owned(), "before".to_owned(), "after".to_owned()),
     );
 
     let refusal = block_on(approved_target_still_matches(

@@ -71,7 +71,7 @@ fn subject_grants_reject_all_ascii_control_bytes() {
 }
 
 #[test]
-fn policy_read_stops_after_size_limit_plus_one() {
+fn policy_read_stops_after_size_limit_plus_one() -> anyhow::Result<()> {
     struct Counted(std::rc::Rc<std::cell::Cell<usize>>);
     impl std::io::Read for Counted {
         fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
@@ -86,6 +86,7 @@ fn policy_read_stops_after_size_limit_plus_one() {
     assert!(super::read_policy(Counted(count.clone())).is_err());
     assert_eq!(count.get(), 131_073);
     assert!(super::read_policy(&b""[..]).is_err());
-    assert_eq!(super::read_policy(&b"{}"[..]).unwrap(), b"{}");
+    assert_eq!(super::read_policy(&b"{}"[..])?, b"{}");
     assert!(super::read_policy(&vec![b'x'; 131_072][..]).is_ok());
+    Ok(())
 }

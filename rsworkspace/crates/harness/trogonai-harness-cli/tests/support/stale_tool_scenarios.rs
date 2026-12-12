@@ -38,7 +38,8 @@ pub fn prepared_profile(label: &str, provider: &Provider) -> Profile {
         "capability_search": "allow",
         "mcp_select_tool": "allow",
         "mcp_wire_echo_0": "allow",
-        "mcp_wire_mutate": "allow"
+        "mcp_wire_mutate": "allow",
+        "mcp_wire_filler_*": "allow"
     });
     settings["permission_mode"] = json!("ask");
     settings["providers"]["pty"]["model_metadata"] =

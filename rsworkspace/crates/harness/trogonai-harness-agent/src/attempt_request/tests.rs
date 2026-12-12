@@ -1301,17 +1301,18 @@ impl trogonai_harness_contracts::Tool for ParallelRead {
     }
 }
 
-#[test]
-fn a_burst_of_one_read_goes_out_once_with_a_note_of_the_copies() {
+/// The request sent after one step in which the model called `tool`, a
+/// parallel-safe read, once per `(call id, arguments, answer)`.
+fn a_request_after_one_read_step(tool: &str, calls: &[(&str, &str, &str)]) -> AttemptRequest {
     let job = a_job();
     let config = a_config();
     let state = a_state(&config, &job);
-    let get_iban = ToolName::new("get_iban").expect("a tool name");
+    let tool = ToolName::new(tool).expect("a tool name");
     let mut registry = trogonai_harness_tooling::Registry::new();
     registry
         .register(std::sync::Arc::new(ParallelRead(
             trogonai_harness_contracts::ToolSpec {
-                name: get_iban.clone(),
+                name: tool.clone(),
                 description: String::new(),
                 input_schema: serde_json::json!({}),
                 permission_target: trogonai_harness_contracts::PermissionTarget::ToolName,
@@ -1320,29 +1321,29 @@ fn a_burst_of_one_read_goes_out_once_with_a_note_of_the_copies() {
             },
         )))
         .expect("one tool");
-    let ids: Vec<_> = ["c1", "c2", "c3"]
-        .iter()
-        .map(|id| trogonai_harness_types::ToolCallId::new(*id).expect("a call id"))
-        .collect();
+    let id = |raw: &str| trogonai_harness_types::ToolCallId::new(raw).expect("a call id");
     let mut history = vec![
-        Message::user("what is my iban"),
+        Message::user("look it up"),
         Message::assistant(
             None,
-            ids.iter()
-                .map(|id| trogonai_harness_types::ToolCall::local(id.clone(), get_iban.clone(), "{}".to_owned()))
+            calls
+                .iter()
+                .map(|(raw, arguments, _)| {
+                    trogonai_harness_types::ToolCall::local(id(raw), tool.clone(), (*arguments).to_owned())
+                })
                 .collect(),
         ),
     ];
-    history.extend(ids.iter().map(|id| {
+    history.extend(calls.iter().map(|(raw, _, answer)| {
         Message::tool_result(
-            id.clone(),
-            get_iban.clone(),
-            "DE89",
+            id(raw),
+            tool.clone(),
+            *answer,
             trogonai_harness_types::ToolStatus::Success,
         )
     }));
 
-    let request = AttemptRequest::prepare(AttemptRequestInput {
+    AttemptRequest::prepare(AttemptRequestInput {
         config: &config,
         job: &job,
         state: &state,
@@ -1360,25 +1361,75 @@ fn a_burst_of_one_read_goes_out_once_with_a_note_of_the_copies() {
         offered_tools: Vec::new(),
         registry: &registry,
     })
-    .expect("a request that can be laid out");
+    .expect("a request that can be laid out")
+}
 
-    let results: Vec<&str> = request
+fn sent_call_ids(request: &AttemptRequest) -> Vec<&str> {
+    request
+        .messages()
+        .iter()
+        .flat_map(|message| match message {
+            Message::Assistant { tool_calls, .. } => tool_calls.iter().map(|call| call.id.as_str()).collect(),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+fn sent_results(request: &AttemptRequest) -> Vec<(&str, &str)> {
+    request
         .messages()
         .iter()
         .filter_map(|message| match message {
-            Message::ToolResult { content, .. } => Some(content.as_str()),
+            Message::ToolResult {
+                tool_call_id, content, ..
+            } => Some((tool_call_id.as_str(), content.as_str())),
             _ => None,
         })
-        .collect();
+        .collect()
+}
+
+#[test]
+fn a_burst_of_one_read_goes_out_once_with_a_note_of_the_copies() {
+    let request = a_request_after_one_read_step(
+        "get_iban",
+        &[("c1", "{}", "DE89"), ("c2", "{}", "DE89"), ("c3", "{}", "DE89")],
+    );
+
+    let results = sent_results(&request);
     assert_eq!(results.len(), 1, "{results:?}");
-    assert!(results[0].contains("asked 3 times"), "{results:?}");
-    let calls: usize = request
-        .messages()
-        .iter()
-        .map(|message| match message {
-            Message::Assistant { tool_calls, .. } => tool_calls.len(),
-            _ => 0,
-        })
-        .sum();
-    assert_eq!(calls, 1);
+    assert!(results[0].1.contains("asked 3 times"), "{results:?}");
+    assert_eq!(sent_call_ids(&request).len(), 1);
+}
+
+#[test]
+fn several_distinct_reads_in_one_step_all_go_out_paired_in_the_order_asked() {
+    // Two ranges of one file and a second file: what a model told to batch its
+    // reads asks for in one step. None of them repeats another.
+    let request = a_request_after_one_read_step(
+        "read_file",
+        &[
+            (
+                "r1",
+                r#"{"path":"src/a.py","start_line":1,"line_count":120}"#,
+                "a 1-120",
+            ),
+            (
+                "r2",
+                r#"{"path":"src/a.py","start_line":121,"line_count":120}"#,
+                "a 121-240",
+            ),
+            ("r3", r#"{"path":"src/b.py"}"#, "b whole"),
+        ],
+    );
+
+    assert_eq!(
+        sent_call_ids(&request),
+        ["r1", "r2", "r3"],
+        "every call of the step is sent, in model order"
+    );
+    assert_eq!(
+        sent_results(&request),
+        [("r1", "a 1-120"), ("r2", "a 121-240"), ("r3", "b whole")],
+        "each read keeps its own answer, paired with its call"
+    );
 }

@@ -63,6 +63,31 @@ impl BrokerCore {
             .and_then(|attempt| attempt.cleanup_reason);
         let reason = persisted_reason.unwrap_or(reason);
         if !already_released
+            && record.status != LeaseStatus::Cancelling
+            && persisted_reason.is_none()
+            && matches!(reason, LeaseReleasedReason::Expired | LeaseReleasedReason::IdleTimeout)
+        {
+            let Some(indexed) = self.active_leases.get(&record.lease_id).await? else {
+                return Ok(());
+            };
+            if !super::terminal::same_assignment(&record, &indexed) || indexed.status != record.status {
+                return Ok(());
+            }
+            let mut observed = record.clone();
+            observed.last_activity_at = observed.last_activity_at.max(indexed.last_activity_at);
+            let now = SystemTime::now();
+            let due = match reason {
+                LeaseReleasedReason::Expired => observed.deadline <= now,
+                LeaseReleasedReason::IdleTimeout => {
+                    crate::idle::next_idle_action(&observed, now, false) == Some(crate::idle::IdleAction::Release)
+                }
+                _ => true,
+            };
+            if !due {
+                return Ok(());
+            }
+        }
+        if !already_released
             && (record.status != LeaseStatus::Cancelling
                 || persisted_reason.is_none()
                 || record

@@ -189,3 +189,35 @@ fn a_result_over_the_inline_cap_is_stored_even_when_under_the_large_threshold() 
     let prepared = prepare(true, CALL, TOOL, text.len(), &text, 1024);
     assert!(matches!(prepared, PreparedResult::Stored { .. }));
 }
+
+#[test]
+fn the_read_file_description_states_the_sizes_the_store_applies() {
+    let description = trogonai_harness_tool_text::READ_FILE_DESCRIPTION;
+    let stated = format!(
+        "A result over {} KB can come back as a {} KB preview",
+        LARGE_RESULT_THRESHOLD_BYTES / 1024,
+        PREVIEW_BYTES / 1024
+    );
+    assert!(
+        description.contains(&stated),
+        "read_file must tell the model the cap that turns a read into a preview: {description}"
+    );
+}
+
+#[test]
+fn a_read_over_the_preview_cap_stays_whole_when_there_is_no_store() {
+    // Why the read_file description says a large result "can", not "does",
+    // come back as a preview: a run with no store, such as a subagent, keeps
+    // the read inline up to its result limit.
+    let text = large();
+    let prepared = prepare(false, CALL, "read_file", text.len(), &text, 64 * 1024);
+    let PreparedResult::Inline { model_output, memory } = prepared else {
+        panic!("a storeless run stood a preview in for a read it had no store for");
+    };
+    assert_eq!(model_output, text);
+    assert!(!memory.was_truncated());
+    assert!(
+        !trogonai_harness_tool_text::READ_FILE_DESCRIPTION.contains("comes back as a"),
+        "the description must not promise a preview a storeless run never gives"
+    );
+}

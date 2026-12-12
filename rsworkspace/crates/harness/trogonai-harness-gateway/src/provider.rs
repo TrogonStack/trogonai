@@ -20,7 +20,7 @@ use serde_json::Value;
 use trogonai_harness_auth::{ApiKeyValidator, ApiKeyVerdict};
 use trogonai_harness_contracts::provider::{
     Delivery, EventStream, NetworkFailure, NetworkFailureCause, ProviderAdmission, ProviderError, ProviderRequest,
-    StreamEvent, StreamProvider,
+    StreamEvent, StreamProvider, refuses_for_quota,
 };
 use trogonai_harness_host::cancel::CancelToken;
 use trogonai_harness_host::clock::{Clock, Timer};
@@ -946,10 +946,8 @@ async fn refusal(response: HttpResponse, authorization: &GatewayAuthorization) -
 
     match status {
         401 | 403 => ProviderError::Unauthorized(message),
-        429 => match ProviderError::from_upstream(status, detail) {
-            ProviderError::QuotaExhausted => ProviderError::QuotaExhausted,
-            _ => ProviderError::RateLimited { retry_after },
-        },
+        429 if refuses_for_quota(status, &detail) => ProviderError::QuotaExhausted,
+        429 => ProviderError::RateLimited { retry_after },
         400 if crate::failure::provider_rejected_request_size(&detail) => {
             ProviderError::Upstream { status: 413, message }
         }

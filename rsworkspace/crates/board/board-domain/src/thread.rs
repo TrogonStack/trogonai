@@ -1566,6 +1566,16 @@ fn validate_reaction(
 }
 
 impl ThreadState {
+    fn new_reply(&self, id: &str, actor: &str, content: &Content, labels: &Labels) -> Result<Message, ThreadError> {
+        if id.is_empty() {
+            return Err(ThreadError::Invalid("message id"));
+        }
+        if self.message(id).is_some() {
+            return Err(ThreadError::MessageExists);
+        }
+        new_message(id, actor, content, labels)
+    }
+
     pub fn decide(&self, cmd: &ThreadCommand) -> Result<Vec<ThreadEvent>, ThreadError> {
         if cmd.actor.trim().is_empty() {
             return Err(ThreadError::Invalid("actor"));
@@ -1592,6 +1602,7 @@ impl ThreadState {
                             | TaskCommand::Renew { .. }
                             | TaskCommand::Release { .. }
                             | TaskCommand::Complete { .. }
+                            | TaskCommand::CompleteWithReply { .. }
                             | TaskCommand::FinishReview { .. }
                             | TaskCommand::Fail { .. }
                             | TaskCommand::Block { epoch: Some(_), .. },
@@ -2230,19 +2241,13 @@ impl ThreadState {
                 content,
                 labels,
             } => {
-                if id.is_empty() {
-                    return Err(ThreadError::Invalid("message id"));
-                }
-                if self.message(id).is_some() {
-                    return Err(ThreadError::MessageExists);
-                }
+                let mut message = self.new_reply(id, &cmd.actor, content, labels)?;
                 if after.as_ref().is_some_and(|id| Some(id) != self.message_order.last()) {
                     return Err(ThreadError::ReplyConflict);
                 }
                 if reply_to.as_ref().is_some_and(|target| self.message(target).is_none()) {
                     return Err(ThreadError::NoMessage);
                 }
-                let mut message = new_message(id, &cmd.actor, content, labels)?;
                 message.no_sync = *no_sync;
                 message.reply_to.clone_from(reply_to);
                 snapshots.push((posted_change(), message, None));
@@ -2391,12 +2396,26 @@ impl ThreadState {
                         TaskCommand::Renew { .. }
                             | TaskCommand::Release { .. }
                             | TaskCommand::Complete { .. }
+                            | TaskCommand::CompleteWithReply { .. }
                             | TaskCommand::FinishReview { .. }
                             | TaskCommand::Fail { .. }
                             | TaskCommand::Block { epoch: Some(_), .. }
                     )
                 {
                     return Err(ThreadError::Task(crate::task::TaskError::StaleLease));
+                }
+                // Both events belong to this thread. Append them in one guarded batch,
+                // keeping the task completion last so it owns the command receipt.
+                if let TaskCommand::CompleteWithReply { id, markdown, .. } = &command {
+                    if markdown.trim().is_empty() {
+                        return Err(ThreadError::Invalid("empty task reply"));
+                    }
+                    let content = Content {
+                        markdown: markdown.clone(),
+                        ..Default::default()
+                    };
+                    let message = self.new_reply(id, &cmd.actor, &content, &Labels::new())?;
+                    snapshots.push((posted_change(), message, None));
                 }
                 for event in events {
                     let only_position = matches!(event.event.as_ref(),Some(TaskEventCase::DependencyChanged(change)) if task.completed_needs().contains(&change.dependency)==change.completed);
@@ -2414,7 +2433,9 @@ impl ThreadState {
                         Some(TaskEventCase::Completed(_) | TaskEventCase::Failed(_) | TaskEventCase::Canceled(_))
                     ) {
                         let (epoch, disposition) = match command {
-                            TaskCommand::Complete { epoch } => (epoch, WorkDisposition::ExecutionCompleted),
+                            TaskCommand::Complete { epoch } | TaskCommand::CompleteWithReply { epoch, .. } => {
+                                (epoch, WorkDisposition::ExecutionCompleted)
+                            }
                             TaskCommand::Fail { epoch, .. } => (epoch, WorkDisposition::Failed),
                             TaskCommand::Cancel => (task.attempts(), WorkDisposition::Canceled),
                             TaskCommand::FinishReview { epoch, accepted } => (

@@ -25,6 +25,11 @@ context and the per-turn test-integrity note stay in every arm.
 | audited | 3.9 KB | A prompt audit's 11 removals and rewrites: verification ritual, fixed inspection steps, one-incident rules (caller tracing, GitHub handle, release bumps), formatting prohibitions |
 | lean | 1.1 KB | [`definitions/`](definitions/): identity, boundaries, and what the final response reports |
 
+The lean files now also carry one line the measured arm did not have: make
+independent tool calls together in one step
+([#2506](https://github.com/TrogonStack/trogonai/issues/2506)). The results
+below were taken without it, and the arm has not been rerun with it.
+
 ## Tasks and models
 
 The real-repo bug-fix suite: 16 upstream bug fixes with hidden tests, run sealed

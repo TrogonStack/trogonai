@@ -24,11 +24,19 @@ permissions:
   contents: read
 
 jobs:
+  relay-install:
+    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    with:
+      # One runner per matrix leg: a routed label runs one job, so legs
+      # sharing a single runner output would leave all but the first queued.
+      # Keep count equal to the number of workspaces below.
+      jobs: |
+        install: { os: linux, count: 2 }
+
   install:
     name: pnpm lockfile (${{ matrix.workspace }})
-    # Light check: a hosted runner, so it never waits behind a Bazel verify
-    # for one of the few self-hosted slots.
-    runs-on: ubuntu-latest
+    needs: relay-install
+    runs-on: ${{ fromJSON(needs.relay-install.outputs.runners).install[strategy.job-index] }}
     strategy:
       fail-fast: false
       matrix:

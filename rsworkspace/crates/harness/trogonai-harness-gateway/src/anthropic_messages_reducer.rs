@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 use serde_json::Value;
-use trogonai_harness_contracts::provider::{RequestData, StreamEvent, ToolChoice};
+use trogonai_harness_contracts::provider::{RequestData, StreamEvent, ToolChoice, names_quota_exhaustion};
 use trogonai_harness_types::completion::ProviderCompletion;
 use trogonai_harness_types::tokens::ProviderUsage;
 use trogonai_harness_types::turn::FinishReason;
@@ -686,8 +686,14 @@ fn stream_failure(event: &Value) -> AnthropicReducerError {
             .and_then(Value::as_str)
             .unwrap_or_default()
     };
+    // A spend cap is a `rate_limit_error` told apart only by its detail code.
+    let quota = event.as_object().is_some_and(names_quota_exhaustion);
     AnthropicReducerError::Provider {
-        kind: failure_kind_for_error_type(field("type")),
+        kind: if quota {
+            StreamFailureKind::QuotaExhausted
+        } else {
+            failure_kind_for_error_type(field("type"))
+        },
         detail: match field("message") {
             "" => "the provider reported an error".to_owned(),
             message => message.to_owned(),

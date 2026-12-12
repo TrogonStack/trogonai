@@ -823,6 +823,7 @@ impl StreamDecoder {
     fn capture_classified_failure(&mut self, root: &Map<String, Value>) {
         let candidate = provider_failure_cause(root);
         let rank = |cause| match cause {
+            Some(ProviderFailureCause::QuotaExhausted) => 4,
             Some(ProviderFailureCause::NonRetryable) => 3,
             Some(ProviderFailureCause::RateLimited) => 2,
             Some(ProviderFailureCause::GatewayStreamTimeout) => 1,
@@ -884,8 +885,11 @@ impl StreamDecoder {
             provider_failure_detail: self.provider_failure_detail.clone(),
             provider_state_json,
             finish_reason: self.finish_reason.or_else(|| {
-                (self.provider_failure_cause == Some(ProviderFailureCause::NonRetryable))
-                    .then_some(FinishReason::ProviderError)
+                matches!(
+                    self.provider_failure_cause,
+                    Some(ProviderFailureCause::NonRetryable | ProviderFailureCause::QuotaExhausted)
+                )
+                .then_some(FinishReason::ProviderError)
             }),
         })
     }
@@ -1007,22 +1011,23 @@ fn failure_objects(root: &Map<String, Value>) -> Vec<&Map<String, Value>> {
 }
 
 fn provider_failure_cause(root: &Map<String, Value>) -> Option<ProviderFailureCause> {
+    if names_quota_exhaustion(root) {
+        return Some(ProviderFailureCause::QuotaExhausted);
+    }
     let objects = failure_objects(root);
     for object in &objects {
-        if names_quota_exhaustion(object)
-            || ["code", "type"].into_iter().any(|key| {
-                matches!(
-                    object.get(key).and_then(Value::as_str),
-                    Some(
-                        "invalid_request_error"
-                            | "invalid_request"
-                            | "authentication_error"
-                            | "permission_error"
-                            | "context_length_exceeded"
-                    )
+        if ["code", "type"].into_iter().any(|key| {
+            matches!(
+                object.get(key).and_then(Value::as_str),
+                Some(
+                    "invalid_request_error"
+                        | "invalid_request"
+                        | "authentication_error"
+                        | "permission_error"
+                        | "context_length_exceeded"
                 )
-            })
-        {
+            )
+        }) {
             return Some(ProviderFailureCause::NonRetryable);
         }
     }

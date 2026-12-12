@@ -751,12 +751,64 @@ fn a_sentinel_appended_by_a_gateway_after_the_last_event_is_ignored() {
 }
 
 #[test]
-fn an_empty_balance_is_reported_as_quota_and_not_as_a_bad_request() {
+fn an_empty_balance_named_only_in_prose_is_a_bad_request_that_shows_the_message() {
+    // The API gives this 400 no error code, and its docs say not to match on
+    // messages, so the turn ends on the provider's own words.
     let body = r#"{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}"#;
     let script = Script::default().answering(400, body);
     let turn = run(&spec(), &script, request(opening()));
 
-    assert!(matches!(turn.outcome, Err(ProviderError::QuotaExhausted)));
+    assert!(
+        matches!(&turn.outcome, Err(ProviderError::BadRequest(detail)) if detail.contains("credit balance is too low")),
+        "{:?}",
+        turn.outcome.err()
+    );
+}
+
+#[test]
+fn a_billing_refusal_is_reported_as_quota() {
+    let body = r#"{"type":"error","error":{"type":"billing_error","message":"Billing issue."}}"#;
+    let script = Script::default().answering(402, body);
+    let turn = run(&spec(), &script, request(opening()));
+
+    assert!(
+        matches!(turn.outcome, Err(ProviderError::QuotaExhausted)),
+        "{:?}",
+        turn.outcome.err()
+    );
+}
+
+const SPEND_CAP_CODES: [&str; 3] = [
+    "enforced_spend_limit_reached",
+    "contract_spend_limit_reached",
+    "linked_organization_spend_limit_reached",
+];
+
+fn spend_cap(code: &str) -> Value {
+    json!({"type": "error", "error": {"type": "rate_limit_error",
+           "message": "Spend limit reached.", "details": {"error_code": code}}})
+}
+
+#[test]
+fn a_spend_cap_refusal_is_reported_as_quota() {
+    for code in SPEND_CAP_CODES {
+        let script = Script::default().answering(429, spend_cap(code).to_string());
+        let turn = run(&spec(), &script, request(opening()));
+        assert!(matches!(turn.outcome, Err(ProviderError::QuotaExhausted)), "{code}");
+    }
+}
+
+#[test]
+fn a_spend_cap_reported_inside_an_open_stream_ends_as_the_http_refusal_does() {
+    for code in SPEND_CAP_CODES {
+        let script = Script::default().answering(200, sse(&[message_start(), spend_cap(code)]));
+        let turn = run(&spec(), &script, request(opening()));
+        assert!(
+            matches!(turn.outcome, Err(ProviderError::QuotaExhausted)),
+            "{code}: {:?}",
+            turn.outcome
+        );
+    }
 }
 
 #[test]

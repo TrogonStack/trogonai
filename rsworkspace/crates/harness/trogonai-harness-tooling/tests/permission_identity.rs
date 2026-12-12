@@ -29,11 +29,7 @@ fn write(content: &str) -> MutationInput {
 }
 
 fn edit(old: &str, new: &str) -> MutationInput {
-    MutationInput::Edit {
-        path: "note.txt".to_owned(),
-        old_string: old.to_owned(),
-        new_string: new.to_owned(),
-    }
+    MutationInput::edit("note.txt".to_owned(), old.to_owned(), new.to_owned())
 }
 
 /// The key a call would be remembered under, taken the way admission takes it.
