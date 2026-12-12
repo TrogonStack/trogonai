@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use futures_executor::block_on;
 use trogonai_harness_contracts::{CapturedCommandHost, PermissionMode, ToolContext};
+use trogonai_harness_host::Clock;
 use trogonai_harness_host::memory::{FixedClock, FixedTimer, MemoryFileSystem, memory_host};
 use trogonai_harness_host_native::NativeProcessSpawn;
 use trogonai_harness_permissions::command_effect::TargetOs;
@@ -39,8 +40,9 @@ fn target() -> TargetOs {
 /// Runs a command that outlasts any wait, asking to wait `yield_time_ms`.
 ///
 /// The process is real, but the timer only moves a clock, so the run's wait
-/// passes at once and the command is still running when it ends.
-fn run_waiting(yield_time_ms: u32) -> serde_json::Value {
+/// passes at once and the command is still running when it ends. Returns the
+/// result and how far the run's wait moved the clock.
+fn run_waiting(yield_time_ms: u32) -> (serde_json::Value, std::time::Duration) {
     let work = tempfile::tempdir().expect("work directory");
     let cwd = work.path().display().to_string();
     let tool = ToolContext {
@@ -65,7 +67,7 @@ fn run_waiting(yield_time_ms: u32) -> serde_json::Value {
     let runtime = Arc::new(Runtime::init(
         Some(Arc::new(NativeProcessSpawn::new())),
         Arc::new(clock.clone()),
-        Arc::new(FixedTimer::on(clock)),
+        Arc::new(FixedTimer::on(clock.clone())),
         target(),
     ));
     let input = try_decode(&serde_json::json!({
@@ -97,13 +99,19 @@ fn run_waiting(yield_time_ms: u32) -> serde_json::Value {
         None,
     ))
     .expect("the shell call answers");
+    let waited = clock.elapsed();
     block_on(runtime.shutdown());
-    serde_json::from_str(&result.body).unwrap_or_else(|error| panic!("{error}: {}", result.body))
+    let body = serde_json::from_str(&result.body).unwrap_or_else(|error| panic!("{error}: {}", result.body));
+    (body, waited)
 }
 
 #[test]
 fn a_long_run_keeps_the_wait_it_asked_for_and_says_how_to_keep_waiting() {
-    let body = run_waiting(180_000);
+    let (body, waited) = run_waiting(180_000);
+    assert!(
+        waited >= std::time::Duration::from_millis(180_000),
+        "the run waited {waited:?}"
+    );
     assert_eq!(body["state"], "running", "{body}");
     let session = body["session_id"].as_str().expect("a running command keeps a session");
     assert!(body.get("notice").is_none(), "a run's wait is not cut: {body}");
