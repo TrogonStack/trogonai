@@ -11,6 +11,7 @@ pub mod automatic_review;
 pub mod builtin_modes;
 pub mod call_target;
 pub mod capability_retrieval;
+mod clamp_policy;
 pub mod command_admission;
 pub mod command_artifact;
 pub mod command_contract;
@@ -124,6 +125,7 @@ pub use capability_retrieval::{
     Request as CapabilityRequest, RetrieveError as CapabilityRetrieveError,
     ValidationError as CapabilityValidationError, retrieve as retrieve_capabilities,
 };
+pub use clamp_policy::OutputShape;
 pub use command_admission::CommandExecutionMode;
 pub use command_contract::{
     ChildTerm, RunCommandResult, SpilledCommandResultSnapshot, command_status_from_term, format_output_with_status,
