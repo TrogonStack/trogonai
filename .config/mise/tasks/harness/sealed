@@ -120,7 +120,8 @@ def masked_paths() -> tuple[list[Path], list[Path]]:
 
 
 def seatbelt(files: list[Path], sockets: list[Path]) -> list[str]:
-    quoted = " ".join(f"(subpath {json.dumps(str(p))})" for p in [*files, *sockets])
+    # Seatbelt strings have no \u escapes, so non-ASCII stays as it is.
+    subpaths = [f"(subpath {json.dumps(str(p), ensure_ascii=False)})" for p in [*files, *sockets]]
     # Where ssh-agent listens, found again without SSH_AUTH_SOCK.
     agents = [
         r'(regex #"^/private/tmp/com\.apple\.launchd\.[^/]+/Listeners$")',
@@ -129,13 +130,13 @@ def seatbelt(files: list[Path], sockets: list[Path]) -> list[str]:
     # Denying a file does not stop a connect to a socket there.
     connects = " ".join(
         [f"(remote unix-socket {agent})" for agent in agents]
-        + [f"(remote unix-socket (subpath {json.dumps(str(p))}))" for p in [*files, *sockets]]
+        + [f"(remote unix-socket {subpath})" for subpath in subpaths]
     )
     profile = "\n".join(
         [
             "(version 1)",
             "(allow default)",
-            f"(deny file-read* file-write* {quoted} {' '.join(agents)})",
+            f"(deny file-read* file-write* {' '.join([*subpaths, *agents])})",
             f"(deny network-outbound {connects})",
             # The keychain is served by a daemon, so masking its files is not enough.
             '(deny mach-lookup (global-name "com.apple.SecurityServer")'
@@ -153,12 +154,16 @@ def bubblewrap(files: list[Path], sockets: list[Path]) -> list[str]:
     runtime = Path(f"/run/user/{os.getuid()}")
     present = [runtime / name for name in RUNTIME_CREDENTIALS if (runtime / name).exists()]
     masked = [*files, *present, *Path("/tmp").glob("ssh-*"), *sockets]
+    emptied: list[Path] = []
     for path in masked:
-        if path.is_symlink():
-            continue  # its target is in the list too
+        # A symlink's target is in the list too. A mount point made under an
+        # emptied directory would make it look readable to check_seal.
+        if path.is_symlink() or any(path.is_relative_to(parent) for parent in emptied):
+            continue
         if path.is_dir():
             if os.access(path, os.R_OK):
                 argv += ["--tmpfs", str(path)]
+                emptied.append(path)
         else:
             argv += ["--ro-bind", "/dev/null", str(path)]
     return argv
@@ -235,6 +240,18 @@ def check_mcp(prefix: list[str], env: dict[str, str], agent: str | None) -> None
     print(f"harness:sealed: MCP servers ready: {', '.join(sorted(names))}", file=sys.stderr)
 
 
+def run_command(argv: list[str], env: dict[str, str]) -> int:
+    child = subprocess.Popen(argv, env=env)
+    try:
+        # Pass it on, so the command can clean up; subprocess.run would SIGKILL.
+        signal.signal(signal.SIGTERM, lambda *_: child.terminate())
+        code = child.wait()
+    except BaseException:
+        child.kill()
+        raise
+    return code if code >= 0 else 128 - code
+
+
 def run(args: argparse.Namespace, command: list[str], home: Path) -> int:
     env = sealed_env(home, args.pass_env)
     (home / "tmp").mkdir(mode=0o700)
@@ -251,7 +268,7 @@ def run(args: argparse.Namespace, command: list[str], home: Path) -> int:
     on_path = shutil.which("trogonai-agent", path=env.get("PATH"))
     itself = command[0] if Path(command[0]).name == "trogonai-agent" else None
     check_mcp(prefix, env, args.agent or itself or on_path)
-    return subprocess.run([*prefix, *command], env=env).returncode
+    return run_command([*prefix, *command], env)
 
 
 def main(argv: list[str]) -> int:
@@ -267,15 +284,19 @@ def main(argv: list[str]) -> int:
         parser.error("name the command after `--`")
 
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    home = None
     try:
-        with tempfile.TemporaryDirectory(prefix="sealed-home-", ignore_cleanup_errors=True) as home:
-            return run(args, command, Path(home).resolve())
+        home = tempfile.mkdtemp(prefix="sealed-home-")
+        return run(args, command, Path(home).resolve())
     except SealError as error:
         print(f"harness:sealed: {error}", file=sys.stderr)
         return error.code
     except OSError as error:
         print(f"harness:sealed: {error}", file=sys.stderr)
         return 2
+    finally:
+        if home:
+            shutil.rmtree(home, ignore_errors=True)
 
 
 if __name__ == "__main__":

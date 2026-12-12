@@ -32,8 +32,7 @@ class Sealed(unittest.TestCase):
             timeout=300,
         )
 
-    def test_github_and_ssh_credentials_stay_out(self) -> None:
-        socket = self.dir / "agent.sock"
+    def start_agent(self, socket: Path) -> None:
         agent = subprocess.Popen(["ssh-agent", "-D", "-a", str(socket)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(agent.wait)
         self.addCleanup(agent.terminate)
@@ -45,6 +44,10 @@ class Sealed(unittest.TestCase):
             time.sleep(0.05)
         else:
             self.fail("ssh-agent did not start")
+
+    def test_github_and_ssh_credentials_stay_out(self) -> None:
+        socket = self.dir / "agent.sock"
+        self.start_agent(socket)
         script = (
             'echo "token=${GH_TOKEN:-none}${GITHUB_TOKEN:-none} agent=${SSH_AUTH_SOCK:-none}";'
             ' SSH_AUTH_SOCK="$1" ssh-add -l >/dev/null 2>&1; echo "ssh-add=$?";'
@@ -60,6 +63,30 @@ class Sealed(unittest.TestCase):
         if shutil.which("gh"):
             self.assertIn("gh=1", run.stdout)
         self.assertIn("helper=[]", run.stdout)
+
+    def test_a_masked_directory_may_have_any_name_and_hold_the_agent_socket(self) -> None:
+        config = self.dir / "c\u00f6nfig"
+        config.mkdir()
+        (config / "hosts.yml").write_text("secret")
+        self.start_agent(config / "agent.sock")
+        run = self.sealed(
+            "--", "cat", str(config / "hosts.yml"), GH_CONFIG_DIR=str(config), SSH_AUTH_SOCK=str(config / "agent.sock")
+        )  # fmt: skip
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertNotIn("secret", run.stdout)
+
+    def test_sigterm_stops_the_command(self) -> None:
+        ready = self.dir / "ready"
+        script = 'trap \'kill $!; exit 7\' TERM; sleep 30 & touch "$1"; wait'
+        wrapper = subprocess.Popen([sys.executable, str(SEALED), "--", "sh", "-c", script, "sh", str(ready)], cwd=self.dir)
+        self.addCleanup(wrapper.kill)
+        for _ in range(600):
+            if ready.exists():
+                break
+            time.sleep(0.05)
+        wrapper.terminate()
+        # bwrap does not forward signals; --die-with-parent kills the command.
+        self.assertEqual(wrapper.wait(timeout=20), 7 if sys.platform == "darwin" else 143)
 
     def test_a_token_cannot_be_passed_back_in(self) -> None:
         run = self.sealed("--pass-env", "GH_TOKEN", "--", "true", GH_TOKEN="ghp_fake")
