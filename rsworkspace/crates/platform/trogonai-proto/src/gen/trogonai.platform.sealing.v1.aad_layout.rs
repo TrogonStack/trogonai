@@ -15,7 +15,7 @@ pub enum AadLayout {
     AAD_LAYOUT_KV_RECORD = 2i32,
     AAD_LAYOUT_CLAIM_BLOB = 3i32,
     AAD_LAYOUT_OBJECT = 4i32,
-    /// ADR 0095 token sets, sealed by the Secrets Service under its token-set
+    /// ADR#0095 token sets, sealed by the Secrets Service under its token-set
     /// series. It is a wire value only; the whole-object opener has no token-set
     /// context.
     AAD_LAYOUT_TOKEN_SET = 5i32,
