@@ -3,13 +3,17 @@ load("@rules_rust//rust:defs.bzl", "rust_binary")
 exports_files(["trogon_dylint_lints.BUILD.bazel"])
 
 # Built only under --config=dylint, which selects the nightly toolchain with
-# rustc-dev that `extern crate rustc_driver` needs.
+# rustc-dev that `extern crate rustc_driver` needs. Any other build skips it as
+# incompatible, so `//...` stays green without a `manual` tag.
 rust_binary(
     name = "driver",
     srcs = ["driver.rs"],
     crate_name = "trogonai_dylint_driver",
     edition = "2024",
-    tags = ["manual"],
+    target_compatible_with = select({
+        "@rules_rust//rust/toolchain/channel:nightly": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
     visibility = ["//visibility:public"],
     deps = [
         "@dylint_crates//:clippy_utils",
