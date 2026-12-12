@@ -6,6 +6,9 @@ pub enum StepCommand {
     CancelOccurrence,
     DeliverEvent,
     DeadLetterEvent,
+    ImportAttachment,
+    RetryAttachment,
+    AwaitAttachment,
 }
 
 impl StepCommand {
@@ -43,6 +46,8 @@ pub struct Pending {
     pub attempt: String,
     /// Until when, in Unix milliseconds, no other worker may take the command over.
     pub lease_until_ms: u64,
+    /// The retry floor an attachment step sends to Files, when it sends one.
+    pub retry_floor: Option<u32>,
 }
 
 /// A failed step and when the lane may try it again.

@@ -57,6 +57,7 @@ pub fn decode_registration(
                 Some(WireRole::WORKLOAD_ROLE_EGRESS_PROXY) => WorkloadRole::EgressProxy,
                 Some(WireRole::WORKLOAD_ROLE_AGENT) => WorkloadRole::Agent,
                 Some(WireRole::WORKLOAD_ROLE_SUPERVISOR) => WorkloadRole::Supervisor,
+                Some(WireRole::WORKLOAD_ROLE_FILES) => WorkloadRole::Files,
                 _ => return Err(RegistrationProjectionError::Registration(RegistrationError::Binding)),
             };
             let binding = RegistrationBinding::new(

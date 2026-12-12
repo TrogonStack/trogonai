@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use board_runtime::{Store, tasks::TaskQueue};
-use board_server::{Gateway, VercelBindings, VercelHttpWakeDelivery, VercelWakeCredential, auth::TenantAuthority};
+use board_server::{
+    Gateway, VercelBindings, VercelHttpWakeDelivery, VercelSlackSources, VercelWakeCredential, auth::TenantAuthority,
+};
 use serde::Deserialize;
 use trogon_std::env::{ReadEnv, SystemEnv};
 
@@ -107,6 +109,7 @@ async fn main() -> Result<()> {
 
 async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<()> {
     let audience = required(&env, "BOARD_OIDC_AUDIENCE")?;
+    let store = store.with_tenant_id(required(&env, "BOARD_TENANT")?);
     let authority = TenantAuthority::discover(
         &required(&env, "BOARD_OIDC_ISSUER")?,
         &audience,
@@ -127,6 +130,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
     let gateway_ingress = board_server::gateway_ingress::config_from_env(&env)?;
     let slack_config = board_server::gateway_ingress::slack_config_from_env(&env)?;
     board_server::gateway_ingress::validate_slack_config(&gateway_ingress, &slack_config)?;
+    let slack_sources = VercelSlackSources::from_ingress(&gateway_ingress, &slack_config);
     if !gateway_ingress.is_empty() {
         tracing::info!(
             bindings = gateway_ingress.bindings.len(),
@@ -185,6 +189,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
                 projects,
                 users,
                 repositories,
+                slack_sources,
             };
             let url = url.parse()?;
             match wake_config {

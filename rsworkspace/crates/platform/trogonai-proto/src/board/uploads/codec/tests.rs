@@ -16,13 +16,13 @@ fn started() -> v1::UploadStarted {
             name: "report.txt".into(),
             content_type: "text/plain".into(),
             size: 4,
+            ..Default::default()
         }),
         uploader: MessageField::some(Principal {
             kind: Some(PrincipalKind::Person(Box::new(PrincipalId { value: "owner".into() }))),
         }),
         proof: vec![7; 32],
         expires_at: 1_800,
-        imported: true,
     }
 }
 

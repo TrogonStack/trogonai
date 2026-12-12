@@ -2,8 +2,8 @@
 // source: trogonai/platform/key_custody/v1alpha1/capability.proto
 
 /// A typed capability a bound key must support. The baseline is envelope
-/// wrapping; a later need adds a typed optional capability rather than widening
-/// the baseline into a provider-shaped interface (ADR#0030). Unspecified and
+/// wrapping; JWS signing is a typed optional capability rather than a widening
+/// of the baseline into a provider-shaped interface (ADR#0030). Unspecified and
 /// unknown values are invalid.
 #[allow(non_camel_case_types)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -11,6 +11,7 @@
 pub enum KeyCapability {
     KEY_CAPABILITY_UNSPECIFIED = 0i32,
     KEY_CAPABILITY_ENVELOPE_WRAPPING = 1i32,
+    KEY_CAPABILITY_JWS_SIGNING = 2i32,
 }
 impl KeyCapability {
     ///Idiomatic alias for [`Self::KEY_CAPABILITY_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -19,6 +20,9 @@ impl KeyCapability {
     ///Idiomatic alias for [`Self::KEY_CAPABILITY_ENVELOPE_WRAPPING`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const EnvelopeWrapping: Self = Self::KEY_CAPABILITY_ENVELOPE_WRAPPING;
+    ///Idiomatic alias for [`Self::KEY_CAPABILITY_JWS_SIGNING`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const JwsSigning: Self = Self::KEY_CAPABILITY_JWS_SIGNING;
 }
 impl ::core::default::Default for KeyCapability {
     fn default() -> Self {
@@ -116,6 +120,7 @@ impl ::buffa::Enumeration for KeyCapability {
         match value {
             0i32 => ::core::option::Option::Some(Self::KEY_CAPABILITY_UNSPECIFIED),
             1i32 => ::core::option::Option::Some(Self::KEY_CAPABILITY_ENVELOPE_WRAPPING),
+            2i32 => ::core::option::Option::Some(Self::KEY_CAPABILITY_JWS_SIGNING),
             _ => ::core::option::Option::None,
         }
     }
@@ -126,6 +131,7 @@ impl ::buffa::Enumeration for KeyCapability {
         match self {
             Self::KEY_CAPABILITY_UNSPECIFIED => "KEY_CAPABILITY_UNSPECIFIED",
             Self::KEY_CAPABILITY_ENVELOPE_WRAPPING => "KEY_CAPABILITY_ENVELOPE_WRAPPING",
+            Self::KEY_CAPABILITY_JWS_SIGNING => "KEY_CAPABILITY_JWS_SIGNING",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -136,10 +142,17 @@ impl ::buffa::Enumeration for KeyCapability {
             "KEY_CAPABILITY_ENVELOPE_WRAPPING" => {
                 ::core::option::Option::Some(Self::KEY_CAPABILITY_ENVELOPE_WRAPPING)
             }
+            "KEY_CAPABILITY_JWS_SIGNING" => {
+                ::core::option::Option::Some(Self::KEY_CAPABILITY_JWS_SIGNING)
+            }
             _ => ::core::option::Option::None,
         }
     }
     fn values() -> &'static [Self] {
-        &[Self::KEY_CAPABILITY_UNSPECIFIED, Self::KEY_CAPABILITY_ENVELOPE_WRAPPING]
+        &[
+            Self::KEY_CAPABILITY_UNSPECIFIED,
+            Self::KEY_CAPABILITY_ENVELOPE_WRAPPING,
+            Self::KEY_CAPABILITY_JWS_SIGNING,
+        ]
     }
 }

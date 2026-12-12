@@ -254,7 +254,7 @@ fn check_unsent_refresh_guidance(legacy: bool) {
                 endpoint: ENDPOINT.to_owned(),
                 resource: ENDPOINT.to_owned(),
                 issuer: "https://issuer.test".to_owned(),
-                client_id: "test-client".to_owned(),
+                client_id: Some("test-client".to_owned()),
                 client_secret: None,
                 access_token: trogonai_harness_types::Credential::new("expired-access").unwrap(),
                 refresh_token: Some(trogonai_harness_types::Credential::new("stored-refresh").unwrap()),
@@ -262,7 +262,7 @@ fn check_unsent_refresh_guidance(legacy: bool) {
                 token_type: "Bearer".to_owned(),
                 token_endpoint_auth_method: "none".to_owned(),
                 expires_at_ms: 0,
-                authorization_endpoint: "https://issuer.test/authorize".to_owned(),
+                authorization_endpoint: Some("https://issuer.test/authorize".to_owned()),
                 token_endpoint: "https://issuer.test/token".to_owned(),
                 revocation_endpoint: None,
             };

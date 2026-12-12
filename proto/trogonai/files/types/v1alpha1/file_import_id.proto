@@ -1,0 +1,17 @@
+edition = "2024";
+
+package trogonai.files.types.v1alpha1;
+
+import "buf/validate/validate.proto";
+
+// FileImportId names one FileImport stream. It is a UUIDv5 under the fixed
+// Files namespace over the length-prefixed encoding of the tenant account and
+// the identity fields of the ProviderFileRef, so the same provider file
+// requested again within a tenant always names the same import (ADR#0108,
+// section 2).
+message FileImportId {
+  string value = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.uuid = true
+  ];
+}

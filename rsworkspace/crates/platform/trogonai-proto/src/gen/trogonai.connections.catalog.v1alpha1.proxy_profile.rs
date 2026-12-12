@@ -659,6 +659,20 @@ pub struct ApiDestination {
         with = "::buffa::json_helpers::proto_bool"
     )]
     pub default_for_authentication: bool,
+    /// The fixed GET rules a FILE_IMPORT workload grant copies into its
+    /// authority ceiling for this binding (ADR#0109 section 4). Absent for an
+    /// ordinary Session destination.
+    ///
+    /// Field 6: `file_import_rules`
+    #[serde(
+        rename = "fileImportRules",
+        alias = "file_import_rules",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub file_import_rules: ::buffa::MessageField<
+        super::super::types::v1alpha1::HttpRequestRestrictions,
+        ::buffa::Inline<super::super::types::v1alpha1::HttpRequestRestrictions>,
+    >,
     #[serde(flatten)]
     pub authentication: ::core::option::Option<
         __buffa::oneof::api_destination::Authentication,
@@ -670,6 +684,7 @@ impl ::core::fmt::Debug for ApiDestination {
             .field("id", &self.id)
             .field("upstream", &self.upstream)
             .field("default_for_authentication", &self.default_for_authentication)
+            .field("file_import_rules", &self.file_import_rules)
             .field("authentication", &self.authentication)
             .finish()
     }
@@ -738,6 +753,14 @@ impl ::buffa::Message for ApiDestination {
             }
         }
         size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        if self.file_import_rules.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.file_import_rules.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -784,6 +807,14 @@ impl ::buffa::Message for ApiDestination {
             }
         }
         ::buffa::types::put_bool_field(5u32, self.default_for_authentication, buf);
+        if self.file_import_rules.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                6u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.file_import_rules.write_to(__cache, buf);
+        }
     }
     fn merge_field(
         &mut self,
@@ -869,6 +900,17 @@ impl ::buffa::Message for ApiDestination {
                 )?;
                 self.default_for_authentication = ::buffa::types::decode_bool(buf)?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.file_import_rules.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -880,6 +922,7 @@ impl ::buffa::Message for ApiDestination {
         self.upstream = ::buffa::MessageField::none();
         self.authentication = ::core::option::Option::None;
         self.default_for_authentication = false;
+        self.file_import_rules = ::buffa::MessageField::none();
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ApiDestination {
@@ -915,6 +958,14 @@ impl<'de> ::serde::Deserialize<'de> for ApiDestination {
                     >,
                 > = None;
                 let mut __f_default_for_authentication: ::core::option::Option<bool> = None;
+                let mut __f_file_import_rules: ::core::option::Option<
+                    ::buffa::MessageField<
+                        super::super::types::v1alpha1::HttpRequestRestrictions,
+                        ::buffa::Inline<
+                            super::super::types::v1alpha1::HttpRequestRestrictions,
+                        >,
+                    >,
+                > = None;
                 let mut __oneof_authentication: ::core::option::Option<
                     __buffa::oneof::api_destination::Authentication,
                 > = None;
@@ -960,6 +1011,19 @@ impl<'de> ::serde::Deserialize<'de> for ApiDestination {
                                 }
                                 map.next_value_seed(_S)?
                             });
+                        }
+                        "fileImportRules" | "file_import_rules" => {
+                            __f_file_import_rules = Some(
+                                map
+                                    .next_value::<
+                                        ::buffa::MessageField<
+                                            super::super::types::v1alpha1::HttpRequestRestrictions,
+                                            ::buffa::Inline<
+                                                super::super::types::v1alpha1::HttpRequestRestrictions,
+                                            >,
+                                        >,
+                                    >()?,
+                            );
                         }
                         "credentialRole" | "credential_role" => {
                             let v: ::core::option::Option<
@@ -1027,6 +1091,9 @@ impl<'de> ::serde::Deserialize<'de> for ApiDestination {
                 }
                 if let ::core::option::Option::Some(v) = __f_default_for_authentication {
                     __r.default_for_authentication = v;
+                }
+                if let ::core::option::Option::Some(v) = __f_file_import_rules {
+                    __r.file_import_rules = v;
                 }
                 __r.authentication = __oneof_authentication;
                 Ok(__r)

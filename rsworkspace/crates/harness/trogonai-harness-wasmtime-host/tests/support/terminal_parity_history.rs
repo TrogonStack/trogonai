@@ -103,7 +103,7 @@ impl HostProviderBackend for TerminalOrdinaryProvider {
         admission
             .admit()
             .map_err(|error| ProviderError::Unauthorized(error.to_string()))?;
-        let child_turn = request.messages.iter().any(|message| matches!(message, trogonai_harness_types::chat::Message::User { content, .. } if content == "ordinary child work"));
+        let child_turn = request.messages.iter().any(|message| matches!(message, trogonai_harness_types::chat::Message::User { content, .. } if crate::support::runtime_note::without_note(content) == "ordinary child work"));
         let completion = if child_turn {
             self.child_calls.fetch_add(1, Ordering::SeqCst);
             ProviderCompletion {
@@ -139,7 +139,9 @@ impl HostProviderBackend for TerminalOrdinaryProvider {
                     serde_json::json!({"command":{"message":{"send":{"id":child,"content":"ordinary child work"}}}}),
                 ))
             } else if let Some(created) = result("ordinary-create") {
-                let created: serde_json::Value = serde_json::from_str(created).expect("ordinary create outcome");
+                let created: serde_json::Value =
+                    serde_json::from_str(crate::support::runtime_note::without_note(created))
+                        .unwrap_or_else(|error| panic!("ordinary create outcome: {error}; {created:?}"));
                 let child = created["child_id"]
                     .as_str()
                     .expect("admitted ordinary child")

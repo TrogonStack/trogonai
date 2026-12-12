@@ -19,6 +19,7 @@ use trogonai_harness_types::recovery::RouteRecoveryStatus;
 use trogonai_harness_types::{ModeId, SessionId, ToolCall, ToolCallId, WebFetchProgress, WebSearchProgress};
 use trogonai_harness_workspace::StatuslineIdentityRuntime;
 
+use crate::jsonrpc::ProviderFailure;
 use crate::prompt::input::ParsedPromptInput;
 use crate::prompt::progress::in_progress;
 use crate::prompt::tool_identity_record::ToolIdentity;
@@ -165,7 +166,7 @@ pub struct AcpContext<Transport> {
     /// How the turn will end unless something changes it.
     stop_reason: StopReason,
     /// How the model provider failed the turn, when that is why it stopped.
-    provider_failure: Option<crate::jsonrpc::ProviderFailure>,
+    provider_failure: Option<ProviderFailure>,
     /// Workspace path and git branch labels for subagent status rendering.
     statusline_identity: RefCell<StatuslineIdentityRuntime>,
     /// The prompt this turn is answering, kept for recovery checkpoint retention.
@@ -418,7 +419,7 @@ impl<Transport> AcpContext<Transport> {
 
     /// How the model provider failed the turn, when that is why it stopped.
     #[must_use]
-    pub const fn provider_failure(&self) -> Option<crate::jsonrpc::ProviderFailure> {
+    pub const fn provider_failure(&self) -> Option<ProviderFailure> {
         self.provider_failure
     }
 
@@ -925,8 +926,7 @@ pub(crate) fn unannounced_tool_call_id() -> ToolCallId {
 ///
 /// Every outcome is named, so one added to the trace is decided here rather
 /// than silently reported as the model refusing.
-const fn provider_failure_of(outcome: PromptOutcome) -> Option<crate::jsonrpc::ProviderFailure> {
-    use crate::jsonrpc::ProviderFailure;
+const fn provider_failure_of(outcome: PromptOutcome) -> Option<ProviderFailure> {
     match outcome {
         PromptOutcome::HttpError => Some(ProviderFailure::HttpError),
         PromptOutcome::ProviderError => Some(ProviderFailure::ProviderError),
@@ -954,6 +954,7 @@ const fn provider_failure_of(outcome: PromptOutcome) -> Option<crate::jsonrpc::P
         | PromptOutcome::RecoveryPaused
         | PromptOutcome::RequiredVisionCallMissing
         | PromptOutcome::StepLimit
+        | PromptOutcome::TokenLimit
         | PromptOutcome::ReportDue
         | PromptOutcome::TerminalValidationRetry
         | PromptOutcome::SteeringHandoff

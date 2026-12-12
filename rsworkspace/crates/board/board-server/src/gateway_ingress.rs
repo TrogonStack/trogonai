@@ -10,8 +10,8 @@ use anyhow::{Context, Result, bail};
 use board_domain::board::{Principal, PrincipalId};
 use board_runtime::gateway_ingress::slack::{SlackExecutor, SlackSourceConfig, SlackTranslator};
 use board_runtime::gateway_ingress::{
-    GatewayFailure, GatewayIdentityResolver, GatewayIngress, GatewayIngressConfig, GatewayIngressHandle,
-    GatewayStreamBinding,
+    DEFAULT_GATEWAY_POISON_RETENTION, GatewayFailure, GatewayIdentityResolver, GatewayIngress, GatewayIngressConfig,
+    GatewayIngressHandle, GatewayStreamBinding,
 };
 use serde::Deserialize;
 use trogon_std::env::ReadEnv;
@@ -36,6 +36,7 @@ struct RawGatewayStreamBinding {
     max_deliver: Option<i64>,
     nak_delay_seconds: Option<u64>,
     delivery_id_header: Option<String>,
+    poison_retention_days: Option<u64>,
 }
 
 /// Reads and validates `BOARD_GATEWAY_INGRESS_BINDINGS`. An unset variable
@@ -71,12 +72,21 @@ pub fn config_from_json(value: &str) -> Result<GatewayIngressConfig> {
                 max_deliver: binding.max_deliver.unwrap_or(5),
                 nak_delay: Duration::from_secs(binding.nak_delay_seconds.unwrap_or(2)),
                 delivery_id_header: binding.delivery_id_header,
+                poison_retention: binding
+                    .poison_retention_days
+                    .map_or(Ok(DEFAULT_GATEWAY_POISON_RETENTION), poison_retention)?,
             })
         })
         .collect::<Result<Vec<_>>>()?;
     let config = GatewayIngressConfig { bindings };
     config.validate()?;
     Ok(config)
+}
+
+fn poison_retention(days: u64) -> Result<Duration> {
+    days.checked_mul(24 * 60 * 60)
+        .map(Duration::from_secs)
+        .context("poisonRetentionDays is too large")
 }
 
 /// Reads Slack source configuration. An unset variable is valid only when no

@@ -34,6 +34,7 @@ impl Shell {
                 input_schema: serde_json::json!({}),
                 risk: ToolRisk::Irreversible,
                 permission_target: PermissionTarget::CommandCwd,
+                permission_category: None,
             },
             captured_host,
             commands: true,

@@ -357,12 +357,52 @@ fn a_running_children_cap_is_read_where_zero_is_no_cap_and_a_negative_one_is_ref
 }
 
 #[test]
+fn a_session_token_ceiling_is_read_where_zero_is_no_ceiling_and_a_negative_one_is_refused() {
+    let settings = profile()
+        .read(&json!({ "max_session_tokens": 1500 }))
+        .expect("a token ceiling reads");
+    assert_eq!(
+        settings.max_session_tokens,
+        Some(crate::MaxSessionTokens::from_count(1500))
+    );
+    let unbounded = profile().read(&json!({ "max_session_tokens": 0 })).expect("zero reads");
+    assert_eq!(unbounded.max_session_tokens, Some(crate::MaxSessionTokens::Unbounded));
+    assert_eq!(
+        profile()
+            .read(&json!({ "max_agent_steps": 4 }))
+            .expect("a file that says nothing about tokens")
+            .max_session_tokens,
+        None
+    );
+    assert!(profile().read(&json!({ "max_session_tokens": -1 })).is_err());
+    assert!(profile().read(&json!({ "max_session_tokens": "1500" })).is_err());
+}
+
+#[test]
 fn a_child_step_cap_of_zero_is_no_cap_and_a_negative_one_is_refused() {
     let settings = profile()
         .read(&json!({ "max_subagent_steps": 0 }))
         .expect("zero means unbounded here as it does for the run");
     assert_eq!(settings.max_subagent_steps, Some(MaxAgentSteps::Unbounded));
     assert!(profile().read(&json!({ "max_subagent_steps": -1 })).is_err());
+}
+
+#[test]
+fn a_turn_token_budget_is_read_where_zero_is_no_cap_and_a_negative_one_is_refused() {
+    let settings = profile()
+        .read(&json!({ "max_turn_tokens": 200000 }))
+        .expect("a token budget reads");
+    assert_eq!(
+        settings.max_turn_tokens,
+        Some(crate::MaxTurnTokens::from_count(200_000))
+    );
+    let unbounded = profile().read(&json!({ "max_turn_tokens": 0 })).expect("zero reads");
+    assert_eq!(unbounded.max_turn_tokens, Some(crate::MaxTurnTokens::Unbounded));
+    let unstated = profile()
+        .read(&json!({ "max_agent_steps": 4 }))
+        .expect("a file that says nothing about tokens");
+    assert_eq!(unstated.max_turn_tokens, None);
+    assert!(profile().read(&json!({ "max_turn_tokens": -1 })).is_err());
 }
 
 #[test]

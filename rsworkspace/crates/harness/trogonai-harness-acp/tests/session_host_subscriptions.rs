@@ -202,6 +202,7 @@ impl Watch {
                 }),
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::default(),
+                permission_category: None,
             },
             calls: AtomicUsize::new(0),
             live: Arc::default(),

@@ -293,6 +293,7 @@ fn a_read_file_tool() -> ToolSpec {
         input_schema: serde_json::json!({"type": "object"}),
         risk: trogonai_harness_contracts::tool::ToolRisk::ReadOnly,
         permission_target: trogonai_harness_contracts::tool::PermissionTarget::default(),
+        permission_category: None,
     }
 }
 
@@ -882,8 +883,8 @@ fn leaner_shell_wire_is_smaller_without_rewriting_canonical_history() {
     assert_eq!(value["state"], "completed");
     assert_eq!(value["exit_code"], 0);
     assert_eq!(value["duration_ms"], 12);
-    assert_eq!(value["output_terminal_safe"], true);
     for key in [
+        "output_terminal_safe",
         "backend",
         "persistence",
         "error",
@@ -1315,6 +1316,7 @@ fn a_burst_of_one_read_goes_out_once_with_a_note_of_the_copies() {
                 input_schema: serde_json::json!({}),
                 permission_target: trogonai_harness_contracts::PermissionTarget::ToolName,
                 risk: trogonai_harness_contracts::ToolRisk::ReadOnly,
+                permission_category: None,
             },
         )))
         .expect("one tool");

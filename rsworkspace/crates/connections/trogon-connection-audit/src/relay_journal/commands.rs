@@ -1,4 +1,5 @@
 use trogon_decider_runtime::{Decider, Decision, Events, WritePrecondition};
+use trogonai_proto::connections::audit::v1alpha1::WorkloadUse;
 
 use super::acknowledgement::RelayAuditAcknowledgement;
 use super::event::{AcceptanceRecorded, Claimed, OwnerFenced, RelayInvocationEvent, SendIntent, Terminal};
@@ -34,6 +35,7 @@ pub struct ClaimInvocation {
     pub owner_fence: u64,
     pub restore_epoch: u64,
     pub max_acknowledged_expiry: Option<i64>,
+    pub workload: bool,
     stream_id: String,
 }
 
@@ -46,6 +48,7 @@ impl ClaimInvocation {
             owner_fence,
             restore_epoch: 0,
             max_acknowledged_expiry: None,
+            workload: false,
             stream_id,
         }
     }
@@ -59,6 +62,12 @@ impl ClaimInvocation {
     #[must_use]
     pub const fn with_max_acknowledged_expiry(mut self, max_acknowledged_expiry: i64) -> Self {
         self.max_acknowledged_expiry = Some(max_acknowledged_expiry);
+        self
+    }
+
+    #[must_use]
+    pub const fn with_workload(mut self, workload: bool) -> Self {
+        self.workload = workload;
         self
     }
 }
@@ -100,6 +109,7 @@ impl Decider for ClaimInvocation {
             owner_fence: command.owner_fence,
             restore_epoch: command.restore_epoch,
             max_acknowledged_expiry: command.max_acknowledged_expiry,
+            workload: command.workload,
         })))
     }
 }
@@ -111,6 +121,7 @@ pub struct RecordAcceptance {
     pub restore_epoch: u64,
     acknowledgement: RelayAuditAcknowledgement,
     input_rejected: bool,
+    workload_use: Option<WorkloadUse>,
     stream_id: String,
 }
 
@@ -127,6 +138,7 @@ impl RecordAcceptance {
             restore_epoch: 0,
             acknowledgement: acknowledgement.into(),
             input_rejected: false,
+            workload_use: None,
             stream_id,
         }
     }
@@ -141,6 +153,12 @@ impl RecordAcceptance {
     #[must_use]
     pub const fn with_input_rejection(mut self) -> Self {
         self.input_rejected = true;
+        self
+    }
+
+    #[must_use]
+    pub fn with_workload_use(mut self, workload_use: WorkloadUse) -> Self {
+        self.workload_use = Some(workload_use);
         self
     }
 }
@@ -192,6 +210,7 @@ impl Decider for RecordAcceptance {
             correlation_id: command.acknowledgement.correlation_id().value.clone(),
             owner_fence: command.owner_fence,
             restore_epoch: command.restore_epoch,
+            workload_use: command.workload_use.clone(),
         });
         if command.input_rejected {
             let rejected = RelayInvocationEvent::Terminal(Terminal::NotSent {

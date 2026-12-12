@@ -12,7 +12,7 @@ use std::future::Future;
 
 use trogon_decider_runtime::StreamPosition;
 use trogonai_proto::connections::types::v1alpha1::{
-    ConnectionGrantRef, HttpTransportProfile, InvocationId, ProxyBinding, ProxyBindingId,
+    ConnectionGrantRef, HttpRequestRestrictions, HttpTransportProfile, InvocationId, ProxyBinding, ProxyBindingId,
 };
 
 use super::{AcquisitionPort, AdmissionError, AdmittedInvocation, BrokerOnlyAcquisition};
@@ -22,12 +22,12 @@ use crate::journal::{
     RelayInvocationState, RelayJournal, RelayPhase, TerminalOutcome,
 };
 
-/// The immutable HTTP binding selected by Session admission.
+/// The immutable HTTP binding selected by grant admission.
 ///
 /// A request cannot replace its destination, credential role, grant, or
 /// authorization generation. The value must come from the admission result,
 /// never from request input.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AdmittedHttpBinding {
     binding: ProxyBinding,
     grant: ConnectionGrantRef,
@@ -36,6 +36,8 @@ pub struct AdmittedHttpBinding {
     grant_project: String,
     authorization_generation: u64,
     grant_expires_at: Option<i64>,
+    restrictions: Vec<HttpRequestRestrictions>,
+    workload: bool,
 }
 
 impl AdmittedHttpBinding {
@@ -94,6 +96,8 @@ impl AdmittedHttpBinding {
             grant_project,
             authorization_generation,
             grant_expires_at: None,
+            restrictions: Vec::new(),
+            workload: false,
         })
     }
 
@@ -101,6 +105,20 @@ impl AdmittedHttpBinding {
     #[must_use]
     pub const fn with_grant_expiry(mut self, grant_expires_at: i64) -> Self {
         self.grant_expires_at = Some(grant_expires_at);
+        self
+    }
+
+    /// Adds the grant's request ceiling. The transport enforces it beside the
+    /// relay's configured restrictions.
+    #[must_use]
+    pub fn with_restrictions(mut self, restrictions: Vec<HttpRequestRestrictions>) -> Self {
+        self.restrictions = restrictions;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_workload(mut self, workload: bool) -> Self {
+        self.workload = workload;
         self
     }
 
@@ -128,14 +146,17 @@ impl AdmittedHttpBinding {
         self.grant_expires_at
     }
 
-    pub fn authorize(&self, invocation: &AdmittedInvocation) -> Result<(), AdmissionError> {
-        invocation.require_http_binding(&self.binding, &self.grant)
+    pub fn restrictions(&self) -> &[HttpRequestRestrictions] {
+        &self.restrictions
     }
 
-    pub(crate) fn same_authority(&self, other: &Self) -> bool {
-        self.binding == other.binding
-            && self.grant == other.grant
-            && self.authorization_generation == other.authorization_generation
+    #[must_use]
+    pub const fn is_workload(&self) -> bool {
+        self.workload
+    }
+
+    pub fn authorize(&self, invocation: &AdmittedInvocation) -> Result<(), AdmissionError> {
+        invocation.require_http_binding(&self.binding, &self.grant)
     }
 
     pub(crate) fn journal_key(
@@ -166,6 +187,7 @@ pub enum HttpAdmissionError {
 /// A request pinned to the admitted binding, invocation, generation, and
 /// owner fence. The credential is attached only after broker acquisition.
 pub struct PinnedHttpRequest<R> {
+    binding: AdmittedHttpBinding,
     invocation_id: InvocationId,
     binding_id: ProxyBindingId,
     grant: ConnectionGrantRef,
@@ -176,6 +198,10 @@ pub struct PinnedHttpRequest<R> {
 }
 
 impl<R> PinnedHttpRequest<R> {
+    pub const fn binding(&self) -> &AdmittedHttpBinding {
+        &self.binding
+    }
+
     pub const fn invocation_id(&self) -> &InvocationId {
         &self.invocation_id
     }
@@ -221,6 +247,7 @@ impl<R: std::fmt::Debug> std::fmt::Debug for PinnedHttpRequest<R> {
 }
 
 struct RequestPin<R> {
+    binding: AdmittedHttpBinding,
     invocation_id: InvocationId,
     binding_id: ProxyBindingId,
     grant: ConnectionGrantRef,
@@ -232,6 +259,7 @@ struct RequestPin<R> {
 impl<R> RequestPin<R> {
     fn new(invocation: &AdmittedInvocation, binding: &AdmittedHttpBinding, owner_fence: u64, request: R) -> Self {
         Self {
+            binding: binding.clone(),
             invocation_id: invocation.invocation_id().clone(),
             binding_id: binding.binding_id.clone(),
             grant: binding.grant.clone(),
@@ -243,6 +271,7 @@ impl<R> RequestPin<R> {
 
     fn with_credential(self, credential: VerifiedCredential) -> PinnedHttpRequest<R> {
         PinnedHttpRequest {
+            binding: self.binding,
             invocation_id: self.invocation_id,
             binding_id: self.binding_id,
             grant: self.grant,
@@ -603,13 +632,16 @@ pub enum JournaledHttpError {
     Key(#[from] RelayInvocationKeyError),
 }
 
-/// Transport-neutral production composition for one admitted HTTP binding.
+/// Transport-neutral production composition for admitted HTTP invocations.
+///
+/// HTTP requests carry the grant-selected binding resolved from their signed
+/// context. The optional configured binding is only for non-HTTP callers.
 pub struct JournaledHttpExecutor<J, P, A, E> {
     journal: J,
     acquisition: BrokerOnlyAcquisition<P>,
     revalidator: A,
     effect: E,
-    binding: AdmittedHttpBinding,
+    binding: Option<AdmittedHttpBinding>,
     tenant: String,
 }
 
@@ -619,7 +651,7 @@ impl<J, P, A, E> JournaledHttpExecutor<J, P, A, E> {
         acquisition: BrokerOnlyAcquisition<P>,
         revalidator: A,
         effect: E,
-        binding: AdmittedHttpBinding,
+        binding: impl Into<Option<AdmittedHttpBinding>>,
         tenant: impl Into<String>,
     ) -> Result<Self, HttpAdmissionError> {
         let tenant = tenant.into();
@@ -631,7 +663,7 @@ impl<J, P, A, E> JournaledHttpExecutor<J, P, A, E> {
             acquisition,
             revalidator,
             effect,
-            binding,
+            binding: binding.into(),
             tenant,
         })
     }
@@ -652,16 +684,17 @@ impl<J, P, A, E> JournaledHttpExecutor<J, P, A, E> {
         &self.effect
     }
 
-    pub const fn binding(&self) -> &AdmittedHttpBinding {
-        &self.binding
+    pub const fn binding(&self) -> Option<&AdmittedHttpBinding> {
+        self.binding.as_ref()
     }
 
-    fn claim_command(&self, key: RelayInvocationKey, owner_fence: u64) -> ClaimInvocation {
-        let command = ClaimInvocation::new(key, self.binding.binding_id.value.as_str(), owner_fence);
-        match self.binding.grant_expires_at {
+    fn claim_command(binding: &AdmittedHttpBinding, key: RelayInvocationKey, owner_fence: u64) -> ClaimInvocation {
+        let command = ClaimInvocation::new(key, binding.binding_id.value.as_str(), owner_fence);
+        match binding.grant_expires_at {
             Some(expiry) => command.with_max_acknowledged_expiry(expiry),
             None => command,
         }
+        .with_workload(binding.is_workload())
     }
 }
 
@@ -683,17 +716,27 @@ where
         R: Send + 'static,
         E: HttpEffectPort<R>,
     {
-        if let Err(error) = self.binding.authorize(invocation) {
+        let Some(binding) = self.binding.as_ref() else {
+            return Ok(JournaledHttpOutcome::Denied(HttpInvocationDenial::Admission(
+                AdmissionError::MissingBinding,
+            )));
+        };
+        if let Err(error) = binding.authorize(invocation) {
             return Ok(JournaledHttpOutcome::Denied(HttpInvocationDenial::Admission(error)));
         }
         if owner_fence == 0 {
             return Ok(JournaledHttpOutcome::Denied(HttpInvocationDenial::InvalidOwnerFence));
         }
-        let key = self.binding.journal_key(&self.tenant, invocation.invocation_id())?;
-        if let Err(error) = self.journal.claim(self.claim_command(key.clone(), owner_fence)).await {
+        let key = binding.journal_key(&self.tenant, invocation.invocation_id())?;
+        if let Err(error) = self
+            .journal
+            .claim(Self::claim_command(binding, key.clone(), owner_fence))
+            .await
+        {
             return self.claim_failed(&key, error).await;
         }
-        self.execute_claimed_inner(invocation, request, owner_fence).await
+        self.execute_claimed_inner(invocation, request, owner_fence, binding)
+            .await
     }
 
     /// Runs an invocation whose nonce was consumed by the trusted HTTP
@@ -707,21 +750,19 @@ where
     where
         E: HttpEffectPort<super::http_admission::HttpAdmissionRequest<'request>>,
     {
-        if let Err(error) = self.binding.authorize(invocation) {
+        let binding = claimed.binding().clone();
+        if let Err(error) = binding.authorize(invocation) {
             return Ok(JournaledHttpOutcome::Denied(HttpInvocationDenial::Admission(error)));
         }
         if claimed.owner_fence() == 0 {
             return Ok(JournaledHttpOutcome::Denied(HttpInvocationDenial::InvalidOwnerFence));
         }
-        let key = self.binding.journal_key(&self.tenant, invocation.invocation_id())?;
-        if claimed.key() != &key
-            || claimed.invocation_id() != invocation.invocation_id()
-            || !claimed.binding().same_authority(&self.binding)
-        {
+        let key = binding.journal_key(&self.tenant, invocation.invocation_id())?;
+        if claimed.key() != &key || claimed.invocation_id() != invocation.invocation_id() {
             return Ok(JournaledHttpOutcome::Denied(HttpInvocationDenial::ClaimMismatch));
         }
         let owner_fence = claimed.owner_fence();
-        self.execute_claimed_inner(invocation, claimed.into_request(), owner_fence)
+        self.execute_claimed_inner(invocation, claimed.into_request(), owner_fence, &binding)
             .await
     }
 
@@ -730,14 +771,19 @@ where
         invocation: &AdmittedInvocation,
         request: R,
         owner_fence: u64,
+        binding: &AdmittedHttpBinding,
     ) -> Result<JournaledHttpOutcome, JournaledHttpError>
     where
         R: Send,
         E: HttpEffectPort<R>,
     {
-        let key = self.binding.journal_key(&self.tenant, invocation.invocation_id())?;
-        let input_rejected = self.effect.validate_request(&self.binding, &request).is_err();
+        let key = binding.journal_key(&self.tenant, invocation.invocation_id())?;
+        let input_rejected = self.effect.validate_request(binding, &request).is_err();
         let acceptance = RecordAcceptance::new(key.clone(), owner_fence, invocation.acceptance().clone());
+        let acceptance = match invocation.workload_use() {
+            Some(workload) => acceptance.with_workload_use(workload.to_audit()),
+            None => acceptance,
+        };
         let acceptance = if input_rejected {
             acceptance.with_input_rejection()
         } else {
@@ -751,7 +797,7 @@ where
             return Ok(JournaledHttpOutcome::Denied(HttpInvocationDenial::InputRejected));
         }
         let request_facts = self.effect.request_facts(&request);
-        let pin = RequestPin::new(invocation, &self.binding, owner_fence, request);
+        let pin = RequestPin::new(invocation, binding, owner_fence, request);
 
         let credential = match self.acquisition.acquire(invocation).await {
             Ok(credential) => credential,
@@ -764,10 +810,10 @@ where
 
         let revalidation = RevalidationRequest::new(
             self.tenant.clone(),
-            self.binding.grant.clone(),
+            binding.grant.clone(),
             invocation.invocation_id().clone(),
-            self.binding.binding_id.clone(),
-            self.binding.authorization_generation,
+            binding.binding_id.clone(),
+            binding.authorization_generation,
         )
         .with_request_facts(request_facts);
         let authority = match self.revalidator.revalidate(revalidation).await {
@@ -778,12 +824,12 @@ where
                 return Ok(JournaledHttpOutcome::Denied(HttpInvocationDenial::AuthorityUnavailable));
             }
         };
-        if authority.authorization_generation() != self.binding.authorization_generation {
+        if authority.authorization_generation() != binding.authorization_generation {
             self.record_not_sent(&key, owner_fence, "authorization generation was superseded")
                 .await?;
             return Ok(JournaledHttpOutcome::Denied(
                 HttpInvocationDenial::GenerationSuperseded {
-                    admitted: self.binding.authorization_generation,
+                    admitted: binding.authorization_generation,
                     live: authority.authorization_generation(),
                 },
             ));

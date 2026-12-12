@@ -143,15 +143,8 @@ impl TaskQueue<'_> {
                 .state_at::<TaskReactor, TaskReactorEvent>(board, Family::TaskReactor, "reactor")
                 .await?;
             if position == 0 {
-                let (_, cursor) = super::load::<u64>(&self.needs, &format!("v2.reactor.{board}")).await?;
-                self.reaction_transition(
-                    board,
-                    position,
-                    ReactorCursorImported {
-                        source_sequence: cursor.unwrap_or_default(),
-                    },
-                )
-                .await?;
+                self.reaction_transition(board, position, ReactorCursorImported { source_sequence: 0 })
+                    .await?;
                 continue;
             }
             if let Some(plan) = state.0.pending.as_option() {

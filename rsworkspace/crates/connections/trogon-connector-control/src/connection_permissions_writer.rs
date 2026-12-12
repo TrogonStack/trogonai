@@ -216,7 +216,7 @@ pub enum ConnectionPermissionWriteError {
     ScopeAdministrationDenied,
     #[error("custody-scope administration is unavailable: {0}")]
     ScopeAdministrationUnavailable(#[source] BoxError),
-    #[error("personal delegation requires an exact Agent subject")]
+    #[error("personal delegation requires an exact Agent or Files workload subject")]
     PersonalDelegationRequiresAgent,
     #[error("personal delegation cannot be installed by Initialize")]
     PersonalDelegationNotInstallable,
@@ -804,7 +804,13 @@ where
                     return Err(ConnectionPermissionWriteError::PersonalDelegationNotInstallable);
                 }
                 if operation == OwnerAdministrationOperation::Grant {
-                    if !matches!(subject.subject, Some(policy_subject::Subject::AgentId(_))) {
+                    let files_workload = matches!(
+                        subject.subject,
+                        Some(policy_subject::Subject::Workload(role))
+                            if role.as_known()
+                                == Some(trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole::WORKLOAD_ROLE_FILES)
+                    );
+                    if !matches!(subject.subject, Some(policy_subject::Subject::AgentId(_))) && !files_workload {
                         return Err(ConnectionPermissionWriteError::PersonalDelegationRequiresAgent);
                     }
                     if permit

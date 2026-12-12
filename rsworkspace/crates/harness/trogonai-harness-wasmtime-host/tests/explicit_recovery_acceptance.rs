@@ -118,15 +118,25 @@ impl HostProviderBackend for RecoveryProvider {
                 "The response stream was interrupted after provider tool activity with an uncertain outcome. Reconcile the existing evidence before proposing any repeat action. Do not blindly replay the tool.",
             ),
         };
-        let expected_user = match guidance {
-            Some(guidance) => format!(
-                "{PROMPT}\n\n<context-note kind=\"runtime-guidance\">\n<network_recovery>\n{guidance}\n</network_recovery>\n</context-note>"
-            ),
-            None => PROMPT.to_owned(),
-        };
+        let recovery_note = guidance.map(|guidance| {
+            format!("\n\n<context-note kind=\"runtime-guidance\">\n<network_recovery>\n{guidance}\n</network_recovery>\n</context-note>")
+        });
+        let expected_user = format!("{PROMPT}{}", recovery_note.as_deref().unwrap_or_default());
+        // The turn's step-count notes sit between the prompt and the recovery
+        // note; they are not what this test pins, so they are dropped.
+        let users: Vec<String> = users
+            .into_iter()
+            .map(|user| match &recovery_note {
+                Some(note) if user.starts_with(PROMPT) && user.ends_with(note.as_str()) => {
+                    format!("{PROMPT}{note}")
+                }
+                Some(_) => user.to_owned(),
+                None => support::runtime_note::without_note(user).to_owned(),
+            })
+            .collect();
         assert_eq!(
             users,
-            [expected_user.as_str()],
+            [expected_user],
             "provider phase={}; users={users:#?}; full messages={:#?}",
             match &self.reply {
                 Reply::Hold(_) => "initial interrupted prompt",

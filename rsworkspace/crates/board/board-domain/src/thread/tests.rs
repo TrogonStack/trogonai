@@ -494,6 +494,54 @@ fn connector_receipt_replay_rejects_forged_identity_and_content_mutation() {
 }
 
 #[test]
+fn delivered_copy_reads_a_recorded_slack_copy_from_any_connector_owner() {
+    let mut state = ThreadState::default();
+    execute(&mut state, &post()).unwrap();
+    let target = "slack-support:C0123ABC:1730000000.000001";
+    let mut cmd = command(ThreadAction::RecordConnectorDelivery {
+        message: "thr-1".into(),
+        delivery: ConnectorDelivery {
+            owner: trogonai_proto::board::v1::PrincipalId {
+                value: "connector".into(),
+            }
+            .into(),
+            target: ConnectorTarget { value: target.into() }.into(),
+            action: Some(ConnectorDeliveryActionCase::Message(Box::new(
+                v1::ConnectorMessageDelivery {
+                    external: ConnectorCopy {
+                        thread: ConnectorTarget { value: target.into() }.into(),
+                        message: "1730000000.000002".into(),
+                    }
+                    .into(),
+                    files: ConnectorFiles {
+                        status: v1::connector_files::Status::Unspecified.into(),
+                        ids: Vec::new(),
+                    }
+                    .into(),
+                },
+            ))),
+        },
+    });
+    cmd.actor = "connector".into();
+    cmd.actor_is_workload = true;
+    assert_eq!(state.connector_delivery().delivered_copy("thr-1", target), None);
+    execute(&mut state, &cmd).unwrap();
+    let copy = state
+        .connector_delivery()
+        .delivered_copy("thr-1", target)
+        .expect("the receipt is decider state");
+    assert_eq!(copy.thread().value, target);
+    assert_eq!(copy.message(), "1730000000.000002");
+    assert_eq!(
+        state
+            .connector_delivery()
+            .delivered_copy("thr-1", "slack-support:C0123ABC:1730000000.000009"),
+        None
+    );
+    assert_eq!(state.connector_delivery().delivered_copy("msg-other", target), None);
+}
+
+#[test]
 fn closing_a_claim_attempt_preserves_a_receiver_receipt_that_rejects_a_delayed_grant() {
     let mut state = ThreadState::default();
     execute(
@@ -562,115 +610,6 @@ fn redundant_observation_on_completed_dependent_preserves_revision_and_completio
     assert_eq!(before, state);
 }
 
-fn quarantined_lease() -> ThreadState {
-    let mut state = ThreadState::default();
-    execute(
-        &mut state,
-        &command(ThreadAction::CreateTask {
-            assignee: None,
-            channel: "dev".into(),
-            content: content("review"),
-            labels: Labels::new(),
-            needs: BTreeSet::new(),
-        }),
-    )
-    .unwrap();
-    execute(
-        &mut state,
-        &command(ThreadAction::Task {
-            command: TaskCommand::Claim { lease_ms: 100 },
-            now_ms: 25,
-        }),
-    )
-    .unwrap();
-    let event = ThreadEvent {
-        change: ThreadChange {
-            change: Some(
-                trogonai_proto::board::threads::v1::TaskQuarantined {
-                    prerequisite: "work".into(),
-                    batch: "batch".into(),
-                    item_index: 1,
-                }
-                .into(),
-            ),
-        }
-        .into(),
-        ..Default::default()
-    };
-    let bytes = EventEncode::encode(&event).unwrap();
-    let replay = ThreadEvent::decode(EventData::new(event.event_type().unwrap(), &bytes))
-        .unwrap()
-        .into_decoded()
-        .unwrap();
-    state.evolve(&replay).unwrap()
-}
-
-#[test]
-fn historical_quarantine_preserves_completion_and_failure_on_the_current_lease() {
-    let initial = quarantined_lease();
-    let expected = ThreadError::HistoricalRootConflict {
-        prerequisite: "work".into(),
-    };
-    for finish in [
-        TaskCommand::Complete { epoch: 1 },
-        TaskCommand::Fail {
-            epoch: 1,
-            reason: "failed".into(),
-        },
-    ] {
-        let mut state = initial.clone();
-        let renewal = command(ThreadAction::Task {
-            command: TaskCommand::Renew {
-                epoch: 1,
-                lease_ms: 100,
-            },
-            now_ms: 26,
-        });
-        assert_eq!(state.decide(&renewal).unwrap_err(), expected);
-        execute(
-            &mut state,
-            &command(ThreadAction::Task {
-                command: finish,
-                now_ms: 27,
-            }),
-        )
-        .unwrap();
-        assert_eq!(
-            state
-                .decide(&command(ThreadAction::Task {
-                    command: TaskCommand::Claim { lease_ms: 100 },
-                    now_ms: 28
-                }))
-                .unwrap_err(),
-            expected
-        );
-    }
-}
-
-#[test]
-fn expired_quarantined_task_cannot_be_claimed_again() {
-    let mut state = quarantined_lease();
-    execute(
-        &mut state,
-        &command(ThreadAction::Task {
-            command: TaskCommand::Expire { epoch: 1 },
-            now_ms: 126,
-        }),
-    )
-    .unwrap();
-    let claim = command(ThreadAction::ClaimReady {
-        if_revision: state.root().unwrap().revision,
-        lease_ms: 10,
-        now_ms: 127,
-    });
-    assert_eq!(
-        state.decide(&claim).unwrap_err(),
-        ThreadError::HistoricalRootConflict {
-            prerequisite: "work".into()
-        }
-    );
-}
-
 #[test]
 fn fence_preserves_an_applied_receipt() {
     let mut state = ThreadState::default();
@@ -686,4 +625,160 @@ fn fence_preserves_an_applied_receipt() {
         })
     );
     assert_eq!(state.decide(&reply("msg-2", "thr-1")), Err(ThreadError::TransferFenced));
+}
+
+fn connector_link(url: &str) -> ConnectorLink {
+    ConnectorLink {
+        url: url.into(),
+        message: None,
+        snapshot: Default::default(),
+        unavailable: None,
+    }
+}
+
+fn connector_links_change(links: Vec<ConnectorLink>, source_context: Option<String>) -> ThreadCommand {
+    let mut command = command(ThreadAction::ImportConnectorChange {
+        channel: "dev/tools".parse().unwrap(),
+        action: Box::new(ThreadAction::ConnectorLinks {
+            id: "thr-1".into(),
+            links,
+        }),
+        from: Some(ConnectorKey {
+            value: "generic".into(),
+        }),
+        author: ConnectorActor::default(),
+        mentioned: BTreeMap::new(),
+        source_context,
+    });
+    command.actor = "connector+generic:system".into();
+    command.actor_is_workload = true;
+    command
+}
+
+fn origin_context(state: &ThreadState) -> Option<&str> {
+    state
+        .root()?
+        .sync_import
+        .as_option()?
+        .origin
+        .as_option()?
+        .context
+        .as_deref()
+}
+
+fn event_origin_mut(event: &mut ThreadEvent) -> &mut ConnectorOrigin {
+    event
+        .message
+        .as_option_mut()
+        .unwrap()
+        .sync_import
+        .as_option_mut()
+        .unwrap()
+        .origin
+        .as_option_mut()
+        .unwrap()
+}
+
+#[test]
+fn linked_change_accepts_a_context_only_origin_update() {
+    let mut state = ThreadState::default();
+    execute(&mut state, &connector_root(Some(imported_origin()))).unwrap();
+    let link = connector_link("https://example.invalid/thread");
+    for context in ["provider-version-2", "provider-version-3"] {
+        let events = state
+            .decide(&connector_links_change(vec![link.clone()], Some(context.into())))
+            .unwrap();
+        for event in &events {
+            state = std::mem::take(&mut state).evolve(event).unwrap();
+        }
+        assert_eq!(state.root().unwrap().connector_links().len(), 1);
+        assert_eq!(state.root().unwrap().connector_links()[0], link);
+        assert_eq!(origin_context(&state), Some(context));
+    }
+}
+
+#[test]
+fn linked_change_rejects_other_origin_field_changes() {
+    let mut state = ThreadState::default();
+    execute(&mut state, &connector_root(Some(imported_origin()))).unwrap();
+    let link = connector_link("https://example.invalid/thread");
+    let events = state
+        .decide(&connector_links_change(
+            vec![link.clone()],
+            Some("provider-version-2".into()),
+        ))
+        .unwrap();
+    for event in &events {
+        state = std::mem::take(&mut state).evolve(event).unwrap();
+    }
+    let event = state
+        .decide(&connector_links_change(vec![link], Some("provider-version-3".into())))
+        .unwrap()
+        .remove(0);
+
+    let mut changed = event.clone();
+    event_origin_mut(&mut changed).channel = Some("generic:other".into());
+    assert_eq!(state.clone().evolve(&changed), Err(ThreadError::RevisionConflict));
+
+    let mut changed = event.clone();
+    event_origin_mut(&mut changed).thread = "generic:room:other".into();
+    assert_eq!(state.clone().evolve(&changed), Err(ThreadError::RevisionConflict));
+
+    let mut changed = event.clone();
+    event_origin_mut(&mut changed).message = "message/two".into();
+    assert_eq!(state.clone().evolve(&changed), Err(ThreadError::RevisionConflict));
+
+    let mut changed = event;
+    event_origin_mut(&mut changed).subthread = Some("other".into());
+    assert_eq!(state.evolve(&changed), Err(ThreadError::RevisionConflict));
+}
+
+#[test]
+fn linked_change_rejects_an_origin_appearing_or_disappearing() {
+    let link = connector_link("https://example.invalid/thread");
+
+    let mut without = ThreadState::default();
+    execute(&mut without, &connector_root(None)).unwrap();
+    let mut appeared = without
+        .decide(&connector_links_change(Vec::new(), None))
+        .unwrap()
+        .remove(0);
+    let metadata = appeared
+        .message
+        .as_option_mut()
+        .unwrap()
+        .sync_import
+        .as_option_mut()
+        .unwrap();
+    metadata.origin = Some(ConnectorOrigin {
+        context: Some("provider-version-2".into()),
+        ..imported_origin()
+    })
+    .into();
+    assert_eq!(without.evolve(&appeared), Err(ThreadError::RevisionConflict));
+
+    let mut with = ThreadState::default();
+    execute(&mut with, &connector_root(Some(imported_origin()))).unwrap();
+    let events = with
+        .decide(&connector_links_change(
+            vec![link.clone()],
+            Some("provider-version-2".into()),
+        ))
+        .unwrap();
+    for event in &events {
+        with = std::mem::take(&mut with).evolve(event).unwrap();
+    }
+    let mut disappeared = with
+        .decide(&connector_links_change(vec![link], Some("provider-version-3".into())))
+        .unwrap()
+        .remove(0);
+    disappeared
+        .message
+        .as_option_mut()
+        .unwrap()
+        .sync_import
+        .as_option_mut()
+        .unwrap()
+        .origin = Default::default();
+    assert_eq!(with.evolve(&disappeared), Err(ThreadError::RevisionConflict));
 }

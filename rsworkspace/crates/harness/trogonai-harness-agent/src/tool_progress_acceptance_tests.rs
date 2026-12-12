@@ -528,6 +528,7 @@ fn run_script_with_policy(script: Script, policy: ToolProgressPolicy) -> Journey
                 input_schema: serde_json::json!({"type":"object"}),
                 risk: trogonai_harness_contracts::ToolRisk::ReadOnly,
                 permission_target: trogonai_harness_contracts::PermissionTarget::ToolName,
+                permission_category: None,
             },
             calls: Mutex::default(),
         }))
@@ -540,6 +541,7 @@ fn run_script_with_policy(script: Script, policy: ToolProgressPolicy) -> Journey
                 input_schema: serde_json::json!({"type":"object"}),
                 risk: trogonai_harness_contracts::ToolRisk::ReadOnly,
                 permission_target: trogonai_harness_contracts::PermissionTarget::ToolName,
+                permission_category: None,
             },
         }))
         .unwrap();
@@ -733,6 +735,10 @@ fn assert_stalls_with_policy(script: Script, policy: ToolProgressPolicy) -> Jour
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn unchanged_reads_stop_despite_fresh_ids_narration_and_json_formatting() {
     let journey = assert_stalls(Script::RepeatedRead);
     assert!(
@@ -760,6 +766,10 @@ fn warnings(request: &ProviderRequest) -> usize {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_repeating_loop_is_warned_once_in_the_user_turn_before_the_limit_stops_it() {
     let journey = assert_stalls(Script::RepeatedRead);
     let limit = ToolProgressPolicy::DEFAULT.stall_limit().get();
@@ -782,6 +792,10 @@ fn a_repeating_loop_is_warned_once_in_the_user_turn_before_the_limit_stops_it() 
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_model_that_changes_course_when_warned_finishes_the_turn() {
     let journey = run_script(Script::RepeatedReadUntilWarned);
     assert_eq!(journey.rig.ended(), [TurnPresentationOutcome::Completed]);
@@ -792,6 +806,10 @@ fn a_model_that_changes_course_when_warned_finishes_the_turn() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_turn_that_keeps_finding_new_evidence_is_never_warned() {
     let journey = run_script(Script::NewFileEvidence);
     let requests = journey.provider.requests.lock().unwrap();
@@ -799,6 +817,10 @@ fn a_turn_that_keeps_finding_new_evidence_is_never_warned() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn identical_failures_stop_despite_growing_escalation_guidance() {
     let journey = assert_stalls(Script::RepeatedFailure);
     assert!(
@@ -815,6 +837,10 @@ fn identical_failures_stop_despite_growing_escalation_guidance() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_short_cycle_of_known_results_stops_with_unique_ids_and_changing_narration() {
     let journey = assert_stalls(Script::AlternatingReads);
     assert!(journey.results.len() > 2);
@@ -823,6 +849,10 @@ fn a_short_cycle_of_known_results_stops_with_unique_ids_and_changing_narration()
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn repeated_already_recorded_provider_results_stop_without_duplicate_pairs() {
     let journey = assert_stalls(Script::DuplicateProviderResult);
     assert!(journey.results.is_empty(), "provider work cannot execute locally");
@@ -830,6 +860,10 @@ fn repeated_already_recorded_provider_results_stop_without_duplicate_pairs() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn changed_read_hashes_are_progress_even_when_visible_output_stays_identical() {
     let journey = run_script(Script::ChangedReadHash);
     assert_eq!(journey.rig.ended(), [TurnPresentationOutcome::Completed]);
@@ -848,6 +882,10 @@ fn changed_read_hashes_are_progress_even_when_visible_output_stays_identical() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn materially_new_file_evidence_can_advance_beyond_the_stall_threshold() {
     let journey = run_script(Script::NewFileEvidence);
     assert_eq!(journey.rig.ended(), [TurnPresentationOutcome::Completed]);
@@ -859,6 +897,10 @@ fn materially_new_file_evidence_can_advance_beyond_the_stall_threshold() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_stalled_turn_keeps_completed_effects_pairs_and_streamed_partial_text() {
     let journey = assert_stalls(Script::EffectThenRepeatedRead);
     assert_eq!(journey.files.snapshot("/w/artifact.txt").as_deref(), Some(ARTIFACT));
@@ -878,6 +920,10 @@ fn a_stalled_turn_keeps_completed_effects_pairs_and_streamed_partial_text() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn advancing_evidence_beyond_a_tiny_tracking_budget_keeps_the_turn_going() {
     let policy = ToolProgressPolicy::default()
         .with_evidence_capacity(ProgressEvidenceCapacity::new(NonZeroUsize::new(2).unwrap()));
@@ -889,6 +935,10 @@ fn advancing_evidence_beyond_a_tiny_tracking_budget_keeps_the_turn_going() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_tiny_tracking_budget_still_stops_unchanged_reads() {
     let policy = ToolProgressPolicy::default()
         .with_evidence_capacity(ProgressEvidenceCapacity::new(NonZeroUsize::new(1).unwrap()));
@@ -896,6 +946,10 @@ fn a_tiny_tracking_budget_still_stops_unchanged_reads() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn the_same_advancing_sequence_completes_under_sufficient_configured_capacity() {
     let policy = ToolProgressPolicy::default()
         .with_stall_limit(StalledRoundLimit::new(NonZeroUsize::new(2).unwrap()))
@@ -907,6 +961,10 @@ fn the_same_advancing_sequence_completes_under_sufficient_configured_capacity() 
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn cancellation_during_the_threshold_result_preserves_prior_pairs_and_takes_precedence() {
     let journey = run_script(Script::CancelAtStall);
     assert_eq!(journey.rig.ended(), [TurnPresentationOutcome::Interrupted]);
@@ -933,6 +991,10 @@ fn cancellation_during_the_threshold_result_preserves_prior_pairs_and_takes_prec
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn equivalent_nested_json_key_orders_stop_as_unchanged_evidence() {
     let journey = assert_stalls(Script::ReorderedJson);
     let outputs = journey
@@ -950,6 +1012,10 @@ fn equivalent_nested_json_key_orders_stop_as_unchanged_evidence() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_silent_tool_called_with_new_arguments_each_round_is_progress() {
     let journey = run_script(Script::DistinctSilentProbes);
     assert_eq!(journey.rig.ended(), [TurnPresentationOutcome::Completed]);
@@ -959,6 +1025,10 @@ fn a_silent_tool_called_with_new_arguments_each_round_is_progress() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_silent_tool_called_with_the_same_arguments_each_round_stops() {
     let journey = assert_stalls(Script::RepeatedSilentProbe);
     assert!(journey.results.windows(2).all(|pair| pair[0].output == pair[1].output));
@@ -974,6 +1044,10 @@ fn steered(requests: &[ProviderRequest]) -> bool {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn steering_at_the_stall_threshold_gives_the_turn_a_fresh_allowance() {
     let journey = run_script(Script::SteeredAtTheThreshold);
     assert_eq!(journey.rig.ended(), [TurnPresentationOutcome::Completed]);
@@ -984,6 +1058,10 @@ fn steering_at_the_stall_threshold_gives_the_turn_a_fresh_allowance() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn steering_that_continues_an_answered_step_gives_the_turn_a_fresh_allowance() {
     let journey = run_script(Script::SteeredAfterAnAnswer);
     assert_eq!(journey.rig.ended(), [TurnPresentationOutcome::Completed]);
@@ -1002,6 +1080,10 @@ fn shell_results(journey: &Journey) -> Vec<trogonai_harness_tools::shell::ShellE
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn polling_a_quiet_running_command_outlasts_the_round_allowance_until_it_finishes() {
     assert!(QUIET_POLLS > ToolProgressPolicy::DEFAULT.stall_limit().get());
     let journey = run_script(Script::QuietCommandPolledUntilItFinishes);
@@ -1020,6 +1102,10 @@ fn polling_a_quiet_running_command_outlasts_the_round_allowance_until_it_finishe
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn polling_a_quiet_running_command_past_the_wait_limit_names_the_command() {
     let journey = run_script(Script::QuietCommandPolledPastTheWaitLimit);
     assert_eq!(journey.rig.ended(), [TurnPresentationOutcome::Failed]);
@@ -1049,6 +1135,10 @@ fn polling_a_quiet_running_command_past_the_wait_limit_names_the_command() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_repeated_shell_command_stops_although_its_duration_and_replay_handle_change() {
     let journey = assert_stalls(Script::RepeatedShellCommand);
     assert!(journey.results.windows(2).all(|pair| pair[0].output != pair[1].output));
@@ -1057,6 +1147,10 @@ fn a_repeated_shell_command_stops_although_its_duration_and_replay_handle_change
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_repeated_batch_larger_than_the_evidence_budget_stops() {
     assert!(OVERSIZED_BATCH > ToolProgressPolicy::DEFAULT.evidence_capacity().get());
     let journey = assert_stalls(Script::RepeatedOversizedBatch);

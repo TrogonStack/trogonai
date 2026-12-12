@@ -26,7 +26,6 @@ pub const fn view_catalog_event_kind(event: &ViewCatalogEventCase) -> &'static s
         ViewCatalogEventCase::Saved(_) => "view.saved",
         ViewCatalogEventCase::Removed(_) => "view.removed",
         ViewCatalogEventCase::PinsReplaced(_) => "view.pins_replaced",
-        ViewCatalogEventCase::Imported(_) => "view.imported",
     }
 }
 
@@ -48,7 +47,6 @@ impl EventDecode for v1::ViewCatalogEvent {
         let Some(event) = decode_event_case::<v1::ViewSaved, ViewCatalogEventCase>(&event)
             .or_else(|| decode_event_case::<v1::ViewRemoved, ViewCatalogEventCase>(&event))
             .or_else(|| decode_event_case::<v1::ViewPinsReplaced, ViewCatalogEventCase>(&event))
-            .or_else(|| decode_event_case::<v1::ViewCatalogImported, ViewCatalogEventCase>(&event))
         else {
             return Ok(EventDecodeOutcome::Skipped);
         };
@@ -110,7 +108,6 @@ fn encode_case(event: &ViewCatalogEventCase) -> Vec<u8> {
         ViewCatalogEventCase::Saved(inner) => inner.encode_to_vec(),
         ViewCatalogEventCase::Removed(inner) => inner.encode_to_vec(),
         ViewCatalogEventCase::PinsReplaced(inner) => inner.encode_to_vec(),
-        ViewCatalogEventCase::Imported(inner) => inner.encode_to_vec(),
     }
 }
 
@@ -119,7 +116,6 @@ fn case_type(event: &ViewCatalogEventCase) -> &'static str {
         ViewCatalogEventCase::Saved(_) => event_type::<v1::ViewSaved>(),
         ViewCatalogEventCase::Removed(_) => event_type::<v1::ViewRemoved>(),
         ViewCatalogEventCase::PinsReplaced(_) => event_type::<v1::ViewPinsReplaced>(),
-        ViewCatalogEventCase::Imported(_) => event_type::<v1::ViewCatalogImported>(),
     }
 }
 

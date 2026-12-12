@@ -303,7 +303,7 @@ impl Store {
 
 /// Fingerprint stored in an artifact receipt so a retried request can be recognized.
 fn request_fingerprint(request: &ArtifactRequest) -> Result<[u8; 32]> {
-    Ok(board_domain::artifact::legacy_json::request_fingerprint(request)?)
+    Ok(board_domain::artifact::digest::request_fingerprint(request)?)
 }
 
 #[cfg(test)]

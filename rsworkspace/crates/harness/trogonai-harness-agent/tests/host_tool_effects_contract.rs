@@ -152,6 +152,7 @@ fn definition(name: &str, policy: HostToolExecutionPolicy) -> HostToolDefinition
                 ToolRisk::Reversible
             },
             permission_target: PermissionTarget::ToolName,
+            permission_category: None,
         },
         approval_policy: ApprovalPolicy::Standard,
         requires_approval: true,

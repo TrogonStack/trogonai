@@ -222,6 +222,7 @@ pub fn active_session() -> ActiveSessionState {
         account_id: None,
         agent_step_limit: MaxAgentSteps::Unbounded,
         subagent_step_limit: MaxAgentSteps::Unbounded,
+        turn_tokens: trogonai_harness_config::MaxTurnTokens::Unbounded,
         max_tool_result_bytes: OutputLimit::DEFAULT,
         fast_mode: false,
         provider_routing: trogonai_harness_types::ProviderRouting::gateway_default(),

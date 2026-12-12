@@ -542,9 +542,10 @@ pub const MAX_MALFORMED_RETRIES: u32 = 2;
 
 /// The longest the runtime waits between two provider requests.
 ///
-/// It caps both the wait the runtime chooses and the one an issuer asks for, because a
-/// `Retry-After` of an hour is a server telling the runtime to stop rather than a wait
-/// anybody is willing to sit through.
+/// It caps the wait the runtime chooses, and a wait an issuer asks for on a failure
+/// that spends the prompt's requests. A rate limit's `Retry-After` is believed up to
+/// [`PAUSE_RETRY_AFTER`] instead: a provider at its concurrency limit knows when a
+/// slot frees up, and asking sooner only earns another refusal.
 pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
 
 /// The longest provider-requested wait that is still worth retrying through.
@@ -560,8 +561,9 @@ pub const PAUSE_RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
 /// A rate-limited request is refused before the provider does any work, so
 /// waiting one out spends none of the prompt's requests; this count is what
 /// bounds it instead. On the backoff schedule twenty refusals take seven
-/// minutes or more, which outlasts a per-minute window many times over; a
-/// provider still refusing after that is telling the person to come back later.
+/// minutes or more, and longer when the provider names a longer wait, which
+/// outlasts a per-minute window many times over; a provider still refusing
+/// after that is telling the person to come back later.
 pub const MAX_RATE_LIMIT_RETRIES: u32 = 20;
 
 /// Past this much total recovery time, billable retries throttle to once a
@@ -613,6 +615,22 @@ pub const WORKSPACE_MAX_TIMEOUT: Duration = Duration::from_millis(30_000);
 
 /// What a person is told when a turn used up every step it was allowed.
 pub const DEFAULT_STEP_LIMIT_NOTICE: &str = "Agent step limit reached; continue with a follow-up prompt if needed.";
+
+/// What a person is told when a turn's replies used every token its budget
+/// allows, given that budget.
+#[must_use]
+pub fn token_limit_notice(budget: u64) -> String {
+    format!("Stopped: this turn used its token budget ({budget} tokens).")
+}
+
+/// What a person is told when the session's replies and tools had spent every
+/// token its ceiling allows, given what it spent and the ceiling.
+#[must_use]
+pub fn session_token_limit_notice(spent: u64, ceiling: u64) -> String {
+    format!(
+        "Stopped: this session reached its token ceiling (spent {spent} of {ceiling} tokens). Raise max_session_tokens or start a new session."
+    )
+}
 
 /// What a step-limited model is told on the step it spends summarizing.
 ///

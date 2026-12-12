@@ -1,4 +1,15 @@
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
 load("//.config/bazel:rust.bzl", "workspace_crate")
+
+cargo_build_script(
+    name = "trogonai-harness-agent_bs",
+    crate_root = "build.rs",
+    srcs = [
+        "build.rs",
+        "build/constants.rs",
+    ],
+    edition = "2024",
+)
 
 filegroup(
     name = "portable_journal_fixtures",
@@ -19,6 +30,7 @@ filegroup(
 )
 
 workspace_crate(
+    build_script = ":trogonai-harness-agent_bs",
     compile_data = ["tests/fixtures/**"],
     data = ["tests/fixtures/**"],
     integration_tests = {
@@ -74,7 +86,8 @@ workspace_crate(
         # trogonai_harness_tool_roles::test_components::register_file_tools. Bazel
         # does not build those components (`mise run harness:components` does,
         # with cargo), so they cannot run under Bazel. Under `cargo test` they
-        # run against them and fail naming `mise run harness:components`.
+        # run against them, and are ignored, naming `mise run harness:components`,
+        # when those are not built.
         "--skip",
         "permission_ladder::tests::a_default_mode_write_file_with_no_rule_or_grant_is_admitted_without_a_person",
         "--skip",

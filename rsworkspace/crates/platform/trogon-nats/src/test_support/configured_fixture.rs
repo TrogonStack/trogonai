@@ -23,6 +23,8 @@ use crate::{NatsAuth, NatsConfig, NatsTls, connect_once};
 use super::{CONNECT_TIMEOUT, ConfiguredFixtureStartupError, NATS_CLIENT_PORT, NATS_IMAGE_TAG, TestServer, image};
 
 const LABEL: &str = "trogonai.fixture";
+#[cfg(unix)]
+const DEFAULT_DOCKER_HOST: &str = "unix:///var/run/docker.sock";
 
 struct PasswordEnvironmentValue {
     password: SecretString,
@@ -302,9 +304,12 @@ pub(super) async fn ownership(
 
 #[cfg(unix)]
 fn local_docker_configuration() -> Result<(), ConfiguredFixtureError> {
-    let host = SystemEnv
-        .var("DOCKER_HOST")
-        .map_err(|_| ConfiguredFixtureError::Configuration)?;
+    // Bazel runs tests with an empty environment, so an unset variable means the
+    // default socket testcontainers itself falls back to.
+    let host = match SystemEnv.var_os("DOCKER_HOST") {
+        None => DEFAULT_DOCKER_HOST.to_owned(),
+        Some(host) => host.into_string().map_err(|_| ConfiguredFixtureError::Configuration)?,
+    };
     let socket = host
         .strip_prefix("unix://")
         .map(std::path::Path::new)

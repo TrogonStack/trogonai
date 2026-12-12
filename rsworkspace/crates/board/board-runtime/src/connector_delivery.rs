@@ -18,7 +18,7 @@ use crate::{
     Store,
     access::{AccessError, Caller},
     connector_authorization::owner,
-    connector_claims::ClaimedLocation,
+    connector_claims::ConnectorClaims,
     thread_revision::is_revision_conflict,
 };
 
@@ -119,6 +119,31 @@ pub struct ConnectorCopyRecord {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub files: Option<Option<Vec<String>>>,
+}
+
+/// A sync key the caller registered and may sync in the message's channel.
+struct SyncedKey {
+    key: ConnectorKey,
+    /// The key was registered for Slack, so its message copies are Slack timestamps.
+    slack: bool,
+}
+
+impl SyncedKey {
+    fn as_str(&self) -> &str {
+        self.key.as_str()
+    }
+}
+
+/// A Slack message timestamp, such as `1730000000.000001`.
+fn slack_timestamp(value: &str) -> bool {
+    value.split_once('.').is_some_and(|(seconds, fraction)| {
+        (1..=16).contains(&seconds.len())
+            && fraction.len() == 6
+            && seconds
+                .bytes()
+                .chain(fraction.bytes())
+                .all(|byte| byte.is_ascii_digit())
+    })
 }
 
 fn files(input: ConnectorFilesInput) -> Result<ConnectorFiles> {
@@ -412,7 +437,7 @@ impl Store {
         board: &str,
         caller: &Caller,
         id: &str,
-    ) -> Result<(String, ThreadState, ChannelPath, Vec<ConnectorKey>)> {
+    ) -> Result<(String, ThreadState, ChannelPath, Vec<SyncedKey>)> {
         let found = Box::pin(self.retained_delivery_state(board, caller, id)).await?;
         ensure!(
             found.1.root().is_some_and(|root| !root.is_deleted())
@@ -427,7 +452,7 @@ impl Store {
         board: &str,
         caller: &Caller,
         id: &str,
-    ) -> Result<(String, ThreadState, ChannelPath, Vec<ConnectorKey>)> {
+    ) -> Result<(String, ThreadState, ChannelPath, Vec<SyncedKey>)> {
         owner(caller)?;
         ensure!(
             crate::valid_id(id, "thr-") || crate::valid_id(id, "msg-"),
@@ -451,8 +476,13 @@ impl Store {
             .sync()
             .iter()
             .filter(|entry| caller.can_sync(&board_state, &channel, &entry.key))
-            .map(|entry| ConnectorKey::try_from(entry.key.clone()))
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            .map(|entry| {
+                Ok(SyncedKey {
+                    key: ConnectorKey::try_from(entry.key.clone())?,
+                    slack: entry.platform == crate::constants::SLACK_SYNC_PLATFORM,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
         ensure!(!keys.is_empty(), AccessError::Denied);
         Ok((root, state, channel, keys))
     }
@@ -462,7 +492,7 @@ impl Store {
         root: &str,
         state: &ThreadState,
         channel: ChannelPath,
-        keys: &[ConnectorKey],
+        keys: &[SyncedKey],
     ) -> Result<ConnectorThreadLink> {
         let owner = trogonai_proto::board::v1::PrincipalId {
             value: owner(caller)?.as_str().to_owned(),
@@ -519,7 +549,7 @@ impl Store {
         caller: &Caller,
         state: &ThreadState,
         id: &str,
-        keys: &[ConnectorKey],
+        keys: &[SyncedKey],
     ) -> Result<BTreeMap<String, ConnectorCopyRecord>> {
         let owner = trogonai_proto::board::v1::PrincipalId {
             value: owner(caller)?.as_str().to_owned(),
@@ -612,22 +642,22 @@ impl Store {
         input: ConnectorReceiptInput,
     ) -> Result<ConnectorReceiptOutcome> {
         let (id, delivery) = delivery(caller, input)?;
-        let mut claimed = Vec::new();
+        let mut claims = ConnectorClaims::default();
         let outcome =
-            Box::pin(self.record_connector_receipt_attempts(board, caller, &id, &delivery, &mut claimed)).await;
-        Box::pin(self.settle_connector_claims(board, caller, &claimed, &outcome)).await;
+            Box::pin(self.record_connector_receipt_attempts(board, caller, &id, &delivery, &mut claims)).await;
+        Box::pin(self.settle_connector_claims(board, caller, &claims, &outcome)).await;
         outcome
     }
 
-    /// Retries the receipt on revision conflicts, collecting in `claimed` every location it newly
-    /// reserved in any attempt.
+    /// Retries the receipt on revision conflicts, collecting in `claims` every location it claimed
+    /// alone in any attempt.
     async fn record_connector_receipt_attempts(
         &self,
         board: &str,
         caller: &Caller,
         id: &str,
         delivery: &ConnectorDelivery,
-        claimed: &mut Vec<ClaimedLocation>,
+        claims: &mut ConnectorClaims,
     ) -> Result<ConnectorReceiptOutcome> {
         for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
             let (root, _, channel, keys) = self.delivery_state(board, caller, id).await?;
@@ -650,6 +680,12 @@ impl Store {
                     None
                 }
             };
+            if let Some(ConnectorDeliveryActionCase::Message(delivered)) = delivery.action()
+                && let Some(external) = delivered.external.as_option()
+                && keys.iter().any(|key| key.slack && key.as_str() == delivery.key())
+            {
+                ensure!(slack_timestamp(external.message()), ConnectorDeliveryError::Invalid);
+            }
             if let Some(ConnectorDeliveryActionCase::Message(delivered)) = delivery.action()
                 && let Some(external) = delivered.external.as_option()
                 && let Some(primary) = Self::delivery_copies(caller, state, id, &keys)?.get(delivery.target().as_str())
@@ -678,7 +714,7 @@ impl Store {
             };
             self.authorize_connector(board, caller, &view.channel, key.as_str())
                 .await?;
-            Box::pin(self.reserve_connector_locations(board, caller, &key, &events, claimed)).await?;
+            Box::pin(self.reserve_connector_locations(board, caller, &key, &events, claims)).await?;
             #[cfg(test)]
             crate::connector_claims::commit_pause_test_hook::wait(&root).await;
             match Box::pin(self.commit_thread(board, &command, &seen)).await {

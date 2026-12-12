@@ -108,6 +108,10 @@ fn partial_content_filter_output_does_not_become_success_or_a_retry() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn content_filter_cannot_dispatch_a_local_call_from_its_failed_completion() {
     let mut rig = Rig::new();
     // Nothing runs: the tools only have to be there to be called.
@@ -198,6 +202,10 @@ fn recognized_other_without_calls_keeps_its_explicit_nonblank_answer_policy() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn recognized_other_with_calls_is_refused_without_dispatch_or_retry() {
     let mut rig = Rig::new();
     // Nothing runs: the tools only have to be there to be called.
@@ -320,6 +328,10 @@ fn an_empty_limited_provider_replay_keeps_the_explanation_in_durable_history() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_cut_off_local_call_is_resent_without_entering_history_or_running() {
     let mut rig = Rig::new();
     // Nothing runs: the tools only have to be there to be called.
@@ -711,6 +723,68 @@ fn a_turn_that_fails_at_its_limit_still_fails_with_its_tools_offered_to_the_end(
     assert!(rig.traced().contains("step_limit_reached"), "{}", rig.traced());
 }
 
+/// `event`, reporting that its reply used `input` input and 100 output tokens.
+fn using_tokens(mut event: StreamEvent, input: u64) -> StreamEvent {
+    if let StreamEvent::Finished(completion) = &mut event {
+        completion.usage = trogonai_harness_types::ProviderUsage {
+            input_tokens: Some(input),
+            output_tokens: Some(100),
+            ..Default::default()
+        };
+    }
+    event
+}
+
+/// A step of provider-executed tool work whose reply used 700 tokens.
+fn costly_provider_step(id: &str) -> Vec<StreamEvent> {
+    provider_step(id)
+        .into_iter()
+        .map(|event| using_tokens(event, 600))
+        .collect()
+}
+
+fn costly_tool_work() -> Vec<Vec<StreamEvent>> {
+    vec![
+        costly_provider_step("p-1"),
+        costly_provider_step("p-2"),
+        costly_provider_step("p-3"),
+    ]
+}
+
+#[test]
+fn a_turn_stops_once_its_replies_have_used_the_token_budget() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.turn_tokens = trogonai_harness_config::MaxTurnTokens::from_count(1000);
+    let provider = Finishing::with(costly_tool_work());
+
+    run_offering_tools(&rig, &config, &provider);
+
+    assert_eq!(
+        provider.requests.lock().unwrap().len(),
+        2,
+        "700 tokens leave room for a second reply, 1400 leave none for a third"
+    );
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    let notice = crate::constants::token_limit_notice(1000);
+    assert!(rig.said.text().contains(&notice), "{}", rig.said.text());
+    assert!(!rig.said.text().contains(SENTINEL));
+    assert!(rig.traced().contains("outcome_kind=token_limit"), "{}", rig.traced());
+}
+
+#[test]
+fn a_turn_without_a_token_budget_runs_on_whatever_its_replies_use() {
+    let rig = Rig::new();
+    let config = a_config();
+    let provider = Finishing::with(costly_tool_work());
+
+    run_offering_tools(&rig, &config, &provider);
+
+    assert_eq!(provider.requests.lock().unwrap().len(), 4);
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+    assert!(!rig.traced().contains("outcome_kind=token_limit"), "{}", rig.traced());
+}
+
 #[test]
 fn a_subagent_that_calls_a_tool_when_its_report_is_due_ends_saying_so() {
     let rig = Rig::new();
@@ -945,5 +1019,52 @@ fn an_empty_answer_on_the_last_step_completes_without_asking_what_it_did() {
     run_offering_tools(&rig, &config, &provider);
 
     assert_eq!(provider.requests.lock().unwrap().len(), 2, "no step is left to ask in");
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+}
+
+/// `event`, reporting that its reply used 1200 tokens, more than a 1000-token budget.
+fn over_budget(event: StreamEvent) -> StreamEvent {
+    using_tokens(event, 1100)
+}
+
+#[test]
+fn a_failed_reply_that_spends_the_token_budget_is_not_retried() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.turn_tokens = trogonai_harness_config::MaxTurnTokens::from_count(1000);
+    let provider = Finishing::with(vec![
+        vec![over_budget(finished(None, FinishReason::ProviderError))],
+        vec![finished(Some(SENTINEL), FinishReason::Stop)],
+    ]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    assert_eq!(
+        provider.requests.lock().unwrap().len(),
+        1,
+        "no recovery request past the budget"
+    );
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(rig.traced().contains("outcome_kind=token_limit"), "{}", rig.traced());
+}
+
+#[test]
+fn an_empty_answer_that_spends_the_token_budget_completes_without_asking_what_it_did() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.turn_tokens = trogonai_harness_config::MaxTurnTokens::from_count(1000);
+    let provider = Finishing::with(vec![
+        provider_step("p-1"),
+        vec![over_budget(finished(None, FinishReason::Stop))],
+        vec![finished(Some(ACCOUNT), FinishReason::Stop)],
+    ]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    assert_eq!(
+        provider.requests.lock().unwrap().len(),
+        2,
+        "no budget is left to ask in"
+    );
     assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
 }

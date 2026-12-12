@@ -23,6 +23,7 @@ pub mod mutation;
 pub mod pattern;
 pub mod permission;
 mod permission_mode;
+mod permission_name;
 pub mod presentation;
 pub mod provider;
 pub mod read_tool_result;
@@ -80,7 +81,7 @@ pub use mutation::{
 pub use pattern::{DirectoryTreePattern, GlobPattern};
 pub use permission::{
     AllowAll, DenialReason, DenyingRule, PermissionAction, PermissionDecision, PermissionGate, PermissionMode,
-    RuleDecision, SessionGrant, ToolAdvertisement,
+    PermissionName, PermissionSubject, RuleDecision, SessionGrant, ToolAdvertisement,
 };
 pub use presentation::{CallPresentation, LabelArgKind};
 pub use provider::{

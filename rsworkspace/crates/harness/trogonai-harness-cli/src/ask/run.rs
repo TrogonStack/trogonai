@@ -675,7 +675,9 @@ impl RunEnding<'_> {
         if self.auth_failed || self.error_code.is_some_and(is_credential_failure) {
             return AskExit::Auth;
         }
-        if self.stop == Some(PromptOutcome::StepLimit) {
+        // A spent token budget ends the turn the way a spent step budget
+        // does, so a script reads both as the same exit.
+        if matches!(self.stop, Some(PromptOutcome::StepLimit | PromptOutcome::TokenLimit)) {
             return AskExit::StepLimit;
         }
         if self.stop == Some(PromptOutcome::ContractUnmet) {
@@ -1052,8 +1054,15 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     pub(crate) run_clock: Option<trogonai_harness_agent::run_clock::RunClock>,
     /// The cap on one turn of a child session, beside the run's own.
     pub(crate) subagent_step_limit: MaxAgentSteps,
+    /// How many tokens the replies of one turn may use, a child's as well.
+    pub(crate) turn_tokens: trogonai_harness_config::MaxTurnTokens,
     /// How many children of the root may run a turn at once.
     pub(crate) running_subagent_limit: trogonai_harness_config::MaxRunningSubagents,
+    /// How many tokens the session may spend across all its turns.
+    pub(crate) session_tokens: trogonai_harness_config::MaxSessionTokens,
+    /// What the session has spent, seeded on first use from the reply usage a
+    /// resumed session already persisted.
+    pub(crate) tokens_spent: std::cell::OnceCell<trogonai_harness_agent::session_spend::SessionTokens>,
     /// Whether a child may ask for a git worktree of its own.
     pub(crate) subagent_worktrees: bool,
     /// Whether the agent keeps notes for its later sessions in the project.
@@ -1305,7 +1314,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             agent_step_limit: MaxAgentSteps::default(),
             run_clock: None,
             subagent_step_limit: trogonai_harness_config::DEFAULT_SUBAGENT_STEPS,
+            turn_tokens: trogonai_harness_config::MaxTurnTokens::Unbounded,
             running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
+            session_tokens: trogonai_harness_config::MaxSessionTokens::Unbounded,
+            tokens_spent: std::cell::OnceCell::new(),
             subagent_worktrees: true,
             project_notes: false,
             session_history: false,
@@ -2992,7 +3004,9 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         ctx.agent_step_limit = startup.agent_step_limit;
         ctx.run_clock = options.time_limit.map(|time| time.on_host_clock(ctx.clock.elapsed()));
         ctx.subagent_step_limit = startup.subagent_step_limit;
+        ctx.turn_tokens = startup.turn_tokens;
         ctx.running_subagent_limit = startup.running_subagent_limit;
+        ctx.session_tokens = startup.session_tokens;
         ctx.subagent_worktrees = startup.subagent_worktrees;
         ctx.project_notes = startup.project_notes;
         ctx.session_history = startup.session_history;
@@ -3658,6 +3672,8 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
     };
     config.advertised_tools_json = gateway_tools_json;
     config.steps = StepBudget::of(ctx.agent_step_limit);
+    config.turn_tokens = ctx.turn_tokens;
+    config.session_tokens = ctx.session_tokens;
     config.run_clock = ctx.run_clock;
     config.settings.result_limit = OutputLimit {
         max_bytes: ctx.max_tool_result_bytes,

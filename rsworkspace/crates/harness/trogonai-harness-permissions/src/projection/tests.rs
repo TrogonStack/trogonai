@@ -11,6 +11,7 @@ fn spec(name: &str) -> ToolSpec {
         input_schema: serde_json::json!({}),
         permission_target: PermissionTarget::default(),
         risk: ToolRisk::ReadOnly,
+        permission_category: None,
     }
 }
 
@@ -100,4 +101,15 @@ fn yolo_advertises_what_the_rules_deny() {
     let projection = projection(&[("bash", "*", PermissionAction::Deny)]);
     assert!(projection.advertises(&spec("run_command"), PermissionMode::Yolo));
     assert!(!projection.advertises(&spec("run_command"), PermissionMode::Auto));
+}
+
+#[test]
+fn a_tool_that_declares_a_category_is_hidden_by_that_category_s_denial() {
+    let projection = projection(&[("edit", "*", PermissionAction::Deny)]);
+    let declared = ToolSpec {
+        permission_category: Some(PermissionName::new("edit")),
+        ..spec("write")
+    };
+    assert!(!projection.advertises(&declared, PermissionMode::Auto));
+    assert!(projection.advertises(&spec("write"), PermissionMode::Auto));
 }

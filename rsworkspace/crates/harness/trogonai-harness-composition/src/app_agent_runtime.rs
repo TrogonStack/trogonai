@@ -13,7 +13,6 @@ use trogonai_harness_agent::tool_presentation::ToolActionDescriber;
 use trogonai_harness_agent::turn_execution::{TurnExecutionError, TurnRun, TurnRunSeams, run_prompt};
 use trogonai_harness_auth::CatalogAccess;
 use trogonai_harness_config::PromptPolicy;
-use trogonai_harness_contracts::mutation::is_mutation_tool;
 use trogonai_harness_gateway::model_catalog::{
     CatalogFailure, CatalogLoader, CatalogOutcome, CatalogRequest, CatalogSource, CatalogView, model_ids,
 };
@@ -290,7 +289,7 @@ fn format_tool_action(
         Err(error) => return error.to_string(),
     }
 
-    if is_mutation_tool(name) {
+    if tool.file_mutation().is_some() {
         let presentation = tool.presentation();
         return format_tool_action_value(
             state_label(&presentation, state),

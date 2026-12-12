@@ -113,6 +113,7 @@ impl Effect {
                 input_schema: json!({"type":"object","properties":{"value":{"type":"string"}},"required":["value"]}),
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::default(),
+                permission_category: None,
             },
             calls: AtomicUsize::new(0),
             live: Arc::new(AtomicUsize::new(0)),

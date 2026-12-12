@@ -101,6 +101,7 @@ fn profile(port: u16, placement: Placement) -> ProxyProfile {
             .into(),
             default_for_authentication: true,
             authentication: Some(ApiDestinationAuthentication::CredentialRole(Box::new(role()))),
+            file_import_rules: MessageField::none(),
         }],
         transport_profile: HttpTransportProfile::HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1.into(),
         ..Default::default()
@@ -261,7 +262,7 @@ async fn bearer_injection_preserves_the_signed_request() {
     let headers = signed_headers(body, &[("x-end-to-end", "kept")]);
     let request = request("POST", "/v1/issues?limit=1", &headers, body);
 
-    let response = effect.dispatch(request, &credential).await.unwrap();
+    let response = effect.dispatch(&binding(port), request, &credential).await.unwrap();
 
     assert_eq!(response.status(), 200);
     assert_eq!(response.body(), b"ok");
@@ -294,7 +295,7 @@ async fn basic_injection_uses_the_released_pair() {
     let headers = signed_headers(b"", &[]);
     let request = request("GET", "/resource", &headers, b"");
 
-    let response = effect.dispatch(request, &credential).await.unwrap();
+    let response = effect.dispatch(&binding(port), request, &credential).await.unwrap();
 
     assert_eq!(response.status(), 200);
     let captured = String::from_utf8(captured.recv().unwrap()).unwrap();
@@ -316,7 +317,7 @@ async fn reviewed_header_injection_uses_its_prefix() {
     let headers = signed_headers(b"", &[]);
     let request = request("GET", "/resource", &headers, b"");
 
-    let response = effect.dispatch(request, &credential).await.unwrap();
+    let response = effect.dispatch(&binding(port), request, &credential).await.unwrap();
 
     assert_eq!(response.status(), 200);
     let captured = String::from_utf8(captured.recv().unwrap()).unwrap();
@@ -337,7 +338,7 @@ async fn caller_supplied_injection_target_is_refused() {
     let headers = signed_headers(b"", &[("x-api-key", "caller")]);
     let request = request("GET", "/resource", &headers, b"");
 
-    let error = effect.prepare_request(&request).unwrap_err();
+    let error = effect.prepare_request(&binding(port), &request).unwrap_err();
 
     assert!(matches!(
         error,
@@ -350,8 +351,8 @@ async fn caller_supplied_injection_target_is_refused() {
 #[test]
 fn material_must_match_the_reviewed_placement() {
     let effect = effect(9, Placement::Bearer(Box::default()));
-    assert_eq!(effect.binding().binding_id().value, "binding-1");
-    assert!(effect.profile().transport_profile.as_known().is_some());
+    assert_eq!(binding(9).binding_id().value, "binding-1");
+    assert!(effect.profiles.contains_key("binding-1"));
     assert!(effect.transport().limits().max_request_content > 0);
     let credential = credential(CredentialMaterial::Basic {
         username: Zeroizing::new(b"user".to_vec()),
@@ -359,9 +360,11 @@ fn material_must_match_the_reviewed_placement() {
     });
     let headers = signed_headers(b"", &[]);
     let request = request("GET", "/resource", &headers, b"");
-    let prepared = effect.prepare_request(&request).unwrap();
+    let prepared = effect.prepare_request(&binding(9), &request).unwrap();
 
-    let error = effect.inject_credential(&prepared, &credential).unwrap_err();
+    let error = effect
+        .inject_credential(&binding(9), &prepared, &credential)
+        .unwrap_err();
 
     assert!(matches!(error, HttpEffectError::CredentialPlacement));
 }
@@ -399,6 +402,112 @@ fn response_policy_fails_closed_at_construction() {
     )
     .unwrap_err();
     assert!(matches!(error, HttpEffectError::UnsupportedResponsePolicy));
+}
+
+#[test]
+fn response_policy_applies_only_to_the_binding_that_requires_it() {
+    let linear_binding = AdmittedHttpBinding::new(
+        ProxyBinding {
+            binding_id: ProxyBindingId {
+                value: "linear-binding".to_owned(),
+            }
+            .into(),
+            relay_origin: "http://relay.fixture".to_owned(),
+            upstream: EgressHost {
+                host: "api.linear.app".to_owned(),
+                port: 443,
+            }
+            .into(),
+            credential_role: role().into(),
+            api_destination_id: ApiDestinationId {
+                value: "linear-api".to_owned(),
+            }
+            .into(),
+            transport_profile: HttpTransportProfile::HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1.into(),
+        },
+        grant_ref(),
+        1,
+    )
+    .unwrap();
+    let other_binding = AdmittedHttpBinding::new(
+        ProxyBinding {
+            binding_id: ProxyBindingId {
+                value: "other-binding".to_owned(),
+            }
+            .into(),
+            relay_origin: "http://relay.fixture".to_owned(),
+            upstream: EgressHost {
+                host: "api.example.invalid".to_owned(),
+                port: 443,
+            }
+            .into(),
+            credential_role: role().into(),
+            api_destination_id: ApiDestinationId {
+                value: "other-api".to_owned(),
+            }
+            .into(),
+            transport_profile: HttpTransportProfile::HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1.into(),
+        },
+        grant_ref(),
+        1,
+    )
+    .unwrap();
+    let mut linear_profile = profile(443, Placement::Bearer(Box::default()));
+    linear_profile.api_destinations = vec![ApiDestination {
+        id: ApiDestinationId {
+            value: "linear-api".to_owned(),
+        }
+        .into(),
+        upstream: linear_binding.binding().upstream.clone(),
+        default_for_authentication: true,
+        authentication: Some(ApiDestinationAuthentication::CredentialRole(Box::new(role()))),
+        file_import_rules: MessageField::none(),
+    }];
+    linear_profile.response_policy = ResponsePolicyRef {
+        policy_id: ResponsePolicyId {
+            value: LINEAR_RESPONSE_POLICY_ID.to_owned(),
+        }
+        .into(),
+        policy_digest: Digest {
+            algorithm: "sha256".to_owned(),
+            value: LINEAR_RESPONSE_POLICY_SHA256.to_vec(),
+        }
+        .into(),
+    }
+    .into();
+    let mut other_profile = profile(443, Placement::Bearer(Box::default()));
+    other_profile.api_destinations = vec![ApiDestination {
+        id: ApiDestinationId {
+            value: "other-api".to_owned(),
+        }
+        .into(),
+        upstream: other_binding.binding().upstream.clone(),
+        default_for_authentication: false,
+        authentication: Some(ApiDestinationAuthentication::CredentialRole(Box::new(role()))),
+        file_import_rules: MessageField::none(),
+    }];
+    let effect = HttpEffect::for_binding_profiles(
+        vec![
+            HttpEffectBinding::new(linear_binding.binding().clone(), linear_profile)
+                .with_response_policy(LinearResponsePolicy::pinned()),
+            HttpEffectBinding::new(other_binding.binding().clone(), other_profile),
+        ],
+        Vec::new(),
+        EgressPolicy::loopback_fixture(),
+        TransportLimits::platform(),
+        Arc::new(ConcurrencyBudget::default()),
+    )
+    .unwrap();
+    let headers = signed_headers(b"", &[]);
+
+    effect
+        .validate_request(&other_binding, &request("GET", "/v1/resources", &headers, b""))
+        .expect("the Linear policy must not apply to another binding");
+    assert!(
+        effect
+            .validate_request(&linear_binding, &request("GET", "/v1/resources", &headers, b""))
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -445,7 +554,7 @@ async fn pinned_linear_policy_rejects_encoded_echo_in_a_filtered_header() {
 
     let credential = credential(CredentialMaterial::AccessCredential(Zeroizing::new(material.to_vec())));
     let error = effect
-        .dispatch(request("POST", "/graphql", &headers, body), &credential)
+        .dispatch(&binding, request("POST", "/graphql", &headers, body), &credential)
         .await
         .unwrap_err();
     let rejection = effect.response_rejection(&error).unwrap();
@@ -506,7 +615,7 @@ async fn credential_echoes_fail_the_effect() {
     let headers = signed_headers(b"", &[]);
     let request = request("GET", "/resource", &headers, b"");
 
-    let error = effect.dispatch(request, &credential).await.unwrap_err();
+    let error = effect.dispatch(&binding(port), request, &credential).await.unwrap_err();
 
     assert!(matches!(
         error,
@@ -534,8 +643,9 @@ async fn grant_expiry_bounds_dispatch_before_any_network_call() {
     let headers = signed_headers(b"", &[]);
     let request = request("GET", "/resource", &headers, b"");
 
-    let error = effect.dispatch(request, &credential).await.unwrap_err();
+    let error = effect.dispatch(&binding(port), request, &credential).await.unwrap_err();
 
     assert!(matches!(error, HttpEffectError::DeadlineExceeded));
     drop(server);
 }
+use buffa::MessageField;

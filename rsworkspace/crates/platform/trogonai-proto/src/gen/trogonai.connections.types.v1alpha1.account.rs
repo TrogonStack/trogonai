@@ -1002,3 +1002,243 @@ pub const __PROVIDER_ACCOUNT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::
     from_json: ::buffa::type_registry::any_from_json::<ProviderAccount>,
     is_wkt: false,
 };
+/// The provider account a Files provider ref names, and the account a
+/// workload grant records. It is the receiving Slack team or GitHub App
+/// installation, never a caller-selected value (ADR#0109 section 3). The
+/// connector's release decides which arm a connection uses.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize)]
+#[serde(default)]
+pub struct ProviderAccountRef {
+    #[serde(flatten)]
+    pub account: ::core::option::Option<__buffa::oneof::provider_account_ref::Account>,
+}
+impl ::core::fmt::Debug for ProviderAccountRef {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("ProviderAccountRef").field("account", &self.account).finish()
+    }
+}
+impl ProviderAccountRef {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.connections.types.v1alpha1.ProviderAccountRef";
+}
+::buffa::impl_default_instance!(ProviderAccountRef);
+impl ::buffa::MessageName for ProviderAccountRef {
+    const PACKAGE: &'static str = "trogonai.connections.types.v1alpha1";
+    const NAME: &'static str = "ProviderAccountRef";
+    const FULL_NAME: &'static str = "trogonai.connections.types.v1alpha1.ProviderAccountRef";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.connections.types.v1alpha1.ProviderAccountRef";
+}
+impl ::buffa::Message for ProviderAccountRef {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if let ::core::option::Option::Some(ref v) = self.account {
+            match v {
+                __buffa::oneof::provider_account_ref::Account::SlackTeamId(x) => {
+                    size += 1u64 + ::buffa::types::string_encoded_len(x) as u64;
+                }
+                __buffa::oneof::provider_account_ref::Account::GithubInstallationId(
+                    v,
+                ) => {
+                    size += 1u64 + ::buffa::types::uint64_encoded_len(*v) as u64;
+                }
+            }
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if let ::core::option::Option::Some(ref v) = self.account {
+            match v {
+                __buffa::oneof::provider_account_ref::Account::SlackTeamId(x) => {
+                    ::buffa::types::put_string_field(1u32, x, buf);
+                }
+                __buffa::oneof::provider_account_ref::Account::GithubInstallationId(
+                    x,
+                ) => {
+                    ::buffa::types::put_uint64_field(2u32, *x, buf);
+                }
+            }
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                self.account = ::core::option::Option::Some(
+                    __buffa::oneof::provider_account_ref::Account::SlackTeamId(
+                        ::buffa::types::decode_string(buf)?,
+                    ),
+                );
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.account = ::core::option::Option::Some(
+                    __buffa::oneof::provider_account_ref::Account::GithubInstallationId(
+                        ::buffa::types::decode_uint64(buf)?,
+                    ),
+                );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.account = ::core::option::Option::None;
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ProviderAccountRef {
+    fn deserialize<D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        struct _V;
+        impl<'de> ::serde::de::Visitor<'de> for _V {
+            type Value = ProviderAccountRef;
+            fn expecting(
+                &self,
+                f: &mut ::core::fmt::Formatter<'_>,
+            ) -> ::core::fmt::Result {
+                f.write_str("struct ProviderAccountRef")
+            }
+            #[allow(clippy::field_reassign_with_default)]
+            fn visit_map<A: ::serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> ::core::result::Result<ProviderAccountRef, A::Error> {
+                let mut __oneof_account: ::core::option::Option<
+                    __buffa::oneof::provider_account_ref::Account,
+                > = None;
+                while let Some(key) = map.next_key::<::buffa::alloc::string::String>()? {
+                    match key.as_str() {
+                        "slackTeamId" | "slack_team_id" => {
+                            let v: ::core::option::Option<
+                                ::buffa::alloc::string::String,
+                            > = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            ::buffa::alloc::string::String,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_account.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'account'",
+                                        ),
+                                    );
+                                }
+                                __oneof_account = Some(
+                                    __buffa::oneof::provider_account_ref::Account::SlackTeamId(
+                                        v,
+                                    ),
+                                );
+                            }
+                        }
+                        "githubInstallationId" | "github_installation_id" => {
+                            struct _DeserSeed;
+                            impl<'de> ::serde::de::DeserializeSeed<'de> for _DeserSeed {
+                                type Value = u64;
+                                fn deserialize<D: ::serde::Deserializer<'de>>(
+                                    self,
+                                    d: D,
+                                ) -> ::core::result::Result<u64, D::Error> {
+                                    ::buffa::json_helpers::uint64::deserialize(d)
+                                }
+                            }
+                            let v: ::core::option::Option<u64> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(_DeserSeed),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_account.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'account'",
+                                        ),
+                                    );
+                                }
+                                __oneof_account = Some(
+                                    __buffa::oneof::provider_account_ref::Account::GithubInstallationId(
+                                        v,
+                                    ),
+                                );
+                            }
+                        }
+                        _ => {
+                            map.next_value::<::serde::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                let mut __r = <ProviderAccountRef as ::core::default::Default>::default();
+                __r.account = __oneof_account;
+                Ok(__r)
+            }
+        }
+        d.deserialize_map(_V)
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for ProviderAccountRef {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __PROVIDER_ACCOUNT_REF_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.connections.types.v1alpha1.ProviderAccountRef",
+    to_json: ::buffa::type_registry::any_to_json::<ProviderAccountRef>,
+    from_json: ::buffa::type_registry::any_from_json::<ProviderAccountRef>,
+    is_wkt: false,
+};
+pub mod provider_account_ref {
+    #[allow(unused_imports)]
+    use super::*;
+    #[doc(inline)]
+    pub use super::__buffa::oneof::provider_account_ref::Account;
+    #[doc(inline)]
+    pub use super::__buffa::view::oneof::provider_account_ref::Account as AccountView;
+}

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum GrantRemoval {
     Github {
         selector: Box<GithubGrant>,
-        legacy_workload: Option<PrincipalId>,
+        repository_workload: Option<PrincipalId>,
     },
     Exact(Grantee),
     VercelProject(String),
@@ -28,10 +28,10 @@ impl GrantRemoval {
             (
                 Self::Github {
                     selector,
-                    legacy_workload: Some(legacy_workload),
+                    repository_workload: Some(repository_workload),
                 },
                 Grantee::Individual(Principal::Workload(candidate)),
-            ) => !selector.is_narrowed() && legacy_workload == candidate,
+            ) => !selector.is_narrowed() && repository_workload == candidate,
             (Self::VercelProject(project), Grantee::Individual(Principal::Workload(id))) => {
                 project_workload(id.as_str()).is_some_and(|(candidate, _)| candidate == project)
             }

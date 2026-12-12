@@ -339,7 +339,7 @@ impl HostProviderBackend for Provider {
         if support::automatic_review::is_review(&request) {
             return Ok(support::automatic_review::cautious_verdict());
         }
-        let completed = request.messages.iter().any(|message| matches!(message, trogonai_harness_types::chat::Message::ToolResult { content, .. } if content.as_str() == RESULT));
+        let completed = request.messages.iter().any(|message| matches!(message, trogonai_harness_types::chat::Message::ToolResult { content, .. } if support::runtime_note::without_note(content) == RESULT));
         self.0.requests.lock().unwrap().push(request);
         let completion = if completed {
             ProviderCompletion {
@@ -1048,7 +1048,7 @@ async fn durable_remote_lifecycle(kill_acceptor: bool, artifact: &Path) {
     {
         let requests = fresh.activity.requests.lock().unwrap();
         assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].messages.iter().filter(|message| matches!(message, trogonai_harness_types::chat::Message::ToolResult { content, .. } if content.as_str() == RESULT)).count(), 1);
+        assert_eq!(requests[0].messages.iter().filter(|message| matches!(message, trogonai_harness_types::chat::Message::ToolResult { content, .. } if support::runtime_note::without_note(content) == RESULT)).count(), 1);
     }
     assert!(
         inbox.pending().await.unwrap().is_empty(),

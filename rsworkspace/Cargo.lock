@@ -1520,6 +1520,7 @@ dependencies = [
  "opentelemetry",
  "serde",
  "serde_json",
+ "testcontainers-modules",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
@@ -1593,6 +1594,7 @@ dependencies = [
  "board-server",
  "connectrpc",
  "heck",
+ "jsonschema",
  "prost 0.14.3",
  "prost-types 0.14.3",
  "rmcp",
@@ -1600,6 +1602,7 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
  "tempfile",
+ "testcontainers-modules",
  "tokio",
  "trogon-std",
  "ulid",
@@ -1615,6 +1618,7 @@ dependencies = [
  "base64 0.23.1",
  "board-domain",
  "buffa",
+ "buffa-types",
  "chrono",
  "futures-util",
  "getrandom 0.4.3",
@@ -1628,13 +1632,18 @@ dependencies = [
  "sha2 0.11.1",
  "subtle",
  "tempfile",
+ "testcontainers-modules",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
  "trogon-audit",
  "trogon-decider",
  "trogon-decider-nats",
+ "trogon-decider-nats-server",
  "trogon-decider-runtime",
+ "trogon-files-domain",
+ "trogon-files-service",
+ "trogon-identity-types",
  "trogon-nats",
  "trogon-scheduler",
  "trogon-scheduler-domain",
@@ -1685,6 +1694,7 @@ dependencies = [
  "sfv",
  "sha2 0.11.1",
  "tempfile",
+ "testcontainers-modules",
  "tokio",
  "tokio-util",
  "tracing",
@@ -12647,6 +12657,55 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-files-domain"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "chrono",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon-decider",
+ "trogon-decider-runtime",
+ "trogonai-proto",
+ "uuid",
+]
+
+[[package]]
+name = "trogon-files-service"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "buffa",
+ "buffa-types",
+ "bytes",
+ "chrono",
+ "clap",
+ "futures",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "trogon-decider",
+ "trogon-decider-nats",
+ "trogon-decider-nats-server",
+ "trogon-decider-runtime",
+ "trogon-files-domain",
+ "trogon-files-service",
+ "trogon-identity-types",
+ "trogon-nats",
+ "trogon-std",
+ "trogonai-proto",
+ "uuid",
+]
+
+[[package]]
 name = "trogon-gateway"
 version = "0.1.0"
 dependencies = [
@@ -12806,6 +12865,7 @@ dependencies = [
  "trogon-key-management",
  "trogon-key-management-openbao",
  "trogon-nats",
+ "trogon-sealing",
  "trogon-std",
  "trogonai-proto",
  "wiremock",
@@ -14861,6 +14921,20 @@ dependencies = [
  "trogon-scheduler-domain",
  "trogonai-proto",
  "wit-bindgen 0.63.0",
+]
+
+[[package]]
+name = "trogon-sealing"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "buffa",
+ "hex",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon-key-management",
+ "trogonai-proto",
+ "zeroize",
 ]
 
 [[package]]

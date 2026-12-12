@@ -26,5 +26,10 @@ pub mod reservation_event {
                 super::super::super::super::__buffa::view::TransferClaimSettledView<'a>,
             >,
         ),
+        Shared(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::SharedView<'a>,
+            >,
+        ),
     }
 }

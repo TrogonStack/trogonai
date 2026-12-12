@@ -17,7 +17,7 @@ emojis = { workspace = true }
 trogon-decider = { workspace = true }
 trogon-decider-runtime = { workspace = true }
 trogon-scheduler-domain = { workspace = true }
-trogonai-proto = { workspace = true, features = ["board", "board-issues", "tenants"] }
+trogonai-proto = { workspace = true, features = ["board", "board-issues", "files", "tenants"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

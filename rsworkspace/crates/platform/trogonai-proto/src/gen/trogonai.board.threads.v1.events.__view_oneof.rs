@@ -83,9 +83,19 @@ pub mod thread_change {
                 super::super::super::super::__buffa::view::TransferFenceDeclinedView<'a>,
             >,
         ),
-        TaskQuarantined(
+        AttachmentLinked(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::__buffa::view::TaskQuarantinedView<'a>,
+                super::super::super::super::__buffa::view::AttachmentLinkedView<'a>,
+            >,
+        ),
+        AttachmentUnavailable(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::AttachmentUnavailableView<'a>,
+            >,
+        ),
+        AttachmentRetried(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::AttachmentRetriedView<'a>,
             >,
         ),
     }

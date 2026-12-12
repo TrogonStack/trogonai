@@ -309,6 +309,8 @@ impl StreamObserver for ToolAnnouncements<'_, '_> {
 pub struct AttemptLoopSeams<'a, 'guard, 'trace, 'rows, 'surface, 'acct, 'clock> {
     /// Keeps completed replies even when recovery consumes their answers.
     pub usage: Option<&'a dyn crate::runtime_deps::UsageTally>,
+    /// The session's tally, which each accepted reply is added to as well.
+    pub session_spent: Option<&'a crate::session_spend::SessionTokens>,
     /// Numbers each actual reply independently of tool-step retries.
     pub completed_reply_count: &'a mut u64,
     /// Binds each reply receipt to its tool step.
@@ -451,6 +453,9 @@ pub enum AttemptLoopEnd {
     Refused(Box<RefusedAttempt>),
     /// The turn is over, however it ended.
     Over,
+    /// A recovery request was due, but the turn's token budget or the session's
+    /// token ceiling was already used up, so it was not sent.
+    TokenBudgetSpent,
     /// Steering cut the reply short, and the turn goes on with what it said.
     Steered {
         /// What the reply had said before it was cut short.
@@ -563,6 +568,16 @@ pub async fn run_attempt_loop(
 
     loop {
         if std::mem::take(&mut reopen_stream) {
+            // A reply earlier in this step may have used the rest of the
+            // budget; another request would spend past it.
+            let session_spent = seams
+                .session_spent
+                .map_or(0, crate::session_spend::SessionTokens::spent);
+            if !turn.config.turn_tokens.allows_more(seams.state.reply_tokens_spent)
+                || !turn.config.session_tokens.allows_more(session_spent)
+            {
+                return Ok(AttemptLoopEnd::TokenBudgetSpent);
+            }
             seams.stream.begin_recovery_attempt();
         }
 
@@ -910,6 +925,15 @@ pub async fn run_attempt_loop(
                 .checked_add(1)
                 .ok_or(crate::runtime_deps::UsagePersistenceError::Unavailable)?;
             *seams.completed_reply_count = count;
+            let usage = settled.completion.usage;
+            seams.state.reply_tokens_spent = seams
+                .state
+                .reply_tokens_spent
+                .saturating_add(usage.input_tokens.unwrap_or(0))
+                .saturating_add(usage.output_tokens.unwrap_or(0));
+            if let Some(session) = seams.session_spent {
+                session.add(usage);
+            }
             if let Some(tally) = seams.usage {
                 tally
                     .report_reply_usage(
@@ -919,7 +943,7 @@ pub async fn run_attempt_loop(
                             reply: NonZeroU64::new(count)
                                 .ok_or(crate::runtime_deps::UsagePersistenceError::Unavailable)?,
                         },
-                        settled.completion.usage,
+                        usage,
                     )
                     .await?;
                 if let Some(provider) = settled.completion.served_provider.clone() {

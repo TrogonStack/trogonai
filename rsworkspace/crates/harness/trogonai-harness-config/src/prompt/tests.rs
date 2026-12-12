@@ -73,7 +73,7 @@ fn scoped() -> PromptPolicy {
 }
 
 #[test]
-fn a_turn_runs_under_its_models_variant_before_its_familys() {
+fn a_turn_runs_under_its_model_variant_before_its_family_variant() {
     let policy = scoped();
 
     let exact = policy.for_route(&ProviderId::Gateway, &model("anthropic/claude-opus-5-5"));

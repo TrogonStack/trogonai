@@ -1,0 +1,383 @@
+{
+  "templates": {
+    "workload_use": {
+      "type": "trogonai.connections.audit.v1alpha1.WorkloadUse",
+      "payload": {
+        "grantRef": {
+          "grantId": {
+            "value": "grant"
+          },
+          "resourceParent": {
+            "projectId": {
+              "value": "files-project"
+            }
+          }
+        },
+        "principal": {
+          "spiffeId": "spiffe://example.test/files/replica-1",
+          "tenant": "tenant_1",
+          "project": "project_1",
+          "role": 4
+        },
+        "purpose": 1,
+        "fileImportId": {
+          "value": "00000000-0000-5000-8000-000000000001"
+        },
+        "providerAccount": {
+          "slackTeamId": "T123"
+        }
+      }
+    },
+    "workload_http_audit": {
+      "type": "trogonai.connections.audit.v1alpha1.ConnectionAuditFact",
+      "payload": {
+        "connectionRef": {
+          "connectionId": {
+            "value": "connection"
+          },
+          "configurationDigest": {
+            "algorithm": "sha256",
+            "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+          },
+          "connectorReleaseRef": {
+            "releaseId": {
+              "value": "release"
+            },
+            "definitionDigest": {
+              "algorithm": "sha256",
+              "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+            },
+            "resourceParent": {
+              "connectorId": {
+                "value": "connector"
+              }
+            }
+          },
+          "resourceParent": {
+            "projectId": {
+              "value": "project"
+            }
+          }
+        },
+        "tenant": {
+          "value": "tenant"
+        },
+        "principal": {
+          "value": "spiffe://example.test/files/replica-1"
+        },
+        "invocationId": {
+          "value": "invocation"
+        },
+        "occurredAt": "2026-11-06T20:00:00Z",
+        "workload": {
+          "grantRef": {
+            "grantId": {
+              "value": "grant"
+            },
+            "resourceParent": {
+              "projectId": {
+                "value": "files-project"
+              }
+            }
+          },
+          "principal": {
+            "spiffeId": "spiffe://example.test/files/replica-1",
+            "tenant": "tenant_1",
+            "project": "project_1",
+            "role": 4
+          },
+          "purpose": 1,
+          "fileImportId": {
+            "value": "00000000-0000-5000-8000-000000000001"
+          },
+          "providerAccount": {
+            "slackTeamId": "T123"
+          }
+        },
+        "permitRef": {
+          "kind": 6,
+          "subject": {
+            "workload": 4
+          },
+          "streamRevision": "1"
+        },
+        "accepted": {
+          "requestBytes": "0"
+        },
+        "proxyBindingId": {
+          "value": "binding"
+        },
+        "mode": 3,
+        "authorizationGeneration": "1"
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "Files workload use is valid",
+      "template": "workload_use"
+    },
+    {
+      "name": "anonymous Files workload use is valid",
+      "template": "workload_use",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/providerAccount"
+        }
+      ]
+    },
+    {
+      "name": "GitHub Files workload use is valid",
+      "template": "workload_use",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/providerAccount",
+          "value": {
+            "githubInstallationId": "123"
+          }
+        }
+      ]
+    },
+    {
+      "name": "workload use requires the Files role",
+      "template": "workload_use",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/principal/role",
+          "value": 1
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "workload_use.files_file_import",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "workload use requires FILE_IMPORT purpose",
+      "template": "workload_use",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/purpose",
+          "value": 0
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "enum.not_in",
+          "fieldPath": [
+            {
+              "fieldName": "purpose"
+            }
+          ]
+        },
+        {
+          "ruleId": "workload_use.files_file_import",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "workload use requires file import attribution",
+      "template": "workload_use",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/fileImportId"
+        }
+      ],
+      "violations": [
+        "required field trogonai.connections.audit.v1alpha1.WorkloadUse.file_import_id not set"
+      ]
+    },
+    {
+      "name": "workload use rejects an invalid GitHub provider account",
+      "template": "workload_use",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/providerAccount",
+          "value": {
+            "githubInstallationId": "0"
+          }
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "uint64.gt",
+          "fieldPath": [
+            {
+              "fieldName": "provider_account"
+            },
+            {
+              "fieldName": "github_installation_id"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Files workload HTTP audit is valid",
+      "template": "workload_http_audit"
+    },
+    {
+      "name": "delegated Files workload HTTP audit is valid",
+      "template": "workload_http_audit",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/delegation",
+          "value": {
+            "owner": {
+              "value": "person-1"
+            },
+            "delegatingPermitRef": {
+              "kind": 6,
+              "subject": {
+                "workload": 4
+              },
+              "streamRevision": "1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "delegated Files workload audit must name the admitting permit",
+      "template": "workload_http_audit",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/delegation",
+          "value": {
+            "owner": {
+              "value": "person-1"
+            },
+            "delegatingPermitRef": {
+              "kind": 6,
+              "subject": {
+                "workload": 4
+              },
+              "streamRevision": "2"
+            }
+          }
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "connection_audit_fact.delegation_names_the_admitting_permit",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "workload HTTP audit requires a use mode",
+      "template": "workload_http_audit",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/mode"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "connection_audit_fact.granted_mode",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "workload HTTP audit requires an authorization generation",
+      "template": "workload_http_audit",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/authorizationGeneration"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "connection_audit_fact.granted_mode",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "workload HTTP proxy audit requires a binding",
+      "template": "workload_http_audit",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/proxyBindingId"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "connection_audit_fact.proxy_binding",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "workload MCP mode cannot carry HTTP proxy provenance",
+      "template": "workload_http_audit",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mode",
+          "value": 4
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "connection_audit_fact.proxy_binding",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "workload audit rejects MCP binding provenance",
+      "template": "workload_http_audit",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/mcpBindingId",
+          "value": {
+            "value": "mcp_binding"
+          }
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "connection_audit_fact.mcp_binding",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "workload audit rejects MCP tool attribution",
+      "template": "workload_http_audit",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/mcpTool",
+          "value": {
+            "value": "search"
+          }
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "connection_audit_fact.mcp_tool_mode",
+          "fieldPath": []
+        }
+      ]
+    }
+  ]
+}

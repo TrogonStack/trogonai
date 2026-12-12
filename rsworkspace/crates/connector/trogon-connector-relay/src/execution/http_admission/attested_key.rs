@@ -6,6 +6,57 @@ use serde_json::Value;
 use trogon_aauth_verify::jwk_thumbprint;
 use trogonai_proto::connections::types::v1alpha1::Digest;
 
+/// The attested confirmation keys a relay can use, indexed by their grant
+/// thumbprints. A request's grant selects the key; the caller never does.
+#[derive(Clone, Debug)]
+pub struct ConfirmationKeyring {
+    keys: Vec<AttestedConfirmationKey>,
+}
+
+impl ConfirmationKeyring {
+    pub fn new(keys: Vec<AttestedConfirmationKey>) -> Result<Self, ConfirmationKeyringError> {
+        if keys.is_empty() {
+            return Err(ConfirmationKeyringError::Empty);
+        }
+        for (index, key) in keys.iter().enumerate() {
+            if keys[..index].iter().any(|seen| seen.key_id == key.key_id) {
+                return Err(ConfirmationKeyringError::Duplicate);
+            }
+        }
+        Ok(Self { keys })
+    }
+
+    pub fn from_public_jwks(jwks: &[Value]) -> Result<Self, ConfirmationKeyringError> {
+        let keys = jwks
+            .iter()
+            .map(AttestedConfirmationKey::from_public_jwk)
+            .collect::<Result<Vec<_>, _>>()?;
+        Self::new(keys)
+    }
+
+    #[must_use]
+    pub fn key_for(&self, thumbprint: &Digest) -> Option<&AttestedConfirmationKey> {
+        if thumbprint.algorithm != "sha256" || thumbprint.value.len() != 32 {
+            return None;
+        }
+        self.keys.iter().find(|key| {
+            URL_SAFE_NO_PAD
+                .decode(key.key_id())
+                .is_ok_and(|decoded| decoded == thumbprint.value)
+        })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ConfirmationKeyringError {
+    #[error("at least one confirmation key is required")]
+    Empty,
+    #[error("confirmation keys must have distinct key ids")]
+    Duplicate,
+    #[error(transparent)]
+    AttestedKey(#[from] AttestedKeyError),
+}
+
 #[derive(Serialize)]
 struct PublicJwk {
     crv: &'static str,

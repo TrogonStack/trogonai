@@ -29,16 +29,20 @@ pub mod __buffa {
         pub mod oneof {
             #[allow(unused_imports)]
             use super::*;
+            include!("trogonai.connections.grants.v1alpha1.grant.__view_oneof.rs");
             include!("trogonai.connections.grants.v1alpha1.events.__view_oneof.rs");
         }
     }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
+        include!("trogonai.connections.grants.v1alpha1.grant.__oneof.rs");
         include!("trogonai.connections.grants.v1alpha1.events.__oneof.rs");
     }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
+        reg.register_json_any(super::__SESSION_ATTEMPT_HOLDER_JSON_ANY);
+        reg.register_json_any(super::__WORKLOAD_HOLDER_JSON_ANY);
         reg.register_json_any(super::__CONNECTION_GRANT_TERMS_JSON_ANY);
         reg.register_json_any(super::__PREPARE_CONNECTION_GRANT_JSON_ANY);
         reg.register_json_any(super::__ACTIVATE_CONNECTION_GRANT_JSON_ANY);
@@ -66,6 +70,14 @@ pub mod __buffa {
         reg.register_json_any(super::__CONNECTION_GRANT_NOT_ORPHANED_ERROR_JSON_ANY);
     }
 }
+#[doc(inline)]
+pub use self::__buffa::view::SessionAttemptHolderView;
+#[doc(inline)]
+pub use self::__buffa::view::SessionAttemptHolderOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::WorkloadHolderView;
+#[doc(inline)]
+pub use self::__buffa::view::WorkloadHolderOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::ConnectionGrantTermsView;
 #[doc(inline)]

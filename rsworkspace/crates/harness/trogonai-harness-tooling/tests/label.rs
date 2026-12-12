@@ -7,9 +7,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::json;
+use trogonai_harness_contracts::mutation::MutationInput;
 use trogonai_harness_contracts::{
-    CallPresentation, CommandCompatibility, LabelArgKind, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome,
-    ToolRisk, ToolSpec,
+    CallPresentation, CommandCompatibility, FileMutationTool, LabelArgKind, PermissionTarget, Tool, ToolContext,
+    ToolError, ToolOutcome, ToolRisk, ToolSpec,
 };
 use trogonai_harness_tooling::label::{
     ActionInput, MAX_RUN_COMMAND_ACTIVITY_BYTES, MAX_RUN_COMMAND_REFLOW_BYTES,
@@ -26,6 +27,7 @@ struct Described {
     commands: bool,
     installs_skills: bool,
     searches: bool,
+    declares_mutation: bool,
 }
 
 impl Described {
@@ -37,11 +39,13 @@ impl Described {
                 input_schema: json!({}),
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             presentation,
             commands: false,
             installs_skills: false,
             searches: false,
+            declares_mutation: false,
         }
     }
 
@@ -57,6 +61,11 @@ impl Described {
 
     const fn composing_a_search_label(mut self) -> Self {
         self.searches = true;
+        self
+    }
+
+    const fn declaring_file_mutation(mut self) -> Self {
+        self.declares_mutation = true;
         self
     }
 }
@@ -92,6 +101,23 @@ impl Tool for Described {
     fn command_compatibility(&self) -> Option<&dyn CommandCompatibility> {
         self.installs_skills.then_some(self as &dyn CommandCompatibility)
     }
+
+    fn file_mutation(&self) -> Option<&dyn FileMutationTool> {
+        self.declares_mutation.then_some(self as &dyn FileMutationTool)
+    }
+}
+
+impl FileMutationTool for Described {
+    fn mutation_input(&self, arguments: &serde_json::Value) -> Result<MutationInput, ToolError> {
+        Ok(MutationInput::Write {
+            path: arguments
+                .get("path")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            content: String::new(),
+        })
+    }
 }
 
 #[async_trait]
@@ -126,11 +152,13 @@ fn registry() -> Registry {
         Described::new(
             "write_file",
             presentation(ToolActivityKind::Write, "Writing", LabelArgKind::Path, "file"),
-        ),
+        )
+        .declaring_file_mutation(),
         Described::new(
             "edit_file",
             presentation(ToolActivityKind::Write, "Editing", LabelArgKind::Path, "file"),
-        ),
+        )
+        .declaring_file_mutation(),
         Described::new(
             "copy_file",
             presentation(ToolActivityKind::Write, "Copying", LabelArgKind::Source, "file"),

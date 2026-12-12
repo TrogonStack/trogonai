@@ -5,6 +5,7 @@
 pub mod access;
 mod aggregate;
 mod attachment_claims;
+pub mod attachment_imports;
 mod authorization;
 mod caller;
 mod clock;
@@ -14,12 +15,12 @@ mod dependency_action;
 mod family_guard;
 #[cfg(test)]
 mod fixture_events;
-mod legacy_journal;
 mod on_empty;
 mod relationship_graph;
 mod relationship_scope;
 mod reservation;
 mod schedule_occurrence;
+mod subject_journal;
 pub use issues::artifacts;
 pub mod attachments;
 pub mod board_schemas;
@@ -43,8 +44,6 @@ pub mod handles;
 pub mod issue_relationships;
 pub mod issues;
 mod keyed_streams;
-mod legacy_bucket;
-mod legacy_projection;
 pub mod lookup;
 mod lookup_index;
 pub mod pull_watchers;
@@ -52,7 +51,6 @@ mod reactors;
 mod requests;
 pub mod schedules;
 pub mod schema;
-pub mod slack_delivery;
 mod snapshot;
 mod state_cache;
 pub mod tasks;
@@ -121,6 +119,7 @@ enum Family {
     TaskBatch,
     TaskClaim,
     TaskGraph,
+    TaskPlan,
     TaskReactor,
 }
 
@@ -179,7 +178,9 @@ impl StreamSubjectResolver<str> for Resolver {
             Family::TaskBatch => id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
             Family::Schedule => valid_id(id, "sch-"),
             Family::Issues => id == "issues",
-            Family::TaskClaim => id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+            Family::TaskClaim | Family::TaskPlan => {
+                id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            }
             Family::Reservation => valid_id(id, "res-"),
             Family::IssueTransfer => board_domain::issue_book::TransferId::parse(id).is_ok(),
             Family::IssueForm => board_domain::issue_form::valid_id(id),
@@ -194,10 +195,8 @@ impl StreamSubjectResolver<str> for Resolver {
             Family::Artifacts => id.strip_prefix("artifacts-").map(|thread| (thread, "artifacts")),
             _ => None,
         };
-        let subject = if let Some((thread, family)) = physical {
-            let storage = issues::transfers::legacy_storage_home(stream, &self.board, thread).await?;
-            let board = storage.as_deref().unwrap_or(&self.board);
-            StreamSubject::new(format!("trogonai.board.v1.events.{board}.{family}.{id}"))?
+        let subject = if let Some((_, family)) = physical {
+            StreamSubject::new(format!("trogonai.board.v1.events.{}.{family}.{id}", self.board))?
         } else {
             StreamSubject::new(format!("{}{id}", self.scope.as_prefix()))?
         };
@@ -245,15 +244,18 @@ impl StreamSubjectResolver<str> for Resolver {
 
 #[derive(Clone)]
 pub struct Store {
+    tenant_id: String,
     #[cfg(feature = "test-support")]
     skip_link_reconcile: bool,
+    #[cfg(feature = "test-support")]
+    fail_deletion_catch_up: bool,
     deletions: std::sync::Arc<issues::deletion::DeletionProjection>,
     board_stores: Option<std::sync::Arc<board_stores::BoardStores>>,
+    gateway_replayers: gateway_ingress::GatewayReplayers,
     lookup_buckets: std::sync::Arc<tokio::sync::OnceCell<lookup::LookupBuckets>>,
     attachment_blobs: std::sync::Arc<tokio::sync::OnceCell<jetstream::object_store::ObjectStore>>,
     attachment_refs: std::sync::Arc<tokio::sync::OnceCell<kv::Store>>,
     pull_watchers: std::sync::Arc<tokio::sync::OnceCell<pull_watchers::PullWatchers>>,
-    slack_copies: std::sync::Arc<tokio::sync::OnceCell<kv::Store>>,
     pub handles: handles::Handles,
     js: jetstream::Context,
     stream: jetstream::stream::Stream,
@@ -290,6 +292,7 @@ impl Store {
         .await?;
         let schemas = schema::Schemas::open(js.clone()).await?;
         Ok(Self {
+            tenant_id: "default".to_owned(),
             deletions: std::sync::Arc::new(issues::deletion::DeletionProjection::new(
                 js.clone(),
                 stream.clone(),
@@ -297,12 +300,14 @@ impl Store {
             )?),
             #[cfg(feature = "test-support")]
             skip_link_reconcile: false,
+            #[cfg(feature = "test-support")]
+            fail_deletion_catch_up: false,
             board_stores: None,
+            gateway_replayers: Default::default(),
             lookup_buckets: Default::default(),
             attachment_blobs: Default::default(),
             attachment_refs: Default::default(),
             pull_watchers: Default::default(),
-            slack_copies: Default::default(),
             access_cache: ensure_bucket(
                 &js,
                 kv::Config {
@@ -346,6 +351,17 @@ impl Store {
         })
     }
 
+    /// Sets the tenant account id used to derive Files import ids. The
+    /// deployment supplies the same account id to the Files service.
+    pub fn with_tenant_id(mut self, tenant_id: impl Into<String>) -> Self {
+        self.tenant_id = tenant_id.into();
+        self
+    }
+
+    pub fn tenant_id(&self) -> &str {
+        &self.tenant_id
+    }
+
     pub(crate) fn stream(&self) -> &jetstream::stream::Stream {
         &self.stream
     }
@@ -367,6 +383,7 @@ impl Store {
             Family::IssueOwner => "issue_owner",
             Family::TaskClaim => "task_claim",
             Family::TaskGraph => "task_graph",
+            Family::TaskPlan => "task_plan",
             Family::TaskReactor => "task_reactor",
         };
         let scope = if matches!(family, Family::Artifacts | Family::Thread) {
@@ -390,6 +407,7 @@ impl Store {
         match family {
             Family::TaskReactor => self.snapshot(&format!("{board}.task_reactor")),
             Family::TaskGraph => self.snapshot(&format!("{board}.task_graph")),
+            Family::TaskPlan => self.snapshot(&format!("{board}.task_plan")),
             Family::IssueForm => self.snapshot(&format!("{board}.issue_form")),
             _ => self.snapshot(board),
         }
@@ -416,7 +434,13 @@ impl Store {
                     | board_domain::thread::ThreadAction::CloseGraphEffect { .. }
                     | board_domain::thread::ThreadAction::CloseClaimAttempt { .. }
                     | board_domain::thread::ThreadAction::RecordConnectorDelivery { .. }
+                    | board_domain::thread::ThreadAction::LinkAttachmentFile { .. }
+                    | board_domain::thread::ThreadAction::MarkAttachmentUnavailable { .. }
             ),
+            access::AccessError::Denied
+        );
+        ensure!(
+            !crate::attachment_imports::action_has_provider_attachment(&cmd.action),
             access::AccessError::Denied
         );
         self.schemas.check_action(&cmd.action).await?;
@@ -519,7 +543,14 @@ impl Store {
             headers.push(("schedule", occurrence));
         }
         execution = execution.with_headers(trogon_decider_runtime::Headers::from_entries(headers)?);
-        Ok(Box::pin(execution.execute()).await?)
+        let result = Box::pin(execution.execute()).await?;
+        if let Err(error) = self
+            .observe_attachment_imports(board, cmd, result.events.as_slice())
+            .await
+        {
+            tracing::warn!(%error, "attachment import observation will be retried");
+        }
+        Ok(result)
     }
 
     pub async fn tenant_board_ids(&self) -> Result<Vec<String>> {

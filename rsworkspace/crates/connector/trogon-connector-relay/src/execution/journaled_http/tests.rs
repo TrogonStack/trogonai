@@ -600,6 +600,7 @@ async fn lost_send_intent_ack_never_authorizes_the_effect() {
 
     let key = exec
         .binding()
+        .unwrap()
         .journal_key(
             TENANT,
             &InvocationId {
@@ -656,6 +657,7 @@ async fn lost_acceptance_ack_records_not_sent_without_acquisition() {
 
     let key = exec
         .binding()
+        .unwrap()
         .journal_key(
             TENANT,
             &InvocationId {
@@ -710,6 +712,7 @@ async fn lost_terminal_ack_returns_the_response_only_when_terminal_is_durable() 
 
     let key = exec
         .binding()
+        .unwrap()
         .journal_key(
             TENANT,
             &InvocationId {
@@ -761,6 +764,7 @@ async fn generation_mismatch_denies_before_the_effect() {
 
     let key = exec
         .binding()
+        .unwrap()
         .journal_key(
             TENANT,
             &InvocationId {
@@ -808,6 +812,7 @@ async fn acquisition_failure_records_not_sent_without_the_effect() {
 
     let key = exec
         .binding()
+        .unwrap()
         .journal_key(
             TENANT,
             &InvocationId {
@@ -841,6 +846,7 @@ async fn admission_denial_does_not_touch_the_journal() {
 
     let key = exec
         .binding()
+        .unwrap()
         .journal_key(
             TENANT,
             &InvocationId {
@@ -870,6 +876,7 @@ async fn effect_failure_is_unknown_and_never_retried() {
 
     let key = exec
         .binding()
+        .unwrap()
         .journal_key(
             TENANT,
             &InvocationId {
@@ -919,6 +926,7 @@ async fn replaced_owner_after_send_intent_never_authorizes_the_effect() {
 
     let key = exec
         .binding()
+        .unwrap()
         .journal_key(
             TENANT,
             &InvocationId {

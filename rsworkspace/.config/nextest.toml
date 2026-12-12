@@ -4,3 +4,12 @@ status-level = "fail"
 final-status-level = "fail"
 failure-output = "immediate-final"
 fail-fast = false
+
+# Nextest runs every test in its own process, so each one starts its own NATS container. The cap keeps
+# the board crates that use the fixture from starting one container per CPU-bound test slot at once.
+[test-groups.board-nats]
+max-threads = 8
+
+[[profile.default.overrides]]
+filter = "package(board-runtime) | package(board-server) | package(board-mcp) | package(board-acp-worker)"
+test-group = "board-nats"

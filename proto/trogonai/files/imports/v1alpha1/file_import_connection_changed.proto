@@ -1,0 +1,15 @@
+edition = "2024";
+
+package trogonai.files.imports.v1alpha1;
+
+import "trogonai/connections/resources/v1alpha1/names.proto";
+import "trogonai/files/types/v1alpha1/file_import_id.proto";
+import "trogonai/files/types/v1alpha1/requester_ref.proto";
+
+// A later request replaced the connection after the latest attempt failed
+// with CONNECTION_UNAVAILABLE. Decided from recorded state only.
+message FileImportConnectionChanged {
+  trogonai.files.types.v1alpha1.FileImportId file_import_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.files.types.v1alpha1.RequesterRef requester_ref = 2 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.resources.v1alpha1.ConnectionResourceName connection = 3 [features.field_presence = LEGACY_REQUIRED];
+}

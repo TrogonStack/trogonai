@@ -426,6 +426,16 @@ pub struct ExecutionResult<State, Event> {
     pub state: State,
 }
 
+/// A command result together with the stream high-watermark the execution's
+/// last replay observed, `None` when the stream was empty or never read.
+#[derive(Debug)]
+pub struct ObservedExecution<R> {
+    /// What [`CommandExecution::execute`] returns.
+    pub result: R,
+    /// The high-watermark the last replay decided against.
+    pub observed: Option<StreamPosition>,
+}
+
 /// Result returned by command execution.
 ///
 /// Command execution is the first layer that knows which phase failed, so this
@@ -1691,6 +1701,20 @@ where
     pub async fn execute(
         self,
     ) -> CommandResult<C, S::ReadError, CommandReadStreamError<E, C>, CommandAppendStreamError<E, C>> {
+        self.execute_observed().await.result
+    }
+
+    /// Runs [`execute`](Self::execute) and also reports the stream
+    /// high-watermark its last replay observed.
+    ///
+    /// A host that answers some refusals as success, such as a command that
+    /// finds its own effect already recorded, can acknowledge it at the
+    /// position the decision was made against instead of reading the stream
+    /// a second time.
+    pub async fn execute_observed(
+        self,
+    ) -> ObservedExecution<CommandResult<C, S::ReadError, CommandReadStreamError<E, C>, CommandAppendStreamError<E, C>>>
+    {
         let span = tracing::info_span!(
             span::DECIDER_EXECUTE_COMMAND,
             stream_id = tracing::field::Empty,
@@ -1698,17 +1722,19 @@ where
             decision_outcome = tracing::field::Empty,
         );
 
-        let result = self.execute_inner().instrument(span.clone()).await;
+        let mut observed = None;
+        let result = self.execute_inner(&mut observed).instrument(span.clone()).await;
         let decision_outcome = match &result {
             Ok(_) => attribute::DecisionOutcome::Decided,
             Err(error) => decision_outcome_for_error(error),
         };
         span.record(attribute::DECISION_OUTCOME, decision_outcome.as_str());
-        result
+        ObservedExecution { result, observed }
     }
 
     async fn execute_inner(
         self,
+        observed: &mut Option<StreamPosition>,
     ) -> CommandResult<C, S::ReadError, CommandReadStreamError<E, C>, CommandAppendStreamError<E, C>> {
         // Held until this execution ends, so the slot covers the reads, the
         // decide, and the append rather than only the moment of admission.
@@ -1728,7 +1754,7 @@ where
 
         let mut retries_left = self.resolved_conflict_retry_budget();
         loop {
-            let result = self.attempt(stream_id).await;
+            let result = self.attempt(stream_id, observed).await;
 
             let CommandError::Append(append_error) = (match result {
                 Err(ref error) => error,
@@ -1768,6 +1794,7 @@ where
     async fn attempt(
         &self,
         stream_id: &C::StreamId,
+        observed: &mut Option<StreamPosition>,
     ) -> CommandResult<C, S::ReadError, CommandReadStreamError<E, C>, CommandAppendStreamError<E, C>> {
         // A command that may only create its stream has no history to load: any history at all
         // would already violate the precondition the append is about to be guarded on. Skipping
@@ -1792,6 +1819,7 @@ where
                 .await?
         };
 
+        *observed = current_position;
         let mut cursor = ReplayCursor::new(self.replay_bounds(), current_position);
         let mut state = state;
         let mut chunk = stream_events;

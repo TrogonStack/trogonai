@@ -9,6 +9,14 @@ date: 2026-10-18
 
 > **Proposed connector refinement:** [ADR#0093](./0093-connection-ownership-and-delegation.md) remains a draft. Connection permissions add owner-side administration and exact-Agent personal delegation without inheriting Session authority. This note does not change either ADR's status.
 
+> **Amended by [ADR#0109](./0109-workload-held-connection-grants.md)
+> (2026-12-10).** Decision 1's `PolicySubject` gains a third variant beside
+> one `AgentId` and one `NodeId`: an attested platform workload of a tenant,
+> named by its workload role, so far only the Files workload. It names the
+> workload, never an individual replica. A workload subject is bound only by
+> connection permits, which must then name the purposes it may use a
+> connection for; it carries no entitlements, ceilings or holds of its own.
+
 
 ## Context
 

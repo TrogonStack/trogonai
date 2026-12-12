@@ -66,14 +66,14 @@ pub async fn exact_approval_grants(
         }
         ToolExecutionAuthority::Ordinary | ToolExecutionAuthority::RunCommand(_) => {
             let identity = CallPermissionIdentity::of(judgement.registry, &call.name, arguments);
-            let tool = identity.tool_name();
             for entry in judgement.targets(&call.name, arguments).await?.iter() {
-                grants.allow_call(&tool, entry.target.as_str());
+                grants.allow_call(&identity, entry.target.as_str());
             }
         }
         ToolExecutionAuthority::ScopedRead(read) => {
             if let Some(path) = read.canonical_path().to_str() {
-                grants.allow_call(&call.name, path);
+                let identity = CallPermissionIdentity::of(judgement.registry, &call.name, arguments);
+                grants.allow_call(&identity, path);
             }
         }
         ToolExecutionAuthority::VisionPaths(vision) => {

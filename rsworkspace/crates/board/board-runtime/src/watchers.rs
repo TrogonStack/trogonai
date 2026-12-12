@@ -4,55 +4,30 @@ mod egress;
 use crate::{
     Store,
     feed::{Cursor, Feed, FeedEvent},
-    legacy_bucket,
-    legacy_journal::{Journal, LegacyEvent, LegacyRecord, legacy_event},
     reactors::{self, FaultPoint, ProcessManager, ReactorKind},
+    subject_journal::Journal,
 };
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::consumer::{DeliverPolicy, pull};
 use async_nats::{
     HeaderMap,
-    jetstream::{self, context::GetStreamByNameErrorKind, kv},
+    jetstream::{self, context::GetStreamByNameErrorKind},
 };
 use board_domain::{
     board::{AccessContext, BoardEvent, BoardEventCase},
     reactor::{Pending, ReactorDecideError, Retry as LaneRetry, StepCommand, StepOutcome},
     watcher::{Owner, Target, Watcher},
-    watcher_dead_letter::{DeadLetter, DeadLetterDecideError, DeadLetterDelivery, LegacyDeadLetter},
+    watcher_dead_letter::{DeadLetter, DeadLetterDecideError, DeadLetterDelivery},
 };
-use constants::{ATTEMPT_LEASE, DEAD_LETTER_PREFIX, DEAD_LETTER_RETRIES, DEAD_LETTER_STREAM, LEGACY_STATE_BUCKET};
+use constants::{ATTEMPT_LEASE, DEAD_LETTER_PREFIX, DEAD_LETTER_RETRIES, DEAD_LETTER_STREAM};
 pub use egress::Egress;
 use futures_util::StreamExt;
-use serde::Deserialize;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::Mutex;
 use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::ensure_stream;
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
-
-/// Dead letters recorded before the decider runtime are JSON [`LegacyDeadLetter`] records.
-fn legacy(record: LegacyRecord<'_>) -> Result<LegacyEvent, String> {
-    legacy_event(
-        &LegacyDeadLetter::decode(record.payload)
-            .map_err(|error| error.to_string())?
-            .into_event(record.message_id),
-    )
-}
-
-/// The JSON delivery state watchers kept in KV before their lanes moved into the reactor stream.
-#[derive(Clone, Debug, Deserialize)]
-struct DeliveryState {
-    after: Cursor,
-    retry: Option<Retry>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct Retry {
-    cursor: Cursor,
-    failures: u32,
-    next_at_ms: u64,
-}
 
 /// One watcher lane step and what it needs to run its command.
 struct Delivery<'a> {
@@ -89,8 +64,6 @@ pub enum DeliveryOutcome {
 pub struct Watchers {
     store: Store,
     reactor: ProcessManager,
-    /// The delivery cursors an older release kept in KV, read once to seed a new lane.
-    legacy_cursors: Option<kv::Store>,
     /// How long a step holds a delivery before another worker may take it over.
     attempt_lease: Duration,
     dead_letters: Journal,
@@ -110,7 +83,6 @@ impl Watchers {
         Self::with_egress(store, Egress::from_environment()?).await
     }
     pub async fn with_egress(store: &Store, egress: Egress) -> Result<Self> {
-        let legacy_cursors = legacy_bucket::open(&store.js, LEGACY_STATE_BUCKET).await?;
         let dead_letters = ensure_stream(
             &store.js,
             jetstream::stream::Config {
@@ -123,9 +95,8 @@ impl Watchers {
         Ok(Self {
             store: store.clone(),
             reactor: ProcessManager::open(store, ReactorKind::Watchers).await?,
-            legacy_cursors,
             attempt_lease: ATTEMPT_LEASE,
-            dead_letters: Journal::new(store.js.clone(), dead_letters, DEAD_LETTER_STREAM, legacy),
+            dead_letters: Journal::new(store.js.clone(), dead_letters, DEAD_LETTER_STREAM),
             egress,
             audit: None,
             registrations: Default::default(),
@@ -279,27 +250,12 @@ impl Watchers {
         };
         let lane_id = format!("{id}.{registration}");
         let lane = self.reactor.lane(board, &lane_id).await?;
-        let legacy = if lane.is_new() {
-            self.legacy_state(board, id, registration).await?
-        } else {
-            None
-        };
         let after = lane
             .after
             .clone()
             .map(Cursor)
-            .or_else(|| legacy.as_ref().map(|state| state.after.clone()))
             .unwrap_or_else(|| Cursor::at(board, registration));
-        let retry = lane.retry.clone().or_else(|| {
-            legacy
-                .as_ref()
-                .and_then(|state| state.retry.as_ref())
-                .map(|retry| LaneRetry {
-                    step: retry.cursor.0.clone(),
-                    failures: retry.failures,
-                    next_at_ms: retry.next_at_ms,
-                })
-        });
+        let retry = lane.retry.clone();
         let now: u64 = now.as_millis().try_into()?;
         if lane.pending.is_none() && retry.as_ref().is_some_and(|r| r.next_at_ms > now) {
             return Ok(DeliveryOutcome::Idle);
@@ -344,6 +300,7 @@ impl Watchers {
             failures,
             attempt: ulid::Ulid::new().to_string(),
             lease_until_ms: self.lease_until(issued_at),
+            retry_floor: None,
         };
         match self
             .reactor
@@ -403,18 +360,6 @@ impl Watchers {
             }
             Err(ReactorDecideError::Settled(outcome)) => Ok(settled(outcome)),
             Err(_) => Ok(DeliveryOutcome::Idle),
-        }
-    }
-
-    /// Reads the delivery state a watcher kept before its lane moved into the reactor stream.
-    /// The record is only read, never written, and stops mattering once the lane records a step.
-    async fn legacy_state(&self, board: &str, id: &str, registration: u64) -> Result<Option<DeliveryState>> {
-        let Some(bucket) = &self.legacy_cursors else {
-            return Ok(None);
-        };
-        match bucket.entry(format!("{board}.{id}.{registration}")).await? {
-            Some(entry) if entry.operation == kv::Operation::Put => Ok(Some(serde_json::from_slice(&entry.value)?)),
-            _ => Ok(None),
         }
     }
 

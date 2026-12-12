@@ -117,6 +117,33 @@ fn ordinary_missing_and_malformed_rate_limits_keep_retry_after() {
 }
 
 #[test]
+fn documented_spend_and_credit_caps_are_terminal() {
+    for body in [
+        r#"{"error":{"code":"credit_balance_exhausted","type":"insufficient_quota"}}"#,
+        r#"{"error":{"code":"organization_spend_limit_exceeded"}}"#,
+        r#"{"error":{"code":"project_spend_limit_exceeded"}}"#,
+        r#"{"error":{"code":"api_key_spend_limit_exceeded"}}"#,
+        r#"{"error":{"code":"organization_usage_limit_exceeded"}}"#,
+        r#"{"type":"error","error":{"type":"rate_limit_error","message":"spend limit reached","details":{"error_code":"enforced_spend_limit_reached"}}}"#,
+    ] {
+        let result = refusal(429, body);
+        assert!(!result.worth_asking_again(), "{body}");
+    }
+}
+
+#[test]
+fn a_concurrency_limit_is_a_rate_limit_that_keeps_its_wait() {
+    for body in [
+        r#"{"error":{"message":"Concurrent requests limit exceeded for model 'some-model'","code":"rate_limit_exceeded"}}"#,
+        r#"{"type":"error","error":{"type":"rate_limit_error","message":"Number of concurrent connections has exceeded your rate limit."}}"#,
+    ] {
+        let result = refusal(429, body);
+        assert!(result.worth_asking_again(), "{body}");
+        assert_eq!(result.retry_after(), Some(Duration::from_secs(7)), "{body}");
+    }
+}
+
+#[test]
 fn forbidden_quota_text_does_not_become_a_retryable_quota_refusal() {
     let result = refusal(
         403,

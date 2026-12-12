@@ -4,9 +4,11 @@ package trogonai.connections.access.v1alpha1;
 
 import "buf/validate/validate.proto";
 import "google/protobuf/duration.proto";
+import "trogonai/connections/types/v1alpha1/account.proto";
 import "trogonai/connections/types/v1alpha1/identity.proto";
 import "trogonai/connections/types/v1alpha1/proxy.proto";
 import "trogonai/connections/types/v1alpha1/use_result.proto";
+import "trogonai/files/types/v1alpha1/file_import_id.proto";
 
 // Ephemeral HTTP control metadata only, never an event or stored request.
 // The platform supervisor, outside agent code, places the base64url encoding
@@ -57,6 +59,13 @@ import "trogonai/connections/types/v1alpha1/use_result.proto";
 message ProxyRequestContext {
   trogonai.connections.types.v1alpha1.ProxyBindingRef binding_ref = 1 [features.field_presence = LEGACY_REQUIRED];
   trogonai.connections.types.v1alpha1.InvocationId invocation_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  // The file import this request serves, for audit attribution (ADR#0109).
+  // Required by the relay for a workload grant, absent for a Session grant.
+  trogonai.files.types.v1alpha1.FileImportId file_import_id = 3;
+  // The provider account of the file being fetched. The relay requires it to
+  // equal the account a credentialed workload grant records; it is absent for
+  // an anonymous connection and for a Session grant (ADR#0109).
+  trogonai.connections.types.v1alpha1.ProviderAccountRef provider_account = 4;
 }
 
 // Relay-generated failure metadata, encoded as base64url protobuf bytes in

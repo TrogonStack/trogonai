@@ -28,8 +28,8 @@ use trogonai_harness_types::SessionId;
 
 /// The seams `collect` reads the world and the profile's credential through.
 pub struct DoctorSeams<'a> {
-    /// Where `TROGONAI_AGENT_MODEL`, `TROGONAI_AGENT_PERMISSION_MODE`, `TROGONAI_AGENT_MAX_AGENT_STEPS` and `PATH`
-    /// are read from.
+    /// Where `TROGONAI_AGENT_MODEL`, `TROGONAI_AGENT_PERMISSION_MODE`, `TROGONAI_AGENT_MAX_AGENT_STEPS`,
+    /// `TROGONAI_AGENT_MAX_TURN_TOKENS` and `PATH` are read from.
     pub environment: &'a dyn Environment,
     /// Where config files and git metadata are looked for.
     pub files: &'a dyn FileSystem,
@@ -306,14 +306,19 @@ fn append_resolved_startup_check(
         }
     };
 
-    checks.push(Check::new(
-        "startup",
-        CheckStatus::Ok,
-        format!(
-            "resolved model={model}, permission_mode={}, agent_step_limit={agent_step_limit}",
-            permission_mode.label()
-        ),
-    ));
+    let mut resolved = format!(
+        "resolved model={model}, permission_mode={}, agent_step_limit={agent_step_limit}",
+        permission_mode.label()
+    );
+    let turn_tokens = trogonai_harness_config::MaxTurnTokens::resolve(
+        settings.max_turn_tokens,
+        trogonai_harness_config::MaxTurnTokens::Unbounded,
+        environment.var("TROGONAI_AGENT_MAX_TURN_TOKENS").as_deref(),
+    );
+    if turn_tokens != trogonai_harness_config::MaxTurnTokens::Unbounded {
+        resolved.push_str(&format!(", max_turn_tokens={}", turn_tokens.count()));
+    }
+    checks.push(Check::new("startup", CheckStatus::Ok, resolved));
 
     (model, permission_mode, agent_step_limit)
 }

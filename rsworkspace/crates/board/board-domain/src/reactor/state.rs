@@ -33,6 +33,11 @@ impl ReactorState {
     pub fn lane(&self, lane: &str) -> Lane {
         self.lanes.get(lane).cloned().unwrap_or_default()
     }
+
+    /// Consumes the state into its lanes, for a reconcile that walks them.
+    pub fn into_lanes(self) -> BTreeMap<String, Lane> {
+        self.lanes
+    }
 }
 
 impl Evolve<v1::ReactorEvent> for ReactorState {

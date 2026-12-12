@@ -26,13 +26,11 @@ permissions:
   contents: read
 
 jobs:
-  # Trusted runs send both jobs straight to the sunny-go self-hosted runners,
-  # where they wait for a slot instead of in the organization's hosted queue,
-  # the bottleneck on the Free plan. Neither needs sudo, apt or a Docker
-  # daemon. Fork pull requests stay hosted.
+  # Both jobs finish in a couple of minutes, so they take hosted runners and
+  # never wait behind a Bazel verify for a self-hosted slot.
   ratchets:
     name: File size and ignored-test ratchets
-    runs-on: &trusted-runner ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,7 +38,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Python
-        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install_args: python
           cache_save: ${{ github.ref == 'refs/heads/main' }}
@@ -53,7 +51,7 @@ jobs:
 
   substrate-bindings:
     name: Substrate worker bindings are current
-    runs-on: *trusted-runner
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,7 +59,7 @@ jobs:
           persist-credentials: false
 
       - name: Install buf and the prost plugins
-        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install_args: buf rust cargo:protoc-gen-prost cargo:protoc-gen-tonic
           cache_save: ${{ github.ref == 'refs/heads/main' }}

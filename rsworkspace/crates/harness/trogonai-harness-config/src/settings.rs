@@ -114,9 +114,14 @@ pub struct Settings {
     /// whatever caps the run that delegated to it. Unset means
     /// [`crate::steps::DEFAULT_SUBAGENT_STEPS`]; `0` means no cap.
     pub max_subagent_steps: Option<MaxAgentSteps>,
+    /// How many tokens the model replies of one turn may use; `0` means no cap.
+    pub max_turn_tokens: Option<crate::MaxTurnTokens>,
     /// How many children of one root session may run a turn at once. Unset
     /// means [`crate::DEFAULT_RUNNING_SUBAGENTS`]; `0` means no cap.
     pub max_running_subagents: Option<crate::MaxRunningSubagents>,
+    /// How many tokens one session may spend across all its turns before
+    /// its turns stop sending requests. Unset or `0` means no ceiling.
+    pub max_session_tokens: Option<crate::MaxSessionTokens>,
     /// Whether a child may ask for a git worktree of its own. Unset means
     /// offered; `false` takes the choice out of the subagent tool entirely.
     pub subagent_worktrees: Option<bool>,
@@ -300,7 +305,9 @@ impl Settings {
             yolo_acknowledged,
             max_agent_steps,
             max_subagent_steps,
+            max_turn_tokens,
             max_running_subagents,
+            max_session_tokens,
             subagent_worktrees,
             project_notes,
             session_history,
@@ -350,7 +357,9 @@ impl Settings {
         self.yolo_acknowledged = yolo_acknowledged.or(self.yolo_acknowledged);
         self.max_agent_steps = max_agent_steps.or(self.max_agent_steps);
         self.max_subagent_steps = max_subagent_steps.or(self.max_subagent_steps);
+        self.max_turn_tokens = max_turn_tokens.or(self.max_turn_tokens);
         self.max_running_subagents = max_running_subagents.or(self.max_running_subagents);
+        self.max_session_tokens = max_session_tokens.or(self.max_session_tokens);
         self.subagent_worktrees = subagent_worktrees.or(self.subagent_worktrees);
         self.project_notes = project_notes.or(self.project_notes);
         self.session_history = session_history.or(self.session_history);

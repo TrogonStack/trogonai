@@ -1,0 +1,18 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    compile_data = ["examples/config.toml"],
+    integration_tests = {
+        "*": {"compile_data": ["tests/common/*.rs", "sql/schema.zed"]},
+        # Each starts a PostgreSQL or SpiceDB container through Docker.
+        "cursor_binding": {"tags": ["requires-network"]},
+        "http_identity": {"tags": ["requires-network"]},
+        "postgres": {"tags": ["requires-network"]},
+        "postgres_tls": {"tags": ["requires-network"]},
+        "server": {"tags": ["requires-network"]},
+        "spicedb": {"tags": ["requires-network"]},
+        "startup": {"tags": ["requires-network"]},
+    },
+    # The unit tests of postgres start a PostgreSQL container through Docker.
+    unit_test_tags = ["requires-network"],
+)

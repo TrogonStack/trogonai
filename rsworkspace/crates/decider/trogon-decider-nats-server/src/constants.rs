@@ -133,5 +133,20 @@ pub const MODULE_OBJECT_KEY_SEPARATOR: char = '/';
 /// module's name instead, because the module, not the host, owns that code.
 pub const DECIDER_ERROR_DOMAIN: &str = "trogonai.decider.v1";
 
+/// The reason a query names a service or method this host does not answer.
+pub const QUERY_UNROUTABLE_REASON: &str = "QUERY_UNROUTABLE";
+
+/// The reason a query's content type or payload is malformed.
+pub const QUERY_REQUEST_MALFORMED_REASON: &str = "QUERY_REQUEST_MALFORMED";
+
+/// Longest error message a query reply carries.
+///
+/// The message travels in a header and again in the body, and both must fit
+/// under the server's `max_payload`.
+pub const MAX_ERROR_TEXT_BYTES: usize = 1024;
+
+/// Ends an error message cut to [`MAX_ERROR_TEXT_BYTES`].
+pub const ERROR_TEXT_TRUNCATION_MARK: &str = "...";
+
 /// The quota a shed command contended for, as `QuotaFailure.Violation.quota_metric`.
 pub const CONCURRENCY_QUOTA_METRIC: &str = "trogonai.decider.v1/concurrent_executions";

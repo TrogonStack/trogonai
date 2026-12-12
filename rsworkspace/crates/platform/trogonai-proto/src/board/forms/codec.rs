@@ -25,7 +25,6 @@ pub const fn issue_form_event_kind(event: &IssueFormEventCase) -> &'static str {
     match event {
         IssueFormEventCase::Saved(_) => "issue_form.saved",
         IssueFormEventCase::Deleted(_) => "issue_form.deleted",
-        IssueFormEventCase::Imported(_) => "issue_form.imported",
     }
 }
 
@@ -46,7 +45,6 @@ impl EventDecode for v1::IssueFormEvent {
     fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
         let Some(event) = decode_event_case::<v1::IssueFormSaved, IssueFormEventCase>(&event)
             .or_else(|| decode_event_case::<v1::IssueFormDeleted, IssueFormEventCase>(&event))
-            .or_else(|| decode_event_case::<v1::IssueFormImported, IssueFormEventCase>(&event))
         else {
             return Ok(EventDecodeOutcome::Skipped);
         };
@@ -107,7 +105,6 @@ fn encode_issue_form_event_case(event: &IssueFormEventCase) -> Vec<u8> {
     match event {
         IssueFormEventCase::Saved(inner) => inner.encode_to_vec(),
         IssueFormEventCase::Deleted(inner) => inner.encode_to_vec(),
-        IssueFormEventCase::Imported(inner) => inner.encode_to_vec(),
     }
 }
 
@@ -115,7 +112,6 @@ fn issue_form_event_case_type(event: &IssueFormEventCase) -> &'static str {
     match event {
         IssueFormEventCase::Saved(_) => event_type::<v1::IssueFormSaved>(),
         IssueFormEventCase::Deleted(_) => event_type::<v1::IssueFormDeleted>(),
-        IssueFormEventCase::Imported(_) => event_type::<v1::IssueFormImported>(),
     }
 }
 

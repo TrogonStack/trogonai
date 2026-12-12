@@ -39,8 +39,14 @@ pub mod thread_change {
         TransferFenceDeclined(
             ::buffa::alloc::boxed::Box<super::super::super::TransferFenceDeclined>,
         ),
-        TaskQuarantined(
-            ::buffa::alloc::boxed::Box<super::super::super::TaskQuarantined>,
+        AttachmentLinked(
+            ::buffa::alloc::boxed::Box<super::super::super::AttachmentLinked>,
+        ),
+        AttachmentUnavailable(
+            ::buffa::alloc::boxed::Box<super::super::super::AttachmentUnavailable>,
+        ),
+        AttachmentRetried(
+            ::buffa::alloc::boxed::Box<super::super::super::AttachmentRetried>,
         ),
     }
     impl ::buffa::Oneof for Change {}
@@ -204,13 +210,35 @@ pub mod thread_change {
             Self::Some(Change::from(v))
         }
     }
-    impl From<super::super::super::TaskQuarantined> for Change {
-        fn from(v: super::super::super::TaskQuarantined) -> Self {
-            Self::TaskQuarantined(::buffa::alloc::boxed::Box::new(v))
+    impl From<super::super::super::AttachmentLinked> for Change {
+        fn from(v: super::super::super::AttachmentLinked) -> Self {
+            Self::AttachmentLinked(::buffa::alloc::boxed::Box::new(v))
         }
     }
-    impl From<super::super::super::TaskQuarantined> for ::core::option::Option<Change> {
-        fn from(v: super::super::super::TaskQuarantined) -> Self {
+    impl From<super::super::super::AttachmentLinked> for ::core::option::Option<Change> {
+        fn from(v: super::super::super::AttachmentLinked) -> Self {
+            Self::Some(Change::from(v))
+        }
+    }
+    impl From<super::super::super::AttachmentUnavailable> for Change {
+        fn from(v: super::super::super::AttachmentUnavailable) -> Self {
+            Self::AttachmentUnavailable(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::AttachmentUnavailable>
+    for ::core::option::Option<Change> {
+        fn from(v: super::super::super::AttachmentUnavailable) -> Self {
+            Self::Some(Change::from(v))
+        }
+    }
+    impl From<super::super::super::AttachmentRetried> for Change {
+        fn from(v: super::super::super::AttachmentRetried) -> Self {
+            Self::AttachmentRetried(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::AttachmentRetried>
+    for ::core::option::Option<Change> {
+        fn from(v: super::super::super::AttachmentRetried) -> Self {
             Self::Some(Change::from(v))
         }
     }
@@ -267,8 +295,14 @@ pub mod thread_change {
                 Self::TransferFenceDeclined(v) => {
                     map.serialize_entry("transferFenceDeclined", &**v)?;
                 }
-                Self::TaskQuarantined(v) => {
-                    map.serialize_entry("taskQuarantined", &**v)?;
+                Self::AttachmentLinked(v) => {
+                    map.serialize_entry("attachmentLinked", &**v)?;
+                }
+                Self::AttachmentUnavailable(v) => {
+                    map.serialize_entry("attachmentUnavailable", &**v)?;
+                }
+                Self::AttachmentRetried(v) => {
+                    map.serialize_entry("attachmentRetried", &**v)?;
                 }
             }
             map.end()

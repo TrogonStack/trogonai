@@ -16,10 +16,5 @@ pub mod issue_form_event {
                 super::super::super::super::__buffa::view::IssueFormDeletedView<'a>,
             >,
         ),
-        Imported(
-            ::buffa::alloc::boxed::Box<
-                super::super::super::super::__buffa::view::IssueFormImportedView<'a>,
-            >,
-        ),
     }
 }

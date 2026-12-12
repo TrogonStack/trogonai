@@ -42,6 +42,8 @@ pub mod __buffa {
         reg.register_json_any(super::__TASK_NEEDS_PROPOSED_JSON_ANY);
         reg.register_json_any(super::__TASK_NEEDS_COMMITTED_JSON_ANY);
         reg.register_json_any(super::__TASK_NEEDS_ABANDONED_JSON_ANY);
+        reg.register_json_any(super::__TASK_PLAN_EVENT_JSON_ANY);
+        reg.register_json_any(super::__TASK_PLAN_RECORDED_JSON_ANY);
         reg.register_json_any(super::__TASK_REACTOR_EVENT_JSON_ANY);
         reg.register_json_any(super::__REACTION_PLANNED_JSON_ANY);
         reg.register_json_any(super::__REACTION_TARGET_JSON_ANY);
@@ -90,6 +92,14 @@ pub use self::__buffa::view::TaskNeedsCommittedOwnedView;
 pub use self::__buffa::view::TaskNeedsAbandonedView;
 #[doc(inline)]
 pub use self::__buffa::view::TaskNeedsAbandonedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TaskPlanEventView;
+#[doc(inline)]
+pub use self::__buffa::view::TaskPlanEventOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TaskPlanRecordedView;
+#[doc(inline)]
+pub use self::__buffa::view::TaskPlanRecordedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::TaskReactorEventView;
 #[doc(inline)]

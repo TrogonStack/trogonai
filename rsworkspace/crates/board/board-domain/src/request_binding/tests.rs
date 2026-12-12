@@ -9,19 +9,16 @@ fn binding(thread: &str) -> RequestBinding {
     }
 }
 
-fn bound(thread: &str, imported: bool) -> v1::RequestEvent {
-    let mut bound = binding_to_proto(&binding(thread));
-    bound.imported = imported;
+fn bound(thread: &str) -> v1::RequestEvent {
     v1::RequestEvent {
-        event: Some(RequestEventCase::Bound(Box::new(bound))),
+        event: Some(RequestEventCase::Bound(Box::new(binding_to_proto(&binding(thread))))),
     }
 }
 
-fn bind(thread: &str, imported: bool) -> BindRequest {
+fn bind(thread: &str) -> BindRequest {
     BindRequest {
         key: "k1".into(),
         binding: binding(thread),
-        imported,
     }
 }
 
@@ -29,27 +26,15 @@ fn bind(thread: &str, imported: bool) -> BindRequest {
 fn the_first_request_binds_the_key() {
     TestCase::<BindRequest>::new()
         .given_no_history()
-        .when(bind("thr-1", false))
-        .then([bound("thr-1", false)]);
+        .when(bind("thr-1"))
+        .then([bound("thr-1")]);
 }
 
 #[test]
 fn a_bound_key_never_moves() {
     TestCase::<BindRequest>::new()
-        .given([bound("thr-1", false)])
-        .when(bind("thr-2", false))
-        .then_error(RequestBindingError::AlreadyBound);
-}
-
-#[test]
-fn an_import_lands_only_on_an_empty_stream() {
-    TestCase::<BindRequest>::new()
-        .given_no_history()
-        .when(bind("thr-1", true))
-        .then([bound("thr-1", true)]);
-    TestCase::<BindRequest>::new()
-        .given([bound("thr-1", false)])
-        .when(bind("thr-1", true))
+        .given([bound("thr-1")])
+        .when(bind("thr-2"))
         .then_error(RequestBindingError::AlreadyBound);
 }
 
@@ -70,7 +55,7 @@ fn evolve_rejects_a_malformed_fingerprint() {
 fn snapshot_round_trips_the_binding() {
     for state in [
         RequestBindingState::default(),
-        RequestBindingState::default().evolve(&bound("thr-1", false)).unwrap(),
+        RequestBindingState::default().evolve(&bound("thr-1")).unwrap(),
     ] {
         let encoded = SnapshotPayloadEncode::encode(&state).unwrap();
         let decoded =

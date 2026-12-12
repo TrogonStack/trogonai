@@ -89,6 +89,10 @@ fn estimate(text: &str) -> usize {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn actual_file_reads_fit_the_once_serialized_context_budget() {
     let first = format!("{FIRST_MARKER}\n{}", "alpha bravo charlie delta\n".repeat(120));
     let second = format!("{SECOND_MARKER}\n{}", "echo foxtrot golf hotel\n".repeat(120));
@@ -130,6 +134,10 @@ fn actual_file_reads_fit_the_once_serialized_context_budget() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn one_provider_attempt_does_not_spend_successful_tool_step_capacity() {
     let requests = run_reads(
         Some(Capabilities::for_model(a_model().as_str())),

@@ -111,6 +111,7 @@ fn spec(name: &str) -> ToolSpec {
         input_schema: serde_json::json!({}),
         risk: ToolRisk::Reversible,
         permission_target: PermissionTarget::PathCreateParent,
+        permission_category: None,
     }
 }
 

@@ -11,7 +11,9 @@ use board_domain::board::{
     ConnectorSourceChange, ConnectorSyncGrant, ExternalChannel, Grant, Grantee, Permission, Principal,
 };
 use board_domain::gateway_ingress::{GatewayIntegration, ProviderLocation};
-use board_runtime::gateway_ingress::github::{GitHubCommand, GitHubCommandExecutor, GitHubTranslator};
+use board_runtime::gateway_ingress::github::{
+    GitHubChangeAction, GitHubCommand, GitHubCommandExecutor, GitHubTranslator, GitHubVersion,
+};
 use board_runtime::gateway_ingress::{
     GatewayCommandContext, GatewayCommandError, GatewayCommandExecutor, GatewayDelivery, GatewayDeliveryId,
     GatewayFailure, GatewayIdentityResolver, GatewayIngress, GatewayIngressConfig, GatewayStreamBinding,
@@ -532,6 +534,7 @@ async fn start_ingress(
                 max_deliver,
                 nak_delay: Duration::from_millis(100),
                 delivery_id_header: Some("X-GitHub-Delivery".into()),
+                poison_retention: board_runtime::gateway_ingress::DEFAULT_GATEWAY_POISON_RETENTION,
             }],
         },
         GitHubTranslator,
@@ -689,5 +692,129 @@ async fn replies_for_missing_roots_retry_then_poison_at_max_deliver() -> Result<
 
     assert!(reasons.iter().any(|reason| reason.contains("retry exhausted")));
     ingress.shutdown().await?;
+    Ok(())
+}
+
+fn with_body(name: &str, pointer: &str, body: &str) -> Vec<u8> {
+    let mut payload: serde_json::Value = serde_json::from_slice(&payload(name)).unwrap();
+    *payload.pointer_mut(pointer).unwrap() = serde_json::Value::from(body);
+    serde_json::to_vec(&payload).unwrap()
+}
+
+#[tokio::test]
+async fn links_resolve_to_imported_messages_and_release_asset_urls_stay_text() -> Result<()> {
+    let fixture = Fixture::start().await?;
+    let opened = translate("pull_request", payload("pull_request_opened")).await?;
+    execute(&fixture, opened[0].command.clone(), 60).await?;
+    let review = translate("pull_request_review", payload("pull_request_review_submitted")).await?;
+    execute(&fixture, review[0].command.clone(), 61).await?;
+    let pull = imported_thread(&fixture, "github:acme:repository:987654321:pull:23").await?;
+    let pull_root = fixture
+        .store
+        .thread_state(BOARD, &pull)
+        .await?
+        .root()
+        .unwrap()
+        .id
+        .clone();
+    let (_, review) = fixture
+        .store
+        .find_connector_post(BOARD, &fixture.connector, "github:acme:review:987654321:777001")
+        .await?
+        .unwrap();
+
+    let body = "Blocked by https://github.com/acme/platform/issues/23, see \
+https://github.com/acme/platform/pull/23#pullrequestreview-777001, \
+https://github.com/acme/platform/issues/99 and https://github.com/other/repo/issues/1.\n\
+[trace.log](https://api.github.com/repos/acme/platform/releases/assets/4401)";
+    let issue = translate("issues", with_body("issues_opened", "/issue/body", body)).await?;
+    execute(&fixture, issue[0].command.clone(), 62).await?;
+    let thread = imported_thread(&fixture, "github:acme:repository:987654321:issue:17").await?;
+    let state = fixture.store.thread_state(BOARD, &thread).await?;
+    let root = state.root().unwrap();
+    let links: Vec<(&str, Option<&str>)> = root
+        .connector_links()
+        .iter()
+        .map(|link| (link.url.as_str(), link.message.as_deref()))
+        .collect();
+    assert_eq!(
+        links,
+        vec![
+            ("https://github.com/acme/platform/issues/23", Some(pull_root.as_str())),
+            (
+                "https://github.com/acme/platform/pull/23#pullrequestreview-777001",
+                Some(review.as_str())
+            ),
+            ("https://github.com/acme/platform/issues/99", None),
+            ("https://github.com/other/repo/issues/1", None),
+        ]
+    );
+    assert!(
+        root.content.as_option().unwrap().attachments.is_empty(),
+        "a release asset URL in the body is text, not a file reference"
+    );
+
+    let edited = translate(
+        "issues",
+        with_body(
+            "issues_edited",
+            "/issue/body",
+            "Only https://github.com/acme/platform/pull/23 now",
+        ),
+    )
+    .await?;
+    assert_eq!(edited.len(), 2);
+    execute(&fixture, edited[0].command.clone(), 63).await?;
+    execute(&fixture, edited[1].command.clone(), 64).await?;
+    let state = fixture.store.thread_state(BOARD, &thread).await?;
+    let links = state.root().unwrap().connector_links();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].message.as_deref(), Some(pull_root.as_str()));
+
+    let again = execute(&fixture, edited[1].command.clone(), 65).await;
+    assert!(matches!(again, Err(GatewayCommandError::AlreadyApplied)), "{again:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_link_change_persists_the_new_source_version() -> Result<()> {
+    let fixture = Fixture::start().await?;
+    let opened = translate("issues", payload("issues_opened")).await?;
+    execute(&fixture, opened[0].command.clone(), 1).await?;
+    let thread = imported_thread(&fixture, "github:acme:repository:987654321:issue:17").await?;
+
+    let edited = translate(
+        "issues",
+        with_body(
+            "issues_edited",
+            "/issue/body",
+            "See https://github.com/acme/platform/issues/18",
+        ),
+    )
+    .await?;
+    let links = edited
+        .into_iter()
+        .map(|translated| translated.command)
+        .find(|command| {
+            matches!(command, GitHubCommand::Change(change) if matches!(change.action, GitHubChangeAction::Links { .. }))
+        })
+        .expect("links command");
+    execute(&fixture, links, 2).await?;
+
+    let state = fixture.store.thread_state(BOARD, &thread).await?;
+    let root = state.root().unwrap();
+    assert_eq!(root.connector_links().len(), 1);
+    assert_eq!(
+        root.connector_links()[0].url,
+        "https://github.com/acme/platform/issues/18"
+    );
+    let context = root
+        .sync_import
+        .as_option()
+        .and_then(|metadata| metadata.origin.as_option())
+        .and_then(|origin| origin.context.as_deref())
+        .expect("source context");
+    let version = GitHubVersion::from_context(Some(context)).expect("version context");
+    assert_eq!(version.updated_at.to_rfc3339(), "2026-12-01T10:05:00+00:00");
     Ok(())
 }

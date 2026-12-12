@@ -12,6 +12,10 @@ on:
       - 'devops/docker/images/**/Dockerfile'
       - '.config/mise/config.toml'
       - '.config/mise/mise.lock'
+      - '.config/mise/locks/**'
+      - '.agents/**'
+      - '.claude/**'
+      - 'skills-lock.json'
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
@@ -23,6 +27,10 @@ on:
       - 'devops/docker/images/**/Dockerfile'
       - '.config/mise/config.toml'
       - '.config/mise/mise.lock'
+      - '.config/mise/locks/**'
+      - '.agents/**'
+      - '.claude/**'
+      - 'skills-lock.json'
 
 concurrency:
   group: ci-automation-${{ github.ref }}
@@ -33,10 +41,9 @@ permissions:
 
 jobs:
   verify:
-    # Trusted runs go straight to the sunny-go self-hosted runners and wait for
-    # a slot there instead of in the organization's hosted queue. Python and
-    # Node come from mise. Fork pull requests and reruns stay hosted.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
+    # Light check: a hosted runner, so it never waits behind a Bazel verify
+    # for one of the few self-hosted slots.
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,9 +51,9 @@ jobs:
           persist-credentials: false
 
       - name: Install automation test tools
-        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          install_args: python node
+          install_args: python node npm:skills
           cache_save: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Checkout coverage tools
@@ -62,6 +69,9 @@ jobs:
         uses: insightsengineering/pip-action@905c7a9be173f62965b791e91d0079355d99f19b # v2.0.2
         with:
           packages: pycobertura==3.0.0
+
+      - name: Check shared agent skills against skills-lock.json
+        run: mise run --skip-tools github:workflows:ci-automation:skills
 
       # actionlint runs in Bazel.
       - name: Validate workflow selection and container artifact helpers

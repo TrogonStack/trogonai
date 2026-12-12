@@ -12,6 +12,7 @@ fn host_definition(name: &str, provider_executed: bool) -> HostToolDefinition {
             input_schema: json!({"type": "object"}),
             risk: ToolRisk::ReadOnly,
             permission_target: Default::default(),
+            permission_category: None,
         },
         approval_policy: ApprovalPolicy::Standard,
         requires_approval: !provider_executed,

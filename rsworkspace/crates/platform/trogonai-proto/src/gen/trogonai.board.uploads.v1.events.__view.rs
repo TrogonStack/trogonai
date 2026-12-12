@@ -429,8 +429,7 @@ impl ::serde::Serialize for UploadEventOwnedView {
     }
 }
 /// UploadStarted issues the upload ticket. The ticket admits one payload until
-/// it expires. Imported marks a ticket copied once from the legacy stored
-/// record.
+/// it expires.
 #[derive(Clone, Debug, Default)]
 pub struct UploadStartedView<'a> {
     /// Field 1: `attachment`
@@ -449,8 +448,6 @@ pub struct UploadStartedView<'a> {
     ///
     /// Field 4: `expires_at`
     pub expires_at: u64,
-    /// Field 5: `imported`
-    pub imported: bool,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -486,14 +483,6 @@ Distinguishes a field that was absent from one explicitly encoded with its defau
     #[inline]
     pub const fn has_expires_at(&self) -> bool {
         self.__buffa_required_seen_0 & 2u64 != 0
-    }
-    /**Whether required field `imported` was present on the wire.
-
-Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
-    #[must_use]
-    #[inline]
-    pub const fn has_imported(&self) -> bool {
-        self.__buffa_required_seen_0 & 4u64 != 0
     }
 }
 impl<'a> ::buffa::MessageView<'a> for UploadStartedView<'a> {
@@ -584,14 +573,6 @@ impl<'a> ::buffa::MessageView<'a> for UploadStartedView<'a> {
                 view.expires_at = ::buffa::types::decode_uint64(&mut cur)?;
                 view.__buffa_required_seen_0 |= 2u64;
             }
-            5u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                view.imported = ::buffa::types::decode_bool(&mut cur)?;
-                view.__buffa_required_seen_0 |= 4u64;
-            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -634,7 +615,6 @@ impl<'a> ::buffa::MessageView<'a> for UploadStartedView<'a> {
             },
             proof: (self.proof).to_vec(),
             expires_at: self.expires_at,
-            imported: self.imported,
             ..::core::default::Default::default()
         })
     }
@@ -663,7 +643,6 @@ impl<'a> ::buffa::ViewEncode<'a> for UploadStartedView<'a> {
         }
         size += 1u64 + ::buffa::types::bytes_encoded_len(&self.proof) as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.expires_at) as u64;
-        size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -692,7 +671,6 @@ impl<'a> ::buffa::ViewEncode<'a> for UploadStartedView<'a> {
         }
         ::buffa::types::put_shared_bytes_field(3u32, &self.proof, buf);
         ::buffa::types::put_uint64_field(4u32, self.expires_at, buf);
-        ::buffa::types::put_bool_field(5u32, self.imported, buf);
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -736,9 +714,6 @@ impl<'__a> ::serde::Serialize for UploadStartedView<'__a> {
                     "expiresAt",
                     &::buffa::json_helpers::ProtoJson(&self.expires_at),
                 )?;
-        }
-        {
-            __map.serialize_entry("imported", &self.imported)?;
         }
         __map.end()
     }
@@ -862,11 +837,6 @@ impl UploadStartedOwnedView {
     #[must_use]
     pub fn expires_at(&self) -> u64 {
         self.0.reborrow().expires_at
-    }
-    /// Field 5: `imported`
-    #[must_use]
-    pub fn imported(&self) -> bool {
-        self.0.reborrow().imported
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<UploadStartedView<'static>>>

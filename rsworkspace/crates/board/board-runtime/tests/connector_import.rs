@@ -15,6 +15,8 @@ use std::{
     sync::Arc,
 };
 use tokio::sync::Barrier;
+use trogon_decider_runtime::CommandId;
+use uuid::Uuid;
 
 use board_domain::{
     board::{
@@ -30,6 +32,13 @@ use board_domain::{
 use board_runtime::{
     Store, access::Caller, connector_import::ConnectorPostInput, lookup::Lookups, pull_watchers::SyncRegistration,
     test_support::Server,
+};
+
+use trogonai_proto::board::threads::v1::{
+    __buffa::oneof::attachment::Source, Attachment, AttachmentAvailability, ProviderSource,
+};
+use trogonai_proto::files::types_v1alpha1::{
+    __buffa::oneof::provider_file_ref::Kind, DeclaredFile, ProviderFileRef, ProviderLocation, SlackFileRef,
 };
 
 use board_runtime::connector_delivery::{
@@ -1508,4 +1517,107 @@ impl BoardCallers for BothBoards {
     async fn caller(&self, _: &str) -> anyhow::Result<Option<Caller>> {
         Ok(Some(self.0.clone()))
     }
+}
+
+fn slack_file() -> Attachment {
+    Attachment {
+        id: "AbCdEfGhIjKlMnOpQrSt-_".to_owned(),
+        name: "report.pdf".to_owned(),
+        content_type: "application/pdf".to_owned(),
+        size: 2048,
+        source: Some(Source::Provider(Box::new(ProviderSource {
+            r#ref: ProviderFileRef {
+                kind: Some(Kind::SlackFile(Box::new(SlackFileRef {
+                    team_id: "T0123".to_owned(),
+                    file_id: "F0123".to_owned(),
+                    provider_revision: None,
+                }))),
+            }
+            .into(),
+            location: ProviderLocation {
+                download_url: "https://files.example.com/report.pdf".to_owned(),
+            }
+            .into(),
+            connection: Default::default(),
+            declared: DeclaredFile {
+                file_name: "report.pdf".to_owned(),
+                media_type: Some("application/pdf".to_owned()),
+                declared_size: Some(2048),
+            }
+            .into(),
+            ..Default::default()
+        }))),
+        availability: Some(AttachmentAvailability::ATTACHMENT_AVAILABILITY_PENDING.into()),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn transfer_keeps_a_provider_attachment_as_a_reference_without_copying_bytes() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let manager = caller(Principal::Person("manager".to_owned().try_into()?));
+    let store = &fixture.store;
+    let destination_board = "brd-01jd0000000000000000000010";
+    store
+        .mutate_board(
+            destination_board,
+            &manager,
+            BoardAction::Create {
+                name: "Destination".into(),
+            },
+        )
+        .await?;
+    let issue = store
+        .create_issue(
+            BOARD,
+            &manager,
+            NewIssue {
+                title: "Transfer".into(),
+                channel: fixture.channel.clone(),
+                body: String::new(),
+                status: IssueStatus::Todo,
+                labels: Default::default(),
+                assignees: Default::default(),
+                fields: Default::default(),
+                issue_type: None,
+                milestone: None,
+                tenant: Default::default(),
+            },
+            None,
+        )
+        .await?;
+    let mut input = fixture.post();
+    input.id = Some("reply-with-file");
+    input.origin = None;
+    let file = slack_file();
+    store
+        .import_connector_reply_with_command_id(
+            BOARD,
+            &fixture.connector,
+            &issue.id,
+            input,
+            vec![file.clone()],
+            CommandId::new(Uuid::from_u128(1)),
+        )
+        .await?;
+
+    store
+        .transfer_issue(
+            BOARD,
+            &BothBoards(manager.clone()),
+            &issue.id,
+            destination_board,
+            None,
+            "transfer-provider-file",
+        )
+        .await?;
+
+    let thread = store.read_thread(destination_board, &manager, &issue.id).await?;
+    let attachments: Vec<_> = thread
+        .messages()
+        .filter_map(|message| message.content.as_option())
+        .flat_map(|content| content.attachments.iter().cloned())
+        .collect();
+    assert_eq!(attachments, vec![file]);
+    Ok(())
 }

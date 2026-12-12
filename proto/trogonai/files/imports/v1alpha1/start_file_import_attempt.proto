@@ -1,0 +1,22 @@
+edition = "2024";
+
+package trogonai.files.imports.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "trogonai/files/types/v1alpha1/file_import_id.proto";
+
+// Starts the open attempt's deadline. Accepted only from the Files worker's
+// service principal.
+message StartFileImportAttempt {
+  trogonai.files.types.v1alpha1.FileImportId file_import_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint32 attempt = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint32.gt = 0
+  ];
+  // The worker's clock reading; the decider has no clock.
+  google.protobuf.Timestamp started_at = 3 [features.field_presence = LEGACY_REQUIRED];
+  // The worker consumer's whole delivery budget, from its configuration.
+  google.protobuf.Duration delivery_budget = 4 [features.field_presence = LEGACY_REQUIRED];
+}

@@ -27,6 +27,13 @@ idempotent only within the retention window. The job runs outside the
 command path, as [ADR#0029](../adr/0029-decider-retention-and-truncation-watermark.md)
 requires, and does nothing unless a deployment sets the window.
 
+A task plan creates several task threads under one idempotency key. Its
+receipt, the request fingerprint and the generated thread IDs, lives in a
+`task_plan` stream keyed by actor and plan key. The first receipt recorded
+for a key wins. A retry with the same plan gets the recorded thread IDs back,
+a different plan under the same key is refused, and concurrent first plans
+settle to the one recorded receipt.
+
 ### Moving an issue between boards
 
 A transfer changes which board accepts edits. The issue keeps its ID and
@@ -100,7 +107,7 @@ second business effect. Transient failures are retried, while malformed or
 permanently refused deliveries are recorded through a poison decider and
 acknowledged so the consumer continues.
 
-[ADR#0107](/adr/0107-board-consumes-gateway-ingress-through-tenant-stream-bindings)
+[ADR#0107](../adr/0107-board-consumes-gateway-ingress-through-tenant-stream-bindings.md)
 
 - [Protobuf contract](https://github.com/TrogonStack/trogonai/blob/main/proto/trogonai/board/v1/board.proto)
 - [OpenAPI contract](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/board/board-client/openapi.yaml)

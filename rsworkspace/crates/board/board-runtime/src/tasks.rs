@@ -23,11 +23,9 @@ use crate::{Store, board_id, thread_id};
 
 mod claims;
 mod constants;
-pub use claims::{ClaimRetention, LegacyClaimCorruptError as LegacyClaimCorrupt};
+pub use claims::ClaimRetention;
 mod graph;
 mod index;
-mod legacy_graph;
-pub use legacy_graph::LegacyGraphIntentDecodeError;
 mod plan;
 mod projection;
 mod reactor;
@@ -45,22 +43,14 @@ pub struct ClaimNext {
     pub idempotency_key: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Candidate {
     thread: String,
     revision: u64,
 }
 
-#[derive(Serialize, Deserialize)]
-struct Reservation {
-    request: ClaimNext,
-    candidate: Option<Candidate>,
-    won: bool,
-}
-
 pub(crate) use crate::dependency_action::changes_dependencies;
 
-#[derive(Serialize, Deserialize)]
 struct GraphIntent {
     command: ThreadCommand,
     expected: Option<StreamPosition>,
@@ -89,15 +79,6 @@ pub(crate) use crate::clock::clock_ms;
 
 fn channel_key(board: &str, path: &str) -> String {
     format!("{board}.{}", URL_SAFE_NO_PAD.encode(Sha256::digest(path)))
-}
-
-/// Key of the legacy `board-task-needs` claim record for one claim-next request.
-fn reservation_key(board: &str, actor: &str, idempotency_key: &str) -> String {
-    format!(
-        "claim.{board}.{}.{}",
-        URL_SAFE_NO_PAD.encode(actor),
-        URL_SAFE_NO_PAD.encode(idempotency_key)
-    )
 }
 
 async fn load<T: DeserializeOwned>(bucket: &kv::Store, key: &str) -> Result<(u64, Option<T>)> {
@@ -151,7 +132,9 @@ impl<'a> TaskQueue<'a> {
     }
 
     pub async fn tick(&self, board: &str) -> Result<()> {
-        self.store.reconcile_issue_deletions(board).await?;
+        if let Err(error) = self.store.reconcile_issue_deletions(board).await {
+            tracing::warn!(board, reason = %error, "issue deletion reconciliation will retry");
+        }
         if let Err(error) = self.store.recover_issue_roots(board).await {
             if !error.is::<trogonai_proto::issues::IssueBookEventPayloadError>() {
                 return Err(error);
@@ -271,7 +254,6 @@ impl<'a> TaskQueue<'a> {
         let end = Instant::now()
             .checked_add(Duration::from_millis(req.wait_ms))
             .context("invalid wait duration")?;
-        let key = reservation_key(board, &req.actor, &req.idempotency_key);
         let id = claims::claim_id(req)?;
         let mut opened = false;
         let mut watch = self
@@ -292,32 +274,16 @@ impl<'a> TaskQueue<'a> {
                 (false, false)
             };
             if req.lease_ms == 0 || clock_ms()?.checked_add(req.lease_ms).is_none() {
-                // A request admitted by an older writer may still own a pin.
-                // Recover its receiver decision before rejecting another dispatch.
-                let (state, sequence) = self.claim_state(board, &id).await?;
-                match state {
-                    TaskClaimState::Pinned { request, pin } if request == claims::opening(req) => {
-                        self.finish_pin(board, &id, req, (&pin, sequence), can_write_locked, actor_is_workload)
-                            .await?;
-                        continue;
-                    }
-                    TaskClaimState::Empty => {
-                        self.open_claim(board, &id, &key, req, claims::Opening::WinnerOnly)
-                            .await?;
-                        continue;
-                    }
-                    TaskClaimState::Won { request, .. } if request == claims::opening(req) => (),
-                    _ => return Err(board_domain::task::TaskError::InvalidDuration.into()),
-                }
+                return Err(board_domain::task::TaskError::InvalidDuration.into());
             }
             if !opened
                 && let Some(mode) = self
-                    .opening_for_poll(board, &id, &key, req, can_write_locked, actor_is_workload)
+                    .opening_for_poll(board, &id, req, can_write_locked, actor_is_workload)
                     .await?
             {
                 #[cfg(feature = "test-support")]
                 let first_pin = matches!(mode, claims::Opening::FirstPin(_));
-                opened = self.open_claim(board, &id, &key, req, mode).await?;
+                opened = self.open_claim(board, &id, req, mode).await?;
                 #[cfg(feature = "test-support")]
                 ensure!(
                     !opened || !first_pin || self.interrupt_at != Some(TaskInterruption::AfterPin),

@@ -10,15 +10,12 @@ use super::*;
 fn every_event_case_round_trips_with_public_kind_and_protobuf_type() {
     let cases = [
         (
-            SubscriptionEventCase::Subscribed(Box::new(v1::ThreadSubscribed {
-                position: 9,
-                imported: true,
-            })),
+            SubscriptionEventCase::Subscribed(Box::new(v1::ThreadSubscribed { position: 9 })),
             "subscription.subscribed",
             <v1::ThreadSubscribed as buffa::MessageName>::FULL_NAME,
         ),
         (
-            SubscriptionEventCase::Unsubscribed(Box::new(v1::ThreadUnsubscribed::default())),
+            SubscriptionEventCase::Unsubscribed(Box::default()),
             "subscription.unsubscribed",
             <v1::ThreadUnsubscribed as buffa::MessageName>::FULL_NAME,
         ),
@@ -71,10 +68,7 @@ fn event_decode_rejects_malformed_payload() {
 }
 
 fn state() -> state_v1::SubscriptionStateSnapshot {
-    state_v1::SubscriptionStateSnapshot {
-        position: Some(9),
-        initialized: true,
-    }
+    state_v1::SubscriptionStateSnapshot { position: Some(9) }
 }
 
 #[test]

@@ -26,10 +26,9 @@ permissions:
 jobs:
   install:
     name: pnpm lockfile (${{ matrix.workspace }})
-    # Trusted runs go straight to the sunny-go self-hosted runners and wait for
-    # a slot there instead of in the organization's hosted queue, the
-    # bottleneck on the Free plan. Node and pnpm install into the job, with no sudo. Fork pull requests stay hosted.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
+    # Light check: a hosted runner, so it never waits behind a Bazel verify
+    # for one of the few self-hosted slots.
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
@@ -53,7 +52,7 @@ jobs:
           cache-dependency-path: ${{ matrix.workspace }}/pnpm-lock.yaml
 
       - name: Install mise
-        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install: false
           cache: false

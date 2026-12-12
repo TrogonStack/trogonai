@@ -22,7 +22,7 @@ use tokio_rustls::TlsAcceptor;
 use tokio_util::sync::CancellationToken;
 
 use super::completion_outbox::CompletionAuditOutbox;
-use super::http_admission::HttpAdmissionRequest;
+use super::http_admission::{HttpAdmissionRequest, HttpGrantResolver};
 use super::http_ingress::{
     BodyFraming, ChunkedBodyDecoder, ChunkedProgress, FiniteHttp1Parser, HttpIngress, IngressAdmission,
     IngressDeadline, IngressError, IngressFailure, IngressLimits, IngressResponse, ParsedIngressRequest,
@@ -332,13 +332,14 @@ pub trait IngressServiceFactory: Send + Sync + 'static {
     fn build(&self, endpoint: TrustedHttpsEndpoint) -> Result<Self::Service, Self::Error>;
 }
 
-impl<J, P, A, E, Q> IngressService for HttpIngress<J, P, A, E, Q>
+impl<J, P, A, E, Q, R> IngressService for HttpIngress<J, P, A, E, Q, R>
 where
     J: RelayJournal + 'static,
     P: AcquisitionPort + 'static,
     A: HttpInvocationRevalidator + 'static,
     E: for<'request> HttpEffectPort<HttpAdmissionRequest<'request>> + 'static,
     Q: IngressAdmissionPort + 'static,
+    R: HttpGrantResolver + 'static,
 {
     fn begin(&self) -> Result<IngressAdmission, IngressFailure> {
         HttpIngress::begin(self)

@@ -13,7 +13,7 @@ use trogonai_harness_permissions::target::{CallTarget, CallTargets, TargetRole};
 use trogonai_harness_permissions::{RuleKey, RuleKind, authorize_prepared};
 use trogonai_harness_tooling::command_admission::CommandContext;
 use trogonai_harness_tooling::{
-    CallIdentityError, CallSubject, MutationBinding, approved_change, call_rule_key, file_mutation_display_identity,
+    CallSubject, MutationBinding, approved_change, call_rule_key, file_mutation_display_identity,
     file_mutation_rule_key, prepared_mutation,
 };
 use trogonai_harness_types::{ContentHash, ToolCall, ToolCallId, ToolName};
@@ -284,18 +284,21 @@ fn a_command_and_a_structured_call_never_share_a_question() {
     assert_ne!(as_command.kind(), as_structured.kind());
 }
 
+/// Whether a call is a change to a file is read from its tool's declaration by
+/// the caller, which keys a declared change by [`file_mutation_rule_key`]
+/// instead. The call's identity never guesses it from the name.
 #[test]
-fn a_change_to_a_file_refuses_to_be_remembered_by_its_call() {
+fn a_call_is_keyed_by_what_it_is_handed_not_by_what_it_is_called() {
     let call = ToolCall::local(
         ToolCallId::new("q-call").expect("a static call id"),
         ToolName::new("write_file").expect("a static tool name"),
         r#"{"path":"note.txt","content":"after\n"}"#.to_owned(),
     );
 
-    let refused = call_rule_key(&call, CallSubject::Structured(&targets("/ws/note.txt")))
-        .expect_err("a write is keyed by its change");
+    let key = call_rule_key(&call, CallSubject::Structured(&targets("/ws/note.txt")))
+        .expect("a name alone does not make a call a change to a file");
 
-    assert!(matches!(refused, CallIdentityError::PreparedFileMutationRequired));
+    assert_eq!(key.kind(), RuleKind::StructuredTool);
 }
 
 #[test]

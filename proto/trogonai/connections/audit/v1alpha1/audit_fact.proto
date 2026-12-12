@@ -7,6 +7,7 @@ import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 import "trogon/hierarchy/v1alpha1/node.proto";
 import "trogonai/connections/audit/v1alpha1/budget.proto";
+import "trogonai/connections/types/v1alpha1/account.proto";
 import "trogonai/connections/types/v1alpha1/digest.proto";
 import "trogonai/connections/types/v1alpha1/identity.proto";
 import "trogonai/connections/types/v1alpha1/mcp_binding_id.proto";
@@ -15,6 +16,9 @@ import "trogonai/connections/types/v1alpha1/operation.proto";
 import "trogonai/connections/types/v1alpha1/proxy.proto";
 import "trogonai/connections/types/v1alpha1/reference.proto";
 import "trogonai/connections/types/v1alpha1/use_result.proto";
+import "trogonai/files/types/v1alpha1/file_import_id.proto";
+import "trogonai/platform/workload_identity/v1alpha1/workload_principal.proto";
+import "trogonai/policy/connection_permissions/v1alpha1/permission_policy.proto";
 import "trogonai/policy/subjects/v1alpha1/rule_ref.proto";
 import "trogonai/session/sessions/v1alpha1/session_id.proto";
 
@@ -52,6 +56,30 @@ message GrantedUse {
   trogonai.connections.types.v1alpha1.Digest plan_digest = 3 [features.field_presence = LEGACY_REQUIRED];
   // Includes the Session's project, which can differ from connection custody.
   trogonai.connections.types.v1alpha1.ConnectionGrantRef grant_ref = 5 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// The workload use a grant authorizes: the attested holder, its declared
+// purpose, the file import attribution and the provider account checked at
+// admission (ADR#0109 section 5). Session uses keep GrantedUse.
+message WorkloadUse {
+  option (buf.validate.message).cel = {
+    id: "workload_use.files_file_import"
+    message: "workload use is the Files workload importing one file"
+    expression: "this.purpose == trogonai.policy.connection_permissions.v1alpha1.WorkloadPurpose.WORKLOAD_PURPOSE_FILE_IMPORT && this.principal.role == trogonai.platform.workload_identity.v1alpha1.WorkloadRole.WORKLOAD_ROLE_FILES"
+  };
+
+  trogonai.connections.types.v1alpha1.ConnectionGrantRef grant_ref = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.platform.workload_identity.v1alpha1.WorkloadPrincipal principal = 2 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.policy.connection_permissions.v1alpha1.WorkloadPurpose purpose = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  trogonai.files.types.v1alpha1.FileImportId file_import_id = 4 [features.field_presence = LEGACY_REQUIRED];
+  // Absent only for an anonymous connection.
+  trogonai.connections.types.v1alpha1.ProviderAccountRef provider_account = 5;
 }
 
 // The attribution of a delegated call: the owner of a person-owned connection
@@ -100,12 +128,12 @@ message ConnectionAuditFact {
   option (buf.validate.message).cel = {
     id: "connection_audit_fact.granted_mode"
     message: "mode and generation are present exactly for grant-authorized use"
-    expression: "has(this.mode) == has(this.granted) && has(this.authorization_generation) == has(this.granted)"
+    expression: "has(this.mode) == (has(this.granted) || has(this.workload)) && has(this.authorization_generation) == (has(this.granted) || has(this.workload))"
   };
   option (buf.validate.message).cel = {
     id: "connection_audit_fact.proxy_binding"
     message: "a proxy binding id is present exactly for HTTP_PROXY grant use"
-    expression: "has(this.proxy_binding_id) == (has(this.granted) && this.mode == 3)"
+    expression: "has(this.proxy_binding_id) == ((has(this.granted) || has(this.workload)) && this.mode == 3)"
   };
   option (buf.validate.message).cel = {
     id: "connection_audit_fact.mcp_tool_mode"
@@ -132,7 +160,8 @@ message ConnectionAuditFact {
   trogonai.connections.types.v1alpha1.ConnectionRef connection_ref = 1 [features.field_presence = LEGACY_REQUIRED];
   // The tenant node under which the connection's custody project lives.
   trogon.hierarchy.v1alpha1.NodeId tenant = 2 [features.field_presence = LEGACY_REQUIRED];
-  // The principal the use runs as: the Agent for a grant, the initiating
+  // The principal the use runs as: the Agent for a Session grant, the
+  // attested Files workload for a workload grant, and the initiating
   // principal for the identity probe.
   trogonai.connections.types.v1alpha1.PrincipalId principal = 3 [features.field_presence = LEGACY_REQUIRED];
   // The ledger id of the use. Shared by the acceptance and completion facts
@@ -144,6 +173,8 @@ message ConnectionAuditFact {
     option (buf.validate.oneof).required = true;
     // A grant prepared for one ExecutionAttempt.
     GrantedUse granted = 6;
+    // A grant held by one attested workload for its declared purpose.
+    WorkloadUse workload = 19;
     // The identity probe of an authorization attempt, run by the trusted
     // executor under attempt-scoped authorization against the staged bundle
     // (ADR#0094 Decision 5). No Session, plan or grant exists yet.

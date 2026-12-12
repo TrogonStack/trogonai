@@ -147,7 +147,7 @@ has an error.
 | invoke | 17/18 | 395,782 | 7,096,412 | 146 | 646 | 0 | 4 |
 
 The invoke arm used 5% more tokens, not 30% fewer, so this workload does not
-meet the ADR#0105 bar. By question kind:
+meet the [ADR#0105](../../../docs/adr/0105-programs-call-the-model-through-child-sessions-and-keep-session-scoped-values.md) bar. By question kind:
 
 | Kind | Baseline | Invoke |
 | --- | ---: | ---: |

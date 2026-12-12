@@ -20,7 +20,7 @@ A script can branch on the process exit code before it reads any output. The
 | 3 | No credential, or the credential was refused | Sign in, or check the key |
 | 4 | The provider or the gateway refused or failed | Retry, or try another route |
 | 5 | A recovery is paused | Resume with `--resume <id> --continue-recovery` |
-| 6 | The turn ran out of steps | Read `final_verification` if present before deciding whether to retry |
+| 6 | The turn ran out of steps, or its replies used its token budget | Read `final_verification` if present before deciding whether to retry |
 | 7 | The run was held to a `--contract` and the contract was not met. The JSON result's `error` is `ContractUnmet` | Read the report after the answer; see [Task contracts](#task-contracts) |
 | 124 | `--max-duration` passed before the run finished | Allow more time; the result's `error` is `TimedOut` |
 | 130 / 143 | SIGINT / SIGTERM stopped the run | The process ends by that signal |
@@ -62,6 +62,37 @@ its turn ends as failed, the same as a child whose cap is reached without a
 summary. A cap of one step has nothing to summarize, so that step keeps its
 tools. A root turn never summarizes: it ends as failed when it reaches
 `max_agent_steps`.
+
+## Token budget
+
+`max_turn_tokens` caps the tokens one turn's model replies may use. Each reply
+the turn accepted adds the input and output tokens the provider reported for
+it. Before each new step the turn checks the total, and once the total reaches
+the budget the turn ends as failed with a notice naming the budget, with exit
+code 6, the same as a step limit. The trace names this ending `token_limit`.
+A reply already under way is not cut short, so a turn can overshoot the budget
+by its last reply.
+
+The setting is a whole number, may be stated in a workspace settings file, and
+`0` means no cap. Unset, a turn has no token budget.
+`TROGONAI_AGENT_MAX_TURN_TOKENS` overrides it for one process. A child session
+gets the same budget and counts only its own replies against it.
+
+## Session token ceiling
+
+`max_session_tokens` caps the tokens one session may spend across all its
+turns: the input and output tokens of every reply its turns accepted, cached
+input included, plus what tools spent on their own model calls. It works like
+the turn budget: it is checked before each new step, a turn that finds it
+reached ends as failed with exit code 6 and the trace ending `token_limit`, and
+a session can overshoot it by its last reply. The notice says it was the session
+ceiling and gives what the session spent and the ceiling.
+
+The setting is a whole number, may be stated in a workspace settings file, and
+`0` or unset means no ceiling. `TROGONAI_AGENT_MAX_SESSION_TOKENS` overrides it
+for one process. A resumed session starts from the reply usage it already
+saved; tool spend from earlier processes is not saved. Child sessions are not
+counted against their parent's ceiling.
 
 ## Tools offered
 

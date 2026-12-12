@@ -1,0 +1,58 @@
+{
+  "type": "event_callback",
+  "team_id": "T0123",
+  "api_app_id": "A0123",
+  "event": {
+    "type": "message",
+    "channel": "C0123",
+    "channel_type": "channel",
+    "user": "U0123",
+    "ts": "1730000003.000400",
+    "text": "<@U0456> and <@U0789|pat> see https://example.slack.com/archives/C0123/p1730000000000100 and <https://example.slack.com/archives/C0999/p1730000001000200?thread_ts=1730000000.000900&amp;cid=C0999|this reply>",
+    "attachments": [
+      {
+        "is_msg_unfurl": true,
+        "channel_id": "C0123",
+        "ts": "1730000000.000100",
+        "from_url": "https://example.slack.com/archives/C0123/p1730000000000100",
+        "author_id": "U0123",
+        "author_name": "Sam Example",
+        "text": "hello from Slack",
+        "files": [
+          {
+            "id": "F0AAA",
+            "name": "notes.txt",
+            "permalink": "https://example.slack.com/files/U0123/F0AAA/notes.txt"
+          }
+        ]
+      }
+    ],
+    "files": [
+      {
+        "id": "F0123",
+        "name": "report.pdf",
+        "title": "Quarterly report",
+        "mimetype": "application/pdf",
+        "size": 2048,
+        "mode": "hosted",
+        "url_private": "https://files.example.com/files-pri/T0123-F0123/report.pdf",
+        "permalink": "https://example.slack.com/files/U0123/F0123/report.pdf"
+      },
+      {
+        "id": "F0456",
+        "mode": "tombstone"
+      },
+      {
+        "id": "F0457",
+        "name": "Design doc",
+        "mode": "external",
+        "is_external": true,
+        "external_type": "gdrive",
+        "url_private": "https://docs.example.com/document/d/doc-0457"
+      }
+    ],
+    "event_ts": "1730000003.000400"
+  },
+  "event_id": "Ev0130",
+  "event_time": 1730000003
+}

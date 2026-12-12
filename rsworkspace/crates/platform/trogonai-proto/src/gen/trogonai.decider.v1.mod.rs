@@ -33,6 +33,8 @@ pub mod __buffa {
         reg.register_json_any(super::__DECIDE_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__COMMAND_TYPE_UNROUTABLE_ERROR_JSON_ANY);
         reg.register_json_any(super::__COMMAND_REQUEST_MALFORMED_ERROR_JSON_ANY);
+        reg.register_json_any(super::__QUERY_UNROUTABLE_ERROR_JSON_ANY);
+        reg.register_json_any(super::__QUERY_REQUEST_MALFORMED_ERROR_JSON_ANY);
         reg.register_json_any(super::__EXPECTED_REVISION_UNSATISFIABLE_ERROR_JSON_ANY);
         reg.register_json_any(super::__STREAM_WRITE_CONFLICT_ERROR_JSON_ANY);
         reg.register_json_any(super::__GUEST_FAULT_ERROR_JSON_ANY);
@@ -64,6 +66,14 @@ pub use self::__buffa::view::CommandTypeUnroutableErrorOwnedView;
 pub use self::__buffa::view::CommandRequestMalformedErrorView;
 #[doc(inline)]
 pub use self::__buffa::view::CommandRequestMalformedErrorOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::QueryUnroutableErrorView;
+#[doc(inline)]
+pub use self::__buffa::view::QueryUnroutableErrorOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::QueryRequestMalformedErrorView;
+#[doc(inline)]
+pub use self::__buffa::view::QueryRequestMalformedErrorOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::ExpectedRevisionUnsatisfiableErrorView;
 #[doc(inline)]

@@ -8,7 +8,10 @@
 //! workspace root, and says which path it touched.
 
 use async_trait::async_trait;
-use trogonai_harness_contracts::{PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk, ToolSpec};
+use trogonai_harness_contracts::mutation::MutationInput;
+use trogonai_harness_contracts::{
+    FileMutationTool, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk, ToolSpec,
+};
 use trogonai_harness_tooling::Registry;
 use trogonai_harness_types::ToolName;
 
@@ -44,6 +47,25 @@ impl Tool for WorkspaceWrite {
             .map_err(|error| ToolError::Failed(error.to_string()))?;
         Ok(ToolOutcome::text(format!("wrote {}", path.display())).touching(path))
     }
+
+    fn file_mutation(&self) -> Option<&dyn FileMutationTool> {
+        Some(self)
+    }
+}
+
+impl FileMutationTool for WorkspaceWrite {
+    fn mutation_input(&self, arguments: &serde_json::Value) -> Result<MutationInput, ToolError> {
+        Ok(MutationInput::Write {
+            path: arguments["path"]
+                .as_str()
+                .ok_or_else(|| ToolError::InvalidArguments("path is required".into()))?
+                .to_owned(),
+            content: arguments["content"]
+                .as_str()
+                .ok_or_else(|| ToolError::InvalidArguments("content is required".into()))?
+                .to_owned(),
+        })
+    }
 }
 
 /// A registry holding only that `write_file`.
@@ -63,6 +85,7 @@ pub fn registry() -> Registry {
                 }),
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::PathCreateParent,
+                permission_category: None,
             },
         }))
         .expect("one tool cannot collide with itself")

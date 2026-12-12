@@ -1,0 +1,17 @@
+edition = "2024";
+
+package trogonai.platform.sealing.v1;
+
+import "buf/validate/validate.proto";
+import "trogonai/platform/sealing/v1/data_key_series_id.proto";
+
+// Names one generation of a series. Generations start at 1, and the reference
+// together with the opener's context fixes one data key, so an opener never
+// tries another (ADR#0083 Decisions 3 and 4).
+message DataKeyRef {
+  DataKeySeriesId series_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint32 generation = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint32.gt = 0
+  ];
+}

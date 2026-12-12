@@ -757,6 +757,32 @@ pub struct GatewayPoisonRecordView<'a> {
     pub reason: &'a str,
     /// Field 4: `payload_sha256`
     pub payload_sha256: &'a str,
+    /// Field 5: `recorded_at_ms`
+    pub recorded_at_ms: u64,
+    /// Field 6: `expires_at_ms`
+    pub expires_at_ms: u64,
+    /// Field 7: `stream_sequence`
+    pub stream_sequence: u64,
+    /// Whether the recorded event holds the original body. State never holds
+    /// the body itself; replay reads it from the recorded event.
+    ///
+    /// Field 8: `payload_retained`
+    pub payload_retained: bool,
+    /// Unspecified while the record is open.
+    ///
+    /// Field 9: `resolution`
+    pub resolution: ::buffa::EnumValue<super::super::GatewayPoisonResolution>,
+    /// Field 10: `resolved_at_ms`
+    pub resolved_at_ms: u64,
+    /// Number of replay attempts that recorded a failure.
+    ///
+    /// Field 11: `replay_attempts`
+    pub replay_attempts: u64,
+    /// Store position of the event that recorded this record. Zero until noted,
+    /// in which case replay finds the event by reading the stream.
+    ///
+    /// Field 12: `recorded_event_sequence`
+    pub recorded_event_sequence: u64,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -856,6 +882,64 @@ impl<'a> ::buffa::MessageView<'a> for GatewayPoisonRecordView<'a> {
                 view.payload_sha256 = ::buffa::types::borrow_str(&mut cur)?;
                 view.__buffa_required_seen_0 |= 8u64;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.recorded_at_ms = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.expires_at_ms = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.stream_sequence = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.payload_retained = ::buffa::types::decode_bool(&mut cur)?;
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.resolution = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(&mut cur)?,
+                );
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.resolved_at_ms = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.replay_attempts = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.recorded_event_sequence = ::buffa::types::decode_uint64(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -886,6 +970,14 @@ impl<'a> ::buffa::MessageView<'a> for GatewayPoisonRecordView<'a> {
             subject: self.subject.to_string(),
             reason: self.reason.to_string(),
             payload_sha256: self.payload_sha256.to_string(),
+            recorded_at_ms: self.recorded_at_ms,
+            expires_at_ms: self.expires_at_ms,
+            stream_sequence: self.stream_sequence,
+            payload_retained: self.payload_retained,
+            resolution: self.resolution,
+            resolved_at_ms: self.resolved_at_ms,
+            replay_attempts: self.replay_attempts,
+            recorded_event_sequence: self.recorded_event_sequence,
             ..::core::default::Default::default()
         })
     }
@@ -900,6 +992,42 @@ impl<'a> ::buffa::ViewEncode<'a> for GatewayPoisonRecordView<'a> {
         size += 1u64 + ::buffa::types::string_encoded_len(&self.subject) as u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.reason) as u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.payload_sha256) as u64;
+        if self.recorded_at_ms != 0u64 {
+            size
+                += 1u64 + ::buffa::types::uint64_encoded_len(self.recorded_at_ms) as u64;
+        }
+        if self.expires_at_ms != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.expires_at_ms) as u64;
+        }
+        if self.stream_sequence != 0u64 {
+            size
+                += 1u64
+                    + ::buffa::types::uint64_encoded_len(self.stream_sequence) as u64;
+        }
+        if self.payload_retained {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        {
+            let val = self.resolution.to_i32();
+            if val != 0 {
+                size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+            }
+        }
+        if self.resolved_at_ms != 0u64 {
+            size
+                += 1u64 + ::buffa::types::uint64_encoded_len(self.resolved_at_ms) as u64;
+        }
+        if self.replay_attempts != 0u64 {
+            size
+                += 1u64
+                    + ::buffa::types::uint64_encoded_len(self.replay_attempts) as u64;
+        }
+        if self.recorded_event_sequence != 0u64 {
+            size
+                += 1u64
+                    + ::buffa::types::uint64_encoded_len(self.recorded_event_sequence)
+                        as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -914,6 +1042,33 @@ impl<'a> ::buffa::ViewEncode<'a> for GatewayPoisonRecordView<'a> {
         ::buffa::types::put_string_field(2u32, &self.subject, buf);
         ::buffa::types::put_string_field(3u32, &self.reason, buf);
         ::buffa::types::put_string_field(4u32, &self.payload_sha256, buf);
+        if self.recorded_at_ms != 0u64 {
+            ::buffa::types::put_uint64_field(5u32, self.recorded_at_ms, buf);
+        }
+        if self.expires_at_ms != 0u64 {
+            ::buffa::types::put_uint64_field(6u32, self.expires_at_ms, buf);
+        }
+        if self.stream_sequence != 0u64 {
+            ::buffa::types::put_uint64_field(7u32, self.stream_sequence, buf);
+        }
+        if self.payload_retained {
+            ::buffa::types::put_bool_field(8u32, self.payload_retained, buf);
+        }
+        {
+            let val = self.resolution.to_i32();
+            if val != 0 {
+                ::buffa::types::put_int32_field(9u32, val, buf);
+            }
+        }
+        if self.resolved_at_ms != 0u64 {
+            ::buffa::types::put_uint64_field(10u32, self.resolved_at_ms, buf);
+        }
+        if self.replay_attempts != 0u64 {
+            ::buffa::types::put_uint64_field(11u32, self.replay_attempts, buf);
+        }
+        if self.recorded_event_sequence != 0u64 {
+            ::buffa::types::put_uint64_field(12u32, self.recorded_event_sequence, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -945,6 +1100,54 @@ impl<'__a> ::serde::Serialize for GatewayPoisonRecordView<'__a> {
         }
         {
             __map.serialize_entry("payloadSha256", self.payload_sha256)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.recorded_at_ms) {
+            __map
+                .serialize_entry(
+                    "recordedAtMs",
+                    &::buffa::json_helpers::ProtoJson(&self.recorded_at_ms),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.expires_at_ms) {
+            __map
+                .serialize_entry(
+                    "expiresAtMs",
+                    &::buffa::json_helpers::ProtoJson(&self.expires_at_ms),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.stream_sequence) {
+            __map
+                .serialize_entry(
+                    "streamSequence",
+                    &::buffa::json_helpers::ProtoJson(&self.stream_sequence),
+                )?;
+        }
+        if self.payload_retained {
+            __map.serialize_entry("payloadRetained", &self.payload_retained)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_default_enum_value(&self.resolution) {
+            __map.serialize_entry("resolution", &self.resolution)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.resolved_at_ms) {
+            __map
+                .serialize_entry(
+                    "resolvedAtMs",
+                    &::buffa::json_helpers::ProtoJson(&self.resolved_at_ms),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.replay_attempts) {
+            __map
+                .serialize_entry(
+                    "replayAttempts",
+                    &::buffa::json_helpers::ProtoJson(&self.replay_attempts),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.recorded_event_sequence) {
+            __map
+                .serialize_entry(
+                    "recordedEventSequence",
+                    &::buffa::json_helpers::ProtoJson(&self.recorded_event_sequence),
+                )?;
         }
         __map.end()
     }
@@ -1060,6 +1263,58 @@ impl GatewayPoisonRecordOwnedView {
     #[must_use]
     pub fn payload_sha256(&self) -> &'_ str {
         self.0.reborrow().payload_sha256
+    }
+    /// Field 5: `recorded_at_ms`
+    #[must_use]
+    pub fn recorded_at_ms(&self) -> u64 {
+        self.0.reborrow().recorded_at_ms
+    }
+    /// Field 6: `expires_at_ms`
+    #[must_use]
+    pub fn expires_at_ms(&self) -> u64 {
+        self.0.reborrow().expires_at_ms
+    }
+    /// Field 7: `stream_sequence`
+    #[must_use]
+    pub fn stream_sequence(&self) -> u64 {
+        self.0.reborrow().stream_sequence
+    }
+    /// Whether the recorded event holds the original body. State never holds
+    /// the body itself; replay reads it from the recorded event.
+    ///
+    /// Field 8: `payload_retained`
+    #[must_use]
+    pub fn payload_retained(&self) -> bool {
+        self.0.reborrow().payload_retained
+    }
+    /// Unspecified while the record is open.
+    ///
+    /// Field 9: `resolution`
+    #[must_use]
+    pub fn resolution(
+        &self,
+    ) -> ::buffa::EnumValue<super::super::GatewayPoisonResolution> {
+        self.0.reborrow().resolution
+    }
+    /// Field 10: `resolved_at_ms`
+    #[must_use]
+    pub fn resolved_at_ms(&self) -> u64 {
+        self.0.reborrow().resolved_at_ms
+    }
+    /// Number of replay attempts that recorded a failure.
+    ///
+    /// Field 11: `replay_attempts`
+    #[must_use]
+    pub fn replay_attempts(&self) -> u64 {
+        self.0.reborrow().replay_attempts
+    }
+    /// Store position of the event that recorded this record. Zero until noted,
+    /// in which case replay finds the event by reading the stream.
+    ///
+    /// Field 12: `recorded_event_sequence`
+    #[must_use]
+    pub fn recorded_event_sequence(&self) -> u64 {
+        self.0.reborrow().recorded_event_sequence
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<GatewayPoisonRecordView<'static>>>

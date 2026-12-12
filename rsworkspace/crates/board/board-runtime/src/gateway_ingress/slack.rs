@@ -4,6 +4,8 @@
 //! executor writes through the generic connector import/change paths.
 
 mod config;
+mod constants;
+mod content;
 mod executor;
 mod payload;
 mod translator;
@@ -12,5 +14,6 @@ mod translator;
 mod tests;
 
 pub use config::{SlackConfigError, SlackSourceConfig, SlackTeamConfig};
-pub use executor::SlackExecutor;
+pub use content::SlackLink;
+pub use executor::{SlackExecutor, SourceRevisions};
 pub use translator::{SlackActor, SlackChangeCommand, SlackCommand, SlackPostCommand, SlackTranslator};

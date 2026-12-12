@@ -181,7 +181,7 @@ async fn reply(store: &Store, who: &Caller, board: &str, thread: &str, id: &str,
 
 #[tokio::test]
 async fn moving_to_the_parent_board_preserves_both_sides_of_the_relationship() -> Result<()> {
-    let (broker_a, broker_b) = tokio::join!(common::Server::start(), common::Server::start());
+    let (broker_a, broker_b) = tokio::join!(common::Server::start_dedicated(), common::Server::start());
     let source = Store::open(broker_a.jetstream().await)
         .await?
         .with_board_routes([(B.to_owned(), broker_b.jetstream().await)])?;
@@ -216,8 +216,10 @@ async fn moving_to_the_parent_board_preserves_both_sides_of_the_relationship() -
     source
         .transfer_issue(A, &callers, &child.id, B, None, "reunite")
         .await?;
+    let source_address = broker_a.address();
     drop(source);
     drop(broker_a);
+    assert!(!common::accepts_connections(&source_address).await);
     let destination = Store::open(broker_b.jetstream().await).await?;
     assert_eq!(
         destination.issue_relationships(B, &who, &child.id).await?.parent,
@@ -739,8 +741,8 @@ async fn old_departure_without_a_plan_retires_source_content() -> Result<()> {
     Ok(())
 }
 
-#[path = "issue_transfer/legacy_deletion.rs"]
-mod legacy_deletion_tests;
+#[path = "issue_transfer/deletion_catch_up.rs"]
+mod deletion_catch_up_tests;
 
 #[cfg(feature = "test-support")]
 #[path = "issue_transfer/pending_task_deletion_tests.rs"]

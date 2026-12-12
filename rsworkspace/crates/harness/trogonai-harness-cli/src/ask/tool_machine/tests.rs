@@ -114,6 +114,7 @@ fn approval_spec(call: &ToolCall) -> ToolSpec {
         input_schema: serde_json::json!({}),
         permission_target: trogonai_harness_contracts::PermissionTarget::ToolName,
         risk: trogonai_harness_contracts::ToolRisk::Reversible,
+        permission_category: None,
     }
 }
 

@@ -55,7 +55,6 @@ pub mod __buffa {
         reg.register_json_any(super::__ISSUE_FORM_EVENT_JSON_ANY);
         reg.register_json_any(super::__ISSUE_FORM_SAVED_JSON_ANY);
         reg.register_json_any(super::__ISSUE_FORM_DELETED_JSON_ANY);
-        reg.register_json_any(super::__ISSUE_FORM_IMPORTED_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -134,9 +133,5 @@ pub use self::__buffa::view::IssueFormSavedOwnedView;
 pub use self::__buffa::view::IssueFormDeletedView;
 #[doc(inline)]
 pub use self::__buffa::view::IssueFormDeletedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueFormImportedView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueFormImportedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

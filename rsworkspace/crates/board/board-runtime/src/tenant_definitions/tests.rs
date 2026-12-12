@@ -84,56 +84,6 @@ async fn put_snapshot(
 }
 
 #[tokio::test]
-async fn tenant_reads_do_not_write_the_retired_json_projection() -> Result<()> {
-    let broker = Server::start().await;
-    let store = Store::open(broker.jetstream().await).await?;
-    let admin = admin();
-
-    for i in 0..40 {
-        let definition = identified(&format!("type-{i}"), &format!("Type {i}"));
-        let id = definition.id.clone();
-        store
-            .change_tenant_issue_definition(&admin, &id, 0, Some(definition))
-            .await?;
-    }
-
-    let bucket = broker.jetstream().await.get_key_value("board-snapshots").await?;
-    let _ = bucket.delete("tenant.issue_definitions.v1").await;
-    store.tenant_definitions().await?;
-    assert!(bucket.get("tenant.issue_definitions.v1").await?.is_none());
-    Ok(())
-}
-
-#[tokio::test]
-async fn tenant_history_ignores_the_retired_json_projection() -> Result<()> {
-    let broker = Server::start().await;
-    let store = Store::open(broker.jetstream().await).await?;
-    let admin = admin();
-
-    store
-        .change_tenant_issue_definition(&admin, "problem", 0, Some(definition("Bug")))
-        .await?;
-    let first_head = store.stream.get_info().await?.state.last_sequence;
-    store
-        .change_tenant_issue_definition(&admin, "problem", 1, Some(definition("Incident")))
-        .await?;
-
-    let mut poisoned = Catalog::default();
-    poisoned.entries.insert("problem".into(), definition("Poisoned"));
-    let poisoned = TenantDefinitionsState::from_catalog(&poisoned);
-    let bytes = serde_json::to_vec(&serde_json::json!({
-        "cursor": first_head,
-        "state": poisoned,
-    }))?;
-    let bucket = broker.jetstream().await.get_key_value("board-snapshots").await?;
-    bucket.put("tenant.issue_definitions.v1", bytes.into()).await?;
-
-    let at_first = store.tenant_definitions_at(first_head).await?;
-    assert_eq!(at_first.entries["problem"].name, "Bug");
-    Ok(())
-}
-
-#[tokio::test]
 async fn tenant_reads_reuse_the_decider_command_snapshot() -> Result<()> {
     let broker = Server::start().await;
     let store = Store::open(broker.jetstream().await).await?;
@@ -236,25 +186,5 @@ async fn tenant_reads_and_commands_replay_a_snapshot_with_an_invalid_definition(
         .await?;
     assert_eq!(change.revision, 2);
     assert_eq!(store.tenant_definitions().await?.entries["problem"].name, "Incident");
-    Ok(())
-}
-
-#[tokio::test]
-async fn deployed_tenant_catalog_cache_seeds_a_bounded_read() -> Result<()> {
-    let broker = Server::start().await;
-    let store = Store::open(broker.jetstream().await).await?;
-    store
-        .snapshots
-        .put(
-            LEGACY_CATALOG_KEY,
-            include_bytes!("../issues/projection/fixtures/tenant.issue_definitions.v1.json")
-                .as_slice()
-                .into(),
-        )
-        .await?;
-    assert!(store.tenant_definitions_at(0).await?.entries.is_empty());
-    let catalog = store.tenant_definitions_at(1).await?;
-    assert_eq!(catalog.entries["kind"].name, "Kind");
-    assert_eq!(catalog.entries["kind"].revision, 1);
     Ok(())
 }

@@ -1,5 +1,6 @@
 use super::vercel_schemas_tests::Fixture;
 use axum::{Json, Router, extract::State, routing::post};
+use board_domain::thread::ConnectorDeliveryStateExt;
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -191,6 +192,12 @@ async fn board_reply_delivers_once_to_the_linked_mock_slack_thread() -> anyhow::
         );
         let copies = get(&format!("/sync/copies?message={id}")).await?;
         assert_eq!(copies["copies"][id][&target]["message"], "1730000001.000001");
+        let state = fixture.store.thread_state(&fixture.board, root).await?;
+        let recorded = state
+            .connector_delivery()
+            .delivered_copy(id, &target)
+            .expect("the Slack copy receipt is recorded in the thread decider");
+        assert_eq!(recorded.message(), "1730000001.000001");
         let ack = format!("/watchers/matches/{}/ack", item["id"].as_str().unwrap());
         post_json(&ack, &machine, json!({"lease":item["lease"]})).await?;
         let echoed = get("/watchers/matches?wait=0").await?;

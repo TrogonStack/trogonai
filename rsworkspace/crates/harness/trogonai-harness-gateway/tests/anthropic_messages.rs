@@ -113,6 +113,7 @@ fn read_tool() -> ToolSpec {
         input_schema: json!({"type": "object", "properties": {"path": {"type": "string"}}}),
         risk: ToolRisk::ReadOnly,
         permission_target: Default::default(),
+        permission_category: None,
     }
 }
 

@@ -306,6 +306,13 @@ fn key_for_filter(query: &AuditReadQuery, connection: ConnectionRef) -> Result<A
             grant.clone(),
             query.correlation.clone(),
         )?),
+        AuditAuthorization::Workload(workload) => Ok(AuditFactKey::workload(
+            query.tenant.clone(),
+            connection,
+            query.invocation.clone(),
+            workload.clone(),
+            query.correlation.clone(),
+        )?),
         AuditAuthorization::IdentityProbe(attempt) => Ok(AuditFactKey::identity_probe(
             query.tenant.clone(),
             connection,

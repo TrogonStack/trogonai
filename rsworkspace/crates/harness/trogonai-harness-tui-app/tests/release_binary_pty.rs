@@ -3389,10 +3389,18 @@ fn native_tui_advertises_permitted_mcp_discovery_with_default_deny() {
     let request = provider.request(0);
     terminal.finish();
     let tools = request["tools"].as_array().expect("the actual provider sees tools");
+    // The one permitted tool fits the first request, so it is offered directly
+    // and nothing is left behind search for `capability_search` to find.
     assert!(
-        tools.iter().any(|tool| tool["function"]["name"] == "capability_search"),
-        "explicitly permitted MCP discovery must reach the actual provider: {tools:?}"
+        tools.iter().any(|tool| tool["function"]["name"] == "mcp_wire_echo_0"),
+        "the explicitly permitted MCP tool must reach the actual provider: {tools:?}"
     );
+    for hidden in ["capability_search", "mcp_select_tool"] {
+        assert!(
+            !tools.iter().any(|tool| tool["function"]["name"] == hidden),
+            "{hidden} is offered with no MCP tool deferred: {tools:?}"
+        );
+    }
 }
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
@@ -8652,15 +8660,36 @@ fn identical_command_outputs_keep_distinct_readable_handles_after_native_resume(
     first.submit("Run the controlled commands and retain their output.");
     first.until("DISTINCT_COMMAND_HANDLES_SAVED");
     let final_request = provider.request(3);
-    let handles = ["same-run-a", "same-run-b", "same-run-c"].map(|id| {
+    for id in ["same-run-a", "same-run-b", "same-run-c"] {
         let result: serde_json::Value = serde_json::from_str(&tool_result(&final_request, id)).unwrap();
         assert_eq!(result["output_delta"], "SAME_COMMAND_OUTPUT\n", "{result}");
         assert_eq!(result["state"], "completed", "{result}");
-        result["full_output_handle"]
-            .as_str()
-            .expect("saved command publishes its exact output handle")
-            .to_owned()
-    });
+        assert!(result.get("full_output_handle").is_none(), "shown whole: {result}");
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && !profile.has_committed_turn() {
+        read_master_for(&first.master, Duration::from_millis(20));
+    }
+    assert!(profile.has_committed_turn());
+    first.finish();
+    let session = profile.only_session_id();
+    // The saved history keeps the handles the model view leaves out.
+    let events = std::fs::read_to_string(
+        profile
+            .home()
+            .join(".trogonai-agent/sessions")
+            .join(&session)
+            .join("events.jsonl"),
+    )
+    .unwrap();
+    let mut handles: Vec<String> = Vec::new();
+    for rest in events.split(r#"full_output_handle\":\""#).skip(1) {
+        let handle = rest.split('\\').next().unwrap().to_owned();
+        if !handles.contains(&handle) {
+            handles.push(handle);
+        }
+    }
+    let handles: [String; 3] = handles.try_into().expect("one saved output handle per run");
     assert_ne!(handles[0], handles[1], "repeating the same command is another run");
     assert_ne!(
         handles[1], handles[2],
@@ -8676,13 +8705,6 @@ fn identical_command_outputs_keep_distinct_readable_handles_after_native_resume(
     });
     assert_eq!(digests[0], digests[1]);
     assert_eq!(digests[1], digests[2]);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline && !profile.has_committed_turn() {
-        read_master_for(&first.master, Duration::from_millis(20));
-    }
-    assert!(profile.has_committed_turn());
-    first.finish();
-    let session = profile.only_session_id();
     let mut replies: Vec<_> = handles
         .iter()
         .enumerate()

@@ -21,10 +21,5 @@ pub mod view_catalog_event {
                 super::super::super::super::__buffa::view::ViewPinsReplacedView<'a>,
             >,
         ),
-        Imported(
-            ::buffa::alloc::boxed::Box<
-                super::super::super::super::__buffa::view::ViewCatalogImportedView<'a>,
-            >,
-        ),
     }
 }

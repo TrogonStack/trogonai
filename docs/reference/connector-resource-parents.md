@@ -1,5 +1,15 @@
 # Connector Resource Parents
 
+> **Proposed workload grants:** draft [ADR#0109](../adr/0109-workload-held-connection-grants.md) adds a workload holder to
+> ConnectionGrant. A workload grant's `resource_parent` is the connection's
+> custody `ProjectResourceParent`, not a Session project, and its grant stream
+> lives in that custody project. The ConnectionGrant row below, the rule that
+> grants are flat children of the Session project, and the check of a grant's
+> project against the authoritative Session project describe Session holders
+> only; for a workload holder the grant's project equals the connection's
+> custody project. ConnectionPermission gains a workload `PolicySubject`. This
+> reference changes when that ADR is accepted.
+
 Connector contracts distinguish resource containment, hierarchy placement and
 logical ownership. The schemas in `connections/types` and `connections/resources`
 make containment explicit. They do not implement a gateway or enable generated

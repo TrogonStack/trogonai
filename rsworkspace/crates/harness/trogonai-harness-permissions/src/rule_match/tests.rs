@@ -1,4 +1,5 @@
 use trogonai_harness_contracts::{CommandEnvironment, PermissionAction, ShellProfile};
+use trogonai_harness_types::ToolName;
 
 use super::*;
 use crate::rule::PermissionRule;

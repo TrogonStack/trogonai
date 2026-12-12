@@ -416,7 +416,7 @@ async fn vercel_schedules_replay_ownership_and_deliver_native_timers() -> anyhow
 
 #[tokio::test]
 async fn native_schedules_deliver_files_after_broker_restart() -> anyhow::Result<()> {
-    let broker = common::Server::start().await;
+    let broker = common::Server::start_restartable().await;
     let auth = Arc::new(TestAuthority {
         owner: Ulid::new().to_string(),
         observer: Ulid::new().to_string(),

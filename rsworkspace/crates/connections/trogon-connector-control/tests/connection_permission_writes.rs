@@ -16,6 +16,7 @@ use trogon_nats::test_support::JetStreamTestServer;
 use trogonai_proto::agents::agents::v1alpha1::AgentId;
 use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode};
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
+use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
 use trogonai_proto::policy::connection_permissions::v1alpha1 as v1;
 use trogonai_proto::policy::subjects::v1alpha1::{PolicySubject, policy_subject};
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
@@ -121,6 +122,12 @@ fn node_subject(value: &str) -> PolicySubject {
         subject: Some(policy_subject::Subject::Node(Box::new(NodeId {
             value: value.to_owned(),
         }))),
+    }
+}
+
+fn workload_subject(role: WorkloadRole) -> PolicySubject {
+    PolicySubject {
+        subject: Some(policy_subject::Subject::Workload(role.into())),
     }
 }
 
@@ -718,6 +725,50 @@ async fn personal_delegation_requires_agent_subject_and_never_token_issuance() {
         ),
         "{token_result:?}"
     );
+}
+
+#[tokio::test]
+async fn personal_delegation_accepts_the_files_workload_subject() {
+    let (_server, js, events, snapshots) = fixture().await;
+    let writer = writer(
+        js,
+        events,
+        snapshots,
+        AuthorityDecision::Authorized,
+        vec![
+            owner_facts("connection-project", "project-1", project_owner("project-1")),
+            owner_facts("connection-personal", "project-1", person_owner("alice")),
+        ],
+        AuthorityDecision::Authorized,
+        AuthorityDecision::Authorized,
+    );
+    let subject = workload_subject(WorkloadRole::WORKLOAD_ROLE_FILES);
+    let mut project_policy = policy(exact_target("connection-project"));
+    project_policy.permitted[0].workload_purposes = vec![v1::WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT.into()];
+    let base_revision = writer
+        .initialize(
+            &actor(&subject_token("alice")),
+            CommandId::new(uuid::Uuid::new_v4()),
+            v1::InitializeConnectionPermission {
+                provisioning_id: None,
+                ..initialize(&subject, project_policy)
+            },
+        )
+        .await
+        .expect("Files workload project permit");
+
+    let mut personal_policy = policy(exact_target("connection-personal"));
+    personal_policy.permitted[0].workload_purposes = vec![v1::WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT.into()];
+    let personal_revision = writer
+        .set(
+            &actor(&subject_token("alice")),
+            CommandId::new(uuid::Uuid::new_v4()),
+            base_revision,
+            set(&subject, personal_policy),
+        )
+        .await
+        .expect("owner delegates to the Files workload");
+    assert!(personal_revision > base_revision);
 }
 
 #[tokio::test]

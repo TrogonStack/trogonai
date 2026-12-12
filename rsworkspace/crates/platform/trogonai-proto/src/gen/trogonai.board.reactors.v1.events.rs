@@ -17,6 +17,13 @@ pub enum ReactorCommand {
     REACTOR_COMMAND_DELIVER_EVENT = 4i32,
     /// Dead-letters one feed event that exhausted its retries.
     REACTOR_COMMAND_DEAD_LETTER_EVENT = 5i32,
+    /// Requests a provider attachment's import from Files.
+    REACTOR_COMMAND_IMPORT_ATTACHMENT = 6i32,
+    /// Opens the next attempt of a provider attachment's import.
+    REACTOR_COMMAND_RETRY_ATTACHMENT = 7i32,
+    /// Waits for an already-open attempt, or settles a stored import, without
+    /// sending a retry.
+    REACTOR_COMMAND_AWAIT_ATTACHMENT = 8i32,
 }
 impl ReactorCommand {
     ///Idiomatic alias for [`Self::REACTOR_COMMAND_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -37,6 +44,15 @@ impl ReactorCommand {
     ///Idiomatic alias for [`Self::REACTOR_COMMAND_DEAD_LETTER_EVENT`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const DeadLetterEvent: Self = Self::REACTOR_COMMAND_DEAD_LETTER_EVENT;
+    ///Idiomatic alias for [`Self::REACTOR_COMMAND_IMPORT_ATTACHMENT`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const ImportAttachment: Self = Self::REACTOR_COMMAND_IMPORT_ATTACHMENT;
+    ///Idiomatic alias for [`Self::REACTOR_COMMAND_RETRY_ATTACHMENT`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const RetryAttachment: Self = Self::REACTOR_COMMAND_RETRY_ATTACHMENT;
+    ///Idiomatic alias for [`Self::REACTOR_COMMAND_AWAIT_ATTACHMENT`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const AwaitAttachment: Self = Self::REACTOR_COMMAND_AWAIT_ATTACHMENT;
 }
 impl ::core::default::Default for ReactorCommand {
     fn default() -> Self {
@@ -142,6 +158,9 @@ impl ::buffa::Enumeration for ReactorCommand {
             3i32 => ::core::option::Option::Some(Self::REACTOR_COMMAND_CANCEL_OCCURRENCE),
             4i32 => ::core::option::Option::Some(Self::REACTOR_COMMAND_DELIVER_EVENT),
             5i32 => ::core::option::Option::Some(Self::REACTOR_COMMAND_DEAD_LETTER_EVENT),
+            6i32 => ::core::option::Option::Some(Self::REACTOR_COMMAND_IMPORT_ATTACHMENT),
+            7i32 => ::core::option::Option::Some(Self::REACTOR_COMMAND_RETRY_ATTACHMENT),
+            8i32 => ::core::option::Option::Some(Self::REACTOR_COMMAND_AWAIT_ATTACHMENT),
             _ => ::core::option::Option::None,
         }
     }
@@ -164,6 +183,11 @@ impl ::buffa::Enumeration for ReactorCommand {
             Self::REACTOR_COMMAND_DEAD_LETTER_EVENT => {
                 "REACTOR_COMMAND_DEAD_LETTER_EVENT"
             }
+            Self::REACTOR_COMMAND_IMPORT_ATTACHMENT => {
+                "REACTOR_COMMAND_IMPORT_ATTACHMENT"
+            }
+            Self::REACTOR_COMMAND_RETRY_ATTACHMENT => "REACTOR_COMMAND_RETRY_ATTACHMENT",
+            Self::REACTOR_COMMAND_AWAIT_ATTACHMENT => "REACTOR_COMMAND_AWAIT_ATTACHMENT",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -186,6 +210,15 @@ impl ::buffa::Enumeration for ReactorCommand {
             "REACTOR_COMMAND_DEAD_LETTER_EVENT" => {
                 ::core::option::Option::Some(Self::REACTOR_COMMAND_DEAD_LETTER_EVENT)
             }
+            "REACTOR_COMMAND_IMPORT_ATTACHMENT" => {
+                ::core::option::Option::Some(Self::REACTOR_COMMAND_IMPORT_ATTACHMENT)
+            }
+            "REACTOR_COMMAND_RETRY_ATTACHMENT" => {
+                ::core::option::Option::Some(Self::REACTOR_COMMAND_RETRY_ATTACHMENT)
+            }
+            "REACTOR_COMMAND_AWAIT_ATTACHMENT" => {
+                ::core::option::Option::Some(Self::REACTOR_COMMAND_AWAIT_ATTACHMENT)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -197,6 +230,9 @@ impl ::buffa::Enumeration for ReactorCommand {
             Self::REACTOR_COMMAND_CANCEL_OCCURRENCE,
             Self::REACTOR_COMMAND_DELIVER_EVENT,
             Self::REACTOR_COMMAND_DEAD_LETTER_EVENT,
+            Self::REACTOR_COMMAND_IMPORT_ATTACHMENT,
+            Self::REACTOR_COMMAND_RETRY_ATTACHMENT,
+            Self::REACTOR_COMMAND_AWAIT_ATTACHMENT,
         ]
     }
 }
@@ -760,6 +796,16 @@ pub struct CommandIssued {
         with = "::buffa::json_helpers::uint64"
     )]
     pub lease_until_ms: u64,
+    /// The retry floor a resumed attachment step sends, when it sends one.
+    ///
+    /// Field 9: `retry_floor`
+    #[serde(
+        rename = "retryFloor",
+        alias = "retry_floor",
+        with = "::buffa::json_helpers::uint32",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
+    )]
+    pub retry_floor: u32,
 }
 impl ::core::fmt::Debug for CommandIssued {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -772,6 +818,7 @@ impl ::core::fmt::Debug for CommandIssued {
             .field("failures", &self.failures)
             .field("attempt", &self.attempt)
             .field("lease_until_ms", &self.lease_until_ms)
+            .field("retry_floor", &self.retry_floor)
             .finish()
     }
 }
@@ -813,6 +860,9 @@ impl ::buffa::Message for CommandIssued {
         size += 1u64 + ::buffa::types::uint32_encoded_len(self.failures) as u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.attempt) as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.lease_until_ms) as u64;
+        if self.retry_floor != 0u32 {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(self.retry_floor) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -830,6 +880,9 @@ impl ::buffa::Message for CommandIssued {
         ::buffa::types::put_uint32_field(6u32, self.failures, buf);
         ::buffa::types::put_string_field(7u32, &self.attempt, buf);
         ::buffa::types::put_uint64_field(8u32, self.lease_until_ms, buf);
+        if self.retry_floor != 0u32 {
+            ::buffa::types::put_uint32_field(9u32, self.retry_floor, buf);
+        }
     }
     fn merge_field(
         &mut self,
@@ -900,6 +953,13 @@ impl ::buffa::Message for CommandIssued {
                 )?;
                 self.lease_until_ms = ::buffa::types::decode_uint64(buf)?;
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.retry_floor = ::buffa::types::decode_uint32(buf)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -915,6 +975,7 @@ impl ::buffa::Message for CommandIssued {
         self.failures = 0u32;
         self.attempt.clear();
         self.lease_until_ms = 0u64;
+        self.retry_floor = 0u32;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for CommandIssued {

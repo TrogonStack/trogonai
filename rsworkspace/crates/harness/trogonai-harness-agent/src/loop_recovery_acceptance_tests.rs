@@ -392,6 +392,7 @@ fn run_provider_controls(
                 progress: Some(&rig.tokens),
                 semantic: None,
                 usage: controls.usage,
+                session_spent: None,
                 rejected: None,
                 failed: None,
                 full_detail: None,

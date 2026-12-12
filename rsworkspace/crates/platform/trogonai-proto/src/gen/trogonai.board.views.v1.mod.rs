@@ -42,7 +42,6 @@ pub mod __buffa {
         reg.register_json_any(super::__VIEW_SAVED_JSON_ANY);
         reg.register_json_any(super::__VIEW_REMOVED_JSON_ANY);
         reg.register_json_any(super::__VIEW_PINS_REPLACED_JSON_ANY);
-        reg.register_json_any(super::__VIEW_CATALOG_IMPORTED_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -77,9 +76,5 @@ pub use self::__buffa::view::ViewRemovedOwnedView;
 pub use self::__buffa::view::ViewPinsReplacedView;
 #[doc(inline)]
 pub use self::__buffa::view::ViewPinsReplacedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ViewCatalogImportedView;
-#[doc(inline)]
-pub use self::__buffa::view::ViewCatalogImportedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

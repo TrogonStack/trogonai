@@ -6,10 +6,8 @@ use board_domain::thread::{Block, Content, ThreadAction, ThreadCommand};
 use board_runtime::{Store, schema::SchemaError};
 use futures_util::future::join_all;
 use serde_json::json;
-use trogon_decider_nats::TROGON_EVENT_TYPE;
 
 const STREAM: &str = "BOARD_SCHEMAS";
-const SCORE: &str = "trogonai.board.v1.schemas.score";
 
 #[tokio::test]
 async fn registration_is_immutable_and_writes_validate_against_the_requested_version() {
@@ -74,39 +72,6 @@ async fn registration_is_immutable_and_writes_validate_against_the_requested_ver
         })
         .await
         .unwrap();
-}
-
-#[tokio::test]
-async fn legacy_json_versions_replay_and_accept_new_versions() -> anyhow::Result<()> {
-    let server = common::Server::start().await;
-    let js = server.jetstream().await;
-    let store = Store::open(js.clone()).await?;
-    let registry = &store.schemas;
-    js.publish(
-        SCORE,
-        serde_json::to_vec(&json!({"version": 1, "definition": {"type": "integer"}}))?.into(),
-    )
-    .await?
-    .await?;
-
-    assert_eq!(registry.get("score@1").await?, json!({"type": "integer"}));
-    registry.register("score@1", json!({"type": "integer"})).await?;
-    let conflict = registry
-        .register("score@1", json!({"type": "string"}))
-        .await
-        .unwrap_err();
-    assert!(matches!(conflict.downcast_ref(), Some(SchemaError::DefinitionConflict)));
-    registry.register("score@2", json!({"type": "string"})).await?;
-    assert_eq!(registry.get("score@2").await?, json!({"type": "string"}));
-
-    let mut stream = js.get_stream(STREAM).await?;
-    assert_eq!(stream.info().await?.state.messages, 2);
-    let appended = stream.get_last_raw_message_by_subject(SCORE).await?;
-    assert!(
-        appended.headers.get(TROGON_EVENT_TYPE).is_some(),
-        "new versions are appended as typed decider events"
-    );
-    Ok(())
 }
 
 #[tokio::test]

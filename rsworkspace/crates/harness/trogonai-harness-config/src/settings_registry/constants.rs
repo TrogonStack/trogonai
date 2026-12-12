@@ -21,7 +21,19 @@ pub const SETTINGS: &[SettingDescriptor] = &[
         kind: SettingValueKind::Unsigned { minimum: 0 },
     },
     SettingDescriptor {
+        key: "max_turn_tokens",
+        legacy: None,
+        project: true,
+        kind: SettingValueKind::Unsigned { minimum: 0 },
+    },
+    SettingDescriptor {
         key: "max_running_subagents",
+        legacy: None,
+        project: true,
+        kind: SettingValueKind::Unsigned { minimum: 0 },
+    },
+    SettingDescriptor {
+        key: "max_session_tokens",
         legacy: None,
         project: true,
         kind: SettingValueKind::Unsigned { minimum: 0 },

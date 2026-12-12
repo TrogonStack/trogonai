@@ -1,12 +1,13 @@
 use crate::Gateway;
 use anyhow::{Context, Result};
-use board_runtime::{Store, schedules::Schedules, watchers::Watchers};
+use board_runtime::{Store, attachment_imports::AttachmentImports, schedules::Schedules, watchers::Watchers};
 use std::time::Duration;
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 pub struct Reactors {
     schedules: Schedules,
     watchers: Watchers,
+    attachment_imports: Option<AttachmentImports>,
 }
 impl Reactors {
     pub async fn open(store: &Store) -> Result<Self> {
@@ -22,12 +23,22 @@ impl Reactors {
         Ok(Self {
             schedules: Box::pin(Schedules::open(store)).await?,
             watchers,
+            attachment_imports: Box::pin(AttachmentImports::open(store, env)).await?,
         })
     }
 
     pub async fn reconcile(&self, gateway: &Gateway) -> Result<()> {
-        let (scheduled, watched) = tokio::join!(self.scheduled(gateway), self.watched(gateway));
-        scheduled.and(watched)
+        let (scheduled, watched, attachments) =
+            tokio::join!(self.scheduled(gateway), self.watched(gateway), self.attachments());
+        scheduled.and(watched).and(attachments)
+    }
+
+    async fn attachments(&self) -> Result<()> {
+        if let Some(imports) = &self.attachment_imports {
+            imports.wake().await?;
+            imports.reconcile().await?;
+        }
+        Ok(())
     }
 
     async fn scheduled(&self, gateway: &Gateway) -> Result<()> {
@@ -72,3 +83,6 @@ impl Reactors {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

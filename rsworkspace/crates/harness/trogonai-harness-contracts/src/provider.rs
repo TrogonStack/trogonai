@@ -20,6 +20,9 @@ use trogonai_harness_types::{
 
 use crate::tool::ToolSpec;
 
+mod constants;
+use constants::QUOTA_EXHAUSTED_CODES;
+
 /// Whether the model must, may, or must not call a tool this turn.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -550,7 +553,7 @@ impl ProviderError {
         if status == 429
             && serde_json::from_str::<serde_json::Value>(&message)
                 .ok()
-                .is_some_and(|value| structured_error_code(&value) == Some("insufficient_quota"))
+                .is_some_and(|value| refusal_names_quota_exhaustion(&value))
         {
             Self::QuotaExhausted
         } else {
@@ -575,6 +578,39 @@ impl ProviderError {
             | Self::Cancelled => false,
         }
     }
+}
+
+/// Whether one provider error object says the account is out of quota rather
+/// than busy: by its `code` or `type`, or by Anthropic's `details.error_code`.
+///
+/// Both an HTTP refusal and an error inside an open stream are judged by this,
+/// so a spend cap ends the turn whichever way it arrives.
+#[must_use]
+pub fn names_quota_exhaustion(error: &serde_json::Map<String, serde_json::Value>) -> bool {
+    ["code", "type"]
+        .into_iter()
+        .filter_map(|key| error.get(key)?.as_str())
+        .chain(detail_error_code(error))
+        .any(|code| QUOTA_EXHAUSTED_CODES.contains(&code))
+}
+
+/// An HTTP refusal's explicit code keeps authority over nested words; only
+/// the detail code Anthropic adds beside its generic `rate_limit_error` type
+/// is read on top of it.
+fn refusal_names_quota_exhaustion(value: &serde_json::Value) -> bool {
+    structured_error_code(value)
+        .into_iter()
+        .chain(
+            value
+                .get("error")
+                .and_then(serde_json::Value::as_object)
+                .and_then(detail_error_code),
+        )
+        .any(|code| QUOTA_EXHAUSTED_CODES.contains(&code))
+}
+
+fn detail_error_code(error: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
+    error.get("details")?.get("error_code")?.as_str()
 }
 
 fn structured_error_code(value: &serde_json::Value) -> Option<&str> {

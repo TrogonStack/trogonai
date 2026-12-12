@@ -24,6 +24,7 @@ pub mod __buffa {
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__TASK_GRAPH_STATE_SNAPSHOT_JSON_ANY);
         reg.register_json_any(super::__TASK_REACTOR_STATE_SNAPSHOT_JSON_ANY);
+        reg.register_json_any(super::__TASK_PLAN_STATE_SNAPSHOT_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -34,5 +35,9 @@ pub use self::__buffa::view::TaskGraphStateSnapshotOwnedView;
 pub use self::__buffa::view::TaskReactorStateSnapshotView;
 #[doc(inline)]
 pub use self::__buffa::view::TaskReactorStateSnapshotOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TaskPlanStateSnapshotView;
+#[doc(inline)]
+pub use self::__buffa::view::TaskPlanStateSnapshotOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

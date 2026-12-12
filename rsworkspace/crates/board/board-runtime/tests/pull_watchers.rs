@@ -11,8 +11,6 @@ use board_runtime::{
     pull_watchers::{ClaimCheck, MatchSource, PullWatcherError, VercelWakeTarget},
 };
 use futures_util::future::join_all;
-use serde_json::json;
-use sha2::{Digest, Sha256};
 
 #[tokio::test]
 async fn leased_match_survives_broker_restart_and_replacement_fences_ack() -> anyhow::Result<()> {
@@ -25,7 +23,7 @@ async fn leased_match_survives_broker_restart_and_replacement_fences_ack() -> an
         role_cap: Default::default(),
         delegated_cap: None,
     };
-    let broker = common::Server::start().await;
+    let broker = common::Server::start_restartable().await;
     let store = Store::open(broker.jetstream().await).await?;
     let queue = store.pull_watchers().await?;
     let registration = queue
@@ -128,7 +126,7 @@ async fn watcher_wake_reservation_survives_restart_and_fences_competing_dispatch
         path: "/board".into(),
         branch: Some("review".into()),
     };
-    let broker = common::Server::start().await;
+    let broker = common::Server::start_restartable().await;
     let store = Store::open(broker.jetstream().await).await?;
     let queue = store.pull_watchers().await?;
     let registration = queue
@@ -215,72 +213,6 @@ fn source(position: u64, thread: &str) -> MatchSource {
         watcher: "review".into(),
         thread: thread.into(),
     }
-}
-
-#[tokio::test]
-async fn legacy_json_journal_replays_and_accepts_new_commands() -> anyhow::Result<()> {
-    let board = "brd-01jd0000000000000000000000";
-    let (owner, _) = workload("legacy")?;
-    let broker = common::Server::start().await;
-    let js = broker.jetstream().await;
-    let store = Store::open(js.clone()).await?;
-    let queue = store.pull_watchers().await?;
-    let subject = format!(
-        "trogonai.board.v1.pull_watchers.{board}.{}",
-        hex::encode(Sha256::digest(serde_json::to_vec(&owner)?))
-    );
-    let entries = [
-        json!({"Registered": {"owner": {"workload": "legacy"}, "activation": 10, "watch": {"review": "releases"}, "hash": "legacy-hash"}}),
-        json!({"Scanned": {"through": 12, "matches": [
-            {"id": "m11", "source": {"position": 11, "watcher": "review", "thread": "a"}, "attempts": 0, "lease": null, "retry_at_ms": null},
-            {"id": "m12", "source": {"position": 12, "watcher": "review", "thread": "b"}, "attempts": 0, "lease": null, "retry_at_ms": null}
-        ]}}),
-        json!({"Changed": [{"Set": {"id": "m12", "source": {"position": 12, "watcher": "review", "thread": "b"}, "attempts": 2, "lease": null, "retry_at_ms": 5000}}]}),
-    ];
-    for entry in entries {
-        js.publish(subject.clone(), serde_json::to_vec(&entry)?.into())
-            .await?
-            .await?;
-    }
-
-    let snapshot = queue.snapshot(board, &owner).await?;
-    let registration = snapshot.registration().context("legacy registration")?;
-    assert_eq!(registration.hash, "legacy-hash");
-    assert_eq!(snapshot.after(), 12);
-    let ready: Vec<_> = snapshot.claimable(1_000).into_iter().map(|item| item.id).collect();
-    assert_eq!(ready, ["m11"]);
-    let checks = vec![ClaimCheck {
-        id: "m11".into(),
-        visible: true,
-    }];
-    let leased = queue
-        .claim(&snapshot, 1_000, 10, checks)
-        .await?
-        .and_then(|mut matches| matches.pop())
-        .context("lease on a legacy journal")?;
-    assert_eq!(leased.id, "m11");
-    queue
-        .ack(board, &owner, &leased.id, &leased.lease, false, 1_000)
-        .await?;
-    let stream = js.get_stream("BOARD_PULL_WATCHERS").await?;
-    let appended = stream.get_last_raw_message_by_subject(&subject).await?;
-    assert_eq!(appended.sequence, 5);
-    assert!(
-        !appended.headers.is_empty(),
-        "runtime appends carry an event type header"
-    );
-    drop(store);
-
-    let store = Store::open(js).await?;
-    let snapshot = store.pull_watchers().await?.snapshot(board, &owner).await?;
-    assert_eq!(
-        snapshot.registration().map(|item| item.hash.as_str()),
-        Some("legacy-hash")
-    );
-    assert!(snapshot.claimable(4_999).is_empty());
-    let ready: Vec<_> = snapshot.claimable(5_000).into_iter().map(|item| item.id).collect();
-    assert_eq!(ready, ["m12"]);
-    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

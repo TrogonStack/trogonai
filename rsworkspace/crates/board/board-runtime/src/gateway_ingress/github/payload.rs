@@ -4,7 +4,9 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use super::constants::{CONNECTOR_KEY, DRAFT_LABEL, HEAD_LABEL, RESERVED_LABEL_PREFIX, STATE_LABEL};
+use super::constants::{DRAFT_LABEL, HEAD_LABEL, RESERVED_LABEL_PREFIX, STATE_LABEL};
+use super::content::{LinkScope, links};
+use super::ids::{external_channel, issue_thread, pull_thread};
 use super::types::{
     GitHubActor, GitHubChange, GitHubChangeAction, GitHubCommand, GitHubImport, GitHubTarget, GitHubVersion,
 };
@@ -27,6 +29,18 @@ struct ActionEnvelope {
 #[derive(Debug, Deserialize)]
 struct Repository {
     id: u64,
+    #[serde(default)]
+    full_name: Option<String>,
+}
+
+impl Repository {
+    fn scope<'a>(&'a self, integration_id: &'a str) -> LinkScope<'a> {
+        LinkScope {
+            integration_id,
+            repository_id: self.id,
+            full_name: self.full_name.as_deref(),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -35,6 +49,8 @@ struct User {
     login: String,
     #[serde(rename = "type")]
     kind: Option<String>,
+    #[serde(default)]
+    avatar_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -193,27 +209,29 @@ fn issue(integration_id: &str, action: &str, payload: &[u8]) -> Result<Option<Pa
     let external_channel = external_channel(integration_id, event.repository.id);
     let version = version(&event.issue.updated_at, None)?;
     let labels = issue_labels(&event.issue);
-    let command = match action {
-        "opened" => GitHubCommand::ImportRoot(GitHubImport {
+    let scope = event.repository.scope(integration_id);
+    let body = event.issue.body.as_deref().unwrap_or_default();
+    let commands = match action {
+        "opened" => vec![GitHubCommand::ImportRoot(GitHubImport {
             external_channel,
             thread: thread.clone(),
-            message: thread,
+            message: thread.clone(),
             actor,
             content: issue_content(&event.issue),
             labels,
             version,
-        }),
-        "edited" => change(
+            links: links(&scope, body),
+        })],
+        "edited" => edited(
             external_channel,
             thread,
             actor,
             version,
             GitHubTarget::Root,
-            GitHubChangeAction::Edit {
-                content: issue_content(&event.issue),
-            },
+            issue_content(&event.issue),
+            links(&scope, body),
         ),
-        "labeled" | "unlabeled" | "closed" | "reopened" => change(
+        "labeled" | "unlabeled" | "closed" | "reopened" => vec![change(
             external_channel,
             thread,
             actor,
@@ -223,20 +241,20 @@ fn issue(integration_id: &str, action: &str, payload: &[u8]) -> Result<Option<Pa
                 labels,
                 head_change: false,
             },
-        ),
-        "deleted" => change(
+        )],
+        "deleted" => vec![change(
             external_channel,
             thread,
             actor,
             version,
             GitHubTarget::Root,
             GitHubChangeAction::Delete,
-        ),
+        )],
         _ => return Ok(None),
     };
     Ok(Some(ParsedCommands {
         repository_id: event.repository.id,
-        commands: vec![command],
+        commands,
     }))
 }
 
@@ -258,27 +276,29 @@ fn pull_request(
     let head = Some(event.pull_request.head.sha.clone());
     let version = version(&event.pull_request.updated_at, head)?;
     let labels = pull_labels(&event.pull_request);
-    let command = match action {
-        "opened" => GitHubCommand::ImportRoot(GitHubImport {
+    let scope = event.repository.scope(integration_id);
+    let body = event.pull_request.body.as_deref().unwrap_or_default();
+    let commands = match action {
+        "opened" => vec![GitHubCommand::ImportRoot(GitHubImport {
             external_channel,
             thread: thread.clone(),
-            message: thread,
+            message: thread.clone(),
             actor,
             content: pull_content(&event.pull_request),
             labels,
             version,
-        }),
-        "edited" => change(
+            links: links(&scope, body),
+        })],
+        "edited" => edited(
             external_channel,
             thread,
             actor,
             version,
             GitHubTarget::Root,
-            GitHubChangeAction::Edit {
-                content: pull_content(&event.pull_request),
-            },
+            pull_content(&event.pull_request),
+            links(&scope, body),
         ),
-        "labeled" | "unlabeled" | "closed" | "reopened" | "synchronize" => change(
+        "labeled" | "unlabeled" | "closed" | "reopened" | "synchronize" => vec![change(
             external_channel,
             thread,
             actor,
@@ -288,20 +308,20 @@ fn pull_request(
                 labels,
                 head_change: action == "synchronize",
             },
-        ),
-        "deleted" => change(
+        )],
+        "deleted" => vec![change(
             external_channel,
             thread,
             actor,
             version,
             GitHubTarget::Root,
             GitHubChangeAction::Delete,
-        ),
+        )],
         _ => return Ok(None),
     };
     Ok(Some(ParsedCommands {
         repository_id: event.repository.id,
-        commands: vec![command],
+        commands,
     }))
 }
 
@@ -326,41 +346,41 @@ fn issue_comment(
         event.repository.id, event.comment.id
     );
     let version = version(&event.comment.updated_at, None)?;
-    let command = match action {
-        "created" => GitHubCommand::ImportReply(GitHubImport {
+    let scope = event.repository.scope(integration_id);
+    let body = event.comment.body.as_deref().unwrap_or_default();
+    let commands = match action {
+        "created" => vec![GitHubCommand::ImportReply(GitHubImport {
             external_channel,
             thread,
-            message,
+            message: message.clone(),
             actor,
-            content: text_content(event.comment.body.as_deref().unwrap_or_default()),
+            content: text_content(body),
             labels: BTreeMap::new(),
             version,
-        }),
-        "edited" => change(
+            links: links(&scope, body),
+        })],
+        "edited" => edited(
             external_channel,
-            thread.clone(),
+            thread,
             actor,
             version,
-            GitHubTarget::Reply {
-                message: message.clone(),
-            },
-            GitHubChangeAction::Edit {
-                content: text_content(event.comment.body.as_deref().unwrap_or_default()),
-            },
+            GitHubTarget::Reply { message },
+            text_content(body),
+            links(&scope, body),
         ),
-        "deleted" => change(
+        "deleted" => vec![change(
             external_channel,
             thread,
             actor,
             version,
             GitHubTarget::Reply { message },
             GitHubChangeAction::Delete,
-        ),
+        )],
         _ => return Ok(None),
     };
     Ok(Some(ParsedCommands {
         repository_id: event.repository.id,
-        commands: vec![command],
+        commands,
     }))
 }
 
@@ -381,6 +401,7 @@ fn review(integration_id: &str, action: &str, payload: &[u8]) -> Result<Option<P
         .as_deref()
         .ok_or_else(|| GitHubPayloadError("review.submitted_at is required".into()))?;
     let body = event.review.body.as_deref().unwrap_or_default();
+    let scope = event.repository.scope(integration_id);
     let content = if body.is_empty() {
         text_content(&format!("Review state: {}", event.review.state))
     } else {
@@ -391,11 +412,12 @@ fn review(integration_id: &str, action: &str, payload: &[u8]) -> Result<Option<P
         commands: vec![GitHubCommand::ImportReply(GitHubImport {
             external_channel: external_channel(integration_id, event.repository.id),
             thread,
-            message,
+            message: message.clone(),
             actor,
             content,
             labels: BTreeMap::new(),
             version: version(submitted_at, None)?,
+            links: links(&scope, body),
         })],
     }))
 }
@@ -417,46 +439,47 @@ fn review_comment(
         event.repository.id, event.comment.id
     );
     let version = version(&event.comment.updated_at, None)?;
-    let command = match action {
-        "created" => GitHubCommand::ImportReply(GitHubImport {
+    let scope = event.repository.scope(integration_id);
+    let body = event.comment.body.as_deref().unwrap_or_default();
+    let commands = match action {
+        "created" => vec![GitHubCommand::ImportReply(GitHubImport {
             external_channel,
             thread,
-            message,
+            message: message.clone(),
             actor,
-            content: text_content(event.comment.body.as_deref().unwrap_or_default()),
+            content: text_content(body),
             labels: BTreeMap::new(),
             version,
-        }),
-        "edited" => change(
+            links: links(&scope, body),
+        })],
+        "edited" => edited(
             external_channel,
-            thread.clone(),
+            thread,
             actor,
             version,
-            GitHubTarget::Reply {
-                message: message.clone(),
-            },
-            GitHubChangeAction::Edit {
-                content: text_content(event.comment.body.as_deref().unwrap_or_default()),
-            },
+            GitHubTarget::Reply { message },
+            text_content(body),
+            links(&scope, body),
         ),
-        "deleted" => change(
+        "deleted" => vec![change(
             external_channel,
             thread,
             actor,
             version,
             GitHubTarget::Reply { message },
             GitHubChangeAction::Delete,
-        ),
+        )],
         _ => return Ok(None),
     };
     Ok(Some(ParsedCommands {
         repository_id: event.repository.id,
-        commands: vec![command],
+        commands,
     }))
 }
 
 fn actor(user: &User) -> Result<GitHubActor, GitHubPayloadError> {
     GitHubActor::new(user.id, user.login.clone(), user.kind.as_deref())
+        .map(|actor| actor.with_avatar(user.avatar_url.as_deref()))
         .map_err(|_| GitHubPayloadError("invalid user".into()))
 }
 
@@ -485,16 +508,34 @@ fn change(
     })
 }
 
-fn external_channel(integration_id: &str, repository_id: u64) -> String {
-    format!("{CONNECTOR_KEY}:{integration_id}:repository:{repository_id}")
-}
-
-fn issue_thread(integration_id: &str, repository_id: u64, number: u64) -> String {
-    format!("{CONNECTOR_KEY}:{integration_id}:repository:{repository_id}:issue:{number}")
-}
-
-fn pull_thread(integration_id: &str, repository_id: u64, number: u64) -> String {
-    format!("{CONNECTOR_KEY}:{integration_id}:repository:{repository_id}:pull:{number}")
+/// An edit rewrites the body, then refreshes what the new body links to.
+fn edited(
+    external_channel: String,
+    thread: String,
+    actor: GitHubActor,
+    version: GitHubVersion,
+    target: GitHubTarget,
+    content: board_domain::thread::Content,
+    links: Vec<super::types::GitHubLink>,
+) -> Vec<GitHubCommand> {
+    vec![
+        change(
+            external_channel.clone(),
+            thread.clone(),
+            actor.clone(),
+            version.clone(),
+            target.clone(),
+            GitHubChangeAction::Edit { content },
+        ),
+        change(
+            external_channel,
+            thread,
+            actor,
+            version,
+            target,
+            GitHubChangeAction::Links { links },
+        ),
+    ]
 }
 
 fn issue_content(issue: &Issue) -> board_domain::thread::Content {

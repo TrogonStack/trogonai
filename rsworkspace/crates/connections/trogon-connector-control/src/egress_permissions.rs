@@ -54,10 +54,11 @@ impl StreamSubjectResolver<Subject> for EgressPermissionSubjects {
         subject: &Subject,
     ) -> Result<SubjectState, Self::Error> {
         let (kind, id) = match subject {
-            Subject::Agent(id) => ("agent", id.as_str()),
-            Subject::Node(id) => ("node", id.as_str()),
+            Subject::Agent(id) => ("agent", id.as_str().to_owned()),
+            Subject::Node(id) => ("node", id.as_str().to_owned()),
+            Subject::Workload(role) => ("workload", role.to_string()),
         };
-        let subject = StreamSubject::new(format!("{}{kind}.{}", self.0.as_prefix(), hex::encode(id)))
+        let subject = StreamSubject::new(format!("{}{kind}.{}", self.0.as_prefix(), hex::encode(id.as_bytes())))
             .map_err(|_| EgressPermissionHistoryError::Subject)?;
         let current_position = subject_current_position(events_stream, &subject)
             .await

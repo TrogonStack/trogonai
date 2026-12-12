@@ -38,6 +38,10 @@ fn workspace_context() -> trogonai_harness_contracts::ToolContext {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_file_change_is_admitted_by_exact_call_only_for_its_own_input_workspace_and_call() {
     let files = MemoryFileSystem::new()
         .with_directory("/workspace")

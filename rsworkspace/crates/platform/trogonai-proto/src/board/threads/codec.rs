@@ -17,8 +17,6 @@ pub struct ThreadStateSnapshotPayloadError(#[source] buffa::DecodeError);
 pub enum ThreadEventPayloadError {
     #[error("event carries no change")]
     MissingEvent,
-    #[error("invalid legacy thread event: {0}")]
-    LegacyJson(String),
     #[error("stored event type and payload differ")]
     TypeMismatch,
     #[error(transparent)]
@@ -275,7 +273,6 @@ pub fn thread_change_kind(change: &super::ThreadChangeCase) -> &'static str {
         }
         super::ThreadChangeCase::ClaimAttemptClosed(_) => "task.claim_attempt_closed",
         super::ThreadChangeCase::GraphEffectClosed(_) => "task.graph_effect_closed",
-        super::ThreadChangeCase::TaskQuarantined(_) => "task.quarantined",
         super::ThreadChangeCase::TransferFenceAcquired(_) => "issue.thread_fenced",
         super::ThreadChangeCase::TransferFenceReleased(_) => "issue.thread_unfenced",
         super::ThreadChangeCase::TransferFenceDeclined(_) => "issue.thread_fence_declined",
@@ -287,6 +284,9 @@ pub fn thread_change_kind(change: &super::ThreadChangeCase) -> &'static str {
         super::ThreadChangeCase::TaskCreated(_) => "task.created",
         super::ThreadChangeCase::TaskAttached(_) => "task.attached",
         super::ThreadChangeCase::Task(change) => change.event.as_option().map_or("", v1::TaskEvent::kind),
+        super::ThreadChangeCase::AttachmentLinked(_) => "attachment.linked",
+        super::ThreadChangeCase::AttachmentUnavailable(_) => "attachment.unavailable",
+        super::ThreadChangeCase::AttachmentRetried(_) => "attachment.retried",
     }
 }
 
@@ -296,7 +296,6 @@ impl EventEncode for v1::ThreadEvent {
     fn encode(&self) -> Result<Vec<u8>, Self::Error> {
         self.event_type()?;
         match self.change.change.as_ref() {
-            Some(super::ThreadChangeCase::TaskQuarantined(fence)) => Ok(fence.encode_to_vec()),
             Some(super::ThreadChangeCase::TransferFenceAcquired(fence)) => Ok(fence.encode_to_vec()),
             Some(super::ThreadChangeCase::TransferFenceReleased(fence)) => Ok(fence.encode_to_vec()),
             Some(super::ThreadChangeCase::TransferFenceDeclined(fence)) => Ok(fence.encode_to_vec()),
@@ -309,54 +308,10 @@ impl EventDecode for v1::ThreadEvent {
     type Error = ThreadEventPayloadError;
 
     fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        if matches!(
-            event.event_type,
-            "comment.pinned"
-                | "comment.unpinned"
-                | "conversation.locked"
-                | "conversation.unlocked"
-                | "labels.changed"
-                | "message.deleted"
-                | "message.edited"
-                | "message.files_synced"
-                | "message.linked"
-                | "message.posted"
-                | "message.sync_failed"
-                | "message.synced"
-                | "reaction.added"
-                | "reaction.removed"
-                | "task.assigned"
-                | "task.attached"
-                | "task.blocked"
-                | "task.canceled"
-                | "task.claimed"
-                | "task.completed"
-                | "task.created"
-                | "task.expired"
-                | "task.failed"
-                | "task.needs_changed"
-                | "task.ready"
-                | "task.released"
-                | "task.renewed"
-                | "task.reopened"
-                | "task.unblocked"
-                | "thread.synced"
-        ) {
-            let value = serde_json::from_slice(event.payload)
-                .map_err(|error| ThreadEventPayloadError::LegacyJson(error.to_string()))?;
-            let decoded = super::legacy_json::from_legacy_event(&value).map_err(ThreadEventPayloadError::LegacyJson)?;
-            if decoded.kind() != event.event_type {
-                return Err(ThreadEventPayloadError::TypeMismatch);
-            }
-            return Ok(EventDecodeOutcome::Decoded(decoded));
-        }
         if !is_known_event_type(event.event_type) {
             return Ok(EventDecodeOutcome::Skipped);
         }
         let fence = match event.event_type {
-            <v1::TaskQuarantined as buffa::MessageName>::FULL_NAME => {
-                Some(v1::TaskQuarantined::decode_from_slice(event.payload)?.into())
-            }
             <v1::TransferFenceAcquired as buffa::MessageName>::FULL_NAME => {
                 Some(v1::TransferFenceAcquired::decode_from_slice(event.payload)?.into())
             }
@@ -435,7 +390,6 @@ fn thread_event_type(change: &v1::ThreadChange) -> Option<&'static str> {
         super::ThreadChangeCase::Collaboration(change) => change.action.as_option().and_then(conversation_event_type),
         super::ThreadChangeCase::ClaimAttemptClosed(_) => Some(event_type::<v1::ClaimAttemptClosed>()),
         super::ThreadChangeCase::GraphEffectClosed(_) => Some(event_type::<v1::GraphEffectClosed>()),
-        super::ThreadChangeCase::TaskQuarantined(_) => Some(event_type::<v1::TaskQuarantined>()),
         super::ThreadChangeCase::TransferFenceAcquired(_) => Some(event_type::<v1::TransferFenceAcquired>()),
         super::ThreadChangeCase::TransferFenceReleased(_) => Some(event_type::<v1::TransferFenceReleased>()),
         super::ThreadChangeCase::TransferFenceDeclined(_) => Some(event_type::<v1::TransferFenceDeclined>()),
@@ -447,6 +401,9 @@ fn thread_event_type(change: &v1::ThreadChange) -> Option<&'static str> {
         super::ThreadChangeCase::TaskCreated(_) => Some(event_type::<v1::TaskCreatedChange>()),
         super::ThreadChangeCase::TaskAttached(_) => Some(event_type::<v1::TaskAttachedChange>()),
         super::ThreadChangeCase::Task(change) => change.event.as_option().and_then(task_event_type),
+        super::ThreadChangeCase::AttachmentLinked(_) => Some(event_type::<v1::AttachmentLinked>()),
+        super::ThreadChangeCase::AttachmentUnavailable(_) => Some(event_type::<v1::AttachmentUnavailable>()),
+        super::ThreadChangeCase::AttachmentRetried(_) => Some(event_type::<v1::AttachmentRetried>()),
     }
 }
 
@@ -510,7 +467,6 @@ fn is_known_event_type(event_type: &str) -> bool {
             | <v1::ConversationRemoveReaction as buffa::MessageName>::FULL_NAME
             | <v1::ClaimAttemptClosed as buffa::MessageName>::FULL_NAME
             | <v1::GraphEffectClosed as buffa::MessageName>::FULL_NAME
-            | <v1::TaskQuarantined as buffa::MessageName>::FULL_NAME
             | <v1::TransferFenceAcquired as buffa::MessageName>::FULL_NAME
             | <v1::TransferFenceReleased as buffa::MessageName>::FULL_NAME
             | <v1::TransferFenceDeclined as buffa::MessageName>::FULL_NAME
@@ -521,6 +477,9 @@ fn is_known_event_type(event_type: &str) -> bool {
             | <v1::LabelsChangedChange as buffa::MessageName>::FULL_NAME
             | <v1::TaskCreatedChange as buffa::MessageName>::FULL_NAME
             | <v1::TaskAttachedChange as buffa::MessageName>::FULL_NAME
+            | <v1::AttachmentLinked as buffa::MessageName>::FULL_NAME
+            | <v1::AttachmentUnavailable as buffa::MessageName>::FULL_NAME
+            | <v1::AttachmentRetried as buffa::MessageName>::FULL_NAME
             | <v1::TaskReadyEvent as buffa::MessageName>::FULL_NAME
             | <v1::TaskClaimedEvent as buffa::MessageName>::FULL_NAME
             | <v1::TaskRenewedEvent as buffa::MessageName>::FULL_NAME
@@ -576,6 +535,8 @@ impl_eq!(
     v1::MentionedActor,
     v1::Block,
     v1::Attachment,
+    v1::UploadedSource,
+    v1::ProviderSource,
     v1::Content,
     v1::SlackImportOrigin,
     v1::SlackImportMetadata,

@@ -3,7 +3,11 @@ use buffa_types::google::protobuf::Timestamp;
 use trogon_decider::{EventData, EventDecode as _, EventDecodeOutcome, EventEncode as _, EventType as _, Evolve as _};
 use trogonai_proto::agents::agents::v1alpha1::AgentRevisionRef;
 use trogonai_proto::connections::grants::v1alpha1 as v1;
-use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode};
+use trogonai_proto::connections::types::v1alpha1::{
+    self as types, ConnectionUseMode, ProviderAccountRef, provider_account_ref,
+};
+use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
+use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject};
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::session::sessions::v1alpha1::SessionId;
@@ -27,12 +31,6 @@ fn grant_id(value: &str) -> types::ConnectionGrantId {
 
 fn terms(parent: &types::ProjectResourceParent, expires_at: i64) -> v1::ConnectionGrantTerms {
     v1::ConnectionGrantTerms {
-        session_id: MessageField::some(SessionId {
-            value: "session-1".to_owned(),
-        }),
-        execution_attempt_id: "attempt-1".to_owned(),
-        agent_revision_ref: MessageField::some(AgentRevisionRef::default()),
-        plan_digest: MessageField::some(types::Digest::default()),
         connection_ref: MessageField::some(types::ConnectionRef::default()),
         authorization_generation: 1,
         authority_ceiling: MessageField::some(types::AuthorityCeiling::default()),
@@ -55,6 +53,16 @@ fn terms(parent: &types::ProjectResourceParent, expires_at: i64) -> v1::Connecti
             ..Default::default()
         }),
         resource_parent: MessageField::some(parent.clone()),
+        holder: Some(v1::connection_grant_terms::Holder::SessionAttempt(Box::new(
+            v1::SessionAttemptHolder {
+                session_id: MessageField::some(SessionId {
+                    value: "session-1".to_owned(),
+                }),
+                execution_attempt_id: "attempt-1".to_owned(),
+                agent_revision_ref: MessageField::some(AgentRevisionRef::default()),
+                plan_digest: MessageField::some(types::Digest::default()),
+            },
+        ))),
         ..Default::default()
     }
 }
@@ -69,6 +77,54 @@ fn prepared(parent: &types::ProjectResourceParent, expires_at: i64) -> Connectio
             },
         ))),
     })
+}
+
+fn workload_prepared(parent: &types::ProjectResourceParent, expires_at: i64) -> ConnectionGrantEvent {
+    let mut terms = terms(parent, expires_at);
+    terms.proxy_binding = MessageField::some(types::ProxyBinding {
+        credential_role: MessageField::some(types::CredentialRoleName {
+            value: "access".to_owned(),
+        }),
+        ..Default::default()
+    });
+    terms.holder = Some(v1::connection_grant_terms::Holder::Workload(Box::new(
+        v1::WorkloadHolder {
+            principal: MessageField::some(WorkloadPrincipal {
+                spiffe_id: "spiffe://example.test/files/replica-1".to_owned(),
+                tenant: "tenant-a".to_owned(),
+                project: "custody-project".to_owned(),
+                role: WorkloadRole::WORKLOAD_ROLE_FILES.into(),
+                application_id: None,
+            }),
+            purpose: WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT.into(),
+            provider_account: MessageField::some(ProviderAccountRef {
+                account: Some(provider_account_ref::Account::SlackTeamId("T123".to_owned())),
+            }),
+        },
+    )));
+    ConnectionGrantEvent(v1::ConnectionGrantEvent {
+        event: Some(v1::connection_grant_event::Event::Prepared(Box::new(
+            v1::ConnectionGrantPrepared {
+                grant_id: MessageField::some(grant_id("grant-1")),
+                terms: MessageField::some(terms),
+                resource_parent: MessageField::some(parent.clone()),
+            },
+        ))),
+    })
+}
+
+fn workload_terms_mut(event: &mut ConnectionGrantEvent) -> &mut v1::ConnectionGrantTerms {
+    let v1::connection_grant_event::Event::Prepared(prepared) = event.0.event.as_mut().expect("event") else {
+        unreachable!()
+    };
+    prepared.terms.as_option_mut().expect("terms")
+}
+
+fn workload_holder_mut(event: &mut ConnectionGrantEvent) -> &mut v1::WorkloadHolder {
+    let Some(v1::connection_grant_terms::Holder::Workload(holder)) = workload_terms_mut(event).holder.as_mut() else {
+        unreachable!()
+    };
+    holder
 }
 
 fn activated(parent: &types::ProjectResourceParent) -> ConnectionGrantEvent {
@@ -221,4 +277,129 @@ fn codec_round_trips_each_event_and_rejects_unknown_types() {
     }
     let decoded = ConnectionGrantEvent::decode(EventData::new("example.Unknown", &[])).expect("unknown decodes");
     assert_eq!(decoded, EventDecodeOutcome::Skipped);
+}
+
+#[test]
+fn workload_holder_replays_as_a_valid_prepared_grant() {
+    let parent = project("custody-project");
+    let state = replay(&[workload_prepared(&parent, 100)]).expect("workload grant");
+    let grant = state.present().expect("prepared grant");
+    let Some(v1::connection_grant_terms::Holder::Workload(holder)) =
+        grant.terms.as_option().and_then(|terms| terms.holder.as_ref())
+    else {
+        panic!("expected workload holder")
+    };
+    assert_eq!(
+        holder.purpose.as_known(),
+        Some(WorkloadPurpose::WORKLOAD_PURPOSE_FILE_IMPORT)
+    );
+    assert_eq!(
+        holder.principal.as_option().map(|principal| principal.role.as_known()),
+        Some(Some(WorkloadRole::WORKLOAD_ROLE_FILES))
+    );
+}
+
+#[test]
+fn workload_holder_requires_files_role_without_application_identity() {
+    let parent = project("custody-project");
+    for role in [
+        WorkloadRole::WORKLOAD_ROLE_EGRESS_PROXY,
+        WorkloadRole::WORKLOAD_ROLE_AGENT,
+        WorkloadRole::WORKLOAD_ROLE_SUPERVISOR,
+    ] {
+        let mut event = workload_prepared(&parent, 100);
+        workload_holder_mut(&mut event)
+            .principal
+            .as_option_mut()
+            .expect("principal")
+            .role = role.into();
+        assert_eq!(
+            replay(&[event]).expect_err("non-Files workload role"),
+            ConnectionGrantEvolveError::MissingField("holder")
+        );
+    }
+
+    let mut event = workload_prepared(&parent, 100);
+    workload_holder_mut(&mut event)
+        .principal
+        .as_option_mut()
+        .expect("principal")
+        .application_id = Some("agent-1".to_owned());
+    assert_eq!(
+        replay(&[event]).expect_err("Files principal application identity"),
+        ConnectionGrantEvolveError::MissingField("holder")
+    );
+}
+
+#[test]
+fn workload_holder_requires_file_import_http_proxy_terms() {
+    let parent = project("custody-project");
+    let mut wrong_purpose = workload_prepared(&parent, 100);
+    workload_holder_mut(&mut wrong_purpose).purpose = WorkloadPurpose::WORKLOAD_PURPOSE_UNSPECIFIED.into();
+    assert_eq!(
+        replay(&[wrong_purpose]).expect_err("unspecified workload purpose"),
+        ConnectionGrantEvolveError::MissingField("holder")
+    );
+
+    let mut wrong_mode = workload_prepared(&parent, 100);
+    let terms = workload_terms_mut(&mut wrong_mode);
+    terms.mode = ConnectionUseMode::McpSession.into();
+    terms.audience = v1::ConnectionGrantAudience::McpExecutor.into();
+    assert_eq!(
+        replay(&[wrong_mode]).expect_err("non-HTTP_PROXY workload grant"),
+        ConnectionGrantEvolveError::MissingField("holder")
+    );
+}
+
+#[test]
+fn workload_provider_account_matches_the_binding_credential_role() {
+    let parent = project("custody-project");
+    let mut missing_account = workload_prepared(&parent, 100);
+    workload_holder_mut(&mut missing_account).provider_account = MessageField::none();
+    assert_eq!(
+        replay(&[missing_account]).expect_err("credentialed binding without account"),
+        ConnectionGrantEvolveError::MissingField("holder")
+    );
+
+    let mut unexpected_account = workload_prepared(&parent, 100);
+    workload_terms_mut(&mut unexpected_account)
+        .proxy_binding
+        .as_option_mut()
+        .expect("proxy binding")
+        .credential_role = MessageField::none();
+    assert_eq!(
+        replay(&[unexpected_account]).expect_err("anonymous binding with account"),
+        ConnectionGrantEvolveError::MissingField("holder")
+    );
+
+    let mut anonymous = workload_prepared(&parent, 100);
+    let terms = workload_terms_mut(&mut anonymous);
+    terms
+        .proxy_binding
+        .as_option_mut()
+        .expect("proxy binding")
+        .credential_role = MessageField::none();
+    let Some(v1::connection_grant_terms::Holder::Workload(holder)) = terms.holder.as_mut() else {
+        unreachable!()
+    };
+    holder.provider_account = MessageField::none();
+    replay(&[anonymous]).expect("anonymous workload grant");
+
+    let mut empty_slack = workload_prepared(&parent, 100);
+    workload_holder_mut(&mut empty_slack).provider_account = MessageField::some(ProviderAccountRef {
+        account: Some(provider_account_ref::Account::SlackTeamId(String::new())),
+    });
+    assert_eq!(
+        replay(&[empty_slack]).expect_err("empty Slack team"),
+        ConnectionGrantEvolveError::MissingField("holder")
+    );
+
+    let mut zero_github = workload_prepared(&parent, 100);
+    workload_holder_mut(&mut zero_github).provider_account = MessageField::some(ProviderAccountRef {
+        account: Some(provider_account_ref::Account::GithubInstallationId(0)),
+    });
+    assert_eq!(
+        replay(&[zero_github]).expect_err("zero GitHub installation"),
+        ConnectionGrantEvolveError::MissingField("holder")
+    );
 }

@@ -246,6 +246,9 @@ pub struct Config<'call> {
     pub gateway_chat_url: ChatUrl,
     /// How many steps this child's turn may take before it hands back.
     pub agent_step_limit: MaxAgentSteps,
+    /// How many tokens this child's own replies may use: the parent's cap as
+    /// it is, counted against this child's replies only.
+    pub turn_tokens: trogonai_harness_config::MaxTurnTokens,
     /// What this child's tools may reach outside the workspace, when anything.
     pub access_scope: Option<AccessScope>,
     /// The ceilings this child's own context gathering is held to.

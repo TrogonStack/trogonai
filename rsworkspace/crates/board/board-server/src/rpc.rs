@@ -3,6 +3,7 @@ use api::grantee::Target as GranteeTarget;
 use api::mutate_board_request::Action as MutateBoardAction;
 use api::write_message_request::Action as WriteMessageAction;
 use board_domain::artifact::ArtifactError;
+use board_domain::gateway_ingress::GatewayIngressError;
 use board_domain::issue::IssueError;
 use board_domain::schedule::ScheduleError;
 use board_domain::schedule::{ScheduleSpec, ScheduleStatus, ScheduleTarget};
@@ -13,6 +14,7 @@ use t::TaskCommand as Cmd;
 mod collaboration;
 mod connector_sources;
 mod enqueue;
+mod gateway_ingress;
 mod issue_artifacts;
 mod issue_catalog;
 mod issue_comments;
@@ -69,9 +71,6 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
             };
             return ConnectError::new(code, e.to_string());
         }
-        if let Some(error) = cause.downcast_ref::<board_runtime::issues::HistoricalRootConflictError>() {
-            return ConnectError::new(ErrorCode::FailedPrecondition, error.to_string());
-        }
         if let Some(error @ board_runtime::issues::RootError::Taken) =
             cause.downcast_ref::<board_runtime::issues::RootError>()
         {
@@ -99,6 +98,30 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
         }
         if let Some(e) = cause.downcast_ref::<board_runtime::InvalidRequest>() {
             return invalid(e);
+        }
+        if let Some(e) = cause.downcast_ref::<GatewayIngressError>() {
+            let code = match e {
+                GatewayIngressError::InvalidIntegration
+                | GatewayIngressError::InvalidLocation
+                | GatewayIngressError::InvalidBoard => ErrorCode::InvalidArgument,
+                GatewayIngressError::AlreadyBound => ErrorCode::AlreadyExists,
+                GatewayIngressError::NotBound | GatewayIngressError::NotRecorded => ErrorCode::NotFound,
+                GatewayIngressError::WrongBoard
+                | GatewayIngressError::AlreadyResolved
+                | GatewayIngressError::Expired
+                | GatewayIngressError::NotReplayable
+                | GatewayIngressError::RecordedEventMissing => ErrorCode::FailedPrecondition,
+                GatewayIngressError::ReplayAttemptConflict => ErrorCode::Aborted,
+                GatewayIngressError::StreamMismatch
+                | GatewayIngressError::AlreadyRecorded
+                | GatewayIngressError::NothingExpired
+                | GatewayIngressError::AlreadyLocated
+                | GatewayIngressError::InvalidEvent => ErrorCode::Internal,
+            };
+            return ConnectError::new(code, e.to_string());
+        }
+        if let Some(e) = cause.downcast_ref::<board_runtime::gateway_ingress::GatewayIntegrationNotConsumedError>() {
+            return ConnectError::new(ErrorCode::FailedPrecondition, e.to_string());
         }
         if let Some(e) = cause.downcast_ref::<board_domain::schedule::ScheduleError>() {
             let code = match e {
@@ -128,7 +151,6 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
         }
         if let Some(e) = cause.downcast_ref::<th::ThreadError>() {
             let code = match e {
-                th::ThreadError::HistoricalRootConflict { .. } => ErrorCode::FailedPrecondition,
                 th::ThreadError::TransferFenced | th::ThreadError::Enrolled => ErrorCode::FailedPrecondition,
                 th::ThreadError::Locked | th::ThreadError::WorkloadRequired => ErrorCode::PermissionDenied,
                 th::ThreadError::NoMessage | th::ThreadError::NoTask | th::ThreadError::NoThread => ErrorCode::NotFound,

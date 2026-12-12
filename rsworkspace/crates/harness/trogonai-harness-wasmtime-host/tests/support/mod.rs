@@ -8,6 +8,7 @@
 
 mod artifacts;
 pub mod automatic_review;
+pub mod runtime_note;
 
 pub use artifacts::*;
 

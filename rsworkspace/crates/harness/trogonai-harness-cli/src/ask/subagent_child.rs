@@ -339,6 +339,7 @@ where
             // A child is held to the run's cap and to its own, whichever is
             // tighter: delegating must not be a way around either.
             agent_step_limit: self.ctx.agent_step_limit.tighter(self.ctx.subagent_step_limit),
+            turn_tokens: self.ctx.turn_tokens,
             access_scope: Some(self.ctx.workspace_access.scope(project_root.clone())),
             context_limits: self.ctx.context_limits,
             agent_stream_provider: trogonai_harness_agent::attempt_loop::TurnProviders::serving(self.ctx),

@@ -7,13 +7,17 @@
 //! the shared decider runtime instead of through a lookup projection.
 //!
 //! The owner can give a key back with [`ReleaseCommand`] when the write the reservation guarded was
-//! refused before it could land, so a key never stays held by an owner that never wrote.
+//! refused before it could land, so a key never stays held by an owner that never wrote. A write
+//! that must not give back a key another write for the same owner still relies on releases with the
+//! fingerprint it reserved with, and that other write shares the key first with [`ShareReservation`].
 
 use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
 use trogonai_proto::board::reservations::{ReservationEventCase, state_v1, v1};
 
 mod provisional;
+mod shared;
 pub use provisional::{ClaimAction, TransferClaim};
+pub use shared::ShareReservation;
 
 /// Reserves `key` for `owner`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,10 +28,14 @@ pub struct ReservationCommand {
 }
 
 /// Releases `key`, which only its current `owner` can do.
+///
+/// With a `fingerprint`, the release only lands while the key still carries the fingerprint it was
+/// reserved with and no transfer claim relies on it, so no other write for the owner depends on it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReleaseCommand {
     pub key: String,
     pub owner: String,
+    pub fingerprint: Option<[u8; 32]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -44,6 +52,9 @@ pub enum ReservationError {
     /// Nobody holds the key, so there is nothing to release.
     #[error("reservation is not held")]
     NotHeld,
+    /// Another write for the same owner relies on the key, so a fingerprinted release leaves it held.
+    #[error("reservation is shared with another write for the same owner")]
+    Shared,
     #[error("invalid reservation event")]
     Invalid,
 }
@@ -124,6 +135,13 @@ impl Evolve<v1::ReservationEvent> for ReservationState {
                 self.0.settled.push(*event.clone());
                 Ok(self)
             }
+            Some(ReservationEventCase::Shared(shared)) => {
+                if self.0.owner.as_deref() != Some(shared.owner.as_str()) || self.0.fingerprint.is_none() {
+                    return Err(ReservationError::Invalid);
+                }
+                self.0.fingerprint = None;
+                Ok(self)
+            }
             Some(ReservationEventCase::Released(released)) => {
                 if self.0.owner.as_deref() != Some(released.owner.as_str()) {
                     return Err(ReservationError::Invalid);
@@ -191,6 +209,14 @@ impl Decider for ReleaseCommand {
 
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, ReservationError> {
         match state.owner() {
+            Some(owner)
+                if owner == command.owner
+                    && command.fingerprint.is_some_and(|fingerprint| {
+                        state.0.provisional.is_set() || state.0.fingerprint.as_deref() != Some(fingerprint.as_slice())
+                    }) =>
+            {
+                Err(ReservationError::Shared)
+            }
             Some(owner) if owner == command.owner => Ok(Decision::event(v1::ReservationEvent {
                 event: Some(
                     v1::Released {

@@ -1,0 +1,38 @@
+{
+  "type": "event_callback",
+  "team_id": "T0123",
+  "api_app_id": "A0123",
+  "event": {
+    "type": "message",
+    "subtype": "message_changed",
+    "hidden": true,
+    "channel": "C0123",
+    "ts": "1730000006.000700",
+    "message": {
+      "type": "message",
+      "user": "U0123",
+      "ts": "1730000003.000400",
+      "text": "see https://example.slack.com/archives/C0123/p1730000000000100",
+      "attachments": [
+        {
+          "is_msg_unfurl": true,
+          "channel_id": "C0123",
+          "ts": "1730000000.000100",
+          "from_url": "https://example.slack.com/archives/C0123/p1730000000000100",
+          "author_id": "U0123",
+          "author_name": "Sam Example",
+          "text": "hello from Slack"
+        }
+      ]
+    },
+    "previous_message": {
+      "type": "message",
+      "user": "U0123",
+      "ts": "1730000003.000400",
+      "text": "see https://example.slack.com/archives/C0123/p1730000000000100"
+    },
+    "event_ts": "1730000006.000700"
+  },
+  "event_id": "Ev0133",
+  "event_time": 1730000006
+}
