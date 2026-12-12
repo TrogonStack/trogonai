@@ -475,3 +475,35 @@ fn durable_profile_rejects_async_persistence_and_destructive_modes() {
         assert!(!profile::is_durable(&unsafe_config, &scope, 3));
     }
 }
+
+#[test]
+fn durable_profile_requires_room_for_the_largest_generation_record() {
+    let scope = NativeKvScope::new(NatsToken::new(SEALING_DATA_KEYS_BUCKET).unwrap()).unwrap();
+    let durable = Config {
+        num_replicas: 3,
+        ..stream_config()
+    };
+    let record_limit = i32::try_from(RECORD_LIMIT.get()).unwrap();
+
+    assert!(profile::is_durable(&durable, &scope, 3));
+    for max_message_size in [-1, record_limit] {
+        assert!(profile::is_durable(
+            &Config {
+                max_message_size,
+                ..durable.clone()
+            },
+            &scope,
+            3
+        ));
+    }
+    for max_message_size in [1, 1024, record_limit - 1] {
+        assert!(!profile::is_durable(
+            &Config {
+                max_message_size,
+                ..durable.clone()
+            },
+            &scope,
+            3
+        ));
+    }
+}
