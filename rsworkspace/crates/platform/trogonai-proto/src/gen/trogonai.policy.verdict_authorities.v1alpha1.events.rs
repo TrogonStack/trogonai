@@ -341,6 +341,4 @@ pub mod verdict_authority_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::verdict_authority_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::verdict_authority_event::Event as EventView;
 }

@@ -829,8 +829,6 @@ pub mod provider_app_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::provider_app_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::provider_app_event::Event as EventView;
 }
 /// Genesis, written under NoStream. Fixes the scope, origin, connector and
 /// issuer for the life of the app; the app is Pending.

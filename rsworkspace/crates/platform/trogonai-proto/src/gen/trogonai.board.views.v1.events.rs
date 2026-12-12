@@ -324,8 +324,6 @@ pub mod view_catalog_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::view_catalog_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::view_catalog_event::Event as EventView;
 }
 /// ViewSaved creates or replaces one view. The view revision is the new catalog
 /// sequence.

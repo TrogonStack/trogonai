@@ -597,8 +597,6 @@ pub mod provider_app_parent {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::provider_app_parent::Scope;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::provider_app_parent::Scope as ScopeView;
 }
 /// Platform app material remains platform-scoped. Other credentials reside in
 /// the custody project. CredentialSubject is a separate association; it never
@@ -866,6 +864,4 @@ pub mod credential_resource_parent {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::credential_resource_parent::Scope;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::credential_resource_parent::Scope as ScopeView;
 }

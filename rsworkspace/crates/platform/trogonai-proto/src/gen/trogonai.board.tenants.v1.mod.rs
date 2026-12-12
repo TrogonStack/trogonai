@@ -15,16 +15,6 @@ include!("trogonai.board.tenants.v1.events.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.tenants.v1.events.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.board.tenants.v1.events.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -46,53 +36,5 @@ pub mod __buffa {
         reg.register_json_any(super::__OPTION_DEFINITION_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::TenantDefinitionsEventView;
-#[doc(inline)]
-pub use self::__buffa::view::TenantDefinitionsEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DefinitionChangedView;
-#[doc(inline)]
-pub use self::__buffa::view::DefinitionChangedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::StarterInitializedView;
-#[doc(inline)]
-pub use self::__buffa::view::StarterInitializedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DefinitionView;
-#[doc(inline)]
-pub use self::__buffa::view::DefinitionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueTypeView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueTypeOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FieldDefinitionView;
-#[doc(inline)]
-pub use self::__buffa::view::FieldDefinitionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FieldKindView;
-#[doc(inline)]
-pub use self::__buffa::view::FieldKindOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TextFieldView;
-#[doc(inline)]
-pub use self::__buffa::view::TextFieldOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::NumberFieldView;
-#[doc(inline)]
-pub use self::__buffa::view::NumberFieldOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DateFieldView;
-#[doc(inline)]
-pub use self::__buffa::view::DateFieldOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::OptionsFieldView;
-#[doc(inline)]
-pub use self::__buffa::view::OptionsFieldOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::OptionDefinitionView;
-#[doc(inline)]
-pub use self::__buffa::view::OptionDefinitionOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

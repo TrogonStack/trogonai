@@ -15,11 +15,6 @@ include!("trogonai.board.tenants.state.v1.state.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.tenants.state.v1.state.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__TENANT_DEFINITIONS_STATE_SNAPSHOT_JSON_ANY);
@@ -28,21 +23,5 @@ pub mod __buffa {
         reg.register_json_any(super::__REMOVED_OPTIONS_ENTRY_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::TenantDefinitionsStateSnapshotView;
-#[doc(inline)]
-pub use self::__buffa::view::TenantDefinitionsStateSnapshotOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DefinitionEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::DefinitionEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RevisionEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::RevisionEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RemovedOptionsEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::RemovedOptionsEntryOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

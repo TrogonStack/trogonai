@@ -602,8 +602,6 @@ pub mod date_time {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::date_time::TimeOffset;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::date_time::TimeOffset as TimeOffsetView;
 }
 /// Represents a time zone from the
 /// [IANA Time Zone Database](https://www.iana.org/time-zones).

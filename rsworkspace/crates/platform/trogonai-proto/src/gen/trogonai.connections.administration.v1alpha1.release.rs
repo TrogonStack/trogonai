@@ -671,8 +671,6 @@ pub mod change_connector_release_standing_request {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::change_connector_release_standing_request::Change;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::change_connector_release_standing_request::Change as ChangeView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

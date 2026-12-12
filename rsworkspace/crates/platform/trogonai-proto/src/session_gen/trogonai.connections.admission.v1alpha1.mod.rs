@@ -15,18 +15,6 @@ include!("trogonai.connections.admission.v1alpha1.resolution.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.connections.admission.v1alpha1.resolution.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!(
-                "trogonai.connections.admission.v1alpha1.resolution.__view_oneof.rs"
-            );
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -39,17 +27,5 @@ pub mod __buffa {
         reg.register_json_any(super::__CONNECTION_RESOLUTION_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionResolutionFailureView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionResolutionFailureOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ResolvedConnectionUseView;
-#[doc(inline)]
-pub use self::__buffa::view::ResolvedConnectionUseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionResolutionView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectionResolutionOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

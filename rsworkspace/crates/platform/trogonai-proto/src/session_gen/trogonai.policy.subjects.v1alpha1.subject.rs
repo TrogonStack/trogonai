@@ -317,6 +317,4 @@ pub mod policy_subject {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::policy_subject::Subject;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::policy_subject::Subject as SubjectView;
 }

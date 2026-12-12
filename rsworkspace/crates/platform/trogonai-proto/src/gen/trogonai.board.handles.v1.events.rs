@@ -261,8 +261,6 @@ pub mod handle_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::handle_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::handle_event::Event as EventView;
 }
 /// HandleReserved records the owner that now holds the handle.
 #[derive(Clone, PartialEq, Default)]

@@ -1,9 +1,9 @@
-use buffa::{DecodeError, HasMessageView, Message};
+use buffa::{DecodeError, Message};
 
 use super::assert_malformed;
 use crate::r#gen::trogon::error::v1alpha1::{FieldOptions, MessageOptions, message_options};
 
-fn assert_field_wire_types<M: Message + HasMessageView>(length_delimited: &[u8], varints: &[u8]) {
+fn assert_field_wire_types<M: Message>(length_delimited: &[u8], varints: &[u8]) {
     for (expected, fields) in [(2_u8, length_delimited), (0, varints)] {
         let actual = if expected == 2 { 0 } else { 2 };
         for &field in fields {
@@ -21,7 +21,7 @@ fn assert_field_wire_types<M: Message + HasMessageView>(length_delimited: &[u8],
     }
 }
 
-fn assert_embedded_validation<M: Message + HasMessageView>(fields: &[u8]) {
+fn assert_embedded_validation<M: Message>(fields: &[u8]) {
     for &field in fields {
         assert_malformed::<M>(&[field << 3 | 2, 1, 0], DecodeError::InvalidFieldNumber);
         assert_malformed::<M>(

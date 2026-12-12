@@ -15,11 +15,6 @@ include!("trogonai.gateway.credentials.idempotency.v1.idempotency.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.gateway.credentials.idempotency.v1.idempotency.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(
@@ -29,17 +24,5 @@ pub mod __buffa {
         reg.register_json_any(super::__CREDENTIAL_REF_RESPONSE_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::CredentialManagementIdempotencyRecordView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialManagementIdempotencyRecordOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialCommandResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialCommandResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialRefResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialRefResponseOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

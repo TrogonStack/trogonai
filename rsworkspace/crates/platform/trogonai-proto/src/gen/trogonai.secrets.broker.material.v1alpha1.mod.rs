@@ -17,26 +17,6 @@ include!("trogonai.secrets.broker.material.v1alpha1.reservation.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.secrets.broker.material.v1alpha1.registration.__view.rs");
-        include!("trogonai.secrets.broker.material.v1alpha1.submission.__view.rs");
-        include!("trogonai.secrets.broker.material.v1alpha1.reservation.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!(
-                "trogonai.secrets.broker.material.v1alpha1.registration.__view_oneof.rs"
-            );
-            include!(
-                "trogonai.secrets.broker.material.v1alpha1.submission.__view_oneof.rs"
-            );
-            include!(
-                "trogonai.secrets.broker.material.v1alpha1.reservation.__view_oneof.rs"
-            );
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -69,73 +49,5 @@ pub mod __buffa {
         reg.register_json_any(super::__STATIC_CANDIDATE_RESERVATION_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::RegistrationMaterialIntentView;
-#[doc(inline)]
-pub use self::__buffa::view::RegistrationMaterialIntentOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RegistrationMaterialContextView;
-#[doc(inline)]
-pub use self::__buffa::view::RegistrationMaterialContextOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RegistrationMaterialSubmissionView;
-#[doc(inline)]
-pub use self::__buffa::view::RegistrationMaterialSubmissionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PrepareRegistrationMaterialRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::PrepareRegistrationMaterialRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RegistrationMaterialReservationView;
-#[doc(inline)]
-pub use self::__buffa::view::RegistrationMaterialReservationOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RegistrationMaterialReceiptView;
-#[doc(inline)]
-pub use self::__buffa::view::RegistrationMaterialReceiptOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PrepareRegistrationMaterialResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::PrepareRegistrationMaterialResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GetRegistrationMaterialReceiptRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::GetRegistrationMaterialReceiptRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GetRegistrationMaterialReceiptResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::GetRegistrationMaterialReceiptResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProvisionStaticConnectionIntentView;
-#[doc(inline)]
-pub use self::__buffa::view::ProvisionStaticConnectionIntentOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ReplaceStaticCredentialIntentView;
-#[doc(inline)]
-pub use self::__buffa::view::ReplaceStaticCredentialIntentOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::StaticCredentialSubmissionView;
-#[doc(inline)]
-pub use self::__buffa::view::StaticCredentialSubmissionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProvisionStaticConnectionRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::ProvisionStaticConnectionRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProvisionStaticConnectionResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::ProvisionStaticConnectionResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ReplaceStaticCredentialRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::ReplaceStaticCredentialRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ReplaceStaticCredentialResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::ReplaceStaticCredentialResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::StaticCandidateReservationView;
-#[doc(inline)]
-pub use self::__buffa::view::StaticCandidateReservationOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

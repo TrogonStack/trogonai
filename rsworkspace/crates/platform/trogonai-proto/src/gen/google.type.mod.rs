@@ -16,17 +16,6 @@ include!("google.type.datetime.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("google.type.money.__view.rs");
-        include!("google.type.datetime.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("google.type.datetime.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -39,17 +28,5 @@ pub mod __buffa {
         reg.register_json_any(super::__TIME_ZONE_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::MoneyView;
-#[doc(inline)]
-pub use self::__buffa::view::MoneyOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DateTimeView;
-#[doc(inline)]
-pub use self::__buffa::view::DateTimeOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TimeZoneView;
-#[doc(inline)]
-pub use self::__buffa::view::TimeZoneOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

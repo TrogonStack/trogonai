@@ -1182,8 +1182,6 @@ pub mod sign_jwt_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::sign_jwt_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::sign_jwt_response::Result as ResultView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -1758,8 +1756,6 @@ pub mod compute_mac_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::compute_mac_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::compute_mac_response::Result as ResultView;
 }
 /// The tag over the caller's signing input. It is a proof the caller sends to
 /// the provider, not material, so it is not sealed.
@@ -2298,6 +2294,4 @@ pub mod verify_provider_request_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::verify_provider_request_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::verify_provider_request_response::Result as ResultView;
 }

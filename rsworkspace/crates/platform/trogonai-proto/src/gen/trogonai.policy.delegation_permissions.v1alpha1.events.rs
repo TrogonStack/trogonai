@@ -346,6 +346,4 @@ pub mod delegation_permission_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::delegation_permission_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::delegation_permission_event::Event as EventView;
 }

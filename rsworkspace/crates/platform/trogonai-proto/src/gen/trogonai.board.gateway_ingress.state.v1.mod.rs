@@ -15,11 +15,6 @@ include!("trogonai.board.gateway_ingress.state.v1.state.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.gateway_ingress.state.v1.state.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__GATEWAY_BINDING_STATE_SNAPSHOT_JSON_ANY);
@@ -27,17 +22,5 @@ pub mod __buffa {
         reg.register_json_any(super::__GATEWAY_POISON_RECORD_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::GatewayBindingStateSnapshotView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayBindingStateSnapshotOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayIngressStateSnapshotView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayIngressStateSnapshotOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayPoisonRecordView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayPoisonRecordOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

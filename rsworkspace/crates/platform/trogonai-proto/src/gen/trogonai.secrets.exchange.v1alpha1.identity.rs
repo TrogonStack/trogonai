@@ -1058,8 +1058,6 @@ pub mod fingerprint_account_identity_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::fingerprint_account_identity_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::fingerprint_account_identity_response::Result as ResultView;
 }
 /// The registry commits all accepted-generation aliases to one canonical claim
 /// atomically before this receipt exists. It does not hold or bind the claim.
@@ -1835,8 +1833,6 @@ pub mod get_account_identity_receipt_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::get_account_identity_receipt_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::get_account_identity_receipt_response::Result as ResultView;
 }
 /// Custody's authenticated migration worker only, under an exclusive parent
 /// registry fence. The sealed tuple comes from an authoritative profile read;
@@ -2710,8 +2706,6 @@ pub mod reindex_account_identity_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::reindex_account_identity_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::reindex_account_identity_response::Result as ResultView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

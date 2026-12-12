@@ -268,8 +268,6 @@ pub mod state {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::state::State;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::state::State as StateView;
 }
 /// The fingerprint is fixed at genesis; a later hold must repeat it. The holder
 /// is present exactly while the claim is Held or Bound, and its attempt or

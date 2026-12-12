@@ -518,8 +518,6 @@ pub mod submit_material_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::submit_material_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::submit_material_response::Result as ResultView;
 }
 /// Caller: the control-plane management path only (ADR#0095 Decision 5).
 /// Destroys, never deletes, the named versions and records
@@ -974,6 +972,4 @@ pub mod destroy_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::destroy_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::destroy_response::Result as ResultView;
 }

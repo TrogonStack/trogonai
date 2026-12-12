@@ -644,8 +644,6 @@ pub mod provider_endpoint {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::provider_endpoint::Endpoint;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::provider_endpoint::Endpoint as EndpointView;
 }
 /// Exact existing catalog reference plus definition digest. Admission proves
 /// the provider offering serves this release; an alias alone cannot prove it.

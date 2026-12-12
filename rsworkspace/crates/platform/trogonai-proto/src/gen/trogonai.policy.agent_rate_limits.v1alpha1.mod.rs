@@ -23,40 +23,6 @@ include!("trogonai.policy.agent_rate_limits.v1alpha1.set_agent_rate_limit.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!(
-            "trogonai.policy.agent_rate_limits.v1alpha1.agent_rate_limit_cleared.__view.rs"
-        );
-        include!(
-            "trogonai.policy.agent_rate_limits.v1alpha1.rate_limit_policy.__view.rs"
-        );
-        include!(
-            "trogonai.policy.agent_rate_limits.v1alpha1.agent_rate_limit_initialized.__view.rs"
-        );
-        include!(
-            "trogonai.policy.agent_rate_limits.v1alpha1.agent_rate_limit_set.__view.rs"
-        );
-        include!(
-            "trogonai.policy.agent_rate_limits.v1alpha1.clear_agent_rate_limit.__view.rs"
-        );
-        include!("trogonai.policy.agent_rate_limits.v1alpha1.events.__view.rs");
-        include!("trogonai.policy.agent_rate_limits.v1alpha1.faults.__view.rs");
-        include!(
-            "trogonai.policy.agent_rate_limits.v1alpha1.initialize_agent_rate_limit.__view.rs"
-        );
-        include!(
-            "trogonai.policy.agent_rate_limits.v1alpha1.set_agent_rate_limit.__view.rs"
-        );
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!(
-                "trogonai.policy.agent_rate_limits.v1alpha1.events.__view_oneof.rs"
-            );
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -84,61 +50,5 @@ pub mod __buffa {
         reg.register_json_any(super::__SET_AGENT_RATE_LIMIT_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::AgentRateLimitClearedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentRateLimitClearedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentRateLimitView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentRateLimitOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentSessionCallLimitView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentSessionCallLimitOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentRateLimitPolicyView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentRateLimitPolicyOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentRateLimitInitializedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentRateLimitInitializedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentRateLimitSetView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentRateLimitSetOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ClearAgentRateLimitView;
-#[doc(inline)]
-pub use self::__buffa::view::ClearAgentRateLimitOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentRateLimitEventView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentRateLimitEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentRateLimitCommandInvalidErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentRateLimitCommandInvalidErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentRateLimitNotInitializedErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentRateLimitNotInitializedErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentRateLimitAlreadyInitializedErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentRateLimitAlreadyInitializedErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentRateLimitIdentityMismatchErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::AgentRateLimitIdentityMismatchErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::InitializeAgentRateLimitView;
-#[doc(inline)]
-pub use self::__buffa::view::InitializeAgentRateLimitOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SetAgentRateLimitView;
-#[doc(inline)]
-pub use self::__buffa::view::SetAgentRateLimitOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

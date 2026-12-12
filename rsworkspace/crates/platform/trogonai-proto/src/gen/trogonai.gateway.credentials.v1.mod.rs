@@ -26,31 +26,6 @@ include!("trogonai.gateway.credentials.v1.events.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.gateway.credentials.v1.credential_identity.__view.rs");
-        include!("trogonai.gateway.credentials.v1.credential_activated.__view.rs");
-        include!("trogonai.gateway.credentials.v1.credential_destroy_failed.__view.rs");
-        include!(
-            "trogonai.gateway.credentials.v1.credential_destroy_requested.__view.rs"
-        );
-        include!("trogonai.gateway.credentials.v1.credential_destroyed.__view.rs");
-        include!("trogonai.gateway.credentials.v1.credential_revoked.__view.rs");
-        include!("trogonai.gateway.credentials.v1.credential_rotated.__view.rs");
-        include!("trogonai.gateway.credentials.v1.credential_rotation_failed.__view.rs");
-        include!(
-            "trogonai.gateway.credentials.v1.credential_rotation_requested.__view.rs"
-        );
-        include!("trogonai.gateway.credentials.v1.credential_write_failed.__view.rs");
-        include!("trogonai.gateway.credentials.v1.credential_write_requested.__view.rs");
-        include!("trogonai.gateway.credentials.v1.events.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.gateway.credentials.v1.events.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -73,57 +48,5 @@ pub mod __buffa {
         reg.register_json_any(super::__CREDENTIAL_EVENT_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::CredentialIdentityView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialIdentityOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialKeyView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialKeyOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialActivatedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialActivatedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialDestroyFailedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialDestroyFailedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialDestroyRequestedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialDestroyRequestedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialDestroyedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialDestroyedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialRevokedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialRevokedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialRotatedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialRotatedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialRotationFailedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialRotationFailedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialRotationRequestedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialRotationRequestedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialWriteFailedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialWriteFailedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialWriteRequestedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialWriteRequestedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialEventView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialEventOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

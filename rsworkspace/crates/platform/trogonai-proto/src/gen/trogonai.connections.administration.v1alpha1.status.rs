@@ -1054,6 +1054,4 @@ pub mod provider_app_status {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::provider_app_status::Registration;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::provider_app_status::Registration as RegistrationView;
 }

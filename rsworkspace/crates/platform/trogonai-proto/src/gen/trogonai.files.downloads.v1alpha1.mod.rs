@@ -15,24 +15,11 @@ include!("trogonai.files.downloads.v1alpha1.downloads.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.files.downloads.v1alpha1.downloads.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__ISSUE_FILE_DOWNLOAD_REQUEST_JSON_ANY);
         reg.register_json_any(super::__ISSUE_FILE_DOWNLOAD_RESPONSE_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::IssueFileDownloadRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueFileDownloadRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueFileDownloadResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::IssueFileDownloadResponseOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

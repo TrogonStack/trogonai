@@ -335,8 +335,6 @@ pub mod connector_release_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::connector_release_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::connector_release_event::Event as EventView;
 }
 /// Genesis, written under NoStream. Fixes the connector, the exact definition
 /// bytes and their digest for the life of the release; no later event changes
