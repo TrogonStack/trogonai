@@ -450,7 +450,7 @@ impl Runtime {
 
     /// Admits and starts a captured execution, or observes the existing identical one.
     pub async fn start_captured(&self, input: StartCapturedInput) -> Result<PreparedSnapshot, ManagedExecutionError> {
-        if input.yield_time_ms > contract::MAX_YIELD_TIME_MS {
+        if input.yield_time_ms > contract::MAX_WAIT_CEILING_MS {
             return Err(ManagedExecutionError::InvalidYieldTime);
         }
         let presentation = contract::initial_presentation(input.yield_time_ms);

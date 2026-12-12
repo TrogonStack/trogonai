@@ -57,8 +57,7 @@ fn interact_wait_bounds_empty_observations_without_delaying_writes() {
         (false, 300_000, 300_000),
         (true, 0, 0),
         (true, 1_000, 1_000),
-        (true, 30_000, 30_000),
-        (true, 300_000, 30_000),
+        (true, 300_000, 300_000),
     ];
     for (has_input, requested, expected) in cases {
         assert_eq!(

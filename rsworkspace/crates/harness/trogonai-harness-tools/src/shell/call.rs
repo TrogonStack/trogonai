@@ -5,20 +5,16 @@ use trogonai_harness_tooling::managed_execution::{ManagedExecutionError, Prepare
 use trogonai_harness_tooling::managed_execution_contract::Backend;
 use trogonai_harness_tooling::shell_snapshot::{self, DirtyReason, ShellSnapshots, StartupNotice};
 
-use super::arguments::{effective_interact_yield_time, run_yield_time};
+use super::arguments::effective_interact_yield_time;
 use super::call_types::{ShellCallError, ShellCallResult, ShellExecutionContext};
 use super::delivery::{FinishAction, finish_prepared};
 use super::errors::{runtime_failure, unavailable};
-use super::evidence::ShellEvidence;
 use super::input::{Action, Input};
 use super::resolution::{command_environment, resolve_cwd};
 use super::tty::{
     ShellTerminalWiring, call_tty_interact, call_tty_run, call_tty_stop, ensure_owned_tty_indexed,
     finish_terminal_tty_stop, refresh_tty_execution,
 };
-
-mod constants;
-use constants::SHORTENED_RUN_NOTICE;
 
 /// Dispatches one decoded call to its action handler.
 ///
@@ -37,33 +33,20 @@ pub async fn call(
     }
 }
 
-/// Runs a command for at most the run's own wait, and says so when the call
-/// asked to wait longer and the command is still running.
+/// Runs a command for the wait it asked for, and passes on a startup notice.
 async fn call_run(
-    mut input: Input,
+    input: Input,
     ctx: ShellExecutionContext<'_>,
     terminal: Option<&mut ShellTerminalWiring<'_, '_>>,
 ) -> Result<ShellCallResult, ShellCallError> {
-    let asked_ms = input.yield_time_ms;
-    input.yield_time_ms = run_yield_time(asked_ms);
-    let shortened = asked_ms > input.yield_time_ms;
     let (mut result, startup_notice) = if input.tty {
         let wiring = terminal.ok_or_else(|| ShellCallError::Unavailable(unavailable()))?;
         (call_tty_run(input, ctx, wiring).await?, None)
     } else {
         call_captured_run(input, ctx).await?
     };
-    let shortened = shortened && ShellEvidence::parse(&result.body).is_some_and(|evidence| evidence.is_running());
-    let notice = [
-        startup_notice.as_ref().map(StartupNotice::as_str),
-        shortened.then_some(SHORTENED_RUN_NOTICE),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" ");
-    if !notice.is_empty() {
-        result.body = with_notice(result.body, &notice);
+    if let Some(notice) = startup_notice {
+        result.body = with_notice(result.body, notice.as_str());
     }
     Ok(result)
 }
@@ -124,7 +107,7 @@ async fn call_captured_run(
 }
 
 /// Adds a notice to a run's JSON body: that startup files now run for every
-/// command, which the model learns once, or that the run's wait was cut.
+/// command, which the model learns once.
 fn with_notice(body: String, notice: &str) -> String {
     let Some(open) = body.strip_suffix('}') else {
         return body;

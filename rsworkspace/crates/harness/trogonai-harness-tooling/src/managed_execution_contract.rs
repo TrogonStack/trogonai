@@ -9,7 +9,6 @@ use crate::command_contract::CommandStatus;
 mod constants;
 pub use constants::{
     DEFAULT_WAIT_CEILING_MS, DEFAULT_YIELD_TIME_MS, MAX_LIVE_ENTRIES, MAX_TOMBSTONES, MAX_WAIT_CEILING_MS,
-    MAX_YIELD_TIME_MS,
 };
 
 /// Output transport selected for a managed run.

@@ -1,10 +1,10 @@
 #![allow(clippy::expect_used, clippy::panic)]
 //! A real command that outlasts the run's wait.
 //!
-//! A run observes its command for at most 30 s and then returns with the
-//! command still running. The model asked for longer once and read an empty
-//! result as the command's end; the result has to say the command is still
-//! running, how to wait for it, and that the wait it asked for was cut.
+//! A run observes its command for the wait it asked for, at most the interact
+//! ceiling, and then returns with the command still running. The model once
+//! read an empty result as the command's end; the result has to say the command
+//! is still running and how to wait for it.
 
 #![cfg(all(unix, not(target_arch = "wasm32")))]
 
@@ -102,14 +102,11 @@ fn run_waiting(yield_time_ms: u32) -> serde_json::Value {
 }
 
 #[test]
-fn a_run_asked_to_wait_past_the_cap_says_its_wait_was_cut_and_how_to_keep_waiting() {
+fn a_long_run_keeps_the_wait_it_asked_for_and_says_how_to_keep_waiting() {
     let body = run_waiting(180_000);
     assert_eq!(body["state"], "running", "{body}");
     let session = body["session_id"].as_str().expect("a running command keeps a session");
-    let notice = body["notice"]
-        .as_str()
-        .unwrap_or_else(|| panic!("the cut wait is named: {body}"));
-    assert!(notice.contains("at most 30000 ms"), "{notice}");
+    assert!(body.get("notice").is_none(), "a run's wait is not cut: {body}");
     let note = body["note"]
         .as_str()
         .unwrap_or_else(|| panic!("a running result says so: {body}"));
@@ -119,16 +116,5 @@ fn a_run_asked_to_wait_past_the_cap_says_its_wait_was_cut_and_how_to_keep_waitin
             r#"{{"action":"interact","session_id":"{session}","yield_time_ms":300000}}"#
         )),
         "{note}"
-    );
-}
-
-#[test]
-fn a_run_within_the_cap_says_it_is_still_running_without_a_cut_notice() {
-    let body = run_waiting(1_000);
-    assert_eq!(body["state"], "running", "{body}");
-    assert!(body.get("notice").is_none(), "{body}");
-    assert!(
-        body["note"].as_str().is_some_and(|note| note.contains("still running")),
-        "{body}"
     );
 }
