@@ -12,7 +12,6 @@ use std::future::Future;
 use std::path::Path;
 
 use trogonai_harness_contracts::failure::FieldCorrection;
-use trogonai_harness_contracts::mutation::is_mutation_tool;
 use trogonai_harness_contracts::{DenialReason, PermissionMode, ScopeKind};
 use trogonai_harness_host::trace::{TraceContext, Tracer};
 use trogonai_harness_host::trace_event;
@@ -434,10 +433,11 @@ impl TurnFileMutationDenials {
 ///
 /// A row that opens before the prompt puts a spinner behind the question a
 /// person is being asked, and for these tools the prompt is where the call
-/// actually begins.
+/// actually begins. A change to a file is one of them because its tool
+/// declares it, whatever the tool is called.
 #[must_use]
-pub fn defer_visible_lifecycle_until_after_permission(tool_name: &ToolName) -> bool {
-    tool_name.as_str() == "web_fetch" || is_mutation_tool(tool_name.as_str())
+pub fn defer_visible_lifecycle_until_after_permission(registry: &Registry, tool_name: &ToolName) -> bool {
+    tool_name.as_str() == "web_fetch" || registry.declares_file_mutation(tool_name)
 }
 
 /// Whether a command's row waits so the automatic approval can be shown first.
@@ -540,7 +540,7 @@ pub fn tool_row_opens_now(
     permission_mode: PermissionMode,
     scope: ScopeKind,
 ) -> bool {
-    !defer_visible_lifecycle_until_after_permission(call_name)
+    !defer_visible_lifecycle_until_after_permission(registry, call_name)
         && !defer_captured_command_lifecycle_for_auto_permission_notice(
             registry,
             call_name,
@@ -850,16 +850,11 @@ impl TargetClass {
 /// Where a call's target lies, for the trace that says so.
 ///
 /// The caller has already resolved the target, or failed to, and hands over whichever it got:
-/// deciding this takes a filesystem, and nothing here reaches for one.
+/// deciding this takes a filesystem, and nothing here reaches for one. A tool that declares a
+/// file mutation never has one, because resolving it is refused with
+/// [`TargetError::TypedMutationRequired`], so its class is unknown.
 #[must_use]
-pub fn classify_permission_target(
-    tool: &ToolName,
-    target: Result<&str, &TargetError>,
-    workspace_root: &Path,
-) -> TargetClass {
-    if is_mutation_tool(tool.as_str()) {
-        return TargetClass::Unknown;
-    }
+pub fn classify_permission_target(target: Result<&str, &TargetError>, workspace_root: &Path) -> TargetClass {
     let target = match target {
         Ok(target) => target,
         Err(TargetError::Resolve(ResolveError::PathOutsideWorkspace(_))) => {
@@ -1178,7 +1173,7 @@ pub async fn apply_initial_session_grants(
     target: &str,
     breadth: &GrantBreadth,
 ) {
-    for grant in suggested_grants(&identity.tool_name(), target, breadth) {
+    for grant in suggested_grants(identity, target, breadth) {
         if grant.permission.as_str() == SANDBOX_PERMISSION {
             continue;
         }

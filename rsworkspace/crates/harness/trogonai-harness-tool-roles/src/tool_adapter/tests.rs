@@ -91,6 +91,54 @@ fn a_mutation_world_role_is_served_as_a_staged_file_change_that_needs_approval()
 }
 
 #[test]
+fn a_component_that_writes_or_edits_files_answers_to_the_edit_rules() {
+    for (name, mutation) in [
+        ("write", wit::FileMutation::Write),
+        ("edit", wit::FileMutation::Edit),
+        ("patch", wit::FileMutation::Edit),
+    ] {
+        let mut changes = described(wit::Risk::Reversible, false);
+        name.clone_into(&mut changes.name);
+        changes.file_mutation = Some(mutation);
+        let definition = host_definition(&changes, ToolRoleWorld::WorkspaceMutation).expect("a representable change");
+        assert_eq!(PermissionName::for_tool(&definition.spec).as_str(), "edit", "{name}");
+    }
+}
+
+#[test]
+fn a_component_whose_name_already_files_under_edit_declares_nothing() {
+    for (name, mutation) in [
+        ("write_file", wit::FileMutation::Write),
+        ("edit_file", wit::FileMutation::Edit),
+        ("edit", wit::FileMutation::Edit),
+    ] {
+        let mut changes = described(wit::Risk::Reversible, false);
+        name.clone_into(&mut changes.name);
+        changes.file_mutation = Some(mutation);
+        let definition = host_definition(&changes, ToolRoleWorld::WorkspaceMutation).expect("a representable change");
+        assert_eq!(definition.spec.permission_category, None, "{name}");
+    }
+}
+
+#[test]
+fn a_component_that_changes_files_another_way_declares_no_category() {
+    for mutation in [
+        wit::FileMutation::CreateDirectory,
+        wit::FileMutation::Remove,
+        wit::FileMutation::Rename,
+        wit::FileMutation::Copy,
+    ] {
+        let mut changes = described(wit::Risk::Irreversible, false);
+        changes.file_mutation = Some(mutation);
+        let definition = host_definition(&changes, ToolRoleWorld::WorkspaceMutation).expect("a representable change");
+        assert_eq!(definition.spec.permission_category, None, "{mutation:?}");
+    }
+    let reads = host_definition(&described(wit::Risk::ReadOnly, true), ToolRoleWorld::WorkspaceRead)
+        .expect("a representable read");
+    assert_eq!(reads.spec.permission_category, None);
+}
+
+#[test]
 fn a_mutation_world_directory_creation_is_approved_as_a_path_not_staged() {
     let mut folders = described(wit::Risk::Reversible, false);
     folders.file_mutation = Some(wit::FileMutation::CreateDirectory);

@@ -1502,6 +1502,7 @@ dependencies = [
  "opentelemetry",
  "serde",
  "serde_json",
+ "testcontainers-modules",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
@@ -1583,6 +1584,7 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
  "tempfile",
+ "testcontainers-modules",
  "tokio",
  "trogon-std",
  "ulid",
@@ -1612,6 +1614,7 @@ dependencies = [
  "sha2 0.11.1",
  "subtle",
  "tempfile",
+ "testcontainers-modules",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -1673,6 +1676,7 @@ dependencies = [
  "sfv",
  "sha2 0.11.1",
  "tempfile",
+ "testcontainers-modules",
  "tokio",
  "tokio-util",
  "tracing",
@@ -12650,6 +12654,7 @@ dependencies = [
  "trogon-key-management",
  "trogon-key-management-openbao",
  "trogon-nats",
+ "trogon-sealing",
  "trogon-std",
  "trogonai-proto",
  "wiremock",
@@ -14648,6 +14653,20 @@ dependencies = [
  "trogon-scheduler-domain",
  "trogonai-proto",
  "wit-bindgen 0.63.0",
+]
+
+[[package]]
+name = "trogon-sealing"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "buffa",
+ "hex",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon-key-management",
+ "trogonai-proto",
+ "zeroize",
 ]
 
 [[package]]

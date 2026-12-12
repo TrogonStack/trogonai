@@ -15,47 +15,7 @@ use crate::pattern::GlobPattern;
 
 mod constants;
 pub use constants::{WEB_FETCH_PERMISSION, WEB_SEARCH_PERMISSION};
-
-/// The permission category a tool's calls are filed under.
-///
-/// Several tools share one category, so a user who allows `edit` has allowed both
-/// `write_file` and `edit_file` without having to know that runtime splits them. The
-/// mapping is one way on purpose: a rule may also name a tool directly, and
-/// [`PermissionRuleSet`] tries both.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct PermissionName(String);
-
-impl PermissionName {
-    /// The category `tool` belongs to, which is the tool's own name when it has
-    /// no broader one.
-    #[must_use]
-    pub fn for_tool(tool: &ToolName) -> Self {
-        let name = match tool.as_str() {
-            "read_file" => "read",
-            "write_file" | "edit_file" => "edit",
-            "glob_files" => "glob",
-            "grep_files" => "grep",
-            "run_command" => "bash",
-            "skill" | "install_skill" => "skill",
-            "shell" => "terminal",
-            other => other,
-        };
-        Self(name.to_string())
-    }
-
-    /// Names a category directly.
-    #[must_use]
-    pub fn new(name: impl Into<String>) -> Self {
-        Self(name.into())
-    }
-
-    /// The category name.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+pub use trogonai_harness_contracts::{PermissionName, PermissionSubject};
 
 /// One stored rule.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,17 +180,23 @@ impl PermissionRuleSet {
     /// What the rules say about `target` for a specific tool.
     ///
     /// Wider than [`Self::decision_for`]: a rule naming the tool directly matches
-    /// too, which is how a user narrows `edit` down to just `write_file`.
+    /// too, which is how a user narrows `edit` down to just `write_file`. The
+    /// category is the one the tool declares, and otherwise the one its name implies.
     #[must_use]
-    pub fn decision_for_tool(&self, tool: &ToolName, target: &str, fallback: RuleDecision) -> RuleDecision {
+    pub fn decision_for_tool(
+        &self,
+        tool: &impl PermissionSubject,
+        target: &str,
+        fallback: RuleDecision,
+    ) -> RuleDecision {
         self.rule_for_tool(tool, target)
             .map_or(fallback, PermissionRule::decision)
     }
 
     /// The rule that decides `tool` on `target`, so a caller that refuses can name it.
     #[must_use]
-    pub fn rule_for_tool(&self, tool: &ToolName, target: &str) -> Option<&PermissionRule> {
-        self.matched_rule(&PermissionName::for_tool(tool), Some(tool), target)
+    pub fn rule_for_tool(&self, tool: &impl PermissionSubject, target: &str) -> Option<&PermissionRule> {
+        self.matched_rule(&PermissionName::for_tool(tool), Some(tool.subject_name()), target)
     }
 
     /// Whether the rules prove they refuse every possible target of `tool`.
@@ -241,14 +207,16 @@ impl PermissionRuleSet {
     /// A false result can also mean that a wildcard exception's closure could
     /// not be proven; individual calls still use the complete rule matcher.
     ///
-    /// `web_fetch` never qualifies, because its targets are domains and a blanket
-    /// pattern is not a domain, so no rule can cover all of them.
+    /// `web_fetch` never qualifies, whether it is the tool's name or the category it
+    /// declares, because its targets are domains and a blanket pattern is not a domain,
+    /// so no rule can cover all of them.
     #[must_use]
-    pub fn denies_all_targets_for_tool(&self, tool: &ToolName) -> bool {
-        if tool.as_str() == WEB_FETCH_PERMISSION {
+    pub fn denies_all_targets_for_tool(&self, tool: &impl PermissionSubject) -> bool {
+        let permission = PermissionName::for_tool(tool);
+        if tool.subject_name().as_str() == WEB_FETCH_PERMISSION || permission.as_str() == WEB_FETCH_PERMISSION {
             return false;
         }
-        self.denies_all_targets(&PermissionName::for_tool(tool), Some(tool))
+        self.denies_all_targets(&permission, Some(tool.subject_name()))
     }
 
     /// Whether the rules prove they refuse every target of a permission category.
@@ -373,11 +341,15 @@ fn deny_covers_pattern(deny: &GlobPattern, exception: &GlobPattern) -> bool {
         })
 }
 
-/// Whether calls to this tool change what is on disk.
+/// Whether the reference's name rule calls this tool one that changes what is on disk.
 ///
 /// Keyed on the advertised tool name rather than on a tool's risk classification, because the
 /// question is narrower than "does this have effects": a tool that posts to the network is
 /// irreversible and changes nothing a person can look at afterwards in their editor.
+///
+/// Kept so the parity fixtures can pin the reference's answer. No gate decision reads it:
+/// dispatch asks the tool's [`file_mutation`](trogonai_harness_contracts::Tool::file_mutation)
+/// declaration, so a host tool that declares a change under another name is judged as one.
 #[must_use]
 pub fn mutates_the_filesystem(tool: &str) -> bool {
     matches!(tool, "write_file" | "edit_file")

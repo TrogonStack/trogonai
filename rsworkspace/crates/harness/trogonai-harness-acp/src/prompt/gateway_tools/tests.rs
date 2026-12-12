@@ -29,6 +29,7 @@ impl StubTool {
                 input_schema: json!({"type": "object", "properties": {}}),
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             guidance: None,
         }

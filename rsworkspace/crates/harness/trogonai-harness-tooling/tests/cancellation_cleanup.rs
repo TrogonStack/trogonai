@@ -60,6 +60,7 @@ fn cancellation_can_settle_owned_work_over_multiple_cleanup_polls() {
                 input_schema: json!({}),
                 permission_target: PermissionTarget::ToolName,
                 risk: ToolRisk::ReadOnly,
+                permission_category: None,
             },
             cleanup_polls: Arc::clone(&cleanup_polls),
             stopped: Arc::clone(&stopped),

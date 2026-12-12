@@ -33,6 +33,7 @@ fn typed_definition() -> HostToolDefinition {
             input_schema: serde_json::json!({"type": "object"}),
             risk: ToolRisk::ReadOnly,
             permission_target: PermissionTarget::PathExisting,
+            permission_category: None,
         },
         approval_policy: ApprovalPolicy::AskOnly,
         requires_approval: true,

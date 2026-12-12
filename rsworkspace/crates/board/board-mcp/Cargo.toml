@@ -36,3 +36,7 @@ jsonschema = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "process"] }
 ulid = { workspace = true }
+
+# The watchdog removes this crate's test containers when a test run is killed; it builds only on Unix.
+[target.'cfg(unix)'.dev-dependencies]
+testcontainers-modules = { workspace = true, features = ["watchdog"] }

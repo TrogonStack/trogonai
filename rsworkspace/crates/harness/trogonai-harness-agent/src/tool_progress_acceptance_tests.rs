@@ -528,6 +528,7 @@ fn run_script_with_policy(script: Script, policy: ToolProgressPolicy) -> Journey
                 input_schema: serde_json::json!({"type":"object"}),
                 risk: trogonai_harness_contracts::ToolRisk::ReadOnly,
                 permission_target: trogonai_harness_contracts::PermissionTarget::ToolName,
+                permission_category: None,
             },
             calls: Mutex::default(),
         }))
@@ -540,6 +541,7 @@ fn run_script_with_policy(script: Script, policy: ToolProgressPolicy) -> Journey
                 input_schema: serde_json::json!({"type":"object"}),
                 risk: trogonai_harness_contracts::ToolRisk::ReadOnly,
                 permission_target: trogonai_harness_contracts::PermissionTarget::ToolName,
+                permission_category: None,
             },
         }))
         .unwrap();

@@ -91,6 +91,7 @@ fn any_other_call_is_read_under_the_target_its_tool_declares() {
         &CallPermissionIdentity::Named {
             name: ToolName::new("read_file").expect("a static tool name"),
             target: PermissionTarget::PathExisting,
+            category: None,
         },
         "/w/note.txt",
     );
@@ -301,12 +302,8 @@ fn mutation_proof() -> PolicyEvaluatedFileTargets {
 /// A file mutation carrying the one approval it can be answered with.
 fn frozen_mutation() -> ToolExecutionAuthority<'static> {
     let targets = mutation_proof();
-    let offer = structured_file_grant_offer(
-        Some(Path::new("/workspace")),
-        &ToolName::new("write_file").expect("static tool name"),
-        &targets,
-    )
-    .expect("the workspace covers every target");
+    let offer = structured_file_grant_offer(Some(Path::new("/workspace")), &targets)
+        .expect("the workspace covers every target");
     ToolExecutionAuthority::FileMutation(Box::new(
         FileExecutionAuthorization::new(
             MutationInput::Write {

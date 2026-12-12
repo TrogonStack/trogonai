@@ -432,6 +432,7 @@ impl HostToolRuntime {
                 input_schema,
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             }));
         }
 
@@ -492,6 +493,7 @@ impl HostToolRuntime {
                         input_schema,
                         risk,
                         permission_target,
+                        permission_category,
                     },
                 approval_policy,
                 requires_approval,
@@ -541,6 +543,7 @@ impl HostToolRuntime {
                 input_schema: input_schema.clone(),
                 risk,
                 permission_target,
+                permission_category,
             };
             dynamic_tools.push(DynamicFunctionTool {
                 name: name.clone(),

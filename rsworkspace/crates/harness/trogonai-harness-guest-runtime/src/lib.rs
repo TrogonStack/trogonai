@@ -659,6 +659,7 @@ fn host_tool_definition(
                 wit_tool::PermissionTarget::CommandCwd => PermissionTarget::CommandCwd,
                 wit_tool::PermissionTarget::Url => PermissionTarget::Url,
             },
+            permission_category: None,
         },
         approval_policy: match definition.approval_policy {
             wit_tool::ApprovalPolicy::Standard => ApprovalPolicy::Standard,

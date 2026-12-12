@@ -65,6 +65,7 @@ fn spec(index: usize) -> ToolSpec {
         input_schema: empty_object_schema(),
         risk: ToolRisk::ReadOnly,
         permission_target: PermissionTarget::ToolName,
+        permission_category: None,
     }
 }
 

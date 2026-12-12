@@ -293,6 +293,7 @@ fn a_read_file_tool() -> ToolSpec {
         input_schema: serde_json::json!({"type": "object"}),
         risk: trogonai_harness_contracts::tool::ToolRisk::ReadOnly,
         permission_target: trogonai_harness_contracts::tool::PermissionTarget::default(),
+        permission_category: None,
     }
 }
 
@@ -1315,6 +1316,7 @@ fn a_burst_of_one_read_goes_out_once_with_a_note_of_the_copies() {
                 input_schema: serde_json::json!({}),
                 permission_target: trogonai_harness_contracts::PermissionTarget::ToolName,
                 risk: trogonai_harness_contracts::ToolRisk::ReadOnly,
+                permission_category: None,
             },
         )))
         .expect("one tool");

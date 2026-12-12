@@ -199,6 +199,7 @@ fn tools(case: &Value) -> Vec<ToolSpec> {
             input_schema: tool["inputSchema"].clone(),
             risk: ToolRisk::ReadOnly,
             permission_target: PermissionTarget::ToolName,
+            permission_category: None,
         })
         .collect()
 }

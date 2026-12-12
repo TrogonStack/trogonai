@@ -1,0 +1,71 @@
+edition = "2024";
+
+package trogonai.platform.sealing.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "trogonai/platform/sealing/v1/data_key_ref.proto";
+import "trogonai/platform/sealing/v1/dek_wrap.proto";
+
+// The current generation in SEALING_DATA_KEYS, keyed by the exact Files series.
+message FilesGenerationRecord {
+  option (buf.validate.message).cel = {
+    id: "files_generation_record.series"
+    message: "the generation must belong to an OBJ_files series"
+    expression: "this.key_ref.series_id.value.matches('^A[A-Z2-7]{55}[.]OBJ_files$')"
+  };
+  option (buf.validate.message).cel = {
+    id: "files_generation_record.wraps"
+    message: "wraps must name distinct keys"
+    expression: "this.wrapped_deks.map(w, w.kek_ref.value).unique()"
+  };
+  option (buf.validate.message).cel = {
+    id: "files_generation_record.time"
+    message: "the last reservation cannot precede generation creation"
+    expression: "this.last_reserved_at >= this.created_at"
+  };
+
+  enum SealingState {
+    SEALING_STATE_UNSPECIFIED = 0;
+    SEALING_STATE_SEALED = 1;
+  }
+
+  enum Cutover {
+    CUTOVER_UNSPECIFIED = 0;
+    CUTOVER_AT_CREATION = 1;
+  }
+
+  DataKeyRef key_ref = 1 [features.field_presence = LEGACY_REQUIRED];
+  // The platform wrap comes first, followed by the mandatory customer wrap.
+  repeated DekWrap wrapped_deks = 2 [(buf.validate.field).repeated = {
+    min_items: 1
+    max_items: 2
+  }];
+  google.protobuf.Timestamp created_at = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).timestamp.gte = {seconds: 0}
+  ];
+  uint64 reserved_units = 4 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint64.lte = 1073741824
+  ];
+  SealingState sealing_state = 5 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  Cutover cutover = 6 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  // High-water mark for detecting backwards clock steps between reservations.
+  google.protobuf.Timestamp last_reserved_at = 7 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).timestamp.gte = {seconds: 0}
+  ];
+}

@@ -248,6 +248,7 @@ fn responses_tools_use_the_flat_function_shape() {
         input_schema: json!({"type":"object","properties":{}}),
         risk: trogonai_harness_contracts::tool::ToolRisk::ReadOnly,
         permission_target: trogonai_harness_contracts::tool::PermissionTarget::default(),
+        permission_category: None,
     }];
     let (encoded, count) = write_tools(&tools, &[]);
     assert_eq!(count, 1);
@@ -272,6 +273,7 @@ fn an_argument_that_says_more_than_a_provider_is_sent_is_cut_short() {
         input_schema: schema.clone(),
         risk: trogonai_harness_contracts::tool::ToolRisk::ReadOnly,
         permission_target: trogonai_harness_contracts::tool::PermissionTarget::default(),
+        permission_category: None,
     }];
     let dynamic = [DynamicFunctionTool {
         name: ToolName::new("mcp_livecheck_add").expect("name"),
@@ -303,6 +305,7 @@ fn a_selected_mcp_tool_is_written_beside_the_registered_ones() {
         input_schema: json!({"type":"object","properties":{}}),
         risk: trogonai_harness_contracts::tool::ToolRisk::ReadOnly,
         permission_target: trogonai_harness_contracts::tool::PermissionTarget::default(),
+        permission_category: None,
     }];
     let dynamic = [DynamicFunctionTool {
         name: ToolName::new("mcp_livecheck_add").expect("name"),
@@ -330,6 +333,7 @@ fn a_selected_tool_already_advertised_is_not_written_twice() {
         input_schema: json!({"type":"object"}),
         risk: trogonai_harness_contracts::tool::ToolRisk::ReadOnly,
         permission_target: trogonai_harness_contracts::tool::PermissionTarget::default(),
+        permission_category: None,
     }];
     let dynamic = [DynamicFunctionTool {
         name: ToolName::new("mcp_livecheck_add").expect("name"),

@@ -232,7 +232,7 @@ fn issue() -> NewIssue {
 }
 #[tokio::test]
 async fn shared_identity_lifecycle_projects_to_existing_and_new_boards_without_rebinding_local_names() -> Result<()> {
-    let broker = common::Server::start().await;
+    let broker = common::Server::start_restartable().await;
     let store = Store::open(broker.jetstream().await).await?;
     let admin = caller("admin", true);
     let reader = caller("reader", false);

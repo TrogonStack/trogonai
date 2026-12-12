@@ -157,6 +157,7 @@ trogon-connector-relay = { path = "crates/connector/trogon-connector-relay" }
 trogon-identity-probe-executor = { path = "crates/connector/trogon-identity-probe-executor" }
 trogon-key-custody = { path = "crates/platform/trogon-key-custody" }
 trogon-key-management = { path = "crates/platform/trogon-key-management" }
+trogon-sealing = { path = "crates/platform/trogon-sealing" }
 trogon-wag-issuer = { path = "crates/platform/trogon-wag-issuer" }
 trogon-key-management-openbao = { path = "crates/platform/trogon-key-management-openbao" }
 trogon-secret-store = { path = "crates/credential/trogon-secret-store" }

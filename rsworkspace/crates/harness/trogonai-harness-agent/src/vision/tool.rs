@@ -148,6 +148,7 @@ impl VisionTool {
                 .unwrap_or(serde_json::Value::Null),
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             provider: None,
         }

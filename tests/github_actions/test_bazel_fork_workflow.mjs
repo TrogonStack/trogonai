@@ -38,22 +38,24 @@ test('Bazel result runs fast validation by default and gates the full suites on 
   const full = gate.steps.find((step) => step.run?.endsWith('ci-bazel:result'));
   for (const [event, labels, mode] of [
     ['pull_request', [], false], ['pull_request', ['dependencies'], false],
-    ['pull_request', ['ci:full'], true], ['push', [], true],
+    ['pull_request', ['ci:full'], true], ['push', [], true], ['merge_group', [], true],
   ]) {
     const context = { github: { event_name: event, event: { pull_request: { labels: labels.map((name) => ({ name })) } } } };
     context.env = { FULL_BAZEL: evaluate(bazel.env.FULL_BAZEL, context) };
-    // Nothing chooses a runner in front of the jobs: trusted first attempts go
-    // straight to the self-hosted label, and fork pull requests, reruns and
-    // runs with SELF_HOSTED_RUNNERS=off stay hosted.
+    // Nothing chooses a runner in front of the jobs: trusted runs, reruns
+    // included, go straight to the self-hosted label because a full verify
+    // runs out of disk on hosted. Fork pull requests and runs with
+    // SELF_HOSTED_RUNNERS=off stay hosted.
     assert.equal(bazel.jobs['choose-runner'], undefined);
     assert.equal(bazel.jobs.verify.needs, undefined);
     const self = 'sunny-go-trogonstack-linux-x64';
     // Pushes to main ask for the label only the held slot and the pool share,
-    // so no pull request can take the held slot.
+    // so no pull request can take the held slot. A merge queue entry asks for
+    // it too, so it never waits behind the pool.
     const main = 'sunny-go-trogonstack-main';
     for (const [head, attempt, variable, selfHosted] of [
       ['example/project', 1, 'on', true], ['example/project', 1, undefined, true],
-      ['example/project', 2, 'on', false], ['example/project', 1, 'off', false],
+      ['example/project', 2, 'on', true], ['example/project', 1, 'off', false],
       ['contributor/project', 1, 'on', false], ['contributor/project', 2, 'off', false],
     ]) {
       const placed = {
@@ -61,22 +63,18 @@ test('Bazel result runs fast validation by default and gates the full suites on 
         github: { ...context.github, repository: 'example/project', run_attempt: attempt, event: { pull_request: { ...context.github.event.pull_request, head: { repo: { full_name: head } } } } },
         vars: variable === undefined ? {} : { SELF_HOSTED_RUNNERS: variable },
       };
-      const expected = (event === 'pull_request' ? selfHosted : attempt === 1 && variable !== 'off') ? (event === 'push' ? main : self) : 'ubuntu-latest';
+      const expected = (event === 'pull_request' ? selfHosted : variable !== 'off') ? (event === 'push' || event === 'merge_group' ? main : self) : 'ubuntu-latest';
       assert.equal(evaluate(bazel.jobs.verify['runs-on'], placed), expected);
       // A full run's result job only reads the other jobs' results, so it
       // stays hosted and never holds a cancelled run open for a busy slot.
       assert.equal(evaluate(gate['runs-on'], placed), mode ? 'ubuntu-latest' : expected);
-      // The watcher runs only when a pull request's verify was sent to
-      // self-hosted. A push to main waits for a slot instead of falling back.
-      const watched = evaluate(bazel.jobs['watch-self-hosted-queue'].if, placed);
-      assert.equal(watched, String(mode && event === 'pull_request' && expected === self), `${event} ${head} ${attempt} ${variable}`);
     }
     assert.equal(evaluate(bazel.jobs.verify.if, context), String(mode));
     assert.equal(evaluate(fast.if, context), String(!mode));
     assert.equal(evaluate(full.if, context), String(mode));
     assert.equal(evaluate(bazel['run-name'], context), mode ? 'Full Bazel verification' : 'Bazel PR validation');
     for (const id of supplemental) {
-      assert.equal(evaluate(bazel.jobs[id].if, context), String(mode && event === 'pull_request'));
+      assert.equal(evaluate(bazel.jobs[id].if, context), String(event === 'merge_group' || (mode && event === 'pull_request')));
       assert.ok(gate.needs.includes(id));
       const called = yaml.load(fs.readFileSync(path.join(root, bazel.jobs[id].uses), 'utf8'));
       assert.ok('workflow_call' in called.on && !('pull_request' in called.on));
@@ -85,28 +83,20 @@ test('Bazel result runs fast validation by default and gates the full suites on 
   }
 });
 
-test('the queue watcher starts beside verify and requeues through a workflow that outlives it', () => {
-  const watcher = bazel.jobs['watch-self-hosted-queue'];
-  assert.equal(watcher.needs, undefined);
-  assert.equal(watcher['runs-on'], 'ubuntu-latest');
-  assert.deepEqual(watcher.permissions, { actions: 'write' });
-  const step = watcher.steps.find((item) => item.uses?.startsWith('TrogonStack/github-actions/actions/runs-on-fallback-watch-queue@'));
-  assert.equal(step.with['job-name'], 'verify');
-  assert.equal(step.with['requeue-workflow'], 'ci-requeue.yml');
-  assert.ok(!bazel.jobs.result.needs.includes('watch-self-hosted-queue'));
-  const requeue = workflows.find((workflow) => workflow.name === 'CI Requeue');
-  assert.deepEqual(requeue.permissions, { actions: 'write' });
-  assert.ok(requeue.jobs.rerun.steps.some((item) => item.with?.['workflow-path'] === '.github/workflows/ci-bazel.yml'));
+test('verify waits for a self-hosted slot instead of moving to hosted', () => {
+  assert.equal(bazel.jobs['watch-self-hosted-queue'], undefined);
+  assert.equal(workflows.find((workflow) => workflow.name === 'CI Requeue'), undefined);
+  assert.doesNotMatch(bazel.jobs.verify['runs-on'], /run_attempt/);
 });
 
-test('every trusted runner expression falls back to hosted on reruns and when the variable is off', () => {
+test('every trusted runner expression falls back to hosted when the variable is off', () => {
   const files = fs.readdirSync(path.join(root, '.github/workflows')).filter((file) => file.endsWith('.yml'));
   let pinned = 0;
   for (const file of files) {
     const text = fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8');
     for (const line of text.split('\n').filter((item) => item.includes('sunny-go-trogonstack-linux-x64') && item.includes('runs-on:'))) {
       pinned += 1;
-      assert.match(line, /github\.run_attempt == 1 && vars\.SELF_HOSTED_RUNNERS != 'off'/, `${file}: ${line}`);
+      assert.match(line, /vars\.SELF_HOSTED_RUNNERS != 'off'/, `${file}: ${line}`);
       assert.match(line, /\|\| 'ubuntu-latest' \}\}$/, `${file}: ${line}`);
     }
   }
@@ -123,11 +113,11 @@ test('Dylint runs on every pull request and its result gates the fast path too',
   assert.equal(check.env.SELECTED, 'true');
   assert.equal(check.env.JOB_RESULTS, '${{ needs.dylint.result }}');
   for (const [event, labels, fullRun] of [
-    ['pull_request', [], false], ['pull_request', ['ci:full'], true], ['push', [], true],
+    ['pull_request', [], false], ['pull_request', ['ci:full'], true], ['push', [], true], ['merge_group', [], true],
   ]) {
     const context = { github: { event_name: event, event: { pull_request: { labels: labels.map((name) => ({ name })) } } } };
     context.env = { FULL_BAZEL: evaluate(bazel.env.FULL_BAZEL, context) };
-    assert.equal(evaluate(bazel.jobs.dylint.if, context), String(event === 'pull_request'));
+    assert.equal(evaluate(bazel.jobs.dylint.if, context), String(event !== 'push'));
     assert.equal(evaluate(check.if, context), String(!fullRun));
   }
   const called = yaml.load(fs.readFileSync(path.join(root, bazel.jobs.dylint.uses), 'utf8'));
@@ -239,5 +229,74 @@ test('coverage producers, consumers and helper dependencies remain aligned', () 
     const checkout = job.steps.find((step) => step.with?.repository === 'TrogonStack/github-actions');
     assert.equal(checkout.with.ref, pin);
     for (const step of job.steps.filter((step) => step.uses)) assert.match(step.uses, /@[0-9a-f]{40}$/);
+  }
+});
+
+const queueRef = 'refs/heads/gh-readonly-queue/main/pr-7-0123456789abcdef0123456789abcdef01234567';
+const writerContext = (event, ref) => ({ github: { event_name: event, ref, event: {} } });
+
+test('a merge queue entry runs the full verification and gates on every supplemental suite', () => {
+  assert.deepEqual(bazel.on.merge_group, { types: ['checks_requested'] });
+  const gate = bazel.jobs.result;
+  const full = gate.steps.find((step) => step.run?.endsWith('ci-bazel:result'));
+  const context = writerContext('merge_group', queueRef);
+  const needs = {
+    verify: { result: 'success' }, coverage: { result: 'skipped' }, 'fork-coverage': { result: 'skipped' },
+    cargo: { result: 'success' }, dylint: { result: 'success' }, 'sandbox-conformance': { result: 'success' },
+    'sandbox-windows': { result: 'success' }, 'sandbox-ratchets': { result: 'success' },
+  };
+  const results = full.env.JOB_RESULTS.match(/\$\{\{[\s\S]*?\}\}(?=\s|$)/g)
+    .map((expression) => evaluate(expression, { ...context, needs })).join(' ').split(/\s+/).filter(Boolean);
+  // Coverage is a pull request and main gate, so a queue entry leaves it out:
+  // its skipped result must not fail the check, and every other suite counts.
+  assert.deepEqual(results, ['success', 'success', 'success', 'success', 'success', 'success']);
+  assert.equal(evaluate(bazel.jobs.coverage.if, context), 'false');
+  assert.equal(evaluate(bazel.jobs['fork-coverage'].if, context), 'false');
+});
+
+test('only main and its merge queue entries may write the Bazel remote cache', () => {
+  for (const [event, ref, writes] of [
+    ['push', 'refs/heads/main', true], ['merge_group', queueRef, true],
+    ['push', 'refs/heads/other', false], ['pull_request', 'refs/pull/7/merge', false],
+    ['merge_group', 'refs/heads/gh-readonly-queue/release/pr-7-0123456789abcdef0123456789abcdef01234567', false],
+  ]) {
+    const context = writerContext(event, ref);
+    for (const file of ['ci-bazel.yml', 'ci-cargo.yml']) {
+      const workflow = yaml.load(fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8'));
+      assert.equal(evaluate(workflow.env.CACHE_WRITER, context), String(writes), `${file} ${event} ${ref}`);
+      const job = workflow.jobs.verify ?? workflow.jobs['release-binary'];
+      assert.equal(evaluate(job.environment, context), writes ? 'bazel-writer' : '', `${file} ${event} ${ref}`);
+    }
+  }
+});
+
+test('Validate PR Title reports on a merge queue entry without a pull request', () => {
+  const title = workflows.find((workflow) => workflow.name === 'PR Title Lint');
+  assert.deepEqual(title.on.merge_group, { types: ['checks_requested'] });
+  const job = title.jobs['lint-pr-title'];
+  assert.equal(job.name, 'Validate PR Title');
+  assert.equal(job.steps.length, 1);
+  const [lint] = job.steps;
+  assert.equal(evaluate(lint.if, { github: { event_name: 'merge_group' }, vars: {} }), 'false');
+  assert.equal(evaluate(lint.if, { github: { event_name: 'pull_request' }, vars: {} }), 'true');
+  assert.equal(job['runs-on'], 'ubuntu-slim');
+});
+
+test('light jobs stay on hosted runners so they never queue behind a Bazel verify', () => {
+  const light = {
+    'ci-automation.yml': ['verify'],
+    'ci-buf-breaking.yml': ['breaking'],
+    'ci-pnpm-lockfiles.yml': ['install'],
+    'ci-sandbox-deploy-checks.yml': ['check-charts'],
+    'ci-sandbox-ratchets.yml': ['ratchets', 'substrate-bindings'],
+    'ci-dylint.yml': ['scope'],
+    'ci-harness.yml': ['checks', 'wasm', 'fuzz-check', 'bench', 'tla-traces'],
+    'pr-title.yml': ['lint-pr-title'],
+  };
+  for (const [file, ids] of Object.entries(light)) {
+    const workflow = yaml.load(fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8'));
+    for (const id of ids) {
+      assert.match(workflow.jobs[id]['runs-on'], /^ubuntu-(latest|slim)$/, `${file}: ${id}`);
+    }
   }
 });

@@ -749,6 +749,7 @@ fn an_offered_tool(name: &str) -> ToolSpec {
         input_schema: serde_json::json!({}),
         risk: trogonai_harness_contracts::tool::ToolRisk::ReadOnly,
         permission_target: trogonai_harness_contracts::PermissionTarget::ToolName,
+        permission_category: None,
     }
 }
 

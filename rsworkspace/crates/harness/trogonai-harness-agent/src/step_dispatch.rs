@@ -814,7 +814,7 @@ async fn dispatch_one_call(
             // reads why instead of losing the turn. Anything else is this host's fault.
             let target_class = match &failure {
                 PermissionRequestFailedError::Target(error) => {
-                    classify_permission_target(&call.name, Err(error), seams.tools.scope.workspace_root)
+                    classify_permission_target(Err(error), seams.tools.scope.workspace_root)
                 }
                 _ => TargetClass::Unknown,
             };
@@ -845,7 +845,7 @@ async fn dispatch_one_call(
         },
     };
 
-    if !defer_visible_lifecycle_until_after_permission(&call.name) {
+    if !defer_visible_lifecycle_until_after_permission(seams.registry, &call.name) {
         start = open_serial_row(seams, state, call)?;
     }
 
@@ -1162,6 +1162,7 @@ async fn run_group(
             tracer: seams.tracer,
             trace_context: seams.trace_context,
             identical_failure_escalation: state.identical_failure_escalation,
+            registry: seams.registry,
         },
         &mut group,
         preparations,

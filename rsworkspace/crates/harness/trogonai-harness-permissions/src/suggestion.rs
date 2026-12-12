@@ -6,11 +6,9 @@
 
 use std::path::Path;
 
-use trogonai_harness_types::ToolName;
-
 use crate::grant::{SessionGrant, grant_pattern_for};
 use crate::pattern::DirectoryTreePattern;
-use crate::rule::PermissionName;
+use crate::rule::{PermissionName, PermissionSubject};
 use crate::target::TargetKind;
 
 mod constants;
@@ -61,10 +59,25 @@ impl GrantBreadth {
 
 /// The grants to offer for a call the user has to answer.
 #[must_use]
-pub fn suggested_grants(tool: &ToolName, target: &str, breadth: &GrantBreadth) -> Vec<SessionGrant> {
+pub fn suggested_grants(tool: &impl PermissionSubject, target: &str, breadth: &GrantBreadth) -> Vec<SessionGrant> {
     let permission = PermissionName::for_tool(tool);
     let pattern = grant_pattern_for(tool, target);
 
+    grants_under(permission, pattern, breadth)
+}
+
+/// The grants to offer for a prepared change to a file.
+///
+/// A file mutation is judged under the builtin `edit` category whichever tool
+/// declared it, because the declaration, not the tool's name, is what makes
+/// the call a change to a file. Offering a grant under the tool's own name
+/// would not cover the next call to the same declared contract.
+#[must_use]
+pub fn suggested_file_mutation_grants(target: &str, breadth: &GrantBreadth) -> Vec<SessionGrant> {
+    grants_under(PermissionName::new("edit"), target, breadth)
+}
+
+fn grants_under(permission: PermissionName, pattern: &str, breadth: &GrantBreadth) -> Vec<SessionGrant> {
     if permission.as_str() == "bash" {
         return vec![SessionGrant::new("bash", pattern)];
     }
