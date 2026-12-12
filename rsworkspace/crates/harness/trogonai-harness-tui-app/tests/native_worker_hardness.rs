@@ -50,7 +50,7 @@ fn mcp_configuration(profile: &Profile) -> std::path::PathBuf {
         profile.home().join(".trogonai-agent/mcp.json"),
         json!({"mcp":{"wire":{
             "command":"/usr/bin/python3",
-            "args":["-I","-S",stale_tool_scenarios::fixture(),"stdio-mutable",wire],
+            "args":["-I","-S",stale_tool_scenarios::fixture(),"stdio-mutable-large",wire],
             "required":true
         }}})
         .to_string(),
@@ -130,13 +130,13 @@ fn a_fresh_native_resume_registers_a_remembered_tool_before_its_first_call() {
 
     let requests = provider.requests();
     assert_eq!(requests.len(), 5);
-    assert!(
-        !requests[3]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|tool| tool["function"]["name"] == "mcp_wire_echo_0")
-    );
+    let resumed_tools: Vec<_> = requests[3]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .collect();
+    assert!(!resumed_tools.contains(&"mcp_wire_echo_0"), "{resumed_tools:?}");
     let answer = pty_harness::tool_result(&requests[4], "first-after-resume");
     assert!(answer.contains("executed-variant-0"), "{answer}");
     assert_eq!(stale_tool_scenarios::executions(&wire).len(), 2);
