@@ -1,10 +1,10 @@
 #![allow(clippy::expect_used, clippy::panic)]
 //! A real command that outlasts the run's wait.
 //!
-//! A run observes its command for at most 30 s and then returns with the
-//! command still running. The model asked for longer once and read an empty
-//! result as the command's end; the result has to say the command is still
-//! running, how to wait for it, and that the wait it asked for was cut.
+//! A run observes its command for the wait it asked for, at most the interact
+//! ceiling, and then returns with the command still running. The model once
+//! read an empty result as the command's end; the result has to say the command
+//! is still running and how to wait for it.
 
 #![cfg(all(unix, not(target_arch = "wasm32")))]
 
@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use futures_executor::block_on;
 use trogonai_harness_contracts::{CapturedCommandHost, PermissionMode, ToolContext};
+use trogonai_harness_host::Clock;
 use trogonai_harness_host::memory::{FixedClock, FixedTimer, MemoryFileSystem, memory_host};
 use trogonai_harness_host_native::NativeProcessSpawn;
 use trogonai_harness_permissions::command_effect::TargetOs;
@@ -39,8 +40,9 @@ fn target() -> TargetOs {
 /// Runs a command that outlasts any wait, asking to wait `yield_time_ms`.
 ///
 /// The process is real, but the timer only moves a clock, so the run's wait
-/// passes at once and the command is still running when it ends.
-fn run_waiting(yield_time_ms: u32) -> serde_json::Value {
+/// passes at once and the command is still running when it ends. Returns the
+/// result and how far the run's wait moved the clock.
+fn run_waiting(yield_time_ms: u32) -> (serde_json::Value, std::time::Duration) {
     let work = tempfile::tempdir().expect("work directory");
     let cwd = work.path().display().to_string();
     let tool = ToolContext {
@@ -65,7 +67,7 @@ fn run_waiting(yield_time_ms: u32) -> serde_json::Value {
     let runtime = Arc::new(Runtime::init(
         Some(Arc::new(NativeProcessSpawn::new())),
         Arc::new(clock.clone()),
-        Arc::new(FixedTimer::on(clock)),
+        Arc::new(FixedTimer::on(clock.clone())),
         target(),
     ));
     let input = try_decode(&serde_json::json!({
@@ -97,19 +99,22 @@ fn run_waiting(yield_time_ms: u32) -> serde_json::Value {
         None,
     ))
     .expect("the shell call answers");
+    let waited = clock.elapsed();
     block_on(runtime.shutdown());
-    serde_json::from_str(&result.body).unwrap_or_else(|error| panic!("{error}: {}", result.body))
+    let body = serde_json::from_str(&result.body).unwrap_or_else(|error| panic!("{error}: {}", result.body));
+    (body, waited)
 }
 
 #[test]
-fn a_run_asked_to_wait_past_the_cap_says_its_wait_was_cut_and_how_to_keep_waiting() {
-    let body = run_waiting(180_000);
+fn a_long_run_keeps_the_wait_it_asked_for_and_says_how_to_keep_waiting() {
+    let (body, waited) = run_waiting(180_000);
+    assert!(
+        waited >= std::time::Duration::from_millis(180_000),
+        "the run waited {waited:?}"
+    );
     assert_eq!(body["state"], "running", "{body}");
     let session = body["session_id"].as_str().expect("a running command keeps a session");
-    let notice = body["notice"]
-        .as_str()
-        .unwrap_or_else(|| panic!("the cut wait is named: {body}"));
-    assert!(notice.contains("at most 30000 ms"), "{notice}");
+    assert!(body.get("notice").is_none(), "a run's wait is not cut: {body}");
     let note = body["note"]
         .as_str()
         .unwrap_or_else(|| panic!("a running result says so: {body}"));
@@ -119,16 +124,5 @@ fn a_run_asked_to_wait_past_the_cap_says_its_wait_was_cut_and_how_to_keep_waitin
             r#"{{"action":"interact","session_id":"{session}","yield_time_ms":300000}}"#
         )),
         "{note}"
-    );
-}
-
-#[test]
-fn a_run_within_the_cap_says_it_is_still_running_without_a_cut_notice() {
-    let body = run_waiting(1_000);
-    assert_eq!(body["state"], "running", "{body}");
-    assert!(body.get("notice").is_none(), "{body}");
-    assert!(
-        body["note"].as_str().is_some_and(|note| note.contains("still running")),
-        "{body}"
     );
 }
