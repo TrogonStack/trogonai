@@ -4,24 +4,27 @@ use std::time::SystemTime;
 
 use trogon_sandbox_contract::{CredentialError, TenantId, WorkloadGrantRequest, WorkloadGrantResponse};
 use trogon_wag_issuer::{AgentSubject, GrantRequest};
+use trogon_workload_identity::ConfidentialHop;
 
-use crate::TenantGrantIssuer;
+use crate::{TenantGrantIssuer, WorkloadAttestation};
 
 /// Signs Workload Authorization Grants for the agents of the tenants it holds an issuer for (ADR#0106 Decision 3).
 ///
 /// The caller never names the agent: [`BrokerService::grant`](crate::BrokerService::grant) reads it from the request
-/// subject, which NATS permissions pin to the caller's connection. The default holds no tenants and refuses every grant.
-#[derive(Default)]
+/// subject, which NATS permissions pin to the caller's connection, and `attestation` checks the caller's SPIRE identity
+/// is that agent before anything is signed.
 pub struct WorkloadGrants {
     trust_domain: String,
+    attestation: WorkloadAttestation,
     issuers: BTreeMap<TenantId, Arc<dyn TenantGrantIssuer>>,
 }
 
 impl WorkloadGrants {
     /// `trust_domain` is the WIMSE trust domain every agent subject is under.
-    pub fn new(trust_domain: impl Into<String>) -> Self {
+    pub fn new(trust_domain: impl Into<String>, attestation: WorkloadAttestation) -> Self {
         Self {
             trust_domain: trust_domain.into(),
+            attestation,
             issuers: BTreeMap::new(),
         }
     }
@@ -32,13 +35,17 @@ impl WorkloadGrants {
         self
     }
 
+    /// Returns the attested SPIFFE ID, the grant's subject and the grant.
     pub(crate) async fn issue(
         &self,
         tenant: &TenantId,
         agent: &str,
+        identity: Option<&str>,
+        hop: Option<&ConfidentialHop>,
         request: &WorkloadGrantRequest,
         now: SystemTime,
-    ) -> Result<(String, WorkloadGrantResponse), CredentialError> {
+    ) -> Result<(String, String, WorkloadGrantResponse), CredentialError> {
+        let spiffe_id = self.attestation.attest(identity, hop, tenant, agent, now)?;
         let issuer = self.issuers.get(tenant).ok_or_else(|| CredentialError::ScopeDenied {
             message: "this tenant's agents may not get grants".to_string(),
         })?;
@@ -61,6 +68,6 @@ impl WorkloadGrants {
             grant: grant.expose().to_string().into(),
             expires_at: grant.expires_at(),
         };
-        Ok((agent.uri(), response))
+        Ok((spiffe_id, agent.uri(), response))
     }
 }

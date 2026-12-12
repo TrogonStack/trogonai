@@ -170,6 +170,34 @@ either. SPIRE stays the substrate for workload attestation under
 [ADR#0098](./0098-attested-workload-identity.md). The broker checks that
 attestation before it asks custody to sign.
 
+The broker checks it on every grant request, and refuses unless both checks
+pass:
+
+- **NATS pins the subject.** The agent's NATS user may publish only on
+  `sandbox.credentials.grant.{tenant}.agent.{agent}`.
+- **SPIRE attests the caller.** The request carries a JWT-SVID in the
+  `Trogon-Workload-Identity` header. Its only audience is the broker's SPIFFE
+  ID, and it lives at most 60 seconds. Its SPIFFE ID's registration must be an
+  agent registration for the subject's tenant and agent.
+  - NATS is the layer-7 hop where
+    [ADR#0098](./0098-attested-workload-identity.md) allows a JWT-SVID. The
+    hop is confidential only when the server requires TLS on every listener
+    ([ADR#0081](./0081-nats-tls-by-default-and-operator-mode-admission.md)).
+    The broker signs grants only on a client that requires TLS of every
+    server it connects or reconnects to, and will not start with grants on
+    any other client.
+  - The agent's SPIRE entry sets `jwt_svid_include_jti` and a
+    `jwt_svid_ttl` of 60 seconds or less. With `jti`, SPIRE mints a fresh
+    token for each request instead of serving its cache. The broker refuses
+    a token without `jti`, and refuses a `jti` it has already accepted
+    until that token expires.
+  - The replay cache is in memory, because the broker runs as one replica
+    on a plain subscription. Several replicas need a shared cache first,
+    such as a NATS KV bucket with per-key TTL.
+- **The format can change.** A bearer JWT-SVID is today's format. A WIMSE
+  WIT-SVID with a Workload Proof Token bound to the NATS message is the
+  intended replacement once those drafts settle, behind the same header.
+
 `trogon-key-management` provides the signing capability, and
 `trogon-wag-issuer` builds grants and documents on it. Serving the documents,
 the broker's signing RPC and a grant command that reaches the broker come
@@ -238,6 +266,7 @@ provisioning and secret custody that WAG exists to remove.
 - [ADR#0017: AAuth Agent Authentication over a Trogon NATS PoP Binding](./0017-aauth-agent-authentication.md)
 - [ADR#0053: External OIDC Federation Surface for Agent Identity](./0053-external-oidc-federation-surface.md)
 - [ADR#0094: The Platform Authorizes Third-Party Connections as an OAuth Client](./0094-oauth-authorization-protocol.md)
+- [ADR#0081: Every NATS Connection Uses TLS Unless Explicitly Disabled](./0081-nats-tls-by-default-and-operator-mode-admission.md)
 - [ADR#0098: Workload Identity Requires Attested Issuance](./0098-attested-workload-identity.md)
 - [JWT-SVID issuance and discovery compatibility spike](../research/workload-identity/jwt-svid-issuer-spike.md)
 - [draft-carleton-workload-authz-grant-02](https://datatracker.ietf.org/doc/html/draft-carleton-workload-authz-grant-02)

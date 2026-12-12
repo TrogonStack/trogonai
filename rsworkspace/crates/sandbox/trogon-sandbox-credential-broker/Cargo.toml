@@ -38,9 +38,16 @@ trogon-sandbox-contract = { workspace = true }
 trogon-sandbox-observability = { workspace = true }
 trogon-sandbox-protocol = { workspace = true }
 trogon-wag-issuer = { workspace = true }
+trogon-workload-identity = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
 trogon-key-management = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "process", "io-util", "net"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-std = { workspace = true }
+trogon-workload-identity = { workspace = true, features = ["test-support"] }
+jsonwebtoken = { workspace = true }
+p256 = { version = "=0.13.2", features = ["ecdsa", "pkcs8"] }
+rand_core = { workspace = true }
+spiffe = { workspace = true }

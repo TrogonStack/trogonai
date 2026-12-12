@@ -13242,9 +13242,12 @@ dependencies = [
  "clap",
  "futures",
  "hex",
+ "jsonwebtoken",
+ "p256 0.13.2",
  "rand_core 0.6.4",
  "serde",
  "serde_json",
+ "spiffe",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -13253,7 +13256,9 @@ dependencies = [
  "trogon-sandbox-contract",
  "trogon-sandbox-observability",
  "trogon-sandbox-protocol",
+ "trogon-std",
  "trogon-wag-issuer",
+ "trogon-workload-identity",
  "uuid",
 ]
 
