@@ -9,4 +9,6 @@ workspace_crate(
         "nats_stores": {"tags": ["requires-network"]},
         "workload_grant": {"tags": ["requires-network"]},
     },
+    # The registration poller's unit test starts a TLS NATS JetStream cluster in containers through Docker.
+    unit_test_tags = ["requires-network"],
 )
