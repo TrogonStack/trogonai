@@ -1,0 +1,11 @@
+pub(super) const MAX_FRAME: usize = 65_536;
+pub(super) const MAX_STREAMS: usize = 32;
+pub(super) const STREAM_WINDOW: usize = 1 << 20;
+pub(super) const MAX_CREDIT: u32 = 64;
+pub(super) const CONNECT: u8 = 1;
+pub(super) const DATA: u8 = 2;
+pub(super) const CONTINUE: u8 = 3;
+pub(super) const CLOSE: u8 = 4;
+pub(super) const REFUSED: u8 = 0x48;
+pub(super) const OVERFLOW: u8 = 0x49;
+pub(super) const DISCONNECTED: u8 = 3;

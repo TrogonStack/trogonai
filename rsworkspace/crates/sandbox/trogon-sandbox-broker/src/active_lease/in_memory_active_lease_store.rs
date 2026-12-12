@@ -27,6 +27,16 @@ impl Default for InMemoryActiveLeaseStore {
 
 #[async_trait]
 impl ActiveLeaseStore for InMemoryActiveLeaseStore {
+    async fn get_or_insert(&self, record: &LeaseRecord) -> Result<LeaseRecord, ActiveLeaseStoreError> {
+        Ok(self
+            .records
+            .lock()
+            .await
+            .entry(record.lease_id.as_str().to_owned())
+            .or_insert_with(|| record.clone())
+            .clone())
+    }
+
     async fn put(&self, record: &LeaseRecord) -> Result<(), ActiveLeaseStoreError> {
         self.records
             .lock()

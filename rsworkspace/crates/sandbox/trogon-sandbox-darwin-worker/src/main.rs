@@ -1,5 +1,6 @@
 mod assignments;
 mod command;
+mod custody;
 mod operations;
 mod profile;
 mod service;
@@ -11,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Result, ensure};
-use clap::{CommandFactory, Parser};
+use clap::{CommandFactory, FromArgMatches, Parser};
 use trogon_sandbox_contract::{ProviderKind, TenantId, WorkerDispatchProtocol, WorkerId};
 use trogon_sandbox_darwin_runtime::DarwinRuntime;
 use trogon_sandbox_protocol::{AttemptLedger, announced_dispatch_protocol, nats_connect, register_state_dir};
@@ -50,15 +51,23 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let diagnostics =
-        Args::command().after_help("Verifies the manifest's pinned artifacts and probes the configured host.");
+    let command = Args::command()
+        .subcommand_negates_reqs(true)
+        .subcommand(custody::command());
+    let diagnostics = command
+        .clone()
+        .after_help("Verifies the manifest's pinned artifacts and probes the configured host.");
     if let Some(options) = trogon_sandbox_observability::worker_doctor_options(diagnostics) {
         return doctor(&options).await;
+    }
+    let matches = command.get_matches();
+    if let Some(("custody", options)) = matches.subcommand() {
+        return custody::run(options);
     }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
-    let args = Args::parse();
+    let args = Args::from_arg_matches(&matches)?;
     let runtime = DarwinRuntime::from_manifest(&args.manifest, &args.state_dir).await?;
     register_state_dir(&args.state_dir);
     let ledger = Arc::new(AttemptLedger::open(

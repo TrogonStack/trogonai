@@ -59,6 +59,7 @@ fn managed_workspace_record(tenant: &TenantId, id: &LeaseId, key: &LeaseRequestK
         parts.retention.snapshots = SnapshotCaptureAccess::Refused;
     })?;
     record.dispatch_attempt = Some(LeaseDispatchAttempt {
+        required_cpu_time_limit: Default::default(),
         id: DispatchAttemptId::new(format!("attempt-{}", id.as_str()))?,
         epoch: record.epoch,
         idempotency_key: key.clone(),

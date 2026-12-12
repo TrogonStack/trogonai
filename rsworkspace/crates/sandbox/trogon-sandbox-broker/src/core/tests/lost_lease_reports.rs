@@ -553,6 +553,15 @@ struct IndexWriteFails {
 
 #[async_trait::async_trait]
 impl ActiveLeaseStore for IndexWriteFails {
+    async fn get_or_insert(&self, record: &LeaseRecord) -> Result<LeaseRecord, ActiveLeaseStoreError> {
+        if let Some(current) = self.index.get(&record.lease_id).await? {
+            return Ok(current);
+        }
+        if !self.failed.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return Err(ActiveLeaseStoreError::nats(std::io::Error::other("kv unavailable")));
+        }
+        self.index.get_or_insert(record).await
+    }
     async fn put(&self, record: &LeaseRecord) -> Result<(), ActiveLeaseStoreError> {
         if !self.failed.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return Err(ActiveLeaseStoreError::nats(std::io::Error::other("kv unavailable")));

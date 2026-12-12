@@ -96,6 +96,7 @@ impl Assignments {
             crate::profile::GuestFeatures {
                 cold_snapshots: self.runtime.supports_cold_snapshots(),
                 file_ops: self.supports_file_ops(),
+                cpu_time_limit: self.runtime.enforces_cpu_time_limit(),
                 application_preview: self.runtime.supports_application_preview(),
             },
             self.ledger.worker_id().clone(),
@@ -202,6 +203,9 @@ impl Assignments {
                         Ok(receipt)
                     }
                     Err(error) => {
+                        if let Some(reason) = error.downcast_ref::<trogon_sandbox_darwin_runtime::CpuStop>() {
+                            self.record_cpu_stop(&held, *reason).await?;
+                        }
                         self.active.lock().await.remove(&identity.lease_id);
                         Err(error)
                     }
@@ -238,6 +242,9 @@ impl Assignments {
                 if let Some(held) = held {
                     held.stop.cancel();
                     if let Some(lease) = held.lease.lock().await.as_mut() {
+                        if let Some(reason) = lease.cpu_stop() {
+                            self.record_cpu_stop(&held, reason).await?;
+                        }
                         lease.stop().await?;
                     }
                 }
@@ -278,17 +285,40 @@ impl Assignments {
         Ok(())
     }
 
+    async fn record_cpu_stop(&self, held: &Held, reason: trogon_sandbox_darwin_runtime::CpuStop) -> Result<()> {
+        if self.signer.is_some() && held.identity.target.epoch.is_some() {
+            self.ledger
+                .record_cpu_stop(
+                    &trogon_sandbox_protocol::terminal_receipt::TerminalQuery {
+                        tenant: held.tenant.clone(),
+                        identity: held.identity.clone(),
+                    },
+                    match reason {
+                        trogon_sandbox_darwin_runtime::CpuStop::Exhausted => {
+                            trogon_sandbox_protocol::terminal_receipt::TerminalReason::CpuExhausted
+                        }
+                        trogon_sandbox_darwin_runtime::CpuStop::AccountingLost => {
+                            trogon_sandbox_protocol::terminal_receipt::TerminalReason::CpuAccountingLost
+                        }
+                    },
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
     pub async fn expire(&self) -> Result<()> {
-        let expired: Vec<_> = self
-            .active
-            .lock()
-            .await
-            .values()
-            .filter(|held| held.stop.is_cancelled() || held.deadline.is_some_and(|end| end <= Instant::now()))
-            .map(|held| held.identity.clone())
-            .collect();
-        for identity in expired {
-            self.clean(identity, CancelIntent::Release).await?;
+        let active: Vec<_> = self.active.lock().await.values().cloned().collect();
+        for held in active {
+            let cpu_ended = held
+                .lease
+                .lock()
+                .await
+                .as_ref()
+                .is_some_and(DarwinLease::cpu_cleanup_required);
+            if held.stop.is_cancelled() || held.deadline.is_some_and(|end| end <= Instant::now()) || cpu_ended {
+                self.clean(held.identity.clone(), CancelIntent::Release).await?;
+            }
         }
         Ok(())
     }
@@ -302,3 +332,6 @@ impl Assignments {
         Ok(())
     }
 }
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod cpu_tests;

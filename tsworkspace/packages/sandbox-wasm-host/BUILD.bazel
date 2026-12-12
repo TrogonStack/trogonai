@@ -1,0 +1,185 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library", "js_test")
+
+js_library(
+    name = "sources",
+    srcs = glob(["src/**"]) + ["package.json"],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "console",
+    srcs = glob(["console/**"]) + [":sources"],
+    visibility = ["//visibility:public"],
+)
+
+js_test(
+    name = "local_mirror_test",
+    entry_point = "tests/local-mirror.test.js",
+    data = [":console"],
+)
+
+js_test(
+    name = "console_test",
+    entry_point = "tests/local-console.test.js",
+    data = [
+        ":console",
+        "tests/synthetic-halt-image.js",
+    ],
+)
+
+js_test(
+    name = "test",
+    entry_point = "tests/identity.test.js",
+    data = [":sources"],
+)
+
+js_test(
+    name = "asset_test",
+    entry_point = "tests/asset.test.js",
+    data = [":sources"],
+)
+
+js_test(
+    name = "devices_test",
+    entry_point = "tests/devices.test.js",
+    data = [":sources"],
+)
+
+js_test(
+    name = "chromium_test",
+    entry_point = "tests/chromium.test.js",
+    data = [
+        ":sources",
+        "tests/browser-fixture.js",
+        "tests/browser-session.js",
+        "tests/checkpoint-exchange.js",
+    ],
+)
+
+js_test(
+    name = "browser_fixture_test",
+    entry_point = "tests/browser-fixture.test.js",
+    data = [
+        ":sources",
+        "tests/browser-fixture.js",
+        "tests/browser-session.js",
+        "tests/checkpoint-exchange.js",
+        "tests/chromium.test.js",
+    ],
+)
+
+js_test(
+    name = "arm64_halt_test",
+    entry_point = "tests/arm64-halt.test.js",
+    data = [
+        ":sources",
+        "tests/synthetic-halt-image.js",
+        "tests/worker-thread.js",
+    ],
+)
+
+js_test(
+    name = "arm64_firmware_test",
+    entry_point = "tests/arm64-chromium.test.js",
+    data = [
+        ":sources",
+        "tests/arm64-firmware.js",
+        "tests/checkpoint-exchange.js",
+        "tests/owned-browser-process.js",
+        "tests/owned-browser-leader.mjs",
+        "tests/owned-browser-node-command.js",
+        "tests/safari-webdriver.js",
+        "tests/safari-platform-listener.js",
+    ],
+)
+
+js_test(
+    name = "owned_browser_selector_test",
+    entry_point = "tests/owned-browser-selector.test.js",
+    data = [
+        "tests/owned-browser-process.js",
+        "tests/owned-browser-node-command.js",
+    ],
+)
+
+js_test(
+    name = "owned_browser_node_command_test",
+    entry_point = "tests/owned-browser-node-command.test.js",
+    data = ["tests/owned-browser-node-command.js"],
+)
+
+js_test(
+    name = "owned_browser_ready_test",
+    entry_point = "tests/owned-browser-ready.test.js",
+    data = ["tests/owned-browser-ready.js"],
+)
+
+js_test(
+    name = "owned_browser_process_test",
+    entry_point = "tests/owned-browser-process.test.js",
+    data = [
+        "tests/fixtures/owned-browser-many.mjs",
+        "tests/fixtures/owned-browser-owner.mjs",
+        "tests/fixtures/owned-browser-parent.mjs",
+        "tests/owned-browser-node-command.js",
+        "tests/owned-browser-process.js",
+        "tests/owned-browser-ready.js",
+    ],
+)
+
+js_test(
+    name = "owned_browser_persistent_leader_test",
+    entry_point = "tests/owned-browser-persistent-leader.test.js",
+    data = [
+        "tests/fixtures/owned-browser-shutdown-child.mjs",
+        "tests/owned-browser-leader.mjs",
+        "tests/owned-browser-node-command.js",
+        "tests/owned-browser-process.js",
+    ],
+)
+
+js_test(
+    name = "owned_browser_diagnostic_test",
+    timeout = "short",
+    entry_point = "tests/owned-browser-diagnostic.manual.js",
+    data = [
+        "tests/fixtures/owned-browser-parent.mjs",
+        "tests/owned-browser-node-command.js",
+        "tests/owned-browser-process.js",
+        "tests/owned-browser-ready.js",
+    ],
+    tags = ["manual"],
+)
+
+js_test(
+    name = "fixture_test",
+    entry_point = "tests/fixture.test.js",
+    data = [
+        ":sources",
+        "tests/worker-thread.js",
+    ],
+)
+
+js_library(
+    name = "fmt_inputs",
+    srcs = glob(["src/**", "console/**", "tests/*.js"]) + ["package.json"],
+    visibility = ["//tsworkspace:__pkg__"],
+)
+
+js_test(
+    name = "safari_webdriver_test",
+    entry_point = "tests/safari-webdriver.test.js",
+    data = [
+        "tests/safari-webdriver.js",
+        "tests/safari-platform-listener.js",
+    ],
+)
+
+js_test(
+    name = "safari_platform_listener_test",
+    entry_point = "tests/safari-platform-listener.test.js",
+    data = [
+        "tests/safari-webdriver.js",
+        "tests/safari-platform-listener.js",
+    ],
+)

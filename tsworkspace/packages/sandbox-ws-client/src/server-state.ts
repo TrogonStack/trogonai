@@ -77,7 +77,12 @@ export type SnapshotExecutionContinuity = 'disk_only' | 'memory_preserving' | 'u
 export function snapshotExecutionContinuity(snapshot: RestorableSnapshot): SnapshotExecutionContinuity {
   const reference = 'reference' in snapshot ? snapshot.reference : snapshot;
   if ('provider' in reference) {
-    if (reference.provider === 'vercel' || reference.provider === 'modal' || reference.provider === 'fly')
+    if (
+      reference.provider === 'vercel' ||
+      reference.provider === 'modal' ||
+      reference.provider === 'fly' ||
+      reference.provider === 'darwin_vm'
+    )
       return 'disk_only';
     return reference.provider === 'e2b' ? 'memory_preserving' : 'unknown';
   }

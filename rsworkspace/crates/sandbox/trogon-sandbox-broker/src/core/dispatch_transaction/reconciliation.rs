@@ -20,7 +20,7 @@ impl BrokerCore {
             let Some(attempt) = indexed.dispatch_attempt.as_ref() else {
                 continue;
             };
-            let record = match self
+            let mut record = match self
                 .idempotency
                 .get_attempt(&indexed.tenant, &attempt.idempotency_key)
                 .await
@@ -35,10 +35,14 @@ impl BrokerCore {
                     continue;
                 }
             };
-            if indexed != &record
-                && let Err(error) = self.active_leases.put(&record).await
-            {
-                warn!(%error, "lease index reconciliation failed");
+            record.last_activity_at = record.last_activity_at.max(indexed.last_activity_at);
+            match self.active_leases.replace_if_unchanged(indexed, &record).await {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
+                    warn!(%error, "lease index reconciliation failed");
+                    continue;
+                }
             }
             if record.status == LeaseStatus::Released {
                 if let Err(error) = self.finish_targeted_usage(&record).await {

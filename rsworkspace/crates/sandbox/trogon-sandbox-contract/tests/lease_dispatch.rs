@@ -159,6 +159,7 @@ fn accounting_and_reservation_round_trip() -> TestResult {
 #[test]
 fn dispatch_attempts_round_trip_with_every_field() -> TestResult {
     let attempt = LeaseDispatchAttempt {
+        required_cpu_time_limit: Default::default(),
         id: DispatchAttemptId::new("a1")?,
         epoch: Some(LeaseEpoch::new(2)?),
         idempotency_key: LeaseRequestKey::new("opaque-key")?,

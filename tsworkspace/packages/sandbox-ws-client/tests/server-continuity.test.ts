@@ -34,7 +34,7 @@ async function fixture(referenceFor: (original: OciArtifactRef) => OciArtifactRe
   client.lease = async (request) => ({
     ...(await lease({
       ...request,
-      spec: { ...request.spec, image: { kind: 'snapshot', reference: captured.reference } },
+      spec: { ...request.spec, platform: undefined, image: { kind: 'snapshot', reference: captured.reference } },
     })),
     provider: 'provider' in reference ? reference.provider : 'mock',
   });
@@ -53,7 +53,7 @@ async function fixture(referenceFor: (original: OciArtifactRef) => OciArtifactRe
 }
 
 describe('snapshot process continuity', () => {
-  it.each<ProviderKind>(['vercel', 'modal', 'fly'])(
+  it.each<ProviderKind>(['vercel', 'modal', 'fly', 'darwin_vm'])(
     'restarts an unnamed server from a disk-only %s native snapshot',
     async (provider) => {
       const state = await fixture(() => ({ provider, id: 'disk-snapshot' }));

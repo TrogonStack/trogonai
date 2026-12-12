@@ -18,6 +18,8 @@ mise run github:workflows:ci-sandbox-ratchets:ignored-tests -- --write
 
 Without `--write` the same task fails when the tree and the inventory differ in either direction, which is what CI runs.
 
+The [Wasm fixture test reference](./wasm-fixture-tests.md) maps the ARM64 core, compute and Wasmtime ignored tests to their exact commands, required inputs and acceptance scope.
+
 ## File size ratchet
 
 No Rust file under `rsworkspace/crates/sandbox` may exceed `max(1000, its baseline)` lines. `rsworkspace/crates/sandbox/file-size-baseline.json` records the files that were already over 1000 lines and their size then. Those files may not grow, and no other file may cross 1000. To make room, split the file.

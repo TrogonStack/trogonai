@@ -425,15 +425,15 @@ fn bad_nested_values_are_rejected_on_read() -> TestResult {
 
 #[test]
 fn guest_platform_round_trips_and_requires_a_known_target() -> TestResult {
-    let fixture = serde_json::json!({"guest": {"os":"darwin", "architecture":"arm64", "execution_mode":"native"}});
-    let options: PlatformOptions = serde_json::from_value(fixture.clone())?;
-    assert_eq!(serde_json::to_value(options)?, fixture);
+    for mode in ["native", "wasm", "emulated"] {
+        let fixture = serde_json::json!({"guest": {"os":"darwin", "architecture":"arm64", "execution_mode":mode}});
+        let options: PlatformOptions = serde_json::from_value(fixture.clone())?;
+        assert_eq!(serde_json::to_value(options)?, fixture);
+    }
     for invalid in [
         serde_json::json!({"os": "darwin"}),
         serde_json::json!({"os": "unknown", "architecture": "arm64"}),
         serde_json::json!({"os": "darwin", "architecture": "amd64", "execution_mode": "unknown"}),
-        serde_json::json!({"os": "darwin", "architecture": "arm64", "execution_mode": "wasm"}),
-        serde_json::json!({"os": "darwin", "architecture": "arm64", "execution_mode": "emulated"}),
     ] {
         assert!(serde_json::from_value::<PlatformOptions>(serde_json::json!({"guest": invalid})).is_err());
     }

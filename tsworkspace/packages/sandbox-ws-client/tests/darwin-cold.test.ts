@@ -57,8 +57,12 @@ function lease(id, files = new Map()) {
   return value;
 }
 export const Sandbox = {
-  create: async () => lease('parent'),
-  fromSnapshot: async (_client, capture) => {
+  create: async (_client, options) => {
+    observation.created.push(options);
+    return lease('parent');
+  },
+  fromSnapshot: async (_client, capture, options) => {
+    observation.restored.push(options);
     const files = snapshots.get(capture.reference.id);
     if (!files) throw new LeaseDeniedError();
     return lease('restored', new Map(files));
@@ -90,7 +94,11 @@ export const Sandbox = {
 type Failure = 'none' | 'assertion' | 'request';
 type CleanupFailure = 'none' | 'inventory' | 'snapshots' | 'close' | 'receipt';
 
-async function runProbe(bodyFailure: Failure, cleanupFailure: CleanupFailure) {
+async function runProbe(
+  bodyFailure: Failure,
+  cleanupFailure: CleanupFailure,
+  executionMode: 'native' | 'wasm' = 'native',
+) {
   const root = await mkdtemp(join(tmpdir(), 'cold-probe-'));
   const receiptPath = join(root, 'receipt.json');
   const observationPath = join(root, 'observation.json');
@@ -115,7 +123,9 @@ async function runProbe(bodyFailure: Failure, cleanupFailure: CleanupFailure) {
       }`;
     const loader = `import { register } from 'node:module';
       import { writeFileSync } from 'node:fs';
-      const observation = globalThis.coldProbeObservation = { events: [], cleanupErrors: [] };
+      const observation = globalThis.coldProbeObservation = {
+        events: [], cleanupErrors: [], created: [], restored: [],
+      };
       process.on('uncaughtExceptionMonitor', error => {
         const leaves = value => value instanceof AggregateError ? value.errors.flatMap(leaves) : [{
           originalBody: value === observation.bodyError,
@@ -136,6 +146,7 @@ async function runProbe(bodyFailure: Failure, cleanupFailure: CleanupFailure) {
         timeout: 10_000,
         env: {
           SANDBOX_DARWIN_COLD_SNAPSHOTS: 'true',
+          SANDBOX_DARWIN_MODE: executionMode,
           SANDBOX_DARWIN_STARTUP_SECONDS: '1',
           SANDBOX_TENANT: 'cold-test',
           SANDBOX_DARWIN_IMAGE: '{}',
@@ -168,6 +179,22 @@ async function runProbe(bodyFailure: Failure, cleanupFailure: CleanupFailure) {
 }
 
 describe('public cold probe failure reporting', () => {
+  it('targets Wasm for cold capture and restore when the managed worker selects it', async () => {
+    const result = await runProbe('none', 'none', 'wasm');
+    expect(result.status).toBe(0);
+    expect(result.receipt.status).toBe('passed');
+    expect(result.observation.created[0].guest).toEqual({
+      os: 'darwin',
+      architecture: 'arm64',
+      execution_mode: 'wasm',
+    });
+    expect(result.observation.restored[0].guest).toEqual({
+      os: 'darwin',
+      architecture: 'arm64',
+      execution_mode: 'wasm',
+    });
+  });
+
   it('records a failed body assertion when cleanup succeeds', async () => {
     const result = await runProbe('assertion', 'none');
     expect(result.status).toBe(1);

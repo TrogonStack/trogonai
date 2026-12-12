@@ -4,23 +4,25 @@ fn lifecycle_without_sdk_probe_is_rejected_before_startup() {
 }
 
 #[test]
-fn ordinary_fixture_does_not_require_sdk_probe() {
-    assert_eq!(super::test_max_leases(None, None, None, None, false).unwrap(), None);
+fn ordinary_fixture_does_not_require_sdk_probe() -> anyhow::Result<()> {
+    assert_eq!(super::test_max_leases(None, None, None, None, false)?, None);
+    Ok(())
 }
 
 #[test]
-fn lifecycle_accepts_existing_sdk_probe() {
-    let probe = tempfile::NamedTempFile::new().unwrap();
+fn lifecycle_accepts_existing_sdk_probe() -> anyhow::Result<()> {
+    let probe = tempfile::NamedTempFile::new()?;
     assert_eq!(
-        super::test_max_leases(None, None, Some(probe.path().as_os_str()), None, true).unwrap(),
+        super::test_max_leases(None, None, Some(probe.path().as_os_str()), None, true)?,
         None
     );
+    Ok(())
 }
 
 #[test]
-fn fixture_prerequisites_have_typed_errors() {
-    let file = tempfile::NamedTempFile::new().unwrap();
-    let directory = tempfile::tempdir().unwrap();
+fn fixture_prerequisites_have_typed_errors() -> anyhow::Result<()> {
+    let file = tempfile::NamedTempFile::new()?;
+    let directory = tempfile::tempdir()?;
     let inputs = [
         (
             super::parse_test_max_leases(Some(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(&[
@@ -57,7 +59,9 @@ fn fixture_prerequisites_have_typed_errors() {
         ),
     ];
     for (result, expected) in inputs {
-        let error = result.unwrap_err();
+        let Err(error) = result else {
+            anyhow::bail!("invalid fixture prerequisite accepted");
+        };
         assert!(matches!(
             (error, expected),
             (super::TestFixtureError::CapacityEncoding, 0)
@@ -79,6 +83,7 @@ fn fixture_prerequisites_have_typed_errors() {
         )
         .is_ok()
     );
+    Ok(())
 }
 
 #[test]
@@ -90,7 +95,7 @@ fn first_party_requires_pinned_worker_before_startup() {
 }
 
 #[test]
-fn empty_pinned_worker_directory_is_rejected_before_startup() {
+fn empty_pinned_worker_directory_is_rejected_before_startup() -> anyhow::Result<()> {
     for (first_party, host_mounts) in [(true, false), (false, true), (false, false)] {
         assert!(matches!(
             super::worker_program(Some(std::ffi::OsStr::new("")), first_party, host_mounts),
@@ -98,8 +103,9 @@ fn empty_pinned_worker_directory_is_rejected_before_startup() {
         ));
     }
     assert_eq!(
-        super::worker_program(Some(std::ffi::OsStr::new("pinned")), true, false).unwrap(),
+        super::worker_program(Some(std::ffi::OsStr::new("pinned")), true, false)?,
         std::path::Path::new("pinned").join("trogon-sandbox-darwin-worker")
     );
     assert!(super::worker_program(None, false, false).is_ok());
+    Ok(())
 }

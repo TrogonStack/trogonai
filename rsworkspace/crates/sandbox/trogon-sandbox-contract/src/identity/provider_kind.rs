@@ -32,6 +32,8 @@ pub enum ProviderKind {
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IsolationTier {
+    /// Software CPU emulation makes no hardware-backed isolation claim.
+    EmulatedVm,
     Container,
     Bwrap,
     UserSpaceKernel,
@@ -48,6 +50,7 @@ impl IsolationTier {
     /// explicit sole-provider request can be omitted here.
     pub fn providers_supporting(self) -> &'static [ProviderKind] {
         match self {
+            Self::EmulatedVm => &[ProviderKind::DarwinVm],
             Self::Container => &[
                 ProviderKind::Subprocess,
                 ProviderKind::LocalDocker,
@@ -75,7 +78,7 @@ impl IsolationTier {
                 ProviderKind::Instabox,
             ],
             Self::FullVm => &[ProviderKind::KubeVirt, ProviderKind::Proxmox],
-            Self::WasmMicroVm => &[ProviderKind::V8Wasm, ProviderKind::Hyperlight],
+            Self::WasmMicroVm => &[ProviderKind::V8Wasm, ProviderKind::Hyperlight, ProviderKind::DarwinVm],
         }
     }
 }
@@ -90,7 +93,11 @@ impl ProviderKind {
             Self::K8sMicroVm => &[IsolationTier::UserSpaceKernel, IsolationTier::MicroVm],
             Self::AzureContainerApps => &[IsolationTier::MicroVm],
             Self::Substrate => &[IsolationTier::UserSpaceKernel, IsolationTier::MicroVm],
-            Self::DarwinVm => &[IsolationTier::MicroVm],
+            Self::DarwinVm => &[
+                IsolationTier::MicroVm,
+                IsolationTier::WasmMicroVm,
+                IsolationTier::EmulatedVm,
+            ],
             Self::Firecracker => &[IsolationTier::MicroVm],
             Self::Fly | Self::E2b | Self::Vercel | Self::Space => &[IsolationTier::MicroVm],
             Self::Proxmox => &[IsolationTier::MicroVm, IsolationTier::FullVm],
@@ -107,6 +114,7 @@ impl ProviderKind {
                 IsolationTier::MicroVm,
                 IsolationTier::FullVm,
                 IsolationTier::WasmMicroVm,
+                IsolationTier::EmulatedVm,
             ],
         }
     }

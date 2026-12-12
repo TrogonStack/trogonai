@@ -1,14 +1,16 @@
 use std::time::SystemTime;
 use trogon_sandbox_contract::{
-    CapabilitySupport, DormancyCapability, EgressCapability, EgressEnforcementLevel, GuestBootProfile, GuestRuntime,
-    IngressCapability, IsolationCapability, IsolationTier, LifecycleCapability, PerformanceProfile,
-    PlacementCapability, ProviderCapabilityProfile, ProviderKind, ResourceLimitMechanism, SnapshotCapability,
-    VolumeCapability, WorkerCapabilities, WorkerCapacity, WorkerDispatchProtocol, WorkerHeartbeat, WorkerId,
+    CapabilitySupport, DormancyCapability, EgressCapability, EgressEnforcementLevel, GuestBootProfile,
+    GuestExecutionMode, GuestRuntime, IngressCapability, IsolationCapability, IsolationTier, LifecycleCapability,
+    PerformanceProfile, PlacementCapability, ProviderCapabilityProfile, ProviderKind, ResourceLimitMechanism,
+    SnapshotCapability, VolumeCapability, WorkerCapabilities, WorkerCapacity, WorkerDispatchProtocol, WorkerHeartbeat,
+    WorkerId,
 };
 
 pub struct GuestFeatures {
     pub cold_snapshots: bool,
     pub file_ops: bool,
+    pub cpu_time_limit: bool,
     pub application_preview: bool,
 }
 
@@ -48,7 +50,11 @@ fn profile(
     let cold = features.cold_snapshots.into();
     let off = CapabilitySupport::Unsupported;
     let on = CapabilitySupport::Supported;
-    let tier = IsolationTier::MicroVm;
+    let tier = match guest.execution_mode {
+        GuestExecutionMode::Native => IsolationTier::MicroVm,
+        GuestExecutionMode::Wasm => IsolationTier::WasmMicroVm,
+        GuestExecutionMode::Emulated => IsolationTier::EmulatedVm,
+    };
     let max_millis = boot.max_cpus.get().saturating_mul(1000);
     let disk_mib = boot
         .disk_mib
@@ -143,8 +149,12 @@ fn profile(
         resources: trogon_sandbox_contract::ResourceCapability {
             vcpu_millis: trogon_sandbox_contract::ResourceRange::new(1000, max_millis).ok(),
             disk_mib,
-            enforces_cpu_time_limit: off,
+            enforces_cpu_time_limit: (features.cpu_time_limit && guest.execution_mode == GuestExecutionMode::Wasm)
+                .into(),
             ..Default::default()
         },
     }
 }
+
+#[cfg(test)]
+mod tests;

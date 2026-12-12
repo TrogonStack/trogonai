@@ -18,6 +18,8 @@ pub enum GuestArchitecture {
 #[serde(rename_all = "snake_case")]
 pub enum GuestExecutionMode {
     Native,
+    Wasm,
+    Emulated,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
@@ -51,7 +53,11 @@ impl GuestTarget {
     pub fn matches(self, runtime: GuestRuntime) -> bool {
         self.os == runtime.os
             && self.architecture == runtime.architecture
-            && self.execution_mode.is_none_or(|mode| mode == runtime.execution_mode)
+            && self
+                .execution_mode
+                .map_or(runtime.execution_mode != GuestExecutionMode::Emulated, |mode| {
+                    mode == runtime.execution_mode
+                })
             && self.accelerator.is_none_or(|accelerator| {
                 runtime.accelerator == Some(accelerator)
                     && matches!(
@@ -61,3 +67,6 @@ impl GuestTarget {
             })
     }
 }
+
+#[cfg(test)]
+mod tests;
