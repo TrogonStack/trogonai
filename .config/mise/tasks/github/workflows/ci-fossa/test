@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+#MISE description="Test the uploaded graph against the FOSSA license policy"
+set -euo pipefail
+
+args=()
+if [ -n "${FOSSA_PROJECT:-}" ]; then
+  args+=(--project "$FOSSA_PROJECT")
+fi
+if [ -n "${FOSSA_DIFF_REVISION:-}" ]; then
+  args+=(--diff "$FOSSA_DIFF_REVISION")
+fi
+fossa test "${args[@]}"

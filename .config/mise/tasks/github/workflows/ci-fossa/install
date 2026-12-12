@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#MISE description="Install the checksum-pinned FOSSA CLI"
+set -euo pipefail
+
+archive="$RUNNER_TEMP/fossa.tar.gz"
+curl -fsSL "https://github.com/fossas/fossa-cli/releases/download/v${FOSSA_CLI_VERSION}/fossa_${FOSSA_CLI_VERSION}_linux_amd64.tar.gz" -o "$archive"
+echo "${FOSSA_CLI_SHA256}  $archive" | sha256sum --check --strict
+mkdir -p "$RUNNER_TEMP/fossa-cli"
+tar -xzf "$archive" -C "$RUNNER_TEMP/fossa-cli"
+echo "$RUNNER_TEMP/fossa-cli" >> "$GITHUB_PATH"
