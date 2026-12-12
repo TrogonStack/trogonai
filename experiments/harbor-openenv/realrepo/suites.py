@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import fcntl
 import hashlib
 import json
 import os
@@ -61,7 +62,7 @@ class Task:
 
 @dataclass(frozen=True)
 class Suite:
-    name: str  # "realrepo", or "<dataset>@<ref>" for a registry suite
+    name: str  # "realrepo", or the full "org/dataset@ref" of a registry suite
     ref: str | None  # the registry reference; None for a local suite
     root: Path  # the directory holding one directory per task
     tasks: tuple[Task, ...]
@@ -93,11 +94,12 @@ def is_registry(spec: str) -> bool:
 
 
 def suite_name(ref: str) -> str:
-    """``terminal-bench/terminal-bench@5`` is the suite ``terminal-bench@5``."""
+    """A registry suite is named by its full reference, org included, so two
+    datasets that share a name under different orgs stay distinct."""
     match = REGISTRY.fullmatch(ref)
     if match is None:
         raise SuiteError(f"{ref!r} is not a registry reference (org/name@ref)")
-    return f"{match['name'].split('/', 1)[1]}@{match['ref']}"
+    return f"{match['name']}@{match['ref']}"
 
 
 def tree_digest(directory: Path) -> str:
@@ -178,8 +180,15 @@ def from_manifest(document: dict[str, Any], root: Path) -> Suite:
         raise SuiteError(
             f"{suite_name(ref)}: the cached tasks differ from the manifest"
         )
+    # The registry digest cannot be recomputed from the files, so the download
+    # also recorded a fingerprint of each task's files to catch a cache edit.
+    local_digests = document.get("local_digests")
+    if not isinstance(local_digests, dict):
+        raise SuiteError(f"{suite_name(ref)}: the cache holds no file fingerprints")
     for task in tasks:
-        if task_version(root / task.name) != task.version:
+        if task_version(root / task.name) != task.version or local_digests.get(
+            task.name
+        ) != tree_digest(root / task.name):
             raise SuiteError(
                 f"{suite_name(ref)}: {task.name} differs from the manifest"
             )
@@ -193,6 +202,7 @@ async def _download(ref: str, tasks_dir: Path) -> dict[str, Any]:
     metadata = await client.get_dataset_metadata(ref)
     items = await client.download_dataset(ref, output_dir=tasks_dir, export=True)
     tasks = []
+    local_digests = {}
     for item in items:
         digest = getattr(item.id, "ref", None)
         directory = Path(item.downloaded_path)
@@ -207,11 +217,13 @@ async def _download(ref: str, tasks_dir: Path) -> dict[str, Any]:
                 "digest": digest,
             }
         )
+        local_digests[directory.name] = tree_digest(directory)
     whole = metadata.dataset_version_content_hash
     return {
         "ref": ref,
         "content_hash": f"sha256:{whole}" if whole else None,
         "tasks": sorted(tasks, key=lambda t: t["name"]),
+        "local_digests": local_digests,
     }
 
 
@@ -232,14 +244,24 @@ def registry(ref: str, cache: Path = CACHE, fetch: bool = True) -> Suite:
     if not fetch:
         raise SuiteError(f"{ref} is not downloaded; run suites.py fetch {ref}")
     directory.parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=".partial-", dir=directory.parent))
-    try:
-        document = asyncio.run(_download(ref, staging / "tasks"))
-        (staging / "manifest.json").write_text(json.dumps(document, indent=2) + "\n")
-        shutil.rmtree(directory, ignore_errors=True)
-        os.replace(staging, directory)
-    finally:
-        shutil.rmtree(staging, ignore_errors=True)
+    # One fetch per reference at a time: a second process waits, then reuses
+    # the install the first one published instead of replacing it.
+    lock = directory.parent / f".{directory.name}.lock"
+    with lock.open("w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        cached = _read_cached(directory, ref)
+        if cached is not None:
+            return cached
+        staging = Path(tempfile.mkdtemp(prefix=".partial-", dir=directory.parent))
+        try:
+            document = asyncio.run(_download(ref, staging / "tasks"))
+            (staging / "manifest.json").write_text(
+                json.dumps(document, indent=2) + "\n"
+            )
+            shutil.rmtree(directory, ignore_errors=True)
+            os.replace(staging, directory)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
     suite = _read_cached(directory, ref)
     assert suite is not None
     return suite

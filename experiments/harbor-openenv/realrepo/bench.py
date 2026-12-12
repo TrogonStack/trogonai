@@ -62,7 +62,6 @@ AGENT_TIMEOUT = 2400
 NATIVE_LIMITS = {
     "context_window": 262144,
     "max_output_tokens": 65536,
-    "max_duration_seconds": AGENT_TIMEOUT,
 }
 
 
@@ -126,14 +125,19 @@ def seal_trials(host_ip: str, ignore_cpu_limit: bool) -> None:
     rollout.build_trial_config = sealed
 
 
-def native_limits() -> None:
+def native_limits(timeout: float = AGENT_TIMEOUT) -> None:
+    """Give the native agent the model's limits and the run's own time budget,
+    the same ``--agent-timeout`` Harbor enforces."""
     from openenv.harbor import seams
 
     from trogonai_harbor.seam import build_seam
 
     seam = build_seam()
     seams.SEAMS[NATIVE] = dataclasses.replace(
-        seam, kwargs=lambda *a: seam.kwargs(*a) | NATIVE_LIMITS
+        seam,
+        kwargs=lambda *a: (
+            seam.kwargs(*a) | NATIVE_LIMITS | {"max_duration_seconds": timeout}
+        ),
     )
 
 
@@ -196,6 +200,24 @@ def trial_name(task: str, attempt: int) -> str:
     return f"{task}-a{attempt}-{task[:28]}-{uuid.uuid4().hex[:8]}"
 
 
+def write_settings(path: Path, saved: dict[str, Any]) -> None:
+    """Record the run's suite and settings, or confirm an earlier run of the
+    same ``--out`` used the same ones. Trials under another suite or budget
+    would otherwise pool as one run. A resume may select other tasks, as when
+    rerunning one with ``--only``, so ``selected`` accumulates."""
+    if path.exists():
+        before = json.loads(path.read_text())
+        if {k: v for k, v in before.items() if k != "selected"} != {
+            k: v for k, v in saved.items() if k != "selected"
+        }:
+            raise SystemExit(
+                f"{path.parent.name}: an earlier run here used a different suite "
+                "or settings; use a new --out"
+            )
+        saved = {**saved, "selected": sorted({*before["selected"], *saved["selected"]})}
+    path.write_text(json.dumps(saved, indent=2) + "\n")
+
+
 async def main(args: argparse.Namespace) -> None:
     suite = suites.resolve(args.suite)
     names = suites.select(suite, args.only, args.limit)
@@ -206,18 +228,13 @@ async def main(args: argparse.Namespace) -> None:
     ignore_cpu = args.ignore_cpu_limit
     if ignore_cpu is None:
         ignore_cpu = suite.ref is None
-    (out / "suite.json").write_text(
-        json.dumps(
-            {
-                **suite.manifest(),
-                "selected": names,
-                "agent_timeout_seconds": args.agent_timeout,
-                "cpu_limit_enforced": not ignore_cpu,
-            },
-            indent=2,
-        )
-        + "\n"
-    )
+    saved = {
+        **suite.manifest(),
+        "selected": names,
+        "agent_timeout_seconds": args.agent_timeout,
+        "cpu_limit_enforced": not ignore_cpu,
+    }
+    write_settings(out / "suite.json", saved)
     needs_model = [h for h in args.harness if h not in MODEL_FREE]
     results = out / "results.jsonl"
     # A rerun skips what a previous run of the same --out finished.
@@ -262,7 +279,7 @@ async def main(args: argparse.Namespace) -> None:
         os.environ["TROGONAI_AGENT_ARTIFACT"] = str(Path(args.artifact).resolve())
         os.environ["TROGONAI_HARBOR_EXTRA_CA_FILE"] = str(ca)
         seal_trials(args.host_ip, ignore_cpu)
-        native_limits()
+        native_limits(args.agent_timeout)
         http_url = f"http://{args.host_ip}:{args.port}"
         https_url = f"https://{args.host_ip}:{args.port + 1}"
 

@@ -66,7 +66,8 @@ name order after that. A name the suite lacks is an error.
   them.
 
 Each run writes `<out>/suite.json` with the manifest and the flags that shaped
-it. Copy the manifest into `run.json` as a `dataset` block (below).
+it. A rerun of the same `--out` must use the same suite and settings, such as
+`--agent-timeout`, or it stops; start a new `--out` to change them. Copy the manifest into `run.json` as a `dataset` block (below).
 
 ## Export
 

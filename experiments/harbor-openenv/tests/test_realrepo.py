@@ -242,3 +242,14 @@ def test_summarize_pairs_arms_on_shared_tasks() -> None:
     assert gap.mean == pytest.approx(0.25)
     assert gap.se == pytest.approx(0.5 * 0.5477 / 6**0.5, rel=1e-3)
     assert gap.low == pytest.approx(0.25 - 2.571 * gap.se)
+
+
+def test_summarize_keeps_the_real_repo_exclusions_only_for_that_suite(
+    tmp_path: Path,
+) -> None:
+    excluded = min(summarize.excluded_for(tmp_path))
+    assert excluded
+    (tmp_path / "run.json").write_text(json.dumps({"commit": "x"}))
+    assert excluded in summarize.excluded_for(tmp_path)
+    (tmp_path / "run.json").write_text(json.dumps({"dataset": {"ref": "a/b@1"}}))
+    assert summarize.excluded_for(tmp_path) == set()

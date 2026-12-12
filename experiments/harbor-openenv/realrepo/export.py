@@ -785,7 +785,16 @@ def encode(
     lines = []
     for r in rows:
         line = json.dumps(r, ensure_ascii=True, allow_nan=False)
-        if broken := findings(line):
+        # validate() proved the task is one of the suite's and the trial is
+        # built from it, so a task name that spells like a random token
+        # ("recreation2") is screened as a placeholder; private terms are
+        # still screened on the original line below.
+        stand_in = {
+            **r,
+            "task": "task",
+            "trial": f"trial-a{r['attempt']}-trial-{r['trial'][-8:]}",
+        }
+        if broken := findings(json.dumps(stand_in, ensure_ascii=True)):
             raise Leak(f"{_safe(r['trial'])}: breaks {', '.join(broken)}")
         if taint.found(line) or taint.inside(r["exception"] or ""):
             raise Leak(f"{_safe(r['trial'])}: holds a value this run must not leak")
@@ -937,8 +946,20 @@ def check_settings(
     # spell like random tokens ("layout-config-recreation2"); each must equal a
     # name in the manifest the block was just checked against.
     exempt = digests | (suite.names if digests and suite else set())
-    strings = [s for s in _strings(settings) if s != commit and s not in exempt]
-    if not all(s.isascii() for s in strings):
+    all_strings = [s for s in _strings(settings) if s != commit and s not in exempt]
+    # The verified ref is screened by its parts: the dataset name by the string
+    # rules, the revision or digest by shape. Its "@sha256" would read as
+    # user@host. Private terms still see the whole ref.
+    ref = suite.ref if digests and suite else None
+    strings = [s for s in all_strings if s != ref]
+    if ref is not None:
+        match = suites.REGISTRY.fullmatch(ref)
+        if match is None or not suites.PINNED.fullmatch(match["ref"]):
+            raise Leak(f"{name}: run.json holds a ref that is not pinned")
+        if suites.DIGEST.fullmatch(match["ref"]) and _hex_spells_text(match["ref"]):
+            raise Leak(f"{name}: run.json holds a digest that is not a hash")
+        strings.append(match["name"])
+    if not all(s.isascii() for s in all_strings):
         raise Leak(f"{name}: run.json holds characters outside plain ASCII")
     public = [*public, *_suite_public(suite.names if suite else ())]
     taint = Taint(terms, public, strict, private)
@@ -955,7 +976,7 @@ def check_settings(
         if broken := findings(s):
             raise Leak(f"{name}: run.json breaks {', '.join(broken)}")
     # Joined too, so a term split across two fields is still found.
-    for s in [*strings, *numbers, " ".join(strings)]:
+    for s in [*all_strings, *numbers, " ".join(all_strings)]:
         if taint.found(s):
             raise Leak(f"{name}: run.json holds a private term")
     return settings

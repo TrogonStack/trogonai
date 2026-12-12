@@ -145,10 +145,12 @@ def test_build_counts_and_keeps_every_trial_field(db: Path) -> None:
     assert [dict(zip(benchdb.ROW_FIELDS, r)) for r in got] == [
         {**r, "ok": int(r["ok"])} for r in MAIN
     ]
-    suite = conn.execute("select * from suites where name = 'terminal-bench@5'")
-    assert suite.fetchone() == ("terminal-bench@5", "registry", REF, REF, HASH)
+    suite = conn.execute(
+        "select * from suites where name = 'terminal-bench/terminal-bench@5'"
+    )
+    assert suite.fetchone() == (REF, "registry", REF, REF, HASH)
     assert conn.execute(
-        "select count(*) from suite_tasks where suite = 'terminal-bench@5'"
+        "select count(*) from suite_tasks where suite = 'terminal-bench/terminal-bench@5'"
     ).fetchone() == (3,)
 
 
@@ -183,7 +185,7 @@ def test_build_is_deterministic_and_replaces_the_file(
 def test_the_leaderboard_numbers_match_the_fixture(db: Path) -> None:
     [entry] = board(db)["rows"]
     assert (entry["suite"], entry["model"], entry["harness"]) == (
-        "terminal-bench@5",
+        REF,
         "model-one",
         "pi",
     )
@@ -231,9 +233,46 @@ def test_runs_with_different_settings_are_flagged(tmp_path: Path) -> None:
     assert any("differ in" in n for n in report["notes"])
 
 
+def test_runs_differing_only_in_versions_or_limits_are_flagged(tmp_path: Path) -> None:
+    for name, change in (
+        ("harness", {"harnesses": {"pi": "2.0.0"}}),
+        ("harbor", {"harbor": "0.26.0"}),
+        ("openenv", {"openenv": "0.16.0"}),
+        ("limits", {"native_limits": {"context_window": 1}}),
+    ):
+        root = tmp_path / name / "results"
+        write_run(root, "2026-12-01-a", MAIN)
+        write_run(root, "2026-12-02-b", MAIN, **change)
+        path = tmp_path / name / "db.sqlite"
+        benchdb.build(path, [root])
+        assert any("differ in" in n for n in board(path)["notes"]), name
+
+
+def test_equal_settings_in_another_key_order_still_pool(tmp_path: Path) -> None:
+    root = tmp_path / "results"
+    write_run(root, "2026-12-01-a", MAIN, harnesses={"pi": "1", "oc": "2"})
+    write_run(root, "2026-12-02-b", MAIN, harnesses={"oc": "2", "pi": "1"})
+    path = tmp_path / "db.sqlite"
+    benchdb.build(path, [root])
+    assert not any("differ in" in n for n in board(path)["notes"])
+
+
+def test_native_limits_reach_the_projection_and_the_rendered_settings(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "results"
+    limits = {"context_window": 262144, "max_output_tokens": 65536}
+    write_run(root, "2026-12-01-a", MAIN, native_limits=limits)
+    path = tmp_path / "db.sqlite"
+    benchdb.build(path, [root])
+    settings = board(path)["settings"][0]
+    assert settings["native_limits"] == limits
+    assert any("native_limits" in line for line in benchdb.settings_lines(settings))
+
+
 def test_the_task_grid_counts_passes_over_attempts(db: Path) -> None:
     conn = benchdb.connect(db)
-    grid = benchdb.task_grid(conn, "terminal-bench@5")
+    grid = benchdb.task_grid(conn, REF)
     assert grid["columns"] == ["model-one / pi"]
     cells = {r["task"]: r["cells"]["model-one / pi"] for r in grid["rows"]}
     assert cells == {
@@ -324,10 +363,10 @@ def test_the_cli_prints_each_format(
     text = capsys.readouterr().out
     assert "model-one" in text and "50.0%" in text and "compare only when" in text
     assert benchdb.main([*base, "leaderboard", "--format", "md"]) == 0
-    assert "| terminal-bench@5 |" in capsys.readouterr().out
+    assert f"| {REF} |" in capsys.readouterr().out
     assert benchdb.main([*base, "leaderboard", "--format", "json"]) == 0
     assert json.loads(capsys.readouterr().out)["rows"][0]["tasks"] == 3
-    assert benchdb.main([*base, "tasks", "--suite", "terminal-bench@5"]) == 0
+    assert benchdb.main([*base, "tasks", "--suite", REF]) == 0
     assert "task-b" in capsys.readouterr().out
     assert benchdb.main([*base, "runs", "--format", "json"]) == 0
     listed = json.loads(capsys.readouterr().out)["rows"]

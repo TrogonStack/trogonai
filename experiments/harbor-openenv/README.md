@@ -163,7 +163,7 @@ source of truth, and `build` makes the same file from them every time.
 ```sh
 uv run python realrepo/benchdb.py build
 uv run python realrepo/benchdb.py leaderboard
-uv run python realrepo/benchdb.py tasks --suite terminal-bench@5
+uv run python realrepo/benchdb.py tasks --suite terminal-bench/terminal-bench@5
 uv run python realrepo/benchdb.py runs --format md
 uv run python realrepo/benchdb.py report --out report.html
 ```
@@ -180,12 +180,13 @@ uv run python realrepo/benchdb.py report --out report.html
   `"superseded_by": "<run name>"`. Both stay in the database and in `runs`.
   The leaderboard leaves them out unless you pass `--include-wiring` or
   `--include-superseded`.
-- A suite is the `dataset` block of the run's `run.json`, or `realrepo` when
-  it has none. Two runs of one suite that record different task manifests stop
+- A suite is the `dataset` block's full reference, org included, from the
+  run's `run.json`, or `realrepo` when it has none. Two runs of one suite that record different task manifests stop
   the build.
 
 Numbers compare only when the run settings match: task versions, agent
-timeout, resource limits, network, attempts and capture level. Every output
+timeout, native limits, harness, Harbor and OpenEnv versions, resource limits,
+network, attempts and capture level. Every output
 shows the settings of the runs behind each number, and the leaderboard says
 when one suite's runs differ. The database holds only runs from this
 repository; it does not import any other leaderboard.

@@ -13,8 +13,9 @@ Usage::
 
 Tasks in ``generate.EXCLUDED`` are left out, so older runs that still
 include them are scored like current ones. That list names real-repo tasks
-only, so a results file of another suite, such as Terminal-Bench, is scored
-as it stands. ``results`` may also be a ``results/<name>`` directory.
+only, so a results directory whose ``run.json`` names a registry ``dataset``,
+such as Terminal-Bench, is scored as it stands. ``results`` may also be a
+``results/<name>`` directory.
 
 When the rows carry token counts, as ``export.py`` writes them, it also
 reports tokens per solved task and compares arms on the same trials: pairs
@@ -239,9 +240,21 @@ def token_report(usage: Usage) -> str:
     return "\n".join(lines)
 
 
-if __name__ == "__main__":
+def excluded_for(directory: Path) -> set[str]:
+    """The tasks to leave out of a results directory: the real-repo
+    exclusions, unless its ``run.json`` names a registry dataset."""
     from generate import EXCLUDED
 
+    try:
+        settings = json.loads((directory / "run.json").read_text())
+    except (OSError, ValueError):
+        return set(EXCLUDED)
+    if isinstance(settings, dict) and settings.get("dataset") is not None:
+        return set()
+    return set(EXCLUDED)
+
+
+if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "results", type=Path, help="a bench.py results.jsonl or a directory holding one"
@@ -249,7 +262,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.results.is_dir():
         args.results = args.results / "results.jsonl"
+    excluded = excluded_for(args.results.parent)
     lines = args.results.read_text().splitlines()
-    print(report(*load(lines, set(EXCLUDED))))
-    if usage := load_usage(lines, set(EXCLUDED)):
+    print(report(*load(lines, excluded)))
+    if usage := load_usage(lines, excluded):
         print("\n" + token_report(usage))

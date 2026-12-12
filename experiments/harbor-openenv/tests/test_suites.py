@@ -3,9 +3,12 @@ registry download is a directory written into a temporary cache."""
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -42,6 +45,7 @@ def fake_registry(cache: Path, names: tuple[str, ...] = NAMES, ref: str = REF) -
             {"name": n, "version": "1.0", "digest": suites.tree_digest(tasks / n)}
             for n in sorted(names)
         ],
+        "local_digests": {n: suites.tree_digest(tasks / n) for n in names},
     }
     (directory / "manifest.json").write_text(json.dumps(document))
     return directory
@@ -59,11 +63,11 @@ def suite(tmp_path: Path) -> suites.Suite:
 def test_a_registry_suite_reads_from_the_cache_with_its_manifest(
     suite: suites.Suite,
 ) -> None:
-    assert suite.name == "terminal-bench@5"
+    assert suite.name == REF
     assert suite.ref == REF
     assert suite.names == frozenset(NAMES)
     manifest = suite.manifest()
-    assert manifest["suite"] == "terminal-bench@5"
+    assert manifest["suite"] == REF
     assert manifest["ref"] == REF
     assert manifest["content_hash"].startswith("sha256:")
     assert [t["name"] for t in manifest["tasks"]] == sorted(NAMES)
@@ -95,6 +99,43 @@ def test_a_cached_task_changed_after_download_is_refused(tmp_path: Path) -> None
     )
     with pytest.raises(suites.SuiteError, match="differs from the manifest"):
         suites.registry(REF, tmp_path, fetch=False)
+
+
+def test_a_cached_task_file_edited_after_download_is_refused(tmp_path: Path) -> None:
+    directory = fake_registry(tmp_path)
+    (directory / "tasks" / "alpha-task" / "instruction.md").write_text("cheat\n")
+    with pytest.raises(suites.SuiteError, match="differs from the manifest"):
+        suites.registry(REF, tmp_path, fetch=False)
+
+
+def test_datasets_sharing_a_name_under_two_orgs_keep_distinct_suites() -> None:
+    assert suites.suite_name("alpha/tasks@5") != suites.suite_name("beta/tasks@5")
+    assert suites.suite_name("alpha/tasks@5") == "alpha/tasks@5"
+
+
+def test_a_second_fetch_reuses_the_install_the_first_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def download(*args, **kwargs):
+        raise AssertionError("downloaded again instead of reusing the winner")
+
+    monkeypatch.setattr(suites, "_download", download)
+    lock = (
+        suites.cache_dir(REF, tmp_path).parent
+        / f".{suites.cache_dir(REF, tmp_path).name}.lock"
+    )
+    lock.parent.mkdir(parents=True)
+    found: list[suites.Suite] = []
+    with lock.open("w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        waiter = threading.Thread(
+            target=lambda: found.append(suites.registry(REF, tmp_path))
+        )
+        waiter.start()
+        time.sleep(0.3)
+        fake_registry(tmp_path)
+    waiter.join(10)
+    assert [s.ref for s in found] == [REF]
 
 
 def test_a_cache_with_extra_tasks_is_refused(tmp_path: Path) -> None:
@@ -341,3 +382,28 @@ def test_a_task_name_that_reads_like_a_token_passes_only_as_a_manifest_name(
     document["caveats"] = ["layout-config-recreation2 failed"]
     with pytest.raises(export.Leak):
         export.check_settings(write_settings(tmp_path, document), "r", suite=suite)
+
+
+def test_export_accepts_a_row_whose_task_name_reads_like_a_token(
+    tmp_path: Path, suite: suites.Suite
+) -> None:
+    rows, terms = export.export(make_run(tmp_path, "layout-config-recreation2"), suite)
+    text = export.encode(rows, terms, suite=suite)
+    assert "layout-config-recreation2" in text
+    # The same text anywhere else in the row is still refused.
+    rows[0]["exception"] = "layout-config-recreation2"
+    with pytest.raises(export.Leak):
+        export.encode(rows, terms, suite=suite)
+
+
+def test_a_digest_pinned_ref_passes_when_it_matches_the_manifest(
+    tmp_path: Path,
+) -> None:
+    ref = "terminal-bench/terminal-bench@sha256:" + hashlib.sha256(b"ref").hexdigest()
+    fake_registry(tmp_path, ref=ref)
+    pinned = suites.registry(ref, tmp_path, fetch=False)
+    ok = write_settings(tmp_path, settings(pinned), "ok.json")
+    assert export.check_settings(ok, "r", suite=pinned)["dataset"]["ref"] == ref
+    # A private term in the ref is still refused.
+    with pytest.raises(export.Leak, match="private term"):
+        export.check_settings(ok, "r", suite=pinned, private={"terminal-bench"})

@@ -11,7 +11,7 @@ Usage, from ``experiments/harbor-openenv``::
 
     python realrepo/benchdb.py build
     python realrepo/benchdb.py leaderboard
-    python realrepo/benchdb.py tasks --suite terminal-bench@5
+    python realrepo/benchdb.py tasks --suite terminal-bench/terminal-bench@5
     python realrepo/benchdb.py runs --format md
     python realrepo/benchdb.py report --out report.html
 
@@ -390,6 +390,7 @@ def settings_of(run: sqlite3.Row) -> dict[str, Any]:
         "agent_timeout_seconds": run["agent_timeout_seconds"],
         "sandbox": run["sandbox"],
         "capture_level": run["capture_level"],
+        "native_limits": json.loads(run["settings"]).get("native_limits"),
     }
 
 
@@ -397,13 +398,18 @@ def _comparable(runs: list[dict[str, Any]]) -> tuple:
     """The settings two runs must share before their numbers compare."""
     first = runs[0]
     return tuple(
-        first[k]
+        # Versions and limits are maps; sorted keys make equal ones equal.
+        json.dumps(first[k], sort_keys=True)
         for k in (
             "commit",
             "bench",
             "agent_timeout_seconds",
             "sandbox",
             "capture_level",
+            "harnesses",
+            "harbor",
+            "openenv",
+            "native_limits",
         )
     )
 
@@ -660,11 +666,15 @@ def settings_lines(s: dict[str, Any]) -> list[str]:
         "agent_timeout_seconds",
         "sandbox",
         "capture_level",
+        "native_limits",
         "harbor",
         "openenv",
     ):
         if s.get(key) is not None:
-            lines.append(f"  {key}: {s[key]}")
+            value = s[key]
+            if isinstance(value, dict):
+                value = json.dumps(value, sort_keys=True)
+            lines.append(f"  {key}: {value}")
     return lines
 
 
