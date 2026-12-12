@@ -14,6 +14,15 @@ For unit tests of code that uses the client, do not start any of this. Use the i
 - `nats-server` on PATH, for example from `brew install nats-server`. `trogon-sandbox-dev` exits with an install hint when it is missing.
 - Docker, only if you want the Docker worker.
 
+When Docker is available, the default worker selection chooses it. From the repository root, build the egress sidecar on the Docker daemon the worker will use, then export its image name in the shell where you start the stack:
+
+```sh
+docker build -f devops/docker/images/trogon-sandbox-egress-proxy/Dockerfile -t trogon-sandbox-egress-proxy:dev .
+export SANDBOX_EGRESS_PROXY_IMAGE=trogon-sandbox-egress-proxy:dev
+```
+
+If the daemon already has a compatible sidecar image, export its tag instead. To use the memory worker, skip the image setup and start with `cargo run -p trogon-sandbox-dev -- --worker memory`.
+
 ## Start the stack
 
 From `rsworkspace/`, build the binaries `trogon-sandbox-dev` launches. It looks for them in `--bin-dir`, then next to its own executable, then on PATH:
