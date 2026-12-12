@@ -192,7 +192,6 @@ where
             ));
             shares.push(Share::from_zeroizing(share));
         }
-        let key_ref = DataKeyRef::new(selection.series().clone(), selection.generation());
         let (data_key, naming_key) = crate::derive::derive_keys(
             &shares,
             SealingAlgorithm::Aes256GcmHkdfSha256,
@@ -201,7 +200,6 @@ where
         )
         .map_err(|_| KeyManagementSealingError::InvalidSelection)?;
         Ok(SealLease::new(
-            key_ref,
             data_key,
             naming_key,
             ShareWraps::new(wraps).map_err(|_| KeyManagementSealingError::InvalidSelection)?,
@@ -254,7 +252,7 @@ where
             key_ref.generation(),
         )
         .map_err(|_| KeyManagementSealingError::InvalidSelection)?;
-        Ok(OpenLease::new(key_ref.clone(), data_key, wraps.clone()))
+        Ok(OpenLease::new(data_key, wraps.clone()))
     }
 }
 

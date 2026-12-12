@@ -3,7 +3,7 @@ use zeroize::Zeroizing;
 
 use crate::constants::{DEK_LABEL, NAMING_LABEL, SECRET_LEN};
 use crate::value::{
-    DataKey, Generation, LengthPrefixError, LengthPrefixed, NamingKey, SealingAlgorithm, SeriesId, Share,
+    DataKey, DataKeyRef, Generation, LengthPrefixError, LengthPrefixed, NamingKey, SealingAlgorithm, SeriesId, Share,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -55,7 +55,10 @@ pub fn derive_keys(
     let prk = Salt::new(HKDF_SHA256, &[]).extract(&ikm);
 
     Ok((
-        DataKey::from_zeroizing(expand(&prk, dek_info.as_bytes())?),
+        DataKey::from_zeroizing(
+            DataKeyRef::new(series_id.clone(), generation),
+            expand(&prk, dek_info.as_bytes())?,
+        ),
         NamingKey::from_zeroizing(expand(&prk, naming_info.as_bytes())?),
     ))
 }

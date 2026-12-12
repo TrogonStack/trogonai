@@ -13,6 +13,8 @@ use crate::value::{
 pub enum SealError {
     #[error("plaintext is too large for one seal")]
     TooLarge(#[from] SealTooLargeError),
+    #[error("data key series {found} does not cover context series {expected}")]
+    KeySeriesMismatch { expected: SeriesId, found: SeriesId },
     #[error("associated data is too long")]
     Aad(#[from] LengthPrefixError),
     #[error("data key was rejected by the AEAD")]
@@ -25,22 +27,17 @@ pub enum SealError {
 
 #[derive(Clone)]
 pub struct Sealer {
-    generation: Generation,
     data_key: DataKey,
     wraps: ShareWraps,
 }
 
 impl Sealer {
-    pub fn new(generation: Generation, data_key: DataKey, wraps: ShareWraps) -> Self {
-        Self {
-            generation,
-            data_key,
-            wraps,
-        }
+    pub fn new(data_key: DataKey, wraps: ShareWraps) -> Self {
+        Self { data_key, wraps }
     }
 
     pub fn generation(&self) -> Generation {
-        self.generation
+        self.data_key.key_ref().generation()
     }
 
     pub fn seal(&self, context: &SealingContext, plaintext: &[u8]) -> Result<SealedContent, SealError> {
@@ -50,19 +47,29 @@ impl Sealer {
 
     pub fn seal_envelope(&self, context: &SealingContext, plaintext: &[u8]) -> Result<SealedEnvelope, SealError> {
         SealingUnits::for_seal(plaintext.len())?;
+        let series = context.series_id();
+        if self.data_key.key_ref().series_id() != &series {
+            return Err(SealError::KeySeriesMismatch {
+                expected: series,
+                found: self.data_key.key_ref().series_id().clone(),
+            });
+        }
         let aad = context.aad()?;
         let key =
             RandomizedNonceKey::new(&AES_256_GCM, self.data_key.expose_secret()).map_err(SealError::KeyRejected)?;
-        let mut in_out = plaintext.to_vec();
+        // Reserve the tag space before copying plaintext so appending it cannot reallocate the buffer.
+        let mut in_out = Zeroizing::new(Vec::with_capacity(plaintext.len() + AES_256_GCM.tag_len()));
+        in_out.extend_from_slice(plaintext);
         let nonce = key
-            .seal_in_place_append_tag(Aad::from(aad.as_slice()), &mut in_out)
+            .seal_in_place_append_tag(Aad::from(aad.as_slice()), &mut *in_out)
             .map_err(SealError::SealFailed)?;
+        let ciphertext = SealedCiphertext::new(std::mem::take(&mut *in_out))?;
         Ok(SealedEnvelope::new(
             SealingAlgorithm::Aes256GcmHkdfSha256,
-            context.series_id(),
-            self.generation,
+            series,
+            self.generation(),
             GcmNonce::new(*nonce.as_ref()),
-            SealedCiphertext::new(in_out)?,
+            ciphertext,
             self.wraps.clone(),
             context.layout(),
         ))
@@ -72,7 +79,7 @@ impl Sealer {
 impl std::fmt::Debug for Sealer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Sealer")
-            .field("generation", &self.generation)
+            .field("generation", &self.generation())
             .field("data_key", &self.data_key)
             .finish_non_exhaustive()
     }
@@ -86,6 +93,8 @@ pub enum OpenError {
     LayoutMismatch { expected: AadLayout, found: AadLayout },
     #[error("envelope series {found} is not the expected series {expected}")]
     SeriesMismatch { expected: SeriesId, found: SeriesId },
+    #[error("data key series {found} does not cover context series {expected}")]
+    KeySeriesMismatch { expected: SeriesId, found: SeriesId },
     #[error("envelope generation {found} is not the opener's generation {expected}")]
     GenerationMismatch { expected: Generation, found: Generation },
     #[error("associated data is too long")]
@@ -98,17 +107,16 @@ pub enum OpenError {
 
 #[derive(Clone)]
 pub struct Opener {
-    generation: Generation,
     data_key: DataKey,
 }
 
 impl Opener {
-    pub fn new(generation: Generation, data_key: DataKey) -> Self {
-        Self { generation, data_key }
+    pub fn new(data_key: DataKey) -> Self {
+        Self { data_key }
     }
 
     pub fn generation(&self) -> Generation {
-        self.generation
+        self.data_key.key_ref().generation()
     }
 
     pub fn open(&self, content: &SealedContent, context: &SealingContext) -> Result<Zeroizing<Vec<u8>>, OpenError> {
@@ -133,9 +141,15 @@ impl Opener {
                 found: envelope.series_id().clone(),
             });
         }
-        if envelope.generation() != self.generation {
+        if self.data_key.key_ref().series_id() != &expected {
+            return Err(OpenError::KeySeriesMismatch {
+                expected,
+                found: self.data_key.key_ref().series_id().clone(),
+            });
+        }
+        if envelope.generation() != self.generation() {
             return Err(OpenError::GenerationMismatch {
-                expected: self.generation,
+                expected: self.generation(),
                 found: envelope.generation(),
             });
         }
@@ -160,7 +174,7 @@ impl Opener {
 impl std::fmt::Debug for Opener {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Opener")
-            .field("generation", &self.generation)
+            .field("generation", &self.generation())
             .field("data_key", &self.data_key)
             .finish()
     }

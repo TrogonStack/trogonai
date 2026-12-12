@@ -11,45 +11,46 @@ use crate::value::{DataKey, DataKeyRef, Generation, NamingKey, SealTooLargeError
 
 #[derive(Clone, Debug)]
 pub struct SealLease {
-    pub key_ref: DataKeyRef,
     pub data_key: DataKey,
     pub naming_key: NamingKey,
     pub wraps: ShareWraps,
 }
 
 impl SealLease {
-    pub fn new(key_ref: DataKeyRef, data_key: DataKey, naming_key: NamingKey, wraps: ShareWraps) -> Self {
+    pub fn new(data_key: DataKey, naming_key: NamingKey, wraps: ShareWraps) -> Self {
         Self {
-            key_ref,
             data_key,
             naming_key,
             wraps,
         }
     }
 
+    pub fn key_ref(&self) -> &DataKeyRef {
+        self.data_key.key_ref()
+    }
+
     pub fn generation(&self) -> Generation {
-        self.key_ref.generation()
+        self.key_ref().generation()
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct OpenLease {
-    pub key_ref: DataKeyRef,
     pub data_key: DataKey,
     pub wraps: ShareWraps,
 }
 
 impl OpenLease {
-    pub fn new(key_ref: DataKeyRef, data_key: DataKey, wraps: ShareWraps) -> Self {
-        Self {
-            key_ref,
-            data_key,
-            wraps,
-        }
+    pub fn new(data_key: DataKey, wraps: ShareWraps) -> Self {
+        Self { data_key, wraps }
+    }
+
+    pub fn key_ref(&self) -> &DataKeyRef {
+        self.data_key.key_ref()
     }
 
     pub fn generation(&self) -> Generation {
-        self.key_ref.generation()
+        self.key_ref().generation()
     }
 }
 
@@ -147,10 +148,10 @@ where
             .lease_for_seal(&context.series_id(), units)
             .await
             .map_err(LeasedSealError::Lease)?;
-        if lease.key_ref.series_id() != &context.series_id() {
+        if lease.key_ref().series_id() != &context.series_id() {
             return Err(LeasedSealError::LeaseScope);
         }
-        Sealer::new(lease.generation(), lease.data_key, lease.wraps)
+        Sealer::new(lease.data_key, lease.wraps)
             .seal_envelope(context, plaintext)
             .map_err(LeasedSealError::Seal)
     }
@@ -216,19 +217,16 @@ where
                 found: envelope.layout(),
             }));
         }
+        let expected = DataKeyRef::new(envelope.series_id().clone(), envelope.generation());
         let lease = self
             .leases
-            .lease_for_open(
-                &DataKeyRef::new(envelope.series_id().clone(), envelope.generation()),
-                envelope.wraps(),
-            )
+            .lease_for_open(&expected, envelope.wraps())
             .await
             .map_err(LeasedOpenError::Lease)?;
-        let expected = DataKeyRef::new(envelope.series_id().clone(), envelope.generation());
-        if lease.key_ref != expected || &lease.wraps != envelope.wraps() {
+        if lease.key_ref() != &expected || &lease.wraps != envelope.wraps() {
             return Err(LeasedOpenError::LeaseScope);
         }
-        Opener::new(lease.generation(), lease.data_key)
+        Opener::new(lease.data_key)
             .open_envelope(envelope, context)
             .map_err(LeasedOpenError::Open)
     }
