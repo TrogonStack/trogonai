@@ -4,9 +4,10 @@
 ///
 /// It states the inline cap so the model asks for ranges that come back whole
 /// instead of paging a preview again (#2438). The two sizes are the result
-/// store's; a test in `trogonai-harness-tools` keeps them equal.
+/// store's; a test in `trogonai-harness-tools` keeps them equal. It says "can"
+/// because a run with no result store (a subagent) keeps the read inline.
 pub const READ_FILE_DESCRIPTION: &str = concat!(
-    "Read one file as numbered lines, optionally line_count lines from start_line; use it instead of cat, head or tail in shell. A result over 6 KB comes back as a 3 KB preview, so read a large file in ranges of about 120 lines, several per step. Complete PNG, JPEG, GIF, and WebP reads attach the image for vision-capable models. ",
+    "Read one file as numbered lines, optionally line_count lines from start_line; use it instead of cat, head or tail in shell. A result over 6 KB can come back as a 3 KB preview, so read a large file in ranges of about 120 lines, several per step. Complete PNG, JPEG, GIF, and WebP reads attach the image for vision-capable models. ",
     external_paths!()
 );
 
