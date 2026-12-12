@@ -49,3 +49,9 @@ pub(crate) const READ_FAILURE_SUGGESTION: &str =
     "Run glob_files to discover matching paths, or check the path relative to the workspace.";
 pub(crate) const READ_REGULAR_FILE_SUGGESTION: &str =
     "Use glob_files to inspect directory contents, then choose a regular file.";
+
+/// How many `read_file` or `list_files` calls of one step may run at once.
+///
+/// Each call gets a store of its own and only reads, so calls cannot see each
+/// other; the bound matches the host's default read-group capacity.
+pub(crate) const READ_GROUP_CAPACITY: u32 = 8;
