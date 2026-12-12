@@ -74,6 +74,14 @@ fn full_access(profile: &Profile) {
     std::fs::write(path, settings.to_string()).unwrap();
 }
 
+/// Leaves the fixture's MCP tools behind search, so a tool is registered only once selected.
+fn defer_mcp_tools(profile: &Profile) {
+    let path = profile.home().join(".trogonai-agent/settings.json");
+    let mut settings: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    settings["context_limits"] = json!({"mcp_upfront_schema_bytes": 0});
+    std::fs::write(path, settings.to_string()).unwrap();
+}
+
 fn managed_registry(profile: &Profile) -> Option<Value> {
     std::fs::read_dir(profile.home().join(".trogonai-agent/sessions"))
         .ok()?
@@ -102,6 +110,7 @@ fn a_fresh_native_resume_registers_a_remembered_tool_before_its_first_call() {
         Reply::Text("RESUME_WORKER_DONE"),
     ]);
     let profile = stale_tool_scenarios::prepared_profile("resume-worker-ready", &provider);
+    defer_mcp_tools(&profile);
     provider.retain_requests(&profile);
     let wire = mcp_configuration(&profile);
     let first_deadline = Instant::now() + Duration::from_secs(30);
