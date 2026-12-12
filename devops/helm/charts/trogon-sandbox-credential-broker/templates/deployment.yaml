@@ -32,6 +32,12 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.rootKeySecret.name }}
                   key: {{ .Values.rootKeySecret.key }}
+          {{- if .Values.workloadGrants.spiffeId }}
+          volumeMounts:
+            - name: spire-agent-socket
+              mountPath: /run/spire/agent-sockets
+              readOnly: true
+          {{- end }}
           # Audience: private only: this service has no client listener; the port serves /-/liveness, /-/readiness and /metrics to the cluster only.
           ports:
             - name: private
@@ -53,3 +59,10 @@ spec:
               path: /-/readiness
               port: private
             periodSeconds: 10
+      {{- if .Values.workloadGrants.spiffeId }}
+      volumes:
+        - name: spire-agent-socket
+          hostPath:
+            path: {{ .Values.workloadGrants.socketDirectory | quote }}
+            type: Directory
+      {{- end }}

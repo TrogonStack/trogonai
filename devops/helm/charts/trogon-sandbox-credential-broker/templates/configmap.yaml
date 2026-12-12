@@ -8,3 +8,16 @@ data:
   NATS_URL: {{ include "trogon-sandbox-credential-broker.natsUrl" . | quote }}
   SANDBOX_METRICS_ADDR: "0.0.0.0:{{ .Values.metricsPort }}"
   SANDBOX_CREDENTIAL_FENCE_MODE: {{ .Values.fenceMode | quote }}
+  {{- with .Values.workloadGrants }}
+  {{- if .spiffeId }}
+  {{- if not .registrations }}
+  {{- fail "workloadGrants.registrations must name at least one tenant/project@recovery-fence when workloadGrants.spiffeId is set" }}
+  {{- end }}
+  {{- if gt (int $.Values.replicaCount) 1 }}
+  {{- fail "workloadGrants needs replicaCount 1: the JWT-SVID replay cache is in memory" }}
+  {{- end }}
+  SANDBOX_CREDENTIAL_BROKER_SPIFFE_ID: {{ .spiffeId | quote }}
+  SPIFFE_ENDPOINT_SOCKET: {{ printf "unix:///run/spire/agent-sockets/%s" .socketName | quote }}
+  SANDBOX_CREDENTIAL_GRANT_REGISTRATIONS: {{ join "," .registrations | quote }}
+  {{- end }}
+  {{- end }}

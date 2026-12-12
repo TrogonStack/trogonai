@@ -1,30 +1,37 @@
+use std::num::NonZeroU64;
+
 use async_nats::jetstream::stream::{Compression, Config, DiscardPolicy, StorageType};
 use trogon_nats::{DottedNatsToken, NatsToken};
 use trogon_workload_identity::constants::MAX_REGISTRATION_LIFETIME;
 
 use crate::constants::{MAX_STREAM_BYTES, STREAM_DUPLICATE_WINDOW};
 use crate::registration_plane::RegistrationPlane;
-use crate::{MAX_SNAPSHOT_BYTES, ProducerConfig, RegistrationError, RegistrationRole, Sha256Digest};
+use crate::{MAX_SNAPSHOT_BYTES, ProducerConfig, RegistrationError, RegistrationRole, RegistrationScope, Sha256Digest};
 
 #[derive(Debug, Clone)]
 pub struct StreamProfile {
-    config: ProducerConfig,
+    scope: RegistrationScope,
     control: String,
     live: String,
 }
 
 impl StreamProfile {
     pub fn new(config: &ProducerConfig) -> Self {
-        let scope = format!(
+        Self::for_scope(config.scope(), config.recovery_fence())
+    }
+
+    /// The streams of `scope` in `fence`. Their names depend on nothing else, so a reader that holds no approval
+    /// key finds the same streams the producer writes.
+    pub fn for_scope(scope: &RegistrationScope, fence: NonZeroU64) -> Self {
+        let name = format!(
             "{}:{}:{}",
-            config.scope().trust_domain(),
-            config.scope().tenant().as_str(),
-            config.scope().project()
+            scope.trust_domain(),
+            scope.tenant().as_str(),
+            scope.project()
         );
-        let fingerprint: String = Sha256Digest::hash(scope.as_bytes()).to_hex().chars().take(32).collect();
-        let fence = config.recovery_fence();
+        let fingerprint: String = Sha256Digest::hash(name.as_bytes()).to_hex().chars().take(32).collect();
         Self {
-            config: config.clone(),
+            scope: scope.clone(),
             control: format!("wr_control_{fingerprint}_{fence}"),
             live: format!("wr_live_{fingerprint}_{fence}"),
         }
@@ -37,10 +44,10 @@ impl StreamProfile {
         &self.live
     }
     pub fn control_subject(&self) -> String {
-        format!("$KV.{}.{}", self.control, self.config.scope().key())
+        format!("$KV.{}.{}", self.control, self.scope.key())
     }
     pub fn live_subject(&self) -> String {
-        format!("$KV.{}.{}", self.live, self.config.scope().key())
+        format!("$KV.{}.{}", self.live, self.scope.key())
     }
 
     pub fn inbox_prefix(&self, role: RegistrationRole) -> Result<DottedNatsToken, RegistrationError> {
@@ -64,10 +71,7 @@ impl StreamProfile {
         }
         if role != RegistrationRole::Provisioner {
             subjects.extend([self.control_subject(), self.live_subject()]);
-            subjects.push(format!(
-                "platform.v1.audit.change.{}.policy",
-                self.config.scope().project()
-            ));
+            subjects.push(format!("platform.v1.audit.change.{}.policy", self.scope.project()));
             subjects.push(format!(
                 "platform.v1.audit.integrity.{}_{}.chain_reset",
                 self.live,

@@ -12417,6 +12417,7 @@ dependencies = [
  "trogon-std",
  "trogon-telemetry",
  "trogon-workload-identity",
+ "trogon-workload-registration",
  "trogonai-proto",
  "x509-parser",
 ]
@@ -13238,6 +13239,8 @@ dependencies = [
  "async-nats",
  "async-trait",
  "base64 0.23.1",
+ "buffa",
+ "buffa-types",
  "bytes",
  "clap",
  "futures",
@@ -13250,6 +13253,7 @@ dependencies = [
  "spiffe",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
  "tracing",
  "trogon-key-management",
  "trogon-nats",
@@ -13259,6 +13263,8 @@ dependencies = [
  "trogon-std",
  "trogon-wag-issuer",
  "trogon-workload-identity",
+ "trogon-workload-registration",
+ "trogonai-proto",
  "uuid",
 ]
 

@@ -27,3 +27,23 @@ serviceImage:
   repository: ""
   tag: ""
   digest: ""
+
+# Workload grants (ADR#0106): the broker signs a Workload Authorization Grant only for a caller whose
+# SPIRE JWT-SVID attests the agent it asks for. Empty `spiffeId` turns grants off; every grant request
+# is then refused. When set:
+# - NATS must require TLS on every listener (ADR#0081). The broker connects with TLS required and does
+#   not start against a server that does not offer it, so a plaintext listener means no grants. The
+#   NATS server's CA must be trusted by the image, or named with SSL_CERT_FILE.
+# - The broker streams JWT bundles from the node's SPIRE agent, so key rotation needs no restart. Its
+#   own SPIRE entry must federate with every trust domain whose agents call it.
+# - Agents' SPIRE entries need `jwt_svid_include_jti` and a JWT-SVID TTL of 60 seconds or less.
+# - `replicaCount` must stay 1: accepted JWT-SVID IDs are remembered in memory.
+workloadGrants:
+  # The broker's own SPIFFE ID, the audience agents request their JWT-SVID for.
+  spiffeId: ""
+  # Host directory holding the SPIRE agent's Workload API socket, mounted read-only.
+  socketDirectory: /run/spire/agent-sockets
+  socketName: spire-agent.sock
+  # Registration scopes whose agents may get grants, each "tenant/project@recovery-fence" as the
+  # registration producer publishes them (ADR#0098). The broker follows each scope's live snapshot.
+  registrations: []

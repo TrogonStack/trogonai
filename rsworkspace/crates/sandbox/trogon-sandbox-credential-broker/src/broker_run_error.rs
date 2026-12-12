@@ -9,4 +9,10 @@ pub enum BrokerRunError {
     Setup(#[from] BrokerSetupError),
     #[error(transparent)]
     Service(#[from] ServiceError),
+    #[error("the broker SPIFFE ID is not a usable JWT audience")]
+    Audience(#[source] trogon_workload_identity::JwtVerifierError),
+    #[error("a grant registration scope is invalid")]
+    Registration(#[source] trogon_workload_registration::RegistrationError),
+    #[error("grant registration {tenant}/{project} is configured more than once; give each scope one recovery fence")]
+    DuplicateGrantRegistration { tenant: String, project: String },
 }

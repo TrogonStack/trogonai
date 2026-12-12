@@ -9,6 +9,7 @@ use trogonai_proto::platform::workload_identity::v1alpha1::{
 };
 
 use super::*;
+use trogon_workload_identity::RegistrationError;
 
 fn config() -> IdentityConfig {
     IdentityConfig::new(
