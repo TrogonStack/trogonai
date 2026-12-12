@@ -444,7 +444,7 @@ impl Store {
             access::AccessError::Denied
         );
         self.schemas.check_action(&cmd.action).await?;
-        if matches!(&cmd.action, board_domain::thread::ThreadAction::Reply { .. }) {
+        if requests::reply_id(&cmd.action).is_some() {
             return Box::pin(lookup::Lookups::reply(self, board, cmd)).await;
         }
         if tasks::changes_dependencies(&cmd.action) {

@@ -96,3 +96,37 @@ fn a_stale_epoch_is_rejected_by_the_thread() {
         Err(DecisionError::Decide(ThreadError::Task(_)))
     ));
 }
+
+#[test]
+fn a_reply_and_completion_are_one_decision_only_for_the_live_holder() {
+    let state = claimed();
+    let finish = |now_ms| {
+        command(ThreadAction::Task {
+            command: TaskCommand::CompleteWithReply {
+                epoch: 1,
+                id: "msg-answer".into(),
+                markdown: "done".into(),
+            },
+            now_ms,
+        })
+    };
+    let mut other = finish(109);
+    other.actor = "bea".into();
+    let mut wrong_kind = finish(109);
+    wrong_kind.actor_is_workload = true;
+    // The expiry event need not have run yet.
+    for stale in [other, wrong_kind, finish(110)] {
+        assert_eq!(
+            state.decide(&stale),
+            Err(ThreadError::Task(crate::task::TaskError::StaleLease))
+        );
+    }
+
+    let (completed, events) = evaluate_decision(state, &finish(109)).unwrap();
+    let events = events.into_vec();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].message().unwrap().id, "msg-answer");
+    assert_eq!(events[1].change.kind(), "task.completed");
+    assert_eq!(completed.message("msg-answer").unwrap().author, "ada");
+    assert_eq!(completed.task().unwrap().completion.as_option().unwrap().epoch, 1);
+}

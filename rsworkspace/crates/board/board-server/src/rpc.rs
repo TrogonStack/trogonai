@@ -382,6 +382,11 @@ fn task_action(input: api::change_task_request::Action) -> RpcResult<NativeMessa
             lease_ms: c.lease_ms,
         },
         ChangeTaskAction::Complete(c) => Cmd::Complete { epoch: c.epoch },
+        ChangeTaskAction::CompleteWithReply(c) => Cmd::CompleteWithReply {
+            epoch: c.epoch,
+            id: String::new(),
+            markdown: c.markdown,
+        },
         ChangeTaskAction::AcceptReview(c) => Cmd::FinishReview {
             epoch: c.epoch,
             accepted: true,

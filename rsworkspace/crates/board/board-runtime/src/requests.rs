@@ -3,11 +3,37 @@ use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
     request_binding::{BindRequest, RequestBinding, RequestBindingError, RequestBindingState},
-    thread::{ThreadAction, ThreadCommand, ThreadError, ThreadState, VERCEL_POST_KEY_PREFIX},
+    thread::{TaskCommand, ThreadAction, ThreadCommand, ThreadError, ThreadState, VERCEL_POST_KEY_PREFIX},
 };
 use sha2::{Digest, Sha256};
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
 use trogonai_proto::board::requests::v1;
+
+pub(crate) fn reply_id(action: &ThreadAction) -> Option<&str> {
+    match action {
+        ThreadAction::Reply { id, .. }
+        | ThreadAction::ImportSlackReply { id, .. }
+        | ThreadAction::ImportConnectorReply { id, .. }
+        | ThreadAction::Task {
+            command: TaskCommand::CompleteWithReply { id, .. },
+            ..
+        } => Some(id),
+        _ => None,
+    }
+}
+
+fn reply_id_mut(action: &mut ThreadAction) -> Option<&mut String> {
+    match action {
+        ThreadAction::Reply { id, .. }
+        | ThreadAction::ImportSlackReply { id, .. }
+        | ThreadAction::ImportConnectorReply { id, .. }
+        | ThreadAction::Task {
+            command: TaskCommand::CompleteWithReply { id, .. },
+            ..
+        } => Some(id),
+        _ => None,
+    }
+}
 
 struct Binding(RequestBinding);
 
@@ -15,12 +41,7 @@ impl Binding {
     fn from_command(command: &ThreadCommand) -> Result<RequestBinding> {
         Ok(RequestBinding {
             thread: command.thread_id.clone(),
-            reply: match &command.action {
-                ThreadAction::Reply { id, .. }
-                | ThreadAction::ImportSlackReply { id, .. }
-                | ThreadAction::ImportConnectorReply { id, .. } => Some(id.clone()),
-                _ => None,
-            },
+            reply: reply_id(&command.action).map(str::to_owned),
             fingerprint: command.fingerprint()?,
         })
     }
@@ -30,9 +51,7 @@ impl Binding {
         if command.thread_id.is_empty() {
             command.thread_id.clone_from(&binding.thread);
         }
-        if let ThreadAction::Reply { id, .. }
-        | ThreadAction::ImportSlackReply { id, .. }
-        | ThreadAction::ImportConnectorReply { id, .. } = &mut command.action
+        if let Some(id) = reply_id_mut(&mut command.action)
             && id.is_empty()
             && let Some(reply) = binding.reply
         {
@@ -51,9 +70,7 @@ fn generate_ids(mut command: ThreadCommand) -> ThreadCommand {
     if command.thread_id.is_empty() {
         command.thread_id = id("thr");
     }
-    if let ThreadAction::Reply { id: reply, .. }
-    | ThreadAction::ImportSlackReply { id: reply, .. }
-    | ThreadAction::ImportConnectorReply { id: reply, .. } = &mut command.action
+    if let Some(reply) = reply_id_mut(&mut command.action)
         && reply.is_empty()
     {
         *reply = id("msg");

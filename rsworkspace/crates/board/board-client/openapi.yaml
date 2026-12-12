@@ -3329,6 +3329,14 @@ paths:
                         - complete
                     - type: object
                       properties:
+                        completeWithReply:
+                          title: complete_with_reply
+                          $ref: '#/components/schemas/trogonai.board.v1.CompleteWithReply'
+                      title: complete_with_reply
+                      required:
+                        - completeWithReply
+                    - type: object
+                      properties:
                         create:
                           title: create
                           $ref: '#/components/schemas/trogonai.board.v1.CreateTask'
@@ -3788,6 +3796,14 @@ paths:
                       title: complete
                       required:
                         - complete
+                    - type: object
+                      properties:
+                        completeWithReply:
+                          title: complete_with_reply
+                          $ref: '#/components/schemas/trogonai.board.v1.CompleteWithReply'
+                      title: complete_with_reply
+                      required:
+                        - completeWithReply
                     - type: object
                       properties:
                         create:
@@ -5258,6 +5274,14 @@ components:
                 - complete
             - type: object
               properties:
+                completeWithReply:
+                  title: complete_with_reply
+                  $ref: '#/components/schemas/trogonai.board.v1.CompleteWithReply'
+              title: complete_with_reply
+              required:
+                - completeWithReply
+            - type: object
+              properties:
                 create:
                   title: create
                   $ref: '#/components/schemas/trogonai.board.v1.CreateTask'
@@ -5458,6 +5482,21 @@ components:
           title: outputs
       title: CompleteTaskWithArtifactsRequest
       additionalProperties: false
+    trogonai.board.v1.CompleteWithReply:
+      type: object
+      properties:
+        epoch:
+          type:
+            - integer
+            - string
+          title: epoch
+          format: int64
+        markdown:
+          type: string
+          title: markdown
+      title: CompleteWithReply
+      additionalProperties: false
+      description: Atomically post a Markdown reply and complete the task under its live lease.
     trogonai.board.v1.ConnectorSourceBinding:
       type: object
       properties:

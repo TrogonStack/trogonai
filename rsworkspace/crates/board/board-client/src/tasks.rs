@@ -439,6 +439,23 @@ pub async fn complete(client: &BoardClient, board: &str, task: &HeldTask) -> Res
     .await
 }
 
+/// Publish the answer and complete its claim in a single thread append.
+pub async fn complete_with_reply(client: &BoardClient, board: &str, task: &HeldTask, text: &str) -> Result<()> {
+    let result = api::CompleteWithReply {
+        epoch: task.epoch(),
+        markdown: text.into(),
+        ..Default::default()
+    };
+    settle(
+        client,
+        board,
+        task,
+        "complete",
+        Action::CompleteWithReply(result.into()),
+    )
+    .await
+}
+
 pub async fn fail(client: &BoardClient, board: &str, task: &HeldTask, reason: String) -> Result<()> {
     let fail = api::Fail {
         epoch: task.epoch(),

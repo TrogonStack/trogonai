@@ -143,6 +143,11 @@ pub enum TaskCommand {
     Complete {
         epoch: u64,
     },
+    CompleteWithReply {
+        epoch: u64,
+        id: String,
+        markdown: String,
+    },
     FinishReview {
         epoch: u64,
         accepted: bool,
@@ -750,7 +755,9 @@ impl TaskExt for Task {
                 require_lease(self, actor, *epoch, now_ms, token_hash)?;
                 released_event()
             }
-            TaskCommand::Complete { epoch } | TaskCommand::FinishReview { epoch, .. } => {
+            TaskCommand::Complete { epoch }
+            | TaskCommand::CompleteWithReply { epoch, .. }
+            | TaskCommand::FinishReview { epoch, .. } => {
                 require_lease(self, actor, *epoch, now_ms, token_hash)?;
                 completed_event()
             }

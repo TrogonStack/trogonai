@@ -881,7 +881,10 @@ impl Store {
             anyhow::ensure!(denied.is_empty(), AccessError::Denied);
         }
         if let ThreadAction::Task {
-            command: command @ (TaskCommand::Complete { .. } | TaskCommand::FinishReview { .. }),
+            command:
+                command @ (TaskCommand::Complete { .. }
+                | TaskCommand::CompleteWithReply { .. }
+                | TaskCommand::FinishReview { .. }),
             ..
         } = &action
         {
@@ -899,6 +902,7 @@ impl Store {
             &action,
             ThreadAction::Task {
                 command: TaskCommand::Complete { .. }
+                    | TaskCommand::CompleteWithReply { .. }
                     | TaskCommand::FinishReview { .. }
                     | TaskCommand::Fail { .. }
                     | TaskCommand::Cancel
