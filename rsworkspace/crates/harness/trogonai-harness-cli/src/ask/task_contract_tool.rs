@@ -96,6 +96,7 @@ impl TaskContractTool {
                 input_schema: schema(),
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             slot,
             checker_for,

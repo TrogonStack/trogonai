@@ -44,3 +44,7 @@ board-runtime = { workspace = true, features = ["test-support"] }
 board-server = { workspace = true }
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["signal", "test-support"] }
+
+# The watchdog removes this crate's test containers when a test run is killed; it builds only on Unix.
+[target.'cfg(unix)'.dev-dependencies]
+testcontainers-modules = { workspace = true, features = ["watchdog"] }

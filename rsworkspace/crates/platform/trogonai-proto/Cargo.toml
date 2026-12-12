@@ -45,6 +45,9 @@ model-access = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:ser
 # writer to name that type and the agent, tenant and project identifiers.
 audit = ["policy"]
 key-custody = ["audit"]
+# Generated ADR 0083 sealed-content envelope. DekWrap's KeyRef also requires
+# the key-custody types.
+sealing = ["key-custody"]
 # Generated types for the secrets exchange contract (trogonai.secrets.exchange.v1alpha1)
 # that the release path serves. Types only, like `policy`. A release request names its
 # destination by `EgressHost` and its correlation by `AuditCorrelationId`, so it enables

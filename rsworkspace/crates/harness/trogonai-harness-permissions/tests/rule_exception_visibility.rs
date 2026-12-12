@@ -17,6 +17,7 @@ fn spec(name: &str) -> ToolSpec {
         input_schema: serde_json::json!({}),
         permission_target: PermissionTarget::default(),
         risk: ToolRisk::ReadOnly,
+        permission_category: None,
     }
 }
 

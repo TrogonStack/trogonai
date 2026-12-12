@@ -7,9 +7,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures_executor::block_on;
+use trogonai_harness_contracts::mutation::MutationInput;
 use trogonai_harness_contracts::{
-    CapturedCommandHost, PermissionMode, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk,
-    ToolSpec,
+    CapturedCommandHost, FileMutationTool, PermissionMode, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome,
+    ToolRisk, ToolSpec,
 };
 use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
 use trogonai_harness_mcp::runtime::{
@@ -17,7 +18,7 @@ use trogonai_harness_mcp::runtime::{
     SearchResult, ToolSchemaResult, ValidationResult,
 };
 use trogonai_harness_permissions::command_effect::TargetOs;
-use trogonai_harness_permissions::target::{CallTarget, CallTargets, TargetRole, WorkspaceTargets};
+use trogonai_harness_permissions::target::{CallTarget, CallTargets, TargetError, TargetRole, WorkspaceTargets};
 use trogonai_harness_tooling::{
     AdvertisedDynamicTools, CallJudgement, CallTargetError, CommandHost, DynamicToolCatalog, NoDynamicTools, Registry,
 };
@@ -28,6 +29,7 @@ use trogonai_harness_workspace::{PathResolver, WorkspaceRoot};
 struct Declared {
     spec: ToolSpec,
     commands: bool,
+    edits: bool,
 }
 
 impl Declared {
@@ -39,13 +41,20 @@ impl Declared {
                 input_schema: serde_json::json!({}),
                 risk: ToolRisk::ReadOnly,
                 permission_target,
+                permission_category: None,
             },
             commands: false,
+            edits: false,
         }
     }
 
     const fn running_commands(mut self) -> Self {
         self.commands = true;
+        self
+    }
+
+    const fn editing_files(mut self) -> Self {
+        self.edits = true;
         self
     }
 }
@@ -67,6 +76,27 @@ impl Tool for Declared {
     fn captured_command_host(&self) -> CapturedCommandHost {
         CapturedCommandHost::Native
     }
+
+    fn file_mutation(&self) -> Option<&dyn FileMutationTool> {
+        self.edits.then_some(self as &dyn FileMutationTool)
+    }
+}
+
+impl FileMutationTool for Declared {
+    fn mutation_input(&self, arguments: &serde_json::Value) -> Result<MutationInput, ToolError> {
+        let text = |field: &str| {
+            arguments
+                .get(field)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| ToolError::InvalidArguments(format!("{field} is required")))
+        };
+        Ok(MutationInput::Edit {
+            path: text("path")?,
+            old_string: text("old_string")?,
+            new_string: text("new_string")?,
+        })
+    }
 }
 
 /// A protocol advertising one tool.
@@ -85,6 +115,8 @@ fn registry() -> Registry {
         Declared::new("run_command", PermissionTarget::CommandCwd).running_commands(),
         Declared::new("read_file", PermissionTarget::PathExisting),
         Declared::new("web_search", PermissionTarget::ToolName),
+        Declared::new("patch_file", PermissionTarget::PathExisting).editing_files(),
+        Declared::new("write_file", PermissionTarget::PathCreateParent),
     ] {
         registry
             .register(Arc::new(tool) as Arc<dyn Tool>)
@@ -176,6 +208,43 @@ fn for_live_authority(tool: &str, arguments: &serde_json::Value) -> Result<CallT
         dynamic: &NoDynamicTools,
     };
     block_on(judgement.live_authority_target(&name(tool), arguments))
+}
+
+fn patching() -> serde_json::Value {
+    serde_json::json!({ "path": "src/lib.rs", "old_string": "a", "new_string": "b" })
+}
+
+#[test]
+fn a_tool_declaring_a_change_under_another_name_is_judged_by_the_change_and_not_a_target() {
+    let refused = judged("patch_file", &patching()).expect_err("a declared change has no target");
+
+    assert!(
+        matches!(
+            &refused,
+            CallTargetError::Target(TargetError::TypedMutationRequired(tool)) if tool.as_str() == "patch_file"
+        ),
+        "{refused:?}"
+    );
+    let inherited =
+        for_live_authority("patch_file", &patching()).expect_err("nor does an inherited authority give one");
+    assert!(
+        matches!(
+            &inherited,
+            CallTargetError::Target(TargetError::TypedMutationRequired(_))
+        ),
+        "{inherited:?}"
+    );
+}
+
+#[test]
+fn a_tool_named_like_a_change_without_declaring_one_is_judged_by_its_path() {
+    let (one, _) = judged(
+        "write_file",
+        &serde_json::json!({ "path": "src/new.rs", "content": "fn main() {}" }),
+    )
+    .expect("an undeclared tool is judged by the path it names");
+
+    assert!(one.as_str().starts_with("/w/src"), "{}", one.as_str());
 }
 
 #[test]

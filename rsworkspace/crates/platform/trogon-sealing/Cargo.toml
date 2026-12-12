@@ -1,0 +1,26 @@
+[package]
+name = "trogon-sealing"
+version = "0.1.0"
+edition = "2024"
+description = "ADR 0083 whole-object sealing over generated sealed-content envelopes"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+aws-lc-rs = { workspace = true }
+buffa = { workspace = true }
+thiserror = { workspace = true }
+trogon-key-management = { workspace = true }
+trogonai-proto = { workspace = true, features = ["sealing"] }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+hex = { workspace = true }
+trogon-key-management = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["macros", "rt"] }

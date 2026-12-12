@@ -1089,6 +1089,7 @@ fn registry(
                 wit_tool::PermissionTarget::CommandCwd => trogonai_harness_contracts::PermissionTarget::CommandCwd,
                 wit_tool::PermissionTarget::Url => trogonai_harness_contracts::PermissionTarget::Url,
             },
+            permission_category: None,
         };
         #[allow(
             clippy::arc_with_non_send_sync,

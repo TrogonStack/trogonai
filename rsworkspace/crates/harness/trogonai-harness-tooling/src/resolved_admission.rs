@@ -1,6 +1,5 @@
 //! The whole ladder a call that is not a change to a file goes down.
 
-use trogonai_harness_contracts::mutation::is_mutation_tool;
 use trogonai_harness_contracts::{DenialReason, PermissionMode, RuleDecision};
 use trogonai_harness_host::trace_log;
 use trogonai_harness_permissions::classification::ReviewTurnContext;
@@ -134,8 +133,8 @@ impl ResolvedAdmission<'_> {
     ///
     /// # Errors
     ///
-    /// Returns [`ResolvedAdmissionError::FileMutationNotPrepared`] for a change
-    /// to a file, and [`ResolvedAdmissionError::Target`] when the call names
+    /// Returns [`ResolvedAdmissionError::FileMutationNotPrepared`] for a call
+    /// whose tool declares a change to a file, and [`ResolvedAdmissionError::Target`] when the call names
     /// something that cannot be resolved and the failure is neither a refusal
     /// nor something the model can be told about.
     pub async fn outcome<'mutation>(
@@ -144,10 +143,10 @@ impl ResolvedAdmission<'_> {
         arguments: &serde_json::Value,
         review_turn: Option<ReviewTurnContext<'_>>,
     ) -> Result<PermissionOutcome<'mutation>, ResolvedAdmissionError> {
-        if is_mutation_tool(call.name.as_str()) {
+        let registry = self.judgement.registry;
+        if registry.declares_file_mutation(&call.name) {
             return Err(ResolvedAdmissionError::FileMutationNotPrepared);
         }
-        let registry = self.judgement.registry;
         let admission = CallAdmission::of(registry, &call.name, arguments);
         let dynamic = !admission.is_registered() && self.judgement.dynamic.is_available(&call.name).await;
         let runs_command = admission.identity().is_command();
@@ -155,7 +154,7 @@ impl ResolvedAdmission<'_> {
             return Ok(ordinary_outcome(HumanApprovalProvenance::None));
         }
 
-        let tool = admission.identity().tool_name();
+        let tool = admission.identity();
         let kind = TargetKind::from(admission.identity().target());
         let targets = match self.judgement.targets(&call.name, arguments).await {
             Ok(targets) => targets,
@@ -191,14 +190,14 @@ impl ResolvedAdmission<'_> {
         let mut all_by_rule = true;
         let mut used_grant = false;
         for entry in policy_targets.iter() {
-            let matched = rule_for(self.rules, self.scope.primary(), &tool, &entry.target, kind);
+            let matched = rule_for(self.rules, self.scope.primary(), tool, &entry.target, kind);
             match matched.map_or(RuleDecision::None, PermissionRule::decision) {
                 RuleDecision::Deny => {
                     return Ok(PermissionOutcome::refused_by_rule(matched.map(PermissionRule::denying)));
                 }
                 RuleDecision::Allow => {}
                 RuleDecision::Ask => {
-                    if grants.allows(&tool, entry.target.as_str()) {
+                    if grants.allows(tool, entry.target.as_str()) {
                         used_grant = true;
                     } else {
                         configured_ask = true;
@@ -247,7 +246,7 @@ impl ResolvedAdmission<'_> {
                 vision,
             ));
         }
-        if grants.allows_all(&tool, policy_targets) {
+        if grants.allows_all(tool, policy_targets) {
             return Ok(bound_to_vision_paths(
                 self.decided(call, arguments, ShellAuthorizationSource::SessionGrant)
                     .await,

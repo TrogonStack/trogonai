@@ -89,6 +89,7 @@ fn a_request_advertising_read_file_has_file_read_access() {
         input_schema: serde_json::json!({}),
         risk: trogonai_harness_contracts::tool::ToolRisk::ReadOnly,
         permission_target: trogonai_harness_contracts::tool::PermissionTarget::default(),
+        permission_category: None,
     };
 
     assert_eq!(FileReadAccess::of(&[spec("read_file")]), FileReadAccess::Advertised);

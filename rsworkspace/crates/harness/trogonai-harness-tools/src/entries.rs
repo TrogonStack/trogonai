@@ -80,6 +80,7 @@ impl FileInfoTool {
                     .to_value(),
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::PathExisting,
+                permission_category: None,
             },
         }
     }

@@ -25,7 +25,7 @@ impl BoardCallers for Credentials {
 async fn expired_arrival_reaches_a_durable_rejection_while_the_source_peer_is_offline() -> Result<()> {
     let source_id = "brd-01jd0000000000000000000050";
     let destination_id = "brd-01jd0000000000000000000051";
-    let source_broker = Server::start().await;
+    let source_broker = Server::start_dedicated().await;
     let destination_broker = Server::start().await;
     let source_js = source_broker.jetstream().await;
     let destination_js = destination_broker.jetstream().await;
@@ -103,7 +103,9 @@ async fn expired_arrival_reaches_a_durable_rejection_while_the_source_peer_is_of
         1
     );
     drop(routed);
+    let source_address = source_broker.address();
     drop(source_broker);
+    assert!(!board_runtime::test_support::accepts_connections(&source_address).await);
     let restarted = Store::open(destination_js.clone())
         .await?
         .with_board_routes([(source_id.to_owned(), source_js)])?;

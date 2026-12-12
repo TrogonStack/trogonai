@@ -18,6 +18,7 @@ pub use commands::{
 pub mod data_plane;
 pub mod default_key;
 mod event_codec;
+pub mod files_generation;
 pub mod openbao_binding_validation;
 pub mod openbao_key_state;
 pub mod process;

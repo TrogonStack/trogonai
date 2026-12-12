@@ -42,6 +42,7 @@ fn empty_error_results_become_meaningful_provider_text() {
             input_schema: serde_json::json!({"type":"object"}),
             risk: ToolRisk::ReadOnly,
             permission_target: PermissionTarget::ToolName,
+            permission_category: None,
         })))
         .unwrap();
     let dispatcher = Dispatcher::new(registry, Arc::new(AllowAll));

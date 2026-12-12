@@ -74,6 +74,7 @@ fn a_rerun_repeats_only_a_call_known_to_be_safe_to_run_twice() {
                 input_schema: serde_json::json!({"type": "object"}),
                 risk: trogonai_harness_contracts::ToolRisk::Reversible,
                 permission_target: trogonai_harness_contracts::PermissionTarget::default(),
+                permission_category: None,
             },
             replay,
             command_reads_only,

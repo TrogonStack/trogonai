@@ -12,7 +12,7 @@
 
 use std::fmt::Write as _;
 
-use trogonai_harness_contracts::mutation::{Preimage, is_mutation_tool};
+use trogonai_harness_contracts::mutation::Preimage;
 use trogonai_harness_permissions::target::CallTargets;
 use trogonai_harness_permissions::{DisplayIdentity, IdentityError, RuleIdentity, RuleKey, RuleKind};
 use trogonai_harness_types::{ContentHash, ToolCall};
@@ -171,13 +171,6 @@ fn short_digest(hash: &ContentHash) -> String {
 /// Why a call could not be keyed.
 #[derive(Debug, thiserror::Error)]
 pub enum CallIdentityError {
-    /// A change to a file is keyed by the change, not by the call.
-    ///
-    /// An answer about a write covers what was in the file and what would be, and neither is
-    /// knowable from the call alone, so keying one here would remember the answer under a
-    /// question nobody was asked.
-    #[error("a file mutation is keyed by its prepared change, not by its call")]
-    PreparedFileMutationRequired,
     /// The fields do not fit what a rule may be keyed by.
     #[error(transparent)]
     Identity(#[from] IdentityError),
@@ -197,15 +190,18 @@ pub enum CallSubject<'a> {
 /// Here they are handed in, because deriving either needs a registry, a shell and a sandbox the
 /// identity has no business reaching for.
 ///
+/// Whether the call is a change to a file is not something its name can say, so it is not asked
+/// here either: a call whose tool declares a file mutation is keyed by its prepared change with
+/// [`file_mutation_rule_key`], and a caller only reaches for this key once the registry has said
+/// the tool declares none. Such a call has no subject to hand in anyway, because
+/// [`CallJudgement::targets`](crate::call_target::CallJudgement::targets) refuses to reduce it
+/// to targets.
+///
 /// # Errors
 ///
-/// Returns [`CallIdentityError::PreparedFileMutationRequired`] for a change to a
-/// file, and [`CallIdentityError::Identity`] when the fields do not fit what a
+/// Returns [`CallIdentityError::Identity`] when the fields do not fit what a
 /// rule may be keyed by.
 pub fn call_rule_key(call: &ToolCall, subject: CallSubject<'_>) -> Result<RuleKey, CallIdentityError> {
-    if is_mutation_tool(call.name.as_str()) {
-        return Err(CallIdentityError::PreparedFileMutationRequired);
-    }
     let mut canonical = Vec::new();
     field(&mut canonical, CALL_IDENTITY_VERSION);
     let kind = match subject {

@@ -47,6 +47,7 @@ fn spec(name: &str) -> ToolSpec {
         input_schema: serde_json::json!({}),
         permission_target: trogonai_harness_contracts::PermissionTarget::ToolName,
         risk: trogonai_harness_contracts::ToolRisk::ReadOnly,
+        permission_category: None,
     }
 }
 

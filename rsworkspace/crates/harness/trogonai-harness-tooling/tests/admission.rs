@@ -8,17 +8,19 @@
 //! costs a person a prompt to answer, and answering prompts that do not matter
 //! is how people learn to approve without reading.
 //!
-//! The count of consultations is the other half. A call that writes is put to
-//! the gate a second time and a call that reads is not, so a gate observing how
-//! often it was asked observes the whole rule.
+//! The count of consultations is the other half. A call whose tool declares a
+//! change to a file is put to the gate a second time and any other call is not,
+//! whatever either is called, so a gate observing how often it was asked
+//! observes the whole rule.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
+use trogonai_harness_contracts::mutation::MutationInput;
 use trogonai_harness_contracts::{
-    DenialReason, PermissionDecision, PermissionGate, PermissionMode, PermissionTarget, Tool, ToolAdvertisement,
-    ToolContext, ToolError, ToolOutcome, ToolRisk, ToolSpec, denial_reason, is_permission_denied,
+    DenialReason, FileMutationTool, PermissionDecision, PermissionGate, PermissionMode, PermissionTarget, Tool,
+    ToolAdvertisement, ToolContext, ToolError, ToolOutcome, ToolRisk, ToolSpec, denial_reason, is_permission_denied,
 };
 use trogonai_harness_host::Host;
 use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
@@ -31,6 +33,7 @@ struct Probe {
     spec: ToolSpec,
     available: bool,
     rejects: Option<String>,
+    changes_a_file: bool,
     ran: Arc<AtomicUsize>,
 }
 
@@ -43,9 +46,11 @@ impl Probe {
                 input_schema: serde_json::json!({}),
                 permission_target: PermissionTarget::ToolName,
                 risk: ToolRisk::ReadOnly,
+                permission_category: None,
             },
             available: true,
             rejects: None,
+            changes_a_file: false,
             ran: Arc::clone(ran),
         }
     }
@@ -62,6 +67,11 @@ impl Probe {
 
     fn named(mut self, name: &str) -> Self {
         self.spec.name = ToolName::new(name).expect("static tool name");
+        self
+    }
+
+    fn changing_a_file(mut self) -> Self {
+        self.changes_a_file = true;
         self
     }
 
@@ -94,6 +104,19 @@ impl Tool for Probe {
             Some(reason) => Err(reason.clone()),
             None => Ok(()),
         }
+    }
+
+    fn file_mutation(&self) -> Option<&dyn FileMutationTool> {
+        self.changes_a_file.then_some(self as &dyn FileMutationTool)
+    }
+}
+
+impl FileMutationTool for Probe {
+    fn mutation_input(&self, _arguments: &serde_json::Value) -> Result<MutationInput, ToolError> {
+        Ok(MutationInput::Write {
+            path: "notes.md".to_owned(),
+            content: String::new(),
+        })
     }
 }
 
@@ -322,13 +345,23 @@ struct StagedHarness {
 }
 
 impl StagedHarness {
+    /// A tool that declares no change to a file, whatever it is called.
     fn over(name: &str, admission: PermissionDecision, execution: PermissionDecision) -> Self {
         let ran = Arc::new(AtomicUsize::new(0));
+        Self::serving(Probe::new(&ran).named(name), admission, execution)
+    }
+
+    /// A tool that declares a change to a file, whatever it is called.
+    fn changing(name: &str, admission: PermissionDecision, execution: PermissionDecision) -> Self {
+        let ran = Arc::new(AtomicUsize::new(0));
+        Self::serving(Probe::new(&ran).named(name).changing_a_file(), admission, execution)
+    }
+
+    fn serving(probe: Probe, admission: PermissionDecision, execution: PermissionDecision) -> Self {
+        let name = probe.spec.name.as_str().to_owned();
         let admissions = Arc::new(AtomicUsize::new(0));
         let executions = Arc::new(AtomicUsize::new(0));
-        let registry = Registry::new()
-            .with(Probe::new(&ran).named(name).registered())
-            .expect("registered");
+        let registry = Registry::new().with(probe.registered()).expect("registered");
         Self {
             dispatcher: Dispatcher::new(
                 registry,
@@ -340,7 +373,7 @@ impl StagedHarness {
                 }),
             ),
             context: context(),
-            name: name.to_owned(),
+            name,
             admissions,
             executions,
         }
@@ -367,7 +400,7 @@ fn refusal(admission: Admission<'_>) -> (ToolStatus, String) {
 
 #[test]
 fn a_call_that_writes_is_asked_about_a_second_time_before_it_is_admitted() {
-    let harness = StagedHarness::over(
+    let harness = StagedHarness::changing(
         "write_file",
         PermissionDecision::allow("the rules permit it"),
         PermissionDecision::allow("the file is still what it was"),
@@ -378,6 +411,34 @@ fn a_call_that_writes_is_asked_about_a_second_time_before_it_is_admitted() {
         "both answers were yes"
     );
     assert_eq!(harness.counts(), (1, 1));
+}
+
+#[test]
+fn a_tool_declaring_a_change_under_another_name_is_asked_about_a_second_time() {
+    let harness = StagedHarness::changing(
+        "patch_file",
+        PermissionDecision::allow("the rules permit it"),
+        PermissionDecision::allow("the file is still what it was"),
+    );
+
+    assert!(matches!(harness.admit(), Admission::Admitted(_)));
+    assert_eq!(
+        harness.counts(),
+        (1, 1),
+        "the declaration, not the name, makes the call a change to a file"
+    );
+}
+
+#[test]
+fn a_tool_named_like_a_change_without_declaring_one_is_asked_about_once() {
+    let harness = StagedHarness::over(
+        "write_file",
+        PermissionDecision::allow("the rules permit it"),
+        PermissionDecision::policy_denied("must not be asked"),
+    );
+
+    assert!(matches!(harness.admit(), Admission::Admitted(_)));
+    assert_eq!(harness.counts(), (1, 0), "a name alone changes no file");
 }
 
 #[test]
@@ -398,7 +459,7 @@ fn a_call_that_only_reads_is_asked_about_once() {
 
 #[test]
 fn a_write_the_gate_admits_and_then_refuses_does_not_run() {
-    let harness = StagedHarness::over(
+    let harness = StagedHarness::changing(
         "write_file",
         PermissionDecision::allow("the rules permit it"),
         PermissionDecision::policy_denied("the file changed underneath the approval"),
@@ -413,7 +474,7 @@ fn a_write_the_gate_admits_and_then_refuses_does_not_run() {
 
 #[test]
 fn an_unanswered_prompt_at_the_second_question_is_refused_like_one_at_the_first() {
-    let harness = StagedHarness::over(
+    let harness = StagedHarness::changing(
         "write_file",
         PermissionDecision::allow("the rules permit it"),
         PermissionDecision::Ask {
@@ -438,7 +499,7 @@ fn the_kind_of_refusal_survives_into_the_body_the_model_reads() {
     // A person saying no and a rule saying no are different facts, and the model
     // is expected to act differently on them: one is worth explaining back, the
     // other is worth working around. Collapsing both into one body loses that.
-    let harness = StagedHarness::over(
+    let harness = StagedHarness::changing(
         "write_file",
         PermissionDecision::Deny {
             reason: "you said no".to_owned(),
@@ -463,7 +524,7 @@ fn the_kind_of_refusal_survives_into_the_body_the_model_reads() {
 
 #[test]
 fn a_write_refused_at_the_first_question_is_never_put_to_the_second() {
-    let harness = StagedHarness::over(
+    let harness = StagedHarness::changing(
         "write_file",
         PermissionDecision::policy_denied("a rule forbids this path"),
         PermissionDecision::allow("must not be asked"),

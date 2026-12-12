@@ -15,7 +15,7 @@ use std::borrow::Cow;
 
 use trogonai_harness_contracts::DenialReason;
 use trogonai_harness_contracts::failure::FieldCorrection;
-use trogonai_harness_contracts::mutation::{is_mutation_tool, result_is_noop};
+use trogonai_harness_contracts::mutation::result_is_noop;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::trace_log;
 use trogonai_harness_text::diff::{DiffEntryPayload, PreviewSummary};
@@ -903,9 +903,10 @@ pub fn failure_status_detail<'result>(
     result: &'result ToolExecutionResult,
     safe_result: &'result str,
     advertised_dynamic_tool_names: &[ToolName],
+    declares_file_mutation: bool,
 ) -> Option<Cow<'result, str>> {
     if let Some(detail) = result.status_detail.as_deref() {
-        let actionable = actionable_preflight_cause(call, detail, safe_result);
+        let actionable = actionable_preflight_cause(call, detail, safe_result, declares_file_mutation);
         let masked = mask_secrets(actionable).into_string();
         let encoded = ProseDisplay::encode(&masked, MAX_FAILURE_DETAIL_BYTES).into_string();
         if !encoded.is_empty() {
@@ -929,8 +930,9 @@ fn actionable_preflight_cause<'result>(
     call: &ToolCall,
     detail: &'result str,
     safe_result: &'result str,
+    declares_file_mutation: bool,
 ) -> &'result str {
-    if detail != PREFLIGHT_FAILED || !is_mutation_tool(call.name.as_str()) {
+    if detail != PREFLIGHT_FAILED || !declares_file_mutation {
         return detail;
     }
     let Some(cause) = safe_result
@@ -1630,7 +1632,7 @@ fn executed_success_line(
     file_display_path: Option<&str>,
     result: &ToolExecutionResult,
 ) -> String {
-    if result_is_noop(call.name.as_str(), &result.model_output) {
+    if context.registry.declares_file_mutation(&call.name) && result_is_noop(&result.model_output) {
         return result.model_output.clone();
     }
     context
@@ -1657,7 +1659,13 @@ fn executed_failure_line(
         let plural = if count == 1 { "" } else { "s" };
         return format!("{base} · {count} invalid field{plural}");
     }
-    let Some(detail) = failure_status_detail(call, result, safe_result, context.advertised_dynamic_tool_names) else {
+    let Some(detail) = failure_status_detail(
+        call,
+        result,
+        safe_result,
+        context.advertised_dynamic_tool_names,
+        context.registry.declares_file_mutation(&call.name),
+    ) else {
         return base;
     };
     if detail.is_empty() {

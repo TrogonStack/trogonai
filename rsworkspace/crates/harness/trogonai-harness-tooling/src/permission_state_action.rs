@@ -20,7 +20,6 @@
 //! would key a change under an answer that was given about a different one.
 
 use trogonai_harness_contracts::PermissionMode;
-use trogonai_harness_contracts::mutation::is_mutation_tool;
 use trogonai_harness_host::DirectoryTree;
 use trogonai_harness_permissions::grant::SessionGrants;
 use trogonai_harness_permissions::mutation::FileTargetPreparer;
@@ -104,7 +103,7 @@ pub async fn prepare_permission_state_action(
     call: &ToolCall,
     arguments: &serde_json::Value,
 ) -> Result<PermissionStateAction, PermissionStateError> {
-    if !is_mutation_tool(call.name.as_str()) {
+    if !judgement.registry.declares_file_mutation(&call.name) {
         return call_action(judgement, call, arguments).await;
     }
     mutation_action(judgement, subject, call).await

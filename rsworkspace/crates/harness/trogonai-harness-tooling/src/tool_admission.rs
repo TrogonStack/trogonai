@@ -1,12 +1,13 @@
 //! What admission asks about a call before any rule or person is consulted.
 
-use trogonai_harness_contracts::{ApprovalPolicy, PermissionTarget};
+use trogonai_harness_contracts::{ApprovalPolicy, PermissionName, PermissionSubject, PermissionTarget};
 use trogonai_harness_types::ToolName;
 
 use crate::registry::Registry;
 
 mod constants;
 pub use constants::RUN_COMMAND_TOOL;
+use constants::RUN_COMMAND_TOOL_NAME;
 
 /// Who the permission rules are asked about, for one call.
 ///
@@ -23,6 +24,8 @@ pub enum CallPermissionIdentity {
         name: ToolName,
         /// What the rules are matched against.
         target: PermissionTarget,
+        /// The permission category the tool declares, when its name does not decide it.
+        category: Option<PermissionName>,
     },
 }
 
@@ -40,24 +43,24 @@ impl CallPermissionIdentity {
             return Self::Named {
                 name: name.clone(),
                 target: PermissionTarget::default(),
+                category: None,
             };
         };
         if tool.uses_command_authority(arguments) {
             return Self::Command;
         }
+        let spec = tool.spec();
         Self::Named {
             name: name.clone(),
-            target: tool.spec().permission_target,
+            target: spec.permission_target,
+            category: spec.permission_category.clone(),
         }
     }
 
     /// The tool name the rules are read under.
     #[must_use]
     pub fn tool_name(&self) -> ToolName {
-        match self {
-            Self::Command => const { ToolName::from_static(RUN_COMMAND_TOOL) },
-            Self::Named { name, .. } => name.clone(),
-        }
+        self.subject_name().clone()
     }
 
     /// What the rules are matched against.
@@ -73,6 +76,22 @@ impl CallPermissionIdentity {
     #[must_use]
     pub const fn is_command(&self) -> bool {
         matches!(self, Self::Command)
+    }
+}
+
+impl PermissionSubject for CallPermissionIdentity {
+    fn subject_name(&self) -> &ToolName {
+        match self {
+            Self::Command => &RUN_COMMAND_TOOL_NAME,
+            Self::Named { name, .. } => name,
+        }
+    }
+
+    fn declared_permission(&self) -> Option<&PermissionName> {
+        match self {
+            Self::Command => None,
+            Self::Named { category, .. } => category.as_ref(),
+        }
     }
 }
 

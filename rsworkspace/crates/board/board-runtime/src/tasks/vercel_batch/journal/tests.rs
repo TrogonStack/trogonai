@@ -54,7 +54,14 @@ async fn seed_staged_journal(store: &Store, subject: &str, actor: &str, records:
 }
 
 async fn start() -> Result<(Server, Store, Caller)> {
-    let server = Server::start().await;
+    start_on(Server::start().await).await
+}
+
+async fn start_restartable() -> Result<(Server, Store, Caller)> {
+    start_on(Server::start_restartable().await).await
+}
+
+async fn start_on(server: Server) -> Result<(Server, Store, Caller)> {
     let store = Store::open(server.jetstream().await).await?;
     let caller = Caller {
         profile_details: None,
@@ -101,7 +108,7 @@ fn batch(id: Option<&str>, request: &str) -> Result<VercelBatch> {
 
 #[tokio::test]
 async fn unkeyed_task_batch_recovers_after_one_thread_and_broker_restart() -> Result<()> {
-    let (server, store, caller) = start().await?;
+    let (server, store, caller) = start_restartable().await?;
     let subject = store
         .accept_vercel_batch(BOARD, &caller, batch(None, "unkeyed")?)
         .await?;

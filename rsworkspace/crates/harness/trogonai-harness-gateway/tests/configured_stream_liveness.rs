@@ -295,6 +295,7 @@ fn configured_tool_id_name_and_argument_fragments_arrive_before_completion() {
         input_schema: serde_json::json!({"type":"object"}),
         risk: ToolRisk::ReadOnly,
         permission_target: Default::default(),
+        permission_category: None,
     });
     let mut events = futures_executor::block_on(provider.stream(input)).expect("accepted");
     let observed = futures_executor::block_on(async move {

@@ -60,7 +60,7 @@ async fn grant(store: &Store, owner: &Caller, target: &Caller, pattern: &str) ->
 
 #[tokio::test]
 async fn only_admitted_uploaders_and_unrestricted_readers_can_fetch_unattached_bytes() -> anyhow::Result<()> {
-    let server = common::Server::start().await;
+    let server = common::Server::start_restartable().await;
     let store = Store::open(server.jetstream().await).await?;
     let owner = person("owner");
     let reader = person("reader");
@@ -199,7 +199,7 @@ async fn direct_upload_publication_survives_restart_and_capabilities_expire() ->
 }
 
 async fn publish_and_expire() -> anyhow::Result<()> {
-    let server = common::Server::start().await;
+    let server = common::Server::start_restartable().await;
     let store = Store::open(server.jetstream().await).await?;
     let owner = person("owner");
     store
