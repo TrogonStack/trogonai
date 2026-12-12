@@ -942,8 +942,6 @@ pub mod variable_type {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::variable_type::Kind;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::variable_type::Kind as KindView;
 }
 /// Bounds are inclusive; absent bounds add no restriction. Length counts Unicode
 /// scalar values, without normalization. Allowed values use exact string equality;

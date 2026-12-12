@@ -1012,10 +1012,6 @@ pub mod quota_failure {
         from_json: ::buffa::type_registry::any_from_json::<Violation>,
         is_wkt: false,
     };
-    #[doc(inline)]
-    pub use super::__buffa::view::quota_failure::ViolationView;
-    #[doc(inline)]
-    pub use super::__buffa::view::quota_failure::ViolationOwnedView;
 }
 /// Describes what preconditions have failed.
 ///
@@ -1322,10 +1318,6 @@ pub mod precondition_failure {
         from_json: ::buffa::type_registry::any_from_json::<Violation>,
         is_wkt: false,
     };
-    #[doc(inline)]
-    pub use super::__buffa::view::precondition_failure::ViolationView;
-    #[doc(inline)]
-    pub use super::__buffa::view::precondition_failure::ViolationOwnedView;
 }
 /// Describes violations in a client request. This error type focuses on the
 /// syntactic aspects of the request.
@@ -1708,10 +1700,6 @@ pub mod bad_request {
         from_json: ::buffa::type_registry::any_from_json::<FieldViolation>,
         is_wkt: false,
     };
-    #[doc(inline)]
-    pub use super::__buffa::view::bad_request::FieldViolationView;
-    #[doc(inline)]
-    pub use super::__buffa::view::bad_request::FieldViolationOwnedView;
 }
 /// Contains metadata about the request that clients can attach when filing a bug
 /// or providing other forms of feedback.
@@ -2325,10 +2313,6 @@ pub mod help {
         from_json: ::buffa::type_registry::any_from_json::<Link>,
         is_wkt: false,
     };
-    #[doc(inline)]
-    pub use super::__buffa::view::help::LinkView;
-    #[doc(inline)]
-    pub use super::__buffa::view::help::LinkOwnedView;
 }
 /// Provides a localized error message that is safe to return to the user
 /// which can be attached to an RPC error.

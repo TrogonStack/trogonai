@@ -15,11 +15,6 @@ include!("trogonai.board.board.state.v1.state.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.board.state.v1.state.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__BOARD_STATE_SNAPSHOT_JSON_ANY);
@@ -30,29 +25,5 @@ pub mod __buffa {
         reg.register_json_any(super::__CONNECTOR_SOURCE_ENTRY_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::BoardStateSnapshotView;
-#[doc(inline)]
-pub use self::__buffa::view::BoardStateSnapshotOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GrantEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::GrantEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GrantBundleEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::GrantBundleEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::WatcherEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::WatcherEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectorSyncEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectorSyncEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectorSourceEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::ConnectorSourceEntryOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

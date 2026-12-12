@@ -397,6 +397,4 @@ pub mod access_expiry {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::access_expiry::Evidence;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::access_expiry::Evidence as EvidenceView;
 }

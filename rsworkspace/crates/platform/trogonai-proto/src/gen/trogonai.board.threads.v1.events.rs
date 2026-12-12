@@ -3901,8 +3901,6 @@ pub mod thread_change {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::thread_change::Change;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::thread_change::Change as ChangeView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -6575,8 +6573,6 @@ pub mod task_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::task_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::task_event::Event as EventView;
 }
 /// Accepted task batches retain the caller's order while their threads are materialized.
 #[derive(Clone, PartialEq, Default)]

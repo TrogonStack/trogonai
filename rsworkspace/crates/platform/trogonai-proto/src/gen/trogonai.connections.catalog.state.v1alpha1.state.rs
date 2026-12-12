@@ -264,8 +264,6 @@ pub mod state {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::state::State;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::state::State as StateView;
 }
 /// The resource parent, definition bytes and digest are copied from genesis
 /// and never change; only standing moves, Published to Deprecated and

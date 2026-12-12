@@ -878,8 +878,6 @@ pub mod attempt_outcome {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::attempt_outcome::Kind;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::attempt_outcome::Kind as KindView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

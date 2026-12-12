@@ -748,8 +748,6 @@ pub mod resolve_for_trusted_use_request {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::resolve_for_trusted_use_request::Authorization;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::resolve_for_trusted_use_request::Authorization as AuthorizationView;
 }
 /// The open attempt and the exact stage it owns. Custody derives the stage
 /// SecretRef from this receipt and verifies attempt ownership before reading it.
@@ -1389,6 +1387,4 @@ pub mod resolve_for_trusted_use_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::resolve_for_trusted_use_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::resolve_for_trusted_use_response::Result as ResultView;
 }

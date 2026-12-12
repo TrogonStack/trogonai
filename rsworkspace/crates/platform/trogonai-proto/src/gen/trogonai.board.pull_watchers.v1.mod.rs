@@ -15,16 +15,6 @@ include!("trogonai.board.pull_watchers.v1.events.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.pull_watchers.v1.events.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.board.pull_watchers.v1.events.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -52,77 +42,5 @@ pub mod __buffa {
         reg.register_json_any(super::__INBOX_CHANGE_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::PullWatcherEventView;
-#[doc(inline)]
-pub use self::__buffa::view::PullWatcherEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RegisteredView;
-#[doc(inline)]
-pub use self::__buffa::view::RegisteredOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RegistrationView;
-#[doc(inline)]
-pub use self::__buffa::view::RegistrationOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::WatchDefinitionView;
-#[doc(inline)]
-pub use self::__buffa::view::WatchDefinitionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SyncRegistrationView;
-#[doc(inline)]
-pub use self::__buffa::view::SyncRegistrationOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::VercelWakeTargetView;
-#[doc(inline)]
-pub use self::__buffa::view::VercelWakeTargetOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScannedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScannedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::MatchSourceView;
-#[doc(inline)]
-pub use self::__buffa::view::MatchSourceOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::LeaseView;
-#[doc(inline)]
-pub use self::__buffa::view::LeaseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PendingMatchView;
-#[doc(inline)]
-pub use self::__buffa::view::PendingMatchOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::MatchesChangedView;
-#[doc(inline)]
-pub use self::__buffa::view::MatchesChangedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::MatchChangeView;
-#[doc(inline)]
-pub use self::__buffa::view::MatchChangeOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::WakeReservedView;
-#[doc(inline)]
-pub use self::__buffa::view::WakeReservedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::InboxReceivedView;
-#[doc(inline)]
-pub use self::__buffa::view::InboxReceivedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::InboxEventView;
-#[doc(inline)]
-pub use self::__buffa::view::InboxEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PendingInboxView;
-#[doc(inline)]
-pub use self::__buffa::view::PendingInboxOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::InboxChangedView;
-#[doc(inline)]
-pub use self::__buffa::view::InboxChangedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::InboxChangeView;
-#[doc(inline)]
-pub use self::__buffa::view::InboxChangeOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

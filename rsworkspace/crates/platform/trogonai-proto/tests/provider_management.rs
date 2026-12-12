@@ -1,6 +1,6 @@
 #![cfg(feature = "model-access")]
 
-use buffa::{HasMessageView, Message, MessageField, MessageView, ViewEncode};
+use buffa::{Message, MessageField};
 use trogonai_proto::agents::agents::v1alpha1::Digest;
 use trogonai_proto::connections::types::v1alpha1::{
     ConnectionId, ConnectionRef, ConnectorId, ConnectorReleaseId, ConnectorReleaseParent, ConnectorReleaseRef,
@@ -88,9 +88,7 @@ fn opaque_artifact_relays_future_payload_bytes_that_the_typed_decoder_discards()
     assert_eq!(relayed.required_features, original.required_features);
     assert_eq!(relayed.try_encode_to_vec()?, wire);
 
-    let view = ProviderConfigurationArtifact::decode_view(&wire)?;
-    assert_eq!(view.to_owned_message()?, original);
-    assert_eq!(view.try_encode_to_vec()?, wire);
+    assert_eq!(relayed, original);
     Ok(())
 }
 
@@ -228,9 +226,6 @@ fn managed_oauth_drafts_and_typed_connection_references_roundtrip_owned_views_an
         let wire = original.try_encode_to_vec()?;
         let owned = ProviderConfigurationSpecification::decode_from_slice(&wire)?;
         assert_eq!(owned, original);
-        let view = ProviderConfigurationSpecification::decode_view(&wire)?;
-        assert_eq!(view.to_owned_message()?, original);
-        assert_eq!(view.try_encode_to_vec()?, wire);
 
         let json = serde_json::to_value(&owned)?;
         let managed = &json["authentication"]["managedOauth2"];

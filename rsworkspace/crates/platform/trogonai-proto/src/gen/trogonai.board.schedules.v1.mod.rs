@@ -16,18 +16,6 @@ include!("trogonai.board.schedules.v1.events.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.schedules.v1.values.__view.rs");
-        include!("trogonai.board.schedules.v1.events.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.board.schedules.v1.values.__view_oneof.rs");
-            include!("trogonai.board.schedules.v1.events.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -65,85 +53,5 @@ pub mod __buffa {
         reg.register_json_any(super::__ACCESS_REVOKED_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleTargetView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleTargetOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleSpecView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleSpecOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleLabelView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleLabelOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleContentView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleContentOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleBlockView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleBlockOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleAttachmentView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleAttachmentOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ActorProfileView;
-#[doc(inline)]
-pub use self::__buffa::view::ActorProfileOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GrantScopeView;
-#[doc(inline)]
-pub use self::__buffa::view::GrantScopeOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GrantScopeEntryView;
-#[doc(inline)]
-pub use self::__buffa::view::GrantScopeEntryOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::VercelScheduleView;
-#[doc(inline)]
-pub use self::__buffa::view::VercelScheduleOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleCancellationView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleCancellationOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleStatusView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleStatusOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleViewView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleViewOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleEventView;
-#[doc(inline)]
-pub use self::__buffa::view::ScheduleEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CreatedView;
-#[doc(inline)]
-pub use self::__buffa::view::CreatedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::StartedView;
-#[doc(inline)]
-pub use self::__buffa::view::StartedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DeliveredView;
-#[doc(inline)]
-pub use self::__buffa::view::DeliveredOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CanceledView;
-#[doc(inline)]
-pub use self::__buffa::view::CanceledOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::VercelCanceledView;
-#[doc(inline)]
-pub use self::__buffa::view::VercelCanceledOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AccessRevokedView;
-#[doc(inline)]
-pub use self::__buffa::view::AccessRevokedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

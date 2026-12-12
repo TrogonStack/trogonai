@@ -15,16 +15,6 @@ include!("trogonai.board.gateway_ingress.v1.events.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.board.gateway_ingress.v1.events.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.board.gateway_ingress.v1.events.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -49,65 +39,5 @@ pub mod __buffa {
         reg.register_json_any(super::__GATEWAY_POISON_LOCATED_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::ProviderIntegrationView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderIntegrationOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderLocationView;
-#[doc(inline)]
-pub use self::__buffa::view::ProviderLocationOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SlackChannelLocationView;
-#[doc(inline)]
-pub use self::__buffa::view::SlackChannelLocationOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GitHubRepositoryLocationView;
-#[doc(inline)]
-pub use self::__buffa::view::GitHubRepositoryLocationOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayBindingEventView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayBindingEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayLocationBoundView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayLocationBoundOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayLocationUnboundView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayLocationUnboundOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayIngressEventView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayIngressEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayDeliveryHeaderView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayDeliveryHeaderOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayPoisonRecordedView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayPoisonRecordedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayPoisonDismissedView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayPoisonDismissedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayPoisonReplayedView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayPoisonReplayedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayPoisonReplayFailedView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayPoisonReplayFailedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayPoisonExpiredView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayPoisonExpiredOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayPoisonLocatedView;
-#[doc(inline)]
-pub use self::__buffa::view::GatewayPoisonLocatedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

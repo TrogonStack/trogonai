@@ -710,8 +710,4 @@ pub mod provider_attempt {
     pub use super::__buffa::oneof::provider_attempt::Outcome;
     #[doc(inline)]
     pub use super::__buffa::oneof::provider_attempt::ProviderRequest;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::provider_attempt::Outcome as OutcomeView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::provider_attempt::ProviderRequest as ProviderRequestView;
 }

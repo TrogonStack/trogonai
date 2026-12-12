@@ -17,13 +17,6 @@ include!("trogonai.library.memories.v1alpha1.memory_kind.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.library.memories.v1alpha1.claim_check.__view.rs");
-        include!("trogonai.library.memories.v1alpha1.memory_id.__view.rs");
-        include!("trogonai.library.memories.v1alpha1.memory_kind.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__STORAGE_LOCATOR_JSON_ANY);
@@ -32,21 +25,5 @@ pub mod __buffa {
         reg.register_json_any(super::__MEMORY_KIND_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::StorageLocatorView;
-#[doc(inline)]
-pub use self::__buffa::view::StorageLocatorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ClaimCheckView;
-#[doc(inline)]
-pub use self::__buffa::view::ClaimCheckOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::MemoryIdView;
-#[doc(inline)]
-pub use self::__buffa::view::MemoryIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::MemoryKindView;
-#[doc(inline)]
-pub use self::__buffa::view::MemoryKindOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

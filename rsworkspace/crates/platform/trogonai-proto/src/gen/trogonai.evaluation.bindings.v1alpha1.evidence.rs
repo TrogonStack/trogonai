@@ -676,6 +676,4 @@ pub mod evidence_request {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::evidence_request::Request;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::evidence_request::Request as RequestView;
 }

@@ -618,8 +618,6 @@ pub mod form_element {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::form_element::Element;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::form_element::Element as ElementView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -1332,8 +1330,6 @@ pub mod form_input {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::form_input::Input;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::form_input::Input as InputView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -2329,8 +2325,6 @@ pub mod form_answer {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::form_answer::Answer;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::form_answer::Answer as AnswerView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

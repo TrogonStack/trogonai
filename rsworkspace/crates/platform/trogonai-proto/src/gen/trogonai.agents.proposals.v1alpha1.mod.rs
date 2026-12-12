@@ -15,20 +15,6 @@ include!("trogonai.agents.proposals.v1alpha1.configuration_difference.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!(
-            "trogonai.agents.proposals.v1alpha1.configuration_difference.__view.rs"
-        );
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!(
-                "trogonai.agents.proposals.v1alpha1.configuration_difference.__view_oneof.rs"
-            );
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -49,41 +35,5 @@ pub mod __buffa {
         reg.register_json_any(super::__DESCRIPTION_DIFFERENCE_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::VerifiedConfigurationDifferenceView;
-#[doc(inline)]
-pub use self::__buffa::view::VerifiedConfigurationDifferenceOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ConfigurationChangeView;
-#[doc(inline)]
-pub use self::__buffa::view::ConfigurationChangeOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RuntimeDifferenceView;
-#[doc(inline)]
-pub use self::__buffa::view::RuntimeDifferenceOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RuntimeSettingsDifferenceView;
-#[doc(inline)]
-pub use self::__buffa::view::RuntimeSettingsDifferenceOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RuntimeSettingsGovernanceResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::RuntimeSettingsGovernanceResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::VariableSchemaDifferenceView;
-#[doc(inline)]
-pub use self::__buffa::view::VariableSchemaDifferenceOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DependenciesDifferenceView;
-#[doc(inline)]
-pub use self::__buffa::view::DependenciesDifferenceOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SelectableLabelsDifferenceView;
-#[doc(inline)]
-pub use self::__buffa::view::SelectableLabelsDifferenceOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DescriptionDifferenceView;
-#[doc(inline)]
-pub use self::__buffa::view::DescriptionDifferenceOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

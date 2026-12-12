@@ -15,16 +15,6 @@ include!("trogonai.tools.types.v1alpha1.resource_parent.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.tools.types.v1alpha1.resource_parent.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.tools.types.v1alpha1.resource_parent.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -37,17 +27,5 @@ pub mod __buffa {
         reg.register_json_any(super::__TOOL_DEFINITION_PARENT_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::PlatformToolDefinitionParentView;
-#[doc(inline)]
-pub use self::__buffa::view::PlatformToolDefinitionParentOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ProjectToolDefinitionParentView;
-#[doc(inline)]
-pub use self::__buffa::view::ProjectToolDefinitionParentOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ToolDefinitionParentView;
-#[doc(inline)]
-pub use self::__buffa::view::ToolDefinitionParentOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

@@ -23,16 +23,6 @@ include!("trogonai.platform.sealing.v1.sealed_content.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.platform.sealing.v1.aad_descriptor.__view.rs");
-        include!("trogonai.platform.sealing.v1.data_key_series_id.__view.rs");
-        include!("trogonai.platform.sealing.v1.data_key_ref.__view.rs");
-        include!("trogonai.platform.sealing.v1.dek_wrap.__view.rs");
-        include!("trogonai.platform.sealing.v1.files_generation_record.__view.rs");
-        include!("trogonai.platform.sealing.v1.sealed_content.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__AAD_DESCRIPTOR_JSON_ANY);
@@ -43,29 +33,5 @@ pub mod __buffa {
         reg.register_json_any(super::__SEALED_CONTENT_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::AadDescriptorView;
-#[doc(inline)]
-pub use self::__buffa::view::AadDescriptorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DataKeySeriesIdView;
-#[doc(inline)]
-pub use self::__buffa::view::DataKeySeriesIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DataKeyRefView;
-#[doc(inline)]
-pub use self::__buffa::view::DataKeyRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DekWrapView;
-#[doc(inline)]
-pub use self::__buffa::view::DekWrapOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FilesGenerationRecordView;
-#[doc(inline)]
-pub use self::__buffa::view::FilesGenerationRecordOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SealedContentView;
-#[doc(inline)]
-pub use self::__buffa::view::SealedContentOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

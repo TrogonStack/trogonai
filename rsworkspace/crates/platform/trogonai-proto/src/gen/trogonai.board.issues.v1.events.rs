@@ -1185,8 +1185,6 @@ pub mod issue_book_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::issue_book_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::issue_book_event::Event as EventView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

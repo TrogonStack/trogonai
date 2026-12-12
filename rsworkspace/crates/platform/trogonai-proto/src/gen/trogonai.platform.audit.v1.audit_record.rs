@@ -1108,6 +1108,4 @@ pub mod audit_record {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::audit_record::Detail;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::audit_record::Detail as DetailView;
 }
