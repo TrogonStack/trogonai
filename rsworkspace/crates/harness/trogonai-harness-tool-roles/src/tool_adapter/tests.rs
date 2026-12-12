@@ -121,6 +121,27 @@ fn a_component_whose_name_already_files_under_edit_declares_nothing() {
 }
 
 #[test]
+fn a_component_presented_under_a_name_of_its_own_still_answers_to_the_edit_rules() {
+    for (component, offered, mutation) in [
+        ("write_file", "write", wit::FileMutation::Write),
+        ("edit_file", "patch", wit::FileMutation::Edit),
+    ] {
+        let mut changes = described(wit::Risk::Reversible, false);
+        component.clone_into(&mut changes.name);
+        changes.file_mutation = Some(mutation);
+        let presentation = ToolPresentation::new(
+            ToolName::new(offered).expect("name"),
+            "Change a file.",
+            serde_json::json!({"type": "object", "properties": {}}),
+        );
+        let definition = host_definition_with_presentation(&changes, ToolRoleWorld::WorkspaceMutation, &presentation)
+            .expect("a representable change");
+        assert_eq!(definition.spec.name.as_str(), offered);
+        assert_eq!(PermissionName::for_tool(&definition.spec).as_str(), "edit", "{offered}");
+    }
+}
+
+#[test]
 fn a_component_that_changes_files_another_way_declares_no_category() {
     for mutation in [
         wit::FileMutation::CreateDirectory,
@@ -282,31 +303,45 @@ fn file_dispatcher(
     home: Option<&std::path::Path>,
     tracer: Arc<Tracer>,
 ) -> Option<Dispatcher> {
-    let component = required_component(artifact)?;
-    let roles = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("runtime")
-        .block_on(NativeToolRoles::load(
-            &[ToolComponentPath::new(component).expect("path")],
-            Some(root),
-        ))
-        .expect("the component loads");
+    let roles = loaded_roles(root, &[artifact])?;
     let tools = component_tools(roles, Arc::new(FixedClock::new()), tracer).expect("tools");
     let mut registry = Registry::new();
     tools.register_into(&mut registry).expect("registration");
+    Some(gated(registry, rules, home))
+}
+
+/// The roles the `artifacts` serve, admitted to `root`, or `None` when a
+/// test was deliberately told to skip the ones that need a built artifact.
+fn loaded_roles(root: &std::path::Path, artifacts: &[&str]) -> Option<NativeToolRoles> {
+    let components = artifacts
+        .iter()
+        .map(|artifact| required_component(artifact).map(|component| ToolComponentPath::new(component).expect("path")))
+        .collect::<Option<Vec<_>>>()?;
+    Some(
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(NativeToolRoles::load(&components, Some(root)))
+            .expect("the components load"),
+    )
+}
+
+/// `registry` behind the real dispatcher and the gate the CLI builds: `rules`,
+/// and the resolver that can walk a path target, expanding `~` against `home`.
+fn gated(registry: Registry, rules: Vec<PermissionRule>, home: Option<&std::path::Path>) -> Dispatcher {
     let mut resolver = PathResolver::new(Arc::new(NativeFileSystem::new()));
     if let Some(home) = home {
         resolver = resolver.with_home(home.to_path_buf());
     }
-    Some(Dispatcher::new(
+    Dispatcher::new(
         registry,
         Arc::new(
             RuleGate::new(PermissionRuleSet::new(rules))
                 .with_resolved_read_projection()
                 .with_resolver(Arc::new(WorkspaceTargets::new(resolver))),
         ),
-    ))
+    )
 }
 
 /// A workspace with a directory beside it and a home directory beside
@@ -904,4 +939,403 @@ fn a_component_call_without_admitted_turn_authority_is_refused() {
 
     assert_ne!(outcome.status, ToolStatus::Success, "{}", outcome.content);
     assert!(!outcome.content.contains("served by the component"));
+}
+
+/// `edit_file`, offered the way a tool taking `old_text` and `new_text` is.
+fn offered_edit() -> ToolPresentation {
+    ToolPresentation::new(
+        ToolName::new("edit").expect("name"),
+        "Replace old_text with new_text in a file.",
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "old_text": {"type": "string"},
+                "new_text": {"type": "string"}
+            },
+            "required": ["path", "old_text", "new_text"]
+        }),
+    )
+    .mapping(
+        ArgumentMapping::default()
+            .renaming("old_text", "old_string")
+            .and_then(|mapping| mapping.renaming("new_text", "new_string"))
+            .expect("a mapping"),
+    )
+}
+
+/// `read_file`, offered the way a tool taking `offset` and `limit` is.
+fn offered_read() -> ToolPresentation {
+    ToolPresentation::new(
+        ToolName::new("read").expect("name"),
+        "Read a file, from line `offset` for `limit` lines.",
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "offset": {"type": "integer"},
+                "limit": {"type": "integer"}
+            },
+            "required": ["path"]
+        }),
+    )
+    .mapping(
+        ArgumentMapping::default()
+            .renaming("offset", "start_line")
+            .and_then(|mapping| mapping.renaming("limit", "line_count"))
+            .expect("a mapping"),
+    )
+}
+
+/// The tools `artifacts` serve, admitted to `root` and offered under
+/// `presentations`, in a registry.
+fn presented_registry(
+    root: &std::path::Path,
+    artifacts: &[&str],
+    presentations: ToolPresentations,
+) -> Option<Registry> {
+    let roles = loaded_roles(root, artifacts)?;
+    let tools = presented_component_tools(
+        roles,
+        presentations,
+        Arc::new(FixedClock::new()),
+        Arc::new(Tracer::disabled()),
+    )
+    .expect("tools");
+    let mut registry = Registry::new();
+    tools.register_into(&mut registry).expect("registration");
+    Some(registry)
+}
+
+fn model_call(name: &str, arguments: &serde_json::Value) -> ToolCall {
+    ToolCall::local(
+        ToolCallId::new("c1").expect("call"),
+        ToolName::new(name).expect("name"),
+        arguments.to_string(),
+    )
+}
+
+/// `call` as the agent stores and admits it: in the shape its tool takes.
+fn as_admitted(registry: &Registry, call: &ToolCall) -> ToolCall {
+    registry.canonical_call(call).unwrap_or_else(|| call.clone())
+}
+
+fn arguments(call: &ToolCall) -> serde_json::Value {
+    serde_json::from_str(&call.arguments_json).expect("JSON arguments")
+}
+
+fn tool<'a>(registry: &'a Registry, name: &str) -> Option<&'a Arc<dyn trogonai_harness_contracts::Tool>> {
+    registry.get(&ToolName::new(name).expect("name"))
+}
+
+#[test]
+fn a_presented_edit_changes_the_file_through_the_edit_component() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let root = directory.path().canonicalize().expect("a canonical root");
+    std::fs::write(root.join("note.txt"), "before the edit\n").expect("fixture");
+    let presentations = ToolPresentations::default()
+        .presenting("edit_file", offered_edit())
+        .expect("one presentation");
+    let Some(registry) = presented_registry(&root, &["trogonai-edit-tool.wasm"], presentations) else {
+        return;
+    };
+    assert!(
+        tool(&registry, "edit_file").is_none(),
+        "the component's own name is not offered beside the presented one"
+    );
+    let edit = tool(&registry, "edit").expect("the presented edit is offered");
+    assert!(
+        edit.file_mutation().is_some(),
+        "the presented tool still declares the component's file change"
+    );
+    let call = as_admitted(
+        &registry,
+        &model_call(
+            "edit",
+            &serde_json::json!({"path": "note.txt", "old_text": "before", "new_text": "after"}),
+        ),
+    );
+    assert_eq!(
+        arguments(&call),
+        serde_json::json!({"path": "note.txt", "old_string": "before", "new_string": "after"})
+    );
+
+    let retained = futures_executor::block_on(edit.stage_file_mutation(&call, &native_context(&root), admitted(&call)))
+        .expect("the edit stages")
+        .expect("a staged change");
+    assert_eq!(
+        retained.0.call().name.as_str(),
+        "edit",
+        "the change is retained for the call the model made"
+    );
+    futures_executor::block_on(retained.0.commit(
+        &trogonai_harness_contracts::MutationApprover::PersonOnce,
+        &CancelToken::new(),
+    ))
+    .expect("the approved edit commits");
+
+    assert_eq!(
+        std::fs::read_to_string(root.join("note.txt")).expect("the edited file"),
+        "after the edit\n"
+    );
+}
+
+#[test]
+fn a_presented_edit_refusal_names_the_arguments_the_model_was_offered() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let root = directory.path().canonicalize().expect("a canonical root");
+    std::fs::write(root.join("note.txt"), "before the edit\n").expect("fixture");
+    let presentations = ToolPresentations::default()
+        .presenting("edit_file", offered_edit())
+        .expect("one presentation");
+    let Some(registry) = presented_registry(&root, &["trogonai-edit-tool.wasm"], presentations) else {
+        return;
+    };
+    let edit = tool(&registry, "edit").expect("the presented edit is offered");
+    let call = as_admitted(
+        &registry,
+        &model_call(
+            "edit",
+            &serde_json::json!({"path": "note.txt", "old_text": "absent", "new_text": "after"}),
+        ),
+    );
+
+    let refused = futures_executor::block_on(edit.stage_file_mutation(&call, &native_context(&root), admitted(&call)));
+
+    assert!(
+        matches!(
+            &refused,
+            Err(ToolError::Failed(message)) if message == "edit failed: old_text not found in file"
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("note.txt")).expect("the file"),
+        "before the edit\n"
+    );
+}
+
+#[test]
+fn a_presented_edit_with_an_argument_it_does_not_take_is_refused() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let root = directory.path().canonicalize().expect("a canonical root");
+    std::fs::write(root.join("note.txt"), "before the edit\n").expect("fixture");
+    let presentations = ToolPresentations::default()
+        .presenting("edit_file", offered_edit())
+        .expect("one presentation");
+    let Some(registry) = presented_registry(&root, &["trogonai-edit-tool.wasm"], presentations) else {
+        return;
+    };
+    let edit = tool(&registry, "edit").expect("the presented edit is offered");
+    let call = model_call(
+        "edit",
+        &serde_json::json!({
+            "path": "note.txt",
+            "old_text": "before",
+            "new_text": "after",
+            "bogus": 1
+        }),
+    );
+    assert!(
+        registry.canonical_call(&call).is_none(),
+        "a call naming an argument the tool does not take is not normalized"
+    );
+    let refused = edit.validate(&arguments(&call)).expect_err("refused");
+    assert_eq!(refused, "unknown argument `bogus`");
+
+    let refused = futures_executor::block_on(edit.stage_file_mutation(&call, &native_context(&root), admitted(&call)));
+
+    assert!(
+        matches!(&refused, Err(ToolError::InvalidArguments(message)) if message == "unknown argument `bogus`"),
+        "{refused:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("note.txt")).expect("the file"),
+        "before the edit\n"
+    );
+}
+
+#[test]
+fn a_presented_edit_missing_an_argument_is_refused_in_the_offered_names() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let root = directory.path().canonicalize().expect("a canonical root");
+    std::fs::write(root.join("note.txt"), "before the edit\n").expect("fixture");
+    let presentations = ToolPresentations::default()
+        .presenting("edit_file", offered_edit())
+        .expect("one presentation");
+    let Some(registry) = presented_registry(&root, &["trogonai-edit-tool.wasm"], presentations) else {
+        return;
+    };
+    let edit = tool(&registry, "edit").expect("the presented edit is offered");
+    let call = as_admitted(
+        &registry,
+        &model_call("edit", &serde_json::json!({"path": "note.txt", "old_text": "before"})),
+    );
+    assert_eq!(
+        arguments(&call),
+        serde_json::json!({"path": "note.txt", "old_string": "before"})
+    );
+    let refused = edit.validate(&arguments(&call)).expect_err("refused");
+    assert_eq!(refused, "missing required argument `new_text`");
+
+    let refused = futures_executor::block_on(edit.stage_file_mutation(&call, &native_context(&root), admitted(&call)));
+
+    assert!(
+        matches!(&refused, Err(ToolError::InvalidArguments(message)) if message == "missing required argument `new_text`"),
+        "{refused:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("note.txt")).expect("the file"),
+        "before the edit\n"
+    );
+}
+
+#[test]
+fn a_presented_read_reads_its_window_through_the_read_component() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let root = directory.path().canonicalize().expect("a canonical root");
+    let file = root.join("note.txt");
+    std::fs::write(&file, "alpha\nbravo\ncharlie\ndelta\n").expect("fixture");
+    let presentations = ToolPresentations::default()
+        .presenting("read_file", offered_read())
+        .expect("one presentation");
+    let Some(registry) = presented_registry(&root, &["trogonai-workspace-read-tool.wasm"], presentations) else {
+        return;
+    };
+    assert!(tool(&registry, "read_file").is_none());
+    let call = as_admitted(
+        &registry,
+        &model_call("read", &serde_json::json!({"path": file, "offset": 2, "limit": 2})),
+    );
+    assert_eq!(
+        arguments(&call),
+        serde_json::json!({"path": file, "start_line": 2, "line_count": 2})
+    );
+    let dispatcher = gated(registry, Vec::new(), None);
+
+    let outcome = futures_executor::block_on(dispatcher.dispatch_with_invocation(
+        &call,
+        &native_context(&root),
+        Some(admitted(&call)),
+    ));
+
+    assert_eq!(outcome.status, ToolStatus::Success, "{}", outcome.content);
+    for line in ["bravo", "charlie"] {
+        assert!(outcome.content.contains(line), "{}", outcome.content);
+    }
+    for line in ["alpha", "delta"] {
+        assert!(!outcome.content.contains(line), "{}", outcome.content);
+    }
+}
+
+#[test]
+fn with_no_presentation_a_component_tool_is_offered_as_its_component_describes_it() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let root = directory.path().canonicalize().expect("a canonical root");
+    let Some(roles) = loaded_roles(
+        &root,
+        &[
+            "trogonai-workspace-read-tool.wasm",
+            "trogonai-edit-tool.wasm",
+            "trogonai-write-tool.wasm",
+        ],
+    ) else {
+        return;
+    };
+    let described = roles.definitions();
+    let tools = component_tools(roles, Arc::new(FixedClock::new()), Arc::new(Tracer::disabled())).expect("tools");
+    let mut registry = Registry::new();
+    tools.register_into(&mut registry).expect("registration");
+
+    assert_eq!(registry.len(), described.len());
+    for definition in &described {
+        let spec = tool(&registry, &definition.name).expect("the tool is offered").spec();
+        assert_eq!(spec.description, definition.description);
+        assert_eq!(
+            serde_json::to_string(&spec.input_schema).expect("a schema"),
+            definition.input_schema_json,
+            "{}",
+            definition.name
+        );
+    }
+    // A call in any shape reaches the tool as the model wrote it.
+    let call = model_call(
+        "edit_file",
+        &serde_json::json!({"path": "note.txt", "old_text": "a", "new_text": "b"}),
+    );
+    assert!(registry.canonical_call(&call).is_none());
+}
+
+#[test]
+fn presenting_one_tool_leaves_every_other_tool_byte_for_byte_as_it_was() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let root = directory.path().canonicalize().expect("a canonical root");
+    let artifacts = [
+        "trogonai-workspace-read-tool.wasm",
+        "trogonai-edit-tool.wasm",
+        "trogonai-write-tool.wasm",
+    ];
+    let Some(plain) = presented_registry(&root, &artifacts, ToolPresentations::default()) else {
+        return;
+    };
+    let presentations = ToolPresentations::default()
+        .presenting("edit_file", offered_edit())
+        .expect("one presentation");
+    let Some(presented) = presented_registry(&root, &artifacts, presentations) else {
+        return;
+    };
+    let bytes = |tool: &Arc<dyn trogonai_harness_contracts::Tool>| serde_json::to_vec(tool.spec()).expect("a spec");
+
+    for name in ["read_file", "write_file"] {
+        assert_eq!(
+            bytes(tool(&presented, name).expect("still offered")),
+            bytes(tool(&plain, name).expect("offered")),
+            "{name}"
+        );
+    }
+    let own = tool(&plain, "edit_file").expect("offered");
+    let edit = tool(&presented, "edit").expect("offered");
+    assert_eq!(edit.spec().risk, own.spec().risk);
+    assert_eq!(edit.spec().permission_target, own.spec().permission_target);
+    assert_eq!(edit.requires_approval(), own.requires_approval());
+    assert_eq!(edit.host_execution_policy(), own.host_execution_policy());
+    assert_eq!(edit.presentation(), own.presentation());
+}
+
+#[test]
+fn a_presentation_of_a_tool_no_component_serves_is_refused() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let root = directory.path().canonicalize().expect("a canonical root");
+    let Some(roles) = loaded_roles(&root, &["trogonai-workspace-read-tool.wasm"]) else {
+        return;
+    };
+    let presentations = ToolPresentations::default()
+        .presenting("edit_file", offered_edit())
+        .expect("one presentation");
+
+    let refused = presented_component_tools(
+        roles,
+        presentations,
+        Arc::new(FixedClock::new()),
+        Arc::new(Tracer::disabled()),
+    );
+
+    assert!(
+        matches!(&refused, Err(ComponentToolError::NotServed(name)) if name == "edit_file"),
+        "{:?}",
+        refused.err()
+    );
+}
+
+#[test]
+fn a_tool_is_presented_at_most_once() {
+    let refused = ToolPresentations::default()
+        .presenting("read_file", offered_read())
+        .and_then(|presentations| presentations.presenting("read_file", offered_read()));
+
+    assert!(
+        matches!(&refused, Err(ComponentToolError::PresentedTwice(name)) if name == "read_file"),
+        "{:?}",
+        refused.err()
+    );
 }

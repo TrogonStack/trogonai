@@ -6,6 +6,7 @@
 
 pub mod admission_context;
 pub mod advertisement;
+pub mod argument_mapping;
 pub mod auto_review;
 pub mod automatic_review;
 pub mod builtin_modes;

@@ -13,6 +13,7 @@ use trogonai_harness_host::memory::{FixedClock, MemoryFileSystem, memory_host};
 use trogonai_harness_mcp::call_result::CallResult;
 use trogonai_harness_mcp::runtime::RuntimeError;
 use trogonai_harness_permissions::SessionGrants;
+use trogonai_harness_tooling::argument_mapping::ArgumentMapping;
 use trogonai_harness_tooling::host_tool_runtime::HostToolDefinition;
 use trogonai_harness_tooling::mcp_features::INPUT_REQUIRED_FAILURE;
 use trogonai_harness_tooling::mcp_registry::unsupported_tool_message;
@@ -193,6 +194,7 @@ fn host_edit_registry() -> Registry {
         guidance: None,
         presentation: CallPresentation::new(ToolActivityKind::Edit),
         file_mutation: Some(HostFileMutation::Edit),
+        arguments: ArgumentMapping::default(),
     };
     let runtime = HostToolRuntime::from_definitions(vec![definition], Arc::new(HostEditExecutor))
         .expect("the host edit declaration is valid");

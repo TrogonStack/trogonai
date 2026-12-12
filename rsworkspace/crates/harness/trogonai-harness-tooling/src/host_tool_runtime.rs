@@ -15,6 +15,7 @@ use trogonai_harness_types::{SessionId, ToolActivityKind, ToolCallId, ToolName, 
 mod constants;
 pub use constants::{MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, MAX_RETAINED_HOST_CALLS, MAX_SCHEMA_BYTES};
 
+use crate::argument_mapping::ArgumentMapping;
 #[cfg(test)]
 use crate::limits::OutputLimit;
 use crate::modes::ReadOnlyTools;
@@ -109,6 +110,9 @@ pub struct HostToolDefinition {
     pub presentation: CallPresentation,
     /// The builtin file change the tool declares, if any.
     pub file_mutation: Option<HostFileMutation>,
+    /// How a call in the shape the model is offered becomes one in the shape
+    /// the executor takes. The default changes nothing.
+    pub arguments: ArgumentMapping,
 }
 
 impl HostToolDefinition {
@@ -125,6 +129,7 @@ impl HostToolDefinition {
             guidance: None,
             presentation: CallPresentation::new(ToolActivityKind::Command),
             file_mutation: None,
+            arguments: ArgumentMapping::default(),
         }
     }
 }
@@ -505,6 +510,7 @@ impl HostToolRuntime {
                 guidance,
                 presentation,
                 file_mutation,
+                arguments,
             } = definition;
             let reads_only = execution_policy.effect() == HostToolEffect::ReadOnly
                 && risk == ToolRisk::ReadOnly
@@ -565,6 +571,7 @@ impl HostToolRuntime {
                 entries,
                 file_mutation,
                 execution_policy,
+                arguments,
                 replay_ledger: Arc::clone(&replay_ledger),
                 read_authority: None,
             }));
@@ -656,6 +663,7 @@ struct HostTool {
     entries: TargetEntries,
     file_mutation: Option<HostFileMutation>,
     execution_policy: HostToolExecutionPolicy,
+    arguments: ArgumentMapping,
     replay_ledger: ReplayLedger,
     /// The target captured before a person was asked about this call.
     read_authority: Option<crate::read_access::ReadExecutionAuthority>,
@@ -665,6 +673,16 @@ struct HostTool {
 impl Tool for HostTool {
     fn spec(&self) -> &ToolSpec {
         &self.spec
+    }
+
+    fn canonical_arguments(&self, arguments: &serde_json::Value) -> Option<serde_json::Value> {
+        self.arguments.canonical_arguments(arguments)
+    }
+
+    fn validate(&self, arguments: &serde_json::Value) -> Result<(), String> {
+        self.arguments
+            .validate(arguments)
+            .map_err(|error| self.arguments.offered_text(&error, self.spec.name.as_str()))
     }
 
     fn requires_approval(&self) -> bool {
@@ -753,13 +771,25 @@ impl Tool for HostTool {
         if !self.file_mutation.is_some_and(HostFileMutation::stages_content) {
             return Ok(None);
         }
+        let mut arguments_json = call.arguments_json.clone();
+        if self.arguments.is_active() {
+            let arguments = serde_json::from_str::<serde_json::Value>(&arguments_json)
+                .map_err(|error| ToolError::InvalidArguments(format!("arguments were not valid JSON: {error}")))?;
+            let canonical = self.arguments.canonical_arguments(&arguments);
+            if let Some(canonical) = &canonical {
+                arguments_json =
+                    serde_json::to_string(canonical).map_err(|error| ToolError::Failed(error.to_string()))?;
+            }
+            self.validate(canonical.as_ref().unwrap_or(&arguments))
+                .map_err(ToolError::InvalidArguments)?;
+        }
         self.executor
             .stage_file_mutation(HostToolInvocation {
                 session_id: context.session_id.clone(),
                 turn_id: admitted.turn_id,
                 call_id: call.id.clone(),
                 name: call.name.clone(),
-                arguments_json: call.arguments_json.clone(),
+                arguments_json,
                 workspace_ids: context
                     .workspace_roots
                     .iter()
@@ -1001,7 +1031,11 @@ struct ReadAccess {
 impl FileMutationTool for HostTool {
     fn mutation_input(&self, arguments: &serde_json::Value) -> Result<MutationInput, ToolError> {
         // A host serving a file tool admits its calls through the native
-        // decode, so a call is refused in the same words wherever it runs.
+        // decode, so a call is refused in the same words wherever it runs,
+        // with the names the model was offered in place of the tool's own.
+        let canonical = self.arguments.canonical_arguments(arguments);
+        let arguments = canonical.as_ref().unwrap_or(arguments);
+        self.validate(arguments).map_err(ToolError::InvalidArguments)?;
         match self.file_mutation {
             Some(HostFileMutation::Write) => crate::mutation_arguments::write_input(arguments),
             Some(HostFileMutation::Edit) => crate::mutation_arguments::edit_input(arguments),
@@ -1015,6 +1049,7 @@ impl FileMutationTool for HostTool {
                 "this host tool is not a file mutation".to_owned(),
             )),
         }
+        .map_err(|error| self.arguments.offered_error(error, self.spec.name.as_str()))
     }
 }
 

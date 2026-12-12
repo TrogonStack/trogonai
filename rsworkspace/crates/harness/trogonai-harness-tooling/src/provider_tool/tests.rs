@@ -24,6 +24,7 @@ fn host_definition(name: &str, provider_executed: bool) -> HostToolDefinition {
         guidance: None,
         presentation: CallPresentation::new(ToolActivityKind::Command),
         file_mutation: None,
+        arguments: crate::argument_mapping::ArgumentMapping::default(),
     }
 }
 
