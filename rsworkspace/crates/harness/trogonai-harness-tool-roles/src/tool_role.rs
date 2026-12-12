@@ -34,8 +34,8 @@ use crate::workspace_files::{
 };
 use crate::workspace_search::bindings::SearchTool;
 use crate::{
-    Capability, ComponentProfile, ComponentRole, ContractPackage, ContractVersion, EPOCH_TICK, EpochTicker,
-    INTERRUPTED, Interruption, ResourceBudget, RoleLoadError, engine, load_component, validate_role_registration,
+    Capability, ComponentProfile, ComponentRole, ContractPackage, ContractVersion, EpochHold, INTERRUPTED,
+    Interruption, ResourceBudget, RoleLoadError, engine, load_component, validate_role_registration,
 };
 
 /// Generated bindings for the active workspace-read tool world.
@@ -501,7 +501,7 @@ pub async fn describe(engine: &Engine, component: &Component) -> anyhow::Result<
     let linker = tool_role_linker(engine, world)?;
     let interruption = state.interruption();
     let mut store = tool_role_store(engine, state);
-    let _ticker = EpochTicker::start(engine, EPOCH_TICK);
+    let _epoch = EpochHold::new(engine);
     let instance = linker.instantiate_async(&mut store, component).await?;
     let guest = RoleGuest::instantiate(world, &mut store, &instance)?;
     Ok(interruptible(&interruption, describe_guest(&mut store, &guest)).await???)
@@ -558,7 +558,7 @@ pub async fn describe_and_call(
     let interruption = state.interruption();
     let cancellation = state.cancellation();
     let mut store = tool_role_store(engine, state);
-    let _ticker = EpochTicker::start(engine, EPOCH_TICK);
+    let _epoch = EpochHold::new(engine);
     let instance = linker.instantiate_async(&mut store, component).await?;
     let guest = RoleGuest::instantiate(world, &mut store, &instance)?;
 

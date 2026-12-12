@@ -61,6 +61,7 @@ wasmtime-wasi-http = { workspace = true, features = ["default-send-request", "p3
 test-components = ["trogonai-harness-host/memory"]
 
 [dev-dependencies]
+criterion = { workspace = true }
 # The store tests write their guests as text.
 wasmtime = { workspace = true, features = ["wat"] }
 tempfile = { workspace = true }
@@ -75,6 +76,12 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values(any()))
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# One read_file call through the built component; gated by
+# experiments/harness-benchmarks/thresholds.tsv.
+[[bench]]
+name = "component_call"
+harness = false
 
 # Claims about the file tools, held against the built components.
 [[test]]

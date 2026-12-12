@@ -36,6 +36,7 @@ use wasmtime_wasi_http::{Error as HttpError, RequestOptions, WasiHttpHooks, defa
 mod boundary;
 pub mod check_service;
 pub mod desktop_service;
+mod epoch_hold;
 pub mod http_service;
 mod invocation;
 pub mod invocation_adapter;
@@ -63,6 +64,7 @@ pub use boundary::{
     PackageSupport, RegistrationError, declared_capabilities, hook_failure_action, supported_version,
     validate_registration, validate_role_registration,
 };
+use epoch_hold::EpochHold;
 pub use invocation::{
     ByteBudget, Invocation, InvocationError, InvocationInfo, InvocationInput, InvocationRegistry, WorkspaceScopeId,
 };

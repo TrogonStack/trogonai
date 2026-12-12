@@ -43,6 +43,8 @@ To change a ceiling on purpose:
 
    ```
    cargo bench --manifest-path rsworkspace/Cargo.toml -p trogonai-harness-tui --bench layout
+   # needs target/components/trogonai-workspace-read-tool.wasm: mise run harness:component-workspace-read-tool
+   cargo bench --manifest-path rsworkspace/Cargo.toml -p trogonai-harness-tool-roles --bench component_call
    ```
 
 2. Read `rsworkspace/target/criterion/<id>/new/estimates.json` and take `.median.point_estimate`.
