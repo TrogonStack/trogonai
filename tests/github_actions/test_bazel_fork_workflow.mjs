@@ -279,5 +279,24 @@ test('Validate PR Title reports on a merge queue entry without a pull request', 
   const [lint] = job.steps;
   assert.equal(evaluate(lint.if, { github: { event_name: 'merge_group' }, vars: {} }), 'false');
   assert.equal(evaluate(lint.if, { github: { event_name: 'pull_request' }, vars: {} }), 'true');
-  assert.equal(evaluate(job['runs-on'], { github: { event_name: 'merge_group' }, vars: {} }), 'ubuntu-slim');
+  assert.equal(job['runs-on'], 'ubuntu-slim');
+});
+
+test('light jobs stay on hosted runners so they never queue behind a Bazel verify', () => {
+  const light = {
+    'ci-automation.yml': ['verify'],
+    'ci-buf-breaking.yml': ['breaking'],
+    'ci-pnpm-lockfiles.yml': ['install'],
+    'ci-sandbox-deploy-checks.yml': ['check-charts'],
+    'ci-sandbox-ratchets.yml': ['ratchets', 'substrate-bindings'],
+    'ci-dylint.yml': ['scope'],
+    'ci-harness.yml': ['checks', 'wasm', 'fuzz-check', 'bench', 'tla-traces'],
+    'pr-title.yml': ['lint-pr-title'],
+  };
+  for (const [file, ids] of Object.entries(light)) {
+    const workflow = yaml.load(fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8'));
+    for (const id of ids) {
+      assert.match(workflow.jobs[id]['runs-on'], /^ubuntu-(latest|slim)$/, `${file}: ${id}`);
+    }
+  }
 });
