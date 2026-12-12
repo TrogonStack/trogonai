@@ -7,6 +7,7 @@ use async_nats::jetstream::{
 use trogon_nats::jetstream::NativeKvScope;
 
 use super::FilesGenerationError;
+use super::constants::RECORD_LIMIT;
 
 #[derive(Clone)]
 pub(super) struct RegistryProfile {
@@ -63,6 +64,8 @@ pub(super) fn is_durable(config: &Config, scope: &NativeKvScope, replicas: usize
         && !config.discard_new_per_subject
         && config.max_messages <= 0
         && config.max_bytes <= 0
+        && (config.max_message_size <= 0
+            || usize::try_from(config.max_message_size).is_ok_and(|limit| limit >= RECORD_LIMIT.get()))
         && config.max_age == Duration::ZERO
         && !config.allow_message_ttl
         && config.subject_delete_marker_ttl.is_none()
