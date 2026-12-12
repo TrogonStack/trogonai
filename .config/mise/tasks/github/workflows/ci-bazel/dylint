@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+#MISE description="Run the Trogon policy lints as a Bazel aspect over every target using the runner's Bazel cache"
+set -euo pipefail
+
+mkdir -p "${RUNNER_TEMP:?}/bazel-profiles"
+health="$RUNNER_TEMP/bazel-cache-health"
+mkdir -p "$health"
+
+# The aspect's driver links rustc_private crates, so it builds with the pinned
+# nightly, its rustc-dev and the clippy binaries the toolchain declares.
+# Bazel never installs toolchains; only this step needs this one, and its version is the one the Cargo Dylint job uses.
+toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$(git rev-parse --show-toplevel)/rsworkspace/dylints/trogonai_dylint/rust-toolchain.toml")
+rustup toolchain install "$toolchain" --profile minimal \
+  --component rustfmt --component clippy --component llvm-tools-preview --component rust-src --component rustc-dev
+
+# --keep_going (from --config=dylint) reports every crate's findings at once.
+bazel build \
+  --config=ci \
+  --config=dylint \
+  --profile="$RUNNER_TEMP/bazel-profiles/dylint.profile.gz" \
+  --build_event_json_file="$health/dylint.bep.json" \
+  //... 2>&1 | tee "$health/dylint.log"

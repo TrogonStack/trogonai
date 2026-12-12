@@ -1,7 +1,7 @@
 """Module extension that exposes every tool pinned in a mise configuration."""
 
 load("@toml.bzl", "toml")
-load(":repositories.bzl", "mise_go", "mise_hub", "mise_node", "mise_rust", "mise_tool")
+load(":repositories.bzl", "mise_go", "mise_hub", "mise_node", "mise_rust", "mise_rust_toolchains", "mise_tool")
 
 def _pin(tool, pin):
     if type(pin) == "list":
@@ -54,10 +54,31 @@ def _mise_impl(mctx):
             executables[executable] = name
     mise_hub(name = "mise", tools = executables)
 
+    # Extra Rust installs that are not the pinned default, such as a nightly with
+    # rustc-dev. Each one is selected only when --@rules_rust//rust/toolchain/channel
+    # names its channel, so it never replaces the default toolchain.
+    for module in mctx.modules:
+        if not module.is_root:
+            continue
+        for tag in module.tags.rust_channel:
+            mise_rust(
+                name = tag.name,
+                tool = "rust",
+                version = tag.version,
+                targets = [],
+                channel = tag.channel,
+            )
+            mise_rust_toolchains(name = tag.name + "_toolchains", rust = tag.name, channel = tag.channel)
+
 mise = module_extension(
     implementation = _mise_impl,
     doc = "Creates one lazily fetched repository per tool pinned in the mise configuration.",
     tag_classes = {
         "config": tag_class(attrs = {"file": attr.label(mandatory = True, allow_single_file = True)}),
+        "rust_channel": tag_class(attrs = {
+            "name": attr.string(mandatory = True),
+            "version": attr.string(mandatory = True, doc = "The rustup toolchain name, such as nightly-2026-04-16."),
+            "channel": attr.string(mandatory = True, values = ["beta", "nightly"]),
+        }),
     },
 )
