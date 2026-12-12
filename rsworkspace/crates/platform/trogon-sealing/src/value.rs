@@ -723,11 +723,54 @@ impl SealedCiphertext {
     }
 }
 
-secret_bytes!(
-    /// The 32-byte AES-256-GCM key derived from the shares of one generation.
-    DataKey,
-    DataKeyError
-);
+/// The 32-byte AES-256-GCM key scoped to one series and generation.
+#[derive(Clone)]
+pub struct DataKey {
+    key_ref: DataKeyRef,
+    bytes: zeroize::Zeroizing<[u8; SECRET_LEN]>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("DataKey must be {SECRET_LEN} bytes, got {len}")]
+pub struct DataKeyError {
+    pub len: usize,
+}
+
+impl DataKey {
+    /// Imports bytes using the key reference supplied by the trusted key source.
+    pub fn new(key_ref: DataKeyRef, bytes: [u8; SECRET_LEN]) -> Self {
+        Self::from_zeroizing(key_ref, zeroize::Zeroizing::new(bytes))
+    }
+
+    /// Imports already zeroizing bytes using the trusted source's key reference.
+    pub fn from_zeroizing(key_ref: DataKeyRef, bytes: zeroize::Zeroizing<[u8; SECRET_LEN]>) -> Self {
+        Self { key_ref, bytes }
+    }
+
+    /// Imports a byte slice using the trusted source's key reference.
+    pub fn try_from_slice(key_ref: DataKeyRef, bytes: &[u8]) -> Result<Self, DataKeyError> {
+        if bytes.len() != SECRET_LEN {
+            return Err(DataKeyError { len: bytes.len() });
+        }
+        let mut key = zeroize::Zeroizing::new([0u8; SECRET_LEN]);
+        key.copy_from_slice(bytes);
+        Ok(Self::from_zeroizing(key_ref, key))
+    }
+
+    pub fn key_ref(&self) -> &DataKeyRef {
+        &self.key_ref
+    }
+
+    pub fn expose_secret(&self) -> &[u8; SECRET_LEN] {
+        &self.bytes
+    }
+}
+
+impl fmt::Debug for DataKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("DataKey(<redacted>)")
+    }
+}
 secret_bytes!(
     /// The 32-byte key used to name claim-check objects.
     NamingKey,
