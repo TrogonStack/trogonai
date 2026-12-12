@@ -275,9 +275,8 @@ test('Validate PR Title reports on a merge queue entry without a pull request', 
   assert.deepEqual(title.on.merge_group, { types: ['checks_requested'] });
   const job = title.jobs['lint-pr-title'];
   assert.equal(job.name, 'Validate PR Title');
-  const [report, lint] = job.steps;
-  assert.equal(evaluate(report.if, { github: { event_name: 'merge_group' }, vars: {} }), 'true');
-  assert.equal(evaluate(report.if, { github: { event_name: 'pull_request' }, vars: {} }), 'false');
+  assert.equal(job.steps.length, 1);
+  const [lint] = job.steps;
   assert.equal(evaluate(lint.if, { github: { event_name: 'merge_group' }, vars: {} }), 'false');
   assert.equal(evaluate(lint.if, { github: { event_name: 'pull_request' }, vars: {} }), 'true');
   assert.equal(evaluate(job['runs-on'], { github: { event_name: 'merge_group' }, vars: {} }), 'ubuntu-slim');
