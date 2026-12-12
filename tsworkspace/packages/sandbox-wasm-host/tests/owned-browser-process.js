@@ -97,6 +97,7 @@ export class OwnedBrowserProcess {
       recordedGroup,
       custodyRecordLimit = 4096,
       persistentGroupLeader = false,
+      debuggingPipe = false,
     } = {},
   ) {
     if (!(terminateGraceMs > 0 && terminateGraceMs <= 5000 && killGraceMs > 0 && killGraceMs <= 2000)) {
@@ -151,10 +152,18 @@ export class OwnedBrowserProcess {
     this.scope = platform === 'win32' ? 'direct-child-only' : 'owned-process-group';
     this.#persistentLeader = persistentGroupLeader && this.scope === 'owned-process-group';
     const command = this.#persistentLeader
-      ? nodeCommand([fileURLToPath(new URL('./owned-browser-leader.mjs', import.meta.url)), executable, ...args])
+      ? nodeCommand([
+          fileURLToPath(new URL('./owned-browser-leader.mjs', import.meta.url)),
+          debuggingPipe ? 'debugging-pipe' : 'ignore',
+          executable,
+          ...args,
+        ])
       : { executable, args };
+    const stdio = ['ignore', 'ignore', 'ignore'];
+    if (debuggingPipe) stdio.push('pipe', 'pipe');
+    if (this.#persistentLeader) stdio.push('ipc');
     this.child = spawn(command.executable, command.args, {
-      stdio: this.#persistentLeader ? ['ignore', 'ignore', 'ignore', 'ipc'] : 'ignore',
+      stdio: stdio.length === 3 ? 'ignore' : stdio,
       detached: platform !== 'win32',
     });
     this.#ownerPid = this.child.pid;

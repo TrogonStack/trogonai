@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -9,6 +8,7 @@ import test from 'node:test';
 
 import { browserCatalog, firstPartyColdConfig } from './browser-fixture.js';
 import { exchangeCheckpoint } from './checkpoint-exchange.js';
+import { OwnedBrowserProcess } from './owned-browser-process.js';
 
 const fixtures = process.env.SANDBOX_WASM_FIXTURES,
   chrome = process.env.SANDBOX_CHROME;
@@ -115,8 +115,12 @@ for (const [engine, binary] of [
               '--user-data-dir=' + profile,
               url,
             ];
-      const child = spawn(binary, args, { stdio: 'ignore' });
-      const closed = once(child, 'exit');
+      const owned = new OwnedBrowserProcess(binary, args, { persistentGroupLeader: true });
+      const { child } = owned;
+      const closed =
+        process.platform === 'win32'
+          ? once(child, 'exit')
+          : Promise.race([once(child, 'browser-exit'), once(child, 'exit')]);
       const timer = setTimeout(
         () => completion.reject(new Error('Browser device acceptance timed out during ' + lastStage)),
         580000,
@@ -157,10 +161,7 @@ for (const [engine, binary] of [
         t.diagnostic(JSON.stringify(receipts));
       } finally {
         clearTimeout(timer);
-        if (child.exitCode === null && child.signalCode === null && child.pid) {
-          child.kill();
-          await closed;
-        }
+        await owned.stop();
       }
     },
   );

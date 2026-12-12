@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { copyFile, mkdir, mkdtemp, open, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -11,6 +11,7 @@ import { promisify } from 'node:util';
 import { gzipSync } from 'node:zlib';
 
 import { openImage } from '../console/local-image.js';
+import { OwnedBrowserProcess } from './owned-browser-process.js';
 import { syntheticHaltImage } from './synthetic-halt-image.js';
 
 test('selected image core takes precedence over the bundled browser core', async (t) => {
@@ -82,9 +83,11 @@ async function resumeInTerminal(binary, imageDirectory, input, output) {
 
 function browserPipe(child) {
   const pending = new Map();
-  let id = 0,
+  const [input, output] = child.stdio.slice(3, 5);
+  let failure,
+    id = 0,
     buffer = '';
-  child.stdio[4].on('data', (chunk) => {
+  output.on('data', (chunk) => {
     buffer += chunk;
     for (let end; (end = buffer.indexOf('\0')) >= 0;) {
       const reply = JSON.parse(buffer.slice(0, end));
@@ -97,16 +100,26 @@ function browserPipe(child) {
     }
   });
   const failed = () => {
-    for (const p of pending.values()) p.reject(new Error('Browser closed before the console receipt'));
+    failure ??= new Error('Browser closed before the console receipt');
+    for (const p of pending.values()) p.reject(failure);
     pending.clear();
   };
+  child.once('browser-exit', failed);
   child.once('exit', failed);
   child.once('error', failed);
+  output.once('end', failed);
+  output.once('error', failed);
+  input.once('error', failed);
   return (method, params, sessionId) => {
+    if (failure) return Promise.reject(failure);
     const reply = Promise.withResolvers();
-    pending.set(++id, reply);
-    child.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + '\0');
-    return reply.promise;
+    const requestId = ++id;
+    pending.set(requestId, reply);
+    const timer = setTimeout(() => {
+      if (pending.delete(requestId)) reply.reject(new Error('Timed out waiting for Chromium ' + method));
+    }, 10_000);
+    input.write(JSON.stringify({ id: requestId, method, params, sessionId }) + '\0');
+    return reply.promise.finally(() => clearTimeout(timer));
   };
 }
 
@@ -169,7 +182,7 @@ async function withConsole(t, exercise) {
     server.closeAllConnections();
     server.close();
   });
-  const child = spawn(
+  const owned = new OwnedBrowserProcess(
     chrome,
     [
       '--headless=new',
@@ -179,11 +192,10 @@ async function withConsole(t, exercise) {
       '--user-data-dir=' + join(dir, 'profile'),
       'about:blank',
     ],
-    { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] },
+    { persistentGroupLeader: true, debuggingPipe: true },
   );
-  const exited = once(child, 'exit');
   try {
-    const call = browserPipe(child);
+    const call = browserPipe(owned.child);
     await call('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir });
     const { targetId } = await call('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await call('Target.attachToTarget', { targetId, flatten: true });
@@ -239,10 +251,7 @@ async function withConsole(t, exercise) {
     );
     await exercise({ dir, value, choose, start, command, unexpectedRequests: () => unexpectedRequests });
   } finally {
-    if (child.exitCode === null && child.signalCode === null && child.pid) {
-      child.kill();
-      await exited;
-    }
+    await owned.stop();
   }
 }
 

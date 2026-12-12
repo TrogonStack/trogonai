@@ -138,6 +138,38 @@ test('persistent leader forwards the actual browser exit and keeps ignored outpu
   }
 });
 
+test(
+  'persistent leader preserves browser debugging pipes and then releases the group',
+  {
+    skip: process.platform === 'win32',
+    timeout: 10000,
+  },
+  async () => {
+    const owned = new OwnedBrowserProcess(
+      process.execPath,
+      [
+        '-e',
+        "const { createReadStream, writeSync } = require('node:fs');" +
+          "createReadStream(null, { fd: 3 }).once('data', (data) => writeSync(4, data));",
+      ],
+      { persistentGroupLeader: true, debuggingPipe: true },
+    );
+    try {
+      const [request, response] = owned.child.stdio.slice(3, 5);
+      assert.ok(request?.writable && response?.readable, 'browser debugging pipes must be exposed');
+      const reply = once(response, 'data', { signal: AbortSignal.timeout(3000) });
+      request.write('debug-request\0');
+      const [chunk] = await reply;
+      assert.equal(chunk.toString(), 'debug-request\0');
+      const result = await owned.stop();
+      assert.equal(result.parentClosed, true);
+      assert.equal(result.groupAbsent, true);
+    } finally {
+      await owned.stop();
+    }
+  },
+);
+
 test('persistent leader forwards browser spawn failure and cleans up its leader', { timeout: 5000 }, async () => {
   const owned = new OwnedBrowserProcess('/missing-persistent-browser-executable', [], { persistentGroupLeader: true });
   try {
