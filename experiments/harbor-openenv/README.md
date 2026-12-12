@@ -146,6 +146,50 @@ The smoke asserts:
 sqlglot, networkx, tomlkit, more-itertools and click, each graded by the fix's
 hidden tests. See [realrepo/README.md](realrepo/README.md).
 
+## Terminal-Bench
+
+`bench.py --suite terminal-bench/terminal-bench@5` runs the same agents on a
+pinned Harbor registry dataset, downloaded into a git-ignored cache. See
+[terminal-bench/README.md](terminal-bench/README.md).
+
+## Benchmark database
+
+`realrepo/benchdb.py` builds a SQLite file from every committed
+`results/<name>/` directory (`run.json` and `results.jsonl`) and reads it back.
+It uses only the standard library and starts no server. The file is
+`.cache/benchmarks.sqlite`, which git ignores; the committed results stay the
+source of truth, and `build` makes the same file from them every time.
+
+```sh
+uv run python realrepo/benchdb.py build
+uv run python realrepo/benchdb.py leaderboard
+uv run python realrepo/benchdb.py tasks --suite terminal-bench@5
+uv run python realrepo/benchdb.py runs --format md
+uv run python realrepo/benchdb.py report --out report.html
+```
+
+- `leaderboard`: one row per suite, model and harness with tasks run,
+  attempts, pass rate with a 95% interval clustered by task, and tokens per
+  solved task with the number of trials behind it.
+- `tasks`: passes over attempts for each task, for one suite.
+- `runs`: every run with its settings.
+- `--format table` (default), `md` or `json`. `report` writes one static HTML
+  page.
+- A run is a wiring check when its `run.json` has `"kind": "wiring"` or its
+  status says it is not a measurement. A run another run replaced has
+  `"superseded_by": "<run name>"`. Both stay in the database and in `runs`.
+  The leaderboard leaves them out unless you pass `--include-wiring` or
+  `--include-superseded`.
+- A suite is the `dataset` block of the run's `run.json`, or `realrepo` when
+  it has none. Two runs of one suite that record different task manifests stop
+  the build.
+
+Numbers compare only when the run settings match: task versions, agent
+timeout, resource limits, network, attempts and capture level. Every output
+shows the settings of the runs behind each number, and the leaderboard says
+when one suite's runs differ. The database holds only runs from this
+repository; it does not import any other leaderboard.
+
 ## Using the normal OpenEnv entry point
 
 The bootstrap registers the seam before delegating to OpenEnv's CLI:

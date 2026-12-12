@@ -25,7 +25,14 @@ secrets too, so export again after writing it.
 Usage::
 
     python realrepo/export.py export runs/<name> realrepo/results/<name>
-    python realrepo/export.py check realrepo/results
+    python realrepo/export.py export runs/<name> terminal-bench/results/<name> \\
+        --suite terminal-bench/terminal-bench@5
+    python realrepo/export.py check realrepo/results terminal-bench/results
+
+``--suite`` names the suite the run used, as ``bench.py --suite`` does; the
+default is the real-repo suite. A task must be one of that suite's tasks. For a
+registry suite the tasks come from its downloaded manifest (see ``suites.py``),
+and ``check`` reads the suite from each ``run.json``'s ``dataset`` block.
 
 ``check`` reruns checks 1 and 2 on committed results, plus check 3 for the
 machine and the private terms supplied, and checks every key and string in
@@ -59,6 +66,10 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import suites
 
 
 class Leak(ValueError):
@@ -113,7 +124,8 @@ def _reward(v: Any) -> bool:
 # Output field -> what it may hold. The order is the order rows are written.
 SCHEMA: dict[str, Callable[[Any], bool]] = {
     "harness": lambda v: type(v) is str and v in HARNESSES,
-    "task": lambda v: type(v) is str and v in tasks(),
+    # Which tasks are allowed depends on the suite; ``validate`` checks that.
+    "task": lambda v: type(v) is str and suites.TASK_NAME.fullmatch(v) is not None,
     "attempt": lambda v: type(v) is int and 1 <= v <= 1000,
     "trial": lambda v: type(v) is str and len(v) <= 160,  # cross-checked below
     "reward": _reward,
@@ -134,9 +146,10 @@ TRIAL_SHAPE = re.compile(r"[a-z0-9-]{1,160}")
 
 
 def trial_name(task: str, attempt: int) -> re.Pattern[str]:
-    """``bench.py`` names a trial ``<task>-a<attempt>-<task>-<8 hex>``."""
+    """``bench.py`` names a trial ``<task>-a<attempt>-<task>-<8 hex>``, where
+    OpenEnv cuts the second task name to 28 characters."""
     t = re.escape(task)
-    return re.compile(rf"{t}-a{attempt}-{t}-[0-9a-f]{{8}}")
+    return re.compile(rf"{t}-a{attempt}-{re.escape(task[:28])}-[0-9a-f]{{8}}")
 
 
 def _safe(trial: Any) -> str:
@@ -146,8 +159,9 @@ def _safe(trial: Any) -> str:
     return "<unnamed trial>"
 
 
-def validate(row: Any) -> None:
-    """Check 1: exactly the schema's fields, each holding what it should."""
+def validate(row: Any, known: Iterable[str] | None = None) -> None:
+    """Check 1: exactly the schema's fields, each holding what it should.
+    ``known`` is the suite's task names; the real-repo suite when omitted."""
     if not isinstance(row, dict):
         raise Leak("a row is not an object")
     trial = _safe(row.get("trial"))
@@ -156,6 +170,8 @@ def validate(row: Any) -> None:
     for field, check in SCHEMA.items():
         if not check(row[field]):
             raise Leak(f"{trial}: field {field!r} fails its pattern")
+    if row["task"] not in (tasks() if known is None else known):
+        raise Leak(f"{trial}: field 'task' is not a task of this suite")
     if not trial_name(row["task"], row["attempt"]).fullmatch(row["trial"]):
         raise Leak(f"{trial}: field 'trial' does not match its task")
 
@@ -414,6 +430,11 @@ def _public() -> str:
     return "\n".join([*HARNESSES, *tasks(), *SCHEMA]).lower()
 
 
+def _suite_public(names: Iterable[str]) -> list[str]:
+    """A suite's task names are public too: its manifest lists them."""
+    return sorted(names)
+
+
 @cache
 def published() -> tuple[str, frozenset[str]]:
     """The text of this experiment's tracked files, results and tests aside,
@@ -427,7 +448,11 @@ def published() -> tuple[str, frozenset[str]]:
     for name in filter(None, listed.stdout.split("\0")):
         path = Path(root, name)
         # Results are what is being checked, and tests hold fake secrets.
-        skipped = (HERE / "results", HERE.parent / "tests")
+        skipped = (
+            HERE / "results",
+            HERE.parent / "terminal-bench" / "results",
+            HERE.parent / "tests",
+        )
         if any(path.is_relative_to(d) for d in skipped) or not path.is_file():
             continue
         if path.stat().st_size <= 1024 * 1024:
@@ -692,9 +717,13 @@ def _distinct(rows: list[dict[str, Any]]) -> None:
         raise Leak("results.jsonl has two rows for one harness, task and attempt")
 
 
-def export(run: Path) -> tuple[list[dict[str, Any]], set[str]]:
-    """Rows for a run, and the sensitive terms its files hold."""
+def export(
+    run: Path, suite: suites.Suite | None = None
+) -> tuple[list[dict[str, Any]], set[str]]:
+    """Rows for a run, and the sensitive terms its files hold. ``suite`` is the
+    suite the run used; the real-repo suite when omitted."""
     run = run.resolve()
+    known = None if suite is None else suite.names
     rows = []
     for number, bench in _bench_rows(run):
         # Errors name the line, not the trial: a name is printed only once
@@ -726,17 +755,19 @@ def export(run: Path) -> tuple[list[dict[str, Any]], set[str]]:
                 raise Leak(f"{where}: {name} is not an object")
         _agrees(bench, documents["result.json"], where)
         out = row(bench, documents["result.json"])
-        validate(out)
+        validate(out, known)
         rows.append(out)
     _distinct(rows)
     return rows, run_terms(run)
 
 
-def _row_public(rows: list[dict[str, Any]]) -> list[str]:
+def _row_public(rows: list[dict[str, Any]], names: Iterable[str] = ()) -> list[str]:
     """Row values whose pattern leaves no room for a secret: trial names and
-    timestamps. Paths and logs in the run mention them, so they are no taint."""
+    timestamps, and the suite's task names. Paths and logs in the run mention
+    them, so they are no taint."""
     fields = ("trial", "started_at", "finished_at")
-    return [r[f] for r in rows if isinstance(r, dict) for f in fields if f in r]
+    public = [r[f] for r in rows if isinstance(r, dict) for f in fields if f in r]
+    return [*public, *_suite_public(names)]
 
 
 def encode(
@@ -744,11 +775,13 @@ def encode(
     terms: Iterable[str] = (),
     strict: Iterable[str] = (),
     private: Iterable[str] = (),
+    suite: suites.Suite | None = None,
 ) -> str:
     """One JSON line per row, after all three checks; raises on any failure."""
+    known = None if suite is None else suite.names
     for r in rows:
-        validate(r)
-    taint = Taint(terms, _row_public(rows), strict, private)
+        validate(r, known)
+    taint = Taint(terms, _row_public(rows, known or ()), strict, private)
     lines = []
     for r in rows:
         line = json.dumps(r, ensure_ascii=True, allow_nan=False)
@@ -824,6 +857,48 @@ def _hidden_text(commit: str) -> str | None:
     return decoded if printable >= 16 else None
 
 
+def _hex_spells_text(digest: str) -> bool:
+    """Whether the 32 bytes of a ``sha256:`` digest read as text. A real
+    digest's bytes are random, so about a third are printable."""
+    decoded = bytes.fromhex(digest.removeprefix("sha256:")).decode("latin-1")
+    return sum(c.isascii() and c.isprintable() for c in decoded) >= 24
+
+
+def dataset_ref(settings: Any) -> str | None:
+    """The registry reference a ``run.json`` names in its ``dataset`` block."""
+    block = settings.get("dataset") if isinstance(settings, dict) else None
+    if block is None:
+        return None
+    ref = block.get("ref") if isinstance(block, dict) else None
+    if type(ref) is not str or not suites.is_registry(ref):
+        raise Leak("run.json dataset has no registry reference")
+    return ref
+
+
+def _check_dataset(
+    settings: dict[str, Any], suite: suites.Suite | None, name: str
+) -> set[str]:
+    """``dataset`` must equal the downloaded suite's manifest, so a run records
+    exactly the tasks it could have run. Returns the digests it may hold."""
+    block = settings.get("dataset")
+    if block is None:
+        if suite is not None and suite.ref is not None:
+            raise Leak(f"{name}: run.json lacks the dataset block of {suite.name}")
+        return set()
+    if suite is None or suite.ref is None:
+        raise Leak(f"{name}: run.json names a dataset but no suite was resolved")
+    expected = {k: v for k, v in suite.manifest().items() if k != "suite"}
+    if block != expected:
+        raise Leak(f"{name}: run.json dataset differs from the {suite.name} manifest")
+    digests = {t.digest for t in suite.tasks}
+    if suite.content_hash is not None:
+        digests.add(suite.content_hash)
+    for digest in digests:
+        if not suites.DIGEST.fullmatch(digest) or _hex_spells_text(digest):
+            raise Leak(f"{name}: run.json holds a digest that is not a hash")
+    return digests
+
+
 def check_settings(
     path: Path,
     name: str,
@@ -831,9 +906,10 @@ def check_settings(
     public: Iterable[str] = (),
     strict: Iterable[str] = (),
     private: Iterable[str] = (),
+    suite: suites.Suite | None = None,
 ) -> dict[str, Any]:
     """Check a hand-written ``run.json``: its shape, its commit, every key and
-    every string."""
+    every string. A registry suite's ``dataset`` block must match ``suite``."""
     if path.is_symlink():
         raise Leak(f"{name}: run.json is a symlink")
     text = path.read_text()
@@ -856,9 +932,15 @@ def check_settings(
         raise Leak(f"{name}: run.json commit is not in this repository")
     # A verified commit is the one long hex string run.json may hold. One a
     # shallow clone cannot verify stays screened, raw and as the bytes it spells.
-    strings = [s for s in _strings(settings) if s != commit]
+    digests = _check_dataset(settings, suite, name)
+    # A verified dataset block also holds its task names, which a registry may
+    # spell like random tokens ("layout-config-recreation2"); each must equal a
+    # name in the manifest the block was just checked against.
+    exempt = digests | (suite.names if digests and suite else set())
+    strings = [s for s in _strings(settings) if s != commit and s not in exempt]
     if not all(s.isascii() for s in strings):
         raise Leak(f"{name}: run.json holds characters outside plain ASCII")
+    public = [*public, *_suite_public(suite.names if suite else ())]
     taint = Taint(terms, public, strict, private)
     if known is None:
         print(f"warning: {name}: commit unverified in a shallow clone", file=sys.stderr)
@@ -895,10 +977,25 @@ def _numbers(value: Any) -> Iterator[int | float]:
         yield value
 
 
+def _suite_of(run: Path) -> suites.Suite | None:
+    """The registry suite a run's ``run.json`` names, downloading it if the
+    cache lacks it; ``None`` for the real-repo suite."""
+    path = run / "run.json"
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        ref = dataset_ref(_load(path.read_text()))
+        return None if ref is None else suites.registry(ref)
+    except suites.SuiteError as error:
+        raise Leak(f"{run.name}: {error}") from None
+
+
 def check(
     results: Path, strict: Iterable[str] = (), private: Iterable[str] = ()
 ) -> int:
-    """Check every ``results/<run>/`` directory; returns how many rows passed."""
+    """Check every ``results/<run>/`` directory; returns how many rows passed.
+    Each run is checked against its own suite: the one its ``run.json``
+    ``dataset`` block names, else the real-repo suite."""
     strict, private = set(strict), set(private)
     entries = sorted(results.iterdir())
     if any(p.is_symlink() or not p.is_dir() for p in entries):
@@ -915,11 +1012,15 @@ def check(
                 raise Leak(f"{run.name}: missing {name}")
         text = (run / "results.jsonl").read_text()
         rows = [_load(line) for line in text.splitlines()]
-        if not rows or encode(rows, strict=strict, private=private) != text:
+        suite = _suite_of(run)
+        if (
+            not rows
+            or encode(rows, strict=strict, private=private, suite=suite) != text
+        ):
             raise Leak(f"{run.name}: results.jsonl is not a clean export")
         _distinct(rows)
         settings = check_settings(
-            run / "run.json", run.name, strict=strict, private=private
+            run / "run.json", run.name, strict=strict, private=private, suite=suite
         )
         _covers(settings, rows, run.name)
         total += len(rows)
@@ -927,19 +1028,24 @@ def check(
 
 
 def _export(args: argparse.Namespace, private: set[str]) -> int:
-    rows, terms = export(args.run)
+    suite = None
+    if args.suite != suites.LOCAL:
+        suite = suites.resolve(args.suite)
+        if suite.ref is None:
+            raise Leak("--suite is not a registry reference or the real-repo suite")
+    rows, terms = export(args.run, suite)
     strict = machine_terms()
-    text = encode(rows, terms, strict, private)
+    text = encode(rows, terms, strict, private, suite)
     settings = args.dest / "run.json"
     if settings.exists() or settings.is_symlink():
         public = _row_public(rows)
         checked = check_settings(
-            settings, args.dest.name, terms, public, strict, private
+            settings, args.dest.name, terms, public, strict, private, suite
         )
         _covers(checked, rows, args.dest.name)
     target = write(args.dest, text, args.replace)
     back = [_load(line) for line in target.read_text().splitlines()]
-    if encode(back, terms, strict, private) != text:
+    if encode(back, terms, strict, private, suite) != text:
         target.unlink()
         raise Leak(f"{target.name} does not pass its checks once written")
     print(f"wrote {len(rows)} rows to {target.name}")
@@ -953,8 +1059,13 @@ def main(argv: list[str] | None = None) -> int:
     out.add_argument("run", type=Path, help="a bench.py --out directory")
     out.add_argument("dest", type=Path, help="where to write results.jsonl")
     out.add_argument("--replace", action="store_true")
+    out.add_argument(
+        "--suite",
+        default=suites.LOCAL,
+        help="the suite the run used: realrepo (default) or org/name@ref",
+    )
     chk = sub.add_parser("check", help="check committed result directories")
-    chk.add_argument("results", type=Path, help="the results/ directory")
+    chk.add_argument("results", type=Path, nargs="+", help="a results/ directory")
     for p in (out, chk):
         p.add_argument("--forbid-file", type=Path, help="private terms, one per line")
     args = parser.parse_args(argv)
@@ -964,8 +1075,9 @@ def main(argv: list[str] | None = None) -> int:
             print("warning: no private terms given", file=sys.stderr)
         if args.command == "export":
             return _export(args, private)
-        print(f"{check(args.results, machine_terms(), private)} rows clean")
-    except Leak as error:
+        total = sum(check(r, machine_terms(), private) for r in args.results)
+        print(f"{total} rows clean")
+    except (Leak, suites.SuiteError) as error:
         print(f"refused: {error}", file=sys.stderr)
         return 1
     except Exception as error:  # noqa: BLE001 - any surprise is a refusal
