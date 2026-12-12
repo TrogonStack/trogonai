@@ -263,6 +263,7 @@ const fn provider_failure_detail(cause: ProviderFailureCause) -> &'static str {
         ProviderFailureCause::NonRetryable => "non_retryable",
         ProviderFailureCause::RateLimited => "rate_limited",
         ProviderFailureCause::MalformedAnswer => "malformed_answer",
+        ProviderFailureCause::QuotaExhausted => "quota_exhausted",
     }
 }
 

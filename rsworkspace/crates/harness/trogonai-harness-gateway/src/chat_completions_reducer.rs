@@ -2,7 +2,7 @@
 
 use serde_json::{Map, Value};
 use thiserror::Error;
-use trogonai_harness_contracts::provider::{RequestData, StreamEvent, ToolChoice};
+use trogonai_harness_contracts::provider::{RequestData, StreamEvent, ToolChoice, names_quota_exhaustion};
 use trogonai_harness_host::cancel::CancelToken;
 use trogonai_harness_types::chat::ProviderReplay;
 use trogonai_harness_types::{
@@ -1077,14 +1077,11 @@ fn parse_finish_reason(raw: &str) -> Result<FinishReason, ReducerError> {
 /// turn as it always has: retrying a failure nobody named could repeat a
 /// request the provider will never accept.
 fn stream_failure(error: &Value) -> ReducerError {
-    let kind = match error.get("code") {
-        Some(Value::Number(code)) => code.as_u64().and_then(status_failure_kind),
-        Some(Value::String(code)) => match code.parse::<u64>() {
-            Ok(status) => status_failure_kind(status),
-            Err(_) => named_failure_kind(code),
-        },
-        _ => None,
-    };
+    let kind = error
+        .as_object()
+        .is_some_and(names_quota_exhaustion)
+        .then_some(StreamFailureKind::QuotaExhausted)
+        .or_else(|| stream_failure_kind(error));
     let message = error.get("message").and_then(Value::as_str).unwrap_or_default();
     let detail = if message.is_empty() {
         "the provider reported an error".to_owned()
@@ -1094,6 +1091,17 @@ fn stream_failure(error: &Value) -> ReducerError {
     match kind {
         Some(kind) => ReducerError::Provider { kind, detail },
         None => ReducerError::ProviderError { detail },
+    }
+}
+
+fn stream_failure_kind(error: &Value) -> Option<StreamFailureKind> {
+    match error.get("code") {
+        Some(Value::Number(code)) => code.as_u64().and_then(status_failure_kind),
+        Some(Value::String(code)) => match code.parse::<u64>() {
+            Ok(status) => status_failure_kind(status),
+            Err(_) => named_failure_kind(code),
+        },
+        _ => None,
     }
 }
 

@@ -1,5 +1,9 @@
 //! Quota classification uses a structured provider code under HTTP 429 only.
+
+#![allow(clippy::expect_used)]
+
 use trogonai_harness_contracts::ProviderError;
+use trogonai_harness_contracts::provider::names_quota_exhaustion;
 
 #[test]
 fn structured_quota_shapes_do_not_spend_another_attempt() {
@@ -64,4 +68,70 @@ fn quota_code_requires_the_structured_error_and_429() {
             ProviderError::Upstream { .. }
         ));
     }
+}
+
+/// Every refusal shape the providers document as no-wait-clears, checked on
+/// the HTTP path and by the classifier an open stream's error event calls.
+const DOCUMENTED_QUOTA_BODIES: &[&str] = &[
+    // OpenAI error codes for 429s that retrying will not restore.
+    r#"{"error":{"type":"insufficient_quota","code":"insufficient_quota"}}"#,
+    r#"{"error":{"type":"insufficient_quota","code":"credit_balance_exhausted"}}"#,
+    r#"{"error":{"code":"organization_spend_limit_exceeded"}}"#,
+    r#"{"error":{"code":"project_spend_limit_exceeded"}}"#,
+    r#"{"error":{"code":"api_key_spend_limit_exceeded"}}"#,
+    r#"{"error":{"code":"organization_usage_limit_exceeded"}}"#,
+    // Anthropic marks spend caps only with `details.error_code` under a
+    // generic `rate_limit_error`.
+    r#"{"type":"error","error":{"type":"rate_limit_error","message":"m","details":{"error_code":"enforced_spend_limit_reached"}},"request_id":"req_1"}"#,
+    r#"{"type":"error","error":{"type":"rate_limit_error","message":"m","details":{"error_code":"contract_spend_limit_reached"}}}"#,
+    r#"{"type":"error","error":{"type":"rate_limit_error","message":"m","details":{"error_code":"linked_organization_spend_limit_reached"}}}"#,
+    r#"{"type":"error","error":{"type":"billing_error","message":"m"}}"#,
+];
+
+/// Rate limits both providers document as worth waiting out.
+const DOCUMENTED_RATE_LIMIT_BODIES: &[&str] = &[
+    r#"{"error":{"type":"requests","code":"rate_limit_exceeded"}}"#,
+    r#"{"error":{"type":"rate_limit_error","code":"slow_down"}}"#,
+    r#"{"type":"error","error":{"type":"rate_limit_error","message":"m"}}"#,
+    r#"{"type":"error","error":{"type":"rate_limit_error","message":"m","details":{"error_code":"ramp_limit_exceeded"}}}"#,
+];
+
+fn object(body: &str) -> serde_json::Map<String, serde_json::Value> {
+    serde_json::from_str(body).expect("fixture is a JSON object")
+}
+
+#[test]
+fn documented_quota_refusals_end_the_turn_over_http_and_in_a_stream() {
+    for body in DOCUMENTED_QUOTA_BODIES {
+        assert!(
+            matches!(
+                ProviderError::from_upstream(429, (*body).into()),
+                ProviderError::QuotaExhausted
+            ),
+            "http: {body}"
+        );
+        assert!(names_quota_exhaustion(&object(body)), "stream: {body}");
+    }
+}
+
+#[test]
+fn documented_rate_limits_stay_retryable_over_http_and_in_a_stream() {
+    for body in DOCUMENTED_RATE_LIMIT_BODIES {
+        assert!(
+            matches!(
+                ProviderError::from_upstream(429, (*body).into()),
+                ProviderError::Upstream { .. }
+            ),
+            "http: {body}"
+        );
+        assert!(!names_quota_exhaustion(&object(body)), "stream: {body}");
+    }
+}
+
+#[test]
+fn an_empty_balance_named_only_in_prose_is_not_read_as_quota() {
+    // Anthropic's docs say never to match message text, and give this refusal
+    // no code; it stays the bad request it is sent as.
+    let body = r#"{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}"#;
+    assert!(!names_quota_exhaustion(&object(body)));
 }
