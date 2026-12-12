@@ -16047,6 +16047,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "bytes",
+ "criterion",
  "futures-channel",
  "futures-executor",
  "futures-util",

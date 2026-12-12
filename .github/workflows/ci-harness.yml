@@ -4,9 +4,9 @@ name: CI Harness
 # the generated telemetry constants, the headless binary's dependency tree,
 # the dependency policy, the wasm32 build of the host-independent crates and
 # their clock guard; the fuzz crate's seed replay and Markdown smoke runs,
-# which need a nightly toolchain; the layout benchmark against its ceilings in
-# experiments/harness-benchmarks; and the journal handoff walks that everystate
-# checks against their TLA+ model. Nightly, every fuzz target runs from its
+# which need a nightly toolchain; the layout and tool-call benchmarks against
+# their ceilings in experiments/harness-benchmarks; and the journal handoff
+# walks that everystate checks against their TLA+ model. Nightly, every fuzz target runs from its
 # cached corpus and the dependency graphs are checked against the advisory
 # database, which changes without any change in this repository.
 on:
@@ -27,6 +27,7 @@ on:
       - '.config/mise/config.toml'
       - '.config/mise/mise.lock'
       - '.config/mise/tasks/harness/bench-check'
+      - '.config/mise/tasks/harness/component-workspace-read-tool'
       - '.config/mise/tasks/harness/deny'
       - '.config/mise/tasks/harness/fuzz-check'
       - '.config/mise/tasks/harness/fuzz-minimize'
@@ -206,7 +207,7 @@ jobs:
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
-          install-args: rust python
+          install-args: rust python github:bytecodealliance/wasm-tools
 
       - name: Cache dependencies
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
@@ -215,7 +216,7 @@ jobs:
           workspaces: rsworkspace -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Run the layout benchmark
+      - name: Run the layout and tool-call benchmarks
         run: mise run --skip-tools github:workflows:ci-harness:bench
 
       - name: Check the medians against their ceilings

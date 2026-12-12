@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Run the harness layout benchmark that bench-check gates"
+#MISE description="Run the harness benchmarks that bench-check gates"
 set -euo pipefail
 
 cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/rsworkspace"
@@ -7,3 +7,8 @@ cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/rsworkspace"
 # `--bench` keeps `cargo bench` off the library tests. They are not part of
 # the gate, and the release profile makes compiling them expensive.
 cargo bench --locked -p trogonai-harness-tui --bench layout
+
+# The tool-call bench runs the real read tool, so build that one component
+# rather than the whole set.
+mise run --skip-tools harness:component-workspace-read-tool
+cargo bench --locked -p trogonai-harness-tool-roles --bench component_call
