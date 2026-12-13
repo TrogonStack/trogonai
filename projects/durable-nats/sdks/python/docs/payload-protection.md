@@ -107,10 +107,12 @@ ciphertext, or raw crypto parser errors. The typed-error fields and reader
 order are defined in
 [the contract](../../../docs/payload-protection.md#typed-errors-and-outcomes).
 
-## Compensation writes
+## Compensation and cancellation writes
 
-Compensation failure values and evidence are clear protocol fields outside
-the protected Value envelope. A protected origin therefore refuses
-compensation writes before anything is sent, with `UnsupportedEnvelope` and
-reason `forbidden_clear_metadata`. No compensation record is created and no
-application data is written in the clear.
+Compensation failure Values are sealed in the protected envelope, while
+reported evidence and resolution evidence are clear operator metadata. An
+unknown action outcome uses the authenticated `detail.compensationOutcome`
+marker in its sealed failure. The clear compensation outcome and evidence
+headers are forbidden in a protected origin. Cancellation requests,
+acknowledgements, and reconciliation remain available because their reason,
+effect evidence, and reconciliation evidence are operator metadata.

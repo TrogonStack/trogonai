@@ -133,11 +133,25 @@ Typed refusals include `CompensationOpenError`,
 
 ## Protected origins
 
-Compensation failure values and evidence are clear protocol fields outside
-the protected Value envelope. A protected origin therefore refuses
-compensation writes before anything is sent, with `UnsupportedEnvelope` and
-reason `forbidden_clear_metadata`. No compensation record is created and no
-application data is written in the clear.
+Compensation begin, action outcome reports, interventions, and operator
+resolutions run in a protected origin. Failure Values, including the original
+failure, are sealed with `workflow:error` set to `application`. The
+`workflow:compensation`, `workflow:compensation-action`,
+`workflow:compensation-idempotent`, and `workflow:compensation-retry` tags
+remain clear only in their contract-defined shapes.
+
+Evidence reported to the engine and evidence recorded with a resolution are
+clear operator metadata in every origin. Applications must not put
+application data in those fields.
+
+An action that ends unknown writes a rejected Value whose authenticated
+failure object carries `detail.compensationOutcome` set to `unknown` and an
+optional `detail.evidence`. The clear `workflow:compensation-outcome` and
+`workflow:compensation-evidence` headers are never written in a protected
+origin and are refused when read. The reader authenticates the Value before
+classifying it: an authenticated marker means unknown, any other
+authenticated rejection means failed, and an unreadable Value parks the run
+instead of reclassifying the effect.
 
 ## Local backend
 

@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from durable_nats_sdk.codec import Codec
+from durable_nats_sdk.codec import Codec, JsonCodec
 from durable_nats_sdk.errors import (
     COMPENSATION_ACTION_OUTCOME_CONFLICT_CODE,
     COMPENSATION_CLOSED_CODE,
@@ -23,6 +23,7 @@ from durable_nats_sdk.errors import (
     compensation_error_from_reply,
 )
 from durable_nats_sdk.network import Network, ServerError, discover_engine
+from durable_nats_sdk.protection import KEY_ALIAS_HEADER
 from durable_nats_sdk.wire import VERSION, DurablePromise, Envelope, Head, Value
 
 COMPENSATION_CAPABILITY = "run.compensation.v1"
@@ -74,6 +75,12 @@ class CompensationActionUnknownError(Exception):
         self.evidence = evidence
 
 
+@dataclass(frozen=True, slots=True)
+class CompensationUnknownMarker:
+    unknown: bool
+    evidence: str | None = None
+
+
 def _validate_text(name: str, value: object, *, maximum: int, allow_empty: bool) -> str:
     if not isinstance(value, str):
         raise TypeError(f"{name} must be a string")
@@ -84,6 +91,47 @@ def _validate_text(name: str, value: object, *, maximum: int, allow_empty: bool)
     if len(value.encode("utf-8")) > maximum:
         raise ValueError(f"{name} must be at most {maximum} bytes")
     return value
+
+
+def validate_compensation_evidence(evidence: object) -> str | None:
+    if evidence is None or evidence == "":
+        return None
+    return _validate_text(
+        "evidence",
+        evidence,
+        maximum=COMPENSATION_EVIDENCE_MAX_BYTES,
+        allow_empty=True,
+    )
+
+
+def compensation_unknown_failure(
+    message: str,
+    evidence: str | None = None,
+) -> dict[str, Any]:
+    checked = validate_compensation_evidence(evidence)
+    return {
+        "name": "CompensationActionUnknownError",
+        "message": message,
+        "detail": {
+            "compensationOutcome": "unknown",
+            **({"evidence": checked} if checked is not None else {}),
+        },
+    }
+
+
+def compensation_unknown_from_failure(value: object) -> CompensationUnknownMarker:
+    if not isinstance(value, Mapping):
+        return CompensationUnknownMarker(unknown=False)
+    detail = value.get("detail")
+    if not isinstance(detail, Mapping):
+        return CompensationUnknownMarker(unknown=False)
+    if detail.get("compensationOutcome") != "unknown":
+        return CompensationUnknownMarker(unknown=False)
+    try:
+        evidence = validate_compensation_evidence(detail.get("evidence"))
+    except (TypeError, ValueError):
+        evidence = None
+    return CompensationUnknownMarker(unknown=True, evidence=evidence)
 
 
 def _update_part(digest: Any, value: str) -> None:
@@ -113,13 +161,9 @@ def compensation_child_id(run_id: str, action_id: str) -> str:
 
 def compensation_unknown_value(evidence: str | None = None) -> Value:
     headers = {COMPENSATION_UNKNOWN_HEADER: "unknown"}
-    if evidence:
-        headers[COMPENSATION_UNKNOWN_EVIDENCE_HEADER] = _validate_text(
-            "evidence",
-            evidence,
-            maximum=COMPENSATION_EVIDENCE_MAX_BYTES,
-            allow_empty=True,
-        )
+    checked = validate_compensation_evidence(evidence)
+    if checked is not None:
+        headers[COMPENSATION_UNKNOWN_EVIDENCE_HEADER] = checked
     return Value(headers=headers)
 
 
@@ -817,16 +861,50 @@ class Compensations:
         self._network = network
         self._codec = codec
 
-    def _assert_writable(self) -> None:
-        # Compensation failure and evidence fields are clear protocol fields
-        # outside the protected Value envelope, so a protected origin must
-        # refuse the write rather than leak application data.
-        if getattr(self._codec, "protected", False):
-            raise UnsupportedEnvelope(
-                "forbidden_clear_metadata",
-                origin=getattr(self._codec, "origin", None),
+    def _seal_failure(
+        self,
+        failure: CompensationFailureInput,
+        run_id: str,
+    ) -> CompensationFailureInput:
+        codec = self._codec
+        if codec is None or not getattr(codec, "protected", False):
+            return failure
+        promise_id = failure.child_id or run_id
+        headers = failure.value.headers or {}
+        if (
+            isinstance(headers.get(KEY_ALIAS_HEADER), str)
+            and isinstance(failure.value.data, str)
+            and failure.value.data != ""
+        ):
+            codec.decode(
+                failure.value,
+                promise_id=promise_id,
                 field="value",
+                outcome="rejected",
             )
+            return failure
+        if failure.value.data is None or failure.value.data == "":
+            logical: Any = None
+        else:
+            try:
+                logical = JsonCodec().decode(failure.value)
+            except Exception:
+                raise UnsupportedEnvelope(
+                    "invalid_value",
+                    origin=getattr(codec, "origin", None),
+                    field="value",
+                    promise_id=promise_id,
+                ) from None
+        return failure.model_copy(
+            update={
+                "value": codec.encode_failure(
+                    logical,
+                    error_kind="application",
+                    promise_id=promise_id,
+                    field="value",
+                )
+            }
+        )
 
     async def _send(self, kind: str, data: dict[str, Any], run_id: str) -> Any:
         envelope = Envelope(
@@ -874,7 +952,6 @@ class Compensations:
         actions: list[CompensationActionInput],
         record_version: int = COMPENSATION_RECORD_VERSION,
     ) -> CompensationResult:
-        self._assert_writable()
         record_version = _validate_record_version(record_version)
         checked_actions = [
             action
@@ -888,7 +965,10 @@ class Compensations:
                 "nothing to undo, raise the original failure instead"
             )
         validate_compensation_actions(checked_actions)
-        checked_failure = _validate_failure(original_failure, "originalFailure")
+        checked_failure = self._seal_failure(
+            _validate_failure(original_failure, "originalFailure"),
+            id,
+        )
         data = {
             "id": id,
             "pid": _validate_text("pid", pid, maximum=256, allow_empty=False),
@@ -927,7 +1007,6 @@ class Compensations:
         wait_reason: str | None = None,
         allowed_resolutions: list[str] | None = None,
     ) -> CompensationResult:
-        self._assert_writable()
         validate_compensation_action_id(action_id)
         if outcome is not None and outcome not in ("completed", "failed", "unknown"):
             raise ValueError(f"unknown compensation action outcome: {outcome!r}")
@@ -971,7 +1050,9 @@ class Compensations:
         if outcome is not None:
             data["outcome"] = outcome
         if failure is not None:
-            data["failure"] = _failure_wire(_validate_failure(failure, "failure"))
+            data["failure"] = _failure_wire(
+                self._seal_failure(_validate_failure(failure, "failure"), id)
+            )
         if checked_evidence is not None:
             data["evidence"] = checked_evidence
         if checked_wait_id is not None:
@@ -998,9 +1079,11 @@ class Compensations:
         allowed_resolutions: list[str] | None = None,
         external_wait_id: str | None = None,
     ) -> CompensationResult:
-        self._assert_writable()
         validate_compensation_action_id(action_id)
-        checked_failure = _validate_failure(failure, "failure")
+        checked_failure = self._seal_failure(
+            _validate_failure(failure, "failure"),
+            id,
+        )
         checked_evidence = (
             _validate_text(
                 "evidence",
@@ -1051,7 +1134,6 @@ class Compensations:
         evidence: str | None = None,
         action_outcome: CompensationResolutionOutcome | None = None,
     ) -> CompensationResolutionResult:
-        self._assert_writable()
         validate_compensation_action_id(action_id)
         checked_resolution = _validate_text(
             "resolution",
@@ -1158,6 +1240,7 @@ __all__ = [
     "CompensationResult",
     "CompensationRunResult",
     "CompensationRunStatus",
+    "CompensationUnknownMarker",
     "Compensations",
     "ResolvedCompensationAction",
     "compensation_action_id",
@@ -1166,6 +1249,8 @@ __all__ = [
     "compensation_plan",
     "compensation_run_result",
     "compensation_unknown_evidence",
+    "compensation_unknown_failure",
+    "compensation_unknown_from_failure",
     "compensation_unknown_value",
     "is_compensation_unknown_value",
     "require_compensation_capability",
@@ -1173,4 +1258,5 @@ __all__ = [
     "validate_compensation_action_id",
     "validate_compensation_action_input",
     "validate_compensation_actions",
+    "validate_compensation_evidence",
 ]

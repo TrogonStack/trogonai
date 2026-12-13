@@ -46,7 +46,7 @@ import logging
 import math
 import random
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -74,6 +74,8 @@ from durable_nats_sdk.compensation import (
     compensation_child_id,
     compensation_run_result,
     compensation_unknown_evidence,
+    compensation_unknown_failure,
+    compensation_unknown_from_failure,
     compensation_unknown_value,
     is_compensation_unknown_value,
     require_compensation_capability,
@@ -1909,7 +1911,7 @@ class CoroutineEngine:
                 self._codec,
                 failure,
                 error_kind="application",
-                promise_id=effect.run_id,
+                promise_id=child_id or effect.run_id,
                 field="value",
             )
         elif isinstance(failure, BaseException):
@@ -2099,19 +2101,38 @@ class CoroutineEngine:
         action: Any,
         definition: ResolvedCompensationAction,
     ) -> dict[str, Any]:
-        unknown = is_interrupted(child) or is_compensation_unknown_value(child.value)
+        protected = getattr(self._codec, "protected", False)
+        unknown = False
+        marker_evidence: str | None = None
+        observed_value: Any = None
+        if child.is_resolved:
+            observed_value = self._decode_promise_value(child, outcome="resolved")
+        elif protected:
+            if not is_empty_value(child.value) and not is_lifecycle_settlement(
+                child.state, child.value
+            ):
+                self._codec.validate_tags(child.tags)
+                decoded = self._decode_promise_value(child, outcome="rejected")
+                marker = compensation_unknown_from_failure(decoded)
+                unknown = marker.unknown
+                if marker.unknown:
+                    marker_evidence = marker.evidence
+        else:
+            unknown = is_interrupted(child) or is_compensation_unknown_value(
+                child.value
+            )
+            marker_evidence = compensation_unknown_evidence(child.value)
         outcome = (
             "completed" if child.is_resolved else "unknown" if unknown else "failed"
         )
-        observed_value = (
-            self._decode_promise_value(child, outcome="resolved")
-            if child.is_resolved
-            else None
-        )
         evidence = (
-            compensation_unknown_evidence(child.value)
-            or self._compensation_evidence(definition, outcome, value=observed_value)
-            or ("effect outcome is unknown" if outcome == "unknown" else None)
+            marker_evidence
+            if outcome == "unknown"
+            else self._compensation_evidence(
+                definition,
+                outcome,
+                value=observed_value,
+            )
         )
         return {
             "type": "outcome",
@@ -2127,6 +2148,8 @@ class CoroutineEngine:
         self,
         definition: ResolvedCompensationAction,
         child_id: str,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
     ) -> Any:
         child_engine = CoroutineEngine(
             network=self._network,
@@ -2144,9 +2167,7 @@ class CoroutineEngine:
             cancellation=self._cancellation,
             defer_external_wait=True,
         )
-        return await child_engine.run_unless_aborted(
-            definition.run, tuple(definition.args), dict(definition.kwargs)
-        )
+        return await child_engine.run_unless_aborted(definition.run, args, kwargs)
 
     def _compensation_action_idempotent(
         self,
@@ -2195,10 +2216,42 @@ class CoroutineEngine:
             from durable_nats_sdk.retry import NeverRetry
 
             retry = NeverRetry()
+        invocation_args = tuple(definition.args)
+        invocation_kwargs = dict(definition.kwargs)
+        if getattr(self._codec, "protected", False):
+            self._codec.validate_tags(child.tags)
+            decoded_param = self._codec.decode(
+                child.param,
+                promise_id=child.id,
+                field="param",
+            )
+            if not isinstance(decoded_param, dict):
+                raise UnsupportedEnvelope(
+                    "invalid_value",
+                    origin=getattr(self._codec, "origin", None),
+                    field="param",
+                    promise_id=child.id,
+                )
+            raw_args = decoded_param.get("args")
+            raw_kwargs = decoded_param.get("kwargs")
+            if not isinstance(raw_args, list) or not isinstance(raw_kwargs, dict):
+                raise UnsupportedEnvelope(
+                    "invalid_value",
+                    origin=getattr(self._codec, "origin", None),
+                    field="param",
+                    promise_id=child.id,
+                )
+            invocation_args = tuple(raw_args)
+            invocation_kwargs = dict(raw_kwargs)
         attempt = 0
         while True:
             try:
-                value = await self._run_compensation_child(definition, child.id)
+                value = await self._run_compensation_child(
+                    definition,
+                    child.id,
+                    invocation_args,
+                    invocation_kwargs,
+                )
                 encoded = encode_with_context(
                     self._codec,
                     value,
@@ -2216,15 +2269,13 @@ class CoroutineEngine:
                     "awaiting": [exc.awaited_id],
                 }
             except CompensationActionUnknownError as exc:
-                evidence = (
-                    exc.evidence
-                    if exc.evidence is not None
-                    else self._compensation_evidence(definition, "unknown", error=exc)
-                )
+                evidence = exc.evidence
+                if evidence is None and isinstance(definition.evidence, str):
+                    evidence = definition.evidence
                 if getattr(self._codec, "protected", False):
                     value = failure_with_context(
                         self._codec,
-                        exc,
+                        compensation_unknown_failure(str(exc), evidence),
                         error_kind="application",
                         promise_id=child.id,
                         field="value",
@@ -2293,6 +2344,29 @@ class CoroutineEngine:
                         )
                     ) from None
                 raise
+            if getattr(self._codec, "protected", False):
+                original = result.record.original_failure
+                self._codec.decode(
+                    original.value,
+                    promise_id=original.child_id or effect.run_id,
+                    field="value",
+                    outcome="rejected",
+                )
+                for action in result.record.actions:
+                    child = await _promise_get(
+                        self._network, action.compensation_child_id
+                    )
+                    if child is None or child.is_pending:
+                        continue
+                    if is_lifecycle_settlement(child.state, child.value):
+                        continue
+                    self._codec.validate_tags(child.tags)
+                    self._codec.decode(
+                        child.value,
+                        promise_id=child.id,
+                        field="value",
+                        outcome="resolved" if child.is_resolved else "rejected",
+                    )
             self._compensation_record = result.record
             proposed = self._proposed_compensation_intent(effect)
             stored = self._stored_compensation_intent(result.record)

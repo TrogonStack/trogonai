@@ -21,9 +21,13 @@ from durable_nats_sdk.codec import (
     is_lifecycle_settlement,
 )
 from durable_nats_sdk.durable import CoroutineEngine, _make_envelope, _promise_get
-from durable_nats_sdk.errors import NondeterminismError, ProtectionError
+from durable_nats_sdk.errors import (
+    AuthenticationFailed,
+    NondeterminismError,
+    ProtectionError,
+)
 from durable_nats_sdk.journal import FN_TAG, TARGET_TAG
-from durable_nats_sdk.network import Network
+from durable_nats_sdk.network import Network, ServerError
 from durable_nats_sdk.protection import PayloadProtection, canonical_encode
 from durable_nats_sdk.report import (
     Completed,
@@ -183,7 +187,9 @@ def _resolve_root_fn(
     for name in candidates:
         if name and name in registry:
             return registry[name], args, kwargs
-    raise LookupError(f"no function registered for root {root.id}: tried {[c for c in candidates if c]}")
+    raise LookupError(
+        f"no function registered for root {root.id}: tried {[c for c in candidates if c]}"
+    )
 
 
 def _without_stack_fields(value: Any) -> Any:
@@ -256,6 +262,49 @@ async def replay(
     if root is None:
         raise LookupError(f"promise not found: {root_id}")
 
+    async def root_value_promise_id() -> str:
+        if not getattr(codec, "protected", False):
+            return root_id
+        try:
+            response = await guarded.send(
+                _make_envelope("compensation.get", {"id": root_id})
+            )
+        except ServerError as exc:
+            if exc.status == 404:
+                return root_id
+            raise
+        record = response.data.get("compensation")
+        if not isinstance(record, Mapping):
+            return root_id
+        original_failure = record.get("originalFailure")
+        if not isinstance(original_failure, Mapping):
+            return root_id
+        child_id = original_failure.get("childId")
+        return child_id if isinstance(child_id, str) and child_id else root_id
+
+    async def decode_root_value(outcome: str) -> Any:
+        try:
+            return decode_with_context(
+                codec,
+                root.value,
+                promise_id=root.id,
+                field="value",
+                outcome=outcome,
+            )
+        except AuthenticationFailed:
+            if not getattr(codec, "protected", False):
+                raise
+            promise_id = await root_value_promise_id()
+            if promise_id == root.id:
+                raise
+            return decode_with_context(
+                codec,
+                root.value,
+                promise_id=promise_id,
+                field="value",
+                outcome=outcome,
+            )
+
     try:
         codec.validate_tags(root.tags)
         param = decode_with_context(
@@ -293,13 +342,7 @@ async def replay(
     except Exception as err:
         if root.is_resolved:
             try:
-                decode_with_context(
-                    codec,
-                    root.value,
-                    promise_id=root.id,
-                    field="value",
-                    outcome="resolved",
-                )
+                await decode_root_value("resolved")
             except Exception as decode_err:  # noqa: BLE001
                 return _corrupt_report(
                     root_id,
@@ -308,17 +351,9 @@ async def replay(
                     protected=codec.protected,
                 )
             outcome = Failed(_safe_error_text(err))
-        elif root.is_rejected and not is_lifecycle_settlement(
-            root.state, root.value
-        ):
+        elif root.is_rejected and not is_lifecycle_settlement(root.state, root.value):
             try:
-                stored = decode_with_context(
-                    codec,
-                    root.value,
-                    promise_id=root.id,
-                    field="value",
-                    outcome="rejected",
-                )
+                stored = await decode_root_value("rejected")
             except Exception as decode_err:
                 return _corrupt_report(
                     root_id,
@@ -335,16 +370,10 @@ async def replay(
             outcome = Failed(_safe_error_text(err))
     else:
         stored = None
-        if root.is_settled and not is_lifecycle_settlement(
-            root.state, root.value
-        ):
+        if root.is_settled and not is_lifecycle_settlement(root.state, root.value):
             try:
-                stored = decode_with_context(
-                    codec,
-                    root.value,
-                    promise_id=root.id,
-                    field="value",
-                    outcome="resolved" if root.is_resolved else "rejected",
+                stored = await decode_root_value(
+                    "resolved" if root.is_resolved else "rejected"
                 )
             except Exception as decode_err:
                 return _corrupt_report(
@@ -418,7 +447,11 @@ async def replay_pending(
     inventory_revision: int | None = None
     inventory_count: int | None = None
     while True:
-        data: dict[str, Any] = {"state": "pending", "tags": {FN_TAG: function}, "limit": page_size}
+        data: dict[str, Any] = {
+            "state": "pending",
+            "tags": {FN_TAG: function},
+            "limit": page_size,
+        }
         if cursor is not None:
             data["cursor"] = cursor
         if inventory_token is not None:

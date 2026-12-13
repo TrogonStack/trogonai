@@ -7,6 +7,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import math
 import re
 import struct
 from collections.abc import Iterable, Mapping
@@ -60,6 +61,10 @@ ALLOWED_TAGS = frozenset(
         "workflow:version",
         "workflow:marker",
         "workflow:args",
+        "workflow:compensation",
+        "workflow:compensation-action",
+        "workflow:compensation-idempotent",
+        "workflow:compensation-retry",
     }
 )
 _MAX_SAFE_INTEGER = 2**53 - 1
@@ -115,7 +120,11 @@ def _utf8(value: str) -> bytes:
 
 
 def _u32(value: int) -> bytes:
-    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= _U32_MAX:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not 0 <= value <= _U32_MAX
+    ):
         raise ValueError("u32 value out of range")
     return struct.pack(">I", value)
 
@@ -294,8 +303,10 @@ def canonical_encode(value: Any) -> bytes:
         encoded = _utf8(value)
         return b"\x04" + _field(encoded)
     if isinstance(value, (list, tuple)):
-        return b"\x05" + _u32(len(value)) + b"".join(
-            canonical_encode(entry) for entry in value
+        return (
+            b"\x05"
+            + _u32(len(value))
+            + b"".join(canonical_encode(entry) for entry in value)
         )
     if isinstance(value, Mapping):
         entries: list[tuple[bytes, Any]] = []
@@ -358,9 +369,7 @@ class KeyEntry:
     def __post_init__(self) -> None:
         if not isinstance(
             self.encryption_key, (bytes, bytearray, memoryview)
-        ) or not isinstance(
-            self.fingerprint_key, (bytes, bytearray, memoryview)
-        ):
+        ) or not isinstance(self.fingerprint_key, (bytes, bytearray, memoryview)):
             raise ValueError("protection keys must be bytes")  # noqa: TRY004
         encryption_key = bytes(self.encryption_key)
         fingerprint_key = bytes(self.fingerprint_key)
@@ -467,16 +476,16 @@ class PayloadProtection:
             }
         if not isinstance(raw_origins, Mapping):
             raise ValueError("origins must be an object")
-        failure_stacks = value.get(
-            "failureStacks", value.get("failure_stacks", False)
-        )
+        failure_stacks = value.get("failureStacks", value.get("failure_stacks", False))
         return cls(origins=raw_origins, failure_stacks=failure_stacks)
 
     def for_origin(self, origin: str) -> OriginProtection:
         try:
             return self.origins[origin]
         except KeyError:
-            raise ValueError(f"payload protection is not configured for origin {origin!r}") from None
+            raise ValueError(
+                f"payload protection is not configured for origin {origin!r}"
+            ) from None
 
     def __repr__(self) -> str:
         origins = ", ".join(sorted(self.origins))
@@ -792,9 +801,7 @@ def open_protected_value(
     )
     try:
         aesgcm = _aesgcm_class()
-        plaintext = aesgcm(entry.encryption_key).decrypt(
-            nonce, ciphertext + tag, aad
-        )
+        plaintext = aesgcm(entry.encryption_key).decrypt(nonce, ciphertext + tag, aad)
     except ProtectionDependencyError:
         raise
     except Exception:
@@ -1026,11 +1033,7 @@ def _valid_tag_value(name: str, value: str) -> bool:
     }:
         return bool(value) and not any(ord(char) < 0x20 for char in value)
     if name == "workflow:target":
-        if (
-            not value
-            or "@" in value
-            or any(ord(char) < 0x20 for char in value)
-        ):
+        if not value or "@" in value or any(ord(char) < 0x20 for char in value):
             return False
         try:
             parsed = urlsplit(value)
@@ -1052,7 +1055,81 @@ def _valid_tag_value(name: str, value: str) -> bool:
         return value in ("local", "global")
     if name == "workflow:marker":
         return value == "inflight"
+    if name == "workflow:compensation":
+        return value == "true"
+    if name == "workflow:compensation-action":
+        length = _utf8_tag_length(value)
+        return 1 <= length <= 256 and not _has_control_character(value)
+    if name == "workflow:compensation-idempotent":
+        return value in ("true", "false")
+    if name == "workflow:compensation-retry":
+        return _valid_compensation_retry(value)
     return False
+
+
+def _utf8_tag_length(value: str) -> int:
+    try:
+        return len(value.encode("utf-8"))
+    except UnicodeEncodeError:
+        return -1
+
+
+def _has_control_character(value: str) -> bool:
+    for char in value:
+        code = ord(char)
+        if code < 0x20 or 0x7F <= code <= 0x9F:
+            return True
+    return False
+
+
+def _valid_compensation_retry(value: str) -> bool:
+    length = _utf8_tag_length(value)
+    if length < 0 or length > 256:
+        return False
+    try:
+        parsed = json.loads(value)
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(parsed, dict):
+        return False
+    expected = {
+        "maxAttempts",
+        "baseDelayMs",
+        "maxDelayMs",
+        "multiplier",
+        "jitter",
+    }
+    if set(parsed) != expected:
+        return False
+
+    max_attempts = parsed["maxAttempts"]
+    valid_attempts = max_attempts == "infinity" or (
+        not isinstance(max_attempts, bool)
+        and isinstance(max_attempts, int)
+        and 1 <= max_attempts <= _MAX_SAFE_INTEGER
+    )
+    if not valid_attempts:
+        return False
+
+    def valid_delay(delay: object) -> bool:
+        return (
+            not isinstance(delay, bool)
+            and isinstance(delay, int)
+            and 0 <= delay <= _MAX_SAFE_INTEGER
+        )
+
+    if not valid_delay(parsed["baseDelayMs"]) or not valid_delay(parsed["maxDelayMs"]):
+        return False
+    multiplier = parsed["multiplier"]
+    if isinstance(multiplier, bool) or not isinstance(multiplier, (int, float)):
+        return False
+    try:
+        finite = math.isfinite(multiplier)
+    except OverflowError:
+        return False
+    if not finite or multiplier < 1:
+        return False
+    return isinstance(parsed["jitter"], bool)
 
 
 def validate_tags(
@@ -1126,9 +1203,7 @@ def restore_receipt(
     entries: Iterable[
         tuple[str, object] | tuple[str, object, Mapping[str, str] | None]
     ],
-    tags: Iterable[Mapping[str, str] | None]
-    | Mapping[str, str]
-    | None = None,
+    tags: Iterable[Mapping[str, str] | None] | Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Build a restore receipt from ``(field, Value)`` entries and their tags.
 
@@ -1151,9 +1226,7 @@ def restore_receipt(
         else:
             field_name, value = entry
         if field_name not in ("param", "value"):
-            raise UnsupportedEnvelope(
-                "invalid_field", origin=origin, field=field_name
-            )
+            raise UnsupportedEnvelope("invalid_field", origin=origin, field=field_name)
         if isinstance(value, Value):
             headers = value.headers
             data = value.data
@@ -1187,9 +1260,7 @@ def restore_receipt(
         if tag_set is None:
             continue
         if not isinstance(tag_set, Mapping):
-            raise UnsupportedEnvelope(
-                "forbidden_clear_metadata", origin=origin
-            )
+            raise UnsupportedEnvelope("forbidden_clear_metadata", origin=origin)
         fingerprint = tag_set.get("workflow:args")
         if fingerprint is None:
             continue
