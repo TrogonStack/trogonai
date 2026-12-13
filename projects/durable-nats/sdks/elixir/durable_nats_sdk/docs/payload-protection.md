@@ -86,6 +86,21 @@ origin. The protected codec selects the current alias, encrypts the canonical
 value encoding, and binds the Value to its origin, promise ID, and field.
 Unprotected origins keep the existing caller-supplied wire-value behavior.
 
+## Failure values
+
+A rejected Value uses the same encrypted path. Its logical failure object may
+contain `name`, `message`, `cause`, and `detail`; only the key alias and the
+`workflow:error` classification are clear. The message, cause, stack, and
+detail stay inside the sealed Value and do not appear in SDK logs, inspection
+summaries, or replay exports.
+
+`failureStacks` defaults to `false`. When it is false, the SDK removes a
+`stack` field from a caller-supplied failure object and from each nested cause
+before sealing. When it is true, supplied stacks stay inside the encrypted
+Value. A protected child rejection's error message and Inspect output use
+only the failure name and message; the full decoded reason remains available
+on the error struct for the authorized in-process caller.
+
 ## Rotation and replay
 
 Rotation, retained read-only keys, and the restore receipt are defined in
@@ -126,7 +141,8 @@ passed to the low-level compensation API follow the same character rule.
 exactly `maxAttempts`, `baseDelayMs`, `maxDelayMs`, `multiplier`, and
 `jitter`: a positive integer or `"infinity"` for `maxAttempts`, non-negative
 integers no greater than 2^53 - 1 for both delays, a finite number of at
-least 1 for `multiplier`, and a boolean for `jitter`. Any other shape, key,
+least 1 for `multiplier`, and a boolean for `jitter`. `maxAttempts` is an
+integer from 1 to 2^53 - 1 or the string `"infinity"`. Any other shape, key,
 or value is refused on seal and on read with
 `DurableNats.UnsupportedEnvelope` reason `:forbidden_clear_metadata`.
 

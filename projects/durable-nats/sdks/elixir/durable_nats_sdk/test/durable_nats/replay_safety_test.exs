@@ -11,6 +11,7 @@ defmodule DurableNats.ReplaySafetyTest do
     PayloadProtection,
     Replay,
     SuspendError,
+    UnsupportedEnvelope,
     Worker
   }
 
@@ -1546,6 +1547,17 @@ defmodule DurableNats.ReplaySafetyTest do
         refute rendered =~ @protected_sentinel
         refute rendered =~ param.data
       end
+    end
+
+    test "a protected value replayed without protection returns a decode error tuple" do
+      config = protection()
+      client = protected_client(nil, config)
+      param = sealed(client, "wf", :param, [@protected_sentinel])
+      root = promise("wf", "pending", %{"workflow:fn" => "wf"}, %{}, param)
+      {:ok, engine} = Engine.start([root])
+
+      assert {:error, {:decode_error, %UnsupportedEnvelope{reason: :protection_not_configured}}} =
+               Replay.replay(Engine.client(engine), %{"wf" => fn _ctx, _args -> :ok end}, "wf")
     end
 
     test "a tampered settled root value is corrupt even when code returns" do

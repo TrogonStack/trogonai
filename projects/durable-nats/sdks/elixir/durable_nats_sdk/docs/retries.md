@@ -60,7 +60,10 @@ reply's `attemptCount`; with the fallback it comes from
 - `max_attempts` includes the initial execution. With `max_attempts: 3`, the
   first and second failures return delays and the third rejects the promise.
   The total number of executions is three across all workers with run-wide
-  accounting, and three per worker with the fallback.
+  accounting, and three per worker with the fallback. An integer
+  `max_attempts` is from 1 to 2^53 - 1; `:infinity` is the unbounded value.
+  `base_delay_ms` and `max_delay_ms` are from 0 to 2^53 - 1. The
+  compensation retry tag uses the same bounds.
 - For failure `n`, the delay is
   `min(base_delay_ms * multiplier^(n-1), max_delay_ms)`. Jitter adds
   `uniform(0, base_delay_ms)` before the cap.

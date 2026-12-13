@@ -22,7 +22,9 @@ defmodule DurableNats.RetryPolicy do
   @enforce_keys [:max_attempts, :base_delay_ms, :max_delay_ms, :multiplier, :jitter]
   defstruct @enforce_keys
 
-  @type max_attempts :: pos_integer() | :infinity
+  @max_safe_integer 9_007_199_254_740_991
+
+  @type max_attempts :: 1..9_007_199_254_740_991 | :infinity
 
   @type t :: %__MODULE__{
           max_attempts: max_attempts(),
@@ -38,8 +40,10 @@ defmodule DurableNats.RetryPolicy do
   Options: `:max_attempts` (default `:infinity`), `:base_delay_ms` (default
   `1_000`), `:max_delay_ms` (default `30_000`), `:multiplier` (default `2`) and
   `:jitter` (default `false`, adds up to `base_delay_ms` of random delay).
-  `max_attempts` includes the initial execution. It is run-wide with the
-  engine's retry accounting capability and worker-local without it.
+  `max_attempts` includes the initial execution and is an integer from 1 to
+  2^53 - 1 or `:infinity`. Delays are integers from 0 to 2^53 - 1. The
+  policy is run-wide with the engine's retry accounting capability and
+  worker-local without it.
   """
   @spec exponential(keyword()) :: t()
   def exponential(opts \\ []) do
@@ -108,8 +112,11 @@ defmodule DurableNats.RetryPolicy do
   end
 
   defp new(max_attempts, base, max, multiplier, jitter)
-       when (max_attempts == :infinity or (is_integer(max_attempts) and max_attempts > 0)) and
-              is_integer(base) and base >= 0 and is_integer(max) and max >= 0 and
+       when (max_attempts == :infinity or
+               (is_integer(max_attempts) and max_attempts >= 1 and
+                  max_attempts <= @max_safe_integer)) and
+              is_integer(base) and base >= 0 and base <= @max_safe_integer and
+              is_integer(max) and max >= 0 and max <= @max_safe_integer and
               is_number(multiplier) and multiplier >= 1 and is_boolean(jitter) do
     %__MODULE__{
       max_attempts: max_attempts,
@@ -160,7 +167,10 @@ defmodule DurableNats.RetryPolicy do
   end
 
   defp encode_attempts(:infinity), do: "infinity"
-  defp encode_attempts(attempts), do: attempts
+
+  defp encode_attempts(attempts)
+       when is_integer(attempts) and attempts >= 1 and attempts <= @max_safe_integer,
+       do: attempts
 
   defp decode_attempts("infinity"), do: :infinity
   defp decode_attempts(attempts) when is_integer(attempts), do: attempts

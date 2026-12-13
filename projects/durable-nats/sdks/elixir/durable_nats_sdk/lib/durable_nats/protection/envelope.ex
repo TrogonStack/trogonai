@@ -621,7 +621,11 @@ defmodule DurableNats.Protection.Envelope do
   end
 
   defp valid_retry_attempts?("infinity"), do: true
-  defp valid_retry_attempts?(attempts) when is_integer(attempts) and attempts > 0, do: true
+
+  defp valid_retry_attempts?(attempts)
+       when is_integer(attempts) and attempts >= 1 and attempts <= @max_safe_integer,
+       do: true
+
   defp valid_retry_attempts?(_attempts), do: false
 
   defp valid_retry_delay?(delay)

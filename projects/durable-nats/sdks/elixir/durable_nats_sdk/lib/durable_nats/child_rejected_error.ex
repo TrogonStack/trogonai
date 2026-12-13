@@ -9,12 +9,36 @@ defmodule DurableNats.ChildRejectedError do
   value.
   """
 
-  defexception [:child_id, :state, :reason]
+  defexception [:child_id, :state, :reason, :summary]
 
-  @type t :: %__MODULE__{child_id: String.t(), state: String.t(), reason: term()}
+  @type t :: %__MODULE__{
+          child_id: String.t(),
+          state: String.t(),
+          reason: term(),
+          summary: String.t() | nil
+        }
+
+  @doc false
+  @spec summary(term()) :: String.t()
+  def summary(%{"name" => name, "message" => message})
+      when is_binary(name) and is_binary(message),
+      do: "#{name}: #{message}"
+
+  def summary(%{name: name, message: message})
+      when is_binary(name) and is_binary(message),
+      do: "#{name}: #{message}"
+
+  def summary(_reason), do: "protected failure"
 
   @impl true
-  def message(%{child_id: child_id, state: state, reason: reason}) do
-    "child #{inspect(child_id)} settled as #{state} with reason: #{inspect(reason)}"
+  def message(%{child_id: child_id, state: state, reason: reason, summary: summary}) do
+    rendered = if is_binary(summary), do: summary, else: inspect(reason)
+    "child #{inspect(child_id)} settled as #{state} with reason: #{rendered}"
+  end
+end
+
+defimpl Inspect, for: DurableNats.ChildRejectedError do
+  def inspect(error, _opts) do
+    "#DurableNats.ChildRejectedError<#{Exception.message(error)}>"
   end
 end

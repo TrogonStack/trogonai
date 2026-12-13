@@ -39,6 +39,29 @@ defmodule DurableNats.RetryTest do
       assert RetryPolicy.next_delay_ms(RetryPolicy.never(), 0) == 0
       assert RetryPolicy.next_delay_ms(RetryPolicy.never(), 1) == nil
     end
+
+    test "max_attempts is bounded by the largest safe integer" do
+      max_safe = 9_007_199_254_740_991
+
+      assert RetryPolicy.constant(max_attempts: max_safe).max_attempts == max_safe
+
+      assert_raise FunctionClauseError, fn ->
+        RetryPolicy.constant(max_attempts: max_safe + 1)
+      end
+
+      assert_raise FunctionClauseError, fn -> RetryPolicy.constant(max_attempts: 0) end
+      assert_raise FunctionClauseError, fn -> RetryPolicy.constant(max_attempts: -1) end
+
+      assert %{"maxAttempts" => ^max_safe} =
+               RetryPolicy.constant(max_attempts: max_safe)
+               |> RetryPolicy.to_json()
+               |> Jason.decode!()
+
+      assert RetryPolicy.from_json(
+               RetryPolicy.to_json(RetryPolicy.constant(max_attempts: max_safe))
+             ).max_attempts ==
+               max_safe
+    end
   end
 
   describe "a function that raises" do

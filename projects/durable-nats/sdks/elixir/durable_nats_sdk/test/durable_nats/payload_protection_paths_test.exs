@@ -1,3 +1,8 @@
+defmodule DurableNats.PayloadProtectionPathsTest.SurfaceError do
+  @moduledoc false
+  defexception [:message, :cause]
+end
+
 defmodule DurableNats.PayloadProtectionPathsTest do
   use ExUnit.Case, async: false
 
@@ -23,8 +28,9 @@ defmodule DurableNats.PayloadProtectionPathsTest do
   defp key(byte), do: :binary.copy(<<byte>>, 32)
   defp key_material(byte), do: {:binary, key(byte)}
 
-  defp config(current \\ "k2") do
+  defp config(current \\ "k2", failure_stacks \\ false) do
     PayloadProtection.new(%{
+      :failure_stacks => failure_stacks,
       @origin => %{
         "current" => current,
         "keys" => %{
@@ -252,6 +258,102 @@ defmodule DurableNats.PayloadProtectionPathsTest do
              decode(client, "failure", :value, root.value, "rejected")
 
     assert_hidden(Local.snapshot(local))
+  end
+
+  test "protected failure messages, inspect output, and replay reports omit cause and stack" do
+    {local, client} = start_local(config("k2", true))
+    parent = self()
+
+    cause = %{
+      "name" => "CauseError",
+      "message" => "cause-#{@sentinel}",
+      "stack" => "stack-#{@sentinel}"
+    }
+
+    functions = %{
+      "child" =>
+        {fn _ctx, _args ->
+           raise DurableNats.PayloadProtectionPathsTest.SurfaceError,
+             message: "outer-failure",
+             cause: cause
+         end, retry: RetryPolicy.never()},
+      "parent" => fn ctx, _args ->
+        send(parent, {:child_error, Context.run(ctx, "child", [])})
+        "handled"
+      end
+    }
+
+    assert {:ok, _} = Client.start_workflow(client, "surface", "parent")
+
+    log =
+      capture_log(fn ->
+        assert {:ok, :idle} =
+                 Local.run_until_idle(local, functions,
+                   group: @origin,
+                   payload_protection: config("k2", true)
+                 )
+      end)
+
+    refute log =~ "cause-#{@sentinel}"
+    refute log =~ "stack-#{@sentinel}"
+
+    assert_receive {:child_error, {:error, %DurableNats.ChildRejectedError{} = error}}
+    assert error.reason["message"] == "outer-failure"
+    assert error.reason["cause"]["stack"] == "stack-#{@sentinel}"
+
+    message = Exception.message(error)
+    assert message =~ "outer-failure"
+    refute message =~ "cause-#{@sentinel}"
+    refute message =~ "stack-#{@sentinel}"
+
+    inspected = inspect(error)
+    refute inspected =~ "cause-#{@sentinel}"
+    refute inspected =~ "stack-#{@sentinel}"
+
+    assert_hidden(Local.snapshot(local), "cause-#{@sentinel}")
+    assert_hidden(Local.snapshot(local), "stack-#{@sentinel}")
+
+    assert {:ok, report} =
+             Replay.replay(client, functions, "surface",
+               payload_protection: config("k2", true),
+               origin: @origin
+             )
+
+    for rendered <- [inspect(report), to_string(report), Jason.encode!(report)] do
+      refute rendered =~ @sentinel
+      refute rendered =~ "stack-#{@sentinel}"
+    end
+  end
+
+  test "handle rejection messages and inspect output omit cause and stack" do
+    {_local, client} = start_local(config("k2", true))
+
+    reason = %{
+      "name" => "HandleError",
+      "message" => "handle failure",
+      "stack" => "stack-#{@sentinel}",
+      "cause" => %{
+        "name" => "CauseError",
+        "message" => "cause-#{@sentinel}",
+        "stack" => "cause-stack-#{@sentinel}"
+      }
+    }
+
+    assert {:ok, _} = Client.create_promise(client, "handle-failure")
+    assert {:ok, _} = Client.reject_promise(client, "handle-failure", reason)
+
+    assert {:error, %DurableNats.ChildRejectedError{} = error} =
+             Handle.result_value(Handle.new("handle-failure", client), 1_000)
+
+    message = Exception.message(error)
+    assert message =~ "HandleError"
+    assert message =~ "handle failure"
+    refute message =~ @sentinel
+    refute message =~ "cause-stack-#{@sentinel}"
+
+    inspected = inspect(error)
+    refute inspected =~ @sentinel
+    refute inspected =~ "cause-stack-#{@sentinel}"
   end
 
   test "a wrong key parks the run without invoking application code" do

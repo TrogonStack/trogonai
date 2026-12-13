@@ -276,7 +276,7 @@ defmodule DurableNats.Client do
 
     case Task.yield(task, timeout_ms) do
       {:ok, result} ->
-        result
+        classify_budget_result(result, timeout_ms, kind)
 
       {:exit, reason} ->
         {:error, reason}
@@ -286,6 +286,13 @@ defmodule DurableNats.Client do
         {:error, {:request_timeout, timeout_ms, kind}}
     end
   end
+
+  @doc false
+  @spec classify_budget_result(term(), pos_integer(), String.t()) :: term()
+  def classify_budget_result({:error, %Req.TransportError{reason: :timeout}}, timeout_ms, kind),
+    do: {:error, {:request_timeout, timeout_ms, kind}}
+
+  def classify_budget_result(result, _timeout_ms, _kind), do: result
 
   defp validate_request_timeout(timeout_ms) when is_integer(timeout_ms) and timeout_ms > 0,
     do: {:ok, timeout_ms}

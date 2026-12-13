@@ -254,6 +254,7 @@ defmodule DurableNats.CompensationProtectionTest do
       retry_json(),
       retry_json(%{"maxAttempts" => "infinity"}),
       retry_json(%{"maxAttempts" => 1}),
+      retry_json(%{"maxAttempts" => 9_007_199_254_740_991}),
       retry_json(%{"baseDelayMs" => 0, "maxDelayMs" => 9_007_199_254_740_991}),
       retry_json(%{"multiplier" => 1}),
       retry_json(%{"multiplier" => 1.5, "jitter" => true})
@@ -276,6 +277,7 @@ defmodule DurableNats.CompensationProtectionTest do
         ~s({"maxAttempts":3,"baseDelayMs":1000,"maxDelayMs":30000,"jitter":false}),
         retry_json(%{"maxAttempts" => 0}),
         retry_json(%{"maxAttempts" => -1}),
+        retry_json(%{"maxAttempts" => 9_007_199_254_740_992}),
         retry_json(%{"maxAttempts" => 1.5}),
         retry_json(%{"maxAttempts" => "3"}),
         retry_json(%{"maxAttempts" => true}),

@@ -68,6 +68,13 @@ in-process caller. `inspect/2`, `to_string/1`, and JSON encoding redact those
 values and any protected failures before rendering. Timeout and cancellation
 lifecycle settlements are not decoded as protected Values.
 
+A replay that cannot decode stored data returns
+`{:error, {:decode_error, exception}}` when the failure is not classified as
+protected corruption. For example, reading a protected Value without the
+protection configuration returns `{:decode_error,
+%DurableNats.UnsupportedEnvelope{reason: :protection_not_configured}}`.
+Registry and provider failures keep their own `{:error, reason}` shape.
+
 ## Rules and tests
 
 | Rule | Test |

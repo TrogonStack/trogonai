@@ -41,7 +41,9 @@ A child workflow that settles as `rejected`, `rejected_timedout`, or
 `rejected_canceled` is returned to the parent as
 `{:error, %DurableNats.ChildRejectedError{child_id: id, state: state, reason: reason}}`.
 The `state` is the settled promise state, and `reason` is the decoded rejection
-value.
+value. For a protected failure, `Exception.message/1` and Inspect output use
+only the failure `name` and `message`; the structured reason stays available
+on the error.
 
 | Rule | Test |
 | --- | --- |
