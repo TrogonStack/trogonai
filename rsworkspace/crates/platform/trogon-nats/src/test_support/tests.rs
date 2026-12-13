@@ -108,8 +108,10 @@ fn startup_evidence_survives_timeout_cleanup() {
     assert!(stderr.contains("oom_killed"));
     assert!(stderr.contains("sha256:"));
     assert!(stderr.contains("connection_not_attempted"));
+    // The last report is the attempt that reached the readiness timeout.
     let id = stderr
         .lines()
+        .rev()
         .find_map(|line| line.strip_prefix("owned-container="))
         .unwrap();
     tokio::runtime::Runtime::new().unwrap().block_on(assert_removed(id));
@@ -125,15 +127,18 @@ async fn startup_failure_child() {
     if SystemEnv.var_os("NATS_DIAGNOSTIC_FAILURE_CHILD").is_none() {
         return;
     }
-    let request = Nats::default()
-        .with_tag(ATOMIC_BATCH_NATS_IMAGE_TAG)
-        .with_cmd(&NatsServerCmd::default().with_jetstream())
-        .with_log_consumer(|_: &testcontainers_modules::testcontainers::core::logs::LogFrame| {})
-        .with_ready_conditions(vec![WaitFor::message_on_stderr(
-            "deliberately unobserved readiness marker",
-        )]);
-    // The library's existing 60-second startup timeout is unchanged.
-    TestServer::start(request).await;
+    // The library's existing 60-second startup timeout is unchanged. Only a Docker server error is retried,
+    // so the readiness timeout under test still fails the first attempt that reaches it.
+    TestServer::start_retrying(|| {
+        Nats::default()
+            .with_tag(ATOMIC_BATCH_NATS_IMAGE_TAG)
+            .with_cmd(&NatsServerCmd::default().with_jetstream())
+            .with_log_consumer(|_: &testcontainers_modules::testcontainers::core::logs::LogFrame| {})
+            .with_ready_conditions(vec![WaitFor::message_on_stderr(
+                "deliberately unobserved readiness marker",
+            )])
+    })
+    .await;
 }
 
 async fn assert_removed(id: &str) {
