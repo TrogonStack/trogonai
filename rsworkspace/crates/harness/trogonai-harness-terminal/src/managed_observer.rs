@@ -597,8 +597,7 @@ impl Observer<'_, '_> {
 
     /// Reads back the authority one of this session's terminals is held under.
     async fn reload_authority(&mut self, session_id: &SessionId) -> Result<HeldClaim, ObserveError> {
-        let workspace_root =
-            AuthorityText::new(self.workspace_root.as_str()).expect("an absolute path is already bounded text");
+        let workspace_root = self.workspace_root.to_authority_text();
         Ok(reload_owner_authority_claim(
             self.owner,
             OwnerAuthorityReload {

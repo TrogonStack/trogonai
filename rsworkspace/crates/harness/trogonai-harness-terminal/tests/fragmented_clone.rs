@@ -1,5 +1,7 @@
 //! Parser continuity across terminal grid clones.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use trogonai_harness_terminal::engine::Grid;
 
 #[test]

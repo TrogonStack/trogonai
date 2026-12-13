@@ -478,7 +478,7 @@ fn a_profile_document_bounds_suspicious_key_scans() {
         if index > 0 {
             json.push(',');
         }
-        write!(&mut json, "\"metadata{index}\":{{}}").expect(WRITE_CANNOT_FAIL);
+        write!(&mut json, "\"metadata{index}\":{{}}").expect("writing into a String cannot fail");
     }
     json.push('}');
 

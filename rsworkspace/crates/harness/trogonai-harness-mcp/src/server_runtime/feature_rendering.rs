@@ -16,9 +16,6 @@ use crate::server_runtime::catalog::{
 };
 use crate::tool_image::{project_media_for_text, supported_media_type};
 
-mod constants;
-use constants::WRITE_CANNOT_FAIL;
-
 /// Renders a resource catalog as the model is shown it.
 #[must_use]
 pub fn render_resource_catalog(action: FeatureAction, server_name: &str, result: &ResourceCatalogResult) -> String {
@@ -136,7 +133,7 @@ pub fn render_completion(action: FeatureAction, request: &FeatureRequest<'_>, re
     }
     out.push(']');
     if let Some(total) = result.total {
-        write!(&mut out, ",\"total\":{total}").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(&mut out, ",\"total\":{total}");
     }
     if let Some(has_more) = result.has_more {
         out.push_str(",\"hasMore\":");
@@ -191,7 +188,7 @@ fn projected_content_json(content_json: &str) -> String {
         return content_json.to_owned();
     };
     project_media_for_text(&mut content);
-    serde_json::to_string(&content).expect("serializing parsed JSON cannot fail")
+    crate::json_text::value(&content)
 }
 
 fn push_optional(out: &mut String, key: &str, value: Option<&str>) {
@@ -216,7 +213,7 @@ fn push_raw_optional(out: &mut String, key: &str, value: Option<&str>) {
 
 fn push_json_string(out: &mut String, value: &str) {
     let encoded = Value::String(value.to_owned());
-    write!(out, "{encoded}").expect(WRITE_CANNOT_FAIL);
+    let _ = write!(out, "{encoded}");
 }
 
 const fn boolean(value: bool) -> &'static str {

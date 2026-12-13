@@ -13,8 +13,5 @@ pub(super) const SKIPPED_VALUE: &str = "(skipped)";
 /// How many bytes an escape can turn one source byte into, at the very worst.
 pub(super) const WORST_CASE_ESCAPE_GROWTH: usize = 12;
 
-/// Writing into a `String` cannot fail.
-pub(super) const STRING_IS_ALWAYS_JSON: &str = "a string is always JSON";
-
 /// How many times the browser may be retried before the flow gives up.
 pub(super) const BROWSER_RETRIES: usize = 3;

@@ -276,12 +276,10 @@ impl LoginIdentity {
     }
 }
 
-/// One of the fixed names this store keeps its files under. Each is a single
-/// path component.
-fn fixed_leaf(name: &'static str) -> LeafName {
-    LeafName::new(name).expect("a fixed store name is one path component")
-}
-
+#[expect(
+    clippy::expect_used,
+    reason = "a fixed purpose, a dash and a hex digest form one path component, which LeafName always accepts"
+)]
 fn identity_file(purpose: &str, parts: &[&str]) -> LeafName {
     let mut digest = Sha256::new();
     for part in parts {
@@ -439,9 +437,9 @@ impl CredentialStore {
         Self {
             profile: home.profile_directory(),
             home,
-            directory: fixed_leaf(Profile::MCP_CREDENTIALS_DIR),
-            file: fixed_leaf(Profile::MCP_CREDENTIALS_FILE),
-            lock_file: fixed_leaf(LOCK_FILE_NAME),
+            directory: const { LeafName::from_static(Profile::MCP_CREDENTIALS_DIR) },
+            file: const { LeafName::from_static(Profile::MCP_CREDENTIALS_FILE) },
+            lock_file: const { LeafName::from_static(LOCK_FILE_NAME) },
             publication: None,
             secrets,
             clock,
@@ -803,18 +801,17 @@ impl CredentialStore {
     ) -> Result<ParsedStore, StoreError> {
         Self::still_wanted(cancel)?;
         let from_file = self.read_file(directory).await?;
-        match read_decision(backend, from_file.is_some()) {
-            ReadDecision::UseProfileFile => {
+        match (read_decision(backend, from_file.is_some()), from_file) {
+            (ReadDecision::UseProfileFile, from_file) => {
                 return Ok(from_file.unwrap_or_default());
             }
-            ReadDecision::MigrateProfileFile => {
-                let parsed = from_file.expect("a file is what makes this the decision to migrate one");
+            (ReadDecision::MigrateProfileFile, Some(parsed)) => {
                 self.write_keychain(&parsed.entries, cancel).await?;
                 Self::still_wanted(cancel)?;
                 self.remove_file(directory).await?;
                 return Ok(parsed);
             }
-            ReadDecision::ReadKeychain => {}
+            (ReadDecision::MigrateProfileFile | ReadDecision::ReadKeychain, _) => {}
         }
 
         Self::still_wanted(cancel)?;
@@ -1117,6 +1114,10 @@ fn serialize_store(entries: &[StoredCredential]) -> Result<String, StoreError> {
         version: SCHEMA_VERSION,
         credentials,
     };
+    #[expect(
+        clippy::expect_used,
+        reason = "a document of strings, numbers and lists of them always serializes as JSON"
+    )]
     let text = serde_json::to_string(&document).expect(SERIALIZE_CANNOT_FAIL);
     if text.len() > MAX_STORE_BYTES {
         return Err(StoreError::TooLarge);

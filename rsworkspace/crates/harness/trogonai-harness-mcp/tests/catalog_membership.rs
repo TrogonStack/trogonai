@@ -1,5 +1,7 @@
 //! Public catalog assembly retains duplicate rejection across accepted pages.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use serde_json::json;
 use trogonai_harness_mcp::features::tools::{CatalogBuilder, Error, Limits, Protocol, parse_list_page};
 

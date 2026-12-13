@@ -1,4 +1,6 @@
 //! Concurrent public profile edits retain every successful addition.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 use async_trait::async_trait;
 use futures_executor::block_on;
 use std::path::{Path, PathBuf};

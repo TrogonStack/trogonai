@@ -11,7 +11,7 @@ use crate::mrtr;
 use crate::number;
 
 mod constants;
-use constants::{MAX_SUPPORTED_JSON_DEPTH, SERIALIZE_CANNOT_FAIL};
+use constants::MAX_SUPPORTED_JSON_DEPTH;
 
 /// Which revision of the protocol a response arrived over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -326,7 +326,9 @@ pub fn parse_resource_content(value: &Value, limits: &Limits) -> Result<Resource
             ResourceData::Text(value.to_owned())
         }
         None => {
-            let content = blob.expect("one of text and blob is present");
+            let Some(content) = blob else {
+                return Err(Error::InvalidContent);
+            };
             let readable = content
                 .as_str()
                 .filter(|value| value.len() <= limits.max_content_field_bytes)
@@ -565,7 +567,7 @@ fn walk_json_depth(value: &Value, max_depth: usize, depth: usize) -> Result<(), 
 /// `max_bytes`.
 pub fn bounded_json_length(value: &Value, max_bytes: usize, max_depth: usize) -> Result<usize, Error> {
     validate_json_depth(value, max_depth)?;
-    let length = serde_json::to_string(value).expect(SERIALIZE_CANNOT_FAIL).len();
+    let length = crate::json_text::value(value).len();
     if length > max_bytes {
         return Err(Error::MetadataLimitExceeded);
     }
@@ -581,7 +583,7 @@ pub fn bounded_json_length(value: &Value, max_bytes: usize, max_depth: usize) ->
 /// `max_bytes`.
 pub fn stringify_value(value: &Value, max_bytes: usize, max_depth: usize) -> Result<String, Error> {
     validate_json_depth(value, max_depth)?;
-    let output = serde_json::to_string(value).expect(SERIALIZE_CANNOT_FAIL);
+    let output = crate::json_text::value(value);
     if output.len() > max_bytes {
         return Err(Error::MetadataLimitExceeded);
     }

@@ -14,9 +14,6 @@ use crate::number;
 
 pub use crate::mrtr::{InputRequest, InputRequired};
 
-mod constants;
-use constants::{SERIALIZE_CANNOT_FAIL, TEXT_SERIALIZE_CANNOT_FAIL, WRITE_CANNOT_FAIL};
-
 /// Which revision of the protocol the server speaks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Protocol {
@@ -604,11 +601,10 @@ pub fn build_list_request(
     modern_metadata_json: &str,
 ) -> String {
     let mut out = String::new();
-    write!(
+    let _ = write!(
         out,
         "{{\"jsonrpc\":\"2.0\",\"id\":{request_id},\"method\":\"tools/list\",\"params\":{{"
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     let mut wrote_param = false;
     if protocol == Protocol::Modern {
         out.push_str("\"_meta\":");
@@ -620,7 +616,7 @@ pub fn build_list_request(
             out.push(',');
         }
         out.push_str("\"cursor\":");
-        out.push_str(&serde_json::to_string(value).expect(TEXT_SERIALIZE_CANNOT_FAIL));
+        out.push_str(&crate::json_text::string(value));
     }
     out.push_str("}}");
     out
@@ -934,7 +930,7 @@ fn optional_bounded_string(object: &Map<String, Value>, name: &str, max_bytes: u
 }
 
 fn bounded_json_length(value: &Value, max_bytes: usize) -> Result<usize, Error> {
-    let length = serde_json::to_string(value).expect(SERIALIZE_CANNOT_FAIL).len();
+    let length = crate::json_text::value(value).len();
     if length > max_bytes {
         return Err(Error::MetadataLimitExceeded);
     }
@@ -942,7 +938,7 @@ fn bounded_json_length(value: &Value, max_bytes: usize) -> Result<usize, Error> 
 }
 
 fn stringify_value(value: &Value, max_bytes: usize) -> Result<String, Error> {
-    let output = serde_json::to_string(value).expect(SERIALIZE_CANNOT_FAIL);
+    let output = crate::json_text::value(value);
     if output.len() > max_bytes {
         return Err(Error::MetadataLimitExceeded);
     }

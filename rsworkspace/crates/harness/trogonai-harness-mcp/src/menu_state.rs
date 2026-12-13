@@ -426,7 +426,7 @@ pub fn apply(state: &mut State, event: Event) -> Option<Effect> {
             let current_index = SECTIONS
                 .iter()
                 .position(|section| *section == state.section)
-                .expect("section is always one of SECTIONS");
+                .unwrap_or(0);
             let section_index = if delta > 0 {
                 (current_index + 1) % SECTIONS.len()
             } else if current_index == 0 {

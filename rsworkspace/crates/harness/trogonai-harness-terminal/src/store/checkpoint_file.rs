@@ -85,7 +85,7 @@ pub(crate) fn decode_checkpoint(bytes: &[u8]) -> Result<Checkpoint, DecodeCheckp
         return Err(DecodeCheckpointError::UnsupportedSchema { found: schema_version });
     }
     let engine_schema_revision = u16::from_le_bytes([bytes[6], bytes[7]]);
-    let payload_len = u32::from_le_bytes(bytes[24..28].try_into().expect("4 bytes"));
+    let payload_len = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]);
     if payload_len as usize > MAX_CHECKPOINT_PAYLOAD_BYTES {
         return Err(CheckpointTooLargeError { length: payload_len }.into());
     }
@@ -94,8 +94,8 @@ pub(crate) fn decode_checkpoint(bytes: &[u8]) -> Result<Checkpoint, DecodeCheckp
         return Err(DecodeCheckpointError::Invalid);
     }
 
-    let segment = u64::from_le_bytes(bytes[8..16].try_into().expect("8 bytes"));
-    let offset = u64::from_le_bytes(bytes[16..24].try_into().expect("8 bytes"));
+    let segment = u64::from_le_bytes(bytes[8..16].try_into().map_err(|_| DecodeCheckpointError::Invalid)?);
+    let offset = u64::from_le_bytes(bytes[16..24].try_into().map_err(|_| DecodeCheckpointError::Invalid)?);
     let segment = NonZeroU64::new(segment).ok_or(DecodeCheckpointError::Invalid)?;
     let applied_cursor = RawCursor::new(segment, offset);
 
