@@ -13,8 +13,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::sync::{Semaphore, SemaphorePermit};
+
 use trogonai_harness_host::CancelToken;
-use wasmtime::component::{Component, HasSelf, Linker, Resource, ResourceTable};
+use wasmtime::component::{Component, HasSelf, InstancePre, Linker, Resource, ResourceTable};
 use wasmtime::{Engine, Store, StoreLimits, UpdateDeadline};
 use wasmtime_wasi::clocks::{WasiClocksCtx, WasiClocksCtxView, WasiClocksView};
 use wasmtime_wasi::random::{WasiRandomCtx, WasiRandomView};
@@ -485,18 +487,231 @@ pub fn tool_role_linker(engine: &Engine, world: ToolRoleWorld) -> anyhow::Result
     Ok(linker)
 }
 
+/// A tool-role component linked once for its world.
+///
+/// Linking resolves the component's imports against the host functions its
+/// world grants; doing it here, once per component, leaves each call only the
+/// store and the instance to build. Cloning shares the linked component.
+#[derive(Clone)]
+pub struct ToolRolePre {
+    world: ToolRoleWorld,
+    pre: InstancePre<ToolRoleState>,
+    pool_slots: u32,
+    /// The engine's pool admission, shared by every component linked on it;
+    /// `None` when the engine has no pool to run out of.
+    pool: Option<Arc<Semaphore>>,
+}
+
+impl ToolRolePre {
+    /// Classifies `component`'s world and links the imports that world declares.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the component targets no supported world, or an import the
+    /// world's linker cannot satisfy.
+    pub fn new(engine: &Engine, component: &Component) -> anyhow::Result<Self> {
+        let world = tool_role_world(engine, component)?;
+        let pre = tool_role_linker(engine, world)?.instantiate_pre(component)?;
+        let budget = ResourceBudget::default();
+        let pool_slots = component.resources_required().map_or_else(
+            // Only a component that imports core modules leaves this unknown,
+            // and the engine refuses those; assume the most a store allows.
+            || u32::try_from(budget.memories.max(budget.tables)).unwrap_or(u32::MAX),
+            |required| required.num_memories.max(required.num_tables).max(1),
+        );
+        Ok(Self {
+            world,
+            pre,
+            pool_slots,
+            pool: crate::pool_admission(engine),
+        })
+    }
+
+    /// The world the component targets.
+    #[must_use]
+    pub fn world(&self) -> ToolRoleWorld {
+        self.world
+    }
+
+    /// How many pool slots one instance takes: its memories or its tables,
+    /// whichever is more, and at least one for its component instance.
+    #[must_use]
+    pub fn pool_slots(&self) -> u32 {
+        self.pool_slots
+    }
+
+    /// Waits for this instance's slots in the engine's pool, so a full pool
+    /// holds a call rather than failing it; the slots free when the permit drops.
+    async fn admit(&self) -> anyhow::Result<Option<SemaphorePermit<'_>>> {
+        match &self.pool {
+            Some(pool) => Ok(Some(pool.acquire_many(self.pool_slots).await?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Takes this call's pool slots, waiting at most until `deadline_after`,
+    /// and returns them with what is left of the deadline.
+    ///
+    /// A free slot is taken even for a cancelled or interrupted call, so the
+    /// guest still sees the stop and answers it; only a wait is cut short.
+    /// Only a wait on a full pool starts a Tokio timer, so that wait needs a
+    /// runtime with its time driver enabled.
+    async fn admit_call(
+        &self,
+        cancellation: &CancelToken,
+        interruption: &Interruption,
+        deadline_after: Option<Duration>,
+    ) -> anyhow::Result<(Option<SemaphorePermit<'_>>, Option<Duration>)> {
+        let Some(pool) = &self.pool else {
+            return Ok((None, deadline_after));
+        };
+        if let Ok(slots) = pool.try_acquire_many(self.pool_slots) {
+            return Ok((Some(slots), deadline_after));
+        }
+        let started = tokio::time::Instant::now();
+        let wait = async {
+            tokio::select! {
+                biased;
+                slots = self.admit() => slots,
+                () = cancellation.cancelled() => Err(anyhow::anyhow!("cancelled while waiting for a pool slot")),
+                () = interruption.until_requested() => {
+                    interruption.deliver();
+                    Err(anyhow::anyhow!(INTERRUPTED))
+                }
+            }
+        };
+        let slots = match deadline_after {
+            Some(deadline) => tokio::time::timeout(deadline, wait)
+                .await
+                .map_err(|_| anyhow::anyhow!("the deadline passed while waiting for a pool slot"))??,
+            None => wait.await?,
+        };
+        Ok((
+            slots,
+            deadline_after.map(|deadline| deadline.saturating_sub(started.elapsed())),
+        ))
+    }
+
+    async fn instantiate(&self, store: &mut Store<ToolRoleState>) -> anyhow::Result<RoleGuest> {
+        let instance = self.pre.instantiate_async(&mut *store).await?;
+        RoleGuest::instantiate(self.world, store, &instance)
+    }
+
+    /// [`describe`] for the linked component.
+    pub async fn describe(&self) -> anyhow::Result<Definition> {
+        let engine = self.pre.engine();
+        let state = ToolRoleState::new(WorkspaceFileLimits::default());
+        let interruption = state.interruption();
+        let _slots = self.admit().await?;
+        let mut store = tool_role_store(engine, state);
+        let _epoch = EpochHold::new(engine)?;
+        let guest = self.instantiate(&mut store).await?;
+        Ok(interruptible(&interruption, describe_guest(&mut store, &guest)).await???)
+    }
+
+    /// [`describe_and_call`] for the linked component.
+    pub async fn describe_and_call(&self, state: ToolRoleState, call: ToolRoleCall) -> anyhow::Result<ToolRoleRun> {
+        let engine = self.pre.engine();
+        let world = self.world;
+        let read_scope = state.files.read_scope();
+        let interruption = state.interruption();
+        let cancellation = state.cancellation();
+        let (_slots, deadline_after) = self
+            .admit_call(&cancellation, &interruption, call.deadline_after)
+            .await?;
+        let mut store = tool_role_store(engine, state);
+        let _epoch = EpochHold::new(engine)?;
+        let guest = self.instantiate(&mut store).await?;
+
+        let definition = interruptible(&interruption, describe_guest(&mut store, &guest)).await???;
+
+        let input = InvocationInput {
+            session: call.session,
+            turn: call.turn,
+            call: Some(call.call.clone()),
+            workspaces: call.workspaces,
+            max_input_bytes: call.max_input_bytes,
+            max_result_bytes: call.max_result_bytes,
+            deadline_after,
+        };
+        let invocation = store
+            .data_mut()
+            .invocation
+            .begin(input, Capability::ToolCall)
+            .map_err(invocation_error)?;
+        let authority = store
+            .data_mut()
+            .invocation
+            .prove_tool(&invocation, &call.name)
+            .map_err(invocation_error)?;
+        let invocation_cancel = store
+            .data()
+            .invocation
+            .cancel_token(&invocation)
+            .map_err(invocation_error)?;
+        if cancellation.is_cancelled() {
+            invocation_cancel.cancel();
+        }
+        store
+            .data_mut()
+            .files
+            .set_search_cancellation(invocation_cancel.clone());
+
+        let request = CallRequest {
+            id: call.call,
+            name: call.name,
+            input_json: call.input_json,
+        };
+        let forward_cancellation = async {
+            cancellation.cancelled().await;
+            invocation_cancel.cancel();
+            std::future::pending::<()>().await;
+        };
+        let mut outcome = interruptible(&interruption, async {
+            tokio::select! {
+                biased;
+                () = cancellation.cancelled(), if world == ToolRoleWorld::WorkspaceRead => {
+                    invocation_cancel.cancel();
+                    Ok(Ok(Err(CallError::Cancelled)))
+                },
+                // The guest reads `cancellation` itself; this wakes the work that
+                // waits on the invocation's own token.
+                () = forward_cancellation => unreachable!("cancellation forwarding never completes"),
+                outcome = call_guest(
+                    &mut store,
+                    &guest,
+                    Resource::new_own(invocation.rep()),
+                    Resource::new_own(authority.rep()),
+                    request,
+                ) => outcome,
+            }
+        })
+        .await???;
+
+        if world == ToolRoleWorld::WorkspaceRead && cancellation.is_cancelled() {
+            invocation_cancel.cancel();
+            outcome = Err(CallError::Cancelled);
+        }
+        let mut state = store.into_data();
+        if world == ToolRoleWorld::WorkspaceRead && matches!(outcome, Err(CallError::Cancelled)) {
+            state.files.release_reads_since(read_scope)?;
+            state.invocation.release_tool_call(invocation, authority);
+        }
+        Ok(ToolRoleRun {
+            definition,
+            outcome,
+            state,
+        })
+    }
+}
+
 /// Instantiates a tool-role guest in a fresh store and returns what it
 /// says about itself, without running a call.
+///
+/// This links `component` first; a host that describes or calls a
+/// component more than once keeps a [`ToolRolePre`] instead.
 pub async fn describe(engine: &Engine, component: &Component) -> anyhow::Result<Definition> {
-    let world = tool_role_world(engine, component)?;
-    let state = ToolRoleState::new(WorkspaceFileLimits::default());
-    let linker = tool_role_linker(engine, world)?;
-    let interruption = state.interruption();
-    let mut store = tool_role_store(engine, state);
-    let _epoch = EpochHold::new(engine)?;
-    let instance = linker.instantiate_async(&mut store, component).await?;
-    let guest = RoleGuest::instantiate(world, &mut store, &instance)?;
-    Ok(interruptible(&interruption, describe_guest(&mut store, &guest)).await???)
+    ToolRolePre::new(engine, component)?.describe().await
 }
 
 /// One call handed to a loaded `workspace-read-tool` guest.
@@ -538,101 +753,17 @@ pub struct ToolRoleRun {
 /// [`Interruption`] traps a running guest and abandons one parked on a host
 /// future; the call then fails with [`INTERRUPTED`]. The state's
 /// cancellation reaches the guest as `invocation.cancelled()`.
+///
+/// This links `component` first, as [`describe`] does.
 pub async fn describe_and_call(
     engine: &Engine,
     component: &Component,
     state: ToolRoleState,
     call: ToolRoleCall,
 ) -> anyhow::Result<ToolRoleRun> {
-    let world = tool_role_world(engine, component)?;
-    let read_scope = state.files.read_scope();
-    let linker = tool_role_linker(engine, world)?;
-    let interruption = state.interruption();
-    let cancellation = state.cancellation();
-    let mut store = tool_role_store(engine, state);
-    let _epoch = EpochHold::new(engine)?;
-    let instance = linker.instantiate_async(&mut store, component).await?;
-    let guest = RoleGuest::instantiate(world, &mut store, &instance)?;
-
-    let definition = interruptible(&interruption, describe_guest(&mut store, &guest)).await???;
-
-    let input = InvocationInput {
-        session: call.session,
-        turn: call.turn,
-        call: Some(call.call.clone()),
-        workspaces: call.workspaces,
-        max_input_bytes: call.max_input_bytes,
-        max_result_bytes: call.max_result_bytes,
-        deadline_after: call.deadline_after,
-    };
-    let invocation = store
-        .data_mut()
-        .invocation
-        .begin(input, Capability::ToolCall)
-        .map_err(invocation_error)?;
-    let authority = store
-        .data_mut()
-        .invocation
-        .prove_tool(&invocation, &call.name)
-        .map_err(invocation_error)?;
-    let invocation_cancel = store
-        .data()
-        .invocation
-        .cancel_token(&invocation)
-        .map_err(invocation_error)?;
-    if cancellation.is_cancelled() {
-        invocation_cancel.cancel();
-    }
-    store
-        .data_mut()
-        .files
-        .set_search_cancellation(invocation_cancel.clone());
-
-    let request = CallRequest {
-        id: call.call,
-        name: call.name,
-        input_json: call.input_json,
-    };
-    let forward_cancellation = async {
-        cancellation.cancelled().await;
-        invocation_cancel.cancel();
-        std::future::pending::<()>().await;
-    };
-    let mut outcome = interruptible(&interruption, async {
-        tokio::select! {
-            biased;
-            () = cancellation.cancelled(), if world == ToolRoleWorld::WorkspaceRead => {
-                invocation_cancel.cancel();
-                Ok(Ok(Err(CallError::Cancelled)))
-            },
-            // The guest reads `cancellation` itself; this wakes the work that
-            // waits on the invocation's own token.
-            () = forward_cancellation => unreachable!("cancellation forwarding never completes"),
-            outcome = call_guest(
-                &mut store,
-                &guest,
-                Resource::new_own(invocation.rep()),
-                Resource::new_own(authority.rep()),
-                request,
-            ) => outcome,
-        }
-    })
-    .await???;
-
-    if world == ToolRoleWorld::WorkspaceRead && cancellation.is_cancelled() {
-        invocation_cancel.cancel();
-        outcome = Err(CallError::Cancelled);
-    }
-    let mut state = store.into_data();
-    if world == ToolRoleWorld::WorkspaceRead && matches!(outcome, Err(CallError::Cancelled)) {
-        state.files.release_reads_since(read_scope)?;
-        state.invocation.release_tool_call(invocation, authority);
-    }
-    Ok(ToolRoleRun {
-        definition,
-        outcome,
-        state,
-    })
+    ToolRolePre::new(engine, component)?
+        .describe_and_call(state, call)
+        .await
 }
 
 async fn describe_guest(
