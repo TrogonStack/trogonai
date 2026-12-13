@@ -1700,7 +1700,8 @@ defmodule DurableNats.Context do
          %ChildRejectedError{
            child_id: promise.id,
            state: promise.state,
-           reason: value
+           reason: value,
+           summary: child_error_summary(state, value)
          }}
     end
   end
@@ -1709,11 +1710,14 @@ defmodule DurableNats.Context do
     if promise.state == "resolved" do
       {:ok, %Race.Result{index: branch.index, promise_id: promise.id, value: nil}}
     else
+      reason = decode_value(state, promise.id, :value, promise.value, promise.state)
+
       {:error,
        %ChildRejectedError{
          child_id: promise.id,
          state: promise.state,
-         reason: decode_value(state, promise.id, :value, promise.value, promise.state)
+         reason: reason,
+         summary: child_error_summary(state, reason)
        }}
     end
   end
@@ -1935,7 +1939,8 @@ defmodule DurableNats.Context do
              %ChildRejectedError{
                child_id: call.child_id,
                state: promise.state,
-               reason: value
+               reason: value,
+               summary: child_error_summary(state, value)
              }}
 
           true ->
@@ -2338,6 +2343,10 @@ defmodule DurableNats.Context do
   end
 
   defp protected?(state), do: not is_nil(state.client.payload_protection)
+
+  defp child_error_summary(state, reason) do
+    if protected?(state), do: ChildRejectedError.summary(reason), else: nil
+  end
 
   defp settle_version(state, marker, decided) do
     case fence(state, "promise.settle", %{

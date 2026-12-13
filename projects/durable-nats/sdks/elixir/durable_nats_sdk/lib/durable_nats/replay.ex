@@ -472,15 +472,7 @@ defmodule DurableNats.Replay do
     exception -> {:error, exception}
   end
 
-  defp decode_error(exception) do
-    if match?(%DurableNats.KeyNotFound{}, exception) or
-         match?(%DurableNats.AuthenticationFailed{}, exception) or
-         match?(%DurableNats.UnsupportedEnvelope{}, exception) do
-      exception
-    else
-      {:decode_error, exception}
-    end
-  end
+  defp decode_error(exception), do: {:decode_error, exception}
 
   defp run_with_args(client, root, fun, ctx, args) do
     result =

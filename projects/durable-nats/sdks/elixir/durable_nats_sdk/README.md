@@ -434,7 +434,8 @@ A child that fails normally is returned as
 `{:error, %DurableNats.ChildRejectedError{child_id: id, state: state, reason: reason}}`
 from `Context.run/3`. The `state` is `"rejected"`, `"rejected_timedout"`, or
 `"rejected_canceled"`, and `reason` is the decoded rejection value. The error is
-distinct from the interrupted-effect error above.
+distinct from the interrupted-effect error above. In a protected origin, the
+error message and Inspect output show only the failure name and message.
 
 ### Versioning
 

@@ -1,3 +1,8 @@
+defmodule DurableNats.PayloadProtectionTest.CauseError do
+  @moduledoc false
+  defexception [:message, :cause]
+end
+
 defmodule DurableNats.PayloadProtectionTest do
   use ExUnit.Case, async: true
 
@@ -451,6 +456,92 @@ defmodule DurableNats.PayloadProtectionTest do
         })
       end
     end
+  end
+
+  test "failure stacks are stripped from caller supplied objects and nested causes" do
+    failure = %{
+      "name" => "OuterError",
+      "message" => "outer",
+      "stack" => "outer stack",
+      "cause" => %{
+        "name" => "InnerError",
+        "message" => "inner",
+        "stack" => "inner stack",
+        "cause" => %{
+          "name" => "DeepError",
+          "message" => "deep",
+          "stack" => "deep stack"
+        }
+      }
+    }
+
+    stripped = %{
+      "name" => "OuterError",
+      "message" => "outer",
+      "cause" => %{
+        "name" => "InnerError",
+        "message" => "inner",
+        "cause" => %{"name" => "DeepError", "message" => "deep"}
+      }
+    }
+
+    assert ProtectedCodec.failure_object(failure, false, []) == stripped
+    assert ProtectedCodec.failure_object(failure, true, []) == failure
+
+    codec = codec()
+
+    sealed =
+      ProtectedCodec.encode_failure(codec, failure,
+        promise_id: "run",
+        field: :value,
+        outcome: "rejected"
+      )
+
+    assert sealed.headers == %{
+             "durable-nats:key-alias" => "pp-test-a",
+             "workflow:error" => "application"
+           }
+
+    assert ProtectedCodec.decode(codec, sealed,
+             promise_id: "run",
+             field: :value,
+             outcome: "rejected"
+           ) == stripped
+  end
+
+  test "an exception cause is encoded as a nested failure object" do
+    exception = %DurableNats.PayloadProtectionTest.CauseError{
+      message: "outer",
+      cause: %DurableNats.PayloadProtectionTest.CauseError{message: "inner"}
+    }
+
+    logical = ProtectedCodec.failure_object(exception, false, [])
+
+    assert logical == %{
+             "name" => "CauseError",
+             "message" => "outer",
+             "cause" => %{"name" => "CauseError", "message" => "inner"}
+           }
+
+    codec = codec()
+
+    sealed =
+      ProtectedCodec.encode_failure(codec, exception,
+        promise_id: "run",
+        field: :value,
+        outcome: "rejected"
+      )
+
+    assert sealed.headers == %{
+             "durable-nats:key-alias" => "pp-test-a",
+             "workflow:error" => "application"
+           }
+
+    assert ProtectedCodec.decode(codec, sealed,
+             promise_id: "run",
+             field: :value,
+             outcome: "rejected"
+           ) == logical
   end
 
   defp protection_for_negative(vector) do

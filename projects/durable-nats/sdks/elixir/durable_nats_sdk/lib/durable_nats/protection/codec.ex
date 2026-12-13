@@ -142,7 +142,8 @@ defmodule DurableNats.ProtectedCodec do
     }
 
     base
-    |> maybe_put_cause(exception)
+    |> maybe_put_cause(exception, failure_stacks, opts)
+    |> maybe_strip_stacks(failure_stacks)
     |> maybe_put_stack(failure_stacks, opts)
   end
 
@@ -153,6 +154,7 @@ defmodule DurableNats.ProtectedCodec do
     if is_binary(name) and is_binary(message) do
       failure
       |> stringify_map()
+      |> maybe_strip_stacks(failure_stacks)
       |> maybe_put_stack(failure_stacks, opts)
     else
       %{"name" => "Error", "message" => inspect(failure), "detail" => failure}
@@ -386,12 +388,55 @@ defmodule DurableNats.ProtectedCodec do
               __STACKTRACE__
   end
 
-  defp maybe_put_cause(base, exception) do
+  defp maybe_put_cause(base, exception, failure_stacks, opts) do
     case Map.get(exception, :cause) do
       nil -> base
-      cause -> Map.put(base, "cause", cause)
+      cause -> Map.put(base, "cause", normalize_cause(cause, failure_stacks, opts))
     end
   end
+
+  defp normalize_cause(%{__exception__: true} = exception, failure_stacks, opts) do
+    failure_object(exception, failure_stacks, drop_stack_opt(opts))
+  end
+
+  defp normalize_cause(cause, false, _opts) when is_map(cause) do
+    strip_failure_stacks(cause)
+  end
+
+  defp normalize_cause(cause, _failure_stacks, _opts), do: cause
+
+  defp drop_stack_opt(opts) do
+    opts |> Map.new() |> Map.delete(:stack)
+  end
+
+  defp maybe_strip_stacks(failure, true), do: failure
+  defp maybe_strip_stacks(failure, false), do: strip_failure_stacks(failure)
+
+  defp strip_failure_stacks(failure) when is_map(failure) do
+    failure
+    |> Map.delete("stack")
+    |> Map.delete(:stack)
+    |> strip_cause_stacks()
+  end
+
+  defp strip_cause_stacks(failure) do
+    cond do
+      Map.has_key?(failure, "cause") ->
+        Map.update!(failure, "cause", &strip_cause_value/1)
+
+      Map.has_key?(failure, :cause) ->
+        Map.update!(failure, :cause, &strip_cause_value/1)
+
+      true ->
+        failure
+    end
+  end
+
+  defp strip_cause_value(cause) when is_map(cause) do
+    strip_failure_stacks(cause)
+  end
+
+  defp strip_cause_value(cause), do: cause
 
   defp maybe_put_stack(base, false, _opts), do: base
 

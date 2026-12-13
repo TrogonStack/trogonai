@@ -120,11 +120,14 @@ defmodule DurableNats.Handle do
         if Journal.interrupted?(promise) do
           {:error, %InterruptedError{child_id: id}}
         else
+          reason = decode_value(handle, id, value, "rejected")
+
           {:error,
            %ChildRejectedError{
              child_id: id,
              state: "rejected",
-             reason: decode_value(handle, id, value, "rejected")
+             reason: reason,
+             summary: child_error_summary(handle, reason)
            }}
         end
 
@@ -148,6 +151,10 @@ defmodule DurableNats.Handle do
         outcome: outcome
       )
     )
+  end
+
+  defp child_error_summary(%__MODULE__{client: client}, reason) do
+    if client.payload_protection, do: ChildRejectedError.summary(reason), else: nil
   end
 
   defp flush_ref(ref) do
