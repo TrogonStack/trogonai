@@ -105,18 +105,26 @@ async fn a_component_call_does_not_wait_for_an_epoch_tick() {
         state.files.admit("main", workspace.path()).expect("workspace admitted");
         state
     };
-    let calls: u32 = 20;
-    let started = std::time::Instant::now();
-    for _ in 0..calls {
-        let run = describe_and_call(&engine, &component, admitted(), read())
+    // A call that waits for its ticker takes at least one whole tick, because
+    // the ticker sleeps a tick before it can be joined. So a single call that
+    // finishes inside a tick shows that calls do not wait. Load and coverage
+    // builds stall some calls, which a bound on the total time counts against
+    // the test, but they rarely stall all of them.
+    let mut fastest = std::time::Duration::MAX;
+    for _ in 0..50 {
+        let state = admitted();
+        let started = std::time::Instant::now();
+        let run = describe_and_call(&engine, &component, state, read())
             .await
             .expect("the call runs");
+        fastest = fastest.min(started.elapsed());
         run.outcome.expect("the guest answers");
+        if fastest < crate::EPOCH_TICK {
+            break;
+        }
     }
-    // A ticker started and joined per call waited out one whole tick each, so
-    // that regression takes at least one tick per call. Bounding by exactly
-    // that, rather than a fraction of it, leaves room for coverage builds and
-    // busy runners.
-    let elapsed = started.elapsed();
-    assert!(elapsed < crate::EPOCH_TICK * calls, "{calls} calls took {elapsed:?}");
+    assert!(
+        fastest < crate::EPOCH_TICK,
+        "every call took a whole epoch tick or longer; the fastest took {fastest:?}"
+    );
 }
