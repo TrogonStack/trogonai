@@ -867,19 +867,19 @@ pub struct StepOpening {
     pub context: TraceContext,
     /// The group this step's tool calls are drawn under.
     pub presentation_group: ToolPresentationGroupId,
-    /// Why this step answers without tools, when it does.
+    /// Why this step may call no tool, when it may not.
     pub last_word: Option<LastWord>,
 }
 
 impl StepOpening {
-    /// Whether this step's request offers the model no tools at all.
+    /// Whether this step's request lets the model call no tool at all.
     #[must_use]
-    pub const fn withholds_tools(&self) -> bool {
+    pub const fn forbids_tool_calls(&self) -> bool {
         self.last_word.is_some()
     }
 }
 
-/// Why a step is the turn's last word, answered in text with no tools offered.
+/// Why a step is the turn's last word, answered in text with no tool calls allowed.
 ///
 /// Both ask the model for one answer it cannot act on, but they are told
 /// different things and fail differently when the model calls a tool anyway,
@@ -957,7 +957,7 @@ impl TurnLoopState {
     /// Opens step `step`, counting from zero, and says what it was opened with.
     ///
     /// A step that opens after recovery has been exhausted is the model's last
-    /// word on the matter: it gets one response and no tools. Recovery having
+    /// word on the matter: it gets one response and no tool calls. Recovery having
     /// run out of steps entirely is not a state a step can open in, because the
     /// loop condition that let this step run is the same one that decides it.
     ///

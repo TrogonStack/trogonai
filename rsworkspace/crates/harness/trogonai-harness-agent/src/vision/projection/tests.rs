@@ -240,7 +240,7 @@ fn a_projection_of(
     catalog: &[ImageAttachment],
     provider_takes_images: bool,
     images_pending: bool,
-    withholds_tools: bool,
+    forbids_tool_calls: bool,
 ) -> Result<ProjectedRequest, RequestProjectionError> {
     let messages = vec![Message::user("look at this")];
     project_request(RequestProjectionInput {
@@ -256,7 +256,7 @@ fn a_projection_of(
         },
         tool_result_text_limit: 64 * 1024,
         vision_tool_registered: true,
-        withholds_tools,
+        forbids_tool_calls,
     })
 }
 
@@ -313,7 +313,7 @@ fn a_turn_with_images_and_no_catalog_naming_them_cannot_be_sent() {
             provider_image_support: ImageInputSupport::NonNative,
             tool_result_text_limit: 64 * 1024,
             vision_tool_registered: true,
-            withholds_tools: false,
+            forbids_tool_calls: false,
         }),
         Err(RequestProjectionError::MissingAuthorizedImageCatalog)
     );
@@ -331,7 +331,7 @@ fn a_turn_with_no_vision_tool_to_call_is_not_asked_to_call_one() {
         provider_image_support: ImageInputSupport::NonNative,
         tool_result_text_limit: 64 * 1024,
         vision_tool_registered: false,
-        withholds_tools: false,
+        forbids_tool_calls: false,
     })
     .expect("the text view builds");
     assert_eq!(projected.mode(), VisionMode::Unavailable);

@@ -1130,9 +1130,9 @@ impl FirstCallToolChoice {
 /// What a step knows when it decides what tools to put in front of the model.
 #[derive(Debug, Clone, Copy)]
 pub struct ToolExposureInput<'first> {
-    /// Whether this step offers the model no tools, because it is a last
+    /// Whether this step lets the model call no tool, because it is a last
     /// word: the one permission recovery allows, or a step-limit wrap-up.
-    pub withholds_tools: bool,
+    pub forbids_tool_calls: bool,
     /// What this attempt is recovering from, when it is recovering from
     /// anything.
     pub recovery: Option<Strategy>,
@@ -1144,12 +1144,8 @@ pub struct ToolExposureInput<'first> {
 
 /// What one request shows the model, and what it asks the model to do with it.
 ///
-/// Getting any one of the four wrong shows tools to a step that may not call them, so all four
-/// are one answer here. The serialized tool list is the same answer once more, and
-/// [`RuntimeConfig::advertised_tools_json`] already gives it.
-///
-/// [`RuntimeConfig::advertised_tools_json`]:
-/// crate::runtime_config::RuntimeConfig::advertised_tools_json
+/// Getting any one of the three wrong lets a step call a tool it may not, or changes the tool
+/// list a cached prompt began with, so all three are one answer here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StepToolExposure {
     tools: Vec<ToolSpec>,
@@ -1161,22 +1157,17 @@ impl StepToolExposure {
     /// Settles what this request advertises and what it asks for.
     ///
     /// A step giving the turn its last word, for permission recovery or a
-    /// step-limit wrap-up, advertises nothing and asks for nothing, whatever
-    /// else is true of it. A step re-establishing
-    /// what a tool actually did asks for no call either, because the answer it
-    /// wants is a description rather than another call. Otherwise the turn's
-    /// configured first-call choice applies while it is still unspent, and
-    /// after that the model is left to choose.
+    /// step-limit wrap-up, asks for no call, whatever else is true of it, and
+    /// so does a step re-establishing what a tool actually did, because the
+    /// answer it wants is a description rather than another call. Both still
+    /// advertise the same tools as the steps before them: the tool list leads
+    /// the cached prompt, so dropping it would restart the cache and discard
+    /// every earlier thinking block. Otherwise the turn's configured
+    /// first-call choice applies while it is still unspent, and after that
+    /// the model is left to choose.
     #[must_use]
     pub fn decide(offered: Vec<ToolSpec>, dynamic: &SelectedDynamicTools, input: ToolExposureInput<'_>) -> Self {
-        if input.withholds_tools {
-            return Self {
-                tools: Vec::new(),
-                dynamic: Vec::new(),
-                choice: ToolChoice::None,
-            };
-        }
-        let choice = if input.recovery == Some(Strategy::ReconcileTool) {
+        let choice = if input.forbids_tool_calls || input.recovery == Some(Strategy::ReconcileTool) {
             ToolChoice::None
         } else {
             input.first_call.applying_to(input.vision).unwrap_or(ToolChoice::Auto)
@@ -1204,12 +1195,6 @@ impl StepToolExposure {
     #[must_use]
     pub const fn choice(&self) -> &ToolChoice {
         &self.choice
-    }
-
-    /// The advertised tools, released from the exposure.
-    #[must_use]
-    pub fn into_tools(self) -> Vec<ToolSpec> {
-        self.tools
     }
 }
 

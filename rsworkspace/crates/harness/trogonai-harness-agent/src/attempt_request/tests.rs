@@ -168,6 +168,16 @@ fn a_request(
     state: &TurnLoopState,
     opening: StepOpening,
 ) -> AttemptRequest {
+    a_request_offering(config, job, state, opening, Vec::new())
+}
+
+fn a_request_offering(
+    config: &RuntimeConfig,
+    job: &QueuedPrompt,
+    state: &TurnLoopState,
+    opening: StepOpening,
+    offered_tools: Vec<ToolSpec>,
+) -> AttemptRequest {
     AttemptRequest::prepare(AttemptRequestInput {
         config,
         job,
@@ -183,7 +193,7 @@ fn a_request(
         ),
         checkpoint_assistant_source: "half an answer",
         vision_tool_registered: false,
-        offered_tools: Vec::new(),
+        offered_tools,
         registry: &trogonai_harness_tooling::Registry::new(),
     })
     .expect("a request that can be laid out")
@@ -544,34 +554,34 @@ fn a_resumed_attempt_opens_with_what_happened_to_the_one_before_it() {
 }
 
 #[test]
-fn recoverys_last_word_advertises_nothing_and_asks_for_nothing() {
+fn a_last_word_asks_for_no_call_and_keeps_the_tool_list() {
+    use crate::loop_state::LastWord;
     let config = a_config();
     let job = a_job();
     let state = a_state(&config, &job);
-    let request = a_request(
-        &config,
-        &job,
-        &state,
-        an_opening(Some(crate::loop_state::LastWord::PermissionRecovery)),
-    );
-    assert!(request.exposure().tools().is_empty());
-    assert_eq!(request.exposure().choice(), &ToolChoice::None);
-    assert_eq!(request.mode(), VisionMode::Unavailable);
-}
-
-#[test]
-fn a_wrap_up_step_advertises_nothing_and_asks_for_nothing() {
-    let config = a_config();
-    let job = a_job();
-    let state = a_state(&config, &job);
-    let request = a_request(
-        &config,
-        &job,
-        &state,
-        an_opening(Some(crate::loop_state::LastWord::StepLimitWrapUp)),
-    );
-    assert!(request.exposure().tools().is_empty());
-    assert_eq!(request.exposure().choice(), &ToolChoice::None);
+    let ordinary = a_request_offering(&config, &job, &state, an_opening(None), vec![a_read_file_tool()]);
+    for last_word in [
+        LastWord::PermissionRecovery,
+        LastWord::StepLimitWrapUp,
+        LastWord::ReportDue,
+    ] {
+        let request = a_request_offering(
+            &config,
+            &job,
+            &state,
+            an_opening(Some(last_word)),
+            vec![a_read_file_tool()],
+        );
+        assert_eq!(request.exposure().tools().len(), 1, "{last_word:?}");
+        assert_eq!(request.exposure().tools(), ordinary.exposure().tools(), "{last_word:?}");
+        assert_eq!(
+            request.exposure().dynamic(),
+            ordinary.exposure().dynamic(),
+            "{last_word:?}"
+        );
+        assert_eq!(request.exposure().choice(), &ToolChoice::None, "{last_word:?}");
+        assert_eq!(request.mode(), VisionMode::Unavailable, "{last_word:?}");
+    }
 }
 
 #[test]

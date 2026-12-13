@@ -553,7 +553,7 @@ fn an_embedded_image_reaches_the_same_capability_gate_a_native_prompt_does() {
             provider_image_support: trogonai_harness_gateway::capabilities::ImageInputSupport::NonNative,
             tool_result_text_limit: 64 * 1024,
             vision_tool_registered: false,
-            withholds_tools: false,
+            forbids_tool_calls: false,
         },
     )
     .expect("the text-only view still builds for a model with no native image support");

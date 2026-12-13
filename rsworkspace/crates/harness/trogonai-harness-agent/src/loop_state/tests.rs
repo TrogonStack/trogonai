@@ -483,7 +483,7 @@ fn a_wrapping_up_turn_spends_its_last_allowed_step_without_tools() {
 
     assert_eq!(second.last_word, None);
     assert_eq!(last.last_word, Some(LastWord::StepLimitWrapUp));
-    assert!(last.withholds_tools());
+    assert!(last.forbids_tool_calls());
 }
 
 #[test]
@@ -968,5 +968,5 @@ fn a_subagent_whose_report_is_due_spends_its_next_step_reporting_without_tools()
 
     assert_eq!(first.last_word, None, "a first step has nothing to report yet");
     assert_eq!(next.last_word, Some(LastWord::ReportDue));
-    assert!(next.withholds_tools());
+    assert!(next.forbids_tool_calls());
 }

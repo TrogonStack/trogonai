@@ -768,7 +768,7 @@ fn a_resolved_dynamic_tool() -> SelectedDynamicTools {
 
 fn an_exposure(
     first_call: &FirstCallToolChoice,
-    withholds_tools: bool,
+    forbids_tool_calls: bool,
     recovery: Option<Strategy>,
     vision: VisionMode,
 ) -> StepToolExposure {
@@ -776,7 +776,7 @@ fn an_exposure(
         vec![an_offered_tool("read_file")],
         &a_resolved_dynamic_tool(),
         ToolExposureInput {
-            withholds_tools,
+            forbids_tool_calls,
             recovery,
             first_call,
             vision,
@@ -819,7 +819,7 @@ fn a_selection_whose_schema_names_no_tool_is_not_advertised() {
         Vec::new(),
         &selected,
         ToolExposureInput {
-            withholds_tools: false,
+            forbids_tool_calls: false,
             recovery: None,
             first_call: &first_call,
             vision: VisionMode::Optional,
@@ -830,14 +830,13 @@ fn a_selection_whose_schema_names_no_tool_is_not_advertised() {
 }
 
 #[test]
-fn recoverys_last_word_is_shown_no_tool_of_any_kind() {
+fn a_last_word_may_call_nothing_but_still_shows_the_tools_the_cached_prompt_began_with() {
     let first_call = FirstCallToolChoice::configured(ToolChoice::Auto);
     let exposure = an_exposure(&first_call, true, None, VisionMode::Optional);
 
-    assert!(exposure.tools().is_empty());
-    assert!(exposure.dynamic().is_empty());
     assert_eq!(exposure.choice(), &ToolChoice::None);
-    assert!(exposure.into_tools().is_empty());
+    assert_eq!(exposure.tools().len(), 1);
+    assert_eq!(exposure.dynamic().len(), 1);
 }
 
 #[test]

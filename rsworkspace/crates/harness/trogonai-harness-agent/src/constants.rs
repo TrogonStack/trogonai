@@ -410,7 +410,7 @@ pub(crate) const MAX_AUTOMATIC_NON_ALLOW_RESPONSE_GROUPS: usize = 3;
 /// What the turn says for itself when it has no step left to say it with.
 pub const PERMISSION_RECOVERY_FALLBACK: &str = "The blocked action was not run. No safe alternative completed within the configured agent step limit. Provide direction to continue.";
 
-/// What the model is told when it gets one last turn and no tools.
+/// What the model is told when it gets one last turn and no tool calls.
 pub const PERMISSION_RECOVERY_FINAL_GUIDANCE: &str = "Permission recovery reached its action limit. Do not call tools. Explain that the blocked action did not run, then ask the user for direction or finish honestly.";
 
 /// The largest question the runtime will ask, in bytes.

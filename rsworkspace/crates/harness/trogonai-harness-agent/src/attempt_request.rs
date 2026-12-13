@@ -146,14 +146,14 @@ impl AttemptRequest {
             provider_image_support: capabilities.image_input_support(),
             tool_result_text_limit: config.settings.result_limit.max_bytes,
             vision_tool_registered,
-            withholds_tools: opening.withholds_tools(),
+            forbids_tool_calls: opening.forbids_tool_calls(),
         })?;
 
         let exposure = StepToolExposure::decide(
             offered_tools,
             &state.selected_dynamic_tools,
             ToolExposureInput {
-                withholds_tools: opening.withholds_tools(),
+                forbids_tool_calls: opening.forbids_tool_calls(),
                 recovery: state.recovery.strategy,
                 first_call: &state.first_call_tool_choice,
                 vision: projected.mode(),

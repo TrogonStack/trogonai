@@ -45,7 +45,7 @@ fn non_native_tool_image_is_withheld_with_actionable_guidance() {
         provider_image_support: trogonai_harness_gateway::capabilities::ImageInputSupport::NonNative,
         tool_result_text_limit: 64 * 1024,
         vision_tool_registered: false,
-        withholds_tools: false,
+        forbids_tool_calls: false,
     })
     .unwrap();
     let result = &projected.messages()[2];
@@ -101,7 +101,7 @@ fn projected_tool_images_distinguish_capabilities_and_keep_parallel_results_cont
                 provider_image_support: support,
                 tool_result_text_limit: 256,
                 vision_tool_registered: registered,
-                withholds_tools: false,
+                forbids_tool_calls: false,
             })
             .unwrap();
             assert_eq!(projected.messages().len(), messages.len());
@@ -166,7 +166,7 @@ fn denied_images_stay_withheld_even_when_native_support_is_confirmed() {
             provider_image_support: support,
             tool_result_text_limit: 256,
             vision_tool_registered: false,
-            withholds_tools: true,
+            forbids_tool_calls: true,
         })
         .unwrap();
         assert!(
@@ -245,7 +245,7 @@ fn bounded_projection_keeps_utf8_valid_and_never_requires_an_unregistered_vision
             provider_image_support: ImageInputSupport::Unknown,
             tool_result_text_limit: limit,
             vision_tool_registered: false,
-            withholds_tools: false,
+            forbids_tool_calls: false,
         })
         .unwrap();
         assert!(projected.messages()[2].content().unwrap().len() <= limit);
@@ -277,7 +277,7 @@ fn vision_only_catalog_model_receives_tool_images_inline() {
         provider_image_support: capabilities.image_input_support(),
         tool_result_text_limit: 256,
         vision_tool_registered: false,
-        withholds_tools: false,
+        forbids_tool_calls: false,
     })
     .unwrap();
     assert_eq!(projected.route(), VisionRoute::NativeImages);
