@@ -260,7 +260,17 @@ pub fn build_request(input: &RequestData, options: Options) -> Result<String, Ch
     };
     let messages = projected.as_deref().unwrap_or(&input.messages);
     validate_history(messages)?;
-    let functions = select_functions(&input.tools, &input.tool_choice)?;
+    // A route that can say `tool_choice: "none"` keeps the tool list on a
+    // last-word step, so the prefix a provider caches is not edited. A route
+    // that cannot say it still drops the tools, the only way it has to turn
+    // tool use off.
+    let says_none = options.tool_choice_mode == ToolChoiceMode::Send && input.tool_choice == ToolChoice::None;
+    let advertised_choice = if says_none {
+        &ToolChoice::Auto
+    } else {
+        &input.tool_choice
+    };
+    let functions = select_functions(&input.tools, advertised_choice)?;
     let projection = ToolCallProjection::new(messages).map_err(map_tool_call_id_error)?;
     let combined;
     let instructions = match options.system_messages {
@@ -284,7 +294,7 @@ pub fn build_request(input: &RequestData, options: Options) -> Result<String, Ch
     });
     if !functions.is_empty() {
         request["tools"] = Value::Array(functions.iter().map(write_tool).collect::<Result<_, _>>()?);
-        if options.tool_choice_mode == ToolChoiceMode::Send && input.tool_choice != ToolChoice::None {
+        if options.tool_choice_mode == ToolChoiceMode::Send {
             request["tool_choice"] = Value::from(tool_choice_label(&input.tool_choice));
         }
         if let Some(parallel) = input.options.provider.parallel_tool_calls {
