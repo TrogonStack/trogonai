@@ -355,6 +355,34 @@ impl CoreTestServer {
     }
 }
 
+/// A NATS server that runs a configuration the test wrote, along with the files that configuration names.
+///
+/// What it enforces is up to the test, so it hands out an address rather than a client.
+pub struct ConfigFileTestServer(TestServer);
+
+impl ConfigFileTestServer {
+    /// Starts the pinned NATS image on `config` and waits until it accepts client connections. Each file is
+    /// copied to its absolute path in the container, so nothing is mounted from the host; the configuration
+    /// itself is in `/etc/nats`, which its relative `include`s start from.
+    pub async fn start(config: &str, files: &[(&str, &[u8])]) -> Self {
+        Self(
+            TestServer::start_retrying(|| {
+                files.iter().fold(
+                    image(["--config", "/etc/nats/test.conf"])
+                        .with_copy_to("/etc/nats/test.conf", config.as_bytes().to_vec()),
+                    |request, (path, contents)| request.with_copy_to(*path, contents.to_vec()),
+                )
+            })
+            .await,
+        )
+    }
+
+    /// The `host:port` this server is reachable on.
+    pub fn address(&self) -> &str {
+        &self.0.address
+    }
+}
+
 /// A NATS server that a test can stop and start again, to see what its
 /// clients do while the server is gone and after it is back.
 ///

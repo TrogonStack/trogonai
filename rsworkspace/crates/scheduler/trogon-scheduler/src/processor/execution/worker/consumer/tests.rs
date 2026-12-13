@@ -2,57 +2,20 @@ use std::time::Duration;
 
 use async_nats::jetstream::{self};
 use bytes::Bytes;
-use testcontainers_modules::nats::{Nats, NatsServerCmd};
-use testcontainers_modules::testcontainers::{ContainerAsync, ImageExt, runners::AsyncRunner};
+use trogon_nats::test_support::JetStreamTestServer;
 
 use super::*;
 use crate::constants::SCHEDULE_EXECUTION_STREAM;
 use crate::processor::execution::reconciliation::EVENT_SUBJECT_PREFIX;
 use crate::processor::execution::worker::dispatcher::DeliveredMessage;
 
-struct NatsServer {
-    _container: ContainerAsync<Nats>,
-    url: String,
-}
-
-impl NatsServer {
-    async fn start() -> Self {
-        let cmd = NatsServerCmd::default().with_jetstream();
-        let container = Nats::default()
-            .with_cmd(&cmd)
-            .with_tag("2.14.2-alpine")
-            .start()
-            .await
-            .expect("start NATS testcontainer for JetStream unit tests");
-        let host = container.get_host().await.expect("get NATS testcontainer host");
-        let port = container
-            .get_host_port_ipv4(4222)
-            .await
-            .expect("get NATS testcontainer port");
-        let url = format!("{host}:{port}");
-        Self {
-            _container: container,
-            url,
-        }
-    }
-
-    fn url(&self) -> &str {
-        &self.url
-    }
-}
-
 fn js_ack_reply(delivered: u64) -> String {
     format!("$JS.ACK._.hash.STREAM.consumer.{delivered}.10.1.1704000000000000000.0.tok")
 }
 
-async fn jetstream_message(delivered: u64) -> (NatsServer, jetstream::Message) {
-    let server = NatsServer::start().await;
-    let client = async_nats::ConnectOptions::new()
-        .connection_timeout(Duration::from_secs(2))
-        .connect(server.url())
-        .await
-        .expect("connect to NATS testcontainer");
-    let context = jetstream::new(client);
+async fn jetstream_message(delivered: u64) -> (JetStreamTestServer, jetstream::Message) {
+    let server = JetStreamTestServer::start().await;
+    let context = server.jetstream().await;
     let message = jetstream::Message {
         message: async_nats::Message {
             subject: "scheduler.test".into(),
