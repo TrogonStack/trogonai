@@ -1788,8 +1788,19 @@ impl<Transport> ServerState<Transport> {
     /// The turn is cancelled first: its client is gone, so nothing is left to
     /// wait for its answer, and a tool still running is given the cancel
     /// deadline to stop rather than as long as it likes.
+    ///
+    /// A turn whose prompt named an operation is not: losing the client is
+    /// not a cancel, and the client may send that operation again from
+    /// another connection. The turn is dropped where it stands instead, its
+    /// tools stopped, as a crash would leave it, so the retry continues it.
     pub async fn shutdown(mut self) {
-        if let Some(session) = &self.active_session {
+        let retryable = self
+            .active_prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt.operation.is_some());
+        if retryable {
+            self.active_prompt = None;
+        } else if let Some(session) = &self.active_session {
             session.cancel_token.cancel();
         }
         let executions = Arc::clone(&self.host.managed_executions);
