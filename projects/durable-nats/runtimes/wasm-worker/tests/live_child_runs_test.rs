@@ -77,16 +77,15 @@ fn start_worker(
         group: "wasm".to_owned(),
         pid: pid.to_owned(),
         ttl: 30_000,
+        ..WorkerConfig::default()
     };
-    tokio::spawn(
-        Worker::new(
-            config,
-            registry,
-            transport.clone(),
-            Arc::new(DependencyMap::new()),
-        )
-        .start(),
-    )
+    let worker = Worker::new(
+        config,
+        registry,
+        transport.clone(),
+        Arc::new(DependencyMap::new()),
+    );
+    tokio::spawn(async move { worker.start().await })
 }
 
 async fn run_all_scenarios(path: Path) {

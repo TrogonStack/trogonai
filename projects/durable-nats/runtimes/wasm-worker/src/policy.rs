@@ -132,6 +132,8 @@ impl HttpPolicy {
         self.response_cap
     }
 
+    /// Rules grant access, so a host admitted by several rules gets the widest scope among
+    /// them: a narrower rule for the same host never revokes a broader rule's private opt-in.
     pub(crate) fn scope_for(&self, host: &str, port: u16) -> Option<AddressScope> {
         let mut matching = self
             .rules
@@ -208,4 +210,32 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
         || ip.is_multicast()
         || (segments[0] & 0xfe00) == 0xfc00
         || (segments[0] & 0xffc0) == 0xfe80)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_widest_scope_among_matching_rules_applies() {
+        let exact = || HostRule::parse("api.example.test").unwrap();
+        let policy = HttpPolicy::default()
+            .allow(
+                HostRule::parse("*.example.test")
+                    .unwrap()
+                    .including_private_addresses(),
+            )
+            .allow(exact());
+        assert_eq!(
+            policy.scope_for("api.example.test", 443),
+            Some(AddressScope::IncludingPrivate)
+        );
+        assert_eq!(policy.scope_for("example.test", 443), None);
+
+        let narrow = HttpPolicy::default().allow(exact());
+        assert_eq!(
+            narrow.scope_for("api.example.test", 443),
+            Some(AddressScope::PublicOnly)
+        );
+    }
 }

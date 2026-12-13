@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use sha2::{Digest, Sha256};
 use wasmtime::{Config, Engine, Module};
@@ -62,7 +62,7 @@ impl ModuleCache {
 
     pub fn load(&self, wasm: &[u8]) -> Result<(ModuleHash, Module), WasmError> {
         let hash = ModuleHash::of(wasm);
-        let mut modules = self.modules.lock().expect("module cache poisoned");
+        let mut modules = self.modules();
         if let Some(module) = modules.get(&hash) {
             return Ok((hash, module.clone()));
         }
@@ -78,10 +78,40 @@ impl ModuleCache {
     }
 
     pub fn len(&self) -> usize {
-        self.modules.lock().expect("module cache poisoned").len()
+        self.modules().len()
     }
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    // A panic while compiling cannot leave the map half-written, because a module is
+    // inserted only after it compiles, so a poisoned lock still guards a valid cache.
+    fn modules(&self) -> MutexGuard<'_, HashMap<ModuleHash, Module>> {
+        self.modules.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EMPTY_MODULE: &[u8] = b"\0asm\x01\0\0\0";
+
+    #[test]
+    fn a_poisoned_cache_keeps_serving_modules() {
+        let cache = ModuleCache::new().unwrap();
+        let shared = cache.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = shared.modules.lock().unwrap();
+            panic!("poison the module cache lock");
+        })
+        .join();
+        assert!(cache.modules.is_poisoned());
+
+        let (hash, _) = cache.load(EMPTY_MODULE).unwrap();
+        assert_eq!(cache.load(EMPTY_MODULE).unwrap().0, hash);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.compilations(), 1);
     }
 }
