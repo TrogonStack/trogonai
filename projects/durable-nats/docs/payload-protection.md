@@ -46,7 +46,10 @@ metadata.
 
 `Value` means the protocol object with optional `headers` and `data` string
 fields. `param` is the input stored on a promise. `value` is its settled result
-or failure. `field` is the Value's role, exactly `param` or `value`.
+or failure. `field` is the Value's role: `param` or `value` for a promise
+Value, and `signal` for a signal payload. A signal payload is an
+application-bearing Value carried by the signal inbox, identified by
+`(inbox, signal, messageId)` within an origin; it is not stored on a promise.
 
 An `origin` is the routing and storage partition. A `key alias` is an opaque,
 non-secret name for a key entry. A key entry contains two independent 32-byte
@@ -63,7 +66,8 @@ global fallback to clear encoding for a configured origin.
 
 For a protected origin, the SDK must:
 
-- encrypt every application-bearing `param` and `value` before writing;
+- encrypt every application-bearing `param`, `value`, and signal payload
+  before writing;
 - use the current key alias for new writes;
 - reject a missing envelope, unsupported envelope, unknown key alias, failed
   authentication, forbidden clear metadata, or unkeyed argument fingerprint;
@@ -252,6 +256,45 @@ not accept those values from an untrusted envelope.
 Swapping a Value between promises, origins, or fields therefore fails
 authentication. Substituting a different known alias also fails because the
 alias is in the AAD. An unknown alias fails earlier with `KeyNotFound`.
+
+### Signal payloads
+
+A signal payload is an application-bearing Value carried by the signal inbox,
+not stored on a promise. Its identity is `(inbox, signal, messageId)` within
+an origin. Those strings have no charset restrictions, so they are encoded as
+length-prefixed fields rather than concatenated or JSON-encoded.
+
+For a signal payload in a protected origin, `field` is `signal` and the
+`promise_id` slot carries a signal binding:
+
+```text
+signal_binding = field(UTF8(inbox))
+                 || field(UTF8(signal))
+                 || field(UTF8(messageId))
+
+AAD = ASCII("DNP1")
+      || u32be(1)
+      || field(UTF8(key_alias))
+      || field(UTF8(algorithm))
+      || field(UTF8(origin))
+      || field(signal_binding)
+      || field(ASCII("signal"))
+```
+
+`field(signal_binding)` is a length-prefixed slot containing the three
+length-prefixed identity fields. The nested length prefixes keep the binding
+unambiguous without JSON canonicalization and separate it from the
+`field(UTF8(promise_id))` slot used by promise Values.
+
+`signal` is valid only for signal payloads. `param` and `value` remain the only
+promise fields. A signal reader supplies inbox, signal, and messageId from its
+local request or receipt context, never from the envelope.
+
+A signal payload cannot be opened as a promise `value`, and a promise Value
+cannot be opened as a signal. Swapping a signal payload between message IDs,
+signal names, inboxes, or origins fails authentication. Errors report the
+signal identity in place of the promise ID; that representation is error
+context only and is not part of the AAD.
 
 ## Key aliases and rotation
 
@@ -465,9 +508,13 @@ All protection errors are typed and redacted:
 
 | Type | Detection | Safe fields | Outcome |
 | --- | --- | --- | --- |
-| `KeyNotFound` | The envelope or fingerprint names an alias absent from the configured keyring, or a write has no current key. | Alias, origin, field, promise ID. | Existing durable run is parked. New write is refused. No application retry. |
-| `AuthenticationFailed` | AES-GCM tag verification fails, including wrong key bytes under a known alias, tampering, or AAD mismatch. | Alias, origin, field, promise ID. | Existing durable run is parked. New write is refused. No application retry. |
-| `UnsupportedEnvelope` | Envelope is missing or malformed, outer encoding is not canonical base64url, version or algorithm is unsupported, clear metadata is forbidden, a clear Value appears in a protected origin, a protected Value appears without protected configuration, or schedule binding is unsupported. | Stable reason code, alias when present, origin, field, promise ID. | Existing durable run is parked. New write is refused. No application retry. |
+| `KeyNotFound` | The envelope or fingerprint names an alias absent from the configured keyring, or a write has no current key. | Alias, origin, field, promise ID or signal identity. | Existing durable run is parked. New write is refused. No application retry. |
+| `AuthenticationFailed` | AES-GCM tag verification fails, including wrong key bytes under a known alias, tampering, or AAD mismatch. | Alias, origin, field, promise ID or signal identity. | Existing durable run is parked. New write is refused. No application retry. |
+| `UnsupportedEnvelope` | Envelope is missing or malformed, outer encoding is not canonical base64url, version or algorithm is unsupported, clear metadata is forbidden, a clear Value appears in a protected origin, a protected Value appears without protected configuration, or schedule binding is unsupported. | Stable reason code, alias when present, origin, field, promise ID or signal identity. | Existing durable run is parked. New write is refused. No application retry. |
+
+For a signal payload, the promise ID position in error context holds the
+signal identity. That representation is error context only and is not part of
+the AAD.
 
 ### Reader procedure and reason codes
 
@@ -484,7 +531,7 @@ follows this order produces the vector's `expectedError` and
 | 4 | `workflow:error` is in the error-kind allowlist, and no other header is present. | `UnsupportedEnvelope` | `forbidden_clear_metadata` |
 | 5 | The alias header is present. | `UnsupportedEnvelope` | `missing_key_alias` |
 | 6 | `data` is a non-empty string. | `UnsupportedEnvelope` | `missing_envelope` |
-| 7 | The field is `param` or `value`. | `UnsupportedEnvelope` | `invalid_field` |
+| 7 | The field is `param` or `value` for a promise Value, or `signal` for a signal payload with its local signal binding. | `UnsupportedEnvelope` | `invalid_field` |
 | 8 | `data` is canonical base64url without padding. | `UnsupportedEnvelope` | `invalid_envelope_encoding` |
 | 9 | The decoded bytes are UTF-8 in the exact version 1 serialization. | `UnsupportedEnvelope` | `malformed_envelope` |
 | 10 | `v` is `1`. | `UnsupportedEnvelope` | `unsupported_version` |
@@ -660,13 +707,21 @@ integer writes, so they need no third-party serialization package.
 
 The vectors in `conformance/payload_protection/vectors.json` are shared by all
 four SDKs. They contain fixed test-only keys and nonces, positive Values,
-negative Values with expected typed errors, and fingerprint cases.
+negative Values with expected typed errors, signal payload cases, and
+fingerprint cases.
 
 The generator also validates itself:
 
 ```sh
 mise exec -- node conformance/payload_protection/generate.mjs --check
 ```
+
+Signal cases use a `signal` object with `inbox`, `signal`, and `messageId`
+when the reader field is `signal`, and the reader reconstructs the AAD with
+the signal binding. Cross-domain cases carry the field and context stored on
+the entry. Negative signal cases cover a swapped message ID, inbox, and signal
+name, plus a signal payload opened as a promise `value` and a promise `value`
+opened as a signal.
 
 Each SDK must consume the same positive and negative cases. A high-level codec
 test may additionally verify logical value round trips, but it must not replace

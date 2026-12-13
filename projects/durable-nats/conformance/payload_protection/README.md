@@ -6,7 +6,8 @@ is [the payload protection contract](../../docs/payload-protection.md).
 ## Files
 
 - `vectors.json` contains fixed test keys and nonces, positive protected
-  Values, negative Values with expected typed errors, and fingerprint cases.
+  Values, negative Values with expected typed errors, signal payload cases,
+  and fingerprint cases.
 - `generate.mjs` regenerates `vectors.json` using only Node built-ins. It also
   opens every positive Value, checks every negative Value, and verifies every
   fingerprint.
@@ -31,8 +32,10 @@ base64url without padding.
 
 For each `positive` entry:
 
-1. Read `origin`, `promiseId`, `field`, and `alias` as the local protection
-   context.
+1. Read `origin`, `field`, and `alias` as the local protection context. A
+   promise Value supplies `promiseId`; a signal payload supplies a `signal`
+   object with `inbox`, `signal`, and `messageId`, and the reader builds the
+   signal binding defined in the contract.
 1. Open `wireValue` with the named alias, the context, and the envelope rules.
 1. Compare the plaintext bytes with `plaintextBase64`.
 1. Decode those plaintext bytes with the contract's canonical value encoding
@@ -51,6 +54,13 @@ plaintext, following the reader procedure in the contract. The result must be
 exactly `expectedError`; when present, `expectedReason` must also match. Do
 not accept a raw base64, JSON, or crypto exception in place of the typed
 error.
+
+Signal entries use a `signal` context object when the reader field is
+`signal`; cross-domain entries carry the field and context stored on the
+entry. The negative set covers a swapped message ID, a swapped inbox, a
+swapped signal name, a signal payload opened as a promise `value`, and a
+promise `value` opened as a signal. The last two prove that `signal` and the
+promise fields are separate domains.
 
 Most negative entries use the shared test keyring. `useKeyFromAlias` replaces
 the named test key with another test key to exercise a wrong key under the

@@ -104,14 +104,48 @@ function field(value) {
   return Buffer.concat([u32(encoded.length), encoded]);
 }
 
-function makeAad({ alias, version, algorithm, origin, promiseId, field: fieldName }) {
+function signalBindingFrom(signal) {
+  if (
+    signal === null ||
+    typeof signal !== "object" ||
+    typeof signal.inbox !== "string" ||
+    typeof signal.signal !== "string" ||
+    typeof signal.messageId !== "string"
+  ) {
+    throw new ProtectionError("UnsupportedEnvelope", "invalid_field");
+  }
+  return Buffer.concat([
+    field(signal.inbox),
+    field(signal.signal),
+    field(signal.messageId),
+  ]);
+}
+
+function makeAad({
+  alias,
+  version,
+  algorithm,
+  origin,
+  promiseId,
+  signal,
+  field: fieldName,
+}) {
+  let binding;
+  if (fieldName === "signal") {
+    binding = field(signalBindingFrom(signal));
+  } else {
+    if (signal !== undefined) {
+      throw new ProtectionError("UnsupportedEnvelope", "invalid_field");
+    }
+    binding = field(promiseId);
+  }
   return Buffer.concat([
     Buffer.from("DNP1", "ascii"),
     u32(version),
     field(alias),
     field(algorithm),
     field(origin),
-    field(promiseId),
+    binding,
     field(fieldName),
   ]);
 }
@@ -177,7 +211,19 @@ function validateHeaders(headers) {
   }
 }
 
-function seal({ plaintext, origin, promiseId, field, alias, nonce, extraHeaders = {} }, keys = KEYS) {
+function seal(
+  {
+    plaintext,
+    origin,
+    promiseId,
+    signal,
+    field,
+    alias,
+    nonce,
+    extraHeaders = {},
+  },
+  keys = KEYS,
+) {
   if (!keys[alias]) {
     throw new ProtectionError("KeyNotFound", "key_not_found");
   }
@@ -187,6 +233,7 @@ function seal({ plaintext, origin, promiseId, field, alias, nonce, extraHeaders 
     algorithm: ALGORITHM,
     origin,
     promiseId,
+    signal,
     field,
   });
   const cipher = createCipheriv("aes-256-gcm", keys[alias].encryptionKey, nonce, {
@@ -225,7 +272,17 @@ function open(value, context, keys = KEYS) {
   if (typeof value.data !== "string" || value.data === "") {
     throw new ProtectionError("UnsupportedEnvelope", "missing_envelope");
   }
-  if (context.field !== "param" && context.field !== "value") {
+  if (
+    context.field !== "param" &&
+    context.field !== "value" &&
+    context.field !== "signal"
+  ) {
+    throw new ProtectionError("UnsupportedEnvelope", "invalid_field");
+  }
+  if (context.field === "signal" && context.signal === undefined) {
+    throw new ProtectionError("UnsupportedEnvelope", "invalid_field");
+  }
+  if (context.field !== "signal" && context.signal !== undefined) {
     throw new ProtectionError("UnsupportedEnvelope", "invalid_field");
   }
 
@@ -253,6 +310,7 @@ function open(value, context, keys = KEYS) {
     algorithm: envelope.alg,
     origin: context.origin,
     promiseId: context.promiseId,
+    signal: context.signal,
     field: context.field,
   });
   try {
@@ -294,6 +352,7 @@ function makePositive(spec, index) {
       plaintext,
       origin: spec.origin,
       promiseId: spec.promiseId,
+      signal: spec.signal,
       field: spec.field,
       alias: spec.alias,
       nonce,
@@ -305,7 +364,9 @@ function makePositive(spec, index) {
     id: spec.id,
     kind: spec.kind,
     origin: spec.origin,
-    promiseId: spec.promiseId,
+    ...(spec.signal
+      ? { signal: spec.signal }
+      : { promiseId: spec.promiseId }),
     field: spec.field,
     alias: spec.alias,
     nonce: b64(nonce),
@@ -331,13 +392,18 @@ function mutateEnvelope(base, mutate) {
 }
 
 function makeNegative(base, spec) {
+  const fieldName = spec.field ?? base.field;
+  const signal =
+    spec.signal ?? (fieldName === "signal" ? base.signal : undefined);
   return {
     id: spec.id,
     expectedError: spec.expectedError,
     ...(spec.expectedReason ? { expectedReason: spec.expectedReason } : {}),
     origin: spec.origin ?? base.origin,
-    promiseId: spec.promiseId ?? base.promiseId,
-    field: spec.field ?? base.field,
+    ...(fieldName === "signal"
+      ? { signal }
+      : { promiseId: spec.promiseId ?? base.promiseId }),
+    field: fieldName,
     alias: spec.alias ?? base.alias,
     ...(spec.operation ? { operation: spec.operation } : {}),
     ...(spec.useKeyFromAlias ? { useKeyFromAlias: spec.useKeyFromAlias } : {}),
@@ -640,11 +706,29 @@ function buildVectors() {
         encoding: "repeat",
       },
     },
+    {
+      id: "signal-result",
+      kind: "signal",
+      origin,
+      signal: {
+        inbox: "order-inbox",
+        signal: "approval",
+        messageId: "m-1",
+      },
+      field: "signal",
+      alias: "pp-test-a",
+      value: {
+        orderId: "order-1042",
+        approved: true,
+        note: "signal payload",
+      },
+    },
   ];
 
   const positive = positiveSpecs.map((spec, index) => makePositive(spec, index));
   const byId = Object.fromEntries(positive.map((entry) => [entry.id, entry]));
   const result = byId["result-object"];
+  const signalResult = byId["signal-result"];
 
   const tamperedCiphertext = mutateEnvelope(result, (envelope) => {
     const ciphertext = fromB64(envelope.ciphertext, "ciphertext");
@@ -844,6 +928,47 @@ function buildVectors() {
       operation: "schedule.create",
       value: null,
     }),
+    makeNegative(signalResult, {
+      id: "signal-message-id-swapped",
+      expectedError: "AuthenticationFailed",
+      expectedReason: "authentication_failed",
+      signal: { ...signalResult.signal, messageId: "m-2" },
+      value: signalResult.wireValue,
+    }),
+    makeNegative(signalResult, {
+      id: "signal-inbox-swapped",
+      expectedError: "AuthenticationFailed",
+      expectedReason: "authentication_failed",
+      signal: { ...signalResult.signal, inbox: "other-inbox" },
+      value: signalResult.wireValue,
+    }),
+    makeNegative(signalResult, {
+      id: "signal-name-swapped",
+      expectedError: "AuthenticationFailed",
+      expectedReason: "authentication_failed",
+      signal: { ...signalResult.signal, signal: "rejection" },
+      value: signalResult.wireValue,
+    }),
+    makeNegative(signalResult, {
+      id: "signal-opened-as-promise-value",
+      expectedError: "AuthenticationFailed",
+      expectedReason: "authentication_failed",
+      promiseId: "run-result",
+      field: "value",
+      value: signalResult.wireValue,
+    }),
+    makeNegative(result, {
+      id: "promise-value-opened-as-signal",
+      expectedError: "AuthenticationFailed",
+      expectedReason: "authentication_failed",
+      field: "signal",
+      signal: {
+        inbox: "order-inbox",
+        signal: "approval",
+        messageId: "m-1",
+      },
+      value: result.wireValue,
+    }),
   ];
 
   const fingerprintSpecs = [
@@ -925,15 +1050,15 @@ function buildVectors() {
 }
 
 function validatePositive(entry) {
-  const opened = open(
-    entry.wireValue,
-    {
-      origin: entry.origin,
-      promiseId: entry.promiseId,
-      field: entry.field,
-    },
-    KEYS,
-  );
+  const context =
+    entry.field === "signal"
+      ? { origin: entry.origin, signal: entry.signal, field: entry.field }
+      : {
+          origin: entry.origin,
+          promiseId: entry.promiseId,
+          field: entry.field,
+        };
+  const opened = open(entry.wireValue, context, KEYS);
   const expectedPlaintext = fromB64(entry.plaintextBase64, "plaintext");
   if (!opened.plaintext.equals(expectedPlaintext)) {
     throw new Error(`${entry.id}: plaintext does not match`);
@@ -963,6 +1088,7 @@ function validatePositive(entry) {
       plaintext: expectedPlaintext,
       origin: entry.origin,
       promiseId: entry.promiseId,
+      signal: entry.signal,
       field: entry.field,
       alias: entry.alias,
       nonce: fromB64(entry.nonce, "nonce"),
@@ -990,15 +1116,15 @@ function validateNegative(entry) {
         "schedule_binding_unsupported",
       );
     }
-    readProtected(
-      entry.value,
-      {
-        origin: entry.origin,
-        promiseId: entry.promiseId,
-        field: entry.field,
-      },
-      keys,
-    );
+    const context =
+      entry.field === "signal"
+        ? { origin: entry.origin, signal: entry.signal, field: entry.field }
+        : {
+            origin: entry.origin,
+            promiseId: entry.promiseId,
+            field: entry.field,
+          };
+    readProtected(entry.value, context, keys);
     actual = null;
   } catch (error) {
     if (!(error instanceof ProtectionError)) throw error;
@@ -1063,6 +1189,7 @@ function validateVectors(vectors) {
     "null-value",
     "unicode-value",
     "large-value",
+    "signal-result",
   ];
   for (const id of requiredPositive) {
     if (!vectors.positive.some((entry) => entry.id === id)) {
@@ -1079,6 +1206,11 @@ function validateVectors(vectors) {
     "clear-value-protected-origin",
     "invalid-key-alias",
     "non-canonical-plaintext",
+    "signal-message-id-swapped",
+    "signal-inbox-swapped",
+    "signal-name-swapped",
+    "signal-opened-as-promise-value",
+    "promise-value-opened-as-signal",
   ];
   for (const id of requiredNegative) {
     if (!vectors.negative.some((entry) => entry.id === id)) {
