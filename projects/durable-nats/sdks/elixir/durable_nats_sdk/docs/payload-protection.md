@@ -1,0 +1,133 @@
+# Payload protection
+
+Elixir implements the
+[payload protection contract](../../../docs/payload-protection.md) for
+workflow inputs, results, failures, child values, external settlements,
+recorded values, and signal payloads. Keys stay in the client, worker, local,
+replay, or inspection process. The contract is normative; this page covers the
+Elixir surface.
+
+## Install
+
+Protection uses OTP `:crypto` and needs no additional Hex dependency. The
+algorithms are AES-256-GCM for values and HMAC-SHA256 for argument
+fingerprints and synthetic signal nonces.
+
+## Configure an origin
+
+The client `group` is the protection origin. Every client, worker, local
+runner, replay call, and inspection caller that reads or writes the origin
+needs the same keyring. Key entries, aliases, rotation, and read-only semantics
+are defined in
+[the contract](../../../docs/payload-protection.md#protected-origin-configuration).
+
+```elixir
+protection =
+  DurableNats.PayloadProtection.new(%{
+    "orders" => %{
+      "current" => "k2",
+      "keys" => %{
+        "k2" => %{
+          "encryptionKey" => encryption_key_k2,
+          "fingerprintKey" => fingerprint_key_k2,
+          "readOnly" => false
+        },
+        "k1" => %{
+          "encryptionKey" => encryption_key_k1,
+          "fingerprintKey" => fingerprint_key_k1,
+          "readOnly" => true
+        }
+      }
+    },
+    "failureStacks" => false
+  })
+
+{:ok, client} =
+  DurableNats.Client.connect(
+    "nats://127.0.0.1:4222",
+    "http://127.0.0.1:8080",
+    group: "orders",
+    payload_protection: protection
+  )
+
+{:ok, worker} =
+  DurableNats.Worker.start_link(client, functions)
+```
+
+Keys are 32-byte binaries or base64url-without-padding text. The encryption and
+fingerprint keys in one entry must differ. Inspection output omits key bytes.
+`DurableNats.Local.client(local, group: "orders", payload_protection: protection)`
+and `DurableNats.Local.run_until_idle(local, functions, payload_protection: protection)`
+use the same configuration. A worker inherits the client's configuration;
+pass `payload_protection:` to the worker only to configure it directly.
+
+In a protected origin, pass logical values to the high-level APIs:
+
+```elixir
+{:ok, _promise} =
+  DurableNats.Client.create_promise(client, "order-1",
+    param: %{"order_id" => "order-1"}
+  )
+
+{:ok, _promise} =
+  DurableNats.Client.resolve_promise(client, "order-1", %{"status" => "paid"})
+
+{:ok, _promise} =
+  DurableNats.Client.start_workflow(client, "order-1", "process_order",
+    param: [%{"order_id" => "order-1"}]
+  )
+```
+
+Do not pre-encode values with `DurableNats.Codec.encode/1` in a protected
+origin. The protected codec selects the current alias, encrypts the canonical
+value encoding, and binds the Value to its origin, promise ID, and field.
+Unprotected origins keep the existing caller-supplied wire-value behavior.
+
+## Rotation and replay
+
+Rotation, retained read-only keys, and the restore receipt are defined in
+[the contract](../../../docs/payload-protection.md#key-aliases-and-rotation).
+Reading an old Value does not rewrite it. Keep the old entry read-only until an
+authorized audit proves no retained Value or fingerprint needs it.
+
+Pass the same protection configuration to replay:
+
+```elixir
+{:ok, report} =
+  DurableNats.Replay.replay(client, functions, "order-1",
+    payload_protection: protection,
+    origin: "orders"
+  )
+```
+
+Replay returns typed decoded values to the authorized in-process caller.
+Serialized reports and inspection summaries must use redaction. Use
+`DurableNats.Codec.redact(value, context)` to produce a summary containing
+only the alias, envelope version, algorithm, field, and encoded byte count.
+
+Protected schedule creation is refused before writing with
+`DurableNats.UnsupportedEnvelope` and reason
+`:schedule_binding_unsupported`; see
+[the schedule limitation](../../../docs/payload-protection.md#schedule-limitation-in-the-sdk-strictness-phase).
+
+## Signal payloads and errors
+
+Signal payloads use the `signal` field and the signal binding defined in
+[the contract](../../../docs/payload-protection.md#signal-payloads). Send and
+receive take the inbox, signal name, and message ID from the local call or
+receipt. Protected sends derive the synthetic nonce defined in
+[the contract](../../../docs/payload-protection.md#signal-nonce). Repeating the
+same send under the same current alias produces a byte-identical payload and
+returns `duplicate: true`.
+
+A retry that crosses key rotation uses a different current alias, produces a
+different payload, and returns a `409 conflict`. The SDK does not reconcile
+protected sends across aliases.
+
+Protection errors are `DurableNats.KeyNotFound`,
+`DurableNats.AuthenticationFailed`, and
+`DurableNats.UnsupportedEnvelope`. Their messages never include plaintext,
+key bytes, ciphertext, or raw crypto parser errors. Existing worker runs are
+left non-terminal without consuming an application retry. The typed-error
+fields and reader order are defined in
+[the contract](../../../docs/payload-protection.md#typed-errors-and-outcomes).

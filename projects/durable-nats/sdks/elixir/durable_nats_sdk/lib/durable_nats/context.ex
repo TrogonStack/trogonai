@@ -154,11 +154,22 @@ defmodule DurableNats.Context do
     end
 
     version = child_version!(opts)
-    digest = Codec.digest(args)
+    state = Agent.get(ctx, & &1)
+    fingerprint_opts = Codec.context_opts(state.client, [])
+    digest = Codec.fingerprint(args, fingerprint_opts)
+    verification = {args, fingerprint_opts}
 
-    step(ctx, :run, fn_name, Journal.fn_identity(fn_name), digest, fn state, child_id ->
-      fence_and_suspend(state, child_id, fn_name, args, digest, version)
-    end)
+    step(
+      ctx,
+      :run,
+      fn_name,
+      Journal.fn_identity(fn_name),
+      digest,
+      verification,
+      fn state, child_id ->
+        fence_and_suspend(state, child_id, fn_name, args, digest, version, verification)
+      end
+    )
   end
 
   defp child_version!(opts) do
@@ -184,7 +195,7 @@ defmodule DurableNats.Context do
   def sleep(ctx, ms) when is_integer(ms) do
     ensure_active!(ctx)
 
-    step(ctx, :sleep, nil, Journal.timer_identity(), nil, fn state, child_id ->
+    step(ctx, :sleep, nil, Journal.timer_identity(), nil, nil, fn state, child_id ->
       fence_timer_and_suspend(state, child_id, ms)
     end)
   end
@@ -442,7 +453,7 @@ defmodule DurableNats.Context do
     ensure_active!(ctx)
 
     {:ok, value} =
-      step(ctx, kind, name, Journal.fn_identity(name), nil, fn state, child_id ->
+      step(ctx, kind, name, Journal.fn_identity(name), nil, nil, fn state, child_id ->
         value = apply(producer, producer_args)
         record_value(state, child_id, name, value)
       end)
@@ -468,9 +479,15 @@ defmodule DurableNats.Context do
     capability_check =
       if state.mode == :replay, do: :ok, else: ensure_settlement_capability(state)
 
+    fingerprint = fn args ->
+      Codec.fingerprint(args, Codec.context_opts(state.client, []))
+    end
+
     with :ok <- capability_check,
          {:ok, normalized} <-
-           Race.normalize(branches, Client.now_ms(state.client), require_finite) do
+           Race.normalize(branches, Client.now_ms(state.client), require_finite,
+             fingerprint: fingerprint
+           ) do
       execute_race(ctx, normalized)
     end
   end
@@ -597,12 +614,13 @@ defmodule DurableNats.Context do
              Race.choice_name(),
              choice_identity,
              nil,
+             nil,
              choice_create_data(choice_state)
            ),
          {:ok, promises, external_ids} <- claim_race_branches(ctx, branches) do
       state = Agent.get(ctx, & &1)
 
-      case decode_choice(choice) do
+      case decode_choice(choice_state, choice) do
         {:recorded, record} ->
           finish_recorded_race(ctx, state, choice, branches, promises, record)
 
@@ -632,7 +650,7 @@ defmodule DurableNats.Context do
     }
   end
 
-  defp run_create_data(state, branch) do
+  defp run_create_data(state, branch, child_id) do
     tags = %{
       "workflow:fn" => branch.fn_name,
       "workflow:target" => state.worker_address,
@@ -647,7 +665,14 @@ defmodule DurableNats.Context do
 
     %{
       "timeoutAt" => branch.timeout_at,
-      "param" => Codec.encode(branch.args),
+      "param" =>
+        Codec.encode(
+          branch.args,
+          Codec.context_opts(state.client,
+            promise_id: child_id,
+            field: :param
+          )
+        ),
       "tags" => Map.put(tags, "workflow:parent", state.task_id)
     }
   end
@@ -697,7 +722,8 @@ defmodule DurableNats.Context do
         branch.fn_name,
         Journal.fn_identity(branch.fn_name),
         branch.digest,
-        run_create_data(state, branch)
+        {branch.args, Codec.context_opts(state.client, [])},
+        run_create_data(state, branch, child_id)
       )
 
     {:ok, promise, nil}
@@ -715,6 +741,7 @@ defmodule DurableNats.Context do
         nil,
         Journal.timer_identity(),
         nil,
+        nil,
         timer_create_data(state, branch)
       )
 
@@ -730,13 +757,23 @@ defmodule DurableNats.Context do
     end
   end
 
-  defp claim_race_child(ctx, state, child_id, kind, name, identity, digest, create_data) do
+  defp claim_race_child(
+         ctx,
+         state,
+         child_id,
+         kind,
+         name,
+         identity,
+         digest,
+         verification,
+         create_data
+       ) do
     call = %{seq: state.seq, child_id: child_id, kind: kind, name: name}
 
     case Map.fetch(state.journal, child_id) do
       {:ok, promise} ->
-        verify!(child_id, promise, identity, digest)
-        record(ctx, Map.put(call, :outcome, record_outcome(promise)))
+        verify!(child_id, promise, identity, digest, verification)
+        record(ctx, Map.put(call, :outcome, record_outcome(state, promise)))
         {:ok, promise}
 
       :error ->
@@ -748,7 +785,7 @@ defmodule DurableNats.Context do
 
         case fence_create(state, child_id, create_data) do
           {:ok, resp} ->
-            verify_created({:ok, resp}, child_id, identity, digest)
+            verify_created({:ok, resp}, child_id, identity, digest, verification)
 
             case created_promise(resp) do
               nil ->
@@ -808,9 +845,9 @@ defmodule DurableNats.Context do
     end
   end
 
-  defp read_race_external(ctx, _state, call, %ExternalWait{} = wait, promise) do
+  defp read_race_external(ctx, state, call, %ExternalWait{} = wait, promise) do
     if ExternalWait.external?(promise) do
-      record(ctx, Map.put(call, :outcome, record_outcome(promise)))
+      record(ctx, Map.put(call, :outcome, record_outcome(state, promise)))
       {:ok, promise}
     else
       record(ctx, Map.put(call, :outcome, {:error, :not_external}))
@@ -818,22 +855,22 @@ defmodule DurableNats.Context do
     end
   end
 
-  defp record_outcome(promise) do
+  defp record_outcome(state, promise) do
     if Wire.settled?(promise) do
-      value = Codec.decode(promise.value)
+      value = decode_value(state, promise.id, :value, promise.value, promise.state)
       {if(promise.state == "resolved", do: :resolved, else: :rejected), value}
     else
       :pending
     end
   end
 
-  defp decode_choice(choice) do
+  defp decode_choice(state, choice) do
     cond do
       not Wire.settled?(choice) ->
         :unrecorded
 
       choice.state == "resolved" ->
-        {:recorded, decode_race_choice!(choice)}
+        {:recorded, decode_race_choice!(state, choice)}
 
       true ->
         raise NondeterminismError,
@@ -844,8 +881,8 @@ defmodule DurableNats.Context do
     end
   end
 
-  defp decode_race_choice!(promise) do
-    value = Codec.decode(promise.value)
+  defp decode_race_choice!(state, promise) do
+    value = decode_value(state, promise.id, :value, promise.value, promise.state)
 
     valid? =
       is_map(value) and value["v"] == 1 and is_integer(value["index"]) and
@@ -874,7 +911,7 @@ defmodule DurableNats.Context do
     winner = Enum.at(promises, record.index)
     validate_choice_winner!(choice, record, winner)
     cleanup_losing_timers(state, branches, promises, record.index)
-    race_outcome(Enum.at(branches, record.index), winner)
+    race_outcome(state, Enum.at(branches, record.index), winner)
   end
 
   defp record_race_winner(ctx, state, choice, branches, promises, external_ids) do
@@ -897,7 +934,7 @@ defmodule DurableNats.Context do
         }
 
         stored = settle_race_choice(state, choice.id, record)
-        stored_record = decode_race_choice!(stored)
+        stored_record = decode_race_choice!(state, stored)
 
         stored_record =
           validate_choice_index!(stored, stored_record, length(branches))
@@ -913,7 +950,7 @@ defmodule DurableNats.Context do
           stored_record.index
         )
 
-        race_outcome(Enum.at(branches, stored_record.index), recorded_winner)
+        race_outcome(state, Enum.at(branches, stored_record.index), recorded_winner)
     end
   end
 
@@ -999,10 +1036,20 @@ defmodule DurableNats.Context do
   end
 
   defp settle_race_choice(state, choice_id, record) do
+    value =
+      Codec.encode(
+        record,
+        Codec.context_opts(state.client,
+          promise_id: choice_id,
+          field: :value,
+          outcome: "resolved"
+        )
+      )
+
     data = %{
       "id" => choice_id,
       "state" => "resolved",
-      "value" => Codec.encode(record)
+      "value" => value
     }
 
     case fence(state, "promise.settle", data) do
@@ -1043,8 +1090,8 @@ defmodule DurableNats.Context do
     end)
   end
 
-  defp race_outcome(%{kind: :run} = branch, promise) do
-    value = Codec.decode(promise.value)
+  defp race_outcome(state, %{kind: :run} = branch, promise) do
+    value = decode_value(state, promise.id, :value, promise.value, promise.state)
 
     cond do
       Journal.interrupted?(promise) ->
@@ -1063,7 +1110,7 @@ defmodule DurableNats.Context do
     end
   end
 
-  defp race_outcome(%{kind: :timer} = branch, promise) do
+  defp race_outcome(state, %{kind: :timer} = branch, promise) do
     if promise.state == "resolved" do
       {:ok, %Race.Result{index: branch.index, promise_id: promise.id, value: nil}}
     else
@@ -1071,13 +1118,13 @@ defmodule DurableNats.Context do
        %ChildRejectedError{
          child_id: promise.id,
          state: promise.state,
-         reason: Codec.decode(promise.value)
+         reason: decode_value(state, promise.id, :value, promise.value, promise.state)
        }}
     end
   end
 
-  defp race_outcome(%{kind: :external} = branch, promise) do
-    value = Codec.decode(promise.value)
+  defp race_outcome(state, %{kind: :external} = branch, promise) do
+    value = decode_value(state, promise.id, :value, promise.value, promise.state)
 
     if promise.state == "resolved" do
       {:ok, %Race.Result{index: branch.index, promise_id: promise.id, value: value}}
@@ -1092,22 +1139,44 @@ defmodule DurableNats.Context do
   end
 
   defp record_value(state, child_id, name, value) do
-    encoded = Codec.encode(value)
+    param = encode_value(state, child_id, :param, value)
 
-    with {:ok, resp} <-
-           fence_create(state, child_id, %{
-             "timeoutAt" => @max_i64,
-             "param" => encoded,
-             "tags" => %{
-               "workflow:fn" => name,
-               "workflow:parent" => state.task_id
-             }
-           }),
-         :ok <- verify_created({:ok, resp}, child_id, Journal.fn_identity(name), nil),
-         {:ok, retained} <- retained_param(resp, encoded) do
-      settle_retained(state, child_id, retained)
+    if protected?(state) do
+      with {:ok, resp} <-
+             fence_create(state, child_id, %{
+               "timeoutAt" => @max_i64,
+               "param" => param,
+               "tags" => %{
+                 "workflow:fn" => name,
+                 "workflow:parent" => state.task_id
+               }
+             }),
+           :ok <- verify_created({:ok, resp}, child_id, Journal.fn_identity(name), nil, nil),
+           retained <- retained_value(state, child_id, resp, value) do
+        settle_retained(
+          state,
+          child_id,
+          encode_value(state, child_id, :value, retained, outcome: "resolved")
+        )
+      else
+        {:error, reason} -> refused!(reason, child_id, :recorded_write)
+      end
     else
-      {:error, reason} -> refused!(reason, child_id, :recorded_write)
+      with {:ok, resp} <-
+             fence_create(state, child_id, %{
+               "timeoutAt" => @max_i64,
+               "param" => param,
+               "tags" => %{
+                 "workflow:fn" => name,
+                 "workflow:parent" => state.task_id
+               }
+             }),
+           :ok <- verify_created({:ok, resp}, child_id, Journal.fn_identity(name), nil, nil),
+           {:ok, retained} <- retained_param(resp, param) do
+        settle_retained(state, child_id, retained)
+      else
+        {:error, reason} -> refused!(reason, child_id, :recorded_write)
+      end
     end
   end
 
@@ -1118,20 +1187,27 @@ defmodule DurableNats.Context do
     end
   end
 
+  defp retained_value(state, child_id, resp, fallback) do
+    case created_promise(resp) do
+      nil -> fallback
+      promise -> decode_value(state, child_id, :param, promise.param, nil)
+    end
+  end
+
   defp settle_retained(state, child_id, encoded) do
     case settle_recorded(state, child_id, encoded) do
-      {:ok, resp} -> {:ok, settled_value(resp, encoded)}
+      {:ok, resp} -> {:ok, settled_value(state, child_id, resp, encoded)}
       {:error, reason} -> refused!(reason, child_id, :recorded_write)
     end
   end
 
-  defp settled_value(resp, fallback) do
+  defp settled_value(state, child_id, resp, fallback) do
     case created_promise(resp) do
-      %{state: state, value: value} when state in ["resolved", "rejected"] ->
-        Codec.decode(value)
+      %{state: value_state, value: value} when value_state in ["resolved", "rejected"] ->
+        decode_value(state, child_id, :value, value, value_state)
 
       _ ->
-        Codec.decode(fallback)
+        decode_value(state, child_id, :value, fallback, "resolved")
     end
   end
 
@@ -1140,7 +1216,7 @@ defmodule DurableNats.Context do
   end
 
   defp finish_recorded(ctx, state, call, promise) do
-    fallback = Codec.decode(promise.param)
+    fallback = decode_value(state, call.child_id, :param, promise.param, nil)
 
     value =
       case state.mode do
@@ -1148,7 +1224,16 @@ defmodule DurableNats.Context do
           fallback
 
         :live ->
-          {:ok, settled} = settle_retained(state, call.child_id, promise.param)
+          {:ok, settled} =
+            if protected?(state) do
+              encoded =
+                encode_value(state, call.child_id, :value, fallback, outcome: "resolved")
+
+              settle_retained(state, call.child_id, encoded)
+            else
+              settle_retained(state, call.child_id, promise.param)
+            end
+
           settled
       end
 
@@ -1185,7 +1270,7 @@ defmodule DurableNats.Context do
     end
   end
 
-  defp step(ctx, kind, name, identity, digest, create) do
+  defp step(ctx, kind, name, identity, digest, verification, create) do
     {child_id, state} =
       Agent.get_and_update(ctx, fn s ->
         child_id = "#{s.task_id}/#{s.seq}"
@@ -1205,7 +1290,7 @@ defmodule DurableNats.Context do
         aborting(ctx, fn -> create.(state, child_id) end)
 
       {:ok, promise} ->
-        verify!(child_id, promise, identity, digest)
+        verify!(child_id, promise, identity, digest, verification)
         aborting(ctx, fn -> existing(ctx, state, call, promise) end)
     end
   end
@@ -1234,7 +1319,7 @@ defmodule DurableNats.Context do
         {:error, %InterruptedError{child_id: call.child_id}}
 
       true ->
-        value = Codec.decode(promise.value)
+        value = decode_value(state, call.child_id, :value, promise.value, promise.state)
 
         record(
           ctx,
@@ -1332,7 +1417,7 @@ defmodule DurableNats.Context do
         end
 
       true ->
-        value = Codec.decode(promise.value)
+        value = decode_value(state, wait.id, :value, promise.value, promise.state)
         outcome = if promise.state == "resolved", do: :resolved, else: :rejected
         record(ctx, Map.put(call, :outcome, {outcome, value}))
 
@@ -1355,28 +1440,43 @@ defmodule DurableNats.Context do
     end)
   end
 
-  defp verify!(child_id, promise, identity, digest) do
+  defp verify!(child_id, promise, identity, digest, verification) do
     verify_identity!(child_id, promise, identity)
-    verify_args!(child_id, promise, digest)
+    verify_args!(child_id, promise, digest, verification)
   end
 
-  defp verify_args!(_child_id, _promise, nil), do: :ok
+  defp verify_args!(_child_id, _promise, nil, _verification), do: :ok
 
-  defp verify_args!(child_id, promise, found) do
+  defp verify_args!(child_id, promise, found, verification) do
     case Journal.args_digest(promise) do
       nil ->
         :ok
 
-      ^found ->
-        :ok
+      recorded ->
+        case verify_recorded_args(recorded, found, verification) do
+          :ok ->
+            :ok
 
-      expected ->
-        raise NondeterminismError,
-          kind: :args,
-          child_id: child_id,
-          expected: expected,
-          found: found
+          {:mismatch, actual} ->
+            raise NondeterminismError,
+              kind: :args,
+              child_id: child_id,
+              expected: recorded,
+              found: actual
+        end
     end
+  end
+
+  defp verify_recorded_args(recorded, _found, {arguments, opts}) do
+    if Codec.verify_fingerprint(recorded, arguments, opts) do
+      :ok
+    else
+      {:mismatch, Codec.fingerprint(arguments, opts)}
+    end
+  end
+
+  defp verify_recorded_args(recorded, found, nil) do
+    if recorded == found, do: :ok, else: {:mismatch, found}
   end
 
   defp verify_identity!(child_id, promise, found) do
@@ -1387,7 +1487,7 @@ defmodule DurableNats.Context do
     end
   end
 
-  defp fence_and_suspend(state, child_id, fn_name, args, digest, version) do
+  defp fence_and_suspend(state, child_id, fn_name, args, digest, version, verification) do
     tags = %{
       "workflow:fn" => fn_name,
       "workflow:target" => state.worker_address,
@@ -1403,7 +1503,11 @@ defmodule DurableNats.Context do
 
     case fence_create(state, child_id, %{
            "timeoutAt" => Client.now_ms(state.client) + 24 * 60 * 60 * 1_000,
-           "param" => Codec.encode(args),
+           "param" =>
+             Codec.encode(
+               args,
+               Codec.context_opts(state.client, promise_id: child_id, field: :param)
+             ),
            "tags" => tags
          }) do
       {:error, %PayloadTooLargeError{} = error} ->
@@ -1413,7 +1517,14 @@ defmodule DurableNats.Context do
         refused!(reason, child_id, :fence)
 
       {:ok, resp} ->
-        verify_created({:ok, resp}, child_id, Journal.fn_identity(fn_name), digest)
+        verify_created(
+          {:ok, resp},
+          child_id,
+          Journal.fn_identity(fn_name),
+          digest,
+          verification
+        )
+
         raise SuspendError, child_id: child_id
     end
   end
@@ -1434,7 +1545,7 @@ defmodule DurableNats.Context do
         refused!(reason, child_id, :fence)
 
       {:ok, resp} ->
-        verify_created({:ok, resp}, child_id, Journal.timer_identity(), nil)
+        verify_created({:ok, resp}, child_id, Journal.timer_identity(), nil, nil)
         raise SuspendError, child_id: child_id
     end
   end
@@ -1461,13 +1572,19 @@ defmodule DurableNats.Context do
     end
   end
 
-  defp verify_created({:ok, resp}, child_id, identity, digest) do
+  defp verify_created({:ok, resp}, child_id, identity, digest, verification) do
     case get_in(resp, [:data, :action, :data, :promise]) do
       %{tags: _} = promise ->
-        verify!(child_id, promise, identity, digest)
+        verify!(child_id, promise, identity, digest, verification)
 
       %{"tags" => _} = promise ->
-        verify!(child_id, DurableNats.Wire.normalize_promise(promise), identity, digest)
+        verify!(
+          child_id,
+          DurableNats.Wire.normalize_promise(promise),
+          identity,
+          digest,
+          verification
+        )
 
       _ ->
         :ok
@@ -1480,6 +1597,8 @@ defmodule DurableNats.Context do
 
   defp fence(state, kind, data) do
     ensure_active_state!(state)
+
+    validate_action_tags!(state, kind, data)
 
     result =
       state.client
@@ -1509,6 +1628,15 @@ defmodule DurableNats.Context do
         other
     end
   end
+
+  defp validate_action_tags!(state, "promise.create", data) do
+    Codec.validate_tags(
+      Map.get(data, "tags", Map.get(data, :tags)),
+      Codec.context_opts(state.client, [])
+    )
+  end
+
+  defp validate_action_tags!(_state, _kind, _data), do: :ok
 
   defp refuse_inner({:ok, resp}, kind) do
     case get_in(resp, [:data, :action, :head, :status]) do
@@ -1541,7 +1669,7 @@ defmodule DurableNats.Context do
 
   defp read_marker(state, marker) do
     case Map.fetch(state.journal, marker) do
-      {:ok, promise} -> resolved_marker(promise)
+      {:ok, promise} -> resolved_marker(state, promise)
       :error -> fetch_marker(state, marker)
     end
   end
@@ -1549,7 +1677,7 @@ defmodule DurableNats.Context do
   defp fetch_marker(state, marker) do
     case Client.get_promise(state.client, marker) do
       {:ok, promise} ->
-        resolved_marker(promise)
+        resolved_marker(state, promise)
 
       {:error, {404, _, _}} ->
         :absent
@@ -1559,28 +1687,32 @@ defmodule DurableNats.Context do
     end
   end
 
-  defp resolved_marker(%{state: "resolved", value: value}) do
-    case Codec.decode(value) do
+  defp resolved_marker(state, %{id: id, state: "resolved", value: value}) do
+    case decode_value(state, id, :value, value, "resolved") do
       stored when is_integer(stored) -> {:resolved, stored}
       _ -> :absent
     end
   end
 
-  defp resolved_marker(%{state: "pending", param: param}) do
-    case Codec.decode(param) do
+  defp resolved_marker(state, %{id: id, state: "pending", param: param}) do
+    case decode_value(state, id, :param, param, nil) do
       stored when is_integer(stored) -> {:pending, stored}
       _ -> :absent
     end
   end
 
-  defp resolved_marker(_), do: :absent
+  defp resolved_marker(_state, _), do: :absent
 
   defp persist_version(state, change_id, marker, decided) do
     with {:ok, _} <-
            fence(state, "promise.create", %{
              "id" => marker,
              "timeoutAt" => @max_i64,
-             "param" => Codec.encode(decided),
+             "param" =>
+               Codec.encode(
+                 decided,
+                 Codec.context_opts(state.client, promise_id: marker, field: :param)
+               ),
              "tags" => %{"workflow:version" => change_id}
            }) do
       settle_version(state, marker, decided)
@@ -1589,11 +1721,42 @@ defmodule DurableNats.Context do
     end
   end
 
+  defp encode_value(state, promise_id, field, value, extra \\ []) do
+    Codec.encode(
+      value,
+      Codec.context_opts(
+        state.client,
+        Keyword.merge([promise_id: promise_id, field: field], extra)
+      )
+    )
+  end
+
+  defp decode_value(state, promise_id, field, value, outcome) do
+    Codec.decode(
+      value,
+      Codec.context_opts(state.client,
+        promise_id: promise_id,
+        field: field,
+        outcome: outcome
+      )
+    )
+  end
+
+  defp protected?(state), do: not is_nil(state.client.payload_protection)
+
   defp settle_version(state, marker, decided) do
     case fence(state, "promise.settle", %{
            "id" => marker,
            "state" => "resolved",
-           "value" => Codec.encode(decided)
+           "value" =>
+             Codec.encode(
+               decided,
+               Codec.context_opts(state.client,
+                 promise_id: marker,
+                 field: :value,
+                 outcome: "resolved"
+               )
+             )
          }) do
       {:ok, _} ->
         :ok

@@ -114,7 +114,7 @@ defmodule DurableNats.Handle do
         {:error, :timeout}
 
       {:ok, %{state: "resolved", value: value}} ->
-        {:ok, Codec.decode(value)}
+        {:ok, decode_value(handle, handle.promise_id, value, "resolved")}
 
       {:ok, %{state: "rejected", id: id, value: value} = promise} ->
         if Journal.interrupted?(promise) do
@@ -124,19 +124,30 @@ defmodule DurableNats.Handle do
            %ChildRejectedError{
              child_id: id,
              state: "rejected",
-             reason: Codec.decode(value)
+             reason: decode_value(handle, id, value, "rejected")
            }}
         end
 
       {:ok, %{state: "rejected_timedout", id: id, value: value}} ->
-        {:error, {:timed_out, id, Codec.decode(value)}}
+        {:error, {:timed_out, id, decode_value(handle, id, value, "rejected")}}
 
       {:ok, %{state: "rejected_canceled", value: value}} ->
-        {:error, {:canceled, Codec.decode(value)}}
+        {:error, {:canceled, decode_value(handle, handle.promise_id, value, "rejected")}}
 
       {:ok, promise} ->
         {:error, {:rejected, promise}}
     end
+  end
+
+  defp decode_value(handle, id, value, outcome) do
+    Codec.decode(
+      value,
+      Codec.context_opts(handle.client,
+        promise_id: id,
+        field: :value,
+        outcome: outcome
+      )
+    )
   end
 
   defp flush_ref(ref) do

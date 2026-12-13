@@ -65,16 +65,18 @@ defmodule DurableNats.Race do
   @spec max_timeout_at() :: pos_integer()
   def max_timeout_at, do: @max_timeout_at
 
-  @spec normalize([branch()], integer(), boolean()) ::
+  @spec normalize([branch()], integer(), boolean(), keyword()) ::
           {:ok, [normalized()]} | {:error, term()}
-  def normalize(branches, now_ms, require_finite) when is_list(branches) do
+  def normalize(branches, now_ms, require_finite, opts \\ []) when is_list(branches) do
+    fingerprint = Keyword.get(opts, :fingerprint, &Codec.digest/1)
+
     if branches == [] do
       {:error, :race_requires_a_branch}
     else
       branches
       |> Enum.with_index()
       |> Enum.reduce_while({:ok, []}, fn {branch, index}, {:ok, acc} ->
-        case normalize_branch(branch, index, now_ms, require_finite) do
+        case normalize_branch(branch, index, now_ms, require_finite, fingerprint) do
           {:ok, normalized} -> {:cont, {:ok, [normalized | acc]}}
           {:error, _reason} = error -> {:halt, error}
         end
@@ -86,32 +88,32 @@ defmodule DurableNats.Race do
     end
   end
 
-  defp normalize_branch({:run, fn_name, args}, index, now_ms, require_finite),
-    do: normalize_run(fn_name, args, [], index, now_ms, require_finite)
+  defp normalize_branch({:run, fn_name, args}, index, now_ms, require_finite, fingerprint),
+    do: normalize_run(fn_name, args, [], index, now_ms, require_finite, fingerprint)
 
-  defp normalize_branch({:run, fn_name, args, opts}, index, now_ms, require_finite)
+  defp normalize_branch({:run, fn_name, args, opts}, index, now_ms, require_finite, fingerprint)
        when is_list(opts),
-       do: normalize_run(fn_name, args, opts, index, now_ms, require_finite)
+       do: normalize_run(fn_name, args, opts, index, now_ms, require_finite, fingerprint)
 
-  defp normalize_branch({:sleep, milliseconds}, index, now_ms, require_finite)
+  defp normalize_branch({:sleep, milliseconds}, index, now_ms, require_finite, _fingerprint)
        when is_integer(milliseconds) and milliseconds >= 0 do
     normalize_timer(now_ms + milliseconds, index, require_finite)
   end
 
-  defp normalize_branch({:timer_at, timeout_at}, index, _now_ms, require_finite),
+  defp normalize_branch({:timer_at, timeout_at}, index, _now_ms, require_finite, _fingerprint),
     do: normalize_timer(timeout_at, index, require_finite)
 
-  defp normalize_branch({:external, wait}, index, _now_ms, require_finite),
+  defp normalize_branch({:external, wait}, index, _now_ms, require_finite, _fingerprint),
     do: normalize_external(wait, [], index, require_finite)
 
-  defp normalize_branch({:external, wait, opts}, index, _now_ms, require_finite)
+  defp normalize_branch({:external, wait, opts}, index, _now_ms, require_finite, _fingerprint)
        when is_list(opts),
        do: normalize_external(wait, opts, index, require_finite)
 
-  defp normalize_branch(branch, index, _now_ms, _require_finite),
+  defp normalize_branch(branch, index, _now_ms, _require_finite, _fingerprint),
     do: {:error, {:invalid_race_branch, index, branch}}
 
-  defp normalize_run(fn_name, args, opts, index, now_ms, require_finite) do
+  defp normalize_run(fn_name, args, opts, index, now_ms, require_finite, fingerprint) do
     cond do
       not is_binary(fn_name) or fn_name == "" ->
         {:error, {:invalid_race_branch, index, {:run, fn_name, args, opts}}}
@@ -132,7 +134,7 @@ defmodule DurableNats.Race do
              index: index,
              fn_name: fn_name,
              args: args,
-             digest: Codec.digest(args),
+             digest: fingerprint.(args),
              timeout_at: timeout_at,
              version: version
            }}

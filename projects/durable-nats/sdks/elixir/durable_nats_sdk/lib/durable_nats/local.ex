@@ -233,6 +233,7 @@ defmodule DurableNats.Local do
   @spec client(t(), keyword()) :: Client.t()
   def client(%__MODULE__{} = local, opts \\ []) do
     group = Keyword.get(opts, :group, "local")
+    protection = Keyword.get(opts, :payload_protection)
 
     %Client{
       http_url: nil,
@@ -243,7 +244,9 @@ defmodule DurableNats.Local do
       transport: &request(local, &1, &2),
       nats_ownership: :external,
       clock_ms: fn -> now(local) end,
-      capabilities: capabilities()
+      capabilities: capabilities(),
+      payload_protection:
+        if(is_nil(protection), do: nil, else: DurableNats.PayloadProtection.new(protection))
     }
   end
 
@@ -418,7 +421,11 @@ defmodule DurableNats.Local do
 
     %{
       pid: Keyword.get(opts, :pid, "local-#{System.unique_integer([:positive])}"),
-      client: client(local, group: group),
+      client:
+        client(local,
+          group: group,
+          payload_protection: Keyword.get(opts, :payload_protection)
+        ),
       functions: functions,
       declaration: plan.declaration,
       attempts: Attempts.new(),
