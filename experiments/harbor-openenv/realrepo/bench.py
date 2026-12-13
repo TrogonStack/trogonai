@@ -41,8 +41,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import dataclasses
+import ipaddress
 import json
 import os
+import re
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -63,6 +67,79 @@ NATIVE_LIMITS = {
     "context_window": 262144,
     "max_output_tokens": 65536,
 }
+# A compose project Harbor starts for one trial: ``trial_name`` plus
+# ``__env``, or ``__verifier__<key>`` for a separate verifier environment.
+TRIAL_PROJECT = re.compile(r"^.+-a\d+-.+-[0-9a-f]{8}__.+$")
+
+
+def docker_networks(run: Any = subprocess.run) -> list[dict[str, Any]]:
+    """Every Docker network as ``docker network inspect`` reports it."""
+
+    def docker(*argv: str) -> str:
+        try:
+            return run(
+                ["docker", *argv], capture_output=True, text=True, check=True
+            ).stdout
+        except subprocess.CalledProcessError as error:
+            reason = (error.stderr or "").strip() or str(error)
+            raise SystemExit(f"docker {argv[0]} {argv[1]}: {reason}") from None
+        except OSError as error:
+            raise SystemExit(f"docker {argv[0]} {argv[1]}: {error}") from None
+
+    ids = docker("network", "ls", "--quiet").split()
+    return json.loads(docker("network", "inspect", *ids)) if ids else []
+
+
+def leaked_networks(networks: list[dict[str, Any]]) -> list[str]:
+    """Names of networks a trial's compose project left behind, as a killed
+    run does. Another run on the same host may still be using them."""
+    return sorted(
+        n["Name"]
+        for n in networks
+        if TRIAL_PROJECT.match(
+            (n.get("Labels") or {}).get("com.docker.compose.project", "")
+        )
+    )
+
+
+def check_host_ip(host_ip: str, networks: list[dict[str, Any]]) -> None:
+    """Refuse a ``--host-ip`` that falls in a Docker network's subnet.
+
+    A container's traffic to an address inside one of Docker's own subnets
+    is routed to that network instead of the host, so every request to the
+    capture server is reset. Rootless Docker's default address pool reaches
+    ``192.168.0.0/20`` once a host has about 15 networks, which can cover the
+    host's LAN address. Leaked trial networks are listed either way, since
+    they are what pushes the pool that far.
+    """
+    try:
+        address = ipaddress.ip_address(host_ip)
+    except ValueError:
+        raise SystemExit(f"--host-ip {host_ip!r} is not an IP address") from None
+    covering = [
+        f"{n['Name']} ({config['Subnet']})"
+        for n in networks
+        for config in (n.get("IPAM") or {}).get("Config") or []
+        if config.get("Subnet")
+        and address in ipaddress.ip_network(config["Subnet"], strict=False)
+    ]
+    leaked = leaked_networks(networks)
+    note = (
+        f"{len(leaked)} network(s) from earlier trials remain; if no other run "
+        f"is active, remove them with: docker network rm {' '.join(leaked)}"
+        if leaked
+        else ""
+    )
+    if covering:
+        raise SystemExit(
+            f"--host-ip {host_ip} is inside Docker network subnet(s) "
+            f"{', '.join(covering)}, so containers cannot reach the capture "
+            "server there. Pass a host address outside every Docker subnet, or "
+            "set default-address-pools in the Docker daemon config to keep "
+            "Docker off this range." + (f"\n{note}" if note else "")
+        )
+    if note:
+        print(note, file=sys.stderr, flush=True)
 
 
 def serve(app: Any, port: int, cert: Path, key: Path, timeout_s: float = 30.0) -> None:
@@ -260,6 +337,7 @@ async def main(args: argparse.Namespace) -> None:
                 f"{', '.join(m.replace('_', '-') for m in missing)} required to run "
                 f"{', '.join(needs_model)}"
             )
+        check_host_ip(args.host_ip, docker_networks())
         from openenv.core.harness.capture import CaptureServer
 
         from trogonai_harbor.smoke import make_certificates
