@@ -20,6 +20,11 @@ use futures_util::TryStreamExt;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use trogon_nats::test_support::{CoreTestServer, RestartableTestServer};
 
+/// For a container a board test starts outside these fixtures, so it goes with the test process too. The test
+/// binaries that include this file by path do not all use it.
+#[allow(unused_imports)]
+pub use trogon_nats::test_support::process_lifeline;
+
 /// More accounts than a test run can hold at once: test threads times the servers one test starts.
 const ACCOUNTS: usize = 128;
 const PASSWORD: &str = "board-test";
@@ -29,6 +34,8 @@ const READY_TIMEOUT: Duration = Duration::from_secs(15);
 /// tests on threads shares it; a runner that gives every test its own process (nextest) starts and removes one
 /// per test. Holding it in a `static` for good would never run its drop, and a normal exit leaves the
 /// container behind because the watchdog only answers signals.
+/// A process that aborts or is killed runs no drop at all; the fixture's process lifeline takes the container
+/// down with it then.
 static SHARED: tokio::sync::Mutex<Weak<Shared>> = tokio::sync::Mutex::const_new(Weak::new());
 
 struct Shared {
