@@ -46,12 +46,24 @@ pub(super) fn search_cost(room: u32, keeps_matched_files: bool) -> u32 {
 /// held, so hold it until the walk itself has ended. The gate is never
 /// closed, so this is `None` only in name.
 pub(super) async fn admit(keeps_matched_files: bool) -> Option<SemaphorePermit<'static>> {
+    let (gate, room) = gate();
+    gate.acquire_many(search_cost(*room, keeps_matched_files)).await.ok()
+}
+
+/// The process's gate and the room it was sized with.
+fn gate() -> &'static (Semaphore, u32) {
     static GATE: OnceLock<(Semaphore, u32)> = OnceLock::new();
-    let (gate, room) = GATE.get_or_init(|| {
+    GATE.get_or_init(|| {
         let room = descriptors_for_searches(NativeFileDescriptorLimit::new().budget());
         (Semaphore::new(room as usize), room)
-    });
-    gate.acquire_many(search_cost(*room, keeps_matched_files)).await.ok()
+    })
+}
+
+/// Takes the whole gate, so every search waits until the permit drops.
+#[cfg(test)]
+pub(super) async fn fill() -> Option<SemaphorePermit<'static>> {
+    let (gate, room) = gate();
+    gate.acquire_many(*room).await.ok()
 }
 
 #[cfg(test)]

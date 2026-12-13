@@ -522,9 +522,15 @@ impl PreparedSearch {
     /// leave a scan running. A search waits its turn when the process's
     /// descriptor limit has no room for another walk (see [`search_gate`]).
     pub async fn run(self) -> Result<SearchPageResult, WorkspaceSearchError> {
-        let admitted =
-            search_gate::admit(matches!(&self.prepared, Prepared::Grep(query) if query.keeps_sources())).await;
+        // Armed before the wait for admission, so a future dropped while it
+        // waits still cancels its search.
         let guard = CancelOnDrop::new(self.cancel.clone());
+        let keeps_matched_files = matches!(&self.prepared, Prepared::Grep(query) if query.keeps_sources());
+        let admitted = tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => return Err(WorkspaceSearchError::Cancelled),
+            admitted = search_gate::admit(keeps_matched_files) => admitted,
+        };
         let job = Job {
             access: self.access,
             files: self.files,
