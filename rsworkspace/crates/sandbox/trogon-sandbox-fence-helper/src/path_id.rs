@@ -556,7 +556,7 @@ pub fn capture_id_and_links(canonical_path: &str) -> Result<(FileId, u32, bool)>
              '{canonical_path}'"
         )
     })?;
-    Ok((id, std_info.NumberOfLinks, std_info.Directory))
+    Ok((id, std_info.NumberOfLinks, std_info.Directory != 0))
 }
 
 /// Where a recorded `(volume_serial, file_id)` is now.
