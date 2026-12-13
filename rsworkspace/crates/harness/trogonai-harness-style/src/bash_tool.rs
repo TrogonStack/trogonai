@@ -51,6 +51,7 @@ impl BashTool {
                 input_schema: input_schema(),
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             shape,
             authority: None,

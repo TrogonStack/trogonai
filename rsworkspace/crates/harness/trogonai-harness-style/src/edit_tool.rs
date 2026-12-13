@@ -51,6 +51,7 @@ impl EditTool {
                 ),
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
         }
     }

@@ -56,6 +56,7 @@ impl ReadTool {
                 ),
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             shape,
         }
