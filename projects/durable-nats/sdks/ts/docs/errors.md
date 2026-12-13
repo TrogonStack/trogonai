@@ -148,6 +148,15 @@ blocks settlement for that task version. A 200 heartbeat is not a liveness
 proof, so the first recognized settlement conflict remains the authoritative
 fence.
 
+A 409 carrying `compensation_open` is not lease loss. It maps to
+`CompensationOpenError` and means the engine is holding root settlement
+until the compensation record reaches a terminal outcome. Other
+compensation refusals map to their typed `CompensationError` subclass, and
+`compensation_plan_conflict`, `resolution_conflict`,
+`invalid_compensation_plan`, `invalid_resolution`, and
+`compensation_action_not_found` retain the structured record when the engine
+returns one.
+
 An unrecognized reply is not a fence. It keeps the reconciliation handling
 described above, and the worker does not treat it as a known 409.
 

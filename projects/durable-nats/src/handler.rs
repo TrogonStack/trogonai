@@ -4,13 +4,15 @@ use serde::de::DeserializeOwned;
 use validator::Validate;
 
 use crate::protocol::{
-    CancelAckData, CancelGetData, CancelReconcileData, CancelRequestData, PromiseCreateData,
-    PromiseGetData, PromiseRegisterCallbackData, PromiseRegisterListenerData, PromiseSearchData,
-    PromiseSettleData, RawRequest, RequestHead, ScheduleCreateData, ScheduleDeleteData,
-    ScheduleGetData, ScheduleSearchData, ScheduleTimeoutData, SignalBindData, SignalCloseData,
-    SignalReceiptData, SignalReceiveData, SignalSendData, TaskAcquireData, TaskContinueData,
-    TaskCreateData, TaskFenceData, TaskFulfillData, TaskGetData, TaskHaltData, TaskHeartbeatData,
-    TaskReleaseData, TaskSearchData, TaskSuspendData, TaskTimeoutData, WorkerAnnounceData,
+    CancelAckData, CancelGetData, CancelReconcileData, CancelRequestData, CompensationBeginData,
+    CompensationGetData, CompensationOpenInterventionData, CompensationReportActionData,
+    CompensationResolveData, PromiseCreateData, PromiseGetData, PromiseRegisterCallbackData,
+    PromiseRegisterListenerData, PromiseSearchData, PromiseSettleData, RawRequest, RequestHead,
+    ScheduleCreateData, ScheduleDeleteData, ScheduleGetData, ScheduleSearchData,
+    ScheduleTimeoutData, SignalBindData, SignalCloseData, SignalReceiptData, SignalReceiveData,
+    SignalSendData, TaskAcquireData, TaskContinueData, TaskCreateData, TaskFenceData,
+    TaskFulfillData, TaskGetData, TaskHaltData, TaskHeartbeatData, TaskReleaseData, TaskSearchData,
+    TaskSuspendData, TaskTimeoutData, WorkerAnnounceData,
 };
 use crate::store::OriginState;
 
@@ -438,6 +440,38 @@ pub(crate) fn dispatch_with_schedule_limit(
         "cancel.reconcile" => match decode::<CancelReconcileData>(&req.data, &req.head) {
             Err(_) => crate::protocol::response(kind, corr_id, 400, "bad request"),
             Ok(data) => crate::cancellation::handle_cancel_reconcile(state, &req.head, &data, now),
+        },
+        "compensation.begin" => match decode::<CompensationBeginData>(&req.data, &req.head) {
+            Err(_) => crate::protocol::response(kind, corr_id, 400, "bad request"),
+            Ok(data) => {
+                crate::compensation::handle_compensation_begin(state, &req.head, &data, now)
+            }
+        },
+        "compensation.action_report" => {
+            match decode::<CompensationReportActionData>(&req.data, &req.head) {
+                Err(_) => crate::protocol::response(kind, corr_id, 400, "bad request"),
+                Ok(data) => crate::compensation::handle_compensation_report_action(
+                    state, &req.head, &data, now,
+                ),
+            }
+        }
+        "compensation.intervention_open" => {
+            match decode::<CompensationOpenInterventionData>(&req.data, &req.head) {
+                Err(_) => crate::protocol::response(kind, corr_id, 400, "bad request"),
+                Ok(data) => crate::compensation::handle_compensation_open_intervention(
+                    state, &req.head, &data, now,
+                ),
+            }
+        }
+        "compensation.resolve" => match decode::<CompensationResolveData>(&req.data, &req.head) {
+            Err(_) => crate::protocol::response(kind, corr_id, 400, "bad request"),
+            Ok(data) => {
+                crate::compensation::handle_compensation_resolve(state, &req.head, &data, now)
+            }
+        },
+        "compensation.get" => match decode::<CompensationGetData>(&req.data, &req.head) {
+            Err(_) => crate::protocol::response(kind, corr_id, 400, "bad request"),
+            Ok(data) => crate::compensation::handle_compensation_get(state, &req.head, &data, now),
         },
         "debug.start" => crate::protocol::response(kind, corr_id, 501, "not implemented"),
         "debug.stop" | "debug.reset" | "debug.tick" | "debug.snap" => {

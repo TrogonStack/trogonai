@@ -100,6 +100,21 @@ A worker that registers an application-chosen listener address needs the same
 additional subscribe access as a client. The engine needs publish access to
 that address.
 
+## Compensation operations
+
+Compensation adds no broker subject. Its NATS operations use
+`workflow.requests.<origin-token>` exactly like promise, task, signal, and
+cancellation operations, and the Connect operations use the existing HTTP
+listener. Client, worker, and operator permissions therefore stay the same.
+
+The leased compensation writes are `compensation.begin`,
+`compensation.action_report`, and `compensation.intervention_open`;
+`compensation.resolve` is an operator operation by contract, but the current
+transport has no authenticated principal that can enforce that distinction.
+`compensation.get` is a read. Granting access to the request subject grants
+all of them. Broker credentials are not an authorization boundary between
+worker and operator callers in this slice.
+
 ## Operator and engine permissions
 
 The operator policy below covers stream and KV provisioning, stream

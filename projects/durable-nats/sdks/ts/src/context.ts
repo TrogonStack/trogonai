@@ -40,6 +40,7 @@ import type {
   TimedWaitResult,
   SignalBindEffect,
   SignalReceiveEffect,
+  CompensationEffect,
 } from "./coroutine.js";
 import { Future, RACE_CHOICE_NAME } from "./coroutine.js";
 import { ARGS_TAG, digestArgs } from "./errors.js";
@@ -56,6 +57,13 @@ import type {
   CleanupHook,
   ContextCancellation,
 } from "./cancellation.js";
+import {
+  CompensationPlan,
+  type CompensationPlanLike,
+  type CompensationRunResult,
+  type CompensateOptions,
+  type ResolvedCompensationAction,
+} from "./compensation.js";
 
 const NEVER_ABORTED_SIGNAL = new AbortController().signal;
 
@@ -92,6 +100,8 @@ export interface ContextInfo {
   cancellation?: ContextCancellation | undefined;
   /** @internal Shared cleanup-hook registration for derived contexts. */
   cleanupRegistration?: { hook?: CleanupHook } | undefined;
+  /** @internal Most recently claimed child in this execution. */
+  lastChildId?: string | undefined;
 }
 
 export interface ContextCallOptions {
@@ -151,11 +161,13 @@ export class Context {
   private readonly sequenceState: { value: number };
   private readonly cancellation: ContextCancellation | undefined;
   private readonly cleanupRegistration: { hook?: CleanupHook };
+  private lastChildIdValue: string | undefined;
   private readonly info: ContextInfo;
 
   constructor(info: ContextInfo) {
     this.cleanupRegistration = info.cleanupRegistration ?? {};
     this.info = { ...info, cleanupRegistration: this.cleanupRegistration };
+    this.lastChildIdValue = info.lastChildId;
     this.corrId = info.corrId;
     this.cancellation = info.cancellation;
     const retryAttempt = info.retryAttempt ?? info.attempt ?? 0;
@@ -188,7 +200,22 @@ export class Context {
       sequenceState: this.sequenceState,
       cancellation: this.cancellation,
       cleanupRegistration: this.cleanupRegistration,
+      lastChildId: this.lastChildIdValue,
     });
+  }
+
+  /** The child ID most recently claimed by this context, when one exists. */
+  get lastChildId(): string | undefined {
+    return this.lastChildIdValue;
+  }
+
+  /**
+   * The ID the next ordinary child will use without consuming a sequence
+   * position. Capture this before a step when a later compensation plan
+   * needs to name that child.
+   */
+  nextChildId(): string {
+    return `${this.corrId}.${this.sequenceState.value}`;
   }
 
   /** True once the worker has observed a winning cancellation for this run. */
@@ -278,6 +305,7 @@ export class Context {
     version: string | undefined,
   ): Generator<StepEffect, T, unknown> {
     const { id, seq } = this.claimChild();
+    this.lastChildIdValue = id;
     const fnName = explicitName ?? (fn.name || id);
     const timeoutAt = this.parentTimeout;
     const param = this.encodeArgs(args);
@@ -373,6 +401,7 @@ export class Context {
     version: string | undefined,
   ): Generator<BeginStepEffect, Future<T>, unknown> {
     const { id, seq } = this.claimChild();
+    this.lastChildIdValue = id;
     const fnName = explicitName ?? (fn.name || id);
     const timeoutAt = this.parentTimeout;
     const param = this.encodeArgs(args);
@@ -454,6 +483,7 @@ export class Context {
     version: string | undefined,
   ): Generator<RpcEffect, unknown, unknown> {
     const { id, seq } = this.claimChild();
+    this.lastChildIdValue = id;
     const resolvedName = fnName === undefined ? id : fnName;
     const target = `nats://${workerSubject(this.group)}`;
     const timeoutAt = this.parentTimeout;
@@ -497,6 +527,7 @@ export class Context {
   *sleep(ms: number): Generator<SleepEffect, void, unknown> {
     this.assertNotCanceled();
     const { id, seq } = this.claimChild();
+    this.lastChildIdValue = id;
     const until = (this.network.now?.() ?? Date.now()) + ms;
     const timeoutAt = Math.min(until, this.parentTimeout);
 
@@ -536,6 +567,7 @@ export class Context {
   *external<T>(id: string, opts: ExternalWaitOptions = {}): Generator<SleepEffect, T, unknown> {
     this.assertNotCanceled();
     const createReq = externalWaitCreateData(id, opts.timeoutAt);
+    this.lastChildIdValue = id;
     const effect: SleepEffect = {
       kind: "sleep",
       id,
@@ -790,6 +822,7 @@ export class Context {
     version: string | undefined,
   ): Generator<DetachedEffect, void, unknown> {
     const { id, seq } = this.claimChild("d");
+    this.lastChildIdValue = id;
     const resolvedName = fnName === undefined ? id : fnName;
     const timeoutAt = (this.network.now?.() ?? Date.now()) + 7 * 24 * 60 * 60 * 1000; // 7 days
     const param = this.encodeArgs(args);
@@ -930,4 +963,49 @@ export class Context {
     validateFunctionVersion(version);
     return { "workflow:fn-version": version };
   }
+
+  /**
+   * Declares and runs a durable compensation plan for this run.
+   *
+   * The plan is persisted before any action runs. Completed actions replay
+   * from the engine record and never execute again. The result exposes the
+   * current phase, an open intervention, or a recorded operator resolution.
+   */
+  *compensate(
+    plan: CompensationPlanLike,
+    options: CompensateOptions,
+  ): Generator<CompensationEffect, CompensationRunResult, unknown> {
+    this.assertNotCanceled();
+    if (options === undefined || options === null) {
+      throw new TypeError("ctx.compensate() requires the original failure");
+    }
+    if (options.originalFailure === undefined && options.failure === undefined) {
+      throw new TypeError("ctx.compensate() requires failure or originalFailure");
+    }
+    const actions: readonly ResolvedCompensationAction[] =
+      plan instanceof CompensationPlan
+        ? plan.resolve(this.corrId)
+        : CompensationPlan.from(plan).resolve(this.corrId);
+    const failureChildId = options.failureChildId ?? this.lastChildIdValue;
+    const effect: CompensationEffect = {
+      kind: "compensation",
+      runId: this.corrId,
+      actions,
+      options: {
+        ...options,
+        ...(failureChildId !== undefined ? { failureChildId } : {}),
+      },
+      parentTimeout: this.parentTimeout,
+    };
+    return (yield effect) as CompensationRunResult;
+  }
+
+  /** Alias for compensate(). */
+  *compensation(
+    plan: CompensationPlanLike,
+    options: CompensateOptions,
+  ): Generator<CompensationEffect, CompensationRunResult, unknown> {
+    return yield* this.compensate(plan, options);
+  }
+
 }

@@ -3,6 +3,7 @@ fn main() {
         .files(&[
             "proto/durable_nats/v1/common.proto",
             "proto/durable_nats/v1/cancel.proto",
+            "proto/durable_nats/v1/compensation.proto",
             "proto/durable_nats/v1/engine.proto",
             "proto/durable_nats/v1/promise.proto",
             "proto/durable_nats/v1/signal.proto",

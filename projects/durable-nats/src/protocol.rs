@@ -990,6 +990,230 @@ pub struct CancelReconcileData {
     pub evidence: String,
 }
 
+// ---- Compensation request data ----
+
+pub const COMPENSATION_RECORD_VERSION: u32 = 1;
+pub const COMPENSATION_ACTION_ID_MAX_LEN: u64 = 256;
+pub const COMPENSATION_TARGET_CHILD_ID_MAX_LEN: u64 = 512;
+pub const COMPENSATION_GROUP_MAX_LEN: u64 = 128;
+pub const COMPENSATION_WAIT_ID_MAX_LEN: u64 = 512;
+pub const COMPENSATION_REASON_MAX_LEN: u64 = 1024;
+pub const COMPENSATION_RESOLUTION_MAX_LEN: u64 = 64;
+pub const COMPENSATION_MAX_ACTIONS: usize = 256;
+pub const COMPENSATION_MAX_ALLOWED_RESOLUTIONS: usize = 16;
+
+pub const COMPENSATION_NOT_FOUND_CODE: &str = "not_found";
+pub const COMPENSATION_UNSUPPORTED_VERSION_CODE: &str = "unsupported_compensation_version";
+pub const COMPENSATION_PLAN_CONFLICT_CODE: &str = "compensation_plan_conflict";
+pub const COMPENSATION_INVALID_PLAN_CODE: &str = "invalid_compensation_plan";
+pub const COMPENSATION_ACTION_CONFLICT_CODE: &str = "compensation_action_outcome_conflict";
+pub const COMPENSATION_ACTION_NOT_FOUND_CODE: &str = "compensation_action_not_found";
+pub const COMPENSATION_OPEN_CODE: &str = "compensation_open";
+pub const COMPENSATION_CLOSED_CODE: &str = "compensation_closed";
+pub const COMPENSATION_INTERVENTION_CONFLICT_CODE: &str = "intervention_conflict";
+pub const COMPENSATION_RESOLUTION_CONFLICT_CODE: &str = "resolution_conflict";
+pub const COMPENSATION_INVALID_RESOLUTION_CODE: &str = "invalid_resolution";
+pub const COMPENSATION_RUN_NOT_PENDING_CODE: &str = "run_not_pending";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompensationActionOutcome {
+    Completed,
+    Failed,
+    Unknown,
+}
+
+impl CompensationActionOutcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Validate)]
+pub struct CompensationFailureInput {
+    #[serde(rename = "childId", default)]
+    #[validate(
+        custom(function = "crate::validate::no_null_bytes_str"),
+        custom(function = "crate::validate::compensation_child_id_max_bytes")
+    )]
+    pub child_id: String,
+    #[serde(default)]
+    pub value: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
+pub struct CompensationActionInput {
+    #[serde(rename = "actionId")]
+    #[validate(
+        length(min = 1),
+        custom(function = "crate::validate::no_null_bytes_str"),
+        custom(function = "crate::validate::compensation_action_id_max_bytes")
+    )]
+    pub action_id: String,
+    #[serde(rename = "targetChildId")]
+    #[validate(
+        length(min = 1),
+        custom(function = "crate::validate::no_null_bytes_str"),
+        custom(function = "crate::validate::compensation_target_child_id_max_bytes")
+    )]
+    pub target_child_id: String,
+    #[serde(default)]
+    pub order: Option<u32>,
+    #[serde(default)]
+    #[validate(
+        custom(function = "crate::validate::no_null_bytes_str"),
+        custom(function = "crate::validate::compensation_group_max_bytes")
+    )]
+    pub group: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
+pub struct CompensationBeginData {
+    #[validate(
+        length(min = 1),
+        custom(function = "crate::validate::no_null_bytes_str")
+    )]
+    pub id: String,
+    #[validate(length(min = 1))]
+    pub pid: String,
+    #[validate(range(min = 0))]
+    pub version: i32,
+    #[serde(rename = "recordVersion")]
+    pub record_version: u32,
+    #[serde(rename = "originalFailure")]
+    #[validate(nested)]
+    pub original_failure: CompensationFailureInput,
+    #[validate(length(min = 1, max = 256), nested)]
+    pub actions: Vec<CompensationActionInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
+pub struct CompensationReportActionData {
+    #[validate(
+        length(min = 1),
+        custom(function = "crate::validate::no_null_bytes_str")
+    )]
+    pub id: String,
+    #[validate(length(min = 1))]
+    pub pid: String,
+    #[validate(range(min = 0))]
+    pub version: i32,
+    #[serde(rename = "actionId")]
+    #[validate(
+        length(min = 1),
+        custom(function = "crate::validate::no_null_bytes_str"),
+        custom(function = "crate::validate::compensation_action_id_max_bytes")
+    )]
+    pub action_id: String,
+    #[serde(default)]
+    pub outcome: Option<CompensationActionOutcome>,
+    #[serde(default)]
+    #[validate(nested)]
+    pub failure: CompensationFailureInput,
+    #[serde(default)]
+    #[validate(
+        custom(function = "crate::validate::no_null_bytes_str"),
+        custom(function = "crate::validate::cancel_evidence_max_bytes")
+    )]
+    pub evidence: String,
+    #[serde(rename = "externalWaitId", default)]
+    #[validate(
+        custom(function = "crate::validate::no_null_bytes_str"),
+        custom(function = "crate::validate::compensation_wait_id_max_bytes")
+    )]
+    pub external_wait_id: String,
+    #[serde(rename = "waitReason", default)]
+    #[validate(
+        custom(function = "crate::validate::no_null_bytes_str"),
+        custom(function = "crate::validate::compensation_reason_max_bytes")
+    )]
+    pub wait_reason: String,
+    #[serde(rename = "allowedResolutions", default)]
+    #[validate(custom(function = "crate::validate::compensation_optional_allowed_resolutions"))]
+    pub allowed_resolutions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
+pub struct CompensationOpenInterventionData {
+    #[validate(
+        length(min = 1),
+        custom(function = "crate::validate::no_null_bytes_str")
+    )]
+    pub id: String,
+    #[validate(length(min = 1))]
+    pub pid: String,
+    #[validate(range(min = 0))]
+    pub version: i32,
+    #[serde(rename = "actionId")]
+    #[validate(
+        length(min = 1),
+        custom(function = "crate::validate::no_null_bytes_str"),
+        custom(function = "crate::validate::compensation_action_id_max_bytes")
+    )]
+    pub action_id: String,
+    #[serde(default)]
+    #[validate(nested)]
+    pub failure: CompensationFailureInput,
+    #[serde(default)]
+    #[validate(
+        custom(function = "crate::validate::no_null_bytes_str"),
+        custom(function = "crate::validate::cancel_evidence_max_bytes")
+    )]
+    pub evidence: String,
+    #[serde(rename = "allowedResolutions")]
+    #[validate(custom(function = "crate::validate::compensation_allowed_resolutions"))]
+    pub allowed_resolutions: Vec<String>,
+    #[serde(rename = "externalWaitId", default)]
+    #[validate(
+        custom(function = "crate::validate::no_null_bytes_str"),
+        custom(function = "crate::validate::compensation_wait_id_max_bytes")
+    )]
+    pub external_wait_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
+pub struct CompensationResolveData {
+    #[validate(
+        length(min = 1),
+        custom(function = "crate::validate::no_null_bytes_str")
+    )]
+    pub id: String,
+    #[serde(rename = "actionId")]
+    #[validate(
+        length(min = 1),
+        custom(function = "crate::validate::no_null_bytes_str"),
+        custom(function = "crate::validate::compensation_action_id_max_bytes")
+    )]
+    pub action_id: String,
+    #[validate(
+        length(min = 1),
+        custom(function = "crate::validate::no_null_bytes_str"),
+        custom(function = "crate::validate::compensation_resolution_max_bytes")
+    )]
+    pub resolution: String,
+    #[serde(default)]
+    #[validate(
+        custom(function = "crate::validate::no_null_bytes_str"),
+        custom(function = "crate::validate::cancel_evidence_max_bytes")
+    )]
+    pub evidence: String,
+    #[serde(rename = "actionOutcome", default)]
+    pub action_outcome: Option<CompensationActionOutcome>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
+pub struct CompensationGetData {
+    #[validate(
+        length(min = 1),
+        custom(function = "crate::validate::no_null_bytes_str")
+    )]
+    pub id: String,
+}
+
 // ---- Schedule request data ----
 
 #[derive(Debug, Clone, Serialize, Deserialize, validator::Validate)]

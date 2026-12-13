@@ -198,8 +198,40 @@ certainty is separate from the promise state, so a canceled run with a pending
 non-idempotent marker reports reconciliation instead of an authoritative
 terminal outcome.
 
-Compensation, authenticated principal binding, and cancel-specific
-permissions remain unimplemented. The requester is caller-supplied and marked
+The engine implements `compensation.begin`, `compensation.action_report`,
+`compensation.intervention_open`, `compensation.resolve`, and
+`compensation.get`. Compensation is an engine-visible, SDK-executed phase,
+not a new promise state. See [compensation](compensation.md).
+
+| Phase | Implemented contract |
+| --- | --- |
+| `declared` | A leased writer records the original failure and action plan. Action ids map to reserved child ids outside the numbered journal sequence. |
+| `running`, `waiting` | The SDK executes ordinary recorded children and reports progress. Waits use the same durable primitives as workflow code. |
+| `needs_intervention` | A failed or unknown action has a structured intervention. An unknown outcome never counts as completed. |
+| `completed` | Every action completed. The root settles once as `rejected` with the original failure value. |
+| `compensation_failed` | At least one action failed. The original failure, all action outcomes, and the intervention are retained. |
+| `interrupted` | Cancellation or the absolute root deadline won while compensation was open. Unfinished effects are not reported as a clean rollback. |
+
+While compensation is open, every external root settlement path returns
+`compensation_open`. The record survives later lease versions. Settled
+action outcomes replay by action id and outcome. A different outcome on a
+terminal or interrupted record returns `compensation_closed`, while
+`compensation_action_outcome_conflict` is reserved for live records.
+Operator resolution is idempotent across the retained intervention history
+and never rewrites the original failure or earlier reports. An exact replay
+returns the current record in every phase, including `completed`,
+`interrupted`, and `compensation_failed`; a non-replay on a `completed` or
+`interrupted` record returns `compensation_closed`. A terminal
+`compensation_failed` record accepts acknowledgment of its open
+intervention: `mark_completed` and `mark_failed` are accepted even when
+`allowedResolutions` does not list them, any other resolution must be
+allowed, a non-replay `retry` is refused, and an unsettled action needs a
+definite `actionOutcome`. `actionOutcome: "unknown"` is rejected with 400
+`invalid_resolution` in every phase. Provider idempotency, effect lookup,
+and effect claims remain the application's responsibility.
+
+Authenticated principal binding and cancel-specific permissions remain
+unimplemented. The cancellation requester is caller-supplied and marked
 unauthenticated until the identity work lands.
 
 ## Proposed admission and fairness contract

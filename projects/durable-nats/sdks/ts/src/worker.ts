@@ -58,6 +58,8 @@ import {
   statusOf,
   mapCancellationError,
   ParentCanceledError,
+  CompensationOpenError,
+  mapCompensationError,
 } from "./errors.js";
 import {
   RunCancellation,
@@ -2013,6 +2015,7 @@ export class Worker {
       const capabilityOptions = this.coroutineCapabilities();
       let result: unknown;
       let errored = false;
+      let settledByCompensation = false;
 
       while (true) {
         const ctx = new Context({
@@ -2105,6 +2108,13 @@ export class Worker {
         }
 
         if (coroutineResult.type === "error") {
+          if (coroutineResult.settledByCompensation === true) {
+            this.attemptCounts.delete(taskId);
+            errored = true;
+            result = coroutineResult.error;
+            settledByCompensation = true;
+            break;
+          }
           if (coroutineResult.error instanceof PayloadTooLargeError) {
             this.attemptCounts.delete(taskId);
             errored = true;
@@ -2132,16 +2142,34 @@ export class Worker {
           return "released";
         }
 
+        if (coroutineResult.settledByCompensation === true) {
+          settledByCompensation = true;
+        }
         this.attemptCounts.delete(taskId);
         result = coroutineResult.value;
         break;
+      }
+
+      if (settledByCompensation) {
+        return errored ? "failed" : "completed";
       }
 
       const state = errored ? "rejected" : "resolved";
       const encodedResult = errored
         ? workerFailureValue(result)
         : this.codec.encode(result);
-      const payloadRejected = await this.fulfillTask(taskId, taskVersion, state, encodedResult);
+      let payloadRejected: boolean;
+      try {
+        payloadRejected = await this.fulfillTask(
+          taskId,
+          taskVersion,
+          state,
+          encodedResult,
+        );
+      } catch (error) {
+        if (error instanceof CompensationOpenError) return "failed";
+        throw error;
+      }
       if (payloadRejected) return "failed";
       return errored ? "failed" : "completed";
     }
@@ -2206,7 +2234,18 @@ export class Worker {
     const encodedResult = errored
       ? workerFailureValue(result)
       : this.codec.encode(result);
-    const payloadRejected = await this.fulfillTask(taskId, taskVersion, state, encodedResult);
+    let payloadRejected: boolean;
+    try {
+      payloadRejected = await this.fulfillTask(
+        taskId,
+        taskVersion,
+        state,
+        encodedResult,
+      );
+    } catch (error) {
+      if (error instanceof CompensationOpenError) return "failed";
+      throw error;
+    }
     if (payloadRejected) return "failed";
     return errored ? "failed" : "completed";
   }
@@ -2422,6 +2461,8 @@ export class Worker {
       return false;
     } catch (err) {
       if (isUnrecognizedReply(err)) throw err;
+      const compensationError = mapCompensationError(err, "task.fulfill");
+      if (compensationError !== undefined) throw compensationError;
       if (isLeaseConflict(err)) {
         await this.discoverCancellationAfterLeaseLoss(id, version);
         throw new LeaseLostError(id, version, err);
@@ -2457,6 +2498,8 @@ export class Worker {
       await this.net.send(env);
     } catch (err) {
       if (isUnrecognizedReply(err)) throw err;
+      const compensationError = mapCompensationError(err, "task.fulfill");
+      if (compensationError !== undefined) throw compensationError;
       if (isLeaseConflict(err)) {
         await this.discoverCancellationAfterLeaseLoss(id, version);
         throw new LeaseLostError(id, version, err);

@@ -22,6 +22,7 @@ unknown operation with a typed error`).
 | `taskAttempt` | True. Task records and acquire responses expose `attempt`, with release, lease-expiry, suspension, and re-acquisition rules matching the engine. |
 | `taskRetryAccounting` | False by default. `new LocalNetwork({ retryAccounting: true })` emulates the run-wide envelope, including one charge per retry decision, policy retention, and preservation across lease expiry. The default keeps the worker-local fallback contract. |
 | `scheduleExecution` | False. Schedule records can be created, read, and deleted, but no scheduler dispatches them. |
+| `compensation` | True. Compensation plans, action reports, intervention history, lease fencing, and root settlement are retained in memory. The capability is local to this backend; `engineDiscovery` remains false. |
 | `engineDiscovery` | False. `engine.info` is rejected; a local worker with required capabilities cannot use it for admission. |
 | `payloadLimit` | True when a finite limit is configured. State writes are checked against `payloadLimitBytes`, which defaults to `DEFAULT_LOCAL_PAYLOAD_LIMIT_BYTES` (1,048,320 bytes). A rejected write raises `PayloadTooLargeError` with status 400 and leaves no partial state. It is false when the limit is `Infinity`. |
 
@@ -42,6 +43,9 @@ listener traffic for a write rejected by the limit`) and
 - Local timers use `LocalClock`. They do not exercise the engine timer wheel,
   late timer handling, or broker delay.
 - Schedule execution and engine discovery are explicitly unsupported.
+- Run cancellation is not modeled: `cancel.request` rejects as an unknown
+  operation. `test/compensationWireVectors.test.ts` runs every compensation
+  wire vector against `LocalNetwork` except the two that cancel a run.
 - The decoder failure case proves the worker settles malformed input once.
   It does not prove broker-level payload limits.
 

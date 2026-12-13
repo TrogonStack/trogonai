@@ -18,6 +18,7 @@ pub const TASK_VERSION_ADMISSION_CAPABILITY: &str = "task.version_admission.v1";
 pub const TASK_VERSION_ROUTING_CAPABILITY: &str = "task.version_routing.v1";
 pub const SIGNAL_INBOX_CAPABILITY: &str = "signal.inbox.v1";
 pub const RUN_CANCELLATION_CAPABILITY: &str = "run.cancellation.v1";
+pub const RUN_COMPENSATION_CAPABILITY: &str = "run.compensation.v1";
 pub const ENGINE_CAPABILITIES: &[&str] = &[
     ENGINE_INFO_CAPABILITY,
     PROMISE_SETTLEMENT_SEQUENCE_CAPABILITY,
@@ -27,6 +28,7 @@ pub const ENGINE_CAPABILITIES: &[&str] = &[
     TASK_VERSION_ROUTING_CAPABILITY,
     SIGNAL_INBOX_CAPABILITY,
     RUN_CANCELLATION_CAPABILITY,
+    RUN_COMPENSATION_CAPABILITY,
 ];
 pub const ENGINE_INFO_SCOPE: &str = "responding_instance";
 

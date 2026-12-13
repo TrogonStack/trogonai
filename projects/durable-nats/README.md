@@ -169,6 +169,9 @@ per-signal receipts, dedupe, bounded capacity, and rollover carry-forward.
 The [run cancellation](docs/cancellation.md) contract records cancellation
 requests, worker acknowledgement, effect reconciliation, and parent-child
 propagation without changing the meaning of `rejected_canceled`.
+The [run compensation](docs/compensation.md) contract records a durable
+compensation plan, per-action outcomes, and intervention state while SDKs
+execute the actions as ordinary recorded children.
 
 Traffic direction rule of thumb: requests flow up through either translation
 layer; work flows down to workers over NATS subjects. The NATS consumer can
@@ -294,14 +297,17 @@ Kinds: `promise.{create,get,settle,register_callback,register_listener,search,ti
 `task.{create,get,acquire,release,heartbeat,fulfill,suspend,fence,halt,continue,search,timeout}`,
 `schedule.{create,get,delete,search,timeout}`,
 `signal.{send,receive,bind,receipt,close}`,
-`cancel.{request,get,ack,reconcile}`, `run.inspect`, `engine.info`,
+`cancel.{request,get,ack,reconcile}`,
+`compensation.{begin,action_report,intervention_open,resolve,get}`,
+`run.inspect`, `engine.info`,
 `debug.{start,stop,reset,tick,snap}`.
 
 The Connect-RPC HTTP transport exposes a subset of these as `POST
-/durable_nats.v1.{Promise,Task,Schedule,Signal,Cancel,Engine}Service/<Method>`:
-every promise, task, schedule, signal, and cancel kind above except the
-`timeout` kinds, plus `engine.info`. `run.inspect`, the `debug` kinds and the
-`timeout` kinds have no HTTP route and are reachable over NATS only. The server accepts
+/durable_nats.v1.{Promise,Task,Schedule,Signal,Cancel,Compensation,Engine}Service/<Method>`:
+every promise, task, schedule, signal, cancel, and compensation kind above
+except the `timeout` kinds, plus `engine.info`. `run.inspect`, the `debug`
+kinds and the `timeout` kinds have no HTTP route and are reachable over NATS
+only. The server accepts
 Connect (JSON or proto), gRPC (HTTP/2), and gRPC-Web on the same port (see
 `proto/durable_nats/v1/`).
 

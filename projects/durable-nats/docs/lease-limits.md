@@ -84,3 +84,20 @@ The limit applies to acquisitions made while it is configured. An acquisition
 that predates the limit has no recorded start time and remains governed by its
 existing lease. Let such work finish or be reacquired under the configured
 limit before relying on the bound.
+
+## Compensation writes
+
+Compensation records survive lease loss and later acquisitions. A new
+compensation mutation must present the current task pid and version; a stale
+holder receives `lease_holder_mismatch` or `not_acquired`, the same fencing
+model as other leased writes. An exact replay of an already settled action
+outcome is read-only and does not require a live lease.
+
+While compensation is open, `task.fulfill`, direct `promise.settle`, and a
+`task.fence` nested `promise.settle` refuse to settle the root with
+`compensation_open`. This prevents a worker or caller from closing the run
+while cleanup is still in progress. The engine settles the root after the
+compensation aggregate becomes terminal, using the original failure value.
+The lease limit still does not stop application code, and it cannot undo a
+provider effect that is already in flight. Provider idempotency or lookup
+remains an application requirement.

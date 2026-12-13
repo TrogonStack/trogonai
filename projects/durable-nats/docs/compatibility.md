@@ -56,7 +56,7 @@ worker group for an in-flight run. The observed journal and replay rules are in
 ## Discovery and capability requirements
 
 The engine advertises `engine.info.v1`, `signal.inbox.v1`,
-`run.cancellation.v1`, and the optional record and task capabilities in
+`run.cancellation.v1`, `run.compensation.v1`, and the optional record and task capabilities in
 `ENGINE_CAPABILITIES`. Its discovery response has
 `scope: "responding_instance"`. A response describes the process that
 answered, not every engine process behind a load balancer or broker. The
@@ -77,6 +77,16 @@ unsupported reason version receives 400 `unsupported_reason_version`. The
 record's `ackDigest` and `reconcileDigest` fields are optional and appear
 after their operation commits. Only `cancel.request` emits `created`. See
 [cancellation](cancellation.md).
+
+The run compensation capability covers `compensation.begin`,
+`compensation.action_report`, `compensation.intervention_open`,
+`compensation.resolve`, and `compensation.get` over NATS and Connect-RPC, plus
+the `run.inspect` compensation record. It is additive and versioned: an
+unsupported record version receives 400 `unsupported_compensation_version`.
+Only `compensation.begin` emits `created`. The record retains action
+outcomes and intervention state for the root record lifetime. It does not
+change the promise state set and does not execute application actions. See
+[compensation](compensation.md).
 
 The SDK APIs accept other capability names. Such a name is not an available
 engine capability until an engine actually reports it.

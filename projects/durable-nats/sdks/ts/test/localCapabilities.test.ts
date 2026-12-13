@@ -36,6 +36,7 @@ describe("local capabilities", () => {
       taskAttempt: true,
       taskRetryAccounting: false,
       scheduleExecution: false,
+      compensation: true,
       engineDiscovery: false,
       payloadLimit: true,
     });

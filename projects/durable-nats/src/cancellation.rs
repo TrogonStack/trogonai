@@ -448,6 +448,7 @@ fn walk_children(
                 now,
                 now,
             );
+            crate::compensation::interrupt_for_cancellation(state, &child.id, now);
             record.root_state = state
                 .promises
                 .get(&child.id)
@@ -632,6 +633,7 @@ pub fn handle_cancel_request(
             now,
             now,
         );
+        crate::compensation::interrupt_for_cancellation(state, &data.id, now);
     }
     record.root_state = state
         .promises

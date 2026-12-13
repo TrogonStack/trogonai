@@ -64,6 +64,11 @@ See [docs/getting-started.md](docs/getting-started.md) for the full setup.
   `ctx.cancelled` and `ctx.signal`, run a bounded cleanup hook, and
   acknowledge once per lease
   ([docs/cancellation.md](docs/cancellation.md)).
+- **Durable run compensation**: `ctx.compensate(...)` declares a stable plan,
+  runs each action as a recorded child, reports completed, failed, or unknown
+  outcomes, and surfaces interventions and operator resolution. Requires
+  `run.compensation.v1`
+  ([docs/compensation.md](docs/compensation.md)).
 - **Retry**: `Exponential`, `Constant`, and `Never` retry policies per
   registered function, with run-wide application attempt accounting when the
   engine advertises `task.retry_accounting.v1`, and a labeled worker-local
@@ -116,6 +121,7 @@ See [docs/getting-started.md](docs/getting-started.md) for the full setup.
 | [docs/client.md](docs/client.md) | `Client`, `Handle`, promises, schedules |
 | [docs/signals.md](docs/signals.md) | Signal inbox: send, receive, bind, receipts, close, workflow context |
 | [docs/cancellation.md](docs/cancellation.md) | Cancel a run, read winner/stage/effect, reconcile effects, handler cleanup |
+| [docs/compensation.md](docs/compensation.md) | Declare compensation, run recorded undo actions, resolve interventions |
 | [docs/worker.md](docs/worker.md) | Worker lifecycle and engine capability admission |
 | [docs/readiness.md](docs/readiness.md) | Worker readiness, liveness, reconnect, connection ownership |
 | [docs/workflows.md](docs/workflows.md) | Generator semantics, ctx methods, retry, replay safety, versioning, determinism lint |

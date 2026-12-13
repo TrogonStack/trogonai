@@ -225,6 +225,7 @@ pub enum ReasonKind {
     Terminal,
     Timer,
     Approval,
+    NeedsIntervention,
     Interrupted,
     Child,
     Unknown,
@@ -237,6 +238,7 @@ impl fmt::Display for ReasonKind {
             ReasonKind::Terminal => "terminal",
             ReasonKind::Timer => "timer",
             ReasonKind::Approval => "approval",
+            ReasonKind::NeedsIntervention => "needs_intervention",
             ReasonKind::Interrupted => "interrupted",
             ReasonKind::Child => "child",
             ReasonKind::Unknown => "unknown",
@@ -252,6 +254,7 @@ pub enum ReasonAction {
     None,
     WaitForTimer,
     SettleApproval,
+    ResolveIntervention,
     ReconcileEffect,
     InspectChild,
     CheckWorkers,
@@ -264,6 +267,7 @@ impl fmt::Display for ReasonAction {
             ReasonAction::None => "none",
             ReasonAction::WaitForTimer => "wait_for_timer",
             ReasonAction::SettleApproval => "settle_approval",
+            ReasonAction::ResolveIntervention => "resolve_intervention",
             ReasonAction::ReconcileEffect => "reconcile_effect",
             ReasonAction::InspectChild => "inspect_child",
             ReasonAction::CheckWorkers => "check_workers",
@@ -434,6 +438,8 @@ pub struct RunInspection {
     pub observations: InspectionObservations,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancellation: Option<crate::store::CancellationRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compensation: Option<crate::store::CompensationRecord>,
     #[serde(default)]
     pub missing_evidence: Vec<String>,
     pub truncated: bool,
@@ -788,8 +794,92 @@ pub fn inspect_state(
             .then_with(|| a.marker_id.cmp(&b.marker_id))
     });
 
+    let compensation = state.compensations.get(root_id).cloned();
+    let compensation_reason = compensation.as_ref().and_then(|record| {
+        let blocking = record.blocking_action_id.as_ref().and_then(|action_id| {
+            record
+                .actions
+                .iter()
+                .find(|action| &action.action_id == action_id)
+        });
+        let mut reason = match record.phase.as_str() {
+            crate::compensation::PHASE_INTERRUPTED => {
+                let detail = if root.state == "rejected_timedout" {
+                    "The root deadline elapsed and the run timed out before compensation finished. Do not treat this run as cleanly rolled back."
+                } else {
+                    "Cancellation interrupted compensation before every action reached a terminal outcome. Do not treat this run as cleanly rolled back."
+                };
+                InspectionReason::new(
+                    ReasonKind::Interrupted,
+                    ReasonAction::ReconcileEffect,
+                    ReasonAuthority::Unknown,
+                    detail,
+                )
+            }
+            crate::compensation::PHASE_NEEDS_INTERVENTION => InspectionReason::new(
+                ReasonKind::NeedsIntervention,
+                ReasonAction::ResolveIntervention,
+                ReasonAuthority::Authoritative,
+                "Compensation needs an operator resolution. The intervention record names the blocking action and allowed resolutions.",
+            ),
+            crate::compensation::PHASE_COMPENSATION_FAILED => {
+                if record
+                    .intervention
+                    .as_ref()
+                    .is_some_and(|intervention| intervention.status == "open")
+                {
+                    InspectionReason::new(
+                        ReasonKind::NeedsIntervention,
+                        ReasonAction::ResolveIntervention,
+                        ReasonAuthority::Authoritative,
+                        "Compensation failed and needs an operator resolution. The original failure and every action outcome remain retained.",
+                    )
+                } else {
+                    let mut reason = terminal_reason(&root, &root_wire);
+                    reason.detail = "The root retains its original failure. Compensation finished with compensation_failed; inspect the compensation record for action outcomes.".to_owned();
+                    reason
+                }
+            }
+            crate::compensation::PHASE_WAITING => {
+                let mut reason = InspectionReason::new(
+                    ReasonKind::Approval,
+                    ReasonAction::SettleApproval,
+                    ReasonAuthority::Authoritative,
+                    "Compensation is waiting on the recorded external wait. Settle that wait to resume the blocking action.",
+                );
+                reason.wait_id = record.external_wait_id.clone();
+                reason.wait_ids = record.external_wait_id.iter().cloned().collect();
+                reason
+            }
+            crate::compensation::PHASE_DECLARED | crate::compensation::PHASE_RUNNING
+                if root.state == "pending" =>
+            {
+                InspectionReason::new(
+                    ReasonKind::Unknown,
+                    ReasonAction::InspectRun,
+                    ReasonAuthority::Observed,
+                    "Compensation is open. The blocking action is recorded, but the engine does not schedule or execute it.",
+                )
+            }
+            crate::compensation::PHASE_COMPLETED if root.state != "pending" => {
+                let mut reason = terminal_reason(&root, &root_wire);
+                reason.detail = "The root retains its original failure. Compensation completed; inspect the compensation record for the per-action outcomes.".to_owned();
+                reason
+            }
+            _ => return None,
+        };
+        reason.state = Some(record.phase.clone());
+        if let Some(action) = blocking {
+            reason.child_id = Some(action.target_child_id.clone());
+            reason.function = Some(action.compensation_child_id.clone());
+        }
+        Some(reason)
+    });
+
     let mut missing_evidence = Vec::new();
-    let reason = if root.state != "pending" {
+    let reason = if let Some(reason) = compensation_reason {
+        reason
+    } else if root.state != "pending" {
         if cancellation_unknown {
             let mut reason = InspectionReason::new(
                 ReasonKind::Interrupted,
@@ -915,6 +1005,7 @@ pub fn inspect_state(
         reason,
         observations,
         cancellation,
+        compensation,
         missing_evidence,
         truncated,
     })

@@ -10,6 +10,7 @@ import type {
   CancellationNotice,
   CancellationRecord,
 } from "./cancellation.js";
+import type { CompensationRecord } from "./compensation.js";
 
 export const ARGS_TAG = "workflow:args";
 
@@ -984,6 +985,305 @@ export class CleanupHookAlreadyRegisteredError extends Error {
     this.runId = runId;
   }
 }
+
+// ---- Durable run compensation errors ----
+
+export const COMPENSATION_NOT_FOUND_CODE = "not_found";
+export const COMPENSATION_ACTION_NOT_FOUND_CODE = "compensation_action_not_found";
+export const COMPENSATION_UNSUPPORTED_VERSION_CODE =
+  "unsupported_compensation_version";
+export const COMPENSATION_PLAN_CONFLICT_CODE = "compensation_plan_conflict";
+export const COMPENSATION_INVALID_PLAN_CODE = "invalid_compensation_plan";
+export const COMPENSATION_ACTION_OUTCOME_CONFLICT_CODE =
+  "compensation_action_outcome_conflict";
+export const COMPENSATION_OPEN_CODE = "compensation_open";
+export const COMPENSATION_CLOSED_CODE = "compensation_closed";
+export const COMPENSATION_INTERVENTION_CONFLICT_CODE = "intervention_conflict";
+export const COMPENSATION_RESOLUTION_CONFLICT_CODE = "resolution_conflict";
+export const COMPENSATION_INVALID_RESOLUTION_CODE = "invalid_resolution";
+export const COMPENSATION_RUN_NOT_PENDING_CODE = "run_not_pending";
+export const COMPENSATION_NOT_ACQUIRED_CODE = "not_acquired";
+export const COMPENSATION_LEASE_HOLDER_MISMATCH_CODE = "lease_holder_mismatch";
+
+export const COMPENSATION_ERROR_CODES = [
+  COMPENSATION_NOT_FOUND_CODE,
+  COMPENSATION_ACTION_NOT_FOUND_CODE,
+  COMPENSATION_UNSUPPORTED_VERSION_CODE,
+  COMPENSATION_PLAN_CONFLICT_CODE,
+  COMPENSATION_INVALID_PLAN_CODE,
+  COMPENSATION_ACTION_OUTCOME_CONFLICT_CODE,
+  COMPENSATION_OPEN_CODE,
+  COMPENSATION_CLOSED_CODE,
+  COMPENSATION_INTERVENTION_CONFLICT_CODE,
+  COMPENSATION_RESOLUTION_CONFLICT_CODE,
+  COMPENSATION_INVALID_RESOLUTION_CODE,
+  COMPENSATION_RUN_NOT_PENDING_CODE,
+  COMPENSATION_NOT_ACQUIRED_CODE,
+  COMPENSATION_LEASE_HOLDER_MISMATCH_CODE,
+] as const;
+
+export type CompensationErrorCode = (typeof COMPENSATION_ERROR_CODES)[number];
+
+const COMPENSATION_ERROR_CODE_SET: ReadonlySet<string> = new Set(
+  COMPENSATION_ERROR_CODES,
+);
+
+export interface CompensationErrorOptions {
+  status: number;
+  kind: string;
+  data?: unknown;
+  /** Retained compensation record, when one was returned or read. */
+  compensation?: CompensationRecord;
+  cause?: unknown;
+}
+
+/** Base class for a documented durable compensation refusal. */
+export class CompensationError extends Error {
+  readonly code: CompensationErrorCode;
+  readonly status: number;
+  readonly kind: string;
+  readonly data: unknown;
+  readonly compensation: CompensationRecord | undefined;
+
+  constructor(
+    code: CompensationErrorCode,
+    message: string,
+    options: CompensationErrorOptions,
+  ) {
+    super(message, options.cause === undefined ? undefined : { cause: options.cause });
+    this.name = new.target.name;
+    this.code = code;
+    this.status = options.status;
+    this.kind = options.kind;
+    this.data = options.data;
+    this.compensation = options.compensation;
+  }
+
+  /** Alias for the retained compensation record. */
+  get record(): CompensationRecord | undefined {
+    return this.compensation;
+  }
+}
+
+export class CompensationNotFoundError extends CompensationError {
+  constructor(options: CompensationErrorOptions) {
+    super(COMPENSATION_NOT_FOUND_CODE, "compensation record not found", options);
+  }
+}
+
+export class CompensationActionNotFoundError extends CompensationError {
+  constructor(options: CompensationErrorOptions) {
+    super(
+      COMPENSATION_ACTION_NOT_FOUND_CODE,
+      "compensation action not found",
+      options,
+    );
+  }
+}
+
+export class UnsupportedCompensationVersionError extends CompensationError {
+  constructor(options: CompensationErrorOptions) {
+    super(
+      COMPENSATION_UNSUPPORTED_VERSION_CODE,
+      "compensation record version is not supported",
+      options,
+    );
+  }
+}
+
+export class CompensationPlanConflictError extends CompensationError {
+  constructor(options: CompensationErrorOptions) {
+    super(
+      COMPENSATION_PLAN_CONFLICT_CODE,
+      "a different compensation plan was already declared",
+      options,
+    );
+  }
+}
+
+export class InvalidCompensationPlanError extends CompensationError {
+  constructor(options: CompensationErrorOptions) {
+    super(
+      COMPENSATION_INVALID_PLAN_CODE,
+      "compensation plan is invalid",
+      options,
+    );
+  }
+}
+
+export class CompensationActionOutcomeConflictError extends CompensationError {
+  constructor(options: CompensationErrorOptions) {
+    super(
+      COMPENSATION_ACTION_OUTCOME_CONFLICT_CODE,
+      "compensation action already has a different outcome",
+      options,
+    );
+  }
+}
+
+/** Root settlement was refused because compensation is still open. */
+export class CompensationOpenError extends CompensationError {
+  constructor(options: CompensationErrorOptions) {
+    super(
+      COMPENSATION_OPEN_CODE,
+      "root settlement is refused while compensation is open",
+      options,
+    );
+  }
+}
+
+export class CompensationClosedError extends CompensationError {
+  constructor(options: CompensationErrorOptions) {
+    super(COMPENSATION_CLOSED_CODE, "compensation is terminal", options);
+  }
+}
+
+export class CompensationInterventionConflictError extends CompensationError {
+  constructor(options: CompensationErrorOptions) {
+    super(
+      COMPENSATION_INTERVENTION_CONFLICT_CODE,
+      "compensation already has a different intervention",
+      options,
+    );
+  }
+}
+
+export class ResolutionConflictError extends CompensationError {
+  constructor(options: CompensationErrorOptions) {
+    super(
+      COMPENSATION_RESOLUTION_CONFLICT_CODE,
+      "compensation intervention was already resolved differently",
+      options,
+    );
+  }
+}
+
+export class InvalidResolutionError extends CompensationError {
+  constructor(options: CompensationErrorOptions) {
+    super(
+      COMPENSATION_INVALID_RESOLUTION_CODE,
+      "resolution is not allowed for this intervention",
+      options,
+    );
+  }
+}
+
+export class CompensationRunNotPendingError extends CompensationError {
+  constructor(options: CompensationErrorOptions) {
+    super(
+      COMPENSATION_RUN_NOT_PENDING_CODE,
+      "compensation requires a pending run",
+      options,
+    );
+  }
+}
+
+export class CompensationNotAcquiredError extends CompensationError {
+  constructor(options: CompensationErrorOptions) {
+    super(
+      COMPENSATION_NOT_ACQUIRED_CODE,
+      "run has no acquired lease",
+      options,
+    );
+  }
+}
+
+export class CompensationLeaseHolderMismatchError extends CompensationError {
+  constructor(options: CompensationErrorOptions) {
+    super(
+      COMPENSATION_LEASE_HOLDER_MISMATCH_CODE,
+      "only the current lease holder may write compensation",
+      options,
+    );
+  }
+}
+
+function compensationErrorCode(error: unknown): CompensationErrorCode | undefined {
+  const data = errorResponseData(error);
+  let code: string | undefined;
+  if (isRecord(data) && typeof data["code"] === "string") {
+    code = data["code"];
+  } else if (typeof data === "string") {
+    code = /failed: ([a-z][a-z0-9_]*): /.exec(data)?.[1];
+  }
+  if (code === undefined && error instanceof Error) {
+    code = /failed: ([a-z][a-z0-9_]*): /.exec(error.message)?.[1];
+  }
+  if (code === undefined) return undefined;
+  return COMPENSATION_ERROR_CODE_SET.has(code)
+    ? (code as CompensationErrorCode)
+    : undefined;
+}
+
+function compensationRecordOf(error: unknown): CompensationRecord | undefined {
+  const data = errorResponseData(error);
+  if (!isRecord(data)) return undefined;
+  const record = data["compensation"];
+  return isRecord(record) ? (record as unknown as CompensationRecord) : undefined;
+}
+
+function makeCompensationError(
+  code: CompensationErrorCode,
+  options: CompensationErrorOptions,
+): CompensationError {
+  switch (code) {
+    case COMPENSATION_NOT_FOUND_CODE:
+      return new CompensationNotFoundError(options);
+    case COMPENSATION_ACTION_NOT_FOUND_CODE:
+      return new CompensationActionNotFoundError(options);
+    case COMPENSATION_UNSUPPORTED_VERSION_CODE:
+      return new UnsupportedCompensationVersionError(options);
+    case COMPENSATION_PLAN_CONFLICT_CODE:
+      return new CompensationPlanConflictError(options);
+    case COMPENSATION_INVALID_PLAN_CODE:
+      return new InvalidCompensationPlanError(options);
+    case COMPENSATION_ACTION_OUTCOME_CONFLICT_CODE:
+      return new CompensationActionOutcomeConflictError(options);
+    case COMPENSATION_OPEN_CODE:
+      return new CompensationOpenError(options);
+    case COMPENSATION_CLOSED_CODE:
+      return new CompensationClosedError(options);
+    case COMPENSATION_INTERVENTION_CONFLICT_CODE:
+      return new CompensationInterventionConflictError(options);
+    case COMPENSATION_RESOLUTION_CONFLICT_CODE:
+      return new ResolutionConflictError(options);
+    case COMPENSATION_INVALID_RESOLUTION_CODE:
+      return new InvalidResolutionError(options);
+    case COMPENSATION_RUN_NOT_PENDING_CODE:
+      return new CompensationRunNotPendingError(options);
+    case COMPENSATION_NOT_ACQUIRED_CODE:
+      return new CompensationNotAcquiredError(options);
+    case COMPENSATION_LEASE_HOLDER_MISMATCH_CODE:
+      return new CompensationLeaseHolderMismatchError(options);
+  }
+}
+
+/**
+ * Maps a documented compensation refusal to its typed error. Returns
+ * undefined for every non-compensation failure.
+ */
+export function mapCompensationError(
+  error: unknown,
+  kind: string,
+  retained?: CompensationRecord,
+): CompensationError | undefined {
+  const code = compensationErrorCode(error);
+  if (code === undefined) return undefined;
+  const record = retained ?? compensationRecordOf(error);
+  return makeCompensationError(code, {
+    status: statusOf(error) ?? 0,
+    kind,
+    data: errorResponseData(error),
+    ...(record !== undefined ? { compensation: record } : {}),
+    cause: error,
+  });
+}
+
+// Compatibility aliases for callers that prefer the shorter names.
+export {
+  InvalidResolutionError as CompensationInvalidResolutionError,
+  CompensationLeaseHolderMismatchError as CompensationLeaseMismatchError,
+};
 
 /**
  * Reads a documented cancellation refusal code from a NATS or Connect error.

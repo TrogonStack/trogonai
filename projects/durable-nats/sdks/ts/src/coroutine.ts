@@ -26,7 +26,9 @@ import type {
   RequestEnvelope,
   PromiseCreateData,
   PromiseSettleData,
+  Task,
   TaskCreateData,
+  TaskCreateResponse,
   TaskSuspendData,
 } from "./wire.js";
 import { VERSION } from "./wire.js";
@@ -63,6 +65,7 @@ import {
   invalidInputFailureValue,
   isReleasable,
   identityOf,
+  digestArgs,
   payloadTooLargeFromValue,
   RETURNED,
   ARGS_TAG,
@@ -71,8 +74,27 @@ import {
   isUnrecognizedReply,
   mapCancellationError,
   ParentCanceledError,
+  CompensationError,
 } from "./errors.js";
 import type { ContextCancellation } from "./cancellation.js";
+import {
+  COMPENSATION_CAPABILITY,
+  CompensationActionUnknownError,
+  CompensationNamespace,
+  compensationChildId,
+  compensationUnknownEvidence,
+  compensationUnknownValue,
+  compensationRunResult,
+  isCompensationUnknownValue,
+  type CompensateOptions,
+  type CompensationAction,
+  type CompensationActionDefinition,
+  type CompensationActionOutcome,
+  type CompensationFailureInput,
+  type CompensationReadResult,
+  type CompensationRunResult,
+  type ResolvedCompensationAction,
+} from "./compensation.js";
 import { validateWorkflowInput } from "./definition.js";
 import type { ReplayCall, ReplayCallKind, StoredOutcome } from "./replay.js";
 
@@ -90,7 +112,18 @@ export type Effect =
   | RecordedEffect
   | RaceEffect
   | SignalBindEffect
-  | SignalReceiveEffect;
+  | SignalReceiveEffect
+  | CompensationEffect;
+
+/** ctx.compensate(): durable plan declaration and action execution. */
+export interface CompensationEffect {
+  kind: "compensation";
+  runId: string;
+  actions: readonly ResolvedCompensationAction[];
+  options: CompensateOptions;
+  /** Parent timeout used by each reserved action child. */
+  parentTimeout: number;
+}
 
 /** ctx.signalBind(): non-consuming generation handoff for a signal inbox. */
 export interface SignalBindEffect {
@@ -277,8 +310,18 @@ export class Future<T> {
 // ---------------------------------------------------------------------------
 
 export type CoroutineResult =
-  | { type: "done"; value: unknown }
-  | { type: "error"; error: unknown }
+  | {
+      type: "done";
+      value: unknown;
+      /** The compensation engine already settled the root. */
+      settledByCompensation?: boolean;
+    }
+  | {
+      type: "error";
+      error: unknown;
+      /** The compensation engine already settled the root. */
+      settledByCompensation?: boolean;
+    }
   | {
       type: "suspended";
       awaiting: string[];
@@ -731,6 +774,7 @@ export async function runCoroutine(
   async function drive(): Promise<CoroutineResult> {
     let input: unknown = undefined;
     let isError = false;
+    let settledByCompensation = false;
 
     while (true) {
       let iteration: IteratorResult<Effect, unknown>;
@@ -743,7 +787,11 @@ export async function runCoroutine(
         // Generator threw: flush and report error.
         await flushLocalWork(localWork, opts, cache);
         trace.reject(promiseId, err);
-        return { type: "error", error: err };
+        return {
+          type: "error",
+          error: err,
+          ...(settledByCompensation ? { settledByCompensation: true } : {}),
+        };
       }
 
       if (iteration.done) {
@@ -757,14 +805,28 @@ export async function runCoroutine(
         }
         if (flushResult.error !== undefined) {
           trace.reject(promiseId, flushResult.error);
-          return { type: "error", error: flushResult.error };
+          return {
+            type: "error",
+            error: flushResult.error,
+            ...(settledByCompensation ? { settledByCompensation: true } : {}),
+          };
         }
         trace.return(promiseId, iteration.value);
-        return { type: "done", value: iteration.value };
+        return {
+          type: "done",
+          value: iteration.value,
+          ...(settledByCompensation ? { settledByCompensation: true } : {}),
+        };
       }
 
       const effect = iteration.value;
-      if (effect.kind !== "version" && effect.seq !== undefined) claimed = Math.max(claimed, effect.seq + 1);
+      if (
+        effect.kind !== "version" &&
+        effect.kind !== "compensation" &&
+        effect.seq !== undefined
+      ) {
+        claimed = Math.max(claimed, effect.seq + 1);
+      }
 
       // Reset for next iteration.
       isError = false;
@@ -1037,6 +1099,31 @@ export async function runCoroutine(
           const childPromise = await claim(effect, effect.kind);
           if (opts.replay && childPromise.state !== "resolved") haltAtFrontier(effect.id);
           input = await decideRecorded(effect, childPromise, opts, cache);
+          continue;
+        }
+
+        case "compensation": {
+          try {
+            const outcome = await executeCompensationEffect(effect, opts);
+            if (outcome.type === "suspended") {
+              trace.suspend(promiseId, outcome.awaiting);
+              return { type: "suspended", awaiting: outcome.awaiting };
+            }
+            input = outcome.result;
+            if (outcome.result.record.outcome !== undefined) {
+              settledByCompensation = true;
+            }
+          } catch (error) {
+            if (
+              error instanceof EngineIncompatibleError ||
+              error instanceof CompensationError
+            ) {
+              input = error;
+              isError = true;
+              continue;
+            }
+            throw error;
+          }
           continue;
         }
 
@@ -1692,6 +1779,614 @@ function storedOutcome(p: DurablePromise, opts: CoroutineOptions): StoredOutcome
   if (p.state === "pending") return { state: "pending" };
   if (p.state === "resolved") return { state: "resolved", value: decodePromiseValue(p, opts) };
   return { state: "rejected", error: decodeOutcome(p, opts) };
+}
+
+// ---------------------------------------------------------------------------
+// Durable compensation execution.
+// ---------------------------------------------------------------------------
+
+interface CompensationLease {
+  readonly pid: string;
+  readonly version: number;
+}
+
+const compensationLeases = new WeakMap<Network, Map<string, CompensationLease>>();
+
+function missingCompensationCapability(): EngineIncompatibleError {
+  return new EngineIncompatibleError(
+    `compensation requires engine capability ${COMPENSATION_CAPABILITY}`,
+    { missingCapabilities: [COMPENSATION_CAPABILITY] },
+  );
+}
+
+export async function requireCompensationCapability(
+  opts: Pick<
+    CoroutineOptions,
+    "network" | "capabilities" | "discoverCapabilities" | "replay"
+  >,
+): Promise<void> {
+  const local = (
+    opts.network as {
+      capabilities?: { compensation?: unknown };
+    }
+  ).capabilities;
+  if (local && typeof local.compensation === "boolean") {
+    if (local.compensation) return;
+    throw missingCompensationCapability();
+  }
+  if (opts.capabilities?.has(COMPENSATION_CAPABILITY)) return;
+  if (opts.capabilities === undefined && opts.discoverCapabilities !== undefined) {
+    const discovered = await opts.discoverCapabilities();
+    if (discovered?.has(COMPENSATION_CAPABILITY)) return;
+  }
+  throw missingCompensationCapability();
+}
+
+async function resolveCompensationLease(
+  opts: CoroutineOptions,
+  runId: string,
+): Promise<CompensationLease> {
+  if (opts.taskVersion !== undefined) {
+    return { pid: opts.pid, version: opts.taskVersion };
+  }
+
+  const local = (
+    opts.network as {
+      capabilities?: { compensation?: unknown };
+    }
+  ).capabilities;
+  if (!local || local.compensation !== true) {
+    throw new EngineIncompatibleError(
+      "compensation requires a worker task lease",
+      { missingCapabilities: [COMPENSATION_CAPABILITY] },
+    );
+  }
+
+  let byRun = compensationLeases.get(opts.network);
+  if (byRun === undefined) {
+    byRun = new Map();
+    compensationLeases.set(opts.network, byRun);
+  }
+  const cached = byRun.get(runId);
+  if (cached !== undefined) return cached;
+
+  let task: Task | undefined;
+  try {
+    const response = await opts.network.send<{ id: string }, { task: Task }>({
+      kind: "task.get",
+      head: { corrId: "", version: "" },
+      data: { id: runId },
+    });
+    task = response.data.task;
+  } catch (error) {
+    if (!isNotFound(error)) throw error;
+  }
+
+  if (task?.state === "acquired" && task.pid === opts.pid) {
+    const lease = { pid: opts.pid, version: task.version };
+    byRun.set(runId, lease);
+    return lease;
+  }
+
+  const response = await opts.network.send<
+    { id: string; version: number; pid: string; ttl: number },
+    TaskCreateResponse
+  >({
+    kind: "task.acquire",
+    head: { corrId: "", version: "" },
+    data: {
+      id: runId,
+      version: task?.version ?? 0,
+      pid: opts.pid,
+      ttl: opts.ttl,
+    },
+  });
+  const lease = { pid: opts.pid, version: response.data.task.version };
+  byRun.set(runId, lease);
+  return lease;
+}
+
+function isOpaqueValue(value: unknown): value is Value {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  if (value instanceof Error) return false;
+  const record = value as Record<string, unknown>;
+  for (const [key, entry] of Object.entries(record)) {
+    if (key === "data") {
+      if (entry !== undefined && typeof entry !== "string") return false;
+      continue;
+    }
+    if (key === "headers") {
+      if (entry === undefined) continue;
+      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+        return false;
+      }
+      for (const header of Object.values(entry)) {
+        if (typeof header !== "string") return false;
+      }
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+async function resolveOriginalFailure(
+  effect: CompensationEffect,
+  opts: CoroutineOptions,
+): Promise<CompensationFailureInput> {
+  if (effect.options.originalFailure !== undefined) {
+    return effect.options.originalFailure;
+  }
+  const childId = effect.options.failureChildId;
+  if (childId !== undefined) {
+    const child = await fetchPromise(childId, opts.network);
+    if (child !== undefined) {
+      return { childId, value: child.value };
+    }
+  }
+  const failure = effect.options.failure;
+  const value = isOpaqueValue(failure)
+    ? failure
+    : opts.codec.encode(
+        failure instanceof Error ? { message: failure.message } : failure,
+      );
+  return {
+    ...(childId !== undefined ? { childId } : {}),
+    value,
+  };
+}
+
+function compensationBatches(
+  actions: readonly CompensationAction[],
+): readonly (readonly CompensationAction[])[] {
+  const sorted = [...actions].sort(
+    (left, right) =>
+      left.order - right.order ||
+      left.declarationIndex - right.declarationIndex,
+  );
+  const batches: CompensationAction[][] = [];
+  const consumed = new Set<string>();
+  for (const action of sorted) {
+    if (consumed.has(action.actionId)) continue;
+    if (action.group !== undefined) {
+      const group = sorted.filter(
+        (candidate) => candidate.group === action.group,
+      );
+      for (const member of group) consumed.add(member.actionId);
+      batches.push(group);
+      continue;
+    }
+    consumed.add(action.actionId);
+    batches.push([action]);
+  }
+  return batches;
+}
+
+function actionCanExecute(action: CompensationAction): boolean {
+  if (action.outcome !== undefined) return false;
+  return action.state === "not_started" || action.state === "in_progress";
+}
+
+function evidenceFor(
+  definition: CompensationActionDefinition,
+  outcome: CompensationActionOutcome,
+  value: unknown,
+  error: unknown,
+): string | undefined {
+  if (typeof definition.evidence === "function") {
+    const observed = definition.evidence({ outcome, value, error });
+    if (observed !== undefined) return observed;
+  } else if (definition.evidence !== undefined) {
+    return definition.evidence;
+  }
+  if (outcome !== "completed" && error instanceof Error) {
+    return error.message;
+  }
+  return undefined;
+}
+
+interface ActionExecutionOutcome {
+  readonly type: "outcome";
+  readonly actionId: string;
+  readonly outcome: CompensationActionOutcome;
+  readonly childId: string;
+  readonly value: Value;
+  readonly evidence?: string;
+  readonly allowedResolutions?: readonly string[];
+}
+
+interface ActionExecutionSuspended {
+  readonly type: "suspended";
+  readonly actionId: string;
+  readonly awaiting: string[];
+}
+
+type ActionExecution = ActionExecutionOutcome | ActionExecutionSuspended;
+
+function settledActionOutcome(
+  child: DurablePromise,
+  action: CompensationAction,
+  definition: CompensationActionDefinition,
+): ActionExecutionOutcome {
+  const unknown = isInterruptedValue(child.value) ||
+    isCompensationUnknownValue(child.value);
+  const outcome: CompensationActionOutcome =
+    child.state === "resolved" ? "completed" : unknown ? "unknown" : "failed";
+  const evidence =
+    outcome === "unknown"
+      ? compensationUnknownEvidence(child.value) ??
+        evidenceFor(definition, outcome, undefined, undefined) ??
+        "effect outcome is unknown"
+      : evidenceFor(definition, outcome, undefined, undefined);
+  return {
+    type: "outcome",
+    actionId: action.actionId,
+    outcome,
+    childId: child.id,
+    value: child.value,
+    ...(evidence !== undefined ? { evidence } : {}),
+    ...(definition.allowedResolutions !== undefined
+      ? { allowedResolutions: definition.allowedResolutions }
+      : {}),
+  };
+}
+
+async function settleCompensationChild(
+  childId: string,
+  state: "resolved" | "rejected",
+  value: Value,
+  opts: CoroutineOptions,
+): Promise<DurablePromise> {
+  const response = await opts.network.send<
+    PromiseSettleData,
+    { promise: DurablePromise }
+  >({
+    kind: "promise.settle",
+    head: { corrId: "", version: "" },
+    data: { id: childId, state, value },
+  });
+  return response.data.promise;
+}
+
+async function executeCompensationAction(
+  action: CompensationAction,
+  definition: CompensationActionDefinition,
+  effect: CompensationEffect,
+  opts: CoroutineOptions,
+): Promise<ActionExecution> {
+  const fnName =
+    definition.fnName ?? (definition.run.name || definition.actionKey);
+  const args = [...(definition.args ?? [])];
+  const createReq: PromiseCreateData = {
+    id: action.compensationChildId,
+    timeoutAt: effect.parentTimeout,
+    param: opts.codec.encode(args),
+    tags: {
+      "workflow:scope": "local",
+      "workflow:branch": effect.runId,
+      "workflow:parent": effect.runId,
+      "workflow:fn": fnName,
+      "workflow:invoke": fnName,
+      "workflow:compensation": "true",
+      "workflow:compensation-action": action.actionId,
+      ...(digestArgs(args) !== undefined
+        ? { [ARGS_TAG]: digestArgs(args)! }
+        : {}),
+    },
+  };
+
+  let child = await fetchPromise(action.compensationChildId, opts.network);
+  const existed = child !== undefined;
+  if (child !== undefined) {
+    assertSameCall(child.id, child, createReq);
+  } else {
+    child = await sendPromiseCreate(createReq, opts);
+  }
+  if (child.state !== "pending") {
+    return settledActionOutcome(child, action, definition);
+  }
+
+  const registered = opts.registry.get(fnName);
+  const idempotent = definition.idempotent ?? registered?.idempotent ?? true;
+  if (existed && !idempotent) {
+    const settled = await settleCompensationChild(
+      child.id,
+      "rejected",
+      interruptedValue(),
+      opts,
+    );
+    return settledActionOutcome(settled, action, definition);
+  }
+
+  const retry = definition.retry ?? registered?.retry ?? new Never();
+  const fn = (registered?.fn ?? definition.run) as (
+    ...args: unknown[]
+  ) => unknown;
+
+  let attempt = 0;
+  while (true) {
+    const delay = retry.nextDelayMs(attempt);
+    if (delay === null) {
+      const error = new Error(
+        `compensation action "${definition.actionKey}" exhausted retry attempts`,
+      );
+      const settled = await settleCompensationChild(
+        child.id,
+        "rejected",
+        opts.codec.encode({ message: error.message }),
+        opts,
+      );
+      return settledActionOutcome(settled, action, definition);
+    }
+    if (delay > 0) await sleep(delay);
+
+    let inputArgs = args;
+    try {
+      inputArgs = validateWorkflowInput(fnName, registered?.validate, args);
+    } catch (error) {
+      if (!(error instanceof WorkflowInputValidationError)) throw error;
+      const settled = await settleCompensationChild(
+        child.id,
+        "rejected",
+        invalidInputFailureValue(error),
+        opts,
+      );
+      return settledActionOutcome(settled, action, definition);
+    }
+
+    try {
+      const { Context } = await import("./context.js");
+      const childCtx = new Context({
+        corrId: child.id,
+        attempt,
+        retryAttempt: attempt,
+        network: opts.network,
+        codec: opts.codec,
+        pid: opts.pid,
+        ttl: opts.ttl,
+        group: opts.group,
+        registry: opts.registry,
+        parentTimeout: effect.parentTimeout,
+        cancellation: opts.cancellation,
+      });
+
+      let value: unknown;
+      if (isGeneratorFunction(fn)) {
+        const childOptions: CoroutineOptions = {
+          ...opts,
+          preload: [],
+        };
+        delete childOptions.preloaded;
+        delete childOptions.taskId;
+        delete childOptions.taskVersion;
+        delete childOptions.observeReplay;
+        const childResult = await runCoroutine(
+          child.id,
+          (fn as GeneratorFn)(childCtx, ...inputArgs),
+          childOptions,
+        );
+        if (childResult.type === "suspended") {
+          return {
+            type: "suspended",
+            actionId: action.actionId,
+            awaiting: childResult.awaiting,
+          };
+        }
+        if (childResult.type === "error") {
+          throw childResult.error;
+        }
+        value = childResult.value;
+      } else {
+        value = await Promise.resolve(fn(childCtx, ...inputArgs));
+      }
+
+      const settled = await settleCompensationChild(
+        child.id,
+        "resolved",
+        opts.codec.encode(value),
+        opts,
+      );
+      return settledActionOutcome(settled, action, definition);
+    } catch (error) {
+      if (error instanceof CompensationActionUnknownError) {
+        const evidence = error.evidence ??
+          (typeof definition.evidence === "string"
+            ? definition.evidence
+            : undefined);
+        const settled = await settleCompensationChild(
+          child.id,
+          "rejected",
+          compensationUnknownValue(evidence),
+          opts,
+        );
+        return settledActionOutcome(settled, action, definition);
+      }
+      if (
+        isUnrecognizedReply(error) ||
+        isReleasable(error) ||
+        error instanceof ValueDecodeError ||
+        isInfrastructureError(error) ||
+        statusOf(error) !== undefined
+      ) {
+        throw error;
+      }
+      const nextAttempt = attempt + 1;
+      if (retry.nextDelayMs(nextAttempt) === null) {
+        const settled = await settleCompensationChild(
+          child.id,
+          "rejected",
+          opts.codec.encode(
+            error instanceof Error ? { message: error.message } : error,
+          ),
+          opts,
+        );
+        return settledActionOutcome(settled, action, definition);
+      }
+      attempt = nextAttempt;
+    }
+  }
+}
+
+function actionReportData(
+  outcome: ActionExecutionOutcome,
+): {
+  outcome: CompensationActionOutcome;
+  evidence?: string;
+  failure?: CompensationFailureInput;
+  allowedResolutions?: readonly string[];
+} {
+  const evidence = outcome.evidence;
+  return {
+    outcome: outcome.outcome,
+    ...(evidence !== undefined ? { evidence } : {}),
+    ...(outcome.outcome !== "completed"
+      ? {
+          failure: {
+            childId: outcome.childId,
+            value: outcome.value,
+          },
+        }
+      : {}),
+    ...(outcome.allowedResolutions !== undefined
+      ? { allowedResolutions: outcome.allowedResolutions }
+      : {}),
+  };
+}
+
+type CompensationExecution =
+  | { readonly type: "done"; readonly result: CompensationRunResult }
+  | { readonly type: "suspended"; readonly awaiting: string[] };
+
+async function executeCompensationEffect(
+  effect: CompensationEffect,
+  opts: CoroutineOptions,
+): Promise<CompensationExecution> {
+  await requireCompensationCapability(opts);
+  const namespace = new CompensationNamespace(opts.network, opts.codec);
+
+  if (opts.replay) {
+    try {
+      return {
+        type: "done",
+        result: compensationRunResult(await namespace.get(effect.runId)),
+      };
+    } catch (error) {
+      if (isNotFound(error)) {
+        throw new ReplayHalt({
+          type: "new-effect",
+          childId: `${effect.runId}/compensation`,
+        });
+      }
+      throw error;
+    }
+  }
+
+  const lease = await resolveCompensationLease(opts, effect.runId);
+  const originalFailure = await resolveOriginalFailure(effect, opts);
+  const begun = await namespace.begin(effect.runId, {
+    pid: lease.pid,
+    version: lease.version,
+    originalFailure,
+    actions: effect.actions.map((action) => ({
+      actionId: action.actionId,
+      targetChildId: action.targetChildId,
+      ...(action.order !== undefined ? { order: action.order } : {}),
+      ...(action.group !== undefined ? { group: action.group } : {}),
+    })),
+  });
+  let record = begun.compensation;
+  let promise = begun.promise;
+  const definitions = new Map(
+    effect.actions.map((action) => [action.actionId, action]),
+  );
+
+  if (record.outcome !== undefined || record.phase === "interrupted") {
+    return { type: "done", result: compensationRunResult({ record, promise, compensation: record }) };
+  }
+
+  for (const batch of compensationBatches(record.actions)) {
+    if (record.outcome !== undefined) break;
+    if (record.intervention?.status === "open") break;
+
+    const executable = batch.filter(actionCanExecute);
+    if (executable.length === 0) continue;
+
+    for (const action of executable) {
+      if (action.state !== "not_started") continue;
+      const started = await namespace.reportAction(effect.runId, {
+        pid: lease.pid,
+        version: lease.version,
+        actionId: action.actionId,
+      });
+      record = started.compensation;
+      promise = started.promise;
+    }
+
+    const executions = await Promise.all(
+      executable.map(async (action): Promise<ActionExecution> => {
+        const definition = definitions.get(action.actionId);
+        if (definition === undefined) {
+          throw new Error(
+            `compensation plan has no action for ${action.actionId}`,
+          );
+        }
+        return executeCompensationAction(action, definition, effect, opts);
+      }),
+    );
+
+    const suspended = executions.filter(
+      (execution): execution is ActionExecutionSuspended =>
+        execution.type === "suspended",
+    );
+    const outcomes = executions.filter(
+      (execution): execution is ActionExecutionOutcome =>
+        execution.type === "outcome",
+    );
+    for (const suspension of suspended) {
+      const waitId = suspension.awaiting[0];
+      const waiting = await namespace.reportAction(effect.runId, {
+        pid: lease.pid,
+        version: lease.version,
+        actionId: suspension.actionId,
+        ...(waitId !== undefined ? { externalWaitId: waitId } : {}),
+        waitReason: "compensation action suspended",
+      });
+      record = waiting.compensation;
+      promise = waiting.promise;
+    }
+    const ordered = [
+      ...outcomes.filter((outcome) => outcome.outcome === "completed"),
+      ...outcomes.filter((outcome) => outcome.outcome === "unknown"),
+      ...outcomes.filter((outcome) => outcome.outcome === "failed"),
+    ];
+    for (const outcome of ordered) {
+      const report = actionReportData(outcome);
+      const reported = await namespace.reportAction(effect.runId, {
+        pid: lease.pid,
+        version: lease.version,
+        actionId: outcome.actionId,
+        ...report,
+      });
+      record = reported.compensation;
+      promise = reported.promise;
+    }
+
+    if (record.outcome !== undefined || record.phase === "interrupted") break;
+    if (record.intervention?.status === "open") break;
+    if (suspended.length > 0) {
+      return {
+        type: "suspended",
+        awaiting: [...new Set(suspended.flatMap((entry) => entry.awaiting))],
+      };
+    }
+  }
+
+  return {
+    type: "done",
+    result: compensationRunResult({ record, promise, compensation: record }),
+  };
 }
 
 function sleep(ms: number): Promise<void> {

@@ -18,6 +18,7 @@ docs can't silently drift into code that no longer compiles.
 | `agent-actor-generations.ts` | `docs/actors.md` §§ Generations replace the infinite loop, Sending |
 | `determinism-values.ts` | `docs/determinism.md` § Safe: recorded values |
 | `booking-workflow.ts` | `docs/workflows.md` § Undoing completed steps |
+| `booking-compensation.ts` | `docs/compensation.md` |
 
 Use Node.js 22 LTS, version 22.7 or newer, for these native TypeScript commands. From the SDK directory, build the package and
 type-check the examples:
@@ -43,6 +44,7 @@ node --experimental-transform-types docs/samples/agent-actor.ts
 node --experimental-transform-types docs/samples/agent-actor-generations.ts
 node --experimental-transform-types docs/samples/determinism-values.ts
 node --experimental-transform-types docs/samples/booking-workflow.ts
+node --experimental-transform-types docs/samples/booking-compensation.ts
 ```
 
 `worker-processOrder.ts` needs a live NATS server (it uses `Worker.connect`,
