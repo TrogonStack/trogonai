@@ -14,16 +14,15 @@ use trogonai_harness_config::{
 use trogonai_harness_session::NativeWritableSession;
 use trogonai_harness_session::child_store::SessionChildCapability;
 use trogonai_harness_session::log::{FailedTailDisposition, Options as SessionLogOptions};
-use trogonai_harness_session::resume::{LegacyImageRepair, WritableResumeError};
+use trogonai_harness_session::resume::WritableResumeError;
 use trogonai_harness_session::runtime::{InvalidContextHistoryStart, RestoredSession, SessionRuntime};
 use trogonai_harness_session::writable::commit::{CheckpointDemand, CommitError};
 use trogonai_harness_session::writable::{SessionHost, SessionStartError};
 use trogonai_harness_session::{
-    DisplayMetadata, DurableHistory, DurableSessionPreferences, DurableSessionState, Event, HeldCommitWait,
-    HistoryTurnCommitted, InvalidSessionListLimit, InvalidSessionListLimitError, LoadState, PreferencesChanged,
-    RecoveryCheckpoint, RecoveryCheckpointSet, ReplacementReason, ResumableSessionContinuation, ResumableSessionPage,
-    ResumeFailure, ResumeOptions, ResumeTarget, SESSION_LIST_MAX_LIMIT, SessionListScope, SessionStore, SessionSummary,
-    list_resumable_search_page, set_indexed_title,
+    DisplayMetadata, DurableHistory, DurableSessionPreferences, DurableSessionState, Event, HistoryTurnCommitted,
+    InvalidSessionListLimit, InvalidSessionListLimitError, LoadState, RecoveryCheckpoint, RecoveryCheckpointSet,
+    ReplacementReason, ResumableSessionContinuation, ResumableSessionPage, ResumeFailure, SESSION_LIST_MAX_LIMIT,
+    SessionListScope, SessionStore, SessionSummary, list_resumable_search_page, set_indexed_title,
 };
 use trogonai_harness_tooling::command_replay::Capture;
 use trogonai_harness_types::ProviderId;
@@ -36,71 +35,6 @@ use crate::input_completion_runtime::{SessionPicker as SessionPickerBehavior, sy
 
 use crate::constants::DEFAULT_RESUME_PAGE_LIMIT;
 use crate::constants::{SESSION_PICKER_CACHE_TTL, SESSION_PICKER_QUERY_CAP};
-
-/// How background tasks are treated while changing the active session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BackgroundSessionPolicy {
-    /// Keep workspace tasks available to the replacement session.
-    CarryForward,
-    /// Stop and forget tasks owned by the old session.
-    StopAndForget,
-}
-
-/// Why a live session transition is being evaluated.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LiveSessionTransitionEvent {
-    /// A replacement session requested a background-task policy.
-    Request(BackgroundSessionPolicy),
-    /// The active turn finished and a deferred policy may apply.
-    Settle,
-}
-
-/// What a live session transition evaluation decided to do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LiveSessionTransitionAction {
-    /// Apply the requested policy immediately.
-    ApplyNow(BackgroundSessionPolicy),
-    /// Cancel the active turn and defer the policy until it settles.
-    CancelAndDefer,
-    /// Apply a policy that was deferred while a turn was processing.
-    ApplyPending(BackgroundSessionPolicy),
-    /// No state change is required.
-    None,
-}
-
-/// The pending policy and action produced by [`decide_live_session_transition`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LiveSessionTransitionDecision {
-    /// The policy waiting for the active turn to finish, if any.
-    pub pending_policy: Option<BackgroundSessionPolicy>,
-    /// The action the caller should take next.
-    pub action: LiveSessionTransitionAction,
-}
-
-/// Decides how a requested session replacement interacts with an active turn.
-#[must_use]
-pub const fn decide_live_session_transition(
-    cooperative: bool,
-    processing: bool,
-    pending_policy: Option<BackgroundSessionPolicy>,
-    event: LiveSessionTransitionEvent,
-) -> LiveSessionTransitionDecision {
-    let (pending_policy, action) = match event {
-        LiveSessionTransitionEvent::Request(policy) if !cooperative || !processing => {
-            (None, LiveSessionTransitionAction::ApplyNow(policy))
-        }
-        LiveSessionTransitionEvent::Request(policy) if pending_policy.is_none() => {
-            (Some(policy), LiveSessionTransitionAction::CancelAndDefer)
-        }
-        LiveSessionTransitionEvent::Request(policy) => (Some(policy), LiveSessionTransitionAction::None),
-        LiveSessionTransitionEvent::Settle if processing => (pending_policy, LiveSessionTransitionAction::None),
-        LiveSessionTransitionEvent::Settle => match pending_policy {
-            Some(policy) => (None, LiveSessionTransitionAction::ApplyPending(policy)),
-            None => (None, LiveSessionTransitionAction::None),
-        },
-    };
-    LiveSessionTransitionDecision { pending_policy, action }
-}
 
 /// Whether a history turn reached memory and any configured durable store.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -540,7 +474,7 @@ pub struct CancelledCommandRuntime {
 
 impl CancelledCommandRuntime {
     /// Enriches the matching interrupted command turn with durable replay data.
-    pub async fn enrich_interrupted_turn(&mut self, mut turn: HistoryTurn) -> HistoryTurn {
+    pub(crate) async fn enrich_interrupted_turn(&mut self, mut turn: HistoryTurn) -> HistoryTurn {
         let Some(mut pending) = self.pending.take() else {
             return turn;
         };
@@ -585,7 +519,6 @@ pub struct PersistenceState<H> {
     process_model_override: Option<ModelId>,
     degraded_warning_emitted: bool,
     resume_handoff_intent: ResumeHandoffIntent,
-    pending_live_session_policy: Option<BackgroundSessionPolicy>,
     shutdown_failure: Option<String>,
     cancelled_commands: CancelledCommandRuntime,
     session_title: Option<String>,
@@ -619,7 +552,6 @@ impl<H> Default for PersistenceState<H> {
             process_model_override: Default::default(),
             degraded_warning_emitted: Default::default(),
             resume_handoff_intent: Default::default(),
-            pending_live_session_policy: Default::default(),
             shutdown_failure: Default::default(),
             cancelled_commands: Default::default(),
             session_title: Default::default(),
@@ -648,7 +580,6 @@ impl<H> std::fmt::Debug for PersistenceState<H> {
             .field("process_model_override", &self.process_model_override)
             .field("degraded_warning_emitted", &self.degraded_warning_emitted)
             .field("resume_handoff_intent", &self.resume_handoff_intent)
-            .field("pending_live_session_policy", &self.pending_live_session_policy)
             .field("shutdown_failure", &self.shutdown_failure)
             .field("cancelled_commands", &self.cancelled_commands)
             .field("session_title", &self.session_title)
@@ -668,27 +599,6 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
         self.store.as_ref()
     }
 
-    /// Resumes a native session and installs it only after loading succeeds.
-    ///
-    /// Keeping the current writable until the requested session is ready
-    /// prevents a failed resume from destroying the active session.
-    pub async fn resume_native_session(
-        &mut self,
-        target: &ResumeTarget,
-        options: &ResumeOptions,
-        images: &dyn LegacyImageRepair,
-        wait: &HeldCommitWait,
-        host: &SessionHost<'_>,
-    ) -> Result<(), NativeSessionError> {
-        let store = self.store.as_ref().ok_or(NativeSessionError::StoreUnavailable)?;
-        let writable = store
-            .resume_target_for_write(target, options, images, wait, host)
-            .await?;
-        self.session_preferences = Some(writable.state().preferences.clone());
-        self.writable = Some(NativeWritableSession::from_conversation(writable));
-        Ok(())
-    }
-
     /// Replaces the writable session, returning the previous owner.
     pub fn replace_writable(&mut self, writable: Option<NativeWritableSession>) -> Option<NativeWritableSession> {
         std::mem::replace(&mut self.writable, writable)
@@ -703,26 +613,6 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
     /// Writable native session currently owned by the application.
     pub fn writable_mut(&mut self) -> Option<&mut NativeWritableSession> {
         self.writable.as_mut()
-    }
-
-    /// Retries an unresolved native tail against a current whole-state snapshot.
-    pub async fn converge_degraded_tail(
-        &mut self,
-        current_state: DurableSessionState,
-        options: &SessionLogOptions,
-        host: &SessionHost<'_>,
-    ) -> Result<(), NativeSessionError> {
-        let Some(writable) = self.writable.as_mut() else {
-            return Ok(());
-        };
-        if writable.degraded_tail().is_none() {
-            return Ok(());
-        }
-        writable
-            .retry_degraded_with_state_replacement(current_state, options, host)
-            .await?;
-        self.degraded_warning_emitted = false;
-        Ok(())
     }
 
     /// Settles, checkpoints, and releases the native writable session.
@@ -773,13 +663,6 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
             settlement_error: settlement.err(),
             checkpoint_error,
         }
-    }
-
-    /// Loads and owns one host-backed session.
-    pub fn load_host_session(&mut self, id: &SessionId) -> Result<bool, HostSessionStoreError> {
-        let store = self.host_store.as_ref().ok_or(HostSessionStoreError::Unavailable)?;
-        self.host_session = store.load(id)?;
-        Ok(self.host_session.is_some())
     }
 
     /// Installs one host snapshot and its matching compare-and-swap revision.
@@ -1233,58 +1116,6 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
         Ok(patch.user_settings_patch())
     }
 
-    /// Appends the live preference change to the writable event log.
-    ///
-    /// A degraded tail is converged first so the new event never writes past an unresolved
-    /// boundary.
-    pub async fn append_writable_preference_event(
-        &mut self,
-        patch: &SessionPreferencePatch,
-        timestamp: UnixMillis,
-        current_state: DurableSessionState,
-        options: &SessionLogOptions,
-        host: &SessionHost<'_>,
-    ) -> Result<(), PreferenceSessionError> {
-        let Some(writable) = self.writable.as_mut() else {
-            return Ok(());
-        };
-        if writable.degraded_tail().is_some() {
-            writable
-                .retry_degraded_with_state_replacement(current_state, options, host)
-                .await
-                .map_err(|_| PreferenceSessionError::WritableSession)?;
-            self.degraded_warning_emitted = false;
-        }
-        writable
-            .append_event(
-                Event::PreferencesChanged(PreferencesChanged {
-                    provider: None,
-                    service_tier: None,
-                    model: patch.model.as_ref().map(|model| model.model_id().clone()),
-                    effort: patch.effort.clone(),
-                    fast_mode: patch.fast_mode,
-                }),
-                timestamp,
-                FailedTailDisposition::RetryExpectedTail,
-                options,
-                host,
-            )
-            .await
-            .map(|_| ())
-            .map_err(|_| {
-                self.degraded_warning_emitted = true;
-                PreferenceSessionError::WritableSession
-            })
-    }
-
-    /// Applies a successfully committed patch to workspace defaults.
-    pub fn apply_committed_workspace_preferences(
-        &mut self,
-        patch: &SessionPreferencePatch,
-    ) -> Result<(), PreferencePatchError> {
-        apply_preference_patch(&mut self.workspace_preferences, patch)
-    }
-
     /// Whether the persistence warning has already been shown.
     #[must_use]
     pub const fn degraded_warning_emitted(&self) -> bool {
@@ -1306,24 +1137,6 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
         let intent = self.resume_handoff_intent;
         self.resume_handoff_intent = ResumeHandoffIntent::None;
         intent
-    }
-
-    /// Applies one live-session transition decision to persistence state.
-    pub fn apply_live_session_transition(
-        &mut self,
-        cooperative: bool,
-        processing: bool,
-        event: LiveSessionTransitionEvent,
-    ) -> LiveSessionTransitionAction {
-        let decision = decide_live_session_transition(cooperative, processing, self.pending_live_session_policy, event);
-        self.pending_live_session_policy = decision.pending_policy;
-        decision.action
-    }
-
-    /// Pending background-task policy waiting for the active turn to finish.
-    #[must_use]
-    pub const fn pending_live_session_policy(&self) -> Option<BackgroundSessionPolicy> {
-        self.pending_live_session_policy
     }
 
     /// Records a shutdown failure after handoff preparation.

@@ -15,15 +15,15 @@ use trogonai_harness_types::{
 };
 
 use crate::WRITE_CANNOT_FAIL;
-use crate::report::is_reportable_model;
+use crate::event::is_reportable_model;
 
 /// What was stored is not an account of a generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("what was stored is not an account of a generation")]
-pub struct MalformedRecordError;
+pub(crate) struct MalformedRecordError;
 
 /// Appends one record in the shape the profile ledger stores it in.
-pub fn write(out: &mut String, record: &GenerationRecord) {
+pub(crate) fn write(out: &mut String, record: &GenerationRecord) {
     out.push_str("{\"id\":");
     push_json_string(out, record.id.as_str());
     write!(out, ",\"created_at_ms\":{},\"model\":", record.created_at.as_millis()).expect(WRITE_CANNOT_FAIL);
@@ -60,7 +60,7 @@ pub fn write(out: &mut String, record: &GenerationRecord) {
 /// Answers [`MalformedRecordError`] when the object is not the stored shape, when a
 /// count is not a count, or when the parts do not fit inside the totals that
 /// were written down for them.
-pub fn parse(value: &Value) -> Result<GenerationRecord, MalformedRecordError> {
+pub(crate) fn parse(value: &Value) -> Result<GenerationRecord, MalformedRecordError> {
     let Value::Object(fields) = value else {
         return Err(MalformedRecordError);
     };

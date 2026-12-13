@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -10,7 +9,6 @@ use trogonai_harness_host::memory::{FixedClock, FixedTimer};
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::{CancelToken, Clock, Entropy, Mode, Timer};
-use trogonai_harness_images::snapshot::SnapshotUnavailableError;
 use trogonai_harness_session::layout::WorkspaceRoot;
 use trogonai_harness_session::log::{Boundary, CrashPoints, InterruptedError};
 use trogonai_harness_session::log_markers::OpenMode;
@@ -78,15 +76,6 @@ impl NativeHarness {
             tracer: &self.tracer,
         }
     }
-
-    fn wait(&self) -> HeldCommitWait {
-        HeldCommitWait {
-            within: Duration::from_secs(2),
-            clock: Arc::clone(&self.clock),
-            timer: Arc::clone(&self.timer),
-            cancel: self.cancel.clone(),
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -97,21 +86,6 @@ impl MigrationSettings for NativeSettings {
     async fn for_workspace(&self, _workspace_root: &WorkspaceRoot) -> DurableSessionPreferences {
         preferences("model")
     }
-}
-
-struct NoImageRepair;
-
-#[async_trait::async_trait(?Send)]
-impl LegacyImageRepair for NoImageRepair {
-    async fn capture(
-        &self,
-        _images_dir: &Path,
-        _attachment: &ImageAttachment,
-    ) -> Result<ImageAttachment, SnapshotUnavailableError> {
-        Err(SnapshotUnavailableError)
-    }
-
-    async fn discard(&self, _path: &str) {}
 }
 
 impl HostSessionStore for MemoryHostSessionStore {
@@ -373,10 +347,6 @@ fn runtime_preferences_change_before_workspace_defaults_are_committed() {
     assert_eq!(persistence.session_preferences().unwrap().model.as_str(), "changed");
     assert_eq!(persistence.workspace_preferences().unwrap().model.as_str(), "initial");
     assert_eq!(user_patch.model_preference.unwrap().model.as_str(), "changed");
-    persistence
-        .apply_committed_workspace_preferences(&patch)
-        .expect("workspace preferences");
-    assert_eq!(persistence.workspace_preferences().unwrap().model.as_str(), "changed");
 }
 
 #[test]
@@ -451,18 +421,13 @@ fn a_host_commit_uses_the_loaded_revision_and_installs_the_next_one() {
         revision: b"first".to_vec(),
     };
     let store = Rc::new(MemoryHostSessionStore {
-        loaded: RefCell::new(Some(first)),
         next_revision: RefCell::new(b"second".to_vec()),
         ..MemoryHostSessionStore::default()
     });
     let mut persistence = Persistence::default();
     persistence.install_host_store(store.clone());
+    persistence.install_loaded_host_session(first);
 
-    assert!(
-        persistence
-            .load_host_session(&SessionId::new("host-session").unwrap())
-            .unwrap()
-    );
     persistence.commit_host_session().unwrap();
 
     assert_eq!(*store.committed_revisions.borrow(), vec![Some(b"first".to_vec())]);
@@ -530,92 +495,12 @@ fn a_fresh_host_commit_has_no_expected_revision() {
 }
 
 #[test]
-fn writable_preference_append_changes_the_replayable_session_state() {
-    let harness = NativeHarness::new();
-    let mut persistence = Persistence::default();
-    persistence.install_store(native_store());
-    start_native(&mut persistence, durable_session("preferences"), &harness.host());
-    let patch = SessionPreferencePatch {
-        model: Some(settings_model("changed")),
-        effort: Some("high".parse().unwrap()),
-        fast_mode: Some(true),
-    };
-
-    futures_executor::block_on(persistence.append_writable_preference_event(
-        &patch,
-        UnixMillis::new(2),
-        persistence.writable().unwrap().state().clone(),
-        &SessionLogOptions::default(),
-        &harness.host(),
-    ))
-    .expect("preference event commits");
-
-    let persisted = &persistence.writable().unwrap().state().preferences;
-    assert_eq!(persisted.model.as_str(), "changed");
-    assert_eq!(persisted.effort, "high".parse().unwrap());
-    assert!(persisted.fast_mode);
-}
-
-#[test]
-fn degraded_preference_tail_converges_before_the_next_write() {
-    let harness = NativeHarness::new();
-    let mut persistence = Persistence::default();
-    persistence.install_store(native_store());
-    start_native(&mut persistence, durable_session("degraded"), &harness.host());
-    let stopping = SessionLogOptions {
-        crash_points: Arc::new(StopsAt(Boundary::AfterEventSync)),
-        ..SessionLogOptions::default()
-    };
-    let state = persistence.writable().unwrap().state().clone();
-
-    let refused = futures_executor::block_on(persistence.append_writable_preference_event(
-        &SessionPreferencePatch {
-            fast_mode: Some(true),
-            ..SessionPreferencePatch::default()
-        },
-        UnixMillis::new(2),
-        state,
-        &stopping,
-        &harness.host(),
-    ));
-
-    assert_eq!(refused, Err(PreferenceSessionError::WritableSession));
-    assert!(persistence.writable().unwrap().degraded_tail().is_some());
-    assert!(persistence.degraded_warning_emitted());
-
-    let mut current = persistence.writable().unwrap().state().clone();
-    current.preferences.fast_mode = true;
-    futures_executor::block_on(persistence.converge_degraded_tail(
-        current,
-        &SessionLogOptions::default(),
-        &harness.host(),
-    ))
-    .expect("degraded tail converges");
-
-    assert!(persistence.writable().unwrap().degraded_tail().is_none());
-    assert!(!persistence.degraded_warning_emitted());
-    assert!(persistence.writable().unwrap().state().preferences.fast_mode);
-}
-
-#[test]
-fn native_close_handoff_can_be_resumed_by_the_same_persistence() {
+fn native_close_hands_off_the_session_it_released() {
     let harness = NativeHarness::new();
     let mut persistence = Persistence::default();
     persistence.install_store(native_store());
     start_native(&mut persistence, durable_session("resume-me"), &harness.host());
-    let state = persistence.writable().unwrap().state().clone();
-    futures_executor::block_on(persistence.append_writable_preference_event(
-        &SessionPreferencePatch {
-            fast_mode: Some(true),
-            ..SessionPreferencePatch::default()
-        },
-        UnixMillis::new(2),
-        state,
-        &SessionLogOptions::default(),
-        &harness.host(),
-    ))
-    .unwrap();
-    persistence.request_resume_handoff();
+    persistence.request_upgrade_resume_handoff();
     let state = persistence.writable().unwrap().state().clone();
 
     let closed = futures_executor::block_on(persistence.close_native_session(
@@ -631,20 +516,6 @@ fn native_close_handoff_can_be_resumed_by_the_same_persistence() {
         Some(&SessionId::new("resume-me").unwrap())
     );
     assert!(persistence.writable().is_none());
-
-    futures_executor::block_on(persistence.resume_native_session(
-        &ResumeTarget::Id(SessionId::new("resume-me").unwrap()),
-        &ResumeOptions::default(),
-        &NoImageRepair,
-        &harness.wait(),
-        &harness.host(),
-    ))
-    .expect("closed session resumes");
-    assert_eq!(
-        persistence.active_session_id().map(SessionId::as_str),
-        Some("resume-me")
-    );
-    assert!(persistence.writable().unwrap().state().preferences.fast_mode);
 }
 
 #[test]
@@ -1291,108 +1162,6 @@ fn host_commit_failure_rolls_back_staged_state_and_live_history() {
     assert!(runtime.history().is_empty());
     assert!(persistence.host_session.as_ref().unwrap().state.history.is_empty());
     assert_eq!(persistence.cached_session_title(), None);
-}
-
-#[test]
-fn live_session_transition_defers_only_active_cooperative_requests() {
-    let cases = [
-        (
-            false,
-            true,
-            None,
-            LiveSessionTransitionEvent::Request(BackgroundSessionPolicy::CarryForward),
-            LiveSessionTransitionDecision {
-                pending_policy: None,
-                action: LiveSessionTransitionAction::ApplyNow(BackgroundSessionPolicy::CarryForward),
-            },
-        ),
-        (
-            true,
-            false,
-            None,
-            LiveSessionTransitionEvent::Request(BackgroundSessionPolicy::StopAndForget),
-            LiveSessionTransitionDecision {
-                pending_policy: None,
-                action: LiveSessionTransitionAction::ApplyNow(BackgroundSessionPolicy::StopAndForget),
-            },
-        ),
-        (
-            true,
-            true,
-            None,
-            LiveSessionTransitionEvent::Request(BackgroundSessionPolicy::CarryForward),
-            LiveSessionTransitionDecision {
-                pending_policy: Some(BackgroundSessionPolicy::CarryForward),
-                action: LiveSessionTransitionAction::CancelAndDefer,
-            },
-        ),
-        (
-            true,
-            true,
-            Some(BackgroundSessionPolicy::CarryForward),
-            LiveSessionTransitionEvent::Request(BackgroundSessionPolicy::StopAndForget),
-            LiveSessionTransitionDecision {
-                pending_policy: Some(BackgroundSessionPolicy::StopAndForget),
-                action: LiveSessionTransitionAction::None,
-            },
-        ),
-        (
-            true,
-            true,
-            Some(BackgroundSessionPolicy::StopAndForget),
-            LiveSessionTransitionEvent::Settle,
-            LiveSessionTransitionDecision {
-                pending_policy: Some(BackgroundSessionPolicy::StopAndForget),
-                action: LiveSessionTransitionAction::None,
-            },
-        ),
-        (
-            true,
-            false,
-            Some(BackgroundSessionPolicy::StopAndForget),
-            LiveSessionTransitionEvent::Settle,
-            LiveSessionTransitionDecision {
-                pending_policy: None,
-                action: LiveSessionTransitionAction::ApplyPending(BackgroundSessionPolicy::StopAndForget),
-            },
-        ),
-        (
-            true,
-            false,
-            None,
-            LiveSessionTransitionEvent::Settle,
-            LiveSessionTransitionDecision {
-                pending_policy: None,
-                action: LiveSessionTransitionAction::None,
-            },
-        ),
-    ];
-
-    for (cooperative, processing, pending, event, expected) in cases {
-        assert_eq!(
-            decide_live_session_transition(cooperative, processing, pending, event),
-            expected
-        );
-    }
-
-    let mut persistence = Persistence::default();
-    assert_eq!(
-        persistence.apply_live_session_transition(
-            true,
-            true,
-            LiveSessionTransitionEvent::Request(BackgroundSessionPolicy::CarryForward),
-        ),
-        LiveSessionTransitionAction::CancelAndDefer
-    );
-    assert_eq!(
-        persistence.pending_live_session_policy(),
-        Some(BackgroundSessionPolicy::CarryForward)
-    );
-    assert_eq!(
-        persistence.apply_live_session_transition(true, false, LiveSessionTransitionEvent::Settle),
-        LiveSessionTransitionAction::ApplyPending(BackgroundSessionPolicy::CarryForward)
-    );
-    assert_eq!(persistence.pending_live_session_policy(), None);
 }
 
 #[test]
