@@ -1009,6 +1009,35 @@ fn an_empty_answer_after_a_narrated_tool_step_is_asked_what_it_did() {
     assert_asked_what_it_did(&rig, &provider);
 }
 
+/// A tool step whose note before the call came back as a progress-update
+/// thinking block, as Claude Opus 5.5 writes it, with no text of its own.
+fn tool_step_narrated_in_thinking() -> Vec<StreamEvent> {
+    let mut step = vec![StreamEvent::Reasoning("Reading the file next.".to_owned())];
+    step.extend(narrated_provider_step(None));
+    step
+}
+
+#[test]
+fn an_answer_after_a_tool_step_narrated_in_thinking_settles_without_asking() {
+    let rig = Rig::new();
+    let provider = Finishing::with(vec![
+        tool_step_narrated_in_thinking(),
+        vec![finished(Some(ACCOUNT), FinishReason::Stop)],
+    ]);
+
+    run_offering_tools(&rig, &a_config(), &provider);
+
+    assert_eq!(provider.requests.lock().unwrap().len(), 2, "nothing is asked");
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+}
+
+#[test]
+fn an_empty_answer_after_a_tool_step_narrated_in_thinking_is_asked_what_it_did() {
+    let (rig, provider) = ending_empty_after(tool_step_narrated_in_thinking());
+
+    assert_asked_what_it_did(&rig, &provider);
+}
+
 #[test]
 fn an_empty_answer_on_the_last_step_completes_without_asking_what_it_did() {
     let rig = Rig::new();
