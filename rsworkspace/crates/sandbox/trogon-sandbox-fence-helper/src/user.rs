@@ -576,7 +576,7 @@ pub fn apply_logon_denials(group_sid: &str) -> Result<()> {
 /// entries linger in the policy database otherwise). Best-effort.
 pub fn remove_logon_denials(group_sid: &str) -> Result<()> {
     let psid = sid::LocalPsid::from_string(group_sid)?;
-    with_lsa_rights(|policy, rights| unsafe { LsaRemoveAccountRights(policy, psid.as_psid(), false, Some(rights)) })
+    with_lsa_rights(|policy, rights| unsafe { LsaRemoveAccountRights(policy, psid.as_psid(), 0, Some(rights)) })
         .context("LsaRemoveAccountRights")
 }
 
