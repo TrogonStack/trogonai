@@ -25,7 +25,8 @@ use crate::tool_role::{
     ToolRoleCall, ToolRolePre, ToolRoleState, ToolRoleWorld, load_tool_component, load_tool_component_embedded,
 };
 use crate::workspace_files::{
-    MutationKind, MutationPreview, WorkspaceFileError, WorkspaceFileLimits, relative_components,
+    MutationKind, MutationPreview, WorkspaceFileError, WorkspaceFileLimits, WorkspaceFiles, on_blocking_pool,
+    relative_components,
 };
 use crate::{EmbeddedComponent, HostToolCallContext, NetworkGrant, ResourceBudget, RoleLoadError, engine};
 
@@ -567,7 +568,7 @@ impl NativeToolRoles {
 
     async fn call_recording(
         &self,
-        request: RoleCallRequest,
+        mut request: RoleCallRequest,
         context: HostToolCallContext,
         approval: Option<Arc<ComponentMutationApproval>>,
         sent: Option<crate::http_service::SentRequests>,
@@ -617,36 +618,19 @@ impl NativeToolRoles {
                 state.http.set_sent(sent);
             }
         }
-        let mut workspaces = match &self.authority.workspace {
-            Some(root) => {
-                state.files.admit(WORKSPACE_ID, root).map_err(|error| match error {
-                    // A call cancelled while its root was opening was
-                    // stopped, not refused: it answers as cancelled.
-                    WorkspaceFileError::Cancelled => RoleCallError::Cancelled,
-                    _ => RoleCallError::Unavailable,
-                })?;
-                vec![WORKSPACE_ID.to_owned()]
-            }
-            None => Vec::new(),
-        };
-        // Only a read or search role is lent an approved external target, and
-        // only the one object the core judged: it is read through the
-        // resource the core held, never by opening its path again. A read
-        // role reaches that file or that one directory level; a search role
-        // searches that file, or that directory and what lies below it.
-        if let Some(approved) = &request.approved_read
-            && self.authority.workspace.is_some()
-        {
-            let admitted = match world {
-                ToolRoleWorld::WorkspaceRead => Some(state.files.admit_target(EXTERNAL_TARGET_ID, approved)),
-                ToolRoleWorld::Search => Some(state.files.admit_search_target(EXTERNAL_TARGET_ID, approved)),
-                _ => None,
-            };
-            if let Some(admitted) = admitted {
-                admitted.map_err(|_| RoleCallError::Denied)?;
-                workspaces.push(EXTERNAL_TARGET_ID.to_owned());
-            }
-        }
+        // Admission opens the root and checks a lent target's identity
+        // through the host tree, which may block the thread it runs on. This
+        // worker serves every call in flight on one thread, so admission runs
+        // on the blocking pool and the state comes back with its grants.
+        let workspace = self.authority.workspace.clone();
+        let approved_read = request.approved_read.take();
+        let (mut state, admitted) = on_blocking_pool(move || {
+            let admitted = admit_call(&mut state.files, workspace.as_deref(), approved_read.as_ref(), world);
+            (state, admitted)
+        })
+        .await
+        .ok_or(RoleCallError::Unavailable)?;
+        let workspaces = admitted?;
         if world == ToolRoleWorld::Search {
             state.files.set_search_home(request.home.clone());
             state.files.set_search_judge(request.read_judge.clone());
@@ -687,6 +671,47 @@ impl NativeToolRoles {
         }
         run.outcome.map_err(|error| RoleCallError::Role(Box::new(error)))
     }
+}
+
+/// Admits the workspace root and any read target lent to a call into `files`,
+/// answering the ids the guest may name.
+fn admit_call(
+    files: &mut WorkspaceFiles,
+    workspace: Option<&Path>,
+    approved_read: Option<&ApprovedReadTarget>,
+    world: ToolRoleWorld,
+) -> Result<Vec<String>, RoleCallError> {
+    let mut workspaces = match workspace {
+        Some(root) => {
+            files.admit(WORKSPACE_ID, root).map_err(|error| match error {
+                // A call cancelled while its root was opening was
+                // stopped, not refused: it answers as cancelled.
+                WorkspaceFileError::Cancelled => RoleCallError::Cancelled,
+                _ => RoleCallError::Unavailable,
+            })?;
+            vec![WORKSPACE_ID.to_owned()]
+        }
+        None => Vec::new(),
+    };
+    // Only a read or search role is lent an approved external target, and
+    // only the one object the core judged: it is read through the
+    // resource the core held, never by opening its path again. A read
+    // role reaches that file or that one directory level; a search role
+    // searches that file, or that directory and what lies below it.
+    if let Some(approved) = approved_read
+        && workspace.is_some()
+    {
+        let admitted = match world {
+            ToolRoleWorld::WorkspaceRead => Some(files.admit_target(EXTERNAL_TARGET_ID, approved)),
+            ToolRoleWorld::Search => Some(files.admit_search_target(EXTERNAL_TARGET_ID, approved)),
+            _ => None,
+        };
+        if let Some(admitted) = admitted {
+            admitted.map_err(|_| RoleCallError::Denied)?;
+            workspaces.push(EXTERNAL_TARGET_ID.to_owned());
+        }
+    }
+    Ok(workspaces)
 }
 
 /// Policy for a process: only the shell command the approved call names.
