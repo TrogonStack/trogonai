@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 
 SEALED = Path(__file__).resolve().parents[2] / "tasks/harness/sealed"
+DRIVERS = Path(__file__).resolve().parents[4] / "experiments/harness-benchmarks"
 MISSING = shutil.which("ssh-agent") is None or (sys.platform != "darwin" and shutil.which("bwrap") is None)
 
 
@@ -92,10 +93,42 @@ class Sealed(unittest.TestCase):
         self.assertEqual(wrapper.wait(timeout=20), 7 if sys.platform == "darwin" else 143)
 
     def test_a_token_or_a_variable_the_seal_sets_cannot_be_passed_back_in(self) -> None:
-        for name in ("GH_TOKEN", "HOME", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"):
+        for name in ("GH_TOKEN", "HOME", "HARNESS_SEALED", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"):
             with self.subTest(name=name):
                 run = self.sealed("--pass-env", name, "--", "true", **{name: os.environ.get(name, "1")})
                 self.assertEqual(run.returncode, 2, run.stderr)
+
+    def test_a_system_git_helper_the_seal_cannot_block_is_refused(self) -> None:
+        git = self.dir / "git"
+        for helper, code in (("!token-printer", 2), ("store", 0), ("", 0)):
+            with self.subTest(helper=helper):
+                git.write_text(f"#!/bin/sh\necho 'credential.helper {helper}'\n")
+                git.chmod(0o755)
+                run = self.sealed("--", "true", PATH=f"{self.dir}{os.pathsep}{os.environ['PATH']}")
+                self.assertEqual(run.returncode, code, run.stderr)
+
+    def test_a_driver_enters_the_seal_and_reads_a_masked_profile_from_the_copy(self) -> None:
+        config = self.dir / "config"
+        config.mkdir()
+        profile = config / "settings.json"
+        profile.write_text('{"provider": "p", "providers": {"p": {"auth": {"env": "PILOT_KEY"}}}}')
+        driver = self.dir / "driver.py"
+        driver.write_text(
+            f"import os, sys\nfrom pathlib import Path\nsys.path.insert(0, {str(DRIVERS)!r})\n"
+            "import sealed\nread = sealed.enter(settings=Path(sys.argv[1]))\n"
+            "print(os.environ['HARNESS_SEALED'], os.environ.get('PILOT_KEY'), os.environ.get('OTHER'),"
+            " read != Path(sys.argv[1]), read.read_text() == sys.argv[2])\n"
+        )
+        env = {name: value for name, value in os.environ.items() if name != "HARNESS_SEALED"}
+        run = subprocess.run(
+            [sys.executable, str(driver), str(profile), profile.read_text()],
+            cwd=self.dir,
+            env=env | {"GH_CONFIG_DIR": str(config), "PILOT_KEY": "key", "OTHER": "left-behind"},
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        self.assertEqual(run.stdout.strip(), "1 key None True True", run.stderr)
 
     def test_the_command_runs_only_when_every_mcp_server_is_ready(self) -> None:
         config = self.dir / "mcp.json"

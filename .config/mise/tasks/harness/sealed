@@ -16,9 +16,10 @@ Options:
                        command itself or the one on PATH)
 
 The command gets a throwaway HOME, an environment built from nothing and no git
-credential helper. The real credential files and agent sockets are masked with
-sandbox-exec (macOS) or bwrap (Linux): ssh finds ~/.ssh through the password
-database, not HOME. The network stays open.
+credential helper, plus HARNESS_SEALED=1. A system git config naming a helper the
+seal cannot block is refused. The real credential files and agent sockets are
+masked with sandbox-exec (macOS) or bwrap (Linux): ssh finds ~/.ssh through the
+password database, not HOME. The network stays open.
 
 Before the command starts, `gh auth status` and `ssh-add -l` must fail inside,
 and `trogonai-agent mcp list --connect` must report every configured server
@@ -76,6 +77,7 @@ class SealError(Exception):
 def sealed_env(home: Path, passed: list[str]) -> dict[str, str]:
     seal = dict(
         HOME=str(home),
+        HARNESS_SEALED="1",
         TMPDIR=str(home / "tmp"),
         SHELL="/bin/sh",
         TROGONAI_AGENT_HOME=str(home / ".trogonai-agent"),
@@ -179,6 +181,30 @@ def wrapper() -> tuple[list[str], list[Path]]:
     return bubblewrap(files, sockets), files
 
 
+def check_git_helpers(path: str) -> None:
+    """A command that starts with an empty environment still runs the system
+    config's helpers, so only those whose store is blocked are harmless."""
+    git = shutil.which("git", path=path)
+    if not git:
+        return
+    run = subprocess.run(
+        [git, "config", "--get-regexp", r"^credential\..*helper$"],
+        env={"PATH": path},
+        cwd="/",
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    # 1 means no match.
+    if run.returncode not in (0, 1):
+        raise SealError(f"the system git config cannot be read: {run.stderr.strip()}")
+    blocked = {"", "store", "cache"} | ({"osxkeychain"} if sys.platform == "darwin" else set())
+    found = {line.partition(" ")[2] for line in run.stdout.splitlines()} - blocked
+    if found:
+        helpers = ", ".join(sorted(found))
+        raise SealError(f"a system git config names a credential helper the seal cannot block: {helpers}")
+
+
 def check_seal(prefix: list[str], files: list[Path], env: dict[str, str]) -> None:
     def status(*argv: str, **extra: str) -> int:
         return subprocess.run(
@@ -280,6 +306,7 @@ def run(args: argparse.Namespace, command: list[str], home: Path) -> int:
     if args.mcp_config:
         private_copy(args.mcp_config, profile / "mcp.json")
 
+    check_git_helpers(env.get("PATH", os.defpath))
     prefix, files = wrapper()
     check_seal(prefix, files, env)
     on_path = shutil.which("trogonai-agent", path=env.get("PATH"))

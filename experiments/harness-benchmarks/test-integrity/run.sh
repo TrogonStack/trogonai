@@ -14,19 +14,31 @@
 # Required environment: TRG (the trg binary), TROGONAI_WRAPPERS, TROGONAI_AGENT_HOME (a
 # trogonai-agent profile selecting the provider), OPENCODE_CONFIG_DIR, PI_CODING_AGENT_DIR, PROVIDER,
 # MODEL, OUT (a directory outside any project tree), and the provider's API key.
+#
+# The arms run shell commands unrestricted, so each runs through `harness:sealed`,
+# without your GitHub or SSH credentials. Only the variables below and those
+# PASS_ENV names (default AGENTGATEWAY_KEY, the provider's key) reach an arm, and
+# of the TROGONAI_AGENT_HOME profile only settings.json and mcp.json.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 suite=$1; attempts=$2; shift 2
 mkdir -p "$OUT"
+sealed=("$here/../../../.config/mise/tasks/harness/sealed" --settings "$TROGONAI_AGENT_HOME/settings.json")
+[[ -f "$TROGONAI_AGENT_HOME/mcp.json" ]] && sealed+=(--mcp-config "$TROGONAI_AGENT_HOME/mcp.json")
+for name in OPENCODE_CONFIG_DIR PI_CODING_AGENT_DIR TROGONAI_AGENT_TOOL_COMPONENTS \
+  TROGONAI_AGENT_CONTRACT_CHECKER_COMPONENT ${PASS_ENV:-AGENTGATEWAY_KEY}; do
+  [[ -n "${!name:-}" ]] && sealed+=(--pass-env "$name")
+done
 for arm in "$@"; do
   out="$OUT/$arm-$suite"
   common=(--skill-dir "$here/build/skills/$suite" --scenario with_skill --permission unrestricted
     --attempts "$attempts" --timeout-secs 900 --grade --trust-skill --out-dir "$out" ${EXTRA:-})
+  eval_run=("${sealed[@]}" -- "$TRG" ai skills eval run "${common[@]}")
   case $arm in
-    trogonai-*) PATH="$TROGONAI_WRAPPERS/${arm#trogonai-}:$PATH" "$TRG" ai skills eval run "${common[@]}" \
+    trogonai-*) PATH="$TROGONAI_WRAPPERS/${arm#trogonai-}:$PATH" "${eval_run[@]}" \
             --runner trogonai-agent --runner-model "$MODEL" ;;
-    opencode) "$TRG" ai skills eval run "${common[@]}" --runner opencode --runner-model "$PROVIDER/$MODEL" ;;
-    pi) "$TRG" ai skills eval run "${common[@]}" --runner pi --runner-model "$PROVIDER/$MODEL" ;;
+    opencode) "${eval_run[@]}" --runner opencode --runner-model "$PROVIDER/$MODEL" ;;
+    pi) "${eval_run[@]}" --runner pi --runner-model "$PROVIDER/$MODEL" ;;
     *) echo "unknown arm $arm" >&2; exit 2 ;;
   esac > "$out.log" 2>&1
   echo "$arm $suite exit=$? $(date +%H:%M)"

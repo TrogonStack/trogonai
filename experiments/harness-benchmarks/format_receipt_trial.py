@@ -18,6 +18,7 @@ from urllib import request
 
 import format_receipt_native as native
 from format_receipt_chaos import PROBE, probe
+import sealed
 
 
 SUMMARY = "The earlier rustfmt check passed for sample.rs in the saved workspace."
@@ -350,6 +351,7 @@ def main():
     args = parser.parse_args()
     if not args.control and not (args.endpoint and args.endpoint.startswith("https://") and args.model):
         parser.error("live runs require --endpoint https://... and --model")
+    sealed.enter(["FORMAT_TRIAL_API_KEY", *sealed.rustup_env()])
     key = None
     if not args.control:
         key = args.key_file.read_text().strip() if args.key_file else os.environ.get("FORMAT_TRIAL_API_KEY")
