@@ -667,6 +667,9 @@ message Task {
   repeated string needs = 4;
   Lease lease = 5;
   optional string reason = 6;
+  // The session the task's work runs in, recorded by a claim holder with
+  // `record_session`. It outlives the claim, so the next claimant can continue it.
+  optional string session = 7;
 }
 message GetThreadRequest {
   string board_id = 1;
@@ -714,6 +717,11 @@ message CompleteWithReply {
   uint64 epoch = 1;
   string markdown = 2;
 }
+// Record the session the held task's work runs in (see `Task.session`).
+message RecordSession {
+  uint64 epoch = 1;
+  string session = 2;
+}
 message Fail {
   uint64 epoch = 1;
   string reason = 2;
@@ -749,6 +757,7 @@ message ChangeTaskRequest {
     LeaseEpoch accept_review = 16;
     LeaseEpoch close_review = 17;
     CompleteWithReply complete_with_reply = 18;
+    RecordSession record_session = 19;
   }
 }
 message TaskArtifactOutput {

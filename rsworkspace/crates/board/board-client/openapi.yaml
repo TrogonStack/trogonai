@@ -3361,6 +3361,14 @@ paths:
                         - needs
                     - type: object
                       properties:
+                        recordSession:
+                          title: record_session
+                          $ref: '#/components/schemas/trogonai.board.v1.RecordSession'
+                      title: record_session
+                      required:
+                        - recordSession
+                    - type: object
+                      properties:
                         release:
                           title: release
                           $ref: '#/components/schemas/trogonai.board.v1.LeaseEpoch'
@@ -3828,6 +3836,14 @@ paths:
                       title: needs
                       required:
                         - needs
+                    - type: object
+                      properties:
+                        recordSession:
+                          title: record_session
+                          $ref: '#/components/schemas/trogonai.board.v1.RecordSession'
+                      title: record_session
+                      required:
+                        - recordSession
                     - type: object
                       properties:
                         release:
@@ -5304,6 +5320,14 @@ components:
               title: needs
               required:
                 - needs
+            - type: object
+              properties:
+                recordSession:
+                  title: record_session
+                  $ref: '#/components/schemas/trogonai.board.v1.RecordSession'
+              title: record_session
+              required:
+                - recordSession
             - type: object
               properties:
                 release:
@@ -9374,6 +9398,21 @@ components:
           title: label
       title: RecentMessageFilter
       additionalProperties: false
+    trogonai.board.v1.RecordSession:
+      type: object
+      properties:
+        epoch:
+          type:
+            - integer
+            - string
+          title: epoch
+          format: int64
+        session:
+          type: string
+          title: session
+      title: RecordSession
+      additionalProperties: false
+      description: Record the session the held task's work runs in (see `Task.session`).
     trogonai.board.v1.RegisterSchemaRequest:
       type: object
       properties:
@@ -10139,6 +10178,14 @@ components:
             - string
             - "null"
           title: reason
+        session:
+          type:
+            - string
+            - "null"
+          title: session
+          description: |-
+            The session the task's work runs in, recorded by a claim holder with
+             `record_session`. It outlives the claim, so the next claimant can continue it.
       title: Task
       additionalProperties: false
     trogonai.board.v1.TaskArtifactOutput:

@@ -332,6 +332,9 @@ pub mod task_event {
         DependencyChanged(
             ::buffa::alloc::boxed::Box<super::super::super::TaskDependencyChangedEvent>,
         ),
+        SessionRecorded(
+            ::buffa::alloc::boxed::Box<super::super::super::TaskSessionRecordedEvent>,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::TaskReadyEvent> for Event {
@@ -478,6 +481,17 @@ pub mod task_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::TaskSessionRecordedEvent> for Event {
+        fn from(v: super::super::super::TaskSessionRecordedEvent) -> Self {
+            Self::SessionRecorded(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TaskSessionRecordedEvent>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::TaskSessionRecordedEvent) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -527,6 +541,9 @@ pub mod task_event {
                 }
                 Self::DependencyChanged(v) => {
                     map.serialize_entry("dependencyChanged", &**v)?;
+                }
+                Self::SessionRecorded(v) => {
+                    map.serialize_entry("sessionRecorded", &**v)?;
                 }
             }
             map.end()

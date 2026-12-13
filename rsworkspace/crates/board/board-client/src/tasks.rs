@@ -414,7 +414,18 @@ pub async fn reply(client: &BoardClient, board: &str, task: &HeldTask, text: &st
     Ok(())
 }
 
-/// End the claim with `action`, under the claim's key plus `suffix`.
+/// Record the agent session the claim's work runs in, so a later claim of
+/// the same task can resume it. Only the live claim may record one.
+pub async fn record_session(client: &BoardClient, board: &str, task: &HeldTask, session: &str) -> Result<()> {
+    let record = api::RecordSession {
+        epoch: task.epoch(),
+        session: session.into(),
+        ..Default::default()
+    };
+    settle(client, board, task, "session", Action::RecordSession(record.into())).await
+}
+
+/// Send `action` for the claim, under the claim's key plus `suffix`.
 async fn settle(client: &BoardClient, board: &str, task: &HeldTask, suffix: &str, action: Action) -> Result<()> {
     let key = format!("{}.{suffix}", task.key);
     change(client, board, &task.id, Some(key), action).await?;

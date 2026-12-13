@@ -186,3 +186,35 @@ fn latest_dependency_observation_survives_reordered_completion_and_reopen() {
     assert!(apply(&mut task, observed(3, false), "reactor", 4).is_empty());
     assert_eq!(task.completed_needs(), &["need"]);
 }
+
+#[test]
+fn only_the_live_claim_records_the_session_and_it_outlives_the_claim() {
+    let mut task = Task::create(BTreeSet::new());
+    apply(&mut task, TaskCommand::Claim { lease_ms: 10 }, "ada", 100);
+    let record = |epoch: u64, session: &str| TaskCommand::RecordSession {
+        epoch,
+        session: session.into(),
+    };
+    assert_eq!(task.decide(&record(1, "s1"), "bea", 101), Err(TaskError::StaleLease));
+    assert_eq!(task.decide(&record(2, "s1"), "ada", 101), Err(TaskError::StaleLease));
+    assert_eq!(task.decide(&record(1, ""), "ada", 101), Err(TaskError::InvalidSession));
+    assert_eq!(
+        task.decide(&record(1, "s\n1"), "ada", 101),
+        Err(TaskError::InvalidSession)
+    );
+    assert_eq!(
+        task.decide(&record(1, &"s".repeat(256)), "ada", 101),
+        Err(TaskError::InvalidSession)
+    );
+
+    assert_eq!(apply(&mut task, record(1, "s1"), "ada", 101).len(), 1);
+    assert_eq!(task.session(), Some("s1"));
+    assert!(task.decide(&record(1, "s1"), "ada", 102).unwrap().is_empty());
+
+    apply(&mut task, TaskCommand::Expire { epoch: 1 }, "board", 110);
+    assert_eq!(task.decide(&record(1, "s2"), "ada", 111), Err(TaskError::StaleLease));
+    apply(&mut task, TaskCommand::Claim { lease_ms: 10 }, "bea", 111);
+    assert_eq!(task.session(), Some("s1"));
+    apply(&mut task, record(2, "s2"), "bea", 112);
+    assert_eq!(task.session(), Some("s2"));
+}

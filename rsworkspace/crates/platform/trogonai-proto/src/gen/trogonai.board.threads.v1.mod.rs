@@ -120,6 +120,7 @@ pub mod __buffa {
         reg.register_json_any(super::__TASK_NEEDS_CHANGED_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_DEPENDENCY_CHANGED_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_EXPIRED_EVENT_JSON_ANY);
+        reg.register_json_any(super::__TASK_SESSION_RECORDED_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_BATCH_RESERVATION_ATTEMPT_JSON_ANY);
         reg.register_json_any(super::__TASK_BATCH_PLAN_INPUTS_JSON_ANY);

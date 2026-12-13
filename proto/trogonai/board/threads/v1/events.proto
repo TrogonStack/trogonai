@@ -186,6 +186,12 @@ message TaskDependencyChangedEvent {
 
 message TaskExpiredEvent {}
 
+// The claim holder named the session its work runs in, so a later claimant can
+// continue that session instead of starting the work over.
+message TaskSessionRecordedEvent {
+  string session = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
 message TaskEvent {
   oneof event {
     TaskReadyEvent ready = 1;
@@ -202,6 +208,7 @@ message TaskEvent {
     TaskNeedsChangedEvent needs_changed = 12;
     TaskExpiredEvent expired = 13;
     TaskDependencyChangedEvent dependency_changed = 14;
+    TaskSessionRecordedEvent session_recorded = 15;
   }
 }
 

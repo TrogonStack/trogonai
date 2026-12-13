@@ -11434,6 +11434,11 @@ pub struct Task {
         ::buffa::alloc::string::String,
         u64,
     >,
+    /// The session the task's work runs in, as its last claim holder recorded it.
+    ///
+    /// Field 14: `session`
+    #[serde(rename = "session", skip_serializing_if = "::core::option::Option::is_none")]
+    pub session: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for Task {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -11451,6 +11456,7 @@ impl ::core::fmt::Debug for Task {
             .field("needs", &self.needs)
             .field("completed_needs", &self.completed_needs)
             .field("observed_positions", &self.observed_positions)
+            .field("session", &self.session)
             .finish()
     }
 }
@@ -11517,6 +11523,16 @@ impl Task {
         value: impl Into<::buffa::alloc::string::String>,
     ) -> Self {
         self.assignee = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::session`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_session(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.session = Some(value.into());
         self
     }
 }
@@ -11598,6 +11614,9 @@ impl ::buffa::Message for Task {
                 ::buffa::map_codec::Uint64,
                 _,
             >(&self.observed_positions, 1u64);
+        if let Some(ref v) = self.session {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -11664,6 +11683,9 @@ impl ::buffa::Message for Task {
             ::buffa::map_codec::Uint64,
             _,
         >(&self.observed_positions, 13u32, buf);
+        if let Some(ref v) = self.session {
+            ::buffa::types::put_string_field(14u32, v, buf);
+        }
     }
     fn merge_field(
         &mut self,
@@ -11812,6 +11834,16 @@ impl ::buffa::Message for Task {
                     _,
                 >(&mut self.observed_positions, buf, ctx)?;
             }
+            14u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self.session.get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -11832,6 +11864,7 @@ impl ::buffa::Message for Task {
         self.needs = ::buffa::MessageField::none();
         self.completed_needs = ::buffa::MessageField::none();
         self.observed_positions.clear();
+        self.session = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for Task {

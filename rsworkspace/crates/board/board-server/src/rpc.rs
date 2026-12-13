@@ -399,6 +399,10 @@ fn task_action(input: api::change_task_request::Action) -> RpcResult<NativeMessa
             epoch: c.epoch,
             reason: c.reason,
         },
+        ChangeTaskAction::RecordSession(c) => Cmd::RecordSession {
+            epoch: c.epoch,
+            session: c.session,
+        },
         ChangeTaskAction::Release(c) => Cmd::Release { epoch: c.epoch },
         ChangeTaskAction::Block(c) => Cmd::Block {
             epoch: c.epoch,
@@ -595,6 +599,7 @@ fn task_out(task: &t::Task) -> api::Task {
         needs: task.needs().to_vec(),
         lease: lease.into(),
         reason,
+        session: task.session.clone(),
         ..Default::default()
     }
 }
