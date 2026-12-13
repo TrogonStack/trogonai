@@ -499,9 +499,8 @@ fn a_turn_on_a_model_the_settings_do_not_describe_asks_the_provider_first() {
     assert!(seen[0].head.contains("anthropic-version: 2026-10-21"));
     for request in &seen[1..] {
         assert!(request.head.starts_with("post /v1/messages "));
-        // All three come from what the provider said about the model: its
-        // output limit, an effort level it offers, and caching, which is
-        // only asked for on a model whose capabilities are known.
+        // The output limit and the effort level come from what the provider
+        // said about the model. Caching comes from the protocol.
         assert_eq!(request.body["max_tokens"], 20_000);
         assert_eq!(request.body["output_config"], json!({"effort": "high"}));
         assert_eq!(request.body["cache_control"], json!({"type": "ephemeral"}));
@@ -596,6 +595,33 @@ fn a_provider_that_cannot_describe_the_model_does_not_stop_the_turn() {
     // With nothing known about the model, the reply is capped at the bounded default.
     assert_eq!(seen[1].body["max_tokens"], 32_768);
     assert!(seen[1].body.get("output_config").is_none());
+}
+
+#[test]
+fn a_model_nothing_describes_still_gets_cache_breakpoints() {
+    let server = Messages::start();
+    let profile = undescribed_profile(&server, "claude-broken-1");
+
+    let output = profile.run(
+        &["ask", "--timeout", "8000", "What does flag.txt say?"],
+        Some(("LOOPBACK_ANTHROPIC_KEY", KEY)),
+    );
+
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let turns = posts(&server);
+    assert_eq!(turns.len(), 2);
+    let cached = json!({"type": "ephemeral"});
+    for body in &turns {
+        assert_eq!(body["cache_control"], cached);
+        assert_eq!(
+            body["system"].as_array().unwrap().last().unwrap()["cache_control"],
+            cached
+        );
+        assert_eq!(
+            body["tools"].as_array().unwrap().last().unwrap()["cache_control"],
+            cached
+        );
+    }
 }
 
 #[test]

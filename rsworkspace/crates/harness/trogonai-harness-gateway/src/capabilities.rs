@@ -225,6 +225,13 @@ impl Capabilities {
         self
     }
 
+    /// Asserts whether a route's protocol places cache points.
+    #[must_use]
+    pub const fn with_explicit_caching(mut self, explicit: bool) -> Self {
+        self.features.explicit_caching = explicit;
+        self
+    }
+
     /// Asserts the context window a route knows for this family.
     #[must_use]
     pub const fn with_context_window(mut self, window: Option<NonZeroU32>) -> Self {

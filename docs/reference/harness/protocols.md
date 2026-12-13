@@ -614,8 +614,9 @@ and the answer is used as that model's description.
   the provider's name while keeping everything else the settings say.
 - A turn never fails over this. If the provider does not know the model,
   refuses, or does not answer within a few seconds, the model runs with
-  default limits: no known context window, `max_tokens` 64000, no effort and
-  no prompt caching.
+  default limits: no known context window, `max_tokens` 32768 and no effort.
+  An `anthropic-messages` provider still places its
+  [prompt cache breakpoints](#anthropic-messages).
 
 ### Anthropic Messages
 
@@ -631,8 +632,8 @@ deployments that accept only an older version.
 | Tool choice | `none` is sent as `{"type": "none"}` with the tool list kept. A required or named call is asked for with `auto` and enforced when the answer arrives, because current models refuse a forced choice. |
 | Output limit | `max_tokens` is the request's own limit, else the model's `max_output_tokens`, else 64000. |
 | Thinking | `{"type": "adaptive", "display": "summarized"}`, unless the model's metadata sets `"thinking": "omitted"`. A thinking budget, disabled thinking and sampling parameters are never sent. |
-| Effort | A selected reasoning effort is sent as `output_config.effort`. A model offers the levels its metadata lists under `reasoning_efforts`. |
-| Prompt caching | The last `system` block and the last tool are marked as cache breakpoints, and a top-level `cache_control` asks for one on the conversation tail. All three carry the provider's `cache_ttl`: no `ttl` for `5m`, `"ttl": "1h"` for `1h`. |
+| Effort | A selected reasoning effort is sent as `output_config.effort`. A model offers the levels its metadata lists under `reasoning_efforts`, and a model with none is sent no effort. |
+| Prompt caching | The last `system` block and the last tool are marked as cache breakpoints, and a top-level `cache_control` asks for one on the conversation tail. All three carry the provider's `cache_ttl`: no `ttl` for `5m`, `"ttl": "1h"` for `1h`. They are placed for every model, whether or not the definition describes it. |
 | Images | Sent as base64 `image` blocks. A tool result's images go inside that result, and are left out of a failed result. |
 | Unsupported | Fast mode, a service tier, provider routing and a structured response format are refused before anything is sent. |
 
