@@ -286,6 +286,27 @@ describe("payload protection primitives", () => {
     expect(String(config)).toContain("protected-conformance");
   });
 
+  it("accepts base64url string keys and checks their decoded length", () => {
+    const entry = vectors.testMaterial.keys[0]!;
+    const fromStrings = new KeyEntry(entry.encryptionKey, entry.fingerprintKey);
+    const fromBytes = new KeyEntry(
+      base64UrlDecode(entry.encryptionKey),
+      base64UrlDecode(entry.fingerprintKey),
+    );
+    const sealWith = (keyEntry: KeyEntry) => new ProtectedCodec(
+      "protected-conformance",
+      new PayloadProtectionConfig({
+        origins: { "protected-conformance": { current: entry.alias, keys: { [entry.alias]: keyEntry } } },
+      }),
+    ).fingerprint(["same"]);
+    expect(sealWith(fromStrings)).toBe(sealWith(fromBytes));
+
+    const shortKey = base64UrlEncode(new Uint8Array(24).fill(9));
+    expect(shortKey).toHaveLength(32);
+    expect(() => new KeyEntry(entry.encryptionKey, shortKey)).toThrow(RangeError);
+    expect(() => new KeyEntry(shortKey, entry.fingerprintKey)).toThrow(RangeError);
+  });
+
   it("keeps signal nonces stable per send and varies them by message id", async () => {
     const current = codec();
     const send = (messageId: string) => current.encodeAsync(

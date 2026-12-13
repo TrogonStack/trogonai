@@ -453,7 +453,7 @@ export class KeyEntry {
     }
     const encryption = decodeKey(encryptionKey, "encryptionKey");
     const fingerprintBytes = decodeKey(fingerprint, "fingerprintKey");
-    if (encryption.length !== 32 || fingerprint.length !== 32) {
+    if (encryption.length !== 32 || fingerprintBytes.length !== 32) {
       throw new RangeError("protection keys must be exactly 32 bytes");
     }
     if (timingSafeEqual(encryption, fingerprintBytes)) {

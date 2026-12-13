@@ -748,7 +748,9 @@ export async function encodeWithCodec(
   context?: CodecContext,
 ): Promise<Value> {
   if (isProtectedCodec(codec)) {
-    return codec.encodeAsync(value, context);
+    // Protected plaintext is canonical JSON, which has no undefined; an absent
+    // result seals as null, matching Client.resolve() and the other SDKs.
+    return codec.encodeAsync(value === undefined ? null : value, context);
   }
   const encoded = codec.encode(value);
   if (context?.headers !== undefined) {

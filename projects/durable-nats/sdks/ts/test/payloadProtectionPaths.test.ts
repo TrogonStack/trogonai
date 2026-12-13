@@ -268,6 +268,46 @@ describe("protected payload paths", () => {
     await client.close();
   });
 
+  it("seals absent workflow and step results as null", async () => {
+    const protection = config();
+    const protectedCodec = codec(protection);
+    const opened = (promise: DurablePromise) => protectedCodec.decodeAsync(promise.value, {
+      promiseId: promise.id,
+      field: "value",
+      outcome: "resolved",
+    });
+
+    const client = Client.local({ group: ORIGIN, payloadProtection: protection });
+    client.register("local-void", async () => undefined);
+    const handle = await client.run("local-void-run", "local-void", []);
+    await expect(handle.result()).resolves.toBeNull();
+    await expect(opened(await getPromise(clientNetwork(client), "local-void-run"))).resolves.toBeNull();
+
+    const network = new LocalNetwork();
+    const voidChild = () => undefined;
+    const worker = await startProtectedWorker(network, protection, (current) => {
+      current.register("plain-void", () => undefined);
+      current.register("void-child", voidChild);
+      current.register("generator-void", function* (ctx: any) {
+        yield* ctx.step(voidChild);
+      });
+    });
+    for (const [id, fn] of [["plain-run", "plain-void"], ["generator-run", "generator-void"]]) {
+      const version = await seedTask(network, id!, fn!, [], protection);
+      network.publish(workerSubject(ORIGIN), executeMessage(id!, version));
+    }
+    await vi.waitFor(async () => {
+      expect((await getPromise(network, "plain-run")).state).toBe("resolved");
+      expect((await getPromise(network, "generator-run")).state).toBe("resolved");
+    });
+    for (const id of ["plain-run", "generator-run", "generator-run.0"]) {
+      const promise = await getPromise(network, id);
+      expect(promise.state).toBe("resolved");
+      await expect(opened(promise)).resolves.toBeNull();
+    }
+    await worker.stop();
+  });
+
   it("opens a client-created param with the param field", async () => {
     const client = Client.local({ group: ORIGIN, payloadProtection: config() });
     await client.promises.create("run-created", {
