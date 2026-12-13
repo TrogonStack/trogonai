@@ -22,8 +22,10 @@
 //!   and `--repo-url`. A task's `sha` label picks the commit; without one the
 //!   clone's default branch tip is used.
 //!
-//! The sandbox's network is denied, so the agent cannot reach its model yet;
-//! routing model calls through the sandbox's egress proxy is the next step.
+//! The sandbox's network is denied unless `--sandbox-network-policy` names a
+//! policy file. To let the agent reach its model, allow the model's host there;
+//! the subprocess worker then routes the sandbox's traffic through its egress
+//! proxy and sets `HTTPS_PROXY` for the agent.
 
 #[cfg(test)]
 mod tests;
@@ -85,6 +87,9 @@ pub struct SandboxSettings {
     pub default_sha: String,
     /// Extra environment for the lease program and the agent it starts.
     pub env: BTreeMap<String, String>,
+    /// The sandbox's egress policy; deny-all unless the agent needs to reach
+    /// its model.
+    pub network: NetworkPolicy,
     pub cpu_seconds: NonZeroU32,
     pub memory_mib: NonZeroU32,
     pub ttl: Duration,
@@ -367,7 +372,7 @@ impl TaskSandbox {
 }
 
 /// The lease for one claim of a task: the repository cloned at the task's
-/// commit, the network denied, and the agent's port exposed. `key` makes a
+/// commit, the configured network policy, and the agent's port exposed. `key` makes a
 /// retried request return the same sandbox. The lease is named after the
 /// task, so while a lost claim's sandbox still runs, the next claim gets that
 /// sandbox, with the agent's sessions and the turn's work in it, instead of
@@ -392,8 +397,8 @@ pub(crate) fn lease_request(settings: &SandboxSettings, key: &str, thread: &api:
         snapshot_out: None,
         // Explicit: a lease without a policy gets whatever network the
         // worker that takes it gives by default, which an unconfined worker
-        // leaves open. Deny-all also keeps the lease off such workers.
-        network_policy: Some(NetworkPolicy::DenyAll),
+        // leaves open. A policy also keeps the lease off such workers.
+        network_policy: Some(settings.network.clone()),
         mounts: Vec::new(),
         drives: Vec::new(),
         exposed_ports: vec![Port::new(settings.port)?],
