@@ -71,26 +71,37 @@ async fn remove(attempt: &str, network: Option<&str>) {
     if let Err(error) = remove_containers(&docker, attempt).await {
         eprintln!("failed NATS testcontainer start left its container behind: {error}");
     }
-    if let Some(network) = network {
-        match docker.remove_network(network).await {
-            // Nothing to remove is expected: testcontainers may have removed it already.
-            Ok(()) | Err(BollardError::DockerResponseServerError { status_code: 404, .. }) => {}
-            Err(error) => eprintln!("failed NATS testcontainer start left network {network} behind: {error}"),
-        }
+    if let Some(network) = network
+        && let Err(error) = remove_unused_network(&docker, network).await
+    {
+        eprintln!("failed NATS testcontainer start left network {network} behind: {error}");
+    }
+}
+
+/// Removes `network` unless a container is still on it. Another start may have joined it since this one saw
+/// it missing, and Docker removes a network from under a container that has not started yet.
+async fn remove_unused_network(docker: &Docker, network: &str) -> Result<(), BollardError> {
+    if !containers_where(docker, "network", network).await?.is_empty() {
+        return Ok(());
+    }
+    match docker.remove_network(network).await {
+        // testcontainers may have removed it already.
+        Err(BollardError::DockerResponseServerError { status_code: 404, .. }) => Ok(()),
+        removed => removed,
     }
 }
 
 async fn remove_containers(docker: &Docker, attempt: &str) -> Result<(), BollardError> {
-    for id in labelled(docker, LABEL, attempt).await? {
+    for id in containers_where(docker, "label", &format!("{LABEL}={attempt}")).await? {
         let options = RemoveContainerOptionsBuilder::new().force(true).v(true).build();
         docker.remove_container(&id, Some(options)).await?;
     }
     Ok(())
 }
 
-/// The ids of every container carrying `label=value`, running or not.
-async fn labelled(docker: &Docker, label: &str, value: &str) -> Result<Vec<String>, BollardError> {
-    let filters = HashMap::from([("label", vec![format!("{label}={value}")])]);
+/// The ids of every container matching one list filter, running or not.
+async fn containers_where(docker: &Docker, filter: &str, value: &str) -> Result<Vec<String>, BollardError> {
+    let filters = HashMap::from([(filter, vec![value.to_owned()])]);
     let list = ListContainersOptionsBuilder::new().all(true).filters(&filters).build();
     let containers = docker.list_containers(Some(list)).await?;
     Ok(containers.into_iter().filter_map(|container| container.id).collect())

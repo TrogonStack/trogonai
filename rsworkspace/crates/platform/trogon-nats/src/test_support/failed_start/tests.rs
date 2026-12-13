@@ -4,12 +4,18 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use testcontainers_modules::nats::{Nats, NatsServerCmd};
 use testcontainers_modules::testcontainers::{
     ContainerRequest, ImageExt,
-    bollard::{Docker, errors::Error as BollardError},
+    bollard::{
+        Docker,
+        errors::Error as BollardError,
+        models::{ContainerCreateBody, HostConfig, NetworkCreateRequest},
+        query_parameters::{CreateContainerOptions, RemoveContainerOptions},
+    },
     core::{IntoContainerPort, client::docker_client_instance},
 };
 use uuid::Uuid;
 
-use super::super::{NATS_CLIENT_PORT, TestServer, image};
+use super::super::{NATS_CLIENT_PORT, NATS_IMAGE_TAG, TestServer, image};
+use super::start_or_remove;
 
 /// Marks the containers one test asked for, since an unnamed server has nothing else to find them by.
 const OWNER: &str = "org.trogonai.test-owner";
@@ -28,7 +34,7 @@ pub(in crate::test_support) fn taken_port() -> (TcpListener, u16) {
 }
 
 async fn containers(docker: &Docker, owner: &str) -> usize {
-    super::labelled(docker, OWNER, owner)
+    super::containers_where(docker, "label", &format!("{OWNER}={owner}"))
         .await
         .expect("list containers")
         .len()
@@ -85,4 +91,46 @@ async fn an_unnamed_server_that_never_starts_leaves_nothing_behind() {
         "the failed container was left behind"
     );
     assert!(!has_network(&docker, &owner).await, "network {owner} was left behind");
+}
+
+#[tokio::test]
+async fn a_network_another_start_has_joined_survives_a_failed_start() {
+    let owner = format!("nats-unnamed-{}", Uuid::now_v7().simple());
+    let docker = docker_client_instance().await.expect("connect to Docker");
+    // Pulls the image the other start's container is created from.
+    drop(TestServer::start_retrying(|| image(&NatsServerCmd::default())).await);
+
+    let mut joined = None;
+    let started: Result<(), ()> = start_or_remove(request(&owner), |_| async {
+        // Another start makes the network after this one saw it missing, and has not started its container yet.
+        let network = NetworkCreateRequest {
+            name: owner.clone(),
+            ..Default::default()
+        };
+        docker.create_network(network).await.expect("create network");
+        let body = ContainerCreateBody {
+            image: Some(format!("nats:{NATS_IMAGE_TAG}")),
+            host_config: Some(HostConfig {
+                network_mode: Some(owner.clone()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let created = docker.create_container(None::<CreateContainerOptions>, body).await;
+        joined = Some(created.expect("create container").id);
+        Err(())
+    })
+    .await;
+    let survived = has_network(&docker, &owner).await;
+
+    let joined = joined.expect("the other start's container");
+    docker
+        .remove_container(&joined, None::<RemoveContainerOptions>)
+        .await
+        .expect("remove container");
+    if survived {
+        docker.remove_network(&owner).await.expect("remove network");
+    }
+    assert!(started.is_err());
+    assert!(survived, "network {owner} was removed from under another start");
 }
