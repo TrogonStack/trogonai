@@ -180,6 +180,34 @@ def make_aad(
     )
 
 
+def derive_signal_nonce(
+    *,
+    alias: str,
+    origin: str,
+    signal_binding: bytes,
+    plaintext: bytes,
+    fingerprint_key: bytes,
+) -> bytes:
+    """Derive the synthetic nonce for one protected signal payload."""
+    aad = make_aad(
+        alias=alias,
+        version=ENVELOPE_VERSION,
+        algorithm=ENVELOPE_ALGORITHM,
+        origin=origin,
+        field_name=SIGNAL_FIELD,
+        signal_binding=signal_binding,
+    )
+    message = b"".join(
+        (
+            b"DNS1",
+            _u32(1),
+            _field(aad),
+            _field(plaintext),
+        )
+    )
+    return hmac.new(fingerprint_key, message, hashlib.sha256).digest()[:12]
+
+
 class _CanonicalReader:
     def __init__(self, raw: bytes) -> None:
         self.raw = raw

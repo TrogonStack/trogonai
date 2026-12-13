@@ -5,15 +5,18 @@ is [the payload protection contract](../../docs/payload-protection.md).
 
 ## Files
 
-- `vectors.json` contains fixed test keys and nonces, positive protected
-  Values, negative Values with expected typed errors, signal payload cases,
-  and fingerprint cases.
+- `vectors.json` contains fixed test keys, positive protected Values, negative
+  Values with expected typed errors, signal payload cases, and fingerprint
+  cases. Promise entries carry fixed test nonces. Signal entries use the
+  synthetic nonce derivation.
 - `generate.mjs` regenerates `vectors.json` using only Node built-ins. It also
   opens every positive Value, checks every negative Value, and verifies every
   fingerprint.
 
 The key material and nonces are test-only. Do not use them in a deployed
-system.
+system. The generator also checks that one signal identity and payload seal to
+the same `wireValue` on every run, and that a different messageId derives a
+different nonce.
 
 ## Run
 
@@ -41,9 +44,15 @@ For each `positive` entry:
 1. Decode those plaintext bytes with the contract's canonical value encoding
    and compare the logical value with `value`.
 1. Reconstruct the AAD and compare it with `aad`.
-1. Seal the same plaintext with the supplied `nonce` and compare the complete
-   `wireValue`. Use the low-level seal operation with `plaintextBase64`; do not
-   substitute the SDK's own JSON serializer for the supplied plaintext bytes.
+1. Seal the same plaintext and compare the complete `wireValue`. For a promise
+   entry, use the low-level seal operation with the supplied `nonce` and
+   `plaintextBase64`; do not substitute the SDK's own JSON serializer for the
+   supplied plaintext bytes. A signal entry has
+   `"nonceDerivation": "synthetic-v1"`; use the SDK's normal signal seal path,
+   which derives the nonce from the alias fingerprint key, signal AAD, and
+   canonical plaintext as defined in the contract. Do not inject the entry's
+   `nonce` field into that path. It is the expected derived nonce for
+   comparison.
 
 A high-level codec test can also verify a logical round trip. It does not
 replace these byte-level checks.

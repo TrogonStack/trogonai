@@ -322,7 +322,8 @@
       },
       "field": "signal",
       "alias": "pp-test-a",
-      "nonce": "eHl6e3x9fn-AgYKD",
+      "nonce": "G1nzzyYIhVRPEKRq",
+      "nonceDerivation": "synthetic-v1",
       "value": {
         "orderId": "order-1042",
         "approved": true,
@@ -333,15 +334,15 @@
       "envelope": {
         "v": 1,
         "alg": "A256GCM",
-        "nonce": "eHl6e3x9fn-AgYKD",
-        "ciphertext": "F1bv3p8m9ZAhkTnAx35WM6OBLGiU5f3YV0gCVZmkMj68T5AdBkT8IJwAgnrJv0U4P2kNHoMH1SPY4AL4ZgFrG2RTHCKNaMQ",
-        "tag": "Z_auVukjaPT7atJj3nuiEg"
+        "nonce": "G1nzzyYIhVRPEKRq",
+        "ciphertext": "mdAXg5i6p4EP9fAG4f7gN7UmxJXUphyVSGzz03sdzbZjNnSnBvGtwDYnvLfjEEqFjk1TKM8ZKktRL5XGMtUXCPXzMZ-0k5I",
+        "tag": "alNfGoVoKO8o33iyRJLbdQ"
       },
       "wireValue": {
         "headers": {
           "durable-nats:key-alias": "pp-test-a"
         },
-        "data": "eyJ2IjoxLCJhbGciOiJBMjU2R0NNIiwibm9uY2UiOiJlSGw2ZTN4OWZuLUFnWUtEIiwiY2lwaGVydGV4dCI6IkYxYnYzcDhtOVpBaGtUbkF4MzVXTTZPQkxHaVU1ZjNZVjBnQ1ZabWtNajY4VDVBZEJrVDhJSndBZ25ySnYwVTRQMmtOSG9NSDFTUFk0QUw0WmdGckcyUlRIQ0tOYU1RIiwidGFnIjoiWl9hdVZ1a2phUFQ3YXRKajNudWlFZyJ9"
+        "data": "eyJ2IjoxLCJhbGciOiJBMjU2R0NNIiwibm9uY2UiOiJHMW56enlZSWhWUlBFS1JxIiwiY2lwaGVydGV4dCI6Im1kQVhnNWk2cDRFUDlmQUc0ZjdnTjdVbXhKWFVwaHlWU0d6ejAzc2R6YlpqTm5TbkJ2R3R3RFludkxmakVFcUZqazFUS004WktrdFJMNVhHTXRVWENQWHpNWi0wazVJIiwidGFnIjoiYWxOZkdvVm9LTzhvMzNpeVJKTGJkUSJ9"
       }
     }
   ],

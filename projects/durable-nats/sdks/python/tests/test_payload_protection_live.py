@@ -123,6 +123,14 @@ async def test_protected_signal_round_trips_without_a_clear_sentinel(
         )
         assert sent.duplicate is False
 
+        retried = await signals.send(
+            inbox=inbox,
+            signal="approval",
+            message_id="m-1",
+            payload={"secret": sentinel},
+        )
+        assert retried.duplicate is True
+
         response = await network.send(
             Envelope(
                 kind="debug.snap",

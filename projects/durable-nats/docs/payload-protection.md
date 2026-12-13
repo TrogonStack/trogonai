@@ -211,14 +211,18 @@ The algorithm is AES-256-GCM with a 256-bit key, a 96-bit nonce, and a
 128-bit authentication tag. No additional authenticated data is passed to
 GCM except the AAD defined below.
 
-Production encryption generates a fresh nonce from a cryptographically secure
-random source for every Value and every rewrite. The nonce need not be secret,
-but a nonce must never be reused with the same key. The SDK must not use a
-counter unless a future envelope version specifies its persistence and
-collision rules.
+Promise Values use a fresh nonce from a cryptographically secure random source
+for every Value and every rewrite. The nonce need not be secret, but a promise
+nonce must not be reused with the same key. The SDK must not use a counter
+unless a future envelope version specifies its persistence and collision
+rules.
 
-The fixed nonces in the conformance vectors are test material only. They are
-not safe for production use.
+Signal payloads use the synthetic nonce defined in [Signal nonce](#signal-nonce).
+It is deterministic so the engine can dedupe a repeated protected send. The
+nonce need not be secret.
+
+The fixed promise nonces and deterministic signal nonces in the conformance
+vectors are test material only. They are not safe for production use.
 
 ### Associated data
 
@@ -295,6 +299,39 @@ cannot be opened as a signal. Swapping a signal payload between message IDs,
 signal names, inboxes, or origins fails authentication. Errors report the
 signal identity in place of the promise ID; that representation is error
 context only and is not part of the AAD.
+
+### Signal nonce
+
+A protected signal payload uses a synthetic nonce so that a repeat of the same
+logical send under the same alias is byte-identical and the engine dedupes it.
+The nonce is:
+
+```text
+nonce = first 12 bytes of HMAC-SHA256(
+          fingerprint_key_of_the_sealing_alias,
+          ASCII("DNS1")
+          || u32be(1)
+          || field(signal_AAD)
+          || field(canonical_plaintext))
+```
+
+`signal_AAD` is the complete AAD defined for signal payloads above.
+`canonical_plaintext` is the exact canonical value encoding that is encrypted.
+Both are length-prefixed with `field`, including the AAD even though its
+inner fields are already length-prefixed. The HMAC uses the fingerprint key of the sealing alias, never the
+encryption key. `DNS1` separates this use from the `DNP1` AAD and `DNF1`
+argument fingerprints.
+
+Distinct payloads collide on a synthetic nonce no more often than random
+96-bit nonces. The equality revealed by nonce reuse is visible only within one
+signal identity, which the engine's dedupe already reveals. Readers do not
+verify how a nonce was produced.
+
+A retry that crosses a key rotation uses the new current alias. Because the
+alias is part of the signal AAD and selects the fingerprint key, the nonce and
+ciphertext differ even for the same logical payload. The engine returns
+`409 conflict`, not `duplicate: true`, for that retry. There is no automatic
+cross-alias reconciliation.
 
 ## Key aliases and rotation
 
@@ -689,9 +726,10 @@ failure handling, and audit receipt. It is never an implicit restore step.
 
 ## Library choices
 
-The format uses primitives available in standard or common libraries:
+The format uses primitives available in standard or common libraries. Signal
+nonces use the HMAC-SHA256 primitive in the final column.
 
-| SDK | AES-256-GCM | Random nonce | HMAC-SHA256 and base64url |
+| SDK | AES-256-GCM | Random promise nonce | HMAC-SHA256 and base64url |
 | --- | --- | --- | --- |
 | TypeScript | Web Crypto `crypto.subtle` with `AES-GCM` | `crypto.getRandomValues` | Web Crypto HMAC and a base64url helper |
 | Python | `cryptography` AESGCM | `os.urandom` or the library nonce generator | `hmac`, `hashlib`, and `base64.urlsafe_b64encode` |
@@ -706,9 +744,9 @@ integer writes, so they need no third-party serialization package.
 ## Conformance
 
 The vectors in `conformance/payload_protection/vectors.json` are shared by all
-four SDKs. They contain fixed test-only keys and nonces, positive Values,
-negative Values with expected typed errors, signal payload cases, and
-fingerprint cases.
+four SDKs. They contain fixed test-only keys, fixed promise nonces, synthetic
+signal nonces, positive Values, negative Values with expected typed errors,
+signal payload cases, and fingerprint cases.
 
 The generator also validates itself:
 

@@ -46,6 +46,11 @@ def _b64(value: str) -> bytes:
     return base64.urlsafe_b64decode(value + "=" * ((4 - len(value) % 4) % 4))
 
 
+def _wire_nonce(value: Any) -> str:
+    envelope = json.loads(_b64(value.data).decode("utf-8"))
+    return str(envelope["nonce"])
+
+
 def protection_config(
     origin: str = "protected-conformance",
     *,
@@ -192,16 +197,39 @@ def test_signal_positive_vectors_open_seal_and_decode(
     assert base64.urlsafe_b64encode(opened.aad).rstrip(b"=").decode() == vector["aad"]
     assert canonical_decode(opened.plaintext) == vector["value"]
 
-    sealed = codec.seal_bytes(
-        opened.plaintext,
-        nonce=_b64(vector["nonce"]),
-        alias=vector["alias"],
-        extra_headers=vector["wireValue"].get("headers"),
-        **context,
-    )
-    assert sealed.value.model_dump_wire() == vector["wireValue"]
-    assert sealed.aad == opened.aad
+    sealed = codec.encode(vector["value"], **context)
+    assert sealed.model_dump_wire() == vector["wireValue"]
+    assert vector["nonceDerivation"] == "synthetic-v1"
     assert codec.decode(vector["wireValue"], **context) == vector["value"]
+
+
+def test_signal_nonce_is_stable_for_one_send_and_changes_with_message_id() -> None:
+    codec = _codec(protection_config())
+    payload = {"token": "secret"}
+
+    def send(message_id: str) -> Any:
+        return codec.encode(
+            payload,
+            promise_id="signal-context",
+            field="signal",
+            signal_binding=make_signal_binding("inbox", "approval", message_id),
+        )
+
+    first = send("m-1")
+    retry = send("m-1")
+    other_message = send("m-2")
+
+    assert _wire_nonce(first) == _wire_nonce(retry)
+    assert _wire_nonce(other_message) != _wire_nonce(first)
+
+
+def test_promise_nonces_remain_random_for_identical_values() -> None:
+    codec = _codec(protection_config())
+
+    first = codec.encode({"same": "value"}, promise_id="run", field="value")
+    second = codec.encode({"same": "value"}, promise_id="run", field="value")
+
+    assert _wire_nonce(first) != _wire_nonce(second)
 
 
 @pytest.mark.parametrize("vector", _signal_vectors("negative"), ids=lambda row: row["id"])

@@ -30,6 +30,7 @@ from durable_nats_sdk.protection import (
     SealedValue,
     canonical_decode,
     canonical_encode,
+    derive_signal_nonce,
     fingerprint_value,
     open_protected_value,
     redact_value,
@@ -358,6 +359,16 @@ class ProtectedCodec(Codec):
                 field=field,
                 promise_id=promise_id,
             ) from None
+        if field == SIGNAL_FIELD:
+            nonce = derive_signal_nonce(
+                alias=alias,
+                origin=origin,
+                signal_binding=signal_binding,
+                plaintext=plaintext,
+                fingerprint_key=entry.fingerprint_key,
+            )
+        else:
+            nonce = _random_nonce()
         sealed = seal_protected_value(
             plaintext=plaintext,
             origin=origin,
@@ -365,7 +376,7 @@ class ProtectedCodec(Codec):
             field_name=field,
             alias=alias,
             encryption_key=entry.encryption_key,
-            nonce=_random_nonce(),
+            nonce=nonce,
             extra_headers=extra,
             signal_binding=signal_binding,
         )

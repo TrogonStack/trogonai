@@ -91,6 +91,12 @@ Protected schedule creation is refused with `UnsupportedEnvelope` and reason
 Signal payloads use the `signal` field and the signal binding defined in
 [the contract](../../../docs/payload-protection.md#signal-payloads). The reader
 takes inbox, signal, and messageId from its local request or receipt context.
+Protected sends derive the synthetic nonce defined in
+[the contract](../../../docs/payload-protection.md#signal-nonce). Repeating the
+same send under the same current alias produces a byte-identical payload and
+returns `duplicate: true`. A retry that crosses key rotation uses a different
+current alias, produces a different payload, and returns `409 conflict`. The
+SDK does not reconcile protected sends across aliases.
 
 Protection errors are typed as `KeyNotFound`, `AuthenticationFailed`, or
 `UnsupportedEnvelope`. Their messages never include plaintext, keys,

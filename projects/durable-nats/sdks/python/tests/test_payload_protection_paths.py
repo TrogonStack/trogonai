@@ -244,10 +244,12 @@ class _SignalCaptureNetwork(LocalNetwork):
     def __init__(self) -> None:
         super().__init__()
         self.payload: dict[str, Any] | None = None
+        self.payloads: list[dict[str, Any]] = []
 
     async def send(self, envelope: Any) -> Any:
         if envelope.kind == "signal.send":
             self.payload = envelope.data["payload"]
+            self.payloads.append(self.payload)
             return ResponseEnvelope(
                 kind="signal.send",
                 head=ResponseHead(corrId="c", status=200, version=VERSION),
@@ -298,6 +300,27 @@ async def test_signal_payload_is_protected() -> None:
             field="value",
             outcome="resolved",
         )
+
+
+async def test_repeated_protected_signal_send_has_identical_wire_payload() -> None:
+    network = _SignalCaptureNetwork()
+    signals = Signals(network, _codec())
+
+    await signals.send(
+        inbox="inbox",
+        signal="approval",
+        message_id="message",
+        payload={"token": SENTINEL},
+    )
+    await signals.send(
+        inbox="inbox",
+        signal="approval",
+        message_id="message",
+        payload={"token": SENTINEL},
+    )
+
+    assert len(network.payloads) == 2
+    assert network.payloads[0] == network.payloads[1]
 
 
 async def test_signal_send_refuses_a_prebuilt_value_in_a_protected_origin() -> None:
