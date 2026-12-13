@@ -1,8 +1,9 @@
 //! Which file tools a step may run side by side, and that they really overlap.
 //!
 //! A step runs its leading read-only calls together, up to the smallest
-//! capacity any of them declares. A tool that only reads declares room for
-//! several; every other file tool declares none, so writes stay in order.
+//! capacity any of them has. A tool that only reads, and may be read again,
+//! gets the host's default read-group capacity without declaring one; every
+//! other file tool runs alone, so writes stay in order.
 
 use std::path::Path;
 use std::sync::Arc;

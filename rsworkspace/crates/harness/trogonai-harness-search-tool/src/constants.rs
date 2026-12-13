@@ -37,16 +37,6 @@ pub(crate) const MAX_ENTRIES: u32 = 100;
 pub(crate) const MAX_CONTEXT_LINES: u64 = 5;
 pub(crate) const FOOTER_RESERVE_BYTES: u64 = 512;
 
-/// How many `grep_files` or `glob_files` calls of one step may run at once.
-///
-/// Each call gets a store of its own, walks the workspace on a blocking
-/// thread of its own and only reads, so calls cannot see each other. The bound
-/// is the host's default read-group capacity. Over a real repository (#2558),
-/// 8 greps in one group finished 5x sooner and 8 globs 7x sooner for about the
-/// same CPU. The host also admits only as many searches at once as the
-/// process's open-file limit has room for (#2561).
-pub(crate) const SEARCH_GROUP_CAPACITY: u32 = 8;
-
 /// What a glob says when the host stopped at a limit or skipped content. The
 /// host does not say which, so this stands for the native discovery notes.
 #[cfg(feature = "glob")]

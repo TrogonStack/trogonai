@@ -24,3 +24,21 @@ fn capacity_is_nonzero_and_bounded_and_writers_cannot_join_read_groups() {
         );
     }
 }
+
+#[test]
+fn undeclared_concurrency_groups_only_repeatable_reads_at_the_host_default() {
+    assert_eq!(
+        HostToolConcurrency::host_default(HostToolEffect::ReadOnly, HostToolReplayPolicy::Idempotent),
+        HostToolConcurrency::BoundedRead(ToolConcurrencyCapacity::default())
+    );
+    for (effect, replay) in [
+        (HostToolEffect::ReadOnly, HostToolReplayPolicy::Never),
+        (HostToolEffect::Unknown, HostToolReplayPolicy::Idempotent),
+        (HostToolEffect::Write, HostToolReplayPolicy::Idempotent),
+    ] {
+        assert_eq!(
+            HostToolConcurrency::host_default(effect, replay),
+            HostToolConcurrency::Serial
+        );
+    }
+}

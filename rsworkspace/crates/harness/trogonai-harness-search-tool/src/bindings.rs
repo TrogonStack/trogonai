@@ -8,9 +8,8 @@ use exports::trogonstack::trogonai_tool::tool::Guest;
 use trogonstack::trogonai_invocation::invocation_context::{Invocation, ToolAuthority};
 pub(super) use trogonstack::trogonai_tool::types::CallError;
 use trogonstack::trogonai_tool::types::{
-    ActivityKind, ApprovalPolicy, CallRequest, Definition, HostConcurrency, HostEffect, HostExecutionPolicy,
-    HostReplayPolicy, LabelArgKind, Outcome, PageRequest, PermissionTarget, Presentation, Risk, WorkspaceError,
-    WorkspacePath,
+    ActivityKind, ApprovalPolicy, CallRequest, Definition, HostEffect, HostExecutionPolicy, HostReplayPolicy,
+    LabelArgKind, Outcome, PageRequest, PermissionTarget, Presentation, Risk, WorkspaceError, WorkspacePath,
 };
 use trogonstack::trogonai_tool::workspace_search::{self, GrepOptions, Query, SearchRequest, SearchTarget};
 pub(super) use workspace_search::OutputMode;
@@ -18,7 +17,7 @@ pub(super) use workspace_search::OutputMode;
 pub(super) use workspace_search::{Match, MatchCounts};
 
 use super::{Value, render, shown_under, string_field};
-use crate::constants::{DEFAULT_ENTRIES, DESCRIPTION, FOOTER_RESERVE_BYTES, NAME, SCHEMA, SEARCH_GROUP_CAPACITY};
+use crate::constants::{DEFAULT_ENTRIES, DESCRIPTION, FOOTER_RESERVE_BYTES, NAME, SCHEMA};
 #[cfg(not(feature = "glob"))]
 use crate::constants::{MAX_CONTEXT_LINES, MAX_ENTRIES};
 
@@ -39,7 +38,15 @@ impl Guest for Component {
             runs_in_parallel: false,
             execution_policy: Some(HostExecutionPolicy {
                 effect: HostEffect::ReadOnly,
-                concurrency: HostConcurrency::BoundedRead(SEARCH_GROUP_CAPACITY),
+                // Each call gets a store of its own, walks the workspace on a
+                // blocking thread of its own and only reads, so calls cannot
+                // see each other. Declaring no concurrency lets the host run a
+                // step's searches side by side at its default read-group
+                // capacity: over a real repository (#2558), 8 greps in one
+                // group finished 5x sooner and 8 globs 7x sooner for about the
+                // same CPU. The host also admits only as many searches at once
+                // as the process's open-file limit has room for (#2561).
+                concurrency: None,
                 // Searching again changes nothing, so a recovered session
                 // may repeat a search it cannot account for.
                 replay: HostReplayPolicy::Idempotent,

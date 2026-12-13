@@ -171,10 +171,13 @@ interface types {
   }
 
   /// Absent policies remain serial and non-replayable. Bounded reads require
-  /// read-only risk, no file mutation, and capacity in 1..=64.
+  /// read-only risk, no file mutation, and capacity in 1..=64. Without a
+  /// declared concurrency, a read-only idempotent tool shares a read group at
+  /// the host's default capacity and any other tool runs serially; declare
+  /// `serial` or a smaller `bounded-read` to narrow it.
   record host-execution-policy {
     effect: host-effect,
-    concurrency: host-concurrency,
+    concurrency: option<host-concurrency>,
     replay: host-replay-policy,
   }
 
