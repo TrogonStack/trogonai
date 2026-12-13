@@ -121,6 +121,8 @@ pub enum TaskError {
     InvalidActor,
     #[error("reason is required")]
     InvalidReason,
+    #[error("session must be 1 to 255 bytes without control characters")]
+    InvalidSession,
     #[error("invalid task dependencies")]
     InvalidDependencies,
     #[error("task attempt counter exhausted")]
@@ -155,6 +157,12 @@ pub enum TaskCommand {
     Fail {
         epoch: u64,
         reason: String,
+    },
+    /// Name the session the held task's work runs in, so a later claimant can
+    /// continue it.
+    RecordSession {
+        epoch: u64,
+        session: String,
     },
     Block {
         epoch: Option<u64>,
@@ -199,6 +207,8 @@ pub trait TaskExt {
     fn completed_needs(&self) -> &[String];
     fn result(&self) -> Option<&str>;
     fn reason(&self) -> Option<&str>;
+    /// The session the task's work runs in, as a claim holder last recorded it.
+    fn session(&self) -> Option<&str>;
     fn redact_claim_token_hash(&mut self);
     fn vercel_claim(&self, token_hash: &ClaimTokenHash, now_ms: u64) -> Option<&Lease>;
     fn decide(&self, command: &TaskCommand, actor: &str, now_ms: u64) -> Result<Vec<TaskEvent>, TaskError>;
@@ -261,6 +271,7 @@ impl TaskExt for Task {
             result: None,
             cancel_reason: None,
             block_kind: None,
+            session: None,
             status: status.into(),
             attempts: 0,
             workload_only: false,
@@ -358,6 +369,10 @@ impl TaskExt for Task {
             Some(TaskStatusCase::Canceled(_)) => self.cancel_reason.as_deref(),
             _ => None,
         }
+    }
+
+    fn session(&self) -> Option<&str> {
+        self.session.as_deref()
     }
 
     fn redact_claim_token_hash(&mut self) {
@@ -657,6 +672,14 @@ impl TaskExt for Task {
             | Some(TaskEventCase::Reopened(_)) => {
                 self.result = None;
                 self.cancel_reason = None;
+                // Only a lost claim leaves a turn to resume. A worker
+                // cancels its turn before it releases the claim, and the agent
+                // keeps that cancel as the turn's end, so resuming the session
+                // after a release would only replay the cancel; after a reopen
+                // or unblock the old turn is settled too.
+                if !matches!(event.event.as_ref(), Some(TaskEventCase::Expired(_))) {
+                    self.session = None;
+                }
                 self.status = if matches!(
                     event.event.as_ref(),
                     Some(TaskEventCase::Released(_) | TaskEventCase::Expired(_))
@@ -677,6 +700,7 @@ impl TaskExt for Task {
                 self.status = blocked_status(blocked.reason.clone()).into();
             }
             Some(TaskEventCase::Canceled(_)) => self.status = canceled_status().into(),
+            Some(TaskEventCase::SessionRecorded(recorded)) => self.session = Some(recorded.session.clone()),
             Some(TaskEventCase::Assigned(assigned)) => {
                 self.workload_only = false;
                 self.assignee.clone_from(&assigned.assignee);
@@ -764,6 +788,12 @@ impl TaskExt for Task {
             TaskCommand::Fail { epoch, reason: text } => {
                 require_lease(self, actor, *epoch, now_ms, token_hash)?;
                 failed_event(checked_reason(text)?)
+            }
+            TaskCommand::RecordSession { epoch, session } => {
+                require_lease(self, actor, *epoch, now_ms, token_hash)?;
+                // Recording the session again is recorded again, not
+                // skipped: a write that decides no events fails as no change.
+                session_recorded_event(checked_session(session)?.to_owned())
             }
             TaskCommand::Block { epoch, reason: text }
                 if matches!(
@@ -1013,6 +1043,12 @@ fn needs_changed_event(needs: BTreeSet<String>, completed: BTreeSet<String>) -> 
     })))
 }
 
+fn session_recorded_event(session: String) -> TaskEvent {
+    task_event(TaskEventCase::SessionRecorded(Box::new(v1::TaskSessionRecordedEvent {
+        session,
+    })))
+}
+
 fn expired_event() -> TaskEvent {
     task_event(TaskEventCase::Expired(Box::default()))
 }
@@ -1049,6 +1085,16 @@ fn checked_reason(text: &str) -> Result<String, TaskError> {
         return Err(TaskError::InvalidReason);
     }
     Ok(text.to_owned())
+}
+
+fn checked_session(session: &str) -> Result<&str, TaskError> {
+    if session.is_empty()
+        || session.len() > crate::constants::MAX_SESSION_BYTES
+        || session.chars().any(char::is_control)
+    {
+        return Err(TaskError::InvalidSession);
+    }
+    Ok(session)
 }
 
 pub fn valid_vercel_assignee(owner: &str, assignee: &str) -> bool {

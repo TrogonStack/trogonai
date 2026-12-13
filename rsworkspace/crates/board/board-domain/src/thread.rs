@@ -1605,6 +1605,7 @@ impl ThreadState {
                             | TaskCommand::CompleteWithReply { .. }
                             | TaskCommand::FinishReview { .. }
                             | TaskCommand::Fail { .. }
+                            | TaskCommand::RecordSession { .. }
                             | TaskCommand::Block { epoch: Some(_), .. },
                         ..
                     }
@@ -2399,6 +2400,7 @@ impl ThreadState {
                             | TaskCommand::CompleteWithReply { .. }
                             | TaskCommand::FinishReview { .. }
                             | TaskCommand::Fail { .. }
+                            | TaskCommand::RecordSession { .. }
                             | TaskCommand::Block { epoch: Some(_), .. }
                     )
                 {

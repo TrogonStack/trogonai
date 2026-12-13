@@ -119,3 +119,6 @@ pub const MAX_FILE_BYTES: usize = 256 * 1024;
 pub const MAX_UPLOAD_BYTES: usize = 512 * 1024;
 
 pub const GRANT_RECIPIENT_LIMIT: usize = 32;
+
+/// The longest session id a claim holder may record on a task.
+pub(crate) const MAX_SESSION_BYTES: usize = 255;

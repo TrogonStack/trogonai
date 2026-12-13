@@ -272,6 +272,12 @@ fn every_task_event_case_round_trips_with_its_public_kind() {
         "task.needs_changed",
     );
     assert_case(task_change(TaskEventCase::Expired(Box::default())), "task.expired");
+    assert_case(
+        task_change(TaskEventCase::SessionRecorded(Box::new(v1::TaskSessionRecordedEvent {
+            session: "ses-1".to_owned(),
+        }))),
+        "task.session_recorded",
+    );
 }
 
 #[test]
@@ -340,6 +346,7 @@ fn task() -> v1::Task {
         result: Some("done".to_owned()),
         cancel_reason: None,
         block_kind: Some("review".to_owned()),
+        session: Some("ses-1".to_owned()),
         status: v1::TaskStatus {
             state: Some(TaskStatusCase::Claimed(Box::new(v1::TaskStatusClaimed {
                 lease: v1::Lease {

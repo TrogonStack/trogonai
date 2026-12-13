@@ -260,6 +260,7 @@ pub const fn task_event_kind(event: &super::TaskEventCase) -> &'static str {
         }
         super::TaskEventCase::DependencyChanged(_) => "task.dependency_changed",
         super::TaskEventCase::Expired(_) => "task.expired",
+        super::TaskEventCase::SessionRecorded(_) => "task.session_recorded",
     }
 }
 
@@ -449,6 +450,7 @@ fn task_event_type(event: &v1::TaskEvent) -> Option<&'static str> {
         super::TaskEventCase::NeedsChanged(_) => Some(event_type::<v1::TaskNeedsChangedEvent>()),
         super::TaskEventCase::DependencyChanged(_) => Some(event_type::<v1::TaskDependencyChangedEvent>()),
         super::TaskEventCase::Expired(_) => Some(event_type::<v1::TaskExpiredEvent>()),
+        super::TaskEventCase::SessionRecorded(_) => Some(event_type::<v1::TaskSessionRecordedEvent>()),
     }
 }
 
@@ -494,6 +496,7 @@ fn is_known_event_type(event_type: &str) -> bool {
             | <v1::TaskNeedsChangedEvent as buffa::MessageName>::FULL_NAME
             | <v1::TaskDependencyChangedEvent as buffa::MessageName>::FULL_NAME
             | <v1::TaskExpiredEvent as buffa::MessageName>::FULL_NAME
+            | <v1::TaskSessionRecordedEvent as buffa::MessageName>::FULL_NAME
     )
 }
 
@@ -616,6 +619,7 @@ impl_eq!(
     v1::TaskNeedsChangedEvent,
     v1::TaskDependencyChangedEvent,
     v1::TaskExpiredEvent,
+    v1::TaskSessionRecordedEvent,
     v1::TaskEvent,
     state_v1::ThreadStateSnapshot,
     state_v1::MessageEntry,
