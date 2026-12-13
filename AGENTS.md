@@ -13,6 +13,11 @@ A Rust test that needs NATS uses `trogon_nats::test_support` (see
 spawns `nats-server` itself, so the testcontainers watchdog removes the server
 when a run is killed.
 
+In a cloud sandbox whose network policy blocks the `helm` or `skills` downloads,
+build the harness components with
+`MISE_DISABLE_TOOLS="helm,aqua:helm/helm,npm:skills" mise run harness:components`.
+CLI and TUI tests that register file tools need those components.
+
 When an experiment or benchmark compares conditions, follow the
 [run controlled experiments](.agents/skills/run-controlled-experiments/SKILL.md)
 skill and the Measurements section of `experiments/README.md`.

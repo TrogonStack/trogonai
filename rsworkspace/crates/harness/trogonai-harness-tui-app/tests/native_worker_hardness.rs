@@ -147,7 +147,7 @@ fn a_fresh_native_resume_registers_a_remembered_tool_before_its_first_call() {
         .iter()
         .filter_map(|tool| tool["function"]["name"].as_str())
         .collect();
-    assert!(!resumed_tools.contains(&"mcp_wire_echo_0"), "{resumed_tools:?}");
+    assert!(resumed_tools.contains(&"mcp_wire_echo_0"), "{resumed_tools:?}");
     let answer = pty_harness::tool_result(&requests[4], "first-after-resume");
     assert!(answer.contains("executed-variant-0"), "{answer}");
     assert_eq!(stale_tool_scenarios::executions(&wire).len(), 2);
