@@ -7,6 +7,10 @@ use futures::StreamExt;
 use crate::__test_resource_counters as counters;
 use crate::error::{malformed_reply, ClientError, Result};
 use crate::network::Transport;
+#[cfg(feature = "payload-protection")]
+use crate::protection::Field;
+#[cfg(feature = "payload-protection")]
+use crate::protection::Outcome;
 use crate::retry::{jitter_full_to_double, jitter_half_to_full, seeded_rng};
 use crate::wire::{
     DurablePromise, PromiseCreateData, PromiseGetData, PromiseRegisterListenerData,
@@ -102,10 +106,47 @@ impl PromiseClient {
     /// Create a promise. Returns the created (or idempotently fetched) promise
     /// and a `Handle` that resolves when the promise settles.
     pub async fn create(&self, opts: CreateOptions) -> Result<(DurablePromise, Handle)> {
+        #[cfg(feature = "payload-protection")]
+        let param = self
+            .transport
+            .codec()
+            .prepare_param(&opts.param, &opts.id)?;
+        #[cfg(not(feature = "payload-protection"))]
+        let param = opts.param;
+        #[cfg(feature = "payload-protection")]
+        self.transport.codec().validate_tags(&opts.tags)?;
         let data = PromiseCreateData {
             id: opts.id.clone(),
             timeout_at: opts.timeout_at,
-            param: opts.param,
+            param,
+            tags: opts.tags,
+        };
+        let resp = self.transport.send("promise.create", &data).await?;
+        let promise = extract_promise(resp.data)?;
+        let handle = Handle {
+            promise_id: promise.id.clone(),
+            transport: self.transport.clone(),
+        };
+        Ok((promise, handle))
+    }
+
+    /// Create a promise from a logical param value, including an explicit
+    /// application null in a protected origin.
+    #[cfg(feature = "payload-protection")]
+    pub async fn create_logical(
+        &self,
+        opts: CreateOptions,
+        param: &serde_json::Value,
+    ) -> Result<(DurablePromise, Handle)> {
+        let param = self
+            .transport
+            .codec()
+            .prepare_logical_param(param, &opts.id)?;
+        self.transport.codec().validate_tags(&opts.tags)?;
+        let data = PromiseCreateData {
+            id: opts.id.clone(),
+            timeout_at: opts.timeout_at,
+            param,
             tags: opts.tags,
         };
         let resp = self.transport.send("promise.create", &data).await?;
@@ -121,7 +162,10 @@ impl PromiseClient {
     pub async fn get(&self, id: &str) -> Result<DurablePromise> {
         let data = PromiseGetData { id: id.to_owned() };
         let resp = self.transport.send("promise.get", &data).await?;
-        extract_promise(resp.data)
+        let promise = extract_promise(resp.data)?;
+        #[cfg(feature = "payload-protection")]
+        self.transport.codec().validate_tags(&promise.tags)?;
+        Ok(promise)
     }
 
     /// Search promises by state and a subset of tags. Read-only.
@@ -178,7 +222,27 @@ impl PromiseClient {
         self.settle(id, "rejected", value).await
     }
 
+    /// Resolve with the protocol's empty Value, meaning no application value.
+    pub async fn resolve_empty(&self, id: &str) -> Result<DurablePromise> {
+        self.settle_raw(id, "resolved", Value::default()).await
+    }
+
+    async fn settle_raw(&self, id: &str, state: &str, value: Value) -> Result<DurablePromise> {
+        let data = PromiseSettleData {
+            id: id.to_owned(),
+            state: state.to_owned(),
+            value,
+        };
+        let resp = self.transport.send("promise.settle", &data).await?;
+        extract_promise(resp.data)
+    }
+
     async fn settle(&self, id: &str, state: &str, value: Value) -> Result<DurablePromise> {
+        #[cfg(feature = "payload-protection")]
+        let value = self
+            .transport
+            .codec()
+            .prepare_settlement(id, state, &value)?;
         let data = PromiseSettleData {
             id: id.to_owned(),
             state: state.to_owned(),
@@ -234,7 +298,7 @@ impl Handle {
             .await
             .ok()?;
         if let Ok(promise) = extract_promise(response.data) {
-            if let Some(result) = settled_result(promise) {
+            if let Some(result) = settled_result(&self.transport, promise) {
                 return Some(result);
             }
         }
@@ -252,7 +316,7 @@ impl Handle {
             }
             match client.get(&self.promise_id).await {
                 Ok(promise) => {
-                    if let Some(result) = settled_result(promise) {
+                    if let Some(result) = settled_result(&self.transport, promise) {
                         return Some(result);
                     }
                 }
@@ -280,7 +344,7 @@ impl Handle {
                 }
                 Err(error) => return Err(error),
             };
-            if let Some(result) = settled_result(promise) {
+            if let Some(result) = settled_result(&self.transport, promise) {
                 return result;
             }
             delay_ms = (delay_ms * 2).min(5_000);
@@ -288,9 +352,24 @@ impl Handle {
     }
 }
 
-fn settled_result(promise: DurablePromise) -> Option<Result<Value>> {
+fn settled_result(_transport: &Transport, promise: DurablePromise) -> Option<Result<Value>> {
     let result = match promise.state.as_str() {
-        "resolved" => Ok(promise.value),
+        "resolved" => {
+            #[cfg(feature = "payload-protection")]
+            {
+                _transport.codec().decode_to_clear(
+                    &promise.value,
+                    &promise.id,
+                    Field::Value,
+                    Some(Outcome::Resolved),
+                    None,
+                )
+            }
+            #[cfg(not(feature = "payload-protection"))]
+            {
+                Ok(promise.value)
+            }
+        }
         "rejected_timedout" => Err(ClientError::PromiseTimedOut { id: promise.id }),
         "rejected" if crate::durable::is_interrupted(&promise.value) => {
             Err(ClientError::Interrupted {
@@ -300,9 +379,21 @@ fn settled_result(promise: DurablePromise) -> Option<Result<Value>> {
         "rejected" | "rejected_canceled" => {
             match crate::error::payload_too_large_from_value(&promise.value) {
                 Some(error) => Err(error),
-                None => Err(ClientError::Rejected(
-                    promise.value.data.unwrap_or_else(|| "rejected".to_owned()),
-                )),
+                None => {
+                    #[cfg(feature = "payload-protection")]
+                    {
+                        Err(_transport
+                            .codec()
+                            .decode_rejection_error(&promise.value, &promise.id)
+                            .unwrap_or_else(|error| error))
+                    }
+                    #[cfg(not(feature = "payload-protection"))]
+                    {
+                        Err(ClientError::Rejected(
+                            promise.value.data.unwrap_or_else(|| "rejected".to_owned()),
+                        ))
+                    }
+                }
             }
         }
         _ => return None,
@@ -480,6 +571,10 @@ pub async fn task_fulfill(
     value: Value,
 ) -> Result<DurablePromise> {
     use crate::wire::TaskFulfillData;
+    #[cfg(feature = "payload-protection")]
+    let value = transport
+        .codec()
+        .prepare_settlement(task_id, state, &value)?;
     let settle = PromiseSettleData {
         id: task_id.to_owned(),
         state: state.to_owned(),

@@ -18,6 +18,8 @@ use crate::error::Result;
 use crate::events::{EventStatsSlot, WorkerEventObserver, WorkerEventStats};
 use crate::network::{LocalNetwork, Network, Transport};
 use crate::promises::{Handle, PromiseClient};
+#[cfg(feature = "payload-protection")]
+use crate::protection::{PayloadCodec, PayloadProtection};
 use crate::replay::ReplayReport;
 use crate::retry::{RetryAccounting, RetryAttemptScope, RetryPolicy};
 use crate::schedules::ScheduleClient;
@@ -53,6 +55,9 @@ pub struct ClientConfig {
     /// Capabilities the worker can use when present. Missing optional
     /// capabilities do not block admission.
     pub optional_capabilities: BTreeSet<String>,
+    /// Payload-protection keyrings keyed by origin.
+    #[cfg(feature = "payload-protection")]
+    pub payload_protection: Option<PayloadProtection>,
 }
 
 /// Options for starting one workflow run.
@@ -96,7 +101,16 @@ impl ClientConfig {
             cleanup_timeout: DEFAULT_CLEANUP_TIMEOUT,
             required_capabilities: BTreeSet::new(),
             optional_capabilities: BTreeSet::new(),
+            #[cfg(feature = "payload-protection")]
+            payload_protection: None,
         }
+    }
+
+    /// Configure protected payload encoding for this origin.
+    #[cfg(feature = "payload-protection")]
+    pub fn payload_protection(mut self, protection: PayloadProtection) -> Self {
+        self.payload_protection = Some(protection);
+        self
     }
 
     pub fn group(mut self, group: impl Into<String>) -> Self {
@@ -176,6 +190,8 @@ pub struct Client {
     operational_events: Option<Arc<dyn WorkerEventObserver>>,
     event_stats: Arc<EventStatsSlot>,
     retry_accounting: Arc<RetryAccounting>,
+    #[cfg(feature = "payload-protection")]
+    payload_protection: Option<PayloadProtection>,
 }
 
 impl Client {
@@ -192,6 +208,8 @@ impl Client {
                 "http_body_limit must be positive".to_owned(),
             ));
         }
+        #[cfg(feature = "payload-protection")]
+        let codec = PayloadCodec::for_origin(&config.group, config.payload_protection.as_ref())?;
         let network: Arc<dyn crate::network::Network> = Arc::new(
             ConnectNetwork::with_timeout(
                 &config.url,
@@ -201,10 +219,19 @@ impl Client {
             )
             .with_body_limit(config.http_body_limit),
         );
-        let transport = Arc::new(Transport::new(network, config.group.clone()));
+        #[cfg(feature = "payload-protection")]
+        let transport = Arc::new(Transport::with_codec(
+            network.clone(),
+            config.group.clone(),
+            codec,
+        ));
+        #[cfg(not(feature = "payload-protection"))]
+        let transport = Arc::new(Transport::new(network.clone(), config.group.clone()));
         let engine_requirements = EngineRequirements::new()
             .required(config.required_capabilities.clone())
             .optional(config.optional_capabilities.clone());
+        #[cfg(feature = "payload-protection")]
+        let payload_protection = config.payload_protection.clone();
         Ok(Self {
             config,
             transport,
@@ -217,6 +244,8 @@ impl Client {
             operational_events: None,
             event_stats: Arc::new(EventStatsSlot::default()),
             retry_accounting: Arc::new(RetryAccounting::default()),
+            #[cfg(feature = "payload-protection")]
+            payload_protection,
         })
     }
 
@@ -226,11 +255,27 @@ impl Client {
     /// does not close it. This is the path for an application that supplies
     /// its own NATS client through [`crate::network::NatsNetwork::from_client`].
     pub fn with_network(config: ClientConfig, network: Arc<dyn Network>) -> Self {
+        Self::try_with_network(config, network).expect("payload protection configuration")
+    }
+
+    /// Fallible form of [`Client::with_network`].
+    pub fn try_with_network(config: ClientConfig, network: Arc<dyn Network>) -> Result<Self> {
+        #[cfg(feature = "payload-protection")]
+        let codec = PayloadCodec::for_origin(&config.group, config.payload_protection.as_ref())?;
+        #[cfg(feature = "payload-protection")]
+        let transport = Arc::new(Transport::with_codec(
+            network.clone(),
+            config.group.clone(),
+            codec,
+        ));
+        #[cfg(not(feature = "payload-protection"))]
         let transport = Arc::new(Transport::new(network.clone(), config.group.clone()));
         let engine_requirements = EngineRequirements::new()
             .required(config.required_capabilities.clone())
             .optional(config.optional_capabilities.clone());
-        Self {
+        #[cfg(feature = "payload-protection")]
+        let payload_protection = config.payload_protection.clone();
+        Ok(Self {
             config,
             transport,
             registry: Registry::new(),
@@ -242,18 +287,37 @@ impl Client {
             operational_events: None,
             event_stats: Arc::new(EventStatsSlot::default()),
             retry_accounting: Arc::new(RetryAccounting::default()),
-        }
+            #[cfg(feature = "payload-protection")]
+            payload_protection,
+        })
     }
 
     /// Build an in-process `Client` instance backed by `LocalNetwork`.
     ///
     /// No NATS connection is required. Suitable for unit tests.
     pub fn local() -> Self {
-        let network = Arc::new(LocalNetwork::new());
         let config = ClientConfig::new("local://", "http://local")
             .group("local")
             .pid(new_pid());
-        let transport = Arc::new(Transport::new(network, config.group.clone()));
+        Self::local_with_config(config)
+    }
+
+    /// Build an in-process client with an explicit configuration.
+    pub fn local_with_config(config: ClientConfig) -> Self {
+        let network = Arc::new(LocalNetwork::new());
+        #[cfg(feature = "payload-protection")]
+        let codec = PayloadCodec::for_origin(&config.group, config.payload_protection.as_ref())
+            .expect("payload protection configuration");
+        #[cfg(feature = "payload-protection")]
+        let transport = Arc::new(Transport::with_codec(
+            network.clone(),
+            config.group.clone(),
+            codec,
+        ));
+        #[cfg(not(feature = "payload-protection"))]
+        let transport = Arc::new(Transport::new(network.clone(), config.group.clone()));
+        #[cfg(feature = "payload-protection")]
+        let payload_protection = config.payload_protection.clone();
         Self {
             config,
             transport,
@@ -262,11 +326,23 @@ impl Client {
             max_concurrency: None,
             engine_requirements: EngineRequirements::new(),
             readiness: Arc::new(ReadinessTracker::default()),
-            delivery_network: None,
+            delivery_network: Some(network),
             operational_events: None,
             event_stats: Arc::new(EventStatsSlot::default()),
             retry_accounting: Arc::new(RetryAccounting::default()),
+            #[cfg(feature = "payload-protection")]
+            payload_protection,
         }
+    }
+
+    /// Build an in-process client protected for origin `local`.
+    #[cfg(feature = "payload-protection")]
+    pub fn local_with_protection(protection: PayloadProtection) -> Self {
+        let config = ClientConfig::new("local://", "http://local")
+            .group("local")
+            .pid(new_pid())
+            .payload_protection(protection);
+        Self::local_with_config(config)
     }
 
     /// Register the observer for this client's worker operational events.
@@ -501,6 +577,8 @@ impl Client {
             pid: self.config.pid.clone(),
             ttl: self.config.ttl,
             cleanup_timeout: self.config.cleanup_timeout,
+            #[cfg(feature = "payload-protection")]
+            payload_protection: self.payload_protection.clone(),
             ..WorkerConfig::default()
         };
         let mut worker = Worker::new(
@@ -594,23 +672,28 @@ impl<'a> WorkflowClient<'a> {
         use crate::codec;
         use crate::promises::CreateOptions;
 
-        let encoded = codec::encode(args)?;
         let version = options.validated_version()?;
         let worker_subject = format!(
             "nats://{}",
             crate::network::worker_subject(&self.client.config.group)
         );
         let mut opts = CreateOptions::new(id, i64::MAX)
-            .param(encoded)
             .tag("workflow:target", &worker_subject)
             .tag("workflow:fn", fn_name);
         if let Some(version) = version {
             opts = opts.tag(FUNCTION_VERSION_TAG, version);
         }
 
-        let (_, handle) = PromiseClient::new(self.client.transport.clone())
-            .create(opts)
-            .await?;
+        let promises = PromiseClient::new(self.client.transport.clone());
+        #[cfg(feature = "payload-protection")]
+        let (_, handle) = if self.client.transport.codec().is_protected() {
+            let logical = serde_json::to_value(args)?;
+            promises.create_logical(opts, &logical).await?
+        } else {
+            promises.create(opts.param(codec::encode(args)?)).await?
+        };
+        #[cfg(not(feature = "payload-protection"))]
+        let (_, handle) = promises.create(opts.param(codec::encode(args)?)).await?;
         Ok(handle)
     }
 

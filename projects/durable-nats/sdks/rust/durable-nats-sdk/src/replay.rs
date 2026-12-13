@@ -21,6 +21,8 @@ use crate::durable::{
 use crate::error::{ClientError, Result};
 use crate::network::{Network, NetworkConnectionState, Transport};
 use crate::promises::PromiseClient;
+#[cfg(feature = "payload-protection")]
+use crate::protection::{Field, Outcome};
 use crate::wire::Value;
 use crate::worker::Registry;
 
@@ -202,6 +204,13 @@ pub async fn replay(
         inner: Arc::new(ReadOnlyNetwork::new(transport.network())),
         calls: provider_calls.clone(),
     });
+    #[cfg(feature = "payload-protection")]
+    let transport = Arc::new(Transport::with_codec(
+        replay_network,
+        transport.origin(),
+        transport.codec().as_ref().clone(),
+    ));
+    #[cfg(not(feature = "payload-protection"))]
     let transport = Arc::new(Transport::new(replay_network, transport.origin()));
 
     let root = PromiseClient::new(transport.clone()).get(root_id).await?;
@@ -228,12 +237,20 @@ pub async fn replay(
         root_id,
         cache.clone(),
         sequencer.clone(),
-        transport,
+        transport.clone(),
         Arc::new(DependencyMap::new()),
         sink.clone(),
     );
 
-    let result = f(ctx, vec![root.param.clone()]).await;
+    #[cfg(feature = "payload-protection")]
+    let root_param =
+        transport
+            .codec()
+            .decode_to_clear(&root.param, root_id, Field::Param, None, None)?;
+    #[cfg(not(feature = "payload-protection"))]
+    let root_param = root.param.clone();
+
+    let result = f(ctx, vec![root_param]).await;
 
     let unconsumed = match unconsumed_child(root_id, &cache, &sequencer).await {
         Some(ClientError::Nondeterminism {
@@ -252,6 +269,12 @@ pub async fn replay(
         Some(stop) => stop,
         None => match result {
             Ok(value) => {
+                #[cfg(feature = "payload-protection")]
+                let matches_stored = root.is_settled().then(|| {
+                    root.is_resolved()
+                        && protected_value_matches(&transport, &root, &value).unwrap_or(false)
+                });
+                #[cfg(not(feature = "payload-protection"))]
                 let matches_stored = root
                     .is_settled()
                     .then(|| root.is_resolved() && root.value.data == value.data);
@@ -262,6 +285,15 @@ pub async fn replay(
             }
             Err(e) => {
                 let error = e.to_string();
+                #[cfg(feature = "payload-protection")]
+                let matches_stored = root.is_settled().then(|| {
+                    root.is_rejected()
+                        && transport
+                            .codec()
+                            .decode_rejection_message(&root.value, root_id)
+                            .is_ok_and(|message| message == error)
+                });
+                #[cfg(not(feature = "payload-protection"))]
                 let matches_stored = root.is_settled().then(|| {
                     root.is_rejected() && root.value.data.as_deref() == Some(error.as_str())
                 });
@@ -280,6 +312,27 @@ pub async fn replay(
         outcome,
         provider_calls: provider_calls.load(Ordering::SeqCst),
     })
+}
+
+#[cfg(feature = "payload-protection")]
+fn protected_value_matches(
+    transport: &Transport,
+    root: &crate::wire::DurablePromise,
+    value: &Value,
+) -> Result<bool> {
+    if !transport.codec().is_protected() {
+        return Ok(root.value.data == value.data);
+    }
+    let stored = transport.codec().decode_to_clear(
+        &root.value,
+        &root.id,
+        Field::Value,
+        Some(Outcome::Resolved),
+        None,
+    )?;
+    let stored = crate::codec::decode::<JsonValue>(&stored)?;
+    let produced = crate::codec::decode::<JsonValue>(value)?;
+    Ok(stored == produced)
 }
 
 // ─── Pending runs ─────────────────────────────────────────────────────────────

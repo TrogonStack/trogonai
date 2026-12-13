@@ -34,6 +34,8 @@ use crate::promises::{
     task_acquire_with_declaration, task_fulfill, task_heartbeat_with_cancellations, task_release,
     task_release_with_retry, CreateOptions, PromiseClient,
 };
+#[cfg(feature = "payload-protection")]
+use crate::protection::{PayloadCodec, PayloadProtection};
 use crate::retry::{
     classify_retry_failure, jitter_full_to_double, jitter_half_to_full, retry_after_ms, seeded_rng,
     FailedAttempts, RetryAccounting, RetryAttemptScope, RetryPolicy,
@@ -822,6 +824,8 @@ pub struct WorkerConfig {
     pub cleanup_timeout: Duration,
     pub required_capabilities: BTreeSet<String>,
     pub optional_capabilities: BTreeSet<String>,
+    #[cfg(feature = "payload-protection")]
+    pub payload_protection: Option<PayloadProtection>,
 }
 
 impl Default for WorkerConfig {
@@ -834,6 +838,8 @@ impl Default for WorkerConfig {
             cleanup_timeout: DEFAULT_CLEANUP_TIMEOUT,
             required_capabilities: BTreeSet::new(),
             optional_capabilities: BTreeSet::new(),
+            #[cfg(feature = "payload-protection")]
+            payload_protection: None,
         }
     }
 }
@@ -889,6 +895,12 @@ impl WorkerConfig {
     pub fn engine_requirements(mut self, requirements: EngineRequirements) -> Self {
         self.required_capabilities = requirements.required_capabilities().clone();
         self.optional_capabilities = requirements.optional_capabilities().clone();
+        self
+    }
+
+    #[cfg(feature = "payload-protection")]
+    pub fn payload_protection(mut self, protection: PayloadProtection) -> Self {
+        self.payload_protection = Some(protection);
         self
     }
 }
@@ -1586,6 +1598,19 @@ impl Worker {
         let engine_requirements = EngineRequirements::new()
             .required(config.required_capabilities.clone())
             .optional(config.optional_capabilities.clone());
+        #[cfg(feature = "payload-protection")]
+        let transport = match &config.payload_protection {
+            Some(protection) => {
+                let codec = PayloadCodec::for_origin(&config.group, Some(protection))
+                    .unwrap_or(PayloadCodec::Clear);
+                Arc::new(Transport::with_codec(
+                    transport.network(),
+                    transport.origin(),
+                    codec,
+                ))
+            }
+            None => transport,
+        };
         let readiness = Arc::new(ReadinessTracker::default());
         let observed = observe_transport(&transport, &readiness);
         Self {
@@ -1603,6 +1628,16 @@ impl Worker {
             event_stats: Arc::new(EventStatsSlot::default()),
             retry_accounting: Arc::new(RetryAccounting::default()),
         }
+    }
+
+    /// Tasks parked by a protection failure in this worker process.
+    #[cfg(feature = "payload-protection")]
+    pub fn parked_tasks(&self) -> HashMap<String, String> {
+        self.transport
+            .parked_tasks()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     pub(crate) fn with_retry_accounting(mut self, retry_accounting: Arc<RetryAccounting>) -> Self {
@@ -4757,6 +4792,7 @@ fn tagged_run_id(promise: &DurablePromise) -> Option<&str> {
 /// root. IDs are opaque: a child-looking ID is still a root when it has no
 /// branch tag. Missing parents, cycles, and over-deep chains are
 /// indeterminate and must not execute user code.
+#[allow(clippy::result_large_err)]
 async fn resolve_run_id(
     transport: &Arc<Transport>,
     task_id: &str,
@@ -4850,7 +4886,31 @@ impl From<IndeterminateRun> for ResolveRunError {
 
 /// A child created by `ctx` carries its arguments as an encoded list; any
 /// other promise passes its param through as the single argument.
-fn task_args(promise: &DurablePromise) -> Result<Vec<Value>> {
+fn task_args(_transport: &Transport, promise: &DurablePromise) -> Result<Vec<Value>> {
+    #[cfg(feature = "payload-protection")]
+    if _transport.codec().is_protected() {
+        _transport.codec().validate_tags(&promise.tags)?;
+        if !promise.tags.contains_key(crate::durable::ARGS_TAG) {
+            return Ok(vec![_transport.codec().decode_to_clear(
+                &promise.param,
+                &promise.id,
+                crate::protection::Field::Param,
+                None,
+                None,
+            )?]);
+        }
+        if promise.param.data.is_none() {
+            return Ok(Vec::new());
+        }
+        let clear = _transport.codec().decode_to_clear(
+            &promise.param,
+            &promise.id,
+            crate::protection::Field::Param,
+            None,
+            None,
+        )?;
+        return Ok(crate::codec::decode::<Vec<Value>>(&clear)?.unwrap_or_default());
+    }
     if !promise.tags.contains_key(crate::durable::ARGS_TAG) {
         return Ok(vec![promise.param.clone()]);
     }
@@ -4858,6 +4918,29 @@ fn task_args(promise: &DurablePromise) -> Result<Vec<Value>> {
         return Ok(Vec::new());
     }
     Ok(crate::codec::decode::<Vec<Value>>(&promise.param)?.unwrap_or_default())
+}
+
+#[cfg(feature = "payload-protection")]
+fn park_protection_failure(transport: &Transport, task_id: &str, error: &ClientError) {
+    let reason = error.protection_reason().unwrap_or("protection_failed");
+    transport
+        .parked_tasks()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(task_id.to_owned(), reason.to_owned());
+}
+
+#[cfg(not(feature = "payload-protection"))]
+fn park_protection_failure(_transport: &Transport, _task_id: &str, _error: &ClientError) {}
+
+#[cfg(feature = "payload-protection")]
+fn application_error_logging_enabled(transport: &Transport) -> bool {
+    !transport.codec().is_protected()
+}
+
+#[cfg(not(feature = "payload-protection"))]
+fn application_error_logging_enabled(_transport: &Transport) -> bool {
+    true
 }
 
 // ─── in-flight markers ───────────────────────────────────────────────────────
@@ -4906,7 +4989,7 @@ fn inflight_transient(marker_id: &str, error: ClientError) -> ClientError {
 async fn end_inflight(transport: &Arc<Transport>, marker: Option<String>) {
     if let Some(marker_id) = marker {
         if let Err(e) = PromiseClient::new(transport.clone())
-            .resolve(&marker_id, Value::default())
+            .resolve_empty(&marker_id)
             .await
         {
             if is_transport_detail(&e) {
@@ -5028,6 +5111,10 @@ async fn run_attempt(
         Err(e) if e.is_ambiguous_reply() => {
             tracing::error!(task_id = %task_id, error = %e, "unrecognized task promise reply; leaving task for reconciliation");
             return Err(e);
+        }
+        Err(error) if error.is_protection_error() => {
+            park_protection_failure(&transport, task_id, &error);
+            failures.forget(task_id);
         }
         Err(e) => {
             if is_transport_detail(&e) {
@@ -5381,10 +5468,26 @@ async fn run_admitted_attempt(run: AdmittedRun) -> Result<()> {
             .cloned(),
     );
 
-    let args = match task_args(&promise) {
+    let args = match task_args(&transport, &promise) {
         Ok(args) => args,
         Err(e) => {
             heartbeat.stop_version(task_id, acquired_version).await;
+            if e.is_protection_error() {
+                park_protection_failure(&transport, task_id, &e);
+                failures.forget(task_id);
+                if let Some(events) = &events {
+                    events.set_outcome(HandlerOutcome::Released);
+                }
+                return Ok(());
+            }
+            #[cfg(feature = "payload-protection")]
+            let message = if transport.codec().is_protected() {
+                "failed to decode param".to_owned()
+            } else {
+                e.to_string()
+            };
+            #[cfg(not(feature = "payload-protection"))]
+            let message = e.to_string();
             let settled = fulfill_rejection(
                 &transport,
                 task_id,
@@ -5397,7 +5500,7 @@ async fn run_admitted_attempt(run: AdmittedRun) -> Result<()> {
                         ),
                         ("workflow:decode_field".to_owned(), "param".to_owned()),
                     ])),
-                    data: Some(e.to_string()),
+                    data: Some(message),
                 },
             )
             .await?;
@@ -5541,7 +5644,11 @@ async fn run_admitted_attempt(run: AdmittedRun) -> Result<()> {
             }
         }
         Err(ClientError::Terminal(reason)) => {
-            tracing::warn!(task_id = %task_id, reason = %reason, "terminal failure; rejecting without retry");
+            if application_error_logging_enabled(&transport) {
+                tracing::warn!(task_id = %task_id, reason = %reason, "terminal failure; rejecting without retry");
+            } else {
+                tracing::warn!(task_id = %task_id, "terminal failure; rejecting without retry");
+            }
             let err_value = Value {
                 headers: None,
                 data: Some(reason),
@@ -5554,6 +5661,13 @@ async fn run_admitted_attempt(run: AdmittedRun) -> Result<()> {
             failures.forget(task_id);
             if let Some(events) = &events {
                 events.set_outcome(HandlerOutcome::Failed);
+            }
+        }
+        Err(error) if error.is_protection_error() => {
+            park_protection_failure(&transport, task_id, &error);
+            failures.forget(task_id);
+            if let Some(events) = &events {
+                events.set_outcome(HandlerOutcome::Released);
             }
         }
         Err(e) => {
@@ -5579,14 +5693,24 @@ async fn run_admitted_attempt(run: AdmittedRun) -> Result<()> {
                     .map_err(|reason| {
                         ClientError::Terminal(format!("invalid retry decision: {reason}"))
                     })?;
-                    tracing::warn!(
-                        task_id = %task_id,
-                        failed = failed.count(),
-                        max = policy.max_attempts,
-                        error = %e,
-                        retry_after_ms = decision.retry_after,
-                        "task function failed, committing run-wide retry"
-                    );
+                    if application_error_logging_enabled(&transport) {
+                        tracing::warn!(
+                            task_id = %task_id,
+                            failed = failed.count(),
+                            max = policy.max_attempts,
+                            error = %e,
+                            retry_after_ms = decision.retry_after,
+                            "task function failed, committing run-wide retry"
+                        );
+                    } else {
+                        tracing::warn!(
+                            task_id = %task_id,
+                            failed = failed.count(),
+                            max = policy.max_attempts,
+                            retry_after_ms = decision.retry_after,
+                            "task function failed, committing run-wide retry"
+                        );
+                    }
                     if let Some(events) = &events {
                         events.set_outcome(HandlerOutcome::Released);
                     }
@@ -5616,13 +5740,22 @@ async fn run_admitted_attempt(run: AdmittedRun) -> Result<()> {
                         Err(error) => return Err(error),
                     }
                 } else {
-                    tracing::warn!(
-                        task_id = %task_id,
-                        failed = failed.count(),
-                        max = policy.max_attempts,
-                        error = %e,
-                        "task function failed, releasing for retry"
-                    );
+                    if application_error_logging_enabled(&transport) {
+                        tracing::warn!(
+                            task_id = %task_id,
+                            failed = failed.count(),
+                            max = policy.max_attempts,
+                            error = %e,
+                            "task function failed, releasing for retry"
+                        );
+                    } else {
+                        tracing::warn!(
+                            task_id = %task_id,
+                            failed = failed.count(),
+                            max = policy.max_attempts,
+                            "task function failed, releasing for retry"
+                        );
+                    }
                     if !delay.is_zero() {
                         let _timer = counters::sleep();
                         tokio::time::sleep(delay).await;
@@ -5633,7 +5766,11 @@ async fn run_admitted_attempt(run: AdmittedRun) -> Result<()> {
                     task_release(&transport, task_id, acquired_version).await?;
                 }
             } else {
-                tracing::warn!(task_id = %task_id, error = %e, "task function failed (no retries left); rejecting");
+                if application_error_logging_enabled(&transport) {
+                    tracing::warn!(task_id = %task_id, error = %e, "task function failed (no retries left); rejecting");
+                } else {
+                    tracing::warn!(task_id = %task_id, "task function failed (no retries left); rejecting");
+                }
                 let err_value = Value {
                     headers: None,
                     data: Some(e.to_string()),

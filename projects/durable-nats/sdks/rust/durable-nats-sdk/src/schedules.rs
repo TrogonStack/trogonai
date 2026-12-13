@@ -126,6 +126,16 @@ impl ScheduleClient {
 
     /// Create a new cron schedule (idempotent).
     pub async fn create(&self, opts: ScheduleCreateOptions) -> Result<Schedule> {
+        #[cfg(feature = "payload-protection")]
+        if self.transport.codec().is_protected() {
+            return Err(ClientError::UnsupportedEnvelope {
+                reason: "schedule_binding_unsupported".to_owned(),
+                alias: None,
+                origin: self.transport.origin().to_owned(),
+                field: Some("value".to_owned()),
+                promise_id: None,
+            });
+        }
         let data = ScheduleCreateData {
             id: opts.id,
             cron: opts.cron,

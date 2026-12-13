@@ -255,6 +255,37 @@ pub enum ClientError {
     /// Replay attempted a network operation outside its read-only contract.
     #[error("replay attempted a write: {operation}")]
     ReplayReadOnly { operation: String },
+
+    /// The configured keyring does not contain the alias named by a
+    /// protected Value or fingerprint.
+    #[error("payload protection key not found ({reason})")]
+    KeyNotFound {
+        reason: String,
+        alias: Option<Box<String>>,
+        origin: String,
+        field: Option<String>,
+        promise_id: Option<Box<String>>,
+    },
+
+    /// A protected Value failed authenticated decryption.
+    #[error("payload protection authentication failed ({reason})")]
+    AuthenticationFailed {
+        reason: String,
+        alias: Option<Box<String>>,
+        origin: String,
+        field: Option<String>,
+        promise_id: Option<Box<String>>,
+    },
+
+    /// A Value is not a supported protected envelope in this context.
+    #[error("unsupported payload envelope ({reason})")]
+    UnsupportedEnvelope {
+        reason: String,
+        alias: Option<Box<String>>,
+        origin: String,
+        field: Option<String>,
+        promise_id: Option<Box<String>>,
+    },
 }
 
 impl ClientError {
@@ -298,6 +329,26 @@ impl ClientError {
     /// Whether this is the typed transport or state payload-limit refusal.
     pub fn is_payload_too_large(&self) -> bool {
         matches!(self, ClientError::PayloadTooLarge { .. })
+    }
+
+    /// Whether this is a typed payload-protection failure.
+    pub fn is_protection_error(&self) -> bool {
+        matches!(
+            self,
+            ClientError::KeyNotFound { .. }
+                | ClientError::AuthenticationFailed { .. }
+                | ClientError::UnsupportedEnvelope { .. }
+        )
+    }
+
+    /// Stable reason code for a payload-protection failure.
+    pub fn protection_reason(&self) -> Option<&str> {
+        match self {
+            ClientError::KeyNotFound { reason, .. }
+            | ClientError::AuthenticationFailed { reason, .. }
+            | ClientError::UnsupportedEnvelope { reason, .. } => Some(reason),
+            _ => None,
+        }
     }
 
     /// The limit class when this is a payload-limit refusal.
@@ -501,6 +552,9 @@ impl ClientError {
                     | ClientError::SuspendRefused { .. }
                     | ClientError::ServerReply { .. }
                     | ClientError::EngineIncompatible { .. }
+                    | ClientError::KeyNotFound { .. }
+                    | ClientError::AuthenticationFailed { .. }
+                    | ClientError::UnsupportedEnvelope { .. }
             )
             || crate::durable::is_suspension(self))
     }

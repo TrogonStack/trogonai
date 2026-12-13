@@ -53,6 +53,8 @@ pub mod events;
 pub mod local_network;
 pub mod network;
 pub mod promises;
+#[cfg(feature = "payload-protection")]
+pub mod protection;
 pub mod provider;
 pub mod recorded;
 pub mod replay;
@@ -87,6 +89,8 @@ pub use events::{
     WorkerOperationalEvent, DEFAULT_OBSERVER_QUEUE_CAPACITY, OBSERVER_SHUTDOWN_BOUND,
     SUSPENSION_TRACKING_CAPACITY,
 };
+#[cfg(feature = "payload-protection")]
+pub use protection::{KeyAlias, KeyEntry, OriginProtection, PayloadCodec, PayloadProtection};
 pub use provider::ProviderKey;
 pub use recorded::{
     EpochMillis, UnitInterval, Uuid, FLUSH_FUNCTION, NOW_FUNCTION, RANDOM_FUNCTION,

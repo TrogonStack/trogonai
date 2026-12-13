@@ -1019,14 +1019,14 @@ mod tests {
         dispatcher.wait_until_waiting();
         dispatcher.shutdown();
         drop(dispatcher);
-        for _ in 0..100_000 {
-            if weak.upgrade().is_none() {
-                break;
-            }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while (weak.upgrade().is_some() || !dropped.load(Ordering::SeqCst))
+            && std::time::Instant::now() < deadline
+        {
             std::thread::yield_now();
         }
-        assert!(weak.upgrade().is_none());
-        assert!(dropped.load(Ordering::SeqCst));
+        assert!(weak.upgrade().is_none(), "observer is still alive");
+        assert!(dropped.load(Ordering::SeqCst), "observer drop did not run");
     }
 
     #[test]

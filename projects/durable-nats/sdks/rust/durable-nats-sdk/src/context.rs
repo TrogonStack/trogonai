@@ -23,7 +23,7 @@ use std::time::Duration;
 use crate::cancellation::{CleanupHookResult, RunCancellation, DEFAULT_CLEANUP_TIMEOUT};
 use crate::codec;
 use crate::durable::{
-    ensure_journal_consumed, interrupted_value, outcome_of, ArgsDigest, ChildIdSequencer,
+    ensure_journal_consumed, interrupted_value, is_interrupted, ArgsDigest, ChildIdSequencer,
     ChildIdentity, DurableEngine, EffectsCache, ParamHeaders, RUN_TAG,
 };
 use crate::engine::{discover_engine, require_capability, SETTLEMENT_SEQUENCE_CAPABILITY};
@@ -31,6 +31,8 @@ use crate::error::{ClientError, Result};
 use crate::events::{with_attempt, AttemptEvents};
 use crate::network::Transport;
 use crate::promises::{CreateOptions, PromiseClient, TaskLease};
+#[cfg(feature = "payload-protection")]
+use crate::protection::{Field, Outcome, PayloadCodec};
 use crate::provider::ProviderKey;
 use crate::recorded::{
     EpochMillis, UnitInterval, Uuid, FLUSH_FUNCTION, NOW_FUNCTION, RANDOM_FUNCTION, UUID_FUNCTION,
@@ -521,6 +523,115 @@ impl Context {
         with_attempt(&self.operational, AttemptEvents::record_replayed_step);
     }
 
+    #[cfg(feature = "payload-protection")]
+    fn codec(&self) -> &Arc<PayloadCodec> {
+        self.transport.codec()
+    }
+
+    fn decode_stored_value(
+        &self,
+        value: &Value,
+        promise_id: &str,
+        field: &str,
+        rejected: bool,
+    ) -> Result<Value> {
+        #[cfg(feature = "payload-protection")]
+        {
+            let field = match field {
+                "param" => Field::Param,
+                "signal" => Field::Signal,
+                _ => Field::Value,
+            };
+            let outcome = match field {
+                Field::Value => Some(if rejected {
+                    Outcome::Rejected
+                } else {
+                    Outcome::Resolved
+                }),
+                _ => None,
+            };
+            self.codec()
+                .decode_to_clear(value, promise_id, field, outcome, None)
+        }
+        #[cfg(not(feature = "payload-protection"))]
+        {
+            let _ = (promise_id, field, rejected);
+            Ok(value.clone())
+        }
+    }
+
+    fn rejection_message(&self, value: &Value, promise_id: &str) -> Result<String> {
+        #[cfg(feature = "payload-protection")]
+        {
+            self.codec().decode_rejection_message(value, promise_id)
+        }
+        #[cfg(not(feature = "payload-protection"))]
+        {
+            let _ = promise_id;
+            Ok(value.data.clone().unwrap_or_else(|| "rejected".to_owned()))
+        }
+    }
+
+    fn outcome_of(&self, promise: &DurablePromise) -> Result<Value> {
+        if promise.is_resolved() {
+            self.decode_stored_value(&promise.value, &promise.id, "value", false)
+        } else if is_interrupted(&promise.value) {
+            Err(ClientError::Interrupted {
+                child_id: promise.id.clone(),
+            })
+        } else {
+            Err(ClientError::Rejected(
+                self.rejection_message(&promise.value, &promise.id)?,
+            ))
+        }
+    }
+
+    fn child_args_digest(&self, args: &[Value]) -> Result<ArgsDigest> {
+        #[cfg(feature = "payload-protection")]
+        {
+            let logical = serde_json::to_value(args)?;
+            Ok(ArgsDigest::from_string(self.codec().fingerprint(&logical)?))
+        }
+        #[cfg(not(feature = "payload-protection"))]
+        {
+            ArgsDigest::of(args)
+        }
+    }
+
+    fn verify_child_args(
+        &self,
+        stored: &DurablePromise,
+        args: &[Value],
+        found: &ArgsDigest,
+    ) -> Result<()> {
+        #[cfg(not(feature = "payload-protection"))]
+        let _ = args;
+        #[cfg(feature = "payload-protection")]
+        {
+            if self.codec().is_protected() {
+                let logical = serde_json::to_value(args)?;
+                let Some(recorded) = stored.tags.get(crate::durable::ARGS_TAG) else {
+                    return Err(ClientError::UnsupportedEnvelope {
+                        reason: "forbidden_clear_metadata".to_owned(),
+                        alias: None,
+                        origin: self.transport.origin().to_owned(),
+                        field: Some("param".to_owned()),
+                        promise_id: Some(Box::new(stored.id.clone())),
+                    });
+                };
+                if self.codec().verify_fingerprint(recorded, &logical)? {
+                    return Ok(());
+                }
+                return Err(ClientError::Nondeterminism {
+                    child_id: stored.id.clone(),
+                    expected: ChildIdentity::Arguments(ArgsDigest::from_string(recorded.clone())),
+                    found: ChildIdentity::Arguments(found.clone()),
+                });
+            }
+        }
+        ArgsDigest::verify(stored, found)
+    }
+
     async fn suspend_on(&self, awaited: &str) -> Result<bool> {
         self.suspend_on_many(&[awaited.to_owned()]).await
     }
@@ -807,7 +918,7 @@ impl Context {
         self.ensure_running()?;
         let (seq, child_id) = self.sequencer.claim(&self.task_id).await;
         let found = ChildIdentity::Function(fn_name.to_owned());
-        let digest = ArgsDigest::of(&args)?;
+        let digest = self.child_args_digest(&args)?;
         let stored = self.cache.get(&child_id).await;
 
         if let Some(sink) = &self.replay {
@@ -819,19 +930,19 @@ impl Context {
                     Some(fn_name),
                     &child_id,
                     &found,
-                    Some(&digest),
+                    Some(&args),
                     stored,
                 )
                 .await?;
-            return outcome_of(&p);
+            return self.outcome_of(&p);
         }
 
         if let Some(p) = &stored {
             ChildIdentity::verify(p, &found)?;
-            ArgsDigest::verify(p, &digest)?;
+            self.verify_child_args(p, &args, &digest)?;
             if p.is_settled() {
                 self.note_replayed_step();
-                return outcome_of(p);
+                return self.outcome_of(p);
             }
         }
 
@@ -869,12 +980,12 @@ impl Context {
             )
             .await?;
         ChildIdentity::verify(&child_promise, &found)?;
-        ArgsDigest::verify(&child_promise, &digest)?;
+        self.verify_child_args(&child_promise, &args, &digest)?;
         headers.verify(&child_promise)?;
 
         // If the promise was already settled by the time we created it, return.
         if child_promise.is_settled() {
-            return outcome_of(&child_promise);
+            return self.outcome_of(&child_promise);
         }
 
         // Check if the function is registered locally.
@@ -911,13 +1022,13 @@ impl Context {
             // Settle the child promise.
             match result {
                 Ok(val) => {
-                    promises.resolve(&child_id, val.clone()).await?;
+                    let settled = promises.resolve(&child_id, val.clone()).await?;
                     self.cache
                         .insert(DurablePromise {
                             id: child_id,
                             state: "resolved".to_owned(),
-                            param: param.clone(),
-                            value: val.clone(),
+                            param: child_promise.param.clone(),
+                            value: settled.value,
                             tags: child_promise.tags.clone(),
                             timeout_at: i64::MAX,
                             created_at: 0,
@@ -952,7 +1063,7 @@ impl Context {
             // This can happen in a race; re-check via get.
             let p = promises.get(&child_id).await?;
             self.cache.insert(p.clone()).await;
-            outcome_of(&p)
+            self.outcome_of(&p)
         }
     }
 
@@ -1055,7 +1166,7 @@ impl Context {
                     stored,
                 )
                 .await?;
-            return outcome_of(&p).map(|_| ());
+            return self.outcome_of(&p).map(|_| ());
         }
 
         // Replay: already settled.
@@ -1063,7 +1174,7 @@ impl Context {
             ChildIdentity::verify(p, &found)?;
             if p.is_settled() {
                 self.note_replayed_step();
-                return outcome_of(p).map(|_| ());
+                return self.outcome_of(p).map(|_| ());
             }
         }
 
@@ -1134,14 +1245,14 @@ impl Context {
                     stored,
                 )
                 .await?;
-            return outcome_of(&p).map(|_| ());
+            return self.outcome_of(&p).map(|_| ());
         }
 
         if let Some(p) = &stored {
             ChildIdentity::verify(p, &found)?;
             if p.is_settled() {
                 self.note_replayed_step();
-                return outcome_of(p).map(|_| ());
+                return self.outcome_of(p).map(|_| ());
             }
         }
 
@@ -1163,7 +1274,7 @@ impl Context {
             self.cache.insert(created).await;
             return Ok(());
         }
-        let settled = promises.resolve(&child_id, Value::default()).await?;
+        let settled = promises.resolve_empty(&child_id).await?;
         self.cache.insert(settled).await;
         Ok(())
     }
@@ -1229,7 +1340,7 @@ impl Context {
         self.ensure_running()?;
         let (seq, child_id) = self.sequencer.claim(&self.task_id).await;
         let found = ChildIdentity::Function(fn_name.to_owned());
-        let digest = ArgsDigest::of(&args)?;
+        let digest = self.child_args_digest(&args)?;
         let stored = self.cache.get(&child_id).await;
 
         if let Some(sink) = &self.replay {
@@ -1243,7 +1354,7 @@ impl Context {
             return match stored {
                 None => Err(sink.stop(ReplayOutcome::NewEffect { child_id })),
                 Some(p) => {
-                    self.verify_in_replay(sink, &p, &found, Some(&digest))?;
+                    self.verify_in_replay(sink, &p, &found, Some(&args))?;
                     Ok(child_id)
                 }
             };
@@ -1251,7 +1362,7 @@ impl Context {
 
         if let Some(p) = &stored {
             ChildIdentity::verify(p, &found)?;
-            ArgsDigest::verify(p, &digest)?;
+            self.verify_child_args(p, &args, &digest)?;
             self.note_replayed_step();
             return Ok(child_id);
         }
@@ -1277,7 +1388,7 @@ impl Context {
             )
             .await?;
         ChildIdentity::verify(&created, &found)?;
-        ArgsDigest::verify(&created, &digest)?;
+        self.verify_child_args(&created, &args, &digest)?;
         headers.verify(&created)?;
 
         Ok(child_id)
@@ -1318,7 +1429,7 @@ impl Context {
 
         if let Some(sink) = &self.replay {
             return match promises.get(id).await {
-                Ok(p) if p.is_settled() => outcome_of(&p),
+                Ok(p) if p.is_settled() => self.outcome_of(&p),
                 Ok(_) => Err(sink.stop(ReplayOutcome::Frontier {
                     child_id: id.to_owned(),
                 })),
@@ -1353,7 +1464,7 @@ impl Context {
             }
         };
         if promise.is_settled() {
-            return outcome_of(&promise);
+            return self.outcome_of(&promise);
         }
 
         let suspended = self.suspend_on(id).await?;
@@ -1363,7 +1474,7 @@ impl Context {
             )))
         } else {
             let p = promises.get(id).await?;
-            outcome_of(&p)
+            self.outcome_of(&p)
         }
     }
 
@@ -1506,7 +1617,7 @@ impl Context {
                 RaceOutcome {
                     branch: choice.winner,
                     promise_id: choice.promise_id.clone(),
-                    value: outcome_of(&promise),
+                    value: self.outcome_of(&promise),
                 }
             }
             None => {
@@ -1550,7 +1661,7 @@ impl Context {
                 RaceOutcome {
                     branch: recorded.winner,
                     promise_id: recorded.promise_id.clone(),
-                    value: outcome_of(&promise),
+                    value: self.outcome_of(&promise),
                 }
             }
         };
@@ -1562,7 +1673,7 @@ impl Context {
                 continue;
             }
             if matches!(branch.kind, PreparedRaceBranchKind::Timer) {
-                promises.resolve(&branch.id, Value::default()).await?;
+                promises.resolve_empty(&branch.id).await?;
             }
         }
 
@@ -1680,10 +1791,10 @@ impl Context {
                 } => {
                     let (_seq, child_id) = self.sequencer.claim(&self.task_id).await;
                     let found = ChildIdentity::Function(fn_name.clone());
-                    let digest = ArgsDigest::of(args)?;
+                    let digest = self.child_args_digest(args)?;
                     if let Some(stored) = self.cache.get(&child_id).await {
                         ChildIdentity::verify(&stored, &found)?;
-                        ArgsDigest::verify(&stored, &digest)?;
+                        self.verify_child_args(&stored, args, &digest)?;
                     }
 
                     let param = if args.is_empty() {
@@ -1706,7 +1817,7 @@ impl Context {
                         )
                         .await?;
                     ChildIdentity::verify(&promise, &found)?;
-                    ArgsDigest::verify(&promise, &digest)?;
+                    self.verify_child_args(&promise, args, &digest)?;
                     prepared.push(PreparedRaceBranch {
                         id: child_id,
                         kind: PreparedRaceBranchKind::Child {
@@ -1750,7 +1861,7 @@ impl Context {
     }
 
     fn decode_race_choice(&self, promise: &DurablePromise) -> Result<RaceChoice> {
-        let value = outcome_of(promise)?;
+        let value = self.outcome_of(promise)?;
         codec::decode::<RaceChoice>(&value)?.ok_or_else(|| {
             ClientError::Transient(format!("race choice {} has no value", promise.id))
         })
@@ -1842,7 +1953,7 @@ impl Context {
                         return Err(sink.stop(ReplayOutcome::NewEffect { child_id }));
                     };
                     ChildIdentity::verify(&promise, &ChildIdentity::Function(fn_name.clone()))?;
-                    ArgsDigest::verify(&promise, &ArgsDigest::of(args)?)?;
+                    self.verify_child_args(&promise, args, &self.child_args_digest(args)?)?;
                     prepared.push(PreparedRaceBranch {
                         id: child_id,
                         kind: PreparedRaceBranchKind::Child {
@@ -1904,7 +2015,7 @@ impl Context {
         Ok(RaceOutcome {
             branch: choice.winner,
             promise_id: choice.promise_id.clone(),
-            value: outcome_of(&promise),
+            value: self.outcome_of(&promise),
         })
     }
 
@@ -1941,10 +2052,13 @@ impl Context {
         };
 
         if let Some(p) = existing.as_ref().filter(|p| p.is_resolved()) {
-            return stored_version(p);
+            return self.stored_version(p);
         }
 
-        let decided = match existing.as_ref().map(|p| codec::decode::<u32>(&p.param)) {
+        let decided = match existing.as_ref().map(|p| {
+            self.decode_stored_value(&p.param, &p.id, "param", false)
+                .and_then(|value| codec::decode::<u32>(&value))
+        }) {
             Some(Ok(Some(v))) => v,
             _ => {
                 if self.sequencer.position().await < self.cache.journal_len().await {
@@ -1973,7 +2087,7 @@ impl Context {
                 version_transient(&marker_id, error)
             })?;
             if created.is_resolved() {
-                return stored_version(&created);
+                return self.stored_version(&created);
             }
         }
         promises
@@ -2046,14 +2160,14 @@ impl Context {
             let p = self
                 .replay_lookup(sink, seq, kind, Some(name), &child_id, &found, None, stored)
                 .await?;
-            return decode_recorded(&p);
+            return self.decode_recorded(&p);
         }
 
         if let Some(p) = &stored {
             ChildIdentity::verify(p, &found)?;
             if p.is_settled() {
                 self.note_replayed_step();
-                return decode_recorded(p);
+                return self.decode_recorded(p);
             }
         }
 
@@ -2072,12 +2186,27 @@ impl Context {
         // create or settle reply is authoritative for every execution.
         if created.is_settled() {
             self.cache.insert(created.clone()).await;
-            return decode_recorded(&created);
+            return self.decode_recorded(&created);
         }
 
         let settled = promises.resolve(&child_id, encoded).await?;
         self.cache.insert(settled.clone()).await;
-        decode_recorded(&settled)
+        self.decode_recorded(&settled)
+    }
+
+    fn decode_recorded<T: serde::de::DeserializeOwned>(
+        &self,
+        promise: &DurablePromise,
+    ) -> Result<T> {
+        let value = self.outcome_of(promise)?;
+        codec::decode::<T>(&value)?
+            .ok_or_else(|| anyhow::anyhow!("recorded value {} has no data", promise.id).into())
+    }
+
+    fn stored_version(&self, marker: &DurablePromise) -> Result<u32> {
+        let value = self.decode_stored_value(&marker.value, &marker.id, "value", false)?;
+        codec::decode::<u32>(&value)?
+            .ok_or_else(|| anyhow::anyhow!("version marker {} has no value", marker.id).into())
     }
 
     // ─── internals ────────────────────────────────────────────────────────────
@@ -2110,24 +2239,29 @@ impl Context {
         sink: &ReplaySink,
         stored: &DurablePromise,
         found: &ChildIdentity,
-        args: Option<&ArgsDigest>,
+        args: Option<&[Value]>,
     ) -> Result<()> {
-        ChildIdentity::verify(stored, found)
-            .and_then(|()| args.map_or(Ok(()), |digest| ArgsDigest::verify(stored, digest)))
-            .inspect_err(|e| {
-                if let ClientError::Nondeterminism {
-                    child_id,
-                    expected,
-                    found,
-                } = e
-                {
-                    sink.stop(ReplayOutcome::Diverged {
-                        child_id: child_id.clone(),
-                        expected: expected.clone(),
-                        found: found.clone(),
-                    });
-                }
-            })
+        let result = ChildIdentity::verify(stored, found).and_then(|()| match args {
+            Some(args) => {
+                let digest = self.child_args_digest(args)?;
+                self.verify_child_args(stored, args, &digest)
+            }
+            None => Ok(()),
+        });
+        result.inspect_err(|e| {
+            if let ClientError::Nondeterminism {
+                child_id,
+                expected,
+                found,
+            } = e
+            {
+                sink.stop(ReplayOutcome::Diverged {
+                    child_id: child_id.clone(),
+                    expected: expected.clone(),
+                    found: found.clone(),
+                });
+            }
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2139,7 +2273,7 @@ impl Context {
         function: Option<&str>,
         child_id: &str,
         found: &ChildIdentity,
-        args: Option<&ArgsDigest>,
+        args: Option<&[Value]>,
         stored: Option<DurablePromise>,
     ) -> Result<DurablePromise> {
         sink.record(ReplayCall {
@@ -2195,12 +2329,6 @@ fn select_race_winner(settled: &[(usize, DurablePromise)]) -> Result<(usize, Dur
         .ok_or_else(|| ClientError::Transient("race resumed with no settled branch".to_owned()))
 }
 
-fn decode_recorded<T: serde::de::DeserializeOwned>(promise: &DurablePromise) -> Result<T> {
-    let value = outcome_of(promise)?;
-    codec::decode::<T>(&value)?
-        .ok_or_else(|| anyhow::anyhow!("recorded value {} has no data", promise.id).into())
-}
-
 fn stored_outcome(stored: Option<&DurablePromise>) -> StoredOutcome {
     match stored {
         None => StoredOutcome::Absent,
@@ -2208,11 +2336,6 @@ fn stored_outcome(stored: Option<&DurablePromise>) -> StoredOutcome {
         Some(p) if p.is_resolved() => StoredOutcome::Resolved(p.value.clone()),
         Some(p) => StoredOutcome::Rejected(p.value.clone()),
     }
-}
-
-fn stored_version(marker: &DurablePromise) -> Result<u32> {
-    codec::decode::<u32>(&marker.value)?
-        .ok_or_else(|| anyhow::anyhow!("version marker {} has no value", marker.id).into())
 }
 
 fn version_transient(marker_id: &str, error: ClientError) -> ClientError {
