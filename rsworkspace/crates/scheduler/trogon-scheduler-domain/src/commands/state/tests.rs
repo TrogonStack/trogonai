@@ -196,42 +196,27 @@ fn evolve_removed_and_deleted_state_are_terminal() {
             .into(),
         ),
     };
-    let created = created(v1::ScheduleStatus {
-        kind: Some(v1::schedule_status::Scheduled {}.into()),
-    });
+    let deleted = state_v1::StateValue::STATE_VALUE_DELETED;
+    let after_removal = evolve(state(state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED), &removed).unwrap();
+    assert_eq!(after_removal.state.unwrap().as_known(), Some(deleted));
 
-    assert_eq!(
-        evolve(state(state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED), &removed)
-            .unwrap()
-            .state
-            .unwrap()
-            .as_known(),
-        Some(state_v1::StateValue::STATE_VALUE_DELETED)
-    );
-    assert_eq!(
-        evolve(state(state_v1::StateValue::STATE_VALUE_DELETED), &created)
-            .unwrap()
-            .state
-            .unwrap()
-            .as_known(),
-        Some(state_v1::StateValue::STATE_VALUE_DELETED)
-    );
-    assert_eq!(
-        evolve(state(state_v1::StateValue::STATE_VALUE_DELETED), &paused())
-            .unwrap()
-            .state
-            .unwrap()
-            .as_known(),
-        Some(state_v1::StateValue::STATE_VALUE_DELETED)
-    );
-    assert_eq!(
-        evolve(state(state_v1::StateValue::STATE_VALUE_DELETED), &resumed())
-            .unwrap()
-            .state
-            .unwrap()
-            .as_known(),
-        Some(state_v1::StateValue::STATE_VALUE_DELETED)
-    );
+    for event in [
+        created(v1::ScheduleStatus {
+            kind: Some(v1::schedule_status::Scheduled {}.into()),
+        }),
+        created(v1::ScheduleStatus {
+            kind: Some(v1::schedule_status::Paused {}.into()),
+        }),
+        removed,
+        paused(),
+        resumed(),
+        occurrence_recorded(),
+        occurrence_scheduled(),
+        completed(),
+    ] {
+        let next = evolve(state(deleted), &event).unwrap();
+        assert_eq!(next.state.unwrap().as_known(), Some(deleted), "{event:?}");
+    }
 }
 
 #[test]
