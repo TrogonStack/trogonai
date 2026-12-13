@@ -72,6 +72,7 @@ impl WorkloadRegistrations {
     }
 
     /// Whether `scope` has a set in use.
+    #[cfg(test)]
     pub(crate) fn holds(&self, scope: &str) -> bool {
         let scopes = self.scopes.read().unwrap_or_else(PoisonError::into_inner);
         scopes.get(scope).is_some_and(|held| held.in_use)

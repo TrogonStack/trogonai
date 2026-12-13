@@ -57,7 +57,7 @@ async fn the_poller_follows_puts_and_withdraws_on_a_delete_marker_or_rollback() 
     let live = LiveRegistration::new("acme", "tickets", TRUST_DOMAIN, FENCE).expect("scope");
     let registrations = WorkloadRegistrations::new();
     let mut poller = RegistrationPoller::new(jetstream.clone(), live.clone(), registrations.clone());
-    assert!(matches!(poller.refresh().await, Err(RegistrationPollError::Bucket(_))));
+    assert!(matches!(poller.refresh().await, Err(LiveReadError::Bucket(_))));
 
     let scope = RegistrationScope::new(
         ScopeName::new("acme").expect("tenant"),
@@ -99,7 +99,7 @@ async fn the_poller_follows_puts_and_withdraws_on_a_delete_marker_or_rollback() 
         .expect("publish")
         .await
         .expect("ack");
-    assert!(matches!(poller.refresh().await, Err(RegistrationPollError::Rollback)));
+    assert!(matches!(poller.refresh().await, Err(LiveReadError::Rollback)));
     assert_eq!(registered("triage-7"), AgentRegistration::Unregistered);
     assert_eq!(registered("billing-2"), AgentRegistration::Unregistered);
 
@@ -120,6 +120,6 @@ async fn the_poller_follows_puts_and_withdraws_on_a_delete_marker_or_rollback() 
         .expect("publish")
         .await
         .expect("ack");
-    assert!(matches!(poller.refresh().await, Err(RegistrationPollError::Removed)));
+    assert!(matches!(poller.refresh().await, Err(LiveReadError::Removed)));
     assert_eq!(registered("triage-7"), AgentRegistration::Unregistered);
 }

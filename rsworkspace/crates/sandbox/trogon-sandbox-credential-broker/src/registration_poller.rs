@@ -1,36 +1,21 @@
-use std::time::SystemTime;
-
 use async_nats::jetstream;
-use async_nats::jetstream::kv::{Operation, Store};
-use tokio::time::{MissedTickBehavior, interval, timeout};
+use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
-use trogon_nats::jetstream::strict_kv::strict_native_kv_operation;
-use trogon_workload_registration::LiveRegistration;
+use trogon_workload_registration::{LiveReadBackoff, LiveReadError, LiveRegistration, LiveRegistrationReader};
 
 use crate::WorkloadRegistrations;
-use crate::constants::{REGISTRATION_POLL_INTERVAL, REGISTRATION_REQUEST_TIMEOUT};
-use crate::registration_poll_error::RegistrationPollError;
-
-struct OpenStream {
-    store: Store,
-    created: Option<async_nats::datetime::DateTime>,
-    sequence: u64,
-}
 
 /// Keeps one scope's set in [`WorkloadRegistrations`] equal to the snapshot the registration producer last published
-/// to its live bucket (ADR#0098).
+/// to its live bucket (ADR#0098), through the [`LiveRegistrationReader`] the egress proxy also reads with.
 ///
-/// Every [`REGISTRATION_POLL_INTERVAL`] it checks the bucket's stream is still the protected profile the producer
-/// provisions and the same stream it first opened, then reads the scope's last entry. A new put is decoded and
-/// replaces the scope's set. Any failure withdraws the scope, so attestation fails closed; a later good read restores
-/// it. The bucket may appear after the broker starts.
+/// Any failure withdraws the scope, so attestation fails closed; a later good read restores it. Failures back off, so
+/// a bucket that appears after the broker starts is not asked for every second, and each kind of failure is logged
+/// once until it changes or clears.
 pub(crate) struct RegistrationPoller {
-    jetstream: jetstream::Context,
-    live: LiveRegistration,
+    reader: LiveRegistrationReader,
     scope: String,
-    subject: String,
     registrations: WorkloadRegistrations,
-    stream: Option<OpenStream>,
+    backoff: LiveReadBackoff,
 }
 
 impl RegistrationPoller {
@@ -40,98 +25,53 @@ impl RegistrationPoller {
         registrations: WorkloadRegistrations,
     ) -> Self {
         let scope = live.key();
-        let subject = live.subject();
         Self {
-            jetstream,
-            live,
+            reader: LiveRegistrationReader::new(jetstream, live),
             scope,
-            subject,
             registrations,
-            stream: None,
+            backoff: LiveReadBackoff::new(),
         }
     }
 
     pub(crate) async fn run(mut self, shutdown: CancellationToken) {
-        let mut ticks = interval(REGISTRATION_POLL_INTERVAL);
-        ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             tokio::select! {
                 biased;
                 () = shutdown.cancelled() => break,
-                _ = ticks.tick() => {
-                    if let Err(error) = self.refresh().await {
-                        tracing::warn!(scope = %self.scope, %error, "grant registrations unavailable");
+                () = sleep(self.backoff.delay()) => match self.refresh().await {
+                    Ok(()) => {
+                        if self.backoff.succeeded() {
+                            tracing::info!(scope = %self.scope, "grant registrations restored");
+                        }
                     }
-                }
+                    Err(error) => {
+                        if self.backoff.failed(error.reason()) {
+                            tracing::warn!(scope = %self.scope, reason = error.reason(), %error, "grant registrations unavailable");
+                        }
+                    }
+                },
             }
         }
         self.registrations.withdraw(&self.scope);
     }
 
-    pub(crate) async fn refresh(&mut self) -> Result<(), RegistrationPollError> {
-        let result = timeout(REGISTRATION_REQUEST_TIMEOUT, self.read())
-            .await
-            .unwrap_or(Err(RegistrationPollError::Timeout));
+    pub(crate) async fn refresh(&mut self) -> Result<(), LiveReadError> {
+        let result = match self.reader.read().await {
+            Ok(Some(set)) => {
+                if self.registrations.replace(&self.scope, set) {
+                    Ok(())
+                } else {
+                    Err(LiveReadError::Rollback)
+                }
+            }
+            Ok(None) => Ok(()),
+            Err(error) => Err(error),
+        };
         if result.is_err() {
+            self.reader.invalidate();
             self.registrations.withdraw(&self.scope);
         }
         result
-    }
-
-    async fn read(&mut self) -> Result<(), RegistrationPollError> {
-        let stream = match &mut self.stream {
-            Some(stream) => stream,
-            None => {
-                let store = self
-                    .jetstream
-                    .get_key_value(self.live.bucket())
-                    .await
-                    .map_err(RegistrationPollError::Bucket)?;
-                self.stream.insert(OpenStream {
-                    store,
-                    created: None,
-                    sequence: 0,
-                })
-            }
-        };
-        let info = stream
-            .store
-            .stream
-            .get_info()
-            .await
-            .map_err(RegistrationPollError::Information)?;
-        self.live
-            .check_stream(&info.config)
-            .map_err(RegistrationPollError::Stream)?;
-        if *stream.created.get_or_insert(info.created) != info.created {
-            return Err(RegistrationPollError::Incarnation);
-        }
-        let message = stream
-            .store
-            .stream
-            .get_last_raw_message_by_subject(&self.subject)
-            .await
-            .map_err(RegistrationPollError::Entry)?;
-        if message.sequence < stream.sequence {
-            return Err(RegistrationPollError::Revision);
-        }
-        if message.sequence == stream.sequence && self.registrations.holds(&self.scope) {
-            return Ok(());
-        }
-        stream.sequence = message.sequence;
-        let operation =
-            strict_native_kv_operation(Some(&message.headers)).map_err(|_| RegistrationPollError::Removed)?;
-        if message.subject.as_str() != self.subject || operation != Operation::Put {
-            return Err(RegistrationPollError::Removed);
-        }
-        let set = self
-            .live
-            .decode(&message.payload, SystemTime::now())
-            .map_err(RegistrationPollError::Projection)?;
-        if !self.registrations.replace(&self.scope, set) {
-            return Err(RegistrationPollError::Rollback);
-        }
-        Ok(())
     }
 }
 

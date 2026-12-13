@@ -3,7 +3,7 @@ use std::sync::Arc;
 use trogon_workload_identity::ConfidentialHop;
 
 use crate::constants::{GRANT_SUBJECT, ISSUE_SUBJECT, REVOKE_SUBJECT, ROTATE_SUBJECT};
-use crate::{BrokerService, ServiceError, ServiceSubscriptions};
+use crate::{BrokerService, ServiceError, ServiceSubscriptions, TlsRequiredClient};
 
 impl BrokerService {
     /// Subscribes `client` to the request subjects. Nothing is known about how `client` reaches its servers, so a
@@ -25,8 +25,18 @@ impl BrokerService {
         options: async_nats::ConnectOptions,
         addrs: impl async_nats::ToServerAddrs,
     ) -> Result<ServiceSubscriptions, ServiceError> {
-        let client = options.require_tls(true).connect(addrs).await?;
-        self.subscribe_over(client, Some(ConfidentialHop::nats_tls())).await
+        let client = TlsRequiredClient::connect(options, addrs).await?;
+        self.subscribe_over_tls(client).await
+    }
+
+    /// Subscribes `client`, which requires TLS, to the request subjects, so a broker that signs grants can share the
+    /// one connection it also reads its stores and registrations over.
+    pub async fn subscribe_over_tls(
+        self: Arc<Self>,
+        client: TlsRequiredClient,
+    ) -> Result<ServiceSubscriptions, ServiceError> {
+        self.subscribe_over(client.client().clone(), Some(ConfidentialHop::nats_tls()))
+            .await
     }
 
     /// Subscribes and waits until the server has the subscriptions, so a request sent afterwards is never answered
