@@ -45,6 +45,7 @@ js_run_binary(
         "//experiments:readmes",
         "//rsworkspace:wit_readmes",
         "//rsworkspace/crates/platform/sandbox-command-supervisor:readme",
+        "//.github:release_please_config",
     ],
     args = ["build"],
     chdir = package_name(),
