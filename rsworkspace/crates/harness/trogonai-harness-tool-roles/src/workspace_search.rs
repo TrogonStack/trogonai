@@ -53,6 +53,8 @@ use bindings::trogonstack::trogonai_tool::{types as wit_types, workspace_search 
 mod constants;
 use constants::{CURSOR_TAG, ELLIPSIS, HIT_OVERHEAD_BYTES};
 
+mod search_gate;
+
 /// Links `workspace-search` into a store that owns a [`WorkspaceFiles`] field.
 pub fn add_to_linker<T: Send>(linker: &mut Linker<T>, get: fn(&mut T) -> &mut WorkspaceFiles) -> wasmtime::Result<()> {
     wit_search::add_to_linker::<T, WorkspaceFileData>(linker, get)
@@ -425,6 +427,11 @@ impl WorkspaceFiles {
         } else {
             0
         };
+        // Only a context reread needs each match's file kept open.
+        let prepared = match prepared {
+            Prepared::Grep(query) if context_lines > 0 => Prepared::Grep(query.keeping_sources()),
+            other => other,
+        };
         let offset = if grepping {
             usize::try_from(input.grep.offset).unwrap_or(usize::MAX)
         } else {
@@ -512,8 +519,11 @@ impl PreparedSearch {
     /// Runs the search off the calling thread and pages its result.
     ///
     /// Dropping the future cancels the search, so an abandoned call does not
-    /// leave a scan running.
+    /// leave a scan running. A search waits its turn when the process's
+    /// descriptor limit has no room for another walk (see [`search_gate`]).
     pub async fn run(self) -> Result<SearchPageResult, WorkspaceSearchError> {
+        let _admitted =
+            search_gate::admit(matches!(&self.prepared, Prepared::Grep(query) if query.keeps_sources())).await;
         let guard = CancelOnDrop::new(self.cancel.clone());
         let job = Job {
             access: self.access,

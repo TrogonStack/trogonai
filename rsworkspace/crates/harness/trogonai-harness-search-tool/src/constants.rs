@@ -43,7 +43,8 @@ pub(crate) const FOOTER_RESERVE_BYTES: u64 = 512;
 /// thread of its own and only reads, so calls cannot see each other. The bound
 /// is the host's default read-group capacity. Over a real repository (#2558),
 /// 8 greps in one group finished 5x sooner and 8 globs 7x sooner for about the
-/// same CPU, but each grep walk holds up to ~700 open files (#2561).
+/// same CPU. The host also admits only as many searches at once as the
+/// process's open-file limit has room for (#2561).
 pub(crate) const SEARCH_GROUP_CAPACITY: u32 = 8;
 
 /// What a glob says when the host stopped at a limit or skipped content. The
