@@ -522,7 +522,7 @@ impl PreparedSearch {
     /// leave a scan running. A search waits its turn when the process's
     /// descriptor limit has no room for another walk (see [`search_gate`]).
     pub async fn run(self) -> Result<SearchPageResult, WorkspaceSearchError> {
-        let _admitted =
+        let admitted =
             search_gate::admit(matches!(&self.prepared, Prepared::Grep(query) if query.keeps_sources())).await;
         let guard = CancelOnDrop::new(self.cancel.clone());
         let job = Job {
@@ -549,7 +549,13 @@ impl PreparedSearch {
             max_entries: self.max_entries,
             max_bytes: self.max_bytes,
         };
-        let result = tokio::task::spawn_blocking(move || block_on(execute(job, shape))).await;
+        // The permit moves into the walk: a dropped future cancels the walk, but
+        // its descriptors stay open until it notices, so they stay counted.
+        let result = tokio::task::spawn_blocking(move || {
+            let _admitted = admitted;
+            block_on(execute(job, shape))
+        })
+        .await;
         guard.disarm();
         result.map_err(|_| WorkspaceFileError::Failed)?
     }

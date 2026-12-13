@@ -15,6 +15,7 @@ use std::sync::OnceLock;
 use tokio::sync::{Semaphore, SemaphorePermit};
 use trogonai_harness_host::{FileDescriptorBudget, FileDescriptorLimit, FileDescriptorLimitError};
 use trogonai_harness_host_native::NativeFileDescriptorLimit;
+use trogonai_harness_workspace::COLLECTION_CAP;
 
 /// Descriptors left for everything else the process holds: sockets, pipes,
 /// the journal, a store's open files.
@@ -27,8 +28,9 @@ const DESCRIPTORS_KEPT_FREE: u64 = 64;
 const DESCRIPTORS_PER_WALK: u32 = 16;
 
 /// Descriptors a grep that keeps its matched files open is counted as
-/// holding: one per matching file, about 700 over a large tree (#2561).
-const DESCRIPTORS_PER_KEEPING_GREP: u32 = 512;
+/// holding: its walk plus one per kept match's file, and it keeps at most
+/// [`COLLECTION_CAP`] matches (#2561).
+const DESCRIPTORS_PER_KEEPING_GREP: u32 = DESCRIPTORS_PER_WALK + COLLECTION_CAP as u32;
 
 /// The most descriptors the gate hands out however high the ceiling: enough
 /// for the largest read group a tool may declare, 64 walks.
@@ -58,7 +60,8 @@ pub(super) fn search_cost(room: u32, keeps_matched_files: bool) -> u32 {
 }
 
 /// Waits for room to run one search; the search may walk while the permit is
-/// held. The gate is never closed, so this is `None` only in name.
+/// held, so hold it until the walk itself has ended. The gate is never
+/// closed, so this is `None` only in name.
 pub(super) async fn admit(keeps_matched_files: bool) -> Option<SemaphorePermit<'static>> {
     static GATE: OnceLock<(Semaphore, u32)> = OnceLock::new();
     let (gate, room) = GATE.get_or_init(|| {
@@ -94,7 +97,10 @@ mod tests {
     #[test]
     fn a_high_or_unknown_limit_admits_the_largest_read_group() {
         assert_eq!(at_once(1_048_576, true), 64);
-        assert_eq!(at_once(u64::MAX, false), 64 * 32);
+        assert_eq!(
+            at_once(u64::MAX, false),
+            64 * DESCRIPTORS_PER_KEEPING_GREP / DESCRIPTORS_PER_WALK
+        );
         let room = descriptors_for_searches(Err(FileDescriptorLimitError::Unsupported));
         assert_eq!(room / search_cost(room, true), 64);
     }
