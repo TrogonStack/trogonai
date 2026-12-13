@@ -19,6 +19,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
+use trogon_sandbox_providers::is_missing_container;
 
 /// Reads the bound family records and the kernel census from inside the
 /// workload PID namespace, and proves the reader identity and privilege.
@@ -694,7 +695,7 @@ impl Observer {
         };
         let found = match self.docker.inspect_container(container, None).await {
             Ok(found) => found,
-            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {
+            Err(error) if is_missing_container(&error, container) => {
                 *active = None;
                 return Ok(());
             }
@@ -759,7 +760,7 @@ fn valid_output(envelope: &Envelope, marker: &str) -> bool {
 pub async fn absent(docker: &Docker, container: &str) -> anyhow::Result<bool> {
     ensure!(canonical(container), "native absence needs canonical identity");
     match docker.inspect_container(container, None).await {
-        Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => Ok(true),
+        Err(error) if is_missing_container(&error, container) => Ok(true),
         Ok(found) if found.id.as_deref() == Some(container) => Ok(false),
         _ => anyhow::bail!("exact native absence remains unknown"),
     }

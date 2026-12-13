@@ -10,6 +10,7 @@ use bollard::query_parameters::{
     CreateContainerOptionsBuilder, DownloadFromContainerOptionsBuilder, RemoveContainerOptionsBuilder,
 };
 use futures::StreamExt;
+use trogon_sandbox_providers::is_missing_container;
 
 const OWNER: &str = "sandbox.trogon.live/owner";
 const LEASE: &str = "sandbox.trogon.live/lease-id";
@@ -150,7 +151,7 @@ impl KnownNative {
 
     pub async fn finish(&self, docker: &Docker) -> anyhow::Result<()> {
         match docker.inspect_container(&self.id, None).await {
-            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => return Ok(()),
+            Err(error) if is_missing_container(&error, &self.id) => return Ok(()),
             Err(error) => return Err(error.into()),
             Ok(inspected) => ensure!(
                 inspected.id.as_ref() == Some(&self.id)
@@ -173,7 +174,7 @@ impl KnownNative {
         ensure!(
             matches!(
                 docker.inspect_container(&self.id, None).await,
-                Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. })
+                Err(error) if is_missing_container(&error, &self.id)
             ),
             "exact planned fixture native404 unconfirmed"
         );
