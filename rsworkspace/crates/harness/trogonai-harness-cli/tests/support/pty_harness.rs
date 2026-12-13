@@ -468,12 +468,14 @@ impl AcceptancePty {
     }
 
     pub fn until(&self, needle: &str) -> Vec<u8> {
-        let bytes = read_master_until(&self.master, Duration::from_secs(5), |bytes| {
-            contains(bytes, needle.as_bytes())
-        });
+        self.until_within(needle, Duration::from_secs(5))
+    }
+
+    pub fn until_within(&self, needle: &str, budget: Duration) -> Vec<u8> {
+        let bytes = read_master_until(&self.master, budget, |bytes| contains(bytes, needle.as_bytes()));
         assert!(
             contains(&bytes, needle.as_bytes()),
-            "the TUI did not show {needle:?}: {} stderr={}",
+            "the TUI did not show {needle:?} within {budget:?}: {} stderr={}",
             String::from_utf8_lossy(&bytes),
             self.shepherd.stderr_buffer.lock().expect("stderr")
         );
