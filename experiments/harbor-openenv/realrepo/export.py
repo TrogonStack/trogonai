@@ -884,6 +884,49 @@ def dataset_ref(settings: Any) -> str | None:
     return ref
 
 
+def dataset_block(suite: suites.Suite) -> dict[str, Any]:
+    """The ``dataset`` block a run of a registry suite records: its manifest
+    without the suite name, which the reference already carries."""
+    return {k: v for k, v in suite.manifest().items() if k != "suite"}
+
+
+def _check_run_suite(run: Path, suite: suites.Suite | None) -> None:
+    """The run must have used the suite it is exported against. ``bench.py``
+    records that suite's manifest in ``<run>/suite.json``."""
+    path = run / "suite.json"
+    if path.is_symlink():
+        raise Leak("suite.json is a symlink")
+    if not path.is_file():
+        if suite is not None:
+            raise Leak("the run has no suite.json to show which suite it used")
+        return
+    recorded = _load(path.read_text())
+    if not isinstance(recorded, dict):
+        raise Leak("suite.json is not an object")
+    name = suites.LOCAL if suite is None else suite.name
+    if recorded.get("suite") != name:
+        raise Leak("the run used another suite than --suite names")
+    if suite is not None:
+        used = {k: recorded.get(k) for k in ("ref", "content_hash", "tasks")}
+        if used != dataset_block(suite):
+            raise Leak("the run used another version of the suite than is cached")
+
+
+def _add_dataset(path: Path, suite: suites.Suite | None) -> str | None:
+    """Write the suite's ``dataset`` block into a ``run.json`` that lacks one,
+    so it is never copied by hand. Returns the text to restore if the checks
+    then refuse the file, or ``None`` when nothing was written."""
+    if suite is None or suite.ref is None or path.is_symlink() or not path.is_file():
+        return None
+    before = path.read_text()
+    settings = _load(before)
+    if not isinstance(settings, dict) or "dataset" in settings:
+        return None
+    settings["dataset"] = dataset_block(suite)
+    path.write_text(json.dumps(settings, indent=2) + "\n")
+    return before
+
+
 def _check_dataset(
     settings: dict[str, Any], suite: suites.Suite | None, name: str
 ) -> set[str]:
@@ -896,8 +939,7 @@ def _check_dataset(
         return set()
     if suite is None or suite.ref is None:
         raise Leak(f"{name}: run.json names a dataset but no suite was resolved")
-    expected = {k: v for k, v in suite.manifest().items() if k != "suite"}
-    if block != expected:
+    if block != dataset_block(suite):
         raise Leak(f"{name}: run.json dataset differs from the {suite.name} manifest")
     digests = {t.digest for t in suite.tasks}
     if suite.content_hash is not None:
@@ -1054,16 +1096,23 @@ def _export(args: argparse.Namespace, private: set[str]) -> int:
         suite = suites.resolve(args.suite)
         if suite.ref is None:
             raise Leak("--suite is not a registry reference or the real-repo suite")
+    _check_run_suite(args.run, suite)
     rows, terms = export(args.run, suite)
     strict = machine_terms()
     text = encode(rows, terms, strict, private, suite)
     settings = args.dest / "run.json"
     if settings.exists() or settings.is_symlink():
-        public = _row_public(rows)
-        checked = check_settings(
-            settings, args.dest.name, terms, public, strict, private, suite
-        )
-        _covers(checked, rows, args.dest.name)
+        before = _add_dataset(settings, suite)
+        try:
+            public = _row_public(rows)
+            checked = check_settings(
+                settings, args.dest.name, terms, public, strict, private, suite
+            )
+            _covers(checked, rows, args.dest.name)
+        except Leak:
+            if before is not None:
+                settings.write_text(before)
+            raise
     target = write(args.dest, text, args.replace)
     back = [_load(line) for line in target.read_text().splitlines()]
     if encode(back, terms, strict, private, suite) != text:

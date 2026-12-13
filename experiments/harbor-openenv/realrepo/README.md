@@ -150,8 +150,8 @@ versions, bench flags, time, trials that were thrown away and why, and
 caveats.
 A `run.json` may also set `"kind": "wiring"` for a run that is not a
 measurement and `"superseded_by": "<run name>"` for one another run replaced;
-`benchdb.py` reads both (see the parent README). A run of another suite adds a
-`dataset` block with the suite's manifest.
+`benchdb.py` reads both (see the parent README). For a run of another suite,
+export adds a `dataset` block with the suite's manifest.
 
 | Run | What it is |
 | --- | --- |
