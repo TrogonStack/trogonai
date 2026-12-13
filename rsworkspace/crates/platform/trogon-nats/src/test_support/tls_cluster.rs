@@ -132,9 +132,7 @@ impl TlsJetStreamCluster {
                     .with_copy_to("/tls/route.pem", route.cert.as_bytes().to_vec())
                     .with_copy_to("/tls/route.key", route.key.as_bytes().to_vec())
             };
-            // Only the first node has the network to itself; later ones share it with nodes that are running.
-            let unshared_network = nodes.is_empty().then_some(network.as_str());
-            nodes.push(start_node(name, unshared_network, request).await);
+            nodes.push(start_node(request).await);
         }
         let cluster = Self {
             nodes,

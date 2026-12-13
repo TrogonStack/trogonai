@@ -1,4 +1,3 @@
-use std::net::TcpListener;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use testcontainers_modules::nats::{Nats, NatsServerCmd};
@@ -9,6 +8,7 @@ use testcontainers_modules::testcontainers::{
 };
 use uuid::Uuid;
 
+use super::super::super::failed_start::tests::{has_network, taken_port};
 use super::super::super::{NATS_CLIENT_PORT, image};
 use super::{is_port_collision, start_node};
 
@@ -16,13 +16,6 @@ fn request(name: &str, network: &str) -> ContainerRequest<Nats> {
     image(&NatsServerCmd::default())
         .with_container_name(name)
         .with_network(network)
-}
-
-/// Holds a host port for as long as the listener lives, so publishing a container on it collides.
-fn taken_port() -> (TcpListener, u16) {
-    let listener = TcpListener::bind(("0.0.0.0", 0)).expect("take a host port");
-    let port = listener.local_addr().expect("taken port").port();
-    (listener, port)
 }
 
 async fn assert_no_container(docker: &Docker, name: &str) {
@@ -35,14 +28,6 @@ async fn assert_no_container(docker: &Docker, name: &str) {
     );
 }
 
-async fn has_network(docker: &Docker, name: &str) -> bool {
-    match docker.inspect_network(name, None).await {
-        Ok(_) => true,
-        Err(BollardError::DockerResponseServerError { status_code: 404, .. }) => false,
-        Err(error) => panic!("inspect network {name}: {error}"),
-    }
-}
-
 #[tokio::test]
 async fn a_node_whose_port_is_taken_starts_on_another_and_leaves_nothing_behind() {
     let network = format!("nats-node-{}", Uuid::now_v7().simple());
@@ -50,11 +35,9 @@ async fn a_node_whose_port_is_taken_starts_on_another_and_leaves_nothing_behind(
     let (_listener, port) = taken_port();
     let attempts = AtomicU32::new(0);
 
-    let node = start_node(&name, Some(&network), || {
-        match attempts.fetch_add(1, Ordering::Relaxed) {
-            0 => request(&name, &network).with_mapped_port(port, NATS_CLIENT_PORT.tcp()),
-            _ => request(&name, &network),
-        }
+    let node = start_node(|| match attempts.fetch_add(1, Ordering::Relaxed) {
+        0 => request(&name, &network).with_mapped_port(port, NATS_CLIENT_PORT.tcp()),
+        _ => request(&name, &network),
     })
     .await;
 
@@ -73,19 +56,15 @@ async fn a_node_that_never_gets_a_port_gives_up_and_leaves_only_its_peers() {
     let network = format!("nats-node-{}", Uuid::now_v7().simple());
     let docker = docker_client_instance().await.expect("connect to Docker");
     let (_listener, port) = taken_port();
-    let failing = |name: String, unshared: bool| {
+    let failing = |name: String| {
         let network = network.clone();
         tokio::spawn(async move {
-            let unshared_network = unshared.then_some(network.as_str());
-            start_node(&name, unshared_network, || {
-                request(&name, &network).with_mapped_port(port, NATS_CLIENT_PORT.tcp())
-            })
-            .await;
+            start_node(|| request(&name, &network).with_mapped_port(port, NATS_CLIENT_PORT.tcp())).await;
         })
     };
 
     let alone = format!("{network}-alone");
-    assert!(failing(alone.clone(), true).await.is_err_and(|error| error.is_panic()));
+    assert!(failing(alone.clone()).await.is_err_and(|error| error.is_panic()));
     assert_no_container(&docker, &alone).await;
     assert!(
         !has_network(&docker, &network).await,
@@ -93,13 +72,9 @@ async fn a_node_that_never_gets_a_port_gives_up_and_leaves_only_its_peers() {
     );
 
     let peer_name = format!("{network}-0");
-    let peer = start_node(&peer_name, Some(&network), || request(&peer_name, &network)).await;
+    let peer = start_node(|| request(&peer_name, &network)).await;
     let joining = format!("{network}-1");
-    assert!(
-        failing(joining.clone(), false)
-            .await
-            .is_err_and(|error| error.is_panic())
-    );
+    assert!(failing(joining.clone()).await.is_err_and(|error| error.is_panic()));
     assert_no_container(&docker, &joining).await;
     assert!(has_network(&docker, &network).await, "the peer lost its network");
 
