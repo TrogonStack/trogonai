@@ -31,6 +31,7 @@ class CallKind(StrEnum):
     UUID = "uuid"
     SIGNAL_BIND = "signal_bind"
     SIGNAL_RECEIVE = "signal_receive"
+    COMPENSATION = "compensation"
 
 
 class OutcomeState(StrEnum):

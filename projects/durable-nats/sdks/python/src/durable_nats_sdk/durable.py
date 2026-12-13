@@ -455,6 +455,7 @@ class CoroutineEngine:
         self._race_tasks: set[asyncio.Task[None]] = set()
         self._race_task_errors: list[BaseException] = []
         self._settled_by_compensation = False
+        self._compensation_open = False
         self._compensation_lease: TaskLease | None = None
 
     @property
@@ -471,6 +472,11 @@ class CoroutineEngine:
     def settled_by_compensation(self) -> bool:
         """Whether a terminal compensation record settled the root."""
         return self._settled_by_compensation
+
+    @property
+    def compensation_open(self) -> bool:
+        """Whether the run's compensation record is open, so the root cannot settle."""
+        return self._compensation_open
 
     async def run_unless_aborted(self, fn: Callable[..., Any], args: tuple, kwargs: dict) -> Any:
         """Like `run`, but never lets a function outcome stand after a call failed.
@@ -2246,7 +2252,7 @@ class CoroutineEngine:
                     raise ReplayHalt(
                         NewEffect(
                             f"{effect.run_id}/compensation",
-                            CallKind.CALL,
+                            CallKind.COMPENSATION,
                             None,
                         )
                     ) from None
@@ -2408,6 +2414,8 @@ class CoroutineEngine:
         )
         if record.outcome is not None:
             self._settled_by_compensation = True
+        else:
+            self._compensation_open = True
         return result
 
 

@@ -644,6 +644,13 @@ class Context:
             else CompensationPlan.from_actions(list(plan))
         )
         actions = resolved_plan.resolve(self._corr_id)
+        if not actions:
+            # An empty record could never reach a terminal outcome, so the root
+            # would stay pending forever.
+            raise ValueError(
+                "ctx.compensate() requires at least one action; with nothing "
+                "to undo, raise the original failure instead"
+            )
         child_id = (
             failure_child_id
             if failure_child_id is not None

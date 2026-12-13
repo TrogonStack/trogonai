@@ -30,9 +30,12 @@ from durable_nats_sdk.errors import (
     UnsupportedCompensationVersionError,
     UnsupportedEnvelope,
 )
+from durable_nats_sdk.events import HandlerFinished, HandlerOutcome
 from durable_nats_sdk.local_network import LocalNetwork
 from durable_nats_sdk.network import Network, ServerError
 from durable_nats_sdk.protection import KeyEntry, PayloadProtection
+from durable_nats_sdk.replay import replay
+from durable_nats_sdk.report import CallKind, NewEffect
 from durable_nats_sdk.retry import ExponentialRetry, NeverRetry
 from durable_nats_sdk.wire import (
     VERSION,
@@ -1452,3 +1455,263 @@ def test_compensation_run_result_status_and_resolution_view() -> None:
     assert resolved.resolution is not None
     assert resolved.resolution.action_id == "release"
     assert resolved.resolution.resolution == "mark_failed"
+
+
+def _unknown_release(ctx: Context) -> None:
+    raise comp.CompensationActionUnknownError(
+        "provider timed out", "provider outcome could not be read"
+    )
+
+
+def _open_compensation_worker(
+    network: LocalNetwork,
+    worker_id: str,
+    workflow: Any,
+    retry: Any = None,
+    event_observer: Any = None,
+) -> Worker:
+    worker = Worker(network, "group", worker_id, event_observer=event_observer)
+    worker.register(
+        "workflow",
+        workflow,
+        idempotent=False,
+        retry=retry if retry is not None else NeverRetry(),
+    )
+    worker.register("reserve", _reserve)
+    worker.register("charge", _charge)
+    return worker
+
+
+async def _attempt(
+    network: LocalNetwork,
+    worker_id: str,
+    workflow: Any,
+    run_id: str,
+    retry: Any = None,
+) -> HandlerOutcome:
+    """Run one attempt of the run and return how its handler finished."""
+    events: list[Any] = []
+    worker = _open_compensation_worker(
+        network, worker_id, workflow, retry, events.append
+    )
+    worker._start_event_dispatcher()
+    await worker._execute_task(run_id, 0)
+    await worker.stop()
+    finished = [event for event in events if isinstance(event, HandlerFinished)]
+    assert len(finished) == 1
+    return finished[0].outcome
+
+
+def _record_kinds(network: LocalNetwork) -> list[str]:
+    kinds: list[str] = []
+    original_send = network.send
+
+    async def recording_send(envelope: Any) -> Any:
+        kinds.append(envelope.kind)
+        return await original_send(envelope)
+
+    network.send = recording_send  # type: ignore[method-assign]
+    return kinds
+
+
+async def _recover_lease(network: LocalNetwork, run_id: str) -> None:
+    """Release the held lease, as lease expiry does, without recording it."""
+    task = await LocalNetwork.send(network, _envelope("task.get", {"id": run_id}))
+    assert task.data["task"]["state"] == "acquired"
+    released = await LocalNetwork.send(
+        network,
+        _envelope(
+            "task.release",
+            {"id": run_id, "version": task.data["task"]["version"]},
+        ),
+    )
+    assert released.head.status == 200
+
+
+async def _assert_open_compensation_stays_pending(
+    network: LocalNetwork, run_id: str, marker_id: str | None = None
+) -> None:
+    if marker_id is not None:
+        marker = await network.send(_envelope("promise.get", {"id": marker_id}))
+        assert marker.data["promise"]["state"] == "resolved"
+    current = await comp.Compensations(network).get(run_id)
+    assert current.record.phase == "needs_intervention"
+    assert current.record.outcome is None
+    assert current.promise.state == "pending"
+
+
+def _guide_workflow(ctx: Context) -> Any:
+    yield ctx.step(_reserve, "12A")
+    charge_child = ctx.next_child_id()
+    try:
+        yield ctx.step(_charge)
+    except ValueError as failure:
+        plan = comp.CompensationPlan.empty().add("release", "run/0", _unknown_release)
+        result = yield ctx.compensate(
+            plan, failure=failure, failure_child_id=charge_child
+        )
+        return {"status": "cancelled", "compensation": result.status}
+    return None
+
+
+async def test_worker_leaves_open_compensation_pending_after_a_returned_value() -> None:
+    network = LocalNetwork()
+    run_id = "compensation-open-return"
+    await _seed_run(network, run_id)
+    kinds = _record_kinds(network)
+
+    assert (
+        await _attempt(network, "worker-a", _guide_workflow, run_id)
+        is HandlerOutcome.SUSPENDED
+    )
+    assert "task.fulfill" not in kinds
+    await _assert_open_compensation_stays_pending(
+        network, run_id, f"{run_id}/inflight/0"
+    )
+
+    await _recover_lease(network, run_id)
+    kinds.clear()
+    assert (
+        await _attempt(network, "worker-b", _guide_workflow, run_id)
+        is HandlerOutcome.SUSPENDED
+    )
+    assert "task.acquire" in kinds
+    assert "task.fulfill" not in kinds
+    await _assert_open_compensation_stays_pending(
+        network, run_id, f"{run_id}/inflight/1"
+    )
+
+
+@pytest.mark.parametrize(
+    "retry",
+    [NeverRetry(), ExponentialRetry(max_attempts=3, base_delay_ms=0, jitter=False)],
+    ids=["never", "exponential"],
+)
+async def test_worker_leaves_open_compensation_pending_after_a_raised_failure(
+    retry: Any,
+) -> None:
+    network = LocalNetwork()
+
+    def workflow(ctx: Context) -> Any:
+        yield ctx.step(_reserve, "12A")
+        charge_child = ctx.next_child_id()
+        try:
+            yield ctx.step(_charge)
+        except ValueError as failure:
+            plan = comp.CompensationPlan.empty().add(
+                "release", "run/0", _unknown_release
+            )
+            yield ctx.compensate(plan, failure=failure, failure_child_id=charge_child)
+            raise
+        return None
+
+    run_id = "compensation-open-raise"
+    await _seed_run(network, run_id)
+    kinds = _record_kinds(network)
+
+    assert (
+        await _attempt(network, "worker-a", workflow, run_id, retry)
+        is HandlerOutcome.SUSPENDED
+    )
+    assert "task.fulfill" not in kinds
+    assert "task.release" not in kinds
+    await _assert_open_compensation_stays_pending(
+        network, run_id, f"{run_id}/inflight/0"
+    )
+
+    await _recover_lease(network, run_id)
+    kinds.clear()
+    assert (
+        await _attempt(network, "worker-b", workflow, run_id, retry)
+        is HandlerOutcome.SUSPENDED
+    )
+    assert "task.acquire" in kinds
+    assert "task.fulfill" not in kinds
+    assert "task.release" not in kinds
+    await _assert_open_compensation_stays_pending(
+        network, run_id, f"{run_id}/inflight/1"
+    )
+
+
+@pytest.mark.parametrize("ending", ["return", "raise"])
+async def test_worker_leaves_open_compensation_pending_when_patched_code_skips_it(
+    ending: str,
+) -> None:
+    network = LocalNetwork()
+
+    def patched(ctx: Context) -> Any:
+        yield ctx.step(_reserve, "12A")
+        try:
+            yield ctx.step(_charge)
+        except ValueError:
+            if ending == "raise":
+                raise
+            return {"status": "cancelled"}
+        return None
+
+    run_id = f"compensation-open-patched-{ending}"
+    await _seed_run(network, run_id)
+    assert (
+        await _attempt(network, "worker-a", _guide_workflow, run_id)
+        is HandlerOutcome.SUSPENDED
+    )
+    await _assert_open_compensation_stays_pending(
+        network, run_id, f"{run_id}/inflight/0"
+    )
+
+    await _recover_lease(network, run_id)
+    kinds = _record_kinds(network)
+    assert (
+        await _attempt(network, "worker-b", patched, run_id)
+        is HandlerOutcome.SUSPENDED
+    )
+    assert "task.fulfill" in kinds
+    await _assert_open_compensation_stays_pending(
+        network, run_id, f"{run_id}/inflight/1"
+    )
+
+
+@pytest.mark.parametrize(
+    "plan_factory",
+    [lambda ctx: comp.CompensationPlan.empty(), lambda ctx: []],
+    ids=["builder", "list"],
+)
+async def test_compensate_refuses_an_empty_plan(plan_factory: Any) -> None:
+    network = LocalNetwork()
+    run_id = "compensation-empty"
+    await _seed_run(network, run_id)
+    worker = Worker(network, "group", "worker-a")
+    worker.register("workflow", _workflow_with_plan(plan_factory), retry=NeverRetry())
+    worker.register("reserve", _reserve, retry=NeverRetry())
+    worker.register("charge", _charge, retry=NeverRetry())
+
+    await worker._execute_task(run_id, 0)
+
+    root = await network.send(_envelope("promise.get", {"id": run_id}))
+    assert root.data["promise"]["state"] == "rejected"
+    failure = CODEC.decode(Value.model_validate(root.data["promise"]["value"]))
+    assert "at least one action" in str(failure)
+    with pytest.raises(CompensationNotFoundError):
+        await comp.Compensations(network).get(run_id)
+
+
+async def test_replay_halts_at_an_undeclared_compensation() -> None:
+    network = LocalNetwork()
+    client = Client(network, "group", "pid")
+
+    def workflow(ctx: Context) -> Any:
+        return (
+            yield ctx.compensate(
+                comp.CompensationPlan.empty().add("release", "run/0", _unknown_release),
+                failure="billing failed",
+            )
+        )
+
+    run_id = "compensation-replay-frontier"
+    await client.workflows.start(run_id, "workflow", [])
+
+    report = await replay(network, {"workflow": workflow}, run_id)
+
+    assert report.outcome == NewEffect(
+        f"{run_id}/compensation", CallKind.COMPENSATION, None
+    )

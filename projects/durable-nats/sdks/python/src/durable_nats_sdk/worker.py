@@ -65,6 +65,7 @@ from durable_nats_sdk.errors import (
     PAYLOAD_TOO_LARGE_CODE,
     RETRY_POLICY_MISMATCH_CODE,
     AttemptSuspendedError,
+    CompensationOpenError,
     EngineDiscoveryError,
     EngineIncompatibleError,
     EngineUnavailableError,
@@ -2343,6 +2344,9 @@ class Worker:
                     exc,
                 )
                 return
+            if engine.compensation_open:
+                await self._end_open_compensation_attempt(task_id, marker_id, run)
+                return
             try:
                 await self._retry_or_reject(
                     task_id,
@@ -2356,6 +2360,8 @@ class Worker:
                     run=run,
                     cancellation=cancellation,
                 )
+            except CompensationOpenError:
+                await self._end_open_compensation_attempt(task_id, marker_id, run)
             except ProtectionError as protection_error:
                 await self._park_after_protection_error(
                     task_id, protection_error, marker_id
@@ -2380,15 +2386,11 @@ class Worker:
                 )
             await self._close_marker(marker_id)
             return
-        if (
+        if engine.compensation_open or (
             isinstance(result, CompensationRunResult)
             and result.record.outcome is None
         ):
-            # The engine refuses root settlement while compensation is open.
-            # Leave the run pending and let lease recovery redeliver it.
-            if run is not None:
-                run.outcome = HandlerOutcome.SUSPENDED
-            await self._close_marker(marker_id)
+            await self._end_open_compensation_attempt(task_id, marker_id, run)
             return
         try:
             if await self._fulfill_resolve(
@@ -2400,6 +2402,8 @@ class Worker:
                 cancellation=cancellation,
             ):
                 await self._close_marker(marker_id)
+        except CompensationOpenError:
+            await self._end_open_compensation_attempt(task_id, marker_id, run)
         except ProtectionError as exc:
             await self._park_after_protection_error(task_id, exc, marker_id)
             logger.error(
@@ -2409,6 +2413,26 @@ class Worker:
                 type(exc).__name__,
                 exc.reason,
             )
+
+    async def _end_open_compensation_attempt(
+        self,
+        task_id: str,
+        marker_id: str | None,
+        run: _HandlerRun | None,
+    ) -> None:
+        """End an attempt whose run has an open compensation record.
+
+        The engine refuses root settlement while compensation is open, so the
+        run stays pending and lease recovery redelivers it. Closing the marker
+        lets the redelivery replay the compensation effect instead of treating
+        the attempt as interrupted.
+        """
+        if run is not None:
+            run.outcome = HandlerOutcome.SUSPENDED
+        await self._close_marker(marker_id)
+        logger.info(
+            "worker: compensation open, leaving run pending task_id=%s", task_id
+        )
 
     async def _retry_or_reject(
         self,
