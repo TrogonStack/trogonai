@@ -23,6 +23,7 @@ use std::collections::BTreeSet;
 pub(crate) use constants::ON_REQUEST;
 use trogonai_harness_tooling::Registry;
 use trogonai_harness_types::ToolName;
+use trogonai_harness_types::command_tool::{CommandTool, SHELL_TOOL_NAME};
 
 /// What `--tools` asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +93,16 @@ impl OfferedTools {
             .filter(|name| !add.contains(name))
             .collect();
         leave_out.extend(remove.iter().cloned());
+        // `shell_session` is `shell` with the interactive fields, so withholding `shell`
+        // withholds it too, the way a permission rule naming `shell` covers it. A shell tool
+        // named back with `+` stays.
+        if remove.iter().any(|name| name.as_str() == SHELL_TOOL_NAME) {
+            leave_out.extend(
+                CommandTool::shell_names()
+                    .filter_map(|name| ToolName::new(name).ok())
+                    .filter(|name| !add.contains(name)),
+            );
+        }
 
         let mut applied = Applied::default();
         for name in add.iter().chain(remove) {
