@@ -160,16 +160,21 @@ pub async fn run(settings: &RunSettings) -> Result<Outcome> {
 
     let task_text =
         format!("Read {NOTES_FILE} in your workspace and report the release codename. Task id: {NONCE_PREFIX}{id}.");
-    let task = local.queue_task(&board_id, &task_text).await?;
-    step(&format!("Queued task {task} on #{CHANNEL}: {task_text}"));
-
-    let result = run.drive(&local, &board_id, &task, &step).await;
+    let result = match local.queue_task(&board_id, &task_text).await {
+        Ok(task) => {
+            step(&format!("Queued task {task} on #{CHANNEL}: {task_text}"));
+            run.drive(&local, &board_id, &task, &step)
+                .await
+                .map(|(state, answers)| (task, state, answers))
+        }
+        Err(error) => Err(error),
+    };
     let (host_name, host_log) = (host.name, host.log.clone());
     host.stop().await;
-    if result.is_err() {
+    if !completed(result.as_ref().ok().map(|(_, state, _)| state.as_str())) {
         print_log_tail(host_name, &host_log);
     }
-    let (state, answers) = result?;
+    let (task, state, answers) = result?;
     let seen = seen.lock().map(|seen| seen.clone()).unwrap_or_default();
     Ok(Outcome {
         task,
@@ -337,11 +342,17 @@ impl Run<'_> {
         };
         let (name, log) = (worker.name, worker.log.clone());
         worker.stop().await;
-        if ended.is_err() {
+        if !completed(ended.as_ref().ok().map(|(state, _)| state.as_str())) {
             print_log_tail(name, &log);
         }
         ended
     }
+}
+
+/// Whether the task completed, the only end that needs no
+/// child log to explain it.
+fn completed(state: Option<&str>) -> bool {
+    state == Some("completed")
 }
 
 /// Print the end of a child's log, so a failed run shows why the child
