@@ -309,6 +309,7 @@ where
             tools,
             system_prompt: prompt_policy.system_prompt().to_owned(),
             skills_prompt_section: self.ctx.subagent_skills_prompt.clone(),
+            skills_omitted: self.ctx.subagent_skills_omitted,
             explicit_skills_prompt_section: self.ctx.subagent_explicit_skills_prompt.clone(),
             turn_guidance: prompt_policy.turn_guidance().to_owned(),
             definition: Some(prompt_policy.digest()),

@@ -38,7 +38,7 @@ use trogonai_harness_host::{Clock, Timer, trace_event, trace_log};
 use trogonai_harness_images::ImageIdError;
 use trogonai_harness_permissions::review_calls::ReviewCalls;
 use trogonai_harness_session::history_messages::append_execution_memory_messages_with_steering;
-use trogonai_harness_tooling::{CAPABILITY_SEARCH, MCP_SELECT_TOOL, Registry};
+use trogonai_harness_tooling::{Registry, is_idle_search_tool};
 use trogonai_harness_types::completion::{Disposition, ProviderCompletion};
 use trogonai_harness_types::execution::UserTurn;
 use trogonai_harness_types::{Attempt, FinishReason, StepId, ToolName, TurnId, TurnPresentationOutcome};
@@ -646,13 +646,8 @@ async fn review_notes(seams: &TurnRunSeams<'_, '_>, turn: &TurnRun<'_>) {
 ///
 /// Their schemas are sent on every request, and with nothing left to find they buy nothing.
 /// `capability_search` also finds skills, so it stays while the skills section left some out.
-fn drop_idle_search(offered: &mut Vec<ToolSpec>, skills_section: &str) {
-    let keep_capability_search = trogonai_harness_skills::omits_skills(skills_section);
-    offered.retain(|spec| match spec.name.as_str() {
-        MCP_SELECT_TOOL => false,
-        CAPABILITY_SEARCH => keep_capability_search,
-        _ => true,
-    });
+fn drop_idle_search(offered: &mut Vec<ToolSpec>, skills_omitted: bool) {
+    offered.retain(|spec| !is_idle_search_tool(spec.name.as_str(), skills_omitted));
 }
 
 /// Runs one queued prompt from opening it to recording how it ended.
@@ -732,15 +727,15 @@ pub async fn run_prompt(mut seams: TurnRunSeams<'_, '_>, turn: TurnRun<'_>) -> R
         finish_trace,
     } = *ready;
 
-    let mut every_mcp_tool_offered = upfront.complete;
-    for tool in &upfront.tools {
+    let mut recorded = 0;
+    for tool in upfront.tools() {
         // A schema the catalog rendered wrong is left for search to offer, as it was before.
-        if crate::gateway_step::record_selected_dynamic_tool(&mut state.selected_dynamic_tools, tool).is_err() {
-            every_mcp_tool_offered = false;
+        if crate::gateway_step::record_selected_dynamic_tool(&mut state.selected_dynamic_tools, tool).is_ok() {
+            recorded += 1;
         }
     }
-    if every_mcp_tool_offered {
-        drop_idle_search(&mut turn.offered_tools, &turn.config.preamble.skills_section);
+    if upfront.complete_with(recorded) {
+        drop_idle_search(&mut turn.offered_tools, turn.config.preamble.skills_omitted);
     }
 
     let user = turn.job.user_turn();

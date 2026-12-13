@@ -133,13 +133,6 @@ pub fn build_prompt_section(skills: &[Skill], limits: &Limits) -> PromptSection 
     }
 }
 
-/// Whether a rendered section left skills out for size, so the model can only find them by
-/// searching.
-#[must_use]
-pub fn omits_skills(section: &str) -> bool {
-    section.contains(OMISSION_MARKER_OPEN)
-}
-
 /// A skill as a rendered section shows it, decoded back to plain text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShownSkill<'a> {

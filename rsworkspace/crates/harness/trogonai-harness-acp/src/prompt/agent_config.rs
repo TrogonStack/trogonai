@@ -22,6 +22,8 @@ pub struct AgentConfigSections {
     pub client_system_prompt: Option<ClientSystemPrompt>,
     /// The skills the agent may reach for, described once.
     pub skills_prompt_section: String,
+    /// Whether `skills_prompt_section` left skills out for size.
+    pub skills_omitted: bool,
     /// The skills the person named by hand, re-sent every step.
     pub explicit_skills_prompt_section: String,
     /// The tool schemas the model is shown, already serialized.
@@ -66,6 +68,7 @@ pub fn build_agent_config<Transport>(
         system_prompt,
         custom_tool_guidance: sections.custom_tool_guidance,
         skills_section: sections.skills_prompt_section,
+        skills_omitted: sections.skills_omitted,
         explicit_skills_section: sections.explicit_skills_prompt_section,
         turn_guidance: prompt_policy.turn_guidance().to_owned(),
         definition: Some(prompt_policy.digest()),

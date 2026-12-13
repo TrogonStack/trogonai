@@ -181,7 +181,9 @@ pub use lexical_relevance::{
     contains_complete_identity, order as lexical_order, score as lexical_score,
 };
 pub use limits::{OutputLimit, TruncatedOutput};
-pub use mcp_dispatch::{CAPABILITY_SEARCH, MCP_SEARCH_TOOLS, MCP_SELECT_TOOL, run_search, run_select};
+pub use mcp_dispatch::{
+    CAPABILITY_SEARCH, MCP_SEARCH_TOOLS, MCP_SELECT_TOOL, is_idle_search_tool, run_search, run_select,
+};
 pub use mcp_dispatch_args::{
     MCP_DISPATCH_RISK, McpSearchToolsInput, McpSelectToolInput, NO_MCP_RUNTIME, decode_search, decode_select,
     selected_tool_message, unselectable_tool_message,

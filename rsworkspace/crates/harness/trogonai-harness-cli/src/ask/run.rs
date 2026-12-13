@@ -83,7 +83,7 @@ use trogonai_harness_session::runtime::SessionRuntime;
 use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_session::store_types::ResumeTarget;
 use trogonai_harness_skills::{
-    Catalog, LoadEnv, SkillExecution, SkillOutput, SkillRequest, build_prompt_section, discovery_notice,
+    Catalog, LoadEnv, PromptSection, SkillExecution, SkillOutput, SkillRequest, build_prompt_section, discovery_notice,
     explicit_binding_plan, explicit_prompt_section, load_skill,
 };
 
@@ -1131,6 +1131,8 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     pub(crate) use_process_interrupt_flag: bool,
     pub(crate) subagent_host: Option<Box<super::subagent_host::SubagentHostBundle>>,
     pub(crate) subagent_skills_prompt: String,
+    /// Whether `subagent_skills_prompt` left skills out for size.
+    pub(crate) subagent_skills_omitted: bool,
     pub(crate) subagent_explicit_skills_prompt: String,
     pub(crate) store: Option<SessionStore>,
     /// `Arc<Mutex<..>>` rather than a bare `Mutex` so [`crate::ask::bridge::AskSubagentAuthority`] and
@@ -1351,6 +1353,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             use_process_interrupt_flag: false,
             subagent_host: None,
             subagent_skills_prompt: String::new(),
+            subagent_skills_omitted: false,
             subagent_explicit_skills_prompt: String::new(),
             store: None,
             writable: Arc::new(Mutex::new(None)),
@@ -3358,6 +3361,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
             ctx.push_context_notice(notice).await;
         }
         ctx.subagent_skills_prompt = skills_section.text.clone();
+        ctx.subagent_skills_omitted = skills_section.omitted_count > 0;
         ctx.subagent_explicit_skills_prompt = explicit_skills.text.clone();
 
         let turn_id = match (ctx.admitted_live_turn, &recovery_checkpoint) {
@@ -3458,7 +3462,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         let mut runtime = build_runtime_config(
             &ctx,
             system_prompt_override,
-            skills_section.text,
+            skills_section,
             explicit_skills.text,
             tool_guidance,
             trogonai_harness_gateway::tool_declarations_json(&projection.tools),
@@ -3643,7 +3647,7 @@ pub(crate) fn advertise_within_mode(
 fn build_runtime_config<T: HttpTransport + Clone + 'static>(
     ctx: &AskContext<'_, T>,
     system_prompt_override: Option<String>,
-    skills_prompt_section: String,
+    skills: PromptSection,
     explicit_skills_prompt_section: String,
     custom_tool_guidance: String,
     gateway_tools_json: String,
@@ -3665,7 +3669,8 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
     config.preamble = SystemPreamble {
         system_prompt,
         custom_tool_guidance,
-        skills_section: skills_prompt_section,
+        skills_omitted: skills.omitted_count > 0,
+        skills_section: skills.text,
         explicit_skills_section: explicit_skills_prompt_section,
         turn_guidance: prompt_policy.turn_guidance().to_owned(),
         definition,

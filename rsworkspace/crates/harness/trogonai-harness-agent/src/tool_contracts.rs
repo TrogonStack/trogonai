@@ -253,13 +253,41 @@ pub struct SelectedDynamicTool {
 }
 
 /// The MCP tools a turn offers from its first request, and whether they are all of them.
+///
+/// Built with [`UpfrontMcpTools::offered`], so whether the set is complete follows from what
+/// was offered rather than from each host remembering to clear a flag for every tool it dropped.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UpfrontMcpTools {
     /// The tools offered, each already selected.
-    pub tools: Vec<SelectedDynamicTool>,
+    pub(crate) tools: Vec<SelectedDynamicTool>,
     /// No MCP tool is left behind search, so the turn need not offer search for them. The
     /// default is `false`: a host that cannot say keeps search.
-    pub complete: bool,
+    pub(crate) complete: bool,
+}
+
+impl UpfrontMcpTools {
+    /// The `tools` a host offers out of the `chosen` its catalog picked for the first request.
+    ///
+    /// Complete only when the catalog left nothing behind search (`catalog_complete`) and the host
+    /// offered every tool it picked: a tool the host dropped is only reachable through search.
+    #[must_use]
+    pub fn offered(tools: Vec<SelectedDynamicTool>, chosen: usize, catalog_complete: bool) -> Self {
+        let complete = catalog_complete && tools.len() == chosen;
+        Self { tools, complete }
+    }
+
+    /// The tools offered, each already selected.
+    #[must_use]
+    pub fn tools(&self) -> &[SelectedDynamicTool] {
+        &self.tools
+    }
+
+    /// Whether no MCP tool is left behind search once `recorded` of [`Self::tools`] made it into
+    /// the turn.
+    #[must_use]
+    pub fn complete_with(&self, recorded: usize) -> bool {
+        self.complete && recorded == self.tools.len()
+    }
 }
 
 /// Everything one tool call produced.

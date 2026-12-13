@@ -1927,18 +1927,17 @@ impl<'ctx, T: HttpTransport + Clone + 'static> ToolExecutor for AskContext<'ctx,
         let upfront =
             super::mcp_bridge::upfront_mcp_tools_headless(&super::mcp_bridge::HeadlessMcpCallSeams::from_ctx(self))
                 .await;
-        trogonai_harness_agent::tool_contracts::UpfrontMcpTools {
-            tools: upfront
-                .tools
-                .into_iter()
-                .map(|tool| trogonai_harness_agent::tool_contracts::SelectedDynamicTool {
-                    name: tool.name,
-                    schema_json: tool.schema_json,
-                    mcp_binding: tool.mcp_binding,
-                })
-                .collect(),
-            complete: upfront.complete,
-        }
+        let chosen = upfront.tools.len();
+        let tools = upfront
+            .tools
+            .into_iter()
+            .map(|tool| trogonai_harness_agent::tool_contracts::SelectedDynamicTool {
+                name: tool.name,
+                schema_json: tool.schema_json,
+                mcp_binding: tool.mcp_binding,
+            })
+            .collect();
+        trogonai_harness_agent::tool_contracts::UpfrontMcpTools::offered(tools, chosen, upfront.complete)
     }
 
     /// The sixth, `session_grants`, is the one a `RuleGate` cannot be told after the fact, so it is handed to [`AskContext::tool_machine`] instead.
