@@ -106,11 +106,16 @@ impl Drop for SpiceDb {
 impl SpiceDb {
     async fn start() -> Result<Self> {
         let name = format!("board-identity-{}", Ulid::generate().to_string().to_lowercase());
+        // Joining the process lifeline's PID namespace takes the server down with a test process that aborts
+        // or is killed, which never runs the drop that stops it.
+        let lifeline = format!("container:{}", common::process_lifeline().await);
         let started = Command::new("docker")
             .args([
                 "run",
                 "--detach",
                 "--rm",
+                "--pid",
+                &lifeline,
                 "--name",
                 &name,
                 "--publish",

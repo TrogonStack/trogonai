@@ -3,12 +3,14 @@
 mod configured_fixture;
 mod configured_fixture_startup_error;
 mod configured_fixture_startup_stage_error;
+mod lifeline;
 mod tls_cluster;
 
 pub use configured_fixture::{ConfiguredFixtureError, ConfiguredFixtureOwnership};
 pub use configured_fixture_startup_error::ConfiguredFixtureStartupError;
 pub use configured_fixture_startup_stage_error::ConfiguredFixtureStartupStageError;
 
+pub use lifeline::process_lifeline;
 pub use tls_cluster::TlsJetStreamCluster;
 
 use std::path::PathBuf;
@@ -67,7 +69,7 @@ struct TestServer {
 impl TestServer {
     async fn start(request: ContainerRequest<Nats>) -> Self {
         let request = std::sync::Mutex::new(Some(request));
-        Self::start_attempting(1, || {
+        Self::start_attempting(1, true, || {
             request
                 .lock()
                 .expect("the single attempt's request lock is not poisoned")
@@ -81,17 +83,28 @@ impl TestServer {
     /// times, when Docker answers the create or start with a server error. The daemon of a loaded CI host does
     /// that now and then, and a request that names no container can simply be sent again.
     async fn start_retrying(build: impl Fn() -> ContainerRequest<Nats>) -> Self {
-        Self::start_attempting(START_ATTEMPTS, build).await
+        Self::start_attempting(START_ATTEMPTS, true, build).await
     }
 
-    async fn start_attempting(attempts: u32, build: impl Fn() -> ContainerRequest<Nats>) -> Self {
-        Self::start_recovering(attempts, build, is_transient_docker_failure, || std::future::ready(())).await
+    /// [`Self::start_retrying`] for a container that is stopped and started again, which Docker must not remove
+    /// when it stops.
+    async fn start_retrying_restartable(build: impl Fn() -> ContainerRequest<Nats>) -> Self {
+        Self::start_attempting(START_ATTEMPTS, false, build).await
+    }
+
+    async fn start_attempting(attempts: u32, remove_on_exit: bool, build: impl Fn() -> ContainerRequest<Nats>) -> Self {
+        Self::start_recovering(attempts, remove_on_exit, build, is_transient_docker_failure, || {
+            std::future::ready(())
+        })
+        .await
     }
 
     /// The attempt loop behind every start. `discard` removes what a failed attempt left in Docker, before the
-    /// next attempt or the panic, and `retries` picks the failures worth another attempt.
+    /// next attempt or the panic, and `retries` picks the failures worth another attempt. Every container goes
+    /// with the test process, however it ends: see [`lifeline`].
     async fn start_recovering<Discarded: Future<Output = ()>>(
         attempts: u32,
+        remove_on_exit: bool,
         build: impl Fn() -> ContainerRequest<Nats>,
         retries: fn(&TestcontainersError) -> bool,
         discard: impl Fn() -> Discarded,
@@ -100,6 +113,9 @@ impl TestServer {
         loop {
             let request = build();
             let diagnostics = FixtureDiagnostics::for_request(&request);
+            // A fixture that keeps failure evidence reads it from the container after it exits, so Docker
+            // must not remove that one on its own.
+            let request = lifeline::tie_to_process(request, remove_on_exit && diagnostics.is_none()).await;
             let started = match &diagnostics {
                 Some(diagnostics) => first_start_gate(diagnostics.try_start(request)).await,
                 None => first_start_gate(request.start()).await,
@@ -364,7 +380,7 @@ impl RestartableTestServer {
         // a retry after a port conflict (another process took the port between the probe and Docker's bind)
         // picks a fresh one, and the mapping that finally starts is the one every restart keeps.
         Self(
-            TestServer::start_retrying(|| {
+            TestServer::start_retrying_restartable(|| {
                 image(&command)
                     .with_mapped_port(free_loopback_port(), NATS_CLIENT_PORT.tcp())
                     // An unauthenticated test broker has no business on the host's other interfaces.

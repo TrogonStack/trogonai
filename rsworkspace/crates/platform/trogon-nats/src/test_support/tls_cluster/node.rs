@@ -24,7 +24,7 @@ pub(super) async fn start_node(
     unshared_network: Option<&str>,
     build: impl Fn() -> ContainerRequest<Nats>,
 ) -> TestServer {
-    TestServer::start_recovering(START_ATTEMPTS, build, is_port_collision, || {
+    TestServer::start_recovering(START_ATTEMPTS, true, build, is_port_collision, || {
         discard_failed_node(name, unshared_network)
     })
     .await

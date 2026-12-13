@@ -127,3 +127,42 @@ async fn assert_removed(id: &str) {
         Err(DockerError::DockerResponseServerError { status_code: 404, .. })
     ));
 }
+
+#[test]
+fn container_goes_when_its_test_process_aborts() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "test_support::tests::aborting_child", "--nocapture"])
+        .env("NATS_ABORTING_CHILD", "1")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let id = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("aborting-child-container="))
+        .unwrap_or_else(|| panic!("the child never started its server: {stderr}"))
+        .to_owned();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        let docker = docker_client_instance().await.unwrap();
+        while docker.inspect_container(&id, None).await.is_ok() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the container {id} outlived its aborted test process"
+            );
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        assert_removed(&id).await;
+    });
+}
+
+/// Starts a server and aborts, so neither its drop nor the signal watchdog runs.
+#[tokio::test]
+async fn aborting_child() {
+    if SystemEnv.var_os("NATS_ABORTING_CHILD").is_none() {
+        return;
+    }
+    let server = CoreTestServer::start().await;
+    eprintln!("aborting-child-container={}", server.0.container.id());
+    std::process::abort();
+}
