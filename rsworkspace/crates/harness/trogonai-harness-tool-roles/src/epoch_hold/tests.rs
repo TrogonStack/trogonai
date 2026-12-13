@@ -56,15 +56,23 @@ async fn an_engine_without_a_hold_does_not_tick() {
 #[test]
 fn taking_and_dropping_a_hold_does_not_wait_for_a_tick() {
     let engine = engine().expect("engine");
-    let started = Instant::now();
+    // A hold that joins its ticker takes at least one whole tick, because the
+    // ticker sleeps a tick before it can be joined. So a single take and drop
+    // that finishes inside a tick shows that holds do not wait. Load stalls
+    // some holds, which a bound on the total time counts against the test,
+    // but it rarely stalls all of them.
+    let mut fastest = Duration::MAX;
     for _ in 0..100 {
+        let started = Instant::now();
         drop(EpochHold::new(&engine).expect("hold"));
+        fastest = fastest.min(started.elapsed());
+        if fastest < EPOCH_TICK {
+            break;
+        }
     }
-    // A thread joined per hold waited out a whole tick each: 100 ticks.
     assert!(
-        started.elapsed() < EPOCH_TICK * 5,
-        "100 holds took {:?}",
-        started.elapsed()
+        fastest < EPOCH_TICK,
+        "every hold took a whole epoch tick or longer; the fastest took {fastest:?}"
     );
 }
 
