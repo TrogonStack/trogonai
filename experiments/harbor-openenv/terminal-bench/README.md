@@ -67,7 +67,7 @@ name order after that. A name the suite lacks is an error.
 
 Each run writes `<out>/suite.json` with the manifest and the flags that shaped
 it. A rerun of the same `--out` must use the same suite and settings, such as
-`--agent-timeout`, or it stops; start a new `--out` to change them. Copy the manifest into `run.json` as a `dataset` block (below).
+`--agent-timeout`, or it stops; start a new `--out` to change them.
 
 ## Export
 
@@ -78,8 +78,9 @@ EXPORT_FORBIDDEN=... uv run python realrepo/export.py check \
   realrepo/results terminal-bench/results
 ```
 
-Write `run.json` first. It follows the real-repo format, plus a `dataset`
-block that must equal the manifest of the downloaded suite:
+Write `run.json` first, in the real-repo format. Export checks that the run
+used the suite `--suite` names, from `<out>/suite.json`, and adds the suite's
+manifest to `run.json` as a `dataset` block:
 
 ```json
 "dataset": {
@@ -88,6 +89,10 @@ block that must equal the manifest of the downloaded suite:
   "tasks": [{"name": "...", "version": "...", "digest": "sha256:..."}]
 }
 ```
+
+A `run.json` that already has a `dataset` block keeps it, and that block must
+equal the manifest. If the checks refuse `run.json`, export leaves it as it
+was.
 
 Export checks every row's task against that suite and applies the same three
 checks as for the real-repo suite. The digests in `dataset` are the only hash

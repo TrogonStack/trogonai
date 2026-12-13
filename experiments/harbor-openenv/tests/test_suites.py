@@ -407,3 +407,88 @@ def test_a_digest_pinned_ref_passes_when_it_matches_the_manifest(
     # A private term in the ref is still refused.
     with pytest.raises(export.Leak, match="private term"):
         export.check_settings(ok, "r", suite=pinned, private={"terminal-bench"})
+
+
+# --- the dataset block, written by export -------------------------------------
+
+
+def bench_run(tmp_path: Path, suite: suites.Suite, task: str = "alpha-task") -> Path:
+    """A finished run with the ``suite.json`` that ``bench.py`` writes."""
+    run = make_run(tmp_path, task)
+    manifest = {**suite.manifest(), "selected": [task]}
+    (run / "suite.json").write_text(json.dumps(manifest))
+    return run
+
+
+def run_export(
+    monkeypatch: pytest.MonkeyPatch, suite: suites.Suite, run: Path, dest: Path
+) -> int:
+    monkeypatch.setattr(suites, "resolve", lambda spec, *a, **k: suite)
+    return export.main(["export", str(run), str(dest), "--suite", REF])
+
+
+def test_export_writes_the_dataset_block_into_run_json(
+    tmp_path: Path, suite: suites.Suite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = bench_run(tmp_path, suite)
+    dest = tmp_path / "results" / "2026-12-09-oracle"
+    dest.mkdir(parents=True)
+    document = settings(suite)
+    del document["dataset"]
+    (dest / "run.json").write_text(json.dumps(document))
+    assert run_export(monkeypatch, suite, run, dest) == 0
+    written = json.loads((dest / "run.json").read_text())
+    assert written["dataset"] == export.dataset_block(suite)
+    assert list(written)[: len(document)] == list(document)
+    monkeypatch.setattr(suites, "registry", lambda ref, *a, **k: suite)
+    assert export.check(dest.parent) == 1
+
+
+def test_export_keeps_run_json_when_its_checks_refuse_it(
+    tmp_path: Path,
+    suite: suites.Suite,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    run = bench_run(tmp_path, suite)
+    dest = tmp_path / "results" / "2026-12-09-oracle"
+    dest.mkdir(parents=True)
+    document = settings(suite, caveats=["layout-config-recreation2 failed"])
+    del document["dataset"]
+    text = json.dumps(document)
+    (dest / "run.json").write_text(text)
+    assert run_export(monkeypatch, suite, run, dest) == 1
+    assert "run.json breaks" in capsys.readouterr().err
+    assert (dest / "run.json").read_text() == text
+    assert not (dest / "results.jsonl").exists()
+
+
+def test_export_refuses_a_run_made_with_another_suite(
+    tmp_path: Path,
+    suite: suites.Suite,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    dest = tmp_path / "results" / "r"
+    run = bench_run(tmp_path, suite)
+    recorded = json.loads((run / "suite.json").read_text())
+    for change, why in (
+        ({"suite": "other/tasks@1"}, "another suite"),
+        ({"tasks": recorded["tasks"][:1]}, "another version"),
+        ({"content_hash": "sha256:" + "0" * 64}, "another version"),
+    ):
+        (run / "suite.json").write_text(json.dumps({**recorded, **change}))
+        assert run_export(monkeypatch, suite, run, dest) == 1
+        assert why in capsys.readouterr().err
+    (run / "suite.json").unlink()
+    assert run_export(monkeypatch, suite, run, dest) == 1
+    assert "no suite.json" in capsys.readouterr().err
+    assert not dest.exists()
+
+
+def test_a_registry_run_is_refused_as_the_real_repo_suite(
+    tmp_path: Path, suite: suites.Suite, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = bench_run(tmp_path, suite)
+    assert export.main(["export", str(run), str(tmp_path / "out")]) == 1
+    assert "another suite" in capsys.readouterr().err
