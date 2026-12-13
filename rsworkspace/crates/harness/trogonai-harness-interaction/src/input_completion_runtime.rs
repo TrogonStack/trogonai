@@ -4,19 +4,15 @@ use trogonai_harness_commands::{
     SlashRegistry, arg_completion_anchor, first_slash_completion, nth_slash_completion, slash_completion_count,
     slash_completion_prefix,
 };
-use trogonai_harness_gateway::Capabilities;
 use trogonai_harness_host::Tracer;
 use trogonai_harness_input::{
-    Editor, Highlight, ImageBlocks, InlinePickerKind, MODEL_PICKER_FAST_OPTIONS, ModelPickerStage, PickerPolicy,
-    ReplacedRangeNotInText, WriteOutcome, is_bare_model_command_at_cursor, is_file_picker_terminator, matching_labels,
-    skill_token_inserted_len,
+    Editor, Highlight, ImageBlocks, InlinePickerKind, ModelPickerStage, WriteOutcome, is_bare_model_command_at_cursor,
+    is_file_picker_terminator,
 };
-use trogonai_harness_skills::{MenuView, Skill, SourceFilter, display_source, first_name_completion};
+use trogonai_harness_skills::{MenuView, Skill, SourceFilter, first_name_completion};
 use trogonai_harness_text::{PickerPath, TextCursor, visible_width};
-use trogonai_harness_types::{MenuStep, ModelId, ReasoningEffort, Span, Window};
+use trogonai_harness_types::{MenuStep, ModelId, Span, Window};
 use trogonai_harness_workspace::{CandidateKind, FileCompletion, PathUnavailableError, WorkspaceRuntime};
-
-use crate::input_submit_runtime::SlashPicker;
 
 pub use crate::constants::FILE_PICKER_COMPLETION_CAP;
 
@@ -112,7 +108,7 @@ enum CompletionCandidate<'a> {
 /// Catalog facts consumed by the three-stage `/model` picker.
 ///
 /// The catalog remains owned by the agent layer. Completion only needs its
-/// filtered identifiers and already-resolved capabilities, which keeps the
+/// filtered identifiers and the current selection, which keeps the
 /// interactive input crate independent of the concrete cache.
 pub trait ModelPickerCatalog {
     /// Up to `limit` model identifiers matching `query`, in presentation order.
@@ -120,30 +116,6 @@ pub trait ModelPickerCatalog {
 
     /// The model currently selected for new turns.
     fn current_model(&self) -> Option<&ModelId>;
-
-    /// Whether an empty picker is waiting for its first catalog snapshot.
-    fn is_loading(&self) -> bool;
-
-    /// Capabilities currently known for `model`.
-    fn capabilities(&self, model: &ModelId) -> Capabilities;
-}
-
-/// Application effects performed when a model-picker flow commits.
-pub trait ModelPickerHost {
-    /// Error returned while changing live and persisted preferences.
-    type Error;
-
-    /// Current effort, used for models with no effort choice.
-    fn current_effort(&self) -> ReasoningEffort;
-
-    /// Current fast-mode value, used when a model has no speed choice.
-    fn current_fast_mode(&self) -> bool;
-
-    /// Applies one completed picker choice.
-    fn select_model(&mut self, model: ModelId, effort: ReasoningEffort, fast_mode: bool) -> Result<(), Self::Error>;
-
-    /// Requests the footer projection after picker state changes.
-    fn request_footer_render(&mut self);
 }
 
 /// Coordinates completion queries, ranked candidates, movement, and acceptance.
@@ -237,22 +209,6 @@ impl<'catalog> CompletionRuntime<'catalog> {
         self.slash_completion_candidate_count(editor)
     }
 
-    /// Projects completion ownership into the submission classifier.
-    #[must_use]
-    pub fn slash_picker_submission(&self, editor: &Editor) -> SlashPicker {
-        if editor.pickers().inline_picker_trigger_kind(editor.composer()) != Some(InlinePickerKind::Slash) {
-            return SlashPicker::NotTriggered;
-        }
-        if editor.pickers().is_inline_picker_dismissed(InlinePickerKind::Slash) {
-            return SlashPicker::Dismissed;
-        }
-        SlashPicker::Active {
-            candidate_count: self.slash_completion_count(editor),
-            visible_completion_count: self.visible_slash_completion_count(editor),
-            selected_index: editor.pickers().slash_highlight().row(),
-        }
-    }
-
     /// The visible skill-name suffix after the cursor.
     #[must_use]
     fn visible_inline_skill_completion(&self, editor: &Editor) -> Option<InlineSkillCompletion<'catalog>> {
@@ -308,50 +264,6 @@ impl<'catalog> CompletionRuntime<'catalog> {
         };
         editor.pickers_mut().dismiss_inline_picker(kind);
         true
-    }
-
-    /// Accepts the visible inline slash or skill completion.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ReplacedRangeNotInText`] if the skill query ceased to describe
-    /// the editor between observation and replacement.
-    pub fn autocomplete_inline_completion(
-        &self,
-        editor: &mut Editor,
-        tracer: &Tracer,
-        max_input_len: usize,
-    ) -> Result<CompletionAcceptance, ReplacedRangeNotInText> {
-        let Some(completion) = self.visible_inline_completion(editor) else {
-            return Ok(CompletionAcceptance::Inactive);
-        };
-        match completion {
-            InlineCompletion::Slash(completion) => {
-                if editor.insert_within(tracer, completion.suffix, max_input_len, PickerPolicy::Preserve) {
-                    Ok(CompletionAcceptance::Accepted)
-                } else {
-                    Ok(CompletionAcceptance::LimitExceeded)
-                }
-            }
-            InlineCompletion::Skill(completion) => {
-                let name = completion.skill.name().as_str();
-                let inserted_len = skill_token_inserted_len(editor.composer().text(), completion.replace_end, name);
-                let replaced = Span::new(completion.replace_start, completion.replace_end)
-                    .expect("an active skill query is forward");
-                if !editor.can_replace_range(replaced, inserted_len, max_input_len) {
-                    return Ok(CompletionAcceptance::LimitExceeded);
-                }
-                editor.bind_skill_token(
-                    tracer,
-                    replaced,
-                    name,
-                    completion.skill.path(),
-                    display_source(self.skills, completion.skill),
-                )?;
-                editor.pickers_mut().reset_inline_picker_episode();
-                Ok(CompletionAcceptance::Accepted)
-            }
-        }
     }
 
     /// Collects the active file query's ranked candidates.
@@ -573,233 +485,6 @@ impl<'catalog> CompletionRuntime<'catalog> {
         editor.pickers().model_highlight().window_start()
     }
 
-    /// Handles Enter while the inline model picker owns the composer.
-    ///
-    /// # Errors
-    ///
-    /// Returns the model host's error if committing a complete choice fails.
-    pub fn submit_model_picker<C: ModelPickerCatalog, H: ModelPickerHost>(
-        &self,
-        editor: &mut Editor,
-        tracer: &Tracer,
-        catalog: &C,
-        host: &mut H,
-    ) -> Result<bool, H::Error> {
-        match editor.pickers().stage() {
-            ModelPickerStage::Model => {
-                if catalog.is_loading() {
-                    let Some(query) = editor.pickers().active_model_picker_query(editor.composer()) else {
-                        return Ok(false);
-                    };
-                    if !trim_picker_query(query.query()).is_empty() {
-                        return Ok(false);
-                    }
-                    host.request_footer_render();
-                    return Ok(true);
-                }
-                let Some(model) = self.selected_model_completion(editor, catalog) else {
-                    return Ok(false);
-                };
-                self.begin_or_commit_model_picker_options(editor, tracer, catalog, host, model)?;
-                Ok(true)
-            }
-            ModelPickerStage::Effort => {
-                if !editor.pickers().has_pending_model_picker_selection() {
-                    return Ok(false);
-                }
-                let model = editor.pickers().pending_model().to_owned();
-                let Ok(model_id) = ModelId::new(&model) else {
-                    return Ok(false);
-                };
-                let Some(effort) = self.selected_effort_completion(editor, catalog) else {
-                    host.request_footer_render();
-                    return Ok(true);
-                };
-                let capabilities = catalog.capabilities(&model_id);
-                if capabilities.features().fast_mode {
-                    let effort_index = capabilities.reasoning().selected_index(&effort);
-                    editor.rewrite(tracer, &format!("/model {model} {} ", effort.label()));
-                    editor
-                        .pickers_mut()
-                        .begin_model_picker_flow(&model, effort_index, true, ModelPickerStage::Fast);
-                } else {
-                    host.select_model(model_id, effort, host.current_fast_mode())?;
-                    editor.rewrite(tracer, "");
-                }
-                host.request_footer_render();
-                Ok(true)
-            }
-            ModelPickerStage::Fast => {
-                if !editor.pickers().has_pending_model_picker_selection() {
-                    return Ok(false);
-                }
-                let model = editor.pickers().pending_model().to_owned();
-                let Ok(model_id) = ModelId::new(&model) else {
-                    return Ok(false);
-                };
-                let capabilities = catalog.capabilities(&model_id);
-                let effort = capabilities
-                    .reasoning()
-                    .option_at(editor.pickers().selected_model_picker_effort_index());
-                let Some(fast_mode) = self.selected_fast_completion(editor) else {
-                    host.request_footer_render();
-                    return Ok(true);
-                };
-                host.select_model(model_id, effort, fast_mode)?;
-                editor.rewrite(tracer, "");
-                host.request_footer_render();
-                Ok(true)
-            }
-        }
-    }
-
-    /// Opens `/model` anchored to the currently selected model.
-    pub fn open_current_model_picker<H: ModelPickerHost>(&self, editor: &mut Editor, tracer: &Tracer, host: &mut H) {
-        editor.rewrite(tracer, "/model ");
-        editor.pickers_mut().anchor_model_picker_to_current();
-        host.request_footer_render();
-    }
-
-    fn selected_model_completion<C: ModelPickerCatalog>(&self, editor: &Editor, catalog: &C) -> Option<ModelId> {
-        let query = editor.pickers().active_model_picker_query(editor.composer())?;
-        if query.stage() != ModelPickerStage::Model {
-            return None;
-        }
-        if let Some(model) = self.exact_model_completion(editor, catalog, query.query()) {
-            return Some(model);
-        }
-        let completions = self.model_picker_completions(editor, catalog, query.query());
-        let index = self.model_picker_index(editor, catalog, &completions);
-        completions.get(index).cloned()
-    }
-
-    fn exact_model_completion<C: ModelPickerCatalog>(
-        &self,
-        editor: &Editor,
-        catalog: &C,
-        raw_query: &str,
-    ) -> Option<ModelId> {
-        let query = trim_picker_query(raw_query);
-        if query.is_empty() {
-            return None;
-        }
-        self.model_picker_completions(editor, catalog, query)
-            .into_iter()
-            .find(|candidate| candidate.as_str().eq_ignore_ascii_case(query))
-    }
-
-    fn effort_completion_values<C: ModelPickerCatalog>(
-        &self,
-        editor: &Editor,
-        catalog: &C,
-        query: &str,
-    ) -> Vec<ReasoningEffort> {
-        let Ok(model) = ModelId::new(editor.pickers().pending_model()) else {
-            return Vec::new();
-        };
-        let query = trim_picker_query(query);
-        catalog
-            .capabilities(&model)
-            .reasoning()
-            .options()
-            .into_iter()
-            .filter(|effort| query.is_empty() || contains_ignore_ascii_case(effort.display_label(), query))
-            .collect()
-    }
-
-    fn exact_effort_completion<C: ModelPickerCatalog>(
-        &self,
-        editor: &Editor,
-        catalog: &C,
-        raw_query: &str,
-    ) -> Option<ReasoningEffort> {
-        let query = trim_picker_query(raw_query);
-        let parsed: ReasoningEffort = query.parse().ok()?;
-        self.effort_completion_values(editor, catalog, "")
-            .contains(&parsed)
-            .then_some(parsed)
-    }
-
-    fn selected_effort_completion<C: ModelPickerCatalog>(
-        &self,
-        editor: &Editor,
-        catalog: &C,
-    ) -> Option<ReasoningEffort> {
-        let query = editor.pickers().active_model_picker_query(editor.composer())?;
-        if query.stage() != ModelPickerStage::Effort {
-            return None;
-        }
-        if let Some(exact) = self.exact_effort_completion(editor, catalog, query.query()) {
-            return Some(exact);
-        }
-        let values = self.effort_completion_values(editor, catalog, query.query());
-        if values.is_empty() {
-            return None;
-        }
-        let index = editor.pickers().effort_highlight().row() % values.len();
-        values.get(index).cloned()
-    }
-
-    fn selected_fast_completion(&self, editor: &Editor) -> Option<bool> {
-        let query = editor.pickers().active_model_picker_query(editor.composer())?;
-        if query.stage() != ModelPickerStage::Fast {
-            return None;
-        }
-        let query = trim_picker_query(query.query());
-        if let Some(exact) = exact_fast_completion(query) {
-            return Some(exact);
-        }
-        let labels: Vec<_> = matching_labels(query, MODEL_PICKER_FAST_OPTIONS).collect();
-        let label = labels.get(editor.pickers().fast_highlight().row() % labels.len())?;
-        Some(*label == MODEL_PICKER_FAST_OPTIONS[1])
-    }
-
-    fn begin_model_picker_options_without_commit<C: ModelPickerCatalog>(
-        &self,
-        editor: &mut Editor,
-        tracer: &Tracer,
-        catalog: &C,
-        model: &ModelId,
-    ) {
-        let capabilities = catalog.capabilities(model);
-        let efforts = capabilities.reasoning().options();
-        let supports_fast = capabilities.features().fast_mode;
-        if efforts.is_empty() && !supports_fast {
-            return;
-        }
-        let stage = if efforts.is_empty() {
-            ModelPickerStage::Fast
-        } else {
-            ModelPickerStage::Effort
-        };
-        editor.rewrite(tracer, &format!("/model {} ", model.as_str()));
-        editor.pickers_mut().begin_model_picker_flow(
-            model.as_str(),
-            capabilities.reasoning().selected_index(&ReasoningEffort::Auto),
-            supports_fast,
-            stage,
-        );
-    }
-
-    fn begin_or_commit_model_picker_options<C: ModelPickerCatalog, H: ModelPickerHost>(
-        &self,
-        editor: &mut Editor,
-        tracer: &Tracer,
-        catalog: &C,
-        host: &mut H,
-        model: ModelId,
-    ) -> Result<(), H::Error> {
-        let capabilities = catalog.capabilities(&model);
-        if capabilities.reasoning().options().is_empty() && !capabilities.features().fast_mode {
-            host.select_model(model, host.current_effort(), host.current_fast_mode())?;
-            editor.rewrite(tracer, "");
-        } else {
-            self.begin_model_picker_options_without_commit(editor, tracer, catalog, &model);
-        }
-        host.request_footer_render();
-        Ok(())
-    }
-
     fn visible_inline_picker_kind(&self, editor: &Editor) -> Option<InlinePickerKind> {
         if self.surface.prompt_active {
             return None;
@@ -892,30 +577,6 @@ impl<'catalog> CompletionRuntime<'catalog> {
             models,
         }
     }
-}
-
-fn trim_picker_query(query: &str) -> &str {
-    query.trim_matches([' ', '\t'])
-}
-
-fn exact_fast_completion(query: &str) -> Option<bool> {
-    if query.eq_ignore_ascii_case(MODEL_PICKER_FAST_OPTIONS[0]) {
-        return Some(false);
-    }
-    if query.eq_ignore_ascii_case(MODEL_PICKER_FAST_OPTIONS[1]) {
-        return Some(true);
-    }
-    None
-}
-
-fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
-    if needle.is_empty() {
-        return true;
-    }
-    haystack
-        .as_bytes()
-        .windows(needle.len())
-        .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
 /// Session-picker behavior completion routing needs.
