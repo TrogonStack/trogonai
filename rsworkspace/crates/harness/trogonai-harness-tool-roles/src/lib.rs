@@ -380,31 +380,39 @@ fn engine_config() -> Config {
 fn pooled_engine(config: Config) -> anyhow::Result<Engine> {
     let mut pooled = config.clone();
     pooled.allocation_strategy(InstanceAllocationStrategy::Pooling(pooling_config()));
-    Engine::new(&pooled)
-        .or_else(|error| {
+    match Engine::new(&pooled) {
+        Ok(engine) => {
+            register_pool(&engine);
+            Ok(engine)
+        }
+        Err(error) => {
             tracing::warn!(%error, "tool-role instance pool unavailable; using the on-demand allocator");
-            Engine::new(&config)
-        })
-        .map_err(Into::into)
+            Ok(Engine::new(&config)?)
+        }
+    }
+}
+
+/// Admission for the pools this crate built, whose size it knows; an engine a
+/// caller built, pooled or not, is not here and allocates without waiting.
+static ADMISSIONS: Mutex<Vec<(EngineWeak, Arc<Semaphore>)>> = Mutex::new(Vec::new());
+
+fn register_pool(engine: &Engine) {
+    let mut admissions = ADMISSIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    admissions.retain(|(weak, _)| weak.upgrade().is_some());
+    admissions.push((engine.weak(), Arc::new(Semaphore::new(POOL_SLOTS as usize))));
 }
 
 /// The semaphore that admits instances into `engine`'s pool, shared by every
 /// component linked on that engine, so a call past the pool's size waits for
-/// a slot rather than failing. An engine without a pool has none.
+/// a slot rather than failing. Only an engine from [`engine`] or
+/// [`engine_with_cache`] that got its pool has one.
 fn pool_admission(engine: &Engine) -> Option<Arc<Semaphore>> {
-    static ADMISSIONS: Mutex<Vec<(EngineWeak, Arc<Semaphore>)>> = Mutex::new(Vec::new());
-    engine.pooling_allocator_metrics()?;
-    let mut admissions = ADMISSIONS.lock().unwrap_or_else(PoisonError::into_inner);
-    admissions.retain(|(weak, _)| weak.upgrade().is_some());
-    let known = admissions
+    ADMISSIONS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
         .iter()
-        .find(|(weak, _)| weak.upgrade().is_some_and(|known| Engine::same(&known, engine)));
-    if let Some((_, admission)) = known {
-        return Some(Arc::clone(admission));
-    }
-    let admission = Arc::new(Semaphore::new(POOL_SLOTS as usize));
-    admissions.push((engine.weak(), Arc::clone(&admission)));
-    Some(admission)
+        .find(|(weak, _)| weak.upgrade().is_some_and(|known| Engine::same(&known, engine)))
+        .map(|(_, admission)| Arc::clone(admission))
 }
 
 /// Sizes the instance pool every tool-role call allocates from.
@@ -420,8 +428,9 @@ fn pool_admission(engine: &Engine) -> Option<Arc<Semaphore>> {
 /// [`tool_role::ToolRolePre::pool_slots`] of them, and waits for slots to free
 /// rather than failing when the pool is full. Fiber stacks are not counted:
 /// each slot pools [`STACKS_PER_POOL_SLOT`], and a call that runs more guest
-/// tasks at once than that can fail while every slot is busy. Each slot reserves address space, not memory: about 4 GiB
-/// per memory, so about 1 TiB per engine.
+/// tasks at once than that can fail while every slot is busy. Each slot
+/// reserves address space, not memory: about 4 GiB per memory, so about
+/// 1 TiB per engine.
 fn pooling_config() -> PoolingAllocationConfig {
     let budget = ResourceBudget::default();
     let count = |value: usize| u32::try_from(value).unwrap_or(u32::MAX);
@@ -439,6 +448,10 @@ fn pooling_config() -> PoolingAllocationConfig {
         // multi-memory module the budget admits.
         .max_memories_per_module(count(budget.memories))
         .max_tables_per_module(count(budget.tables))
+        // The pool only counts core instances and allocates each one's
+        // metadata when it is built, so its 1 MiB cap would refuse a module
+        // with many globals or functions that the on-demand allocator runs.
+        .max_core_instance_size(usize::MAX)
         .max_memory_size(budget.memory_bytes)
         .table_elements(budget.table_elements);
     pooling
