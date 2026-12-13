@@ -19,10 +19,11 @@ pub const INTERRUPTED: &str = "the host interrupted the guest";
 pub const FORBIDDEN_IMPORTS: [&str; 1] = ["wasi:filesystem/"];
 
 /// How many memories, tables, and component instances each tool-role engine
-/// pools, and so how many single-memory calls one compiled set runs at once;
+/// pools, and so how many single-memory calls one engine runs at once;
 /// calls past this wait for a slot to free.
 pub(crate) const POOL_SLOTS: u32 = 256;
 
 /// Fiber stacks pooled per slot. A guest's concurrent tasks each run on their
-/// own stack, so a call can hold more than one.
-pub(crate) const STACKS_PER_POOL_SLOT: u32 = 4;
+/// own stack, so a call can hold more than one; the pool's stacks cost about
+/// 8 GiB of address space, against its memories' 1 TiB.
+pub(crate) const STACKS_PER_POOL_SLOT: u32 = 16;

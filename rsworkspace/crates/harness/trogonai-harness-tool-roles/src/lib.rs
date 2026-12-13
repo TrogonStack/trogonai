@@ -20,17 +20,19 @@
 use std::future::Future;
 use std::path::Path;
 use std::pin::pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use bytes::Bytes;
 use http::uri::Scheme;
 use http_body_util::BodyExt;
 use http_body_util::combinators::UnsyncBoxBody;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
 use wasmtime::component::Component;
-use wasmtime::{Config, Engine, InstanceAllocationStrategy, PoolingAllocationConfig, StoreLimits, StoreLimitsBuilder};
+use wasmtime::{
+    Config, Engine, EngineWeak, InstanceAllocationStrategy, PoolingAllocationConfig, StoreLimits, StoreLimitsBuilder,
+};
 use wasmtime_wasi_http::{Error as HttpError, RequestOptions, WasiHttpHooks, default_send_request};
 
 mod boundary;
@@ -379,8 +381,30 @@ fn pooled_engine(config: Config) -> anyhow::Result<Engine> {
     let mut pooled = config.clone();
     pooled.allocation_strategy(InstanceAllocationStrategy::Pooling(pooling_config()));
     Engine::new(&pooled)
-        .or_else(|_| Engine::new(&config))
+        .or_else(|error| {
+            tracing::warn!(%error, "tool-role instance pool unavailable; using the on-demand allocator");
+            Engine::new(&config)
+        })
         .map_err(Into::into)
+}
+
+/// The semaphore that admits instances into `engine`'s pool, shared by every
+/// component linked on that engine, so a call past the pool's size waits for
+/// a slot rather than failing. An engine without a pool has none.
+fn pool_admission(engine: &Engine) -> Option<Arc<Semaphore>> {
+    static ADMISSIONS: Mutex<Vec<(EngineWeak, Arc<Semaphore>)>> = Mutex::new(Vec::new());
+    engine.pooling_allocator_metrics()?;
+    let mut admissions = ADMISSIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    admissions.retain(|(weak, _)| weak.upgrade().is_some());
+    let known = admissions
+        .iter()
+        .find(|(weak, _)| weak.upgrade().is_some_and(|known| Engine::same(&known, engine)));
+    if let Some((_, admission)) = known {
+        return Some(Arc::clone(admission));
+    }
+    let admission = Arc::new(Semaphore::new(POOL_SLOTS as usize));
+    admissions.push((engine.weak(), Arc::clone(&admission)));
+    Some(admission)
 }
 
 /// Sizes the instance pool every tool-role call allocates from.
@@ -392,10 +416,11 @@ fn pooled_engine(config: Config) -> anyhow::Result<Engine> {
 ///
 /// A component may use up to what the default [`ResourceBudget`] lets one
 /// store hold, and a larger one is refused when it is loaded. The pool holds
-/// [`POOL_SLOTS`] memories, tables, and component instances; a call holds
-/// [`tool_role::ToolRolePre::pool_slots`] of them, so
-/// [`CompiledToolRoles`] waits for slots to free rather than failing when the
-/// pool is full. Each slot reserves address space, not memory: about 4 GiB
+/// [`POOL_SLOTS`] memories, tables, and component instances; an instance holds
+/// [`tool_role::ToolRolePre::pool_slots`] of them, and waits for slots to free
+/// rather than failing when the pool is full. Fiber stacks are not counted:
+/// each slot pools [`STACKS_PER_POOL_SLOT`], and a call that runs more guest
+/// tasks at once than that can fail while every slot is busy. Each slot reserves address space, not memory: about 4 GiB
 /// per memory, so about 1 TiB per engine.
 fn pooling_config() -> PoolingAllocationConfig {
     let budget = ResourceBudget::default();
@@ -481,3 +506,5 @@ pub fn forbidden_imports(engine: &Engine, component: &Component) -> Vec<String> 
 
 #[cfg(test)]
 mod network_grant_tests;
+#[cfg(test)]
+mod pool_admission_tests;

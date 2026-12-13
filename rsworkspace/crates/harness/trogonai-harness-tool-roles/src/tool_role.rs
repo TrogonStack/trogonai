@@ -13,6 +13,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::sync::{Semaphore, SemaphorePermit};
+
 use trogonai_harness_host::CancelToken;
 use wasmtime::component::{Component, HasSelf, InstancePre, Linker, Resource, ResourceTable};
 use wasmtime::{Engine, Store, StoreLimits, UpdateDeadline};
@@ -503,6 +505,9 @@ pub struct ToolRolePre {
     world: ToolRoleWorld,
     pre: InstancePre<ToolRoleState>,
     pool_slots: u32,
+    /// The engine's pool admission, shared by every component linked on it;
+    /// `None` when the engine has no pool to run out of.
+    pool: Option<Arc<Semaphore>>,
 }
 
 impl ToolRolePre {
@@ -522,7 +527,12 @@ impl ToolRolePre {
             || u32::try_from(budget.memories.max(budget.tables)).unwrap_or(u32::MAX),
             |required| required.num_memories.max(required.num_tables).max(1),
         );
-        Ok(Self { world, pre, pool_slots })
+        Ok(Self {
+            world,
+            pre,
+            pool_slots,
+            pool: crate::pool_admission(engine),
+        })
     }
 
     /// The world the component targets.
@@ -538,6 +548,15 @@ impl ToolRolePre {
         self.pool_slots
     }
 
+    /// Waits for this instance's slots in the engine's pool, so a full pool
+    /// holds a call rather than failing it; the slots free when the permit drops.
+    async fn admit(&self) -> anyhow::Result<Option<SemaphorePermit<'_>>> {
+        match &self.pool {
+            Some(pool) => Ok(Some(pool.acquire_many(self.pool_slots).await?)),
+            None => Ok(None),
+        }
+    }
+
     async fn instantiate(&self, store: &mut Store<ToolRoleState>) -> anyhow::Result<RoleGuest> {
         let instance = self.pre.instantiate_async(&mut *store).await?;
         RoleGuest::instantiate(self.world, store, &instance)
@@ -548,6 +567,7 @@ impl ToolRolePre {
         let engine = self.pre.engine();
         let state = ToolRoleState::new(WorkspaceFileLimits::default());
         let interruption = state.interruption();
+        let _slots = self.admit().await?;
         let mut store = tool_role_store(engine, state);
         let _epoch = EpochHold::new(engine)?;
         let guest = self.instantiate(&mut store).await?;
@@ -561,6 +581,13 @@ impl ToolRolePre {
         let read_scope = state.files.read_scope();
         let interruption = state.interruption();
         let cancellation = state.cancellation();
+        // A free slot is taken even for a cancelled call, so the guest still
+        // sees the cancellation and answers it; only a wait is cut short.
+        let _slots = tokio::select! {
+            biased;
+            slots = self.admit() => slots?,
+            () = cancellation.cancelled() => anyhow::bail!("cancelled while waiting for a pool slot"),
+        };
         let mut store = tool_role_store(engine, state);
         let _epoch = EpochHold::new(engine)?;
         let guest = self.instantiate(&mut store).await?;

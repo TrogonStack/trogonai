@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, bail};
-use tokio::sync::Semaphore;
 use trogonai_harness_contracts::permission::ApprovedReadTarget;
 use trogonai_harness_host::DirectoryTree;
 use trogonai_harness_tooling::search_read_judge::SearchReadJudge;
@@ -28,7 +27,7 @@ use crate::tool_role::{
 use crate::workspace_files::{
     MutationKind, MutationPreview, WorkspaceFileError, WorkspaceFileLimits, relative_components,
 };
-use crate::{HostToolCallContext, NetworkGrant, POOL_SLOTS, ResourceBudget, RoleLoadError, engine};
+use crate::{HostToolCallContext, NetworkGrant, ResourceBudget, RoleLoadError, engine};
 
 mod constants;
 use constants::{DESCRIBE_TIMEOUT, EXTERNAL_TARGET_ID, MAX_DEFINITION_TEXT_BYTES, WORKSPACE_ID};
@@ -71,9 +70,6 @@ struct LoadedRole {
 /// Loading a set does not grant a workspace or any external service access.
 pub struct CompiledToolRoles {
     roles: Vec<LoadedRole>,
-    /// The engine's pooled instance slots, which calls take before they
-    /// instantiate, so a call past the pool's size waits instead of failing.
-    pool: Semaphore,
 }
 
 impl std::fmt::Debug for CompiledToolRoles {
@@ -136,7 +132,7 @@ impl CompiledToolRoles {
             let role = describe_role(&roles, name, pre).await?;
             roles.push(role);
         }
-        Ok(Self::new(roles))
+        Ok(Self { roles })
     }
 
     async fn load_checked(
@@ -155,14 +151,7 @@ impl CompiledToolRoles {
             let role = describe_role(&roles, &shown.to_string(), pre).await?;
             roles.push(role);
         }
-        Ok(Self::new(roles))
-    }
-
-    fn new(roles: Vec<LoadedRole>) -> Self {
-        Self {
-            roles,
-            pool: Semaphore::new(POOL_SLOTS as usize),
-        }
+        Ok(Self { roles })
     }
 }
 
@@ -670,15 +659,7 @@ impl NativeToolRoles {
             name: request.name,
             input_json: request.input_json,
         };
-        let run = async {
-            // A full pool is waited out, inside the deadline, rather than
-            // failing the call; cancellation ends the wait as it would the run.
-            let _slots = tokio::select! {
-                slots = self.compiled.pool.acquire_many(role.pre.pool_slots()) => slots?,
-                () = context.cancel.cancelled() => anyhow::bail!("cancelled while waiting for a pool slot"),
-            };
-            role.pre.describe_and_call(state, call).await
-        };
+        let run = role.pre.describe_and_call(state, call);
         let run = match context.deadline {
             Some(deadline) => tokio::time::timeout(deadline, run)
                 .await
