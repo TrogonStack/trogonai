@@ -504,33 +504,27 @@ impl<Transport: HttpTransport + Clone + 'static> ToolExecutor for SharedTurn<Tra
             return trogonai_harness_agent::tool_contracts::UpfrontMcpTools::default();
         };
         let upfront = catalog.upfront_tools().await;
-        let mut offered = trogonai_harness_agent::tool_contracts::UpfrontMcpTools {
-            tools: Vec::new(),
-            complete: upfront.complete,
-        };
-        for tool in upfront.tools {
-            let Ok(name) = ToolName::new(tool.name.as_str()) else {
-                offered.complete = false;
-                continue;
-            };
-            let payload = trogonai_harness_mcp::runtime::SchemaPayload {
-                model_output: tool.schema_json,
-                notice: None,
-                binding: tool.mcp_binding,
-            };
-            if let Ok(true) = advertisement.record_resolved(&name, &payload) {
-                offered
-                    .tools
-                    .push(trogonai_harness_agent::tool_contracts::SelectedDynamicTool {
+        let chosen = upfront.tools.len();
+        let tools = upfront
+            .tools
+            .into_iter()
+            .filter_map(|tool| {
+                let name = ToolName::new(tool.name.as_str()).ok()?;
+                let payload = trogonai_harness_mcp::runtime::SchemaPayload {
+                    model_output: tool.schema_json,
+                    notice: None,
+                    binding: tool.mcp_binding,
+                };
+                matches!(advertisement.record_resolved(&name, &payload), Ok(true)).then(|| {
+                    trogonai_harness_agent::tool_contracts::SelectedDynamicTool {
                         name: tool.name,
                         schema_json: payload.model_output,
                         mcp_binding: payload.binding,
-                    });
-            } else {
-                offered.complete = false;
-            }
-        }
-        offered
+                    }
+                })
+            })
+            .collect();
+        trogonai_harness_agent::tool_contracts::UpfrontMcpTools::offered(tools, chosen, upfront.complete)
     }
 
     /// See [`ToolCallExecutionPrelude`] for why the two synchronous halves cannot be collapsed
@@ -1040,11 +1034,12 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
 
         let limits = handles.context_limits;
         let trace_log_path = handles.host.tracer.log_path();
-        let (skills_prompt_section, skills_snapshot, diagnostics_snapshot) = {
+        let (skills_prompt_section, skills_omitted, skills_snapshot, diagnostics_snapshot) = {
             let connection = handles.connection.borrow();
             let bounded = connection.skills.bounded_prompt_section(&limits, trace_log_path);
             (
                 bounded.text,
+                bounded.omitted_count > 0,
                 connection.skills.skills().to_vec(),
                 connection.skills.diagnostics().to_vec(),
             )
@@ -1094,6 +1089,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             host_instructions,
             client_system_prompt: handles.session.client_system_prompt.borrow().clone(),
             skills_prompt_section,
+            skills_omitted,
             explicit_skills_prompt_section: explicit_skills.text,
             gateway_tools_json: projection.gateway_tools_json,
             custom_tool_guidance: projection.custom_tool_guidance,

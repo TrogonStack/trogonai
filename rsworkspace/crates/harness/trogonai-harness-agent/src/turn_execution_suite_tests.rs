@@ -864,6 +864,15 @@ fn bank_iban() -> crate::tool_contracts::SelectedDynamicTool {
 
 /// The first request of a turn whose host offers `upfront` and registers both MCP search tools.
 fn first_request_offering(upfront: crate::tool_contracts::UpfrontMcpTools) -> ProviderRequest {
+    first_request_offering_with(upfront, false)
+}
+
+/// [`first_request_offering`], for a turn whose skills section left skills out when
+/// `skills_omitted`.
+fn first_request_offering_with(
+    upfront: crate::tool_contracts::UpfrontMcpTools,
+    skills_omitted: bool,
+) -> ProviderRequest {
     let mut rig = Rig::new();
     for name in ["capability_search", "mcp_select_tool"] {
         rig.registry
@@ -873,7 +882,8 @@ fn first_request_offering(upfront: crate::tool_contracts::UpfrontMcpTools) -> Pr
             ))
             .expect("distinct names");
     }
-    let config = a_config();
+    let mut config = a_config();
+    config.preamble.skills_omitted = skills_omitted;
     let job = a_named_job();
     let provider = Answering::with(vec![answering(Some("done"), FinishReason::Stop)]);
     let serving = Serving(provider.clone());
@@ -924,6 +934,24 @@ fn a_turn_offering_every_mcp_tool_up_front_leaves_search_out() {
         "search has nothing left to find; offered={offered:?}"
     );
     assert!(offered.contains(&"read_file"), "other tools stay; offered={offered:?}");
+}
+
+#[test]
+fn a_turn_offering_every_mcp_tool_keeps_capability_search_while_skills_are_left_out() {
+    let first = first_request_offering_with(
+        crate::tool_contracts::UpfrontMcpTools::offered(vec![bank_iban()], 1, true),
+        true,
+    );
+
+    let offered = offered_names(&first);
+    assert!(
+        offered.contains(&"capability_search"),
+        "capability_search is the only way to find the skills left out; offered={offered:?}"
+    );
+    assert!(
+        !offered.contains(&"mcp_select_tool"),
+        "select has nothing left to find; offered={offered:?}"
+    );
 }
 
 #[test]

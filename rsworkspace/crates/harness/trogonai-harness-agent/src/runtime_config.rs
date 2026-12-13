@@ -38,6 +38,9 @@ pub struct SystemPreamble {
     pub custom_tool_guidance: String,
     /// The skills the agent may reach for, described once.
     pub skills_section: String,
+    /// Whether `skills_section` left skills out for size, so the model can only find them by
+    /// searching.
+    pub skills_omitted: bool,
     /// Full named-skill instructions bound to the originating user turn.
     pub explicit_skills_section: String,
     /// Guidance attached once to each user turn as a context note, which a

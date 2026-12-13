@@ -204,6 +204,8 @@ pub struct Config<'call> {
     pub system_prompt: String,
     /// The skills the model is told about.
     pub skills_prompt_section: String,
+    /// Whether `skills_prompt_section` left skills out for size.
+    pub skills_omitted: bool,
     /// The skills the model was told to use by name.
     pub explicit_skills_prompt_section: String,
     /// What each of the model's turns carries beside the request.

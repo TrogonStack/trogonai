@@ -16,6 +16,7 @@ use trogonai_harness_config::PromptPolicy;
 use trogonai_harness_gateway::model_catalog::{
     CatalogFailure, CatalogLoader, CatalogOutcome, CatalogRequest, CatalogSource, CatalogView, model_ids,
 };
+use trogonai_harness_skills::PromptSection;
 use trogonai_harness_tooling::Registry;
 use trogonai_harness_tooling::label::{is_provider_search_alias, web_search_detail};
 use trogonai_harness_types::notice::{NoticeTone, SemanticNotice, context_notice_body};
@@ -177,7 +178,7 @@ pub fn configure_queued_prompt(
     mut config: RuntimeConfig,
     queued: &QueuedPrompt,
     prompt_policy: &PromptPolicy,
-    skills_section: impl Into<String>,
+    skills: PromptSection,
     explicit_skills_section: impl Into<String>,
     advertised_tools_json: impl Into<String>,
     custom_tool_guidance: impl Into<String>,
@@ -186,7 +187,8 @@ pub fn configure_queued_prompt(
     config.preamble = SystemPreamble {
         system_prompt: prompt_policy.system_prompt().to_owned(),
         custom_tool_guidance: custom_tool_guidance.into(),
-        skills_section: skills_section.into(),
+        skills_omitted: skills.omitted_count > 0,
+        skills_section: skills.text,
         explicit_skills_section: explicit_skills_section.into(),
         turn_guidance: prompt_policy.turn_guidance().to_owned(),
         definition: Some(prompt_policy.digest()),

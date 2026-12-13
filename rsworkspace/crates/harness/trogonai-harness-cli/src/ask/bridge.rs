@@ -1103,10 +1103,13 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         if self.mcp_servers_configured() {
             return;
         }
-        let mut unused = vec!["mcp_select_tool"];
-        if !skills_omitted {
-            unused.push("capability_search");
-        }
+        let mut unused: Vec<&str> = [
+            trogonai_harness_tooling::MCP_SELECT_TOOL,
+            trogonai_harness_tooling::CAPABILITY_SEARCH,
+        ]
+        .into_iter()
+        .filter(|name| trogonai_harness_tooling::is_idle_search_tool(name, skills_omitted))
+        .collect();
         if self.language.is_none() {
             unused.push("mcp_run_script");
         }

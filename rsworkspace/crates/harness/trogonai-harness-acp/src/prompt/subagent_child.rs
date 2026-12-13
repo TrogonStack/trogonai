@@ -255,6 +255,7 @@ where
 
         let (
             skills_prompt_section,
+            skills_omitted,
             skills_snapshot,
             diagnostics_snapshot,
             context_enabled,
@@ -265,6 +266,7 @@ where
             let bounded = connection.skills.bounded_prompt_section(&limits, trace_log_path);
             (
                 bounded.text,
+                bounded.omitted_count > 0,
                 connection.skills.skills().to_vec(),
                 connection.skills.diagnostics().to_vec(),
                 connection.context_enabled,
@@ -426,6 +428,7 @@ where
             tools,
             system_prompt: prompt_policy.system_prompt().to_owned(),
             skills_prompt_section,
+            skills_omitted,
             explicit_skills_prompt_section: explicit_skills.text,
             turn_guidance: prompt_policy.turn_guidance().to_owned(),
             definition: Some(prompt_policy.digest()),

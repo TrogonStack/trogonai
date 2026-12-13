@@ -39,6 +39,7 @@ fn a_preamble_says_its_pieces_in_the_order_a_provider_can_cache() {
         system_prompt: "base".to_owned(),
         custom_tool_guidance: "guidance".to_owned(),
         skills_section: "skills".to_owned(),
+        skills_omitted: false,
         explicit_skills_section: "named".to_owned(),
         turn_guidance: "beside the request".to_owned(),
         definition: None,
