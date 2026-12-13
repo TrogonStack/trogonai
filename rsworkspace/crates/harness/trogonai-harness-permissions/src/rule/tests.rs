@@ -637,3 +637,45 @@ fn a_fix_survives_being_stored_and_read_back() {
     assert_eq!(read.rules(), [rule, plain]);
     assert!(stored[1].get("fix").is_none(), "a rule without a fix stores no fix");
 }
+
+#[test]
+fn a_rule_naming_shell_also_decides_shell_session() {
+    let denied = rules(&[("shell", "*", PermissionAction::Deny)]);
+    for name in ["shell", "shell_session"] {
+        assert_eq!(
+            denied.decision_for_tool(&tool(name), "shell-r", RuleDecision::None),
+            RuleDecision::Deny,
+            "{name}"
+        );
+        assert!(denied.denies_all_targets_for_tool(&tool(name)), "{name}");
+    }
+    assert_eq!(
+        denied.decision_for_tool(&tool("subagent"), "shell-r", RuleDecision::None),
+        RuleDecision::None
+    );
+}
+
+#[test]
+fn a_rule_naming_shell_session_leaves_shell_alone() {
+    let denied = rules(&[("shell_session", "*", PermissionAction::Deny)]);
+    assert_eq!(
+        denied.decision_for_tool(&tool("shell_session"), "shell-r", RuleDecision::None),
+        RuleDecision::Deny
+    );
+    assert_eq!(
+        denied.decision_for_tool(&tool("shell"), "shell-r", RuleDecision::None),
+        RuleDecision::None
+    );
+}
+
+#[test]
+fn shell_and_shell_session_share_the_terminal_category() {
+    let denied = rules(&[("terminal", "*", PermissionAction::Deny)]);
+    for name in ["shell", "shell_session"] {
+        assert_eq!(
+            denied.decision_for_tool(&tool(name), "shell-r", RuleDecision::None),
+            RuleDecision::Deny,
+            "{name}"
+        );
+    }
+}

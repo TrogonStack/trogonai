@@ -16,6 +16,7 @@ fn a_bare_name_is_filed_by_the_name_table() {
         ("skill", "skill"),
         ("install_skill", "skill"),
         ("shell", "terminal"),
+        ("shell_session", "terminal"),
         ("web_fetch", "web_fetch"),
         ("edit", "edit"),
         ("write", "write"),

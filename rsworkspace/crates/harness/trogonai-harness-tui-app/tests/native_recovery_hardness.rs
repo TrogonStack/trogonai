@@ -87,7 +87,7 @@ fn an_eighteen_mebibyte_listing_cannot_poison_later_native_turns_or_resume() {
     let provider = Provider::new(vec![
         Reply::Tool {
             id: "large-listing",
-            name: "shell",
+            name: "shell_session",
             arguments: json!({
                 "action":"run", "profile":"clean", "yield_time_ms":30000,
                 "command":r#"python3 -c 'import os,pathlib

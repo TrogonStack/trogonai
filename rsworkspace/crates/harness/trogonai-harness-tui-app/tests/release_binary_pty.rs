@@ -5959,7 +5959,7 @@ fn a_tty_shell_left_running_ends_with_the_tui_that_started_it() {
     let provider = terminal_acceptance::Provider::new(vec![
         Reply::Tool {
             id: "tty-run",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action": "run",
                 "tty": true,
@@ -5971,7 +5971,7 @@ fn a_tty_shell_left_running_ends_with_the_tui_that_started_it() {
         Reply::Text("TROGONAI_PTY_TTY_STARTED"),
         Reply::ToolFor {
             id: "tty-interact",
-            name: "shell",
+            name: "shell_session",
             arguments_for: |session| serde_json::json!({"action": "interact", "session_id": session, "chars": "echo again\n"}),
         },
         Reply::Text("TROGONAI_PTY_TTY_INTERACTED"),
@@ -6095,7 +6095,7 @@ fn a_tty_shell_left_running_ends_when_the_tui_that_started_it_is_killed() {
     let provider = terminal_acceptance::Provider::new(vec![
         Reply::Tool {
             id: "tty-run",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action": "run",
                 "tty": true,
@@ -6153,7 +6153,7 @@ fn a_tty_shell_left_running_ends_with_the_headless_ask_that_started_it() {
     let provider = terminal_acceptance::Provider::new(vec![
         Reply::Tool {
             id: "ask-tty-run",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action": "run",
                 "tty": true,
@@ -6294,7 +6294,7 @@ fn a_tty_shell_a_subagent_left_running_ends_with_the_ask_that_spawned_it() {
         },
         Reply::Tool {
             id: "child-tty-run",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action": "run",
                 "tty": true,
@@ -6349,7 +6349,7 @@ fn a_tty_shell_left_running_ends_with_the_acp_server_that_started_it() {
     let provider = terminal_acceptance::Provider::new(vec![
         Reply::Tool {
             id: "acp-tty-run",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action": "run",
                 "tty": true,
@@ -6845,7 +6845,7 @@ fn a_resumed_session_commits_a_tool_turn_and_keeps_going() {
         Reply::Text("TROGONAI_PTY_SAVED_ANSWER"),
         Reply::Tool {
             id: "unknown-shell",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({"action": "interact", "session_id": "abcdefghijkl", "chars": "x\n"}),
         },
         Reply::Text("TROGONAI_PTY_RESUMED_ANSWER"),
@@ -6865,7 +6865,7 @@ fn a_resumed_session_commits_a_tool_turn_and_keeps_going() {
     let id = profile.only_session_id();
     let resumed = AcceptancePty::start(TEST, &profile, &["resume", "--id", &id]);
     resumed.submit("two");
-    resumed.until("Allow shell?");
+    resumed.until("Allow shell_session?");
     write_master(&resumed.master, b"1");
     resumed.until("TROGONAI_PTY_RESUMED_ANSWER");
     resumed.submit("three");
@@ -7091,7 +7091,7 @@ fn native_semantic_output_waits_for_a_slow_admitted_command() {
     let provider = terminal_acceptance::Provider::new(vec![
         Reply::Tool {
             id: "slow-workflow-command",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action": "run",
                 "profile": "clean",
@@ -7197,25 +7197,25 @@ fn persistent_tty_approval_ctrl_c_case(test: &str, denied_arguments_for: fn(&str
     let provider = terminal_acceptance::Provider::new(vec![
         Reply::Tool {
             id: "persistent-run",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({"action":"run", "profile":"clean", "tty":true, "command":READER, "yield_time_ms":1000}),
         },
         Reply::Text("TROGONAI_PERSISTENT_RUN_DONE"),
         Reply::ToolFor {
             id: "persistent-seed",
-            name: "shell",
+            name: "shell_session",
             arguments_for: |session| serde_json::json!({"action":"interact", "session_id":session, "chars":SEED, "yield_time_ms":1000}),
         },
         Reply::Text("TROGONAI_PERSISTENT_SEED_DONE"),
         Reply::ToolFor {
             id: "persistent-denied",
-            name: "shell",
+            name: "shell_session",
             arguments_for: denied_arguments_for,
         },
         Reply::Text("TROGONAI_PERSISTENT_DENIED_DONE"),
         Reply::ToolFor {
             id: "persistent-inspect",
-            name: "shell",
+            name: "shell_session",
             arguments_for: |session| serde_json::json!({"action":"interact", "session_id":session, "chars":INSPECT, "yield_time_ms":1000}),
         },
         Reply::Text("TROGONAI_PERSISTENT_INSPECT_DONE"),
@@ -7603,27 +7603,27 @@ fn persistent_shell_approval_ask_tty_matrix(test: &str, interrupt: bool, seed_re
     let mut replies = vec![
         Reply::Tool {
             id: "ask-state-run",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action":"run", "profile":"clean", "tty":true, "command":READER, "yield_time_ms":1000,
             }),
         },
         Reply::ToolFromResult {
             id: "ask-state-seed",
-            name: "shell",
+            name: "shell_session",
             source_call_id: "ask-state-run",
             arguments_for: seed_arguments_for,
         },
         Reply::ToolFromResult {
             id: "ask-state-denied",
-            name: "shell",
+            name: "shell_session",
             source_call_id: "ask-state-run",
             arguments_for: |session| serde_json::json!({"action":"interact", "session_id":session, "chars":MUTATE, "yield_time_ms":1000}),
         },
     ];
     if !interrupt {
         replies.extend([
-            Reply::ToolFromResult { id:"ask-state-inspect", name:"shell", source_call_id:"ask-state-run",
+            Reply::ToolFromResult { id:"ask-state-inspect", name:"shell_session", source_call_id:"ask-state-run",
                 arguments_for: |session| serde_json::json!({"action":"interact", "session_id":session, "chars":INSPECT, "yield_time_ms":1000}) },
             Reply::ToolFromResult { id:"ask-state-stop", name:"shell", source_call_id:"ask-state-run",
                 arguments_for: |session| serde_json::json!({"action":"stop", "session_id":session}) },
@@ -8127,7 +8127,7 @@ fn assert_cancelled_ask_cannot_continue_recovery(
         );
         let call = turn.tool_call.as_ref().expect("the pending approval call identity");
         assert_eq!(call.id.as_str(), "ask-state-denied");
-        assert_eq!(call.name.as_str(), "shell");
+        assert_eq!(call.name.as_str(), "shell_session");
     };
     cancelled(&before);
     cancelled(&after);
@@ -8641,7 +8641,7 @@ fn identical_command_outputs_keep_distinct_readable_handles_after_native_resume(
     }
     let command = |id, command| Reply::Tool {
         id,
-        name: "shell",
+        name: "shell_session",
         arguments: serde_json::json!({
             "action":"run", "command":command, "profile":"clean", "yield_time_ms":30000
         }),

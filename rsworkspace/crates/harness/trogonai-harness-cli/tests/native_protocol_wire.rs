@@ -1857,6 +1857,17 @@ struct ShellApprovalAcpCall {
 
 #[cfg(unix)]
 impl ShellApprovalAcpCall {
+    /// `shell_session` for a step that names a field only it takes, `shell` otherwise.
+    fn tool_name(&self, request: &Value) -> &'static str {
+        let arguments = self.arguments(request);
+        let interactive = arguments.as_object().is_some_and(|object| {
+            ["tty", "chars", "shell", "reload", "profile"]
+                .iter()
+                .any(|field| object.contains_key(*field))
+        });
+        if interactive { "shell_session" } else { "shell" }
+    }
+
     fn arguments(&self, request: &Value) -> Value {
         if let ShellApprovalAcpInput::Exact(arguments) = &self.input {
             return arguments.clone();
@@ -1952,7 +1963,7 @@ impl ProtocolModel {
                     if answered {
                         (json!({"content":format!("TROGONAI_ACP_SHELL_DONE {}",call.id)}), "stop")
                     } else {
-                        model_call(call.id, "shell", call.arguments(&request))
+                        model_call(call.id, call.tool_name(&request), call.arguments(&request))
                     }
                 };
                 let body = format!(
@@ -2113,7 +2124,7 @@ impl ShellApprovalAcp {
                     observed.iter().any(|seen| seen["method"] == "session/update"
                         && seen["params"]["sessionId"] == self.session
                         && seen["params"]["update"]["toolCallId"] == call
-                        && seen["params"]["update"]["name"] == "shell"
+                        && seen["params"]["update"]["name"] == expected.tool_name(&actual_request)
                         && seen["params"]["update"]["status"] == "pending"
                         && seen["params"]["update"]["rawInput"] == frame["params"]["toolCall"]["rawInput"]),
                     "{observed:?}"

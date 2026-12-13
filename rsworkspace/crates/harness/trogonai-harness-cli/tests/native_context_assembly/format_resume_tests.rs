@@ -94,7 +94,7 @@ fn reopen(profile: &Profile, session: &str) -> AcpClient {
 fn shell_probe(id: &'static str, command: &'static str) -> Reply {
     Reply::Tool {
         id,
-        name: "shell",
+        name: "shell_session",
         arguments: json!({"action":"run", "command":command, "profile":"clean", "yield_time_ms":20000}),
     }
 }

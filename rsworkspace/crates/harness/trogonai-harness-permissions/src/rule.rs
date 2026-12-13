@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use trogonai_harness_contracts::{DenyingRule, PermissionAction, PermissionMode, RuleDecision};
 use trogonai_harness_types::ToolName;
+use trogonai_harness_types::command_tool::{SHELL_TOOL_NAME, is_shell_tool};
 
 use crate::domain::DomainPattern;
 use crate::pattern::GlobPattern;
@@ -74,8 +75,16 @@ impl PermissionRule {
 /// grant may name the category (`edit`) or the tool (`write_file`), and the two
 /// must be interchangeable or the same approval means different things depending
 /// on which word the user happened to use.
+///
+/// A pattern naming `shell` also selects every other shell tool: `shell_session` is `shell`
+/// with the interactive fields, and a rule or grant someone wrote for `shell` would otherwise
+/// stop at the tool boundary the runtime drew for schema size. A pattern naming `shell_session`
+/// selects only that tool.
 pub(crate) fn covers(pattern: &GlobPattern, permission: &PermissionName, tool: Option<&ToolName>) -> bool {
-    pattern.matches(permission.as_str()) || tool.is_some_and(|tool| pattern.matches(tool.as_str()))
+    pattern.matches(permission.as_str())
+        || tool.is_some_and(|tool| {
+            pattern.matches(tool.as_str()) || (is_shell_tool(tool.as_str()) && pattern.matches(SHELL_TOOL_NAME))
+        })
 }
 
 /// Why a run's own rules cannot be enforced as given.

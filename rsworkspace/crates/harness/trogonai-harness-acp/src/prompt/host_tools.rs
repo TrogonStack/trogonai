@@ -217,9 +217,24 @@ where
             reason = "shell is not Send/Sync, matching every other registry tool on this single-threaded host"
         )
     )]
+    let shell_session = Arc::new(shell_tool.session());
+    #[cfg_attr(
+        all(unix, not(target_arch = "wasm32")),
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "shell is not Send/Sync, matching every other registry tool on this single-threaded host"
+        )
+    )]
     let shell_tool = Arc::new(shell_tool);
     if let Err(error) = registry.register(shell_tool) {
         trogonai_harness_host::trace_log!(handles.host.tracer, "acp", "shell tool registration failed err={error}");
+    }
+    if let Err(error) = registry.register(shell_session) {
+        trogonai_harness_host::trace_log!(
+            handles.host.tracer,
+            "acp",
+            "shell_session tool registration failed err={error}"
+        );
     }
 }
 

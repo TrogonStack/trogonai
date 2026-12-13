@@ -203,7 +203,8 @@ fn native_registry_adds_subagent_without_dropping_existing_tools() {
     let before = handles.cfg.active_tools().tools().count();
     let provider = Arc::clone(&handles.subagent_provider);
     let active = ActiveToolSet::for_turn(&handles, Some(&provider)).expect("active tools");
-    assert_eq!(active.registry.tools().count(), before + 2);
+    // shell, shell_session and subagent.
+    assert_eq!(active.registry.tools().count(), before + 3);
     assert!(
         active
             .registry
@@ -219,6 +220,13 @@ fn native_registry_adds_shell_when_native_tools_are_allowed() {
     assert!(
         active.registry.tools().any(|tool| tool.spec().name.as_str() == "shell"),
         "a native turn registers shell alongside the launch's other native tools"
+    );
+    assert!(
+        active
+            .registry
+            .tools()
+            .any(|tool| tool.spec().name.as_str() == "shell_session"),
+        "shell_session is registered wherever shell is"
     );
 }
 

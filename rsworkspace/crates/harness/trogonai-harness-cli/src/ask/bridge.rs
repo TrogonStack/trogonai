@@ -998,12 +998,22 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         }
         #[expect(
             clippy::arc_with_non_send_sync,
+            reason = "shell_session carries the same terminal owner seam as shell"
+        )]
+        let shell_session = Arc::new(shell_tool.session());
+        #[expect(
+            clippy::arc_with_non_send_sync,
             reason = "shell carries a terminal owner seam that is not Send/Sync on an ACP host"
         )]
         let shell_tool = Arc::new(shell_tool);
         if let Err(error) = self.deps.tool_registry.register(shell_tool) {
             let _ = (self.deps.write_stderr)(&format!(
                 "trogonai-agent ask: warning: shell tool registration failed; error={error}\n"
+            ));
+        }
+        if let Err(error) = self.deps.tool_registry.register(shell_session) {
+            let _ = (self.deps.write_stderr)(&format!(
+                "trogonai-agent ask: warning: shell_session tool registration failed; error={error}\n"
             ));
         }
     }

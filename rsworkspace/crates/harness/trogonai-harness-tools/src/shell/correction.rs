@@ -7,11 +7,13 @@ use trogonai_harness_text::prefix_by_bytes;
 use trogonai_harness_tooling::tool_args::is_null_placeholder_text;
 
 use super::arguments::{argument_problem, bounded_yield_time};
-use super::fields::{correction, elide_known_nulls};
+use super::fields::{ShellSurface, correction, elide_known_nulls, names_interactive_field};
 use super::input::{Action, Input, PUBLIC_FIELD_NAMES, ShellInput};
 
 mod constants;
-use constants::{MAX_FEEDBACK_BYTES, MAX_OBJECT_FIELDS, RETRY_INSTRUCTION};
+use constants::{
+    MAX_FEEDBACK_BYTES, MAX_OBJECT_FIELDS, RETRY_INSTRUCTION, SESSION_FIELDS_PROBLEM, SESSION_RETRY_INSTRUCTION,
+};
 
 #[derive(Serialize)]
 struct CorrectionBody<'a> {
@@ -29,9 +31,48 @@ struct CorrectionError<'a> {
     retry_with: Option<&'a Map<String, Value>>,
 }
 
+/// [`request_correction`] for a call to the tool offering `surface`.
+///
+/// A call to `shell` that names a field only `shell_session` takes is pointed at
+/// `shell_session` with nothing to retry: dropping `tty` or `chars` would run something else.
+/// Every other call reads the same under both tools.
+#[must_use]
+pub fn request_correction_for(surface: ShellSurface, arguments: &Value, supports_tty: bool) -> String {
+    if surface == ShellSurface::Shell && names_interactive_field_anywhere(arguments) {
+        return correction_json(&[SESSION_FIELDS_PROBLEM.to_owned()], None);
+    }
+    let instruction = match surface {
+        ShellSurface::Shell => RETRY_INSTRUCTION,
+        ShellSurface::Session => SESSION_RETRY_INSTRUCTION,
+    };
+    request_correction_instructed(arguments, supports_tty, instruction)
+}
+
+fn names_interactive_field_anywhere(arguments: &Value) -> bool {
+    let Some(outer) = arguments.as_object() else {
+        return false;
+    };
+    if names_interactive_field(outer) {
+        return true;
+    }
+    match outer.get("request") {
+        Some(Value::Object(request)) => names_interactive_field(request),
+        Some(Value::String(text)) => serde_json::from_str::<Value>(text)
+            .ok()
+            .as_ref()
+            .and_then(Value::as_object)
+            .is_some_and(names_interactive_field),
+        _ => false,
+    }
+}
+
 /// Builds the document the model reads when a call could not be decoded.
 #[must_use]
 pub fn request_correction(arguments: &Value, supports_tty: bool) -> String {
+    request_correction_instructed(arguments, supports_tty, RETRY_INSTRUCTION)
+}
+
+fn request_correction_instructed(arguments: &Value, supports_tty: bool, instruction: &'static str) -> String {
     let serialized = serde_json::to_string(arguments).unwrap_or_default();
     if serialized.len() > MAX_FEEDBACK_BYTES {
         return correction_json(
@@ -143,7 +184,11 @@ pub fn request_correction(arguments: &Value, supports_tty: bool) -> String {
         problems.push("Submit one Shell action.".to_owned());
     }
 
-    correction_json(&problems, if repairable { Some(&canonical) } else { None })
+    if repairable {
+        retry_json(&problems, &canonical, instruction)
+    } else {
+        correction_json(&problems, None)
+    }
 }
 
 fn apply_field_correction(
@@ -339,17 +384,28 @@ fn json_number(number: i64) -> Value {
     }
 }
 
+fn correction_json(problems: &[String], candidate: Option<&Map<String, Value>>) -> String {
+    match candidate {
+        Some(candidate) => retry_json(problems, candidate, RETRY_INSTRUCTION),
+        None => body_json(problems, None, None),
+    }
+}
+
+fn retry_json(problems: &[String], candidate: &Map<String, Value>, instruction: &'static str) -> String {
+    body_json(problems, Some(instruction), Some(candidate))
+}
+
 #[expect(
     clippy::expect_used,
     reason = "a body of strings, a bool and an already-parsed JSON object always serializes"
 )]
-fn correction_json(problems: &[String], candidate: Option<&Map<String, Value>>) -> String {
+fn body_json(problems: &[String], instruction: Option<&'static str>, candidate: Option<&Map<String, Value>>) -> String {
     let body = CorrectionBody {
         error: CorrectionError {
             code: "invalid_shell_request",
             executed: false,
             problems,
-            instruction: candidate.is_some().then_some(RETRY_INSTRUCTION),
+            instruction,
             retry_with: candidate,
         },
     };

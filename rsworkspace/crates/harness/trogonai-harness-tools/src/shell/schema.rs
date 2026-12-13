@@ -6,11 +6,12 @@ use trogonai_harness_tooling::managed_execution_contract::{
     DEFAULT_WAIT_CEILING_MS, DEFAULT_YIELD_TIME_MS, MAX_WAIT_CEILING_MS,
 };
 
+use super::fields::{INTERACTIVE_FIELDS, ShellSurface};
 use super::input::Action;
 
 mod constants;
 use constants::ACTION_DESCRIPTION;
-pub use constants::DESCRIPTION;
+pub use constants::{DESCRIPTION, SESSION_DESCRIPTION};
 
 fn text(name: &str) -> Property {
     Property::new(name, PropertyValue::of(JsonType::String))
@@ -109,28 +110,53 @@ fn flat(properties: Vec<Property>) -> ObjectSchema {
     })
 }
 
-/// The schema the model reads for one `shell` call: every field at the top
-/// level, each description naming the action it belongs to.
+/// The schema the model reads for one call to the tool offering `surface`:
+/// every field at the top level, each description naming the action it belongs to.
 ///
-/// [`super::fields::contract`] owns which action accepts which field.
+/// [`super::fields::contract_for`] owns which action accepts which field.
+#[must_use]
+pub fn input_schema_for(surface: ShellSurface) -> ObjectSchema {
+    match surface {
+        ShellSurface::Session => flat(properties()),
+        ShellSurface::Shell => flat(
+            properties()
+                .into_iter()
+                .filter(|property| !INTERACTIVE_FIELDS.contains(&property.name.as_str()))
+                .collect(),
+        ),
+    }
+}
+
+/// The schema the model reads for one `shell` call: run, observe and stop,
+/// without the fields only `shell_session` takes.
 #[must_use]
 pub fn input_schema() -> ObjectSchema {
-    flat(properties())
+    input_schema_for(ShellSurface::Shell)
+}
+
+/// The schema the model reads for one `shell_session` call: every field the
+/// runtime accepts.
+#[must_use]
+pub fn session_input_schema() -> ObjectSchema {
+    input_schema_for(ShellSurface::Session)
 }
 
 /// The schema exec-only ask turns advertise when child capability is absent.
 ///
-/// Without a terminal to keep open, `shell`, `tty`, `reload` and `chars` are
-/// dropped.
+/// Without a terminal to keep open there is nothing for the interactive fields
+/// to do, so this is `shell`'s own schema.
 #[must_use]
 pub fn process_input_schema() -> ObjectSchema {
-    const OMITTED: [&str; 4] = ["shell", "tty", "reload", "chars"];
-    flat(
-        properties()
-            .into_iter()
-            .filter(|property| !OMITTED.contains(&property.name.as_str()))
-            .collect(),
-    )
+    input_schema()
+}
+
+/// What the tool offering `surface` tells the model it is for.
+#[must_use]
+pub const fn description_for(surface: ShellSurface) -> &'static str {
+    match surface {
+        ShellSurface::Shell => DESCRIPTION,
+        ShellSurface::Session => SESSION_DESCRIPTION,
+    }
 }
 
 #[cfg(test)]

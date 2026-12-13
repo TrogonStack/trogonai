@@ -286,7 +286,7 @@ pub fn is_captured_command_call(tool_name: &str, arguments_json: &str) -> bool {
         None => return false,
         Some(CommandTool::LegacyRunCommand) => return true,
         Some(CommandTool::LegacyTerminal) => true,
-        Some(CommandTool::Shell) => false,
+        Some(CommandTool::Shell | CommandTool::ShellSession) => false,
     };
     let Ok(arguments) = serde_json::from_str::<serde_json::Value>(arguments_json) else {
         return false;

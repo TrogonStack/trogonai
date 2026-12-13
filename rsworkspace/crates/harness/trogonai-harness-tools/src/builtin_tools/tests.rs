@@ -113,6 +113,7 @@ fn every_buildable_tool() -> Vec<Arc<dyn Tool>> {
     let mut tools = builtin_tools("/managed/skills");
     tools.extend([
         Arc::new(crate::shell::ShellTool::new()) as Arc<dyn Tool>,
+        Arc::new(crate::shell::ShellTool::new().session()),
         Arc::new(crate::browser_shell::BrowserWorkspaceShell::new(Arc::new(NoCommands))),
         Arc::new(crate::subagent::SubagentTool::new()),
         Arc::new(crate::web_search::WebSearchTool::new()),

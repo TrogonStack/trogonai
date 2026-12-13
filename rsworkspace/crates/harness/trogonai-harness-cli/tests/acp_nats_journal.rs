@@ -90,7 +90,7 @@ fn an_agent_with_an_empty_home_resumes_a_turn_killed_mid_tool_without_rerunning_
     let provider = Provider::with_titles_apart(vec![
         Reply::Tool {
             id: CALL,
-            name: "shell",
+            name: "shell_session",
             arguments: json!({
                 "action": "run", "command": "echo started >> started.log; sleep 30",
                 "profile": "clean", "yield_time_ms": 30_000,

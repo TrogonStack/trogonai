@@ -30,7 +30,7 @@ fn acp_a_tty_run_cancelled_mid_command_does_not_outlive_the_cancel() {
     let provider = Provider::with_titles_apart(vec![
         Reply::Tool {
             id: "call_tty",
-            name: "shell",
+            name: "shell_session",
             arguments: json!({
                 "action": "run", "command": "echo $$ > pid.txt; exec sleep 600",
                 "profile": "clean", "tty": true, "yield_time_ms": 30_000,

@@ -9,10 +9,16 @@ fn every_command_tool_is_found_by_its_own_name() {
 }
 
 #[test]
-fn shell_is_a_shell_tool_and_a_terminal_executor() {
-    assert!(is_shell_tool("shell"));
-    assert!(is_terminal_executor_tool("shell"));
-    assert_eq!(CommandTool::shell_names().collect::<Vec<_>>(), ["shell"]);
+fn shell_and_shell_session_are_shell_tools_and_terminal_executors() {
+    for name in ["shell", "shell_session"] {
+        assert!(is_command_tool(name), "{name}");
+        assert!(is_shell_tool(name), "{name}");
+        assert!(is_terminal_executor_tool(name), "{name}");
+    }
+    assert_eq!(
+        CommandTool::shell_names().collect::<Vec<_>>(),
+        ["shell", "shell_session"]
+    );
 }
 
 #[test]

@@ -9,6 +9,11 @@
 /// The tool the model runs commands through.
 pub const SHELL_TOOL_NAME: &str = "shell";
 
+/// The tool the model runs interactive programs through: a TTY, typed input, and control over
+/// which shell and startup files a run uses. It shares `shell`'s sessions and runtime; only the
+/// fields it accepts differ.
+pub const SHELL_SESSION_TOOL_NAME: &str = "shell_session";
+
 /// The terminal tool `shell` replaced. It cannot be called today, but recorded sessions still
 /// name it, and its `exec` action ran a command.
 pub const LEGACY_TERMINAL_TOOL_NAME: &str = "terminal";
@@ -22,6 +27,9 @@ pub const LEGACY_RUN_COMMAND_TOOL_NAME: &str = "run_command";
 pub enum CommandTool {
     /// `shell`: `run`, `interact` and `stop` on managed shell sessions.
     Shell,
+    /// `shell_session`: `shell`'s actions plus the interactive fields (`tty`, `chars`, `shell`,
+    /// `reload` and `profile`).
+    ShellSession,
     /// `terminal`, the legacy tool whose `exec` action ran a command.
     LegacyTerminal,
     /// `run_command`, the legacy tool every call of which ran a command.
@@ -30,13 +38,19 @@ pub enum CommandTool {
 
 impl CommandTool {
     /// Every command tool, the current ones first.
-    pub const ALL: [Self; 3] = [Self::Shell, Self::LegacyTerminal, Self::LegacyRunCommand];
+    pub const ALL: [Self; 4] = [
+        Self::Shell,
+        Self::ShellSession,
+        Self::LegacyTerminal,
+        Self::LegacyRunCommand,
+    ];
 
     /// The name the tool is called by.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::Shell => SHELL_TOOL_NAME,
+            Self::ShellSession => SHELL_SESSION_TOOL_NAME,
             Self::LegacyTerminal => LEGACY_TERMINAL_TOOL_NAME,
             Self::LegacyRunCommand => LEGACY_RUN_COMMAND_TOOL_NAME,
         }
@@ -52,14 +66,14 @@ impl CommandTool {
     /// of `run`, `interact` or `stop` and answer with a shell session snapshot.
     #[must_use]
     pub const fn is_shell(self) -> bool {
-        matches!(self, Self::Shell)
+        matches!(self, Self::Shell | Self::ShellSession)
     }
 
     /// Whether the tool takes its arguments through the terminal executor: a shell tool, or the
     /// legacy `terminal` whose calls are projected onto `shell`.
     #[must_use]
     pub const fn is_terminal_executor(self) -> bool {
-        matches!(self, Self::Shell | Self::LegacyTerminal)
+        matches!(self, Self::Shell | Self::ShellSession | Self::LegacyTerminal)
     }
 
     /// The names of the shell tools, see [`Self::is_shell`].
