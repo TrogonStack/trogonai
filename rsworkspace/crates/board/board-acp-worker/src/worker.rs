@@ -4,12 +4,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use acp_nats::AgentHandler;
+use agent_client_protocol::ErrorCode;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
-    CancelNotification, ContentBlock, Implementation, InitializeRequest, NewSessionRequest, PromptRequest, StopReason,
-    TextContent,
+    CancelNotification, ContentBlock, Implementation, InitializeRequest, InitializeResponse, NewSessionRequest,
+    PromptRequest, StopReason, TextContent,
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use board_client::BoardClient;
 use board_client::tasks::{self, HeldTask, RunTarget};
 use board_client::trogonai::board::v1 as api;
@@ -17,8 +18,11 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::agent_client::TaskClient;
-use crate::constants::RETRY_AFTER;
+use crate::constants::{HOST_WAIT_BACKOFF_MAX, HOST_WAIT_BACKOFF_START, RETRY_AFTER};
 use crate::prompt::task_prompt;
+
+#[cfg(test)]
+mod tests;
 
 /// The ACP client of a task's sandbox ended mid-turn. The worker stops on it.
 #[derive(Debug, thiserror::Error)]
@@ -43,6 +47,56 @@ pub struct WorkerSettings {
 pub fn initialize_request() -> InitializeRequest {
     InitializeRequest::new(ProtocolVersion::V1)
         .client_info(Implementation::new("board-acp-worker", env!("CARGO_PKG_VERSION")))
+}
+
+/// Initialize the agent `acp-host` serves, waiting up to `wait` for a host
+/// that is not serving yet. Nothing answering the prefix, which acp-nats
+/// reports as [`acp_nats::AGENT_UNAVAILABLE`], is asked again with a backoff;
+/// any other answer is the agent's, and final. `None` when `stop` fires first.
+pub async fn initialize_when_served(
+    agent: &impl AgentHandler,
+    wait: Duration,
+    stop: &CancellationToken,
+) -> Result<Option<InitializeResponse>> {
+    retry_initialize(wait, stop, HOST_WAIT_BACKOFF_START, || {
+        agent.initialize(initialize_request())
+    })
+    .await
+}
+
+pub(crate) async fn retry_initialize<F, Fut>(
+    wait: Duration,
+    stop: &CancellationToken,
+    first_backoff: Duration,
+    mut attempt: F,
+) -> Result<Option<InitializeResponse>>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = agent_client_protocol::Result<InitializeResponse>>,
+{
+    let deadline = tokio::time::Instant::now() + wait;
+    let mut backoff = first_backoff;
+    loop {
+        let result = tokio::select! {
+            () = stop.cancelled() => return Ok(None),
+            result = attempt() => result,
+        };
+        match result {
+            Ok(initialized) => return Ok(Some(initialized)),
+            Err(error) if error.code == ErrorCode::new(acp_nats::AGENT_UNAVAILABLE) => {
+                if tokio::time::Instant::now() + backoff > deadline {
+                    bail!("no acp-host served this prefix within {wait:?}: {error}");
+                }
+                warn!(%error, retry_in = ?backoff, "acp-host is not serving yet; waiting for it");
+                tokio::select! {
+                    () = stop.cancelled() => return Ok(None),
+                    () = tokio::time::sleep(backoff) => {}
+                }
+                backoff = (backoff * 2).min(HOST_WAIT_BACKOFF_MAX);
+            }
+            Err(error) => return Err(anyhow::Error::new(error).context("initialize the agent")),
+        }
+    }
 }
 
 /// What one pass of [`run_one`] did.

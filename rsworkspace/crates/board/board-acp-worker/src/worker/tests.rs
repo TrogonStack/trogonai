@@ -1,0 +1,80 @@
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use agent_client_protocol::Error;
+
+use super::*;
+
+const BACKOFF: Duration = Duration::from_millis(10);
+
+fn unavailable() -> Error {
+    Error::new(ErrorCode::new(acp_nats::AGENT_UNAVAILABLE), "no responders")
+}
+
+fn served() -> InitializeResponse {
+    InitializeResponse::new(ProtocolVersion::V1)
+}
+
+#[tokio::test]
+async fn retry_initialize_waits_for_a_host_that_starts_late() {
+    let attempts = AtomicU32::new(0);
+    let initialized = retry_initialize(Duration::from_secs(10), &CancellationToken::new(), BACKOFF, || async {
+        if attempts.fetch_add(1, Ordering::SeqCst) < 3 {
+            Err(unavailable())
+        } else {
+            Ok(served())
+        }
+    })
+    .await;
+
+    assert!(
+        matches!(initialized, Ok(Some(_))),
+        "the worker should wait for the host: {initialized:?}"
+    );
+    assert_eq!(attempts.load(Ordering::SeqCst), 4);
+}
+
+#[tokio::test]
+async fn retry_initialize_gives_up_after_the_wait() {
+    let attempts = AtomicU32::new(0);
+    let error = retry_initialize(
+        Duration::from_millis(50),
+        &CancellationToken::new(),
+        BACKOFF,
+        || async {
+            attempts.fetch_add(1, Ordering::SeqCst);
+            Err(unavailable())
+        },
+    )
+    .await
+    .unwrap_err();
+
+    assert!(format!("{error:#}").contains("no acp-host served this prefix"));
+    assert!(attempts.load(Ordering::SeqCst) > 1);
+}
+
+#[tokio::test]
+async fn retry_initialize_does_not_retry_the_agents_own_error() {
+    let attempts = AtomicU32::new(0);
+    let error = retry_initialize(Duration::from_secs(10), &CancellationToken::new(), BACKOFF, || async {
+        attempts.fetch_add(1, Ordering::SeqCst);
+        Err(Error::new(ErrorCode::INTERNAL_ERROR, "agent failed"))
+    })
+    .await
+    .unwrap_err();
+
+    assert!(format!("{error:#}").contains("agent failed"));
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn retry_initialize_returns_none_on_stop() {
+    let stop = CancellationToken::new();
+    let initialized = retry_initialize(Duration::from_secs(60), &stop, Duration::from_secs(30), || {
+        stop.cancel();
+        async { Err(unavailable()) }
+    })
+    .await
+    .unwrap();
+
+    assert!(initialized.is_none());
+}
