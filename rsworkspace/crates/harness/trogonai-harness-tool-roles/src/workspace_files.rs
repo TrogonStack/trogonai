@@ -1841,9 +1841,10 @@ impl<T: Send> wit_read::HostFileWithStore<T> for WorkspaceFileData {
         let prepared = with_files(accessor, |files| files.prepare_read(file.rep()));
         async move {
             let prepared = prepared.map_err(error_to_wit)?;
-            let metadata = metadata_for_opened_async(prepared.file.as_ref())
-                .await
-                .map_err(error_to_wit)?;
+            let (prepared, metadata) = off_thread(prepared, async |prepared: &PreparedRead| {
+                metadata_for_opened_async(prepared.file.as_ref()).await
+            })
+            .await?;
             if metadata.revision != prepared.revision {
                 return Err(error_to_wit(WorkspaceFileError::Conflict));
             }
@@ -1865,27 +1866,22 @@ impl<T: Send> wit_read::HostFileWithStore<T> for WorkspaceFileData {
         });
         async move {
             let (prepared, limit) = prepared.map_err(error_to_wit)?;
-            let metadata = metadata_for_opened_async(prepared.file.as_ref())
-                .await
-                .map_err(error_to_wit)?;
-            if metadata.revision != prepared.revision {
-                return Err(error_to_wit(WorkspaceFileError::Conflict));
-            }
-            let bytes = prepared
-                .file
-                .read_range(offset, limit)
-                .await
-                .map_err(map_fs)
-                .map_err(error_to_wit)?;
-            if bytes.len() > limit {
-                return Err(error_to_wit(WorkspaceFileError::LimitExceeded));
-            }
-            let metadata = metadata_for_opened_async(prepared.file.as_ref())
-                .await
-                .map_err(error_to_wit)?;
-            if metadata.revision != prepared.revision {
-                return Err(error_to_wit(WorkspaceFileError::Conflict));
-            }
+            let (prepared, bytes) = off_thread(prepared, async move |prepared: &PreparedRead| {
+                let metadata = metadata_for_opened_async(prepared.file.as_ref()).await?;
+                if metadata.revision != prepared.revision {
+                    return Err(WorkspaceFileError::Conflict);
+                }
+                let bytes = prepared.file.read_range(offset, limit).await.map_err(map_fs)?;
+                if bytes.len() > limit {
+                    return Err(WorkspaceFileError::LimitExceeded);
+                }
+                let metadata = metadata_for_opened_async(prepared.file.as_ref()).await?;
+                if metadata.revision != prepared.revision {
+                    return Err(WorkspaceFileError::Conflict);
+                }
+                Ok(bytes)
+            })
+            .await?;
             with_files(accessor, |files| files.validate_read(&prepared)).map_err(error_to_wit)?;
             Ok(bytes)
         }
@@ -1902,7 +1898,8 @@ impl<T: Send> wit_read::HostWithStore<T> for WorkspaceFileData {
         });
         async move {
             let prepared = prepared.map_err(error_to_wit)?;
-            let (file, metadata) = prepared.open().await.map_err(error_to_wit)?;
+            let (prepared, (file, metadata)) =
+                off_thread(prepared, async |prepared: &PreparedOpen| prepared.open().await).await?;
             with_files(accessor, |files| {
                 files
                     .finish_open(&prepared, file, metadata.revision)
@@ -1921,7 +1918,8 @@ impl<T: Send> wit_read::HostWithStore<T> for WorkspaceFileData {
         });
         async move {
             let prepared = prepared.map_err(error_to_wit)?;
-            let metadata = prepared.stat().await.map_err(error_to_wit)?;
+            let (prepared, metadata) =
+                off_thread(prepared, async |prepared: &PreparedLookup| prepared.stat().await).await?;
             let metadata = with_files(accessor, |files| files.finish_lookup(&prepared, metadata));
             metadata.map(metadata_to_wit).map_err(error_to_wit)
         }
@@ -1937,10 +1935,10 @@ impl<T: Send> wit_read::HostWithStore<T> for WorkspaceFileData {
         });
         async move {
             let prepared = prepared.map_err(error_to_wit)?;
-            let listed = prepared
-                .page(page.cursor.as_deref(), page.max_entries)
-                .await
-                .map_err(error_to_wit)?;
+            let (prepared, listed) = off_thread(prepared, async move |prepared: &PreparedLookup| {
+                prepared.page(page.cursor.as_deref(), page.max_entries).await
+            })
+            .await?;
             let listed = with_files(accessor, |files| files.finish_lookup(&prepared, listed));
             listed.map(directory_to_wit).map_err(error_to_wit)
         }
@@ -1956,7 +1954,10 @@ impl<T: Send> wit_read::HostWithStore<T> for WorkspaceFileData {
         });
         async move {
             let prepared = prepared.map_err(error_to_wit)?;
-            let named = prepared.entries(max_entries).await.map_err(error_to_wit)?;
+            let (prepared, named) = off_thread(prepared, async move |prepared: &PreparedLookup| {
+                prepared.entries(max_entries).await
+            })
+            .await?;
             let named = with_files(accessor, |files| files.finish_lookup(&prepared, named));
             named.map(named_entries_to_wit).map_err(error_to_wit)
         }
@@ -2331,6 +2332,46 @@ async fn complete_directory_snapshot_async(
             },
         },
     })
+}
+
+/// Runs `walk` over `prepared` on the runtime's blocking pool and hands both
+/// back.
+///
+/// The read imports run on the one tool-roles thread, and a host directory
+/// tree such as the native one makes its syscalls inline inside its async
+/// fns. Walked here, a slow syscall holds a pool thread, not the thread every
+/// other call in the read group shares. Host search moves its walk the same
+/// way. Outside a runtime there is no other call to hold up, so the walk runs
+/// where it is.
+async fn off_thread<P, R>(
+    prepared: P,
+    walk: impl AsyncFnOnce(&P) -> Result<R, WorkspaceFileError> + Send + 'static,
+) -> Result<(P, R), wit_types::WorkspaceError>
+where
+    P: Send + 'static,
+    R: Send + 'static,
+{
+    // Dropping this future, as cancelling the guest call does, drops `abandon`;
+    // the walk then stops at its next pending point and `prepared` goes with it.
+    let (abandon, abandoned) = futures_channel::oneshot::channel::<()>();
+    let run = move || {
+        let answer = block_on(async {
+            match futures_util::future::select(std::pin::pin!(walk(&prepared)), abandoned).await {
+                futures_util::future::Either::Left((answer, _)) => answer,
+                futures_util::future::Either::Right(_) => Err(WorkspaceFileError::Cancelled),
+            }
+        });
+        answer.map(|answer| (prepared, answer))
+    };
+    let walked = match tokio::runtime::Handle::try_current() {
+        Ok(runtime) => runtime
+            .spawn_blocking(run)
+            .await
+            .unwrap_or(Err(WorkspaceFileError::Failed)),
+        Err(_) => run(),
+    };
+    drop(abandon);
+    walked.map_err(error_to_wit)
 }
 
 /// Opens each of `names` in turn below `root`, refusing a link on the way.
