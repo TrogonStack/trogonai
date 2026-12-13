@@ -219,7 +219,7 @@ fn tls_request(proxy: &EgressProxy, authority: &str, request: &[u8]) -> String {
     roots
         .add(CertificateDer::from_pem_slice(proxy.ca_pem().as_bytes()).unwrap())
         .unwrap();
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_root_certificates(roots)
@@ -252,6 +252,37 @@ fn real_connect_tls_and_upstream_tls_keep_injected_credentials_on_the_host() {
     let received = task.join().unwrap();
     assert_eq!(received.headers["authorization"], "Bearer host-only-test-value");
     assert_eq!(received.body, b"{\"token\":\"host-only-test-value\"}");
+}
+
+#[test]
+fn guest_tls_negotiates_post_quantum_key_exchange() {
+    let authority = CertificateAuthority::new().unwrap();
+    let mut roots = rustls::RootCertStore::empty();
+    roots
+        .add(CertificateDer::from_pem_slice(authority.pem().as_bytes()).unwrap())
+        .unwrap();
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let mut guest =
+        rustls::ClientConnection::new(Arc::new(config), ServerName::try_from("api.example").unwrap()).unwrap();
+    let mut proxy = rustls::ServerConnection::new(authority.server_config("api.example").unwrap()).unwrap();
+    while guest.is_handshaking() {
+        let mut to_proxy = Vec::new();
+        guest.write_tls(&mut to_proxy).unwrap();
+        proxy.read_tls(&mut to_proxy.as_slice()).unwrap();
+        proxy.process_new_packets().unwrap();
+        let mut to_guest = Vec::new();
+        proxy.write_tls(&mut to_guest).unwrap();
+        guest.read_tls(&mut to_guest.as_slice()).unwrap();
+        guest.process_new_packets().unwrap();
+    }
+    assert_eq!(
+        guest.negotiated_key_exchange_group().unwrap().name(),
+        rustls::NamedGroup::X25519MLKEM768
+    );
 }
 
 #[test]

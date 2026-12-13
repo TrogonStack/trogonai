@@ -43,9 +43,9 @@ httparse = { workspace = true }
 hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 rcgen = { workspace = true, features = ["crypto", "ring"] }
-rustls = { workspace = true, features = ["std", "ring", "tls12"] }
+rustls = { workspace = true, features = ["std", "tls12"] }
 tokio = { workspace = true, features = ["rt", "net", "io-util", "time", "sync", "macros"] }
-tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
+tokio-rustls = { workspace = true, features = ["tls12"] }
 trogonai-harness-host-native = { workspace = true }
 trogonai-harness-host = { workspace = true, features = ["memory"] }
 trogonai-harness-session = { workspace = true }

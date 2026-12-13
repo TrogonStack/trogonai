@@ -40,7 +40,7 @@ impl CertificateAuthority {
         let certificate = params.signed_by(&key, &self.issuer).map_err(|_| EgressError::Tls)?;
         let key = PrivatePkcs8KeyDer::from(key.serialize_der());
         let mut config =
-            rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
                 .with_safe_default_protocol_versions()
                 .map_err(|_| EgressError::Tls)?
                 .with_no_client_auth()
