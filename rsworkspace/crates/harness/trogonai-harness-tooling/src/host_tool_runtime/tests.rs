@@ -45,6 +45,7 @@ fn typed_definition() -> HostToolDefinition {
         guidance: Some("Use for exact values.".to_owned()),
         presentation: CallPresentation::new(ToolActivityKind::List).labelled("Looking up", "Looked up"),
         file_mutation: None,
+        arguments: crate::argument_mapping::ArgumentMapping::default(),
     }
 }
 

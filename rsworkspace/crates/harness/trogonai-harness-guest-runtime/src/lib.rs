@@ -54,6 +54,7 @@ use trogonai_harness_session::prompt_history::AppendOutcome;
 use trogonai_harness_session::session_envelope::{
     ImageRestoreNotice, cap_session_images, decode_session_envelope, encode_component_state, encode_session_envelope,
 };
+use trogonai_harness_tooling::argument_mapping::ArgumentMapping;
 use trogonai_harness_tooling::host_tool_runtime::{
     HostFileMutation, HostToolDefinition, HostToolExecutor, HostToolInvocation, HostToolRuntime, bind_result_to_call,
 };
@@ -682,6 +683,7 @@ fn host_tool_definition(
             wit_tool::FileMutation::Rename => HostFileMutation::Rename,
             wit_tool::FileMutation::Copy => HostFileMutation::Copy,
         }),
+        arguments: ArgumentMapping::default(),
     })
 }
 
