@@ -446,14 +446,14 @@ fn init_failure_code_maps_missing_login_shell_to_shell_unavailable() {
 }
 
 #[test]
-fn init_failure_code_maps_relative_or_unsupported_shell_to_invalid_request() {
+fn init_failure_code_maps_relative_or_unsupported_shell_to_shell_unavailable() {
     assert_eq!(
         init_failure_code(&InitSessionError::Shell(InvocationError::RelativeShellPath)),
-        StructuredErrorCode::InvalidRequest
+        StructuredErrorCode::ShellUnavailable
     );
     assert_eq!(
         init_failure_code(&InitSessionError::Shell(InvocationError::UnsupportedShell)),
-        StructuredErrorCode::InvalidRequest
+        StructuredErrorCode::ShellUnavailable
     );
 }
 
@@ -490,18 +490,18 @@ fn launch_failure_code_maps_missing_login_shell_to_shell_unavailable() {
 }
 
 #[test]
-fn launch_failure_code_maps_relative_or_unsupported_shell_to_invalid_request() {
+fn launch_failure_code_maps_relative_or_unsupported_shell_to_shell_unavailable() {
     assert_eq!(
         launch_failure_code(&LaunchError::Native(LaunchNativeError::Invocation(
             InvocationError::RelativeShellPath
         ))),
-        StructuredErrorCode::InvalidRequest
+        StructuredErrorCode::ShellUnavailable
     );
     assert_eq!(
         launch_failure_code(&LaunchError::Tmux(LaunchTmuxError::Invocation(
             InvocationError::UnsupportedShell
         ))),
-        StructuredErrorCode::InvalidRequest
+        StructuredErrorCode::ShellUnavailable
     );
 }
 
