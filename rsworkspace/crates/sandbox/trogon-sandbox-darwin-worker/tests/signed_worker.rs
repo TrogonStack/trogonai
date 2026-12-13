@@ -32,6 +32,14 @@ use trogon_sandbox_protocol::{AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, Ve
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // With `harness = false` libtest does not answer `--list`, so test runners such as nextest would run the
+    // whole scenario while listing and read its log lines as test names. Answer it the way libtest does.
+    if std::env::args_os().any(|arg| arg == "--list") {
+        if !std::env::args_os().any(|arg| arg == "--ignored") {
+            writeln!(std::io::stdout().lock(), "signed_worker: test")?;
+        }
+        return Ok(());
+    }
     if std::env::args_os().nth(1).as_deref() == Some(OsStr::new("--auth-fixture-preflight-only")) {
         let scratch = tempfile::tempdir()?;
         public_stack::auth_preflight_only(scratch.path()).await?;
