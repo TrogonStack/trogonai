@@ -15,6 +15,7 @@ import {
   CancellationError,
   CleanupHookAlreadyRegisteredError,
   ReconcileConflictError,
+  UnsupportedEnvelope,
   isInfrastructureError,
   mapCancellationError,
 } from "./errors.js";
@@ -619,7 +620,20 @@ async function retainedRecord(
 
 /** Client operation namespace for durable run cancellation. */
 export class CancellationNamespace {
-  constructor(private readonly network: Network) {}
+  constructor(
+    private readonly network: Network,
+    private readonly codec?: import("./codec.js").Codec,
+  ) {}
+
+  private assertProtectedWrite(): void {
+    if (this.codec?.protected === true) {
+      throw new UnsupportedEnvelope({
+        reason: "forbidden_clear_metadata",
+        origin: this.codec.origin,
+        field: "value",
+      });
+    }
+  }
 
   async cancel(id: string, options: CancelRunOptions): Promise<CancelRunResult>;
   async cancel(
@@ -636,6 +650,7 @@ export class CancellationNamespace {
     requester?: string,
     cancelId?: string,
   ): Promise<CancelRunResult> {
+    this.assertProtectedWrite();
     const options: CancelRunOptions =
       typeof optionsOrCode === "string"
         ? {
@@ -749,6 +764,7 @@ export class CancellationNamespace {
     optionsOrOutcome: ReconcileCancellationOptions | ReconcileOutcome,
     evidence?: string,
   ): Promise<CancellationReadResult> {
+    this.assertProtectedWrite();
     const options: ReconcileCancellationOptions =
       typeof optionsOrOutcome === "string"
         ? {

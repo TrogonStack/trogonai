@@ -4,7 +4,7 @@
  */
 
 import type { Network } from "./network.js";
-import type { Codec } from "./codec.js";
+import { isProtectedCodec, type Codec } from "./codec.js";
 import type { FunctionRegistry } from "./registry.js";
 import type {
   DurablePromise,
@@ -12,7 +12,13 @@ import type {
   PromiseSearchResponseData,
   RequestEnvelope,
 } from "./wire.js";
-import { replay, type ReplayOutcome, type ReplayReport } from "./replay.js";
+import {
+  redactedReplayReport,
+  replay,
+  type ReplayOutcome,
+  type ReplayReport,
+} from "./replay.js";
+import type { PayloadProtection, PayloadProtectionOptions } from "./protection.js";
 
 export interface ReplayPendingOptions {
   network: Network;
@@ -21,13 +27,19 @@ export interface ReplayPendingOptions {
   /** Registered name of the function whose pending runs are replayed. */
   fnName: string;
   codec?: Codec;
+  /** Protected-origin configuration used by each replay. */
+  payloadProtection?: PayloadProtection | PayloadProtectionOptions;
+  /** Protected origin name. */
+  origin?: string;
   /** Promises requested per search page. Defaults to the server's page size. */
   pageSize?: number;
   /** Maximum number of runs to replay. Defaults to all of them. */
   limit?: number;
 }
 
-export type OutcomeCounts = Record<ReplayOutcome["type"], number>;
+export type OutcomeCounts = Record<Exclude<ReplayOutcome["type"], "corrupt">, number> & {
+  corrupt?: number;
+};
 
 export interface ReplayPendingSummary {
   fnName: string;
@@ -49,6 +61,9 @@ export function isRootRun(promise: DurablePromise): boolean {
 export async function replayPending(opts: ReplayPendingOptions): Promise<ReplayPendingSummary> {
   const runs: ReplayReport[] = [];
   const counts: OutcomeCounts = { completed: 0, failed: 0, diverged: 0, "new-effect": 0, frontier: 0 };
+  const protectedRun = opts.payloadProtection !== undefined ||
+    (opts.codec !== undefined && isProtectedCodec(opts.codec));
+  if (protectedRun) counts.corrupt = 0;
   let truncated = false;
   let inventoryUncertain = false;
   let cursor: string | undefined;
@@ -98,22 +113,50 @@ export async function replayPending(opts: ReplayPendingOptions): Promise<ReplayP
         registry: opts.registry,
         rootId: promise.id,
         ...(opts.codec ? { codec: opts.codec } : {}),
+        ...(opts.payloadProtection !== undefined
+          ? { payloadProtection: opts.payloadProtection }
+          : {}),
+        ...(opts.origin !== undefined ? { origin: opts.origin } : {}),
       });
       runs.push(report);
-      counts[report.outcome.type]++;
+      if (report.outcome.type === "corrupt") counts.corrupt = (counts.corrupt ?? 0) + 1;
+      else counts[report.outcome.type]++;
     }
     cursor = page.cursor;
   } while (cursor !== undefined);
 
-  return {
+  const summary: ReplayPendingSummary = {
     fnName: opts.fnName,
     runs,
     counts,
     safeToDeploy:
-      !truncated && !inventoryUncertain && counts.diverged === 0 && counts["new-effect"] === 0,
+      !truncated && !inventoryUncertain && counts.diverged === 0 &&
+      counts["new-effect"] === 0 && (counts.corrupt ?? 0) === 0,
     truncated,
     inventoryUncertain,
   };
+  const protectedSummary = opts.payloadProtection !== undefined ||
+    (opts.codec !== undefined && isProtectedCodec(opts.codec));
+  return protectedSummary ? redactedReplayPendingSummary(summary) : summary;
+}
+
+/** Redacts every run in a protected batch, including unprotected inputs. */
+export function redactedReplayPendingSummary(
+  summary: ReplayPendingSummary,
+): ReplayPendingSummary {
+  const redacted = (): ReplayPendingSummary => ({
+    ...summary,
+    runs: summary.runs.map((run) => redactedReplayReport(run)),
+  });
+  Object.defineProperties(summary, {
+    toJSON: { value: redacted, enumerable: false, configurable: true },
+    toString: {
+      value: () => JSON.stringify(redacted()),
+      enumerable: false,
+      configurable: true,
+    },
+  });
+  return summary;
 }
 
 async function searchPending(

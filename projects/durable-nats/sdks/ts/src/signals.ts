@@ -6,7 +6,9 @@
  * (inbox, signal, messageId); receives consume through a logical cursor.
  */
 
-import type { Codec } from "./codec.js";
+import { isProtectedCodec, type Codec } from "./codec.js";
+import { UnsupportedEnvelope } from "./errors.js";
+import { makeSignalBinding } from "./protection.js";
 import type { Network } from "./network.js";
 import type {
   RequestEnvelope,
@@ -246,6 +248,48 @@ export function decodeSignalReceiveResult<T>(
   };
 }
 
+function isPrebuiltValue(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.some((key) => key !== "headers" && key !== "data")) return false;
+  if (keys.length === 0) return false;
+  if (record["data"] !== undefined && typeof record["data"] !== "string") return false;
+  if (record["headers"] !== undefined) {
+    if (typeof record["headers"] !== "object" || record["headers"] === null) return false;
+    if (!Object.values(record["headers"]).every((entry) => typeof entry === "string")) return false;
+  }
+  return true;
+}
+
+function signalIdentity(inbox: string, signal: string, messageId: string): string {
+  return `signal:${JSON.stringify([inbox, signal, messageId])}`;
+}
+
+/** Decodes a signal receive response through a protected or clear codec. */
+export async function decodeSignalReceiveResultAsync<T>(
+  codec: Codec,
+  data: SignalReceiveResponseData,
+): Promise<SignalReceiveResult<T>> {
+  if (!isProtectedCodec(codec) || data.message === null) {
+    return decodeSignalReceiveResult<T>(codec, data);
+  }
+  const receipt = data.message.receipt;
+  const payload = await codec.decodeAsync(data.message.payload, {
+    promiseId: signalIdentity(receipt.inbox, receipt.signal, receipt.messageId),
+    field: "signal",
+    signalBinding: makeSignalBinding(receipt.inbox, receipt.signal, receipt.messageId),
+  });
+  return {
+    message: { receipt, payload: payload as T },
+    waiting: data.waiting,
+    replay: data.replay,
+    activeGeneration: data.activeGeneration,
+    compacted: data.compacted === true,
+    ...(data.receipt !== undefined ? { receipt: data.receipt } : {}),
+  };
+}
+
 /** Client-side API for the durable signal inbox. */
 export class SignalNamespace {
   constructor(
@@ -258,11 +302,30 @@ export class SignalNamespace {
    * original receipt with `duplicate: true` and never consumes a sequence.
    */
   async send(opts: SignalSendOptions): Promise<SignalSendResult> {
+    if (isProtectedCodec(this.codec) && isPrebuiltValue(opts.payload)) {
+      throw new UnsupportedEnvelope({
+        reason: "invalid_value",
+        origin: this.codec.origin,
+        field: "signal",
+      });
+    }
+    const payload = isProtectedCodec(this.codec)
+      ? await this.codec.encodeAsync(
+          opts.payload === undefined ? {} : opts.payload,
+          {
+            promiseId: signalIdentity(opts.inbox, opts.signal, opts.messageId),
+            field: "signal",
+            signalBinding: makeSignalBinding(opts.inbox, opts.signal, opts.messageId),
+          },
+        )
+      : opts.payload !== undefined
+        ? this.codec.encode(opts.payload)
+        : undefined;
     const data: SignalSendData = {
       inbox: opts.inbox,
       signal: opts.signal,
       messageId: opts.messageId,
-      ...(opts.payload !== undefined ? { payload: this.codec.encode(opts.payload) } : {}),
+      ...(payload !== undefined ? { payload } : {}),
       ...(opts.timeoutAt !== undefined ? { timeoutAt: opts.timeoutAt } : {}),
       ...(opts.generation !== undefined ? { generation: opts.generation } : {}),
       ...(opts.inboxCapacity !== undefined ? { inboxCapacity: opts.inboxCapacity } : {}),
@@ -309,7 +372,10 @@ export class SignalNamespace {
       data,
     };
     const resp = await this.network.send<SignalReceiveData, SignalReceiveResponseData>(env);
-    return decodeSignalReceiveResult<T>(this.codec, normalizeSignalReceiveData(resp.data));
+    return decodeSignalReceiveResultAsync<T>(
+      this.codec,
+      normalizeSignalReceiveData(resp.data),
+    );
   }
 
   /** Activates or confirms the generation that owns an inbox. */

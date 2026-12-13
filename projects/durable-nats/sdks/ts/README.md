@@ -88,6 +88,10 @@ See [docs/getting-started.md](docs/getting-started.md) for the full setup.
 - **Encryption hook**: `JsonBase64Codec` accepts an optional `Encryptor` plugin
   for transparent encrypt/decrypt of promise payloads
   ([docs/api.md#codec](docs/api.md#codec)).
+- **Protected payloads**: `payloadProtection` encrypts params, results,
+  failures, and signal payloads with AES-256-GCM, keyed argument
+  fingerprints, read-only key rotation, typed protection errors, and redacted
+  replay/inspection output ([docs/payload-protection.md](docs/payload-protection.md)).
 - **Push-based result via `register_listener`**: `Handle.result()` tries NATS
   inbox subscription before falling back to polling, giving lower latency on
   real backends ([docs/client.md#handlet](docs/client.md#handlet)).
@@ -130,6 +134,7 @@ See [docs/getting-started.md](docs/getting-started.md) for the full setup.
 | [docs/resource-bounds.md](docs/resource-bounds.md) | SDK resource counters, plateaus, cleanup bounds, and what is not proven |
 | [docs/errors.md](docs/errors.md) | Error decisions, safe actions, unrecognized replies |
 | [docs/payload-limits.md](docs/payload-limits.md) | Typed transport and state payload-limit errors, external references, worker settlement |
+| [docs/payload-protection.md](docs/payload-protection.md) | Protected-origin configuration, envelopes, errors, rotation, replay redaction |
 | [docs/actors.md](docs/actors.md) | Actor-shaped agents: mailbox promises, streaming, generations |
 | [docs/testing.md](docs/testing.md) | `Client.local()`, trace assertions, DI mocking |
 | [docs/local-parity.md](docs/local-parity.md) | Local capability flags, live gaps, recovery cases |

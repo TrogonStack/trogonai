@@ -1,5 +1,6 @@
 import type { DurablePromise } from "./wire.js";
 import type { CompensationRecord } from "./compensation.js";
+import { KEY_ALIAS_HEADER, redactValue } from "./protection.js";
 
 export type InspectionReasonKind =
   | "terminal"
@@ -111,6 +112,8 @@ export interface InspectionBuildOptions {
   observedAt: number;
   source: InspectionSource;
   summarize?: (promise: DurablePromise) => string;
+  /** Redact every Value because the origin is configured as protected. */
+  protected?: boolean;
   /** Durable compensation record for the same run, when one exists. */
   compensation?: CompensationRecord;
 }
@@ -195,8 +198,12 @@ function compareStrings(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function terminalReason(root: InspectionRoot, rootPromise: DurablePromise): InspectionReason {
-  const storedErrorKind = errorKind(rootPromise);
+function terminalReason(
+  root: InspectionRoot,
+  rootPromise: DurablePromise,
+  protectedOrigin: boolean,
+): InspectionReason {
+  const storedErrorKind = protectedOrigin ? undefined : errorKind(rootPromise);
   const outcome =
     root.state === "resolved"
       ? "resolved"
@@ -246,7 +253,8 @@ export function inspectRetained(opts: InspectionBuildOptions): RunInspection | u
     function: rootFunction,
     createdAt: rootPromise.createdAt,
     timeoutAt: rootPromise.timeoutAt,
-    value: opts.summarize?.(rootPromise) ?? "",
+    value: opts.summarize?.(rootPromise) ??
+      summarizePromise(rootPromise, opts.protected === true),
   };
   const taskState = source.taskState(rootId);
   const observations: InspectionObservations = {
@@ -274,7 +282,7 @@ export function inspectRetained(opts: InspectionBuildOptions): RunInspection | u
     layout = layout ?? layoutOf(rootId, found.candidate.id);
     const kind = classify(found.promise, found.candidate.detached);
     const fn = functionName(found.promise);
-    const storedErrorKind = errorKind(found.promise);
+    const storedErrorKind = opts.protected === true ? undefined : errorKind(found.promise);
     observations.children.push({
       id: found.candidate.id,
       kind,
@@ -333,7 +341,7 @@ export function inspectRetained(opts: InspectionBuildOptions): RunInspection | u
   const missingEvidence: string[] = [];
   let reason: InspectionReason;
   if (root.state !== "pending") {
-    reason = terminalReason(root, rootPromise);
+    reason = terminalReason(root, rootPromise, opts.protected === true);
   } else if (observations.inflight[0]) {
     const inflight = observations.inflight[0];
     reason = {
@@ -459,8 +467,17 @@ export function parseRunInspection(value: unknown): RunInspection {
 }
 
 /** Matches the CLI's compact value summary without exposing raw payloads. */
-export function summarizePromise(promise: DurablePromise): string {
+export function summarizePromise(
+  promise: DurablePromise,
+  protectedOrigin = false,
+): string {
+  if (protectedOrigin) {
+    return JSON.stringify(redactValue(promise.value, "value"));
+  }
   if (promise.state === "pending") return "";
+  if (promise.value.headers?.[KEY_ALIAS_HEADER] !== undefined) {
+    return JSON.stringify(redactValue(promise.value, "value"));
+  }
   let body = "";
   if (promise.value.data) {
     try {

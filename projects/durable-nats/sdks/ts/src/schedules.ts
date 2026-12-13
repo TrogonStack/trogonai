@@ -6,6 +6,8 @@
  */
 
 import type { Network } from "./network.js";
+import { defaultCodec, isProtectedCodec, type Codec } from "./codec.js";
+import { UnsupportedEnvelope } from "./errors.js";
 import type {
   Schedule,
   ScheduleCreateData,
@@ -34,13 +36,23 @@ export interface ScheduleCreateOptions {
 
 export class ScheduleNamespace {
   private readonly network: Network;
+  private readonly codec: Codec;
 
-  constructor(network: Network) {
+  constructor(network: Network, codec: Codec = defaultCodec) {
     this.network = network;
+    this.codec = codec;
   }
 
   /** Create a durable schedule (idempotent). */
   async create(opts: ScheduleCreateOptions): Promise<Schedule> {
+    if (isProtectedCodec(this.codec)) {
+      throw new UnsupportedEnvelope({
+        reason: "schedule_binding_unsupported",
+        origin: this.codec.origin,
+        field: "param",
+      });
+    }
+    this.codec.validateTags?.(opts.promiseTags);
     const data: ScheduleCreateData = {
       id: opts.id,
       cron: opts.cron,

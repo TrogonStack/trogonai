@@ -8,6 +8,7 @@
 
 import { createHash } from "node:crypto";
 import type { Codec } from "./codec.js";
+import { UnsupportedEnvelope } from "./errors.js";
 import type { Context } from "./context.js";
 import type { RetryPolicy } from "./retry.js";
 import type {
@@ -668,10 +669,21 @@ export class CompensationNamespace {
     private readonly codec?: Codec,
   ) {}
 
+  private assertWritable(): void {
+    if (this.codec?.protected === true) {
+      throw new UnsupportedEnvelope({
+        reason: "forbidden_clear_metadata",
+        origin: this.codec.origin,
+        field: "value",
+      });
+    }
+  }
+
   async begin(
     id: string,
     options: BeginCompensationOptions,
   ): Promise<CompensationBeginResult> {
+    this.assertWritable();
     const recordVersion =
       options.recordVersion ?? COMPENSATION_RECORD_VERSION;
     if (!Number.isSafeInteger(recordVersion) || recordVersion < 1) {
@@ -712,6 +724,7 @@ export class CompensationNamespace {
     id: string,
     options: ReportCompensationActionOptions,
   ): Promise<CompensationReadResult> {
+    this.assertWritable();
     validateCompensationActionId(options.actionId);
     if (
       options.outcome !== undefined &&
@@ -786,6 +799,7 @@ export class CompensationNamespace {
     id: string,
     options: OpenCompensationInterventionOptions,
   ): Promise<CompensationReadResult> {
+    this.assertWritable();
     validateCompensationActionId(options.actionId);
     validateAllowedResolutions(options.allowedResolutions);
     const data = {
@@ -834,6 +848,7 @@ export class CompensationNamespace {
     id: string,
     options: ResolveCompensationOptions,
   ): Promise<CompensationResolutionResult> {
+    this.assertWritable();
     validateCompensationActionId(options.actionId);
     const resolution = validateText(
       "resolution",

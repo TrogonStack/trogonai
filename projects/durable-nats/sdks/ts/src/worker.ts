@@ -25,7 +25,13 @@ import {
   type LocalNetworkResourceCounts,
   type NatsNetworkResourceCounts,
 } from "./network.js";
-import { defaultCodec, type Codec } from "./codec.js";
+import {
+  ProtectedCodec,
+  defaultCodec,
+  encodeFailureWithCodec,
+  encodeWithCodec,
+  type Codec,
+} from "./codec.js";
 import { Context } from "./context.js";
 import { FunctionRegistry, type RegisterOptions, type RegisteredFn } from "./registry.js";
 import {
@@ -35,6 +41,7 @@ import {
   LeaseLostError,
   NetworkError,
   PayloadTooLargeError,
+  ProtectedFailureError,
   isLeaseConflict,
   NondeterminismError,
   RetryPolicyMismatchError,
@@ -42,10 +49,12 @@ import {
   WorkflowInputValidationError,
   invalidInputFailureValue,
   ValueDecodeError,
-  decodeStoredValue,
+  decodeStoredValueAsync,
   decodeFailureValue,
   interruptedValue,
   isInterruptedValue,
+  isProtectionError,
+  type ProtectionError,
   isVersionMismatch,
   isInfrastructureError,
   isRetryPolicyMismatch,
@@ -61,6 +70,12 @@ import {
   CompensationOpenError,
   mapCompensationError,
 } from "./errors.js";
+import {
+  PayloadProtection,
+  isEmptyValue,
+  isLifecycleSettlement,
+  type PayloadProtectionOptions,
+} from "./protection.js";
 import {
   RunCancellation,
   parseCancellationNotice,
@@ -239,6 +254,8 @@ export interface WorkerOptions {
   ttl?: number;
   /** Codec for decoding promise params. */
   codec?: Codec;
+  /** Protected-origin configuration. Overrides a custom clear codec. */
+  payloadProtection?: PayloadProtection | PayloadProtectionOptions;
   /** Origin forwarded in requests. Defaults to group. */
   origin?: string;
   /** Maximum number of handlers running at once. Defaults to unlimited. */
@@ -274,6 +291,7 @@ export type LocalWorkerOptions = Pick<
   WorkerOptions,
   | "ttl"
   | "codec"
+  | "payloadProtection"
   | "maxConcurrency"
   | "requiredCapabilities"
   | "optionalCapabilities"
@@ -282,6 +300,32 @@ export type LocalWorkerOptions = Pick<
   | "operationalEvents"
   | "cleanupTimeoutMs"
 >;
+
+function protectionFor(
+  value: PayloadProtection | PayloadProtectionOptions | undefined,
+): PayloadProtection | undefined {
+  if (value === undefined) return undefined;
+  return value instanceof PayloadProtection ? value : new PayloadProtection(value);
+}
+
+function codecFor(
+  origin: string,
+  fallback: Codec,
+  protection: PayloadProtection | undefined,
+): Codec {
+  return protection === undefined ? fallback : new ProtectedCodec(origin, protection);
+}
+
+function exposedOrigin(network: Network | undefined): string | undefined {
+  let current: unknown = network;
+  for (let depth = 0; depth < 4 && typeof current === "object" && current !== null; depth++) {
+    const record = current as Record<string, unknown>;
+    if (typeof record["origin"] === "string") return record["origin"];
+    if (typeof record["_origin"] === "string") return record["_origin"];
+    current = record["_inner"] ?? record["inner"];
+  }
+  return undefined;
+}
 
 interface ResolvedWorkerOptions {
   url: string;
@@ -335,17 +379,29 @@ function deliveryKey(taskId: string, version: number): DeliveryKey {
  * them again. Mirrors the in-handler decode rule: a settled value is read
  * unless a non-resolved child carries the interrupted marker.
  */
-function decodePreloadedChildren(
+async function decodePreloadedChildren(
   codec: Codec,
   preload: readonly DurablePromise[],
-): Map<string, unknown> {
+): Promise<Map<string, unknown>> {
   const values = new Map<string, unknown>();
   for (const child of preload) {
-    decodeStoredValue(codec, child.param, child.id, "param");
-    const mustDecodeValue = child.state === "resolved"
-      || (child.state !== "pending" && !isInterruptedValue(child.value));
+    if (!isEmptyValue(child.param)) {
+      await decodeStoredValueAsync(codec, child.param, child.id, "param");
+    }
+    const mustDecodeValue = codec.protected === true
+      ? child.state !== "pending" &&
+        !isLifecycleSettlement(child.state, child.value) &&
+        !isEmptyValue(child.value)
+      : child.state === "resolved" ||
+        (child.state !== "pending" && !isInterruptedValue(child.value));
     if (mustDecodeValue) {
-      values.set(child.id, decodeStoredValue(codec, child.value, child.id, "value"));
+      values.set(child.id, await decodeStoredValueAsync(
+        codec,
+        child.value,
+        child.id,
+        "value",
+        { outcome: child.state === "resolved" ? "resolved" : "rejected" },
+      ));
     }
   }
   return values;
@@ -407,6 +463,9 @@ export class Worker {
    * application retry counter. Cleared on success or final rejection.
    */
   private readonly attemptCounts: AttemptMap = new Map();
+  /** Tasks stopped by a protection failure, keyed by task id. */
+  private readonly parkedTasks = new Map<string, ProtectionError>();
+  private readonly parkedDeliveries = new Set<DeliveryKey>();
   private requestNetwork: Network | undefined;
   private observedNetworkSource: Network | undefined;
   private statusUnsubscribe: (() => void) | undefined;
@@ -454,6 +513,12 @@ export class Worker {
   ) {
     this.natsUrl = natsUrl;
     this.origin = origin;
+    if (opts.codec.protected === true && network !== undefined) {
+      const exposed = exposedOrigin(network);
+      if (exposed !== undefined && exposed !== origin) {
+        throw new TypeError("transport origin does not match the configured protection origin");
+      }
+    }
     if (opts.discoveryRetry !== undefined && opts.discoveryRetry !== false) {
       assertRetryPolicyIdentity(opts.discoveryRetry);
     }
@@ -478,12 +543,13 @@ export class Worker {
 
   static async connect(opts: WorkerOptions): Promise<Worker> {
     const origin = opts.origin ?? opts.group;
+    const protection = protectionFor(opts.payloadProtection);
     const full: ResolvedWorkerOptions = {
       url: opts.url,
       group: opts.group,
       pid: opts.pid,
       ttl: opts.ttl ?? DEFAULT_TASK_TTL_MS,
-      codec: opts.codec ?? defaultCodec,
+      codec: codecFor(origin, opts.codec ?? defaultCodec, protection),
       origin,
       maxConcurrency: normalizeMaxConcurrency(opts.maxConcurrency),
       requiredCapabilities: normalizeCapabilities(opts.requiredCapabilities, "requiredCapabilities"),
@@ -506,12 +572,13 @@ export class Worker {
     pid: string,
     opts: LocalWorkerOptions = {},
   ): Worker {
+    const protection = protectionFor(opts.payloadProtection);
     const full: ResolvedWorkerOptions = {
       url: "",
       group,
       pid,
       ttl: opts.ttl ?? DEFAULT_TASK_TTL_MS,
-      codec: opts.codec ?? defaultCodec,
+      codec: codecFor(group, opts.codec ?? defaultCodec, protection),
       origin: group,
       maxConcurrency: normalizeMaxConcurrency(opts.maxConcurrency),
       requiredCapabilities: normalizeCapabilities(opts.requiredCapabilities, "requiredCapabilities"),
@@ -572,6 +639,11 @@ export class Worker {
    */
   retryAttempt(taskId: string): number {
     return this.attemptCounts.get(taskId) ?? 0;
+  }
+
+  /** Redacted reason for a run parked by payload protection. */
+  parkedTaskReason(taskId: string): string | undefined {
+    return this.parkedTasks.get(taskId)?.reason;
   }
 
   /**
@@ -1662,6 +1734,9 @@ export class Worker {
   }
 
   private async handleDelivery(id: string, version: number): Promise<void> {
+    if (this.parkedTasks.has(id) || this.parkedDeliveries.has(deliveryKey(id, version))) {
+      return;
+    }
     // 1. Acquire the task.
     let acquireResp: TaskCreateResponse;
     try {
@@ -1785,7 +1860,9 @@ export class Worker {
           cancellation,
         );
       } catch (err) {
-        if (isUnrecognizedReply(err)) {
+        if (isProtectionError(err)) {
+          handlerOutcome = this.parkProtection(id, task.version, err);
+        } else if (isUnrecognizedReply(err)) {
           this.attemptCounts.delete(id);
           console.error(`[worker] unrecognized reply for task ${id}; leaving it for reconciliation`);
         } else if (err instanceof LeaseLostError) {
@@ -1828,6 +1905,18 @@ export class Worker {
     }
   }
 
+  private parkProtection(
+    taskId: string,
+    version: number,
+    error: ProtectionError,
+  ): WorkerHandlerOutcome {
+    this.parkedDeliveries.add(deliveryKey(taskId, version));
+    this.parkedTasks.set(taskId, error);
+    this.attemptCounts.delete(taskId);
+    console.error(`[worker] ${error.message} for task ${taskId}; parking without retry`);
+    return "failed";
+  }
+
   private async runWithInflightMarker(
     taskId: string,
     taskVersion: number,
@@ -1842,7 +1931,13 @@ export class Worker {
       ? { last: undefined, next: 0 }
       : await this.probeInflightMarkers(taskId);
     if (last?.state === "pending") {
-      await this.fulfillTask(taskId, taskVersion, "rejected", interruptedValue());
+      const interrupted = await encodeFailureWithCodec(
+        this.codec,
+        new Error("effect interrupted"),
+        { promiseId: taskId, field: "value", errorKind: "interrupted" },
+        () => interruptedValue(),
+      );
+      await this.fulfillTask(taskId, taskVersion, "rejected", interrupted);
       await this.settleMarker(last.id);
       this.attemptCounts.delete(taskId);
       return "failed";
@@ -1850,9 +1945,15 @@ export class Worker {
 
     let decodedArgs: unknown[];
     try {
-      const decoded = decodeStoredValue(this.codec, promise.param, taskId, "param");
+      const decoded = await decodeStoredValueAsync(
+        this.codec,
+        promise.param,
+        taskId,
+        "param",
+      );
       decodedArgs = Array.isArray(decoded) ? decoded : decoded === undefined ? [] : [decoded];
     } catch (error) {
+      if (isProtectionError(error)) throw error;
       if (!(error instanceof ValueDecodeError)) throw error;
       await this.fulfillTask(taskId, taskVersion, "rejected", decodeFailureValue(error));
       this.attemptCounts.delete(taskId);
@@ -1864,15 +1965,22 @@ export class Worker {
       args = validateWorkflowInput(registered.name, registered.validate, decodedArgs);
     } catch (error) {
       if (!(error instanceof WorkflowInputValidationError)) throw error;
-      await this.fulfillTask(taskId, taskVersion, "rejected", invalidInputFailureValue(error));
+      const failure = await encodeFailureWithCodec(
+        this.codec,
+        error,
+        { promiseId: taskId, field: "value", errorKind: "invalid_input" },
+        () => invalidInputFailureValue(error),
+      );
+      await this.fulfillTask(taskId, taskVersion, "rejected", failure);
       this.attemptCounts.delete(taskId);
       return "failed";
     }
 
     let preloaded: Map<string, unknown>;
     try {
-      preloaded = decodePreloadedChildren(this.codec, preload);
+      preloaded = await decodePreloadedChildren(this.codec, preload);
     } catch (error) {
+      if (isProtectionError(error)) throw error;
       if (!(error instanceof ValueDecodeError)) throw error;
       await this.fulfillTask(taskId, taskVersion, "rejected", decodeFailureValue(error));
       this.attemptCounts.delete(taskId);
@@ -2053,6 +2161,7 @@ export class Worker {
             ...capabilityOptions,
           });
         } catch (error) {
+          if (isProtectionError(error)) throw error;
           if (!(error instanceof ValueDecodeError)) throw error;
           await this.fulfillTask(taskId, taskVersion, "rejected", decodeFailureValue(error));
           this.attemptCounts.delete(taskId);
@@ -2097,8 +2206,9 @@ export class Worker {
           if (!suspension.shouldResume) return "suspended";
           currentPreload = suspension.preload ?? [];
           try {
-            currentPreloaded = decodePreloadedChildren(this.codec, currentPreload);
+            currentPreloaded = await decodePreloadedChildren(this.codec, currentPreload);
           } catch (error) {
+            if (isProtectionError(error)) throw error;
             if (!(error instanceof ValueDecodeError)) throw error;
             await this.fulfillTask(taskId, taskVersion, "rejected", decodeFailureValue(error));
             this.attemptCounts.delete(taskId);
@@ -2155,9 +2265,24 @@ export class Worker {
       }
 
       const state = errored ? "rejected" : "resolved";
-      const encodedResult = errored
-        ? workerFailureValue(result)
-        : this.codec.encode(result);
+      const encodedResult = state === "resolved"
+        ? await encodeWithCodec(this.codec, result, {
+            promiseId: taskId,
+            field: "value",
+            outcome: "resolved",
+          })
+        : await encodeFailureWithCodec(
+            this.codec,
+            failureInputForEncoding(result),
+            {
+              promiseId: taskId,
+              field: "value",
+              errorKind: result instanceof PayloadTooLargeError
+                ? "payload_too_large"
+                : "application",
+            },
+            () => workerFailureValue(result),
+          );
       let payloadRejected: boolean;
       try {
         payloadRejected = await this.fulfillTask(
@@ -2231,9 +2356,24 @@ export class Worker {
     }
 
     const state = errored ? "rejected" : "resolved";
-    const encodedResult = errored
-      ? workerFailureValue(result)
-      : this.codec.encode(result);
+    const encodedResult = state === "resolved"
+      ? await encodeWithCodec(this.codec, result, {
+          promiseId: taskId,
+          field: "value",
+          outcome: "resolved",
+        })
+      : await encodeFailureWithCodec(
+          this.codec,
+          failureInputForEncoding(result),
+          {
+            promiseId: taskId,
+            field: "value",
+            errorKind: result instanceof PayloadTooLargeError
+              ? "payload_too_large"
+              : "application",
+          },
+          () => workerFailureValue(result),
+        );
     let payloadRejected: boolean;
     try {
       payloadRejected = await this.fulfillTask(
@@ -2339,7 +2479,13 @@ export class Worker {
   ): Promise<void> {
     this.attemptCounts.delete(taskId);
     console.error(`[worker] ${error.message}; rejecting task`);
-    await this.fulfillTask(taskId, taskVersion, "rejected", retryPolicyMismatchValue(error));
+    const failure = await encodeFailureWithCodec(
+      this.codec,
+      error,
+      { promiseId: taskId, field: "value", errorKind: "retry_policy_mismatch" },
+      () => retryPolicyMismatchValue(error),
+    );
+    await this.fulfillTask(taskId, taskVersion, "rejected", failure);
   }
 
   private rememberSuspension(taskId: string, taskVersion: number): void {
@@ -2480,13 +2626,19 @@ export class Worker {
     version: number,
     error: PayloadTooLargeError,
   ): Promise<void> {
+    const failure = await encodeFailureWithCodec(
+      this.codec,
+      error,
+      { promiseId: id, field: "value", errorKind: "payload_too_large" },
+      () => payloadTooLargeFailureValue(error),
+    );
     const data: TaskFulfillData = {
       id,
       version,
       action: {
         kind: "promise.settle",
         head: { corrId: "", version: VERSION },
-        data: { id, state: "rejected", value: payloadTooLargeFailureValue(error) },
+        data: { id, state: "rejected", value: failure },
       },
     };
     const env: RequestEnvelope<TaskFulfillData> = {
@@ -2600,6 +2752,10 @@ function workerFailureValue(result: unknown): Value {
       error: JSON.stringify(result instanceof Error ? { message: result.message } : result),
     },
   };
+}
+
+function failureInputForEncoding(result: unknown): unknown {
+  return result instanceof ProtectedFailureError ? result.reason : result;
 }
 
 function isGeneratorFunction(fn: unknown): boolean {

@@ -29,7 +29,15 @@ import {
   ConnectNetwork,
   type ConnectNetworkResourceCounts,
 } from "./connectNetwork.js";
-import { defaultCodec, type Codec } from "./codec.js";
+import {
+  ProtectedCodec,
+  decodeWithCodec,
+  defaultCodec,
+  encodeFailureWithCodec,
+  encodeWithCodec,
+  isProtectedCodec,
+  type Codec,
+} from "./codec.js";
 import type { Context } from "./context.js";
 import { FunctionRegistry, type RegisteredFn, type RegisterOptions } from "./registry.js";
 import { Never } from "./retry.js";
@@ -37,17 +45,21 @@ import {
   InterruptedError,
   NondeterminismError,
   PayloadTooLargeError,
+  ProtectedFailureError,
   ResultWaitTimeoutError,
   TransientError,
   ValueDecodeError,
   WorkflowInputValidationError,
   decodeFailureValue,
+  decodeStoredValueAsync,
   invalidInputFailureValue,
   isInfrastructureError,
   isInterruptedValue,
+  isProtectedFailure,
   isUnrecognizedReply,
   payloadTooLargeFailureValue,
   payloadTooLargeFromValue,
+  payloadTooLargeFromProtectedFailure,
   statusOf,
 } from "./errors.js";
 import {
@@ -84,6 +96,14 @@ import { discoverEngine, type EngineDiscoveryOptions } from "./engineDiscovery.j
 import { ScheduleNamespace } from "./schedules.js";
 import { WaitNamespace } from "./waits.js";
 import { SignalNamespace } from "./signals.js";
+import {
+  ERROR_HEADER,
+  PayloadProtection,
+  isEmptyValue,
+  isLifecycleSettlement,
+  redactValue,
+  type PayloadProtectionOptions,
+} from "./protection.js";
 import type { TraceCollector } from "./trace.js";
 import { noOpTrace } from "./trace.js";
 import type {
@@ -109,6 +129,8 @@ export interface ConnectOptions {
   pid?: string;
   /** Custom codec for encoding/decoding promise data. */
   codec?: Codec;
+  /** Protected-origin configuration. Overrides a custom clear codec. */
+  payloadProtection?: PayloadProtection | PayloadProtectionOptions;
   /** Origin identifier for this client. Defaults to group. */
   origin?: string;
   /** Optional trace collector for observability. Defaults to no-op. */
@@ -127,10 +149,52 @@ export interface LocalOptions {
   group?: string;
   /** Custom codec. */
   codec?: Codec;
+  /** Protected-origin configuration. Overrides a custom clear codec. */
+  payloadProtection?: PayloadProtection | PayloadProtectionOptions;
   /** Optional trace collector for observability. Defaults to no-op. */
   trace?: TraceCollector;
   /** Maximum serialized local state bytes. Defaults to the engine's state budget. */
   payloadLimitBytes?: number;
+}
+
+function protectionFor(
+  value: PayloadProtection | PayloadProtectionOptions | undefined,
+): PayloadProtection | undefined {
+  if (value === undefined) return undefined;
+  return value instanceof PayloadProtection ? value : new PayloadProtection(value);
+}
+
+function codecFor(
+  origin: string,
+  fallback: Codec,
+  protection: PayloadProtection | undefined,
+): Codec {
+  return protection === undefined ? fallback : new ProtectedCodec(origin, protection);
+}
+
+function transportOrigin(network: Network): string | undefined {
+  let current: unknown = network;
+  for (let depth = 0; depth < 4 && typeof current === "object" && current !== null; depth++) {
+    const record = current as Record<string, unknown>;
+    if (typeof record["origin"] === "string") return record["origin"];
+    if (typeof record["_origin"] === "string") return record["_origin"];
+    current = record["_inner"] ?? record["inner"];
+  }
+  return undefined;
+}
+
+function assertTransportOrigin(network: Network, configuredOrigin: string): void {
+  const exposed = transportOrigin(network);
+  if (exposed !== undefined && exposed !== configuredOrigin) {
+    throw new TypeError(
+      `transport origin ${JSON.stringify(exposed)} does not match configured protection origin ${JSON.stringify(configuredOrigin)}`,
+    );
+  }
+}
+
+function clientFailureInput(codec: Codec, error: unknown): unknown {
+  if (isProtectedCodec(codec)) return error;
+  return error instanceof Error ? { message: error.message } : error;
 }
 
 // ---- Handle ----
@@ -265,7 +329,17 @@ export class Handle<T> {
         deadline,
         cancelled,
       ]);
-      return parseRunInspection(response.data);
+      const inspection = parseRunInspection(response.data);
+      if (isProtectedCodec(this.codec)) {
+        const stored = await this.promises.get(this.id);
+        if (!isEmptyValue(stored.value) && !isLifecycleSettlement(stored.state, stored.value)) {
+          await decodeStoredValueAsync(this.codec, stored.value, stored.id, "value", {
+            outcome: stored.state === "resolved" ? "resolved" : "rejected",
+          });
+        }
+        inspection.root.value = JSON.stringify(redactValue(stored.value, "value"));
+      }
+      return inspection;
     } finally {
       clearTimeout(timer);
       if (timer !== undefined) resources.inspectTimers--;
@@ -356,7 +430,7 @@ export class Handle<T> {
             return;
           }
           if (p.state === "resolved") {
-            resolve(this.codec.decode(p.value) as T);
+            void this.decodeSettled(p).then(resolve).catch(() => undefined);
           }
           // Non-resolved settled states fall through; polling will reject.
         } catch {
@@ -375,7 +449,7 @@ export class Handle<T> {
           // Registration response carries current state; resolve immediately if already settled.
           const p = resp.data.promise;
           if (p && p.state === "resolved") {
-            resolve(this.codec.decode(p.value) as T);
+            void this.decodeSettled(p).then(resolve).catch(() => undefined);
           }
         }).catch((error: unknown) => {
           failure.firstError ??= error;
@@ -408,6 +482,44 @@ export class Handle<T> {
     return `_INBOX.workflow.${digest}`;
   }
 
+  private async decodeSettled(promise: DurablePromise): Promise<T> {
+    if (isEmptyValue(promise.value) && promise.state === "resolved") {
+      return undefined as T;
+    }
+    if (isLifecycleSettlement(promise.state, promise.value)) {
+      throw new Error(`Promise "${this.id}" settled with state "${promise.state}"`);
+    }
+    const outcome = promise.state === "resolved" ? "resolved" : "rejected";
+    const decoded = await decodeStoredValueAsync(
+      this.codec,
+      promise.value,
+      promise.id,
+      "value",
+      { outcome },
+    );
+    if (promise.state === "resolved") return decoded as T;
+    if (isProtectedCodec(this.codec)) {
+      const errorKind = promise.value.headers?.[ERROR_HEADER];
+      if (errorKind === "interrupted") throw new InterruptedError(promise.id);
+      const payloadError = payloadTooLargeFromProtectedFailure(decoded, errorKind);
+      if (payloadError !== undefined) throw payloadError;
+      if (isProtectedFailure(decoded)) {
+        throw new ProtectedFailureError(decoded, errorKind);
+      }
+      throw new Error(`Promise "${this.id}" settled with state "${promise.state}"`);
+    }
+    if (promise.state === "rejected" && isInterruptedValue(promise.value)) {
+      throw new InterruptedError(promise.id);
+    }
+    if (promise.state === "rejected") {
+      const payloadError = payloadTooLargeFromValue(promise.value);
+      if (payloadError !== undefined) throw payloadError;
+    }
+    throw new Error(
+      `Promise "${this.id}" settled with state "${promise.state}": ${JSON.stringify(promise.value)}`,
+    );
+  }
+
   private async resultViaPolling(
     signal: AbortSignal,
     pollAttempts: number,
@@ -429,21 +541,8 @@ export class Handle<T> {
       }
       signal.throwIfAborted();
 
-      if (p.state === "resolved") {
-        return this.codec.decode(p.value) as T;
-      }
-
       if (p.state !== "pending") {
-        if (p.state === "rejected" && isInterruptedValue(p.value)) {
-          throw new InterruptedError(p.id);
-        }
-        if (p.state === "rejected") {
-          const payloadError = payloadTooLargeFromValue(p.value);
-          if (payloadError !== undefined) throw payloadError;
-        }
-        throw new Error(
-          `Promise "${this.id}" settled with state "${p.state}": ${JSON.stringify(p.value)}`,
-        );
+        return this.decodeSettled(p);
       }
 
       await waitForPoll(signal, resources);
@@ -473,8 +572,15 @@ export class PromiseNamespace {
     id: string,
     opts: { timeoutAt: number; param?: unknown; tags?: Record<string, string> },
   ): Promise<Handle<unknown>> {
-    const param: Value | undefined =
-      opts.param !== undefined ? this.codec.encode(opts.param) : undefined;
+    this.codec.validateTags?.(opts.tags);
+    const param: Value | undefined = isProtectedCodec(this.codec)
+      ? await this.codec.encodeAsync(opts.param === undefined ? null : opts.param, {
+          promiseId: id,
+          field: "param",
+        })
+      : opts.param !== undefined
+        ? this.codec.encode(opts.param)
+        : undefined;
 
     const data: PromiseCreateData = {
       id,
@@ -527,8 +633,15 @@ export class PromiseNamespace {
 
   /** Resolve a durable promise with a value. */
   async resolve(id: string, value?: unknown): Promise<DurablePromise> {
-    const encodedValue: Value =
-      value !== undefined ? this.codec.encode(value) : {};
+    const encodedValue: Value = isProtectedCodec(this.codec)
+      ? await this.codec.encodeAsync(value === undefined ? null : value, {
+          promiseId: id,
+          field: "value",
+          outcome: "resolved",
+        })
+      : value !== undefined
+        ? this.codec.encode(value)
+        : {};
 
     const data: PromiseSettleData = {
       id,
@@ -556,8 +669,12 @@ export class PromiseNamespace {
 
   /** Reject a durable promise with an error value. */
   async reject(id: string, reason?: unknown): Promise<DurablePromise> {
-    const encodedValue: Value =
-      reason !== undefined ? this.codec.encode(reason) : {};
+    const encodedValue: Value = await encodeFailureWithCodec(
+      this.codec,
+      reason,
+      { promiseId: id, field: "value", errorKind: "application" },
+      () => reason !== undefined ? this.codec.encode(reason) : {},
+    );
 
     const data: PromiseSettleData = {
       id,
@@ -714,6 +831,7 @@ export class Client {
   private readonly codec: Codec;
   private readonly registry: FunctionRegistry;
   private readonly trace: TraceCollector;
+  private readonly payloadProtection: PayloadProtection | undefined;
   private readonly activeLocalRuns = new Set<string>();
 
   private constructor(
@@ -723,17 +841,22 @@ export class Client {
     pid: string,
     trace: TraceCollector,
     origin: string,
+    payloadProtection?: PayloadProtection,
   ) {
+    if (payloadProtection !== undefined) {
+      assertTransportOrigin(network, origin);
+    }
     this.network = network;
     this.codec = codec;
     this.group = group;
     this.pid = pid;
     this.origin = origin;
     this.trace = trace;
+    this.payloadProtection = payloadProtection;
     this.promises = new PromiseNamespace(network, codec);
-    this.cancellations = new CancellationNamespace(network);
+    this.cancellations = new CancellationNamespace(network, codec);
     this.compensations = new CompensationNamespace(network, codec);
-    this.schedules = new ScheduleNamespace(network);
+    this.schedules = new ScheduleNamespace(network, codec);
     this.workflows = new WorkflowNamespace(this);
     this.waits = new WaitNamespace(this.promises);
     this.signals = new SignalNamespace(network, codec);
@@ -745,6 +868,7 @@ export class Client {
    * Requests travel over HTTP (Connect-RPC); work delivery and subscriptions use NATS.
    */
   static async connect(opts: ConnectOptions): Promise<Client> {
+    const protection = protectionFor(opts.payloadProtection);
     const pid =
       opts.pid ??
       (() => {
@@ -756,7 +880,7 @@ export class Client {
       })();
 
     const origin = opts.origin ?? opts.group;
-    const codec = opts.codec ?? defaultCodec;
+    const codec = codecFor(origin, opts.codec ?? defaultCodec, protection);
     const trace = opts.trace ?? noOpTrace;
 
     const network: Network = new ConnectNetwork(
@@ -766,7 +890,13 @@ export class Client {
       opts.requestTimeoutMs,
       opts.httpBodyLimitBytes,
     );
-    return new Client(network, codec, opts.group, pid, trace, origin);
+    try {
+      assertTransportOrigin(network, origin);
+    } catch (error) {
+      await network.close().catch(() => undefined);
+      throw error;
+    }
+    return new Client(network, codec, opts.group, pid, trace, origin, protection);
   }
 
   /**
@@ -775,7 +905,8 @@ export class Client {
    */
   static local(opts: LocalOptions = {}): Client {
     const group = opts.group ?? "local";
-    const codec = opts.codec ?? defaultCodec;
+    const protection = protectionFor(opts.payloadProtection);
+    const codec = codecFor(group, opts.codec ?? defaultCodec, protection);
     const trace = opts.trace ?? noOpTrace;
     const network = new LocalNetwork(
       opts.payloadLimitBytes !== undefined
@@ -783,7 +914,7 @@ export class Client {
         : {},
     );
     const pid = randomHex(8);
-    return new Client(network, codec, group, pid, trace, group);
+    return new Client(network, codec, group, pid, trace, group, protection);
   }
 
   /**
@@ -960,7 +1091,18 @@ export class Client {
 
     const timeoutAt =
       opts.timeoutAt ?? (this.network.now?.() ?? Date.now()) + 24 * 60 * 60 * 1000;
-    const encodedArgs = this.codec.encode(args);
+    const encodedArgs = await encodeWithCodec(this.codec, args, {
+      promiseId: id,
+      field: "param",
+    });
+    const argsTag = isProtectedCodec(this.codec)
+      ? { "workflow:args": this.codec.fingerprint(args) }
+      : {};
+    const protectedTags = (tags: Record<string, string>): Record<string, string> => {
+      const merged = { ...tags, ...argsTag };
+      this.codec.validateTags?.(merged);
+      return merged;
+    };
 
     if (this.network instanceof LocalNetwork) {
       // Local backend: create the promise directly and dispatch inline.
@@ -969,14 +1111,14 @@ export class Client {
         id,
         timeoutAt,
         param: encodedArgs,
-        tags: {
+        tags: protectedTags({
           "workflow:invoke": name,
           "workflow:fn": name,
           ...(version !== undefined ? { "workflow:fn-version": version } : {}),
           "workflow:target": workerSubject(this.group),
           "workflow:branch": id,
           "workflow:origin": this.origin,
-        },
+        }),
       };
       const createEnv: RequestEnvelope<PromiseCreateData> = {
         kind: "promise.create",
@@ -1002,13 +1144,13 @@ export class Client {
         id,
         timeoutAt,
         param: encodedArgs,
-        tags: {
+        tags: protectedTags({
           "workflow:fn": name,
           ...(version !== undefined ? { "workflow:fn-version": version } : {}),
           "workflow:target": `nats://${workerSubject(this.group)}`,
           "workflow:branch": id,
           "workflow:origin": this.origin,
-        },
+        }),
       };
       const createEnv: RequestEnvelope<PromiseCreateData> = {
         kind: "promise.create",
@@ -1059,7 +1201,12 @@ export class Client {
     } catch (error) {
       if (!(error instanceof WorkflowInputValidationError)) throw error;
       state = "rejected";
-      validationRejection = invalidInputFailureValue(error);
+      validationRejection = await encodeFailureWithCodec(
+        this.codec,
+        error,
+        { promiseId, field: "value", errorKind: "invalid_input" },
+        () => invalidInputFailureValue(error),
+      );
       this.trace.run(promiseId);
       this.trace.reject(promiseId, error);
     }
@@ -1133,9 +1280,7 @@ export class Client {
         if (result.settledByCompensation === true) {
           settledByCompensation = true;
           state = "rejected";
-          value = result.error instanceof Error
-            ? { message: result.error.message }
-            : result.error;
+          value = clientFailureInput(this.codec, result.error);
           break;
         }
         // error; try next attempt.
@@ -1143,9 +1288,7 @@ export class Client {
         const nextDelay = retryPolicy.nextDelayMs(retryAttempt);
         if (nextDelay === null) {
           state = "rejected";
-          value = result.error instanceof Error
-            ? { message: (result.error as Error).message }
-            : result.error;
+          value = clientFailureInput(this.codec, result.error);
           this.trace.reject(promiseId, result.error);
           break;
         }
@@ -1176,7 +1319,7 @@ export class Client {
           const nextDelay = retryPolicy.nextDelayMs(retryAttempt);
           if (nextDelay === null) {
             state = "rejected";
-            value = err instanceof Error ? { message: (err as Error).message } : err;
+            value = clientFailureInput(this.codec, err);
             this.trace.reject(promiseId, err);
             break;
           }
@@ -1184,12 +1327,19 @@ export class Client {
       }
     }
 
-    // Settle the promise.
-    await this.settleLocal(
-      promiseId,
-      state,
-      decodeRejection ?? this.codec.encode(value),
-    );
+    const encodedResult = decodeRejection ?? (state === "resolved"
+      ? await encodeWithCodec(this.codec, value, {
+          promiseId,
+          field: "value",
+          outcome: "resolved",
+        })
+      : await encodeFailureWithCodec(
+          this.codec,
+          value,
+          { promiseId, field: "value", errorKind: "application" },
+          () => this.codec.encode(value),
+        ));
+    await this.settleLocal(promiseId, state, encodedResult);
   }
 
   private async settleLocal(
@@ -1207,10 +1357,16 @@ export class Client {
       await this.network.send(settleEnv);
     } catch (error) {
       if (!(error instanceof PayloadTooLargeError)) return;
+      const failureValue = await encodeFailureWithCodec(
+        this.codec,
+        error,
+        { promiseId, field: "value", errorKind: "payload_too_large" },
+        () => payloadTooLargeFailureValue(error),
+      );
       const failure: PromiseSettleData = {
         id: promiseId,
         state: "rejected",
-        value: payloadTooLargeFailureValue(error),
+        value: failureValue,
       };
       await this.network.send({
         kind: "promise.settle",
