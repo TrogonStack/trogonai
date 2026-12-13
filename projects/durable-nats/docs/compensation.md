@@ -92,6 +92,14 @@ current action outcome. `failure` is `{childId, value}` and `evidence` is a
 bounded opaque string. A failed or unknown action opens a structured
 intervention.
 
+An action child that cannot classify its effect settles rejected with the
+Value header `workflow:compensation-outcome` set to `unknown` and an optional
+`workflow:compensation-evidence` header within the evidence limit. The
+worker that reads the child reports that action as `unknown`; any other
+rejection reports `failed`. A protected origin forbids both headers and
+carries the marker inside the encrypted failure instead, as
+[payload protection](payload-protection.md#value-headers) defines.
+
 A settled action outcome is idempotent by action id and outcome:
 
 | Retry | Result |
