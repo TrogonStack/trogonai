@@ -24,7 +24,8 @@ use rcgen::{
 use tempfile::TempDir;
 use testcontainers_modules::nats::{Nats, NatsServerCmd};
 use testcontainers_modules::testcontainers::{
-    ContainerAsync, ContainerRequest, ImageExt, TestcontainersError, core::IntoContainerPort, runners::AsyncRunner,
+    ContainerAsync, ContainerRequest, Image, ImageExt, TestcontainersError, core::IntoContainerPort,
+    runners::AsyncRunner,
 };
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
@@ -142,7 +143,7 @@ impl TestServer {
 
     async fn reachable(container: ContainerAsync<Nats>, diagnostics: Option<FixtureDiagnostics>) -> Self {
         let host = container.get_host().await.expect("get NATS testcontainer host");
-        let port = published_port(&container).await;
+        let port = published_port(&container, NATS_CLIENT_PORT).await;
         let address = format!("{host}:{port}");
         wait_until_greeted(&address).await;
 
@@ -190,10 +191,10 @@ pub(crate) async fn first_start_gate<T, E>(start: impl std::future::Future<Outpu
 /// Docker reports the published port from its inspect data, which a loaded daemon can still be filling in
 /// when `start` returns, so a lookup right after start can fail with `PortNotExposed`. Retry within the
 /// readiness budget and report the last error.
-async fn published_port(container: &ContainerAsync<Nats>) -> u16 {
+async fn published_port<I: Image>(container: &ContainerAsync<I>, container_port: u16) -> u16 {
     let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
     loop {
-        match container.get_host_port_ipv4(NATS_CLIENT_PORT).await {
+        match container.get_host_port_ipv4(container_port).await {
             Ok(port) => return port,
             Err(error) if tokio::time::Instant::now() >= deadline => {
                 panic!("get NATS testcontainer port: {error}")

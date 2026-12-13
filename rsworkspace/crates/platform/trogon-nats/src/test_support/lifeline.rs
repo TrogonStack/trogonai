@@ -20,11 +20,15 @@ use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio::sync::OnceCell;
 
-use super::{NATS_IMAGE_TAG, failed_start};
+use super::{
+    NATS_IMAGE_TAG, START_ATTEMPTS, START_RETRY_PAUSE, failed_start, is_transient_docker_failure, published_port,
+};
 
 /// Names the lifeline a container is tied to.
 const LABEL: &str = "org.trogonai.test-lifeline";
 const PORT: u16 = 9999;
+/// Seconds the lifeline waits for its process to connect; well past the readiness budget below.
+const ACCEPT_TIMEOUT_SECS: &str = "60";
 const READY: &[u8; 6] = b"ready\n";
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
@@ -67,31 +71,50 @@ pub(super) async fn tie_to_process<I: Image>(
 }
 
 async fn start() -> Lifeline {
-    // The pinned NATS image is already pulled for the brokers and its busybox has `sh` and `nc`. `nc` writes
-    // `ready` to the one client it accepts and then reads until that client goes.
-    let request = GenericImage::new("nats", NATS_IMAGE_TAG)
-        .with_entrypoint("sh")
-        .with_exposed_port(PORT.tcp())
-        .with_cmd(["-c", &format!("echo ready | nc -l -p {PORT}")])
-        .with_host_config_modifier(|host| {
-            host.auto_remove = Some(true);
-            for mapping in host
-                .port_bindings
-                .as_mut()
-                .into_iter()
-                .flat_map(|bindings| bindings.values_mut().flatten().flatten())
-            {
-                mapping.host_ip = Some("127.0.0.1".to_owned());
+    // The pinned NATS image is already pulled for the brokers, and its busybox `nc` accepts one client, then
+    // runs a shell that writes `ready` to it and reads until it goes. `-w` bounds the wait for that client, so a
+    // process that dies before it connects does not leave the lifeline listening.
+    let build = || {
+        GenericImage::new("nats", NATS_IMAGE_TAG)
+            .with_entrypoint("nc")
+            .with_exposed_port(PORT.tcp())
+            .with_cmd([
+                "-w",
+                ACCEPT_TIMEOUT_SECS,
+                "-l",
+                "-p",
+                &PORT.to_string(),
+                "-e",
+                "sh",
+                "-c",
+                "echo ready; exec cat >/dev/null",
+            ])
+            .with_host_config_modifier(|host| {
+                host.auto_remove = Some(true);
+                for mapping in host
+                    .port_bindings
+                    .as_mut()
+                    .into_iter()
+                    .flat_map(|bindings| bindings.values_mut().flatten().flatten())
+                {
+                    mapping.host_ip = Some("127.0.0.1".to_owned());
+                }
+            })
+    };
+    // Retried like the brokers: a loaded CI daemon answers some creates and starts with a server error.
+    let mut attempt = 1;
+    let container = loop {
+        match failed_start::start_or_remove(build(), |request| request.start()).await {
+            Ok(container) => break container,
+            Err(error) if attempt < START_ATTEMPTS && is_transient_docker_failure(&error) => {
+                tokio::time::sleep(START_RETRY_PAUSE * attempt).await;
+                attempt += 1;
             }
-        });
-    let container = failed_start::start_or_remove(request, |request| request.start())
-        .await
-        .expect("start the test process lifeline container");
+            Err(error) => panic!("start the test process lifeline container: {error}"),
+        }
+    };
     let host = container.get_host().await.expect("get lifeline container host");
-    let port = container
-        .get_host_port_ipv4(PORT)
-        .await
-        .expect("get lifeline container port");
+    let port = published_port(&container, PORT).await;
     let connection = tokio::time::timeout(READY_TIMEOUT, async {
         loop {
             if let Some(connection) = connect(&format!("{host}:{port}")).await {
