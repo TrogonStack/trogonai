@@ -29,12 +29,20 @@ import math
 import random
 import time
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Literal
 
-from durable_nats_sdk.codec import JsonCodec
+from durable_nats_sdk.codec import (
+    NO_VALUE,
+    Codec,
+    JsonCodec,
+    ProtectedCodec,
+    decode_with_context,
+    encode_with_context,
+    failure_with_context,
+)
 from durable_nats_sdk.cancellation import (
     CancelCleanup,
     CancelEffect,
@@ -61,11 +69,13 @@ from durable_nats_sdk.errors import (
     NondeterminismError,
     ParentCanceledError,
     PayloadTooLargeError,
+    ProtectionError,
     RetryPolicyMismatchError,
     RunCanceledError,
     StoreUnavailableError,
     SuspendRefusedError,
 )
+from durable_nats_sdk.protection import PayloadProtection
 from durable_nats_sdk.events import (
     DEFAULT_EVENT_QUEUE_CAPACITY,
     DEFAULT_EVENT_SHUTDOWN_TIMEOUT_SECS,
@@ -205,7 +215,7 @@ def _bounded_operation(kind: str) -> str:
 
 
 def _payload_too_large_failure(
-    error: PayloadTooLargeError, codec: JsonCodec
+    error: PayloadTooLargeError, codec: Codec, promise_id: str | None = None
 ) -> Value:
     """Build the small terminal failure a worker settles instead of a value."""
     payload = {
@@ -218,6 +228,18 @@ def _payload_too_large_failure(
         "limit": error.limit,
         "limitKind": error.limit_kind,
     }
+    if getattr(codec, "protected", False):
+        return failure_with_context(
+            codec,
+            {
+                "name": "PayloadTooLarge",
+                "message": payload["message"],
+                "detail": payload,
+            },
+            error_kind=PAYLOAD_TOO_LARGE_CODE,
+            promise_id=promise_id,
+            field="value",
+        )
     encoded = codec.encode(payload)
     return encoded.model_copy(
         update={"headers": {ERROR_HEADER: PAYLOAD_TOO_LARGE_CODE}}
@@ -520,11 +542,24 @@ class Worker:
         optional_capabilities: Iterable[str] | None = None,
         event_observer: OperationalEventObserver | None = None,
         cleanup_timeout: float = 10.0,
+        payload_protection: PayloadProtection | Mapping[str, Any] | None = None,
+        codec: Codec | None = None,
     ) -> None:
         self._network = network
         self._group = group
         self._pid = pid
-        self._codec = JsonCodec()
+        if codec is not None and payload_protection is not None:
+            raise ValueError("pass either codec or payload_protection, not both")
+        if codec is None:
+            if isinstance(payload_protection, Mapping):
+                payload_protection = PayloadProtection.from_mapping(payload_protection)
+            codec = (
+                ProtectedCodec(group, payload_protection)
+                if payload_protection is not None
+                else JsonCodec()
+            )
+        self._codec = codec
+        self._payload_protection = payload_protection
         # name -> {deployment version (None means legacy) -> Callable}
         self._registry: dict[str, dict[str | None, Callable[..., Any]]] = {}
         self._retry_policies: dict[tuple[str, str | None], RetryPolicy] = {}
@@ -534,6 +569,7 @@ class Worker:
         self._generation = 0
         self._stop_event = asyncio.Event()
         self._held_deliveries: set[TaskDelivery] = set()
+        self._parked_tasks: dict[str, str] = {}
         self._subscription: Any | None = None
         self._subscriptions: dict[tuple[str, str], Any] = {}
         self._announced = False
@@ -1640,6 +1676,15 @@ class Worker:
         task_id = execute_msg.task_id
         task_version = execute_msg.task_version
 
+        parked_reason = self._parked_tasks.get(task_id)
+        if parked_reason is not None:
+            logger.error(
+                "worker: task parked task_id=%s reason=%s",
+                task_id,
+                parked_reason,
+            )
+            return
+
         delivery = TaskDelivery(task_id, task_version)
         if delivery in self._held_deliveries:
             logger.debug(
@@ -1665,6 +1710,23 @@ class Worker:
                 )
         finally:
             self._held_deliveries.discard(delivery)
+
+    def _park_task(self, task_id: str, error: ProtectionError) -> None:
+        self._parked_tasks.pop(task_id, None)
+        self._parked_tasks[task_id] = error.reason
+        if len(self._parked_tasks) > _RETRY_SCOPE_CAPACITY:
+            oldest = next(iter(self._parked_tasks))
+            self._parked_tasks.pop(oldest, None)
+
+    async def _park_after_protection_error(
+        self, task_id: str, error: ProtectionError, marker_id: str | None
+    ) -> None:
+        if marker_id is not None:
+            try:
+                await self._close_marker(marker_id)
+            except Exception:
+                pass
+        self._park_task(task_id, error)
 
     async def _observe_heartbeat_notices(
         self,
@@ -1860,6 +1922,14 @@ class Worker:
         *,
         stop_event: asyncio.Event | None = None,
     ) -> None:
+        parked_reason = self._parked_tasks.get(task_id)
+        if parked_reason is not None:
+            logger.error(
+                "worker: task parked task_id=%s reason=%s",
+                task_id,
+                parked_reason,
+            )
+            return
         # 1. Acquire the task
         declaration = self._declaration_wire()
         acquire = TaskAcquireData(
@@ -1956,11 +2026,34 @@ class Worker:
             promise_data = promise_resp.data.get("promise", promise_resp.data)
             promise_tags = promise_data.get("tags", {}) or {}
             param_raw = promise_data.get("param", {})
-            param_value = Value.model_validate(param_raw)
 
             # 4. Decode the param
             try:
-                decoded_param = self._codec.decode(param_value)
+                self._codec.validate_tags(promise_tags)
+                if getattr(self._codec, "protected", False):
+                    decoded_param = self._codec.decode(
+                        param_raw,
+                        promise_id=task_id,
+                        field="param",
+                    )
+                else:
+                    param_value = Value.model_validate(param_raw)
+                    decoded_param = decode_with_context(
+                        self._codec,
+                        param_value,
+                        promise_id=task_id,
+                        field="param",
+                    )
+            except ProtectionError as exc:
+                self._park_task(task_id, exc)
+                logger.error(
+                    "worker: protected param unreadable, parking "
+                    "task_id=%s error=%s reason=%s",
+                    task_id,
+                    type(exc).__name__,
+                    exc.reason,
+                )
+                return
             except Exception:
                 logger.exception("worker: failed to decode param for task_id=%s", task_id)
                 await self._fulfill_reject(
@@ -2015,13 +2108,23 @@ class Worker:
                             retained_policy,
                             policy_id,
                         )
-                        await self._reject_retry_policy_mismatch(
-                            task_id,
-                            acquired_version,
-                            error,
-                            ownership_lost=ownership_lost,
-                            run=run,
-                        )
+                        try:
+                            await self._reject_retry_policy_mismatch(
+                                task_id,
+                                acquired_version,
+                                error,
+                                ownership_lost=ownership_lost,
+                                run=run,
+                            )
+                        except ProtectionError as protection_error:
+                            self._park_task(task_id, protection_error)
+                            logger.error(
+                                "worker: protected failure write refused, parking "
+                                "task_id=%s error=%s reason=%s",
+                                task_id,
+                                type(protection_error).__name__,
+                                protection_error.reason,
+                            )
                         return
             next_marker: int | None = None
             if ref in self._non_idempotent:
@@ -2044,7 +2147,7 @@ class Worker:
                         task_id,
                         acquired_version,
                         INTERRUPTED,
-                        value=interrupted_value(self._codec),
+                        value=interrupted_value(self._codec, task_id),
                         ownership_lost=ownership_lost,
                         run=run,
                     ):
@@ -2104,7 +2207,7 @@ class Worker:
                 self._network,
                 self._codec,
                 marker_id,
-                None,
+            NO_VALUE,
                 tags={MARKER_TAG: INFLIGHT_MARKER},
                 never_expires=True,
             )
@@ -2118,7 +2221,9 @@ class Worker:
 
     async def _close_marker(self, marker_id: str | None) -> None:
         if marker_id is not None:
-            await _settle_promise(self._network, self._codec, marker_id, "resolved", None)
+            await _settle_promise(
+                self._network, self._codec, marker_id, "resolved", NO_VALUE
+            )
 
     async def _execute_attempt(
         self,
@@ -2217,6 +2322,16 @@ class Worker:
                 task_id, version, ownership_lost=ownership_lost, run=run
             )
             return
+        except ProtectionError as exc:
+            await self._park_after_protection_error(task_id, exc, marker_id)
+            logger.error(
+                "worker: protected value unreadable, parking "
+                "task_id=%s error=%s reason=%s",
+                task_id,
+                type(exc).__name__,
+                exc.reason,
+            )
+            return
         except Exception as exc:
             if cancellation.canceled:
                 return
@@ -2228,30 +2343,52 @@ class Worker:
                     exc,
                 )
                 return
-            await self._retry_or_reject(
-                task_id,
-                version,
-                retry_policy,
-                exc,
-                marker_id,
-                retry_attempt=retry_attempt,
-                retry_scope=retry_scope,
-                ownership_lost=ownership_lost,
-                run=run,
-                cancellation=cancellation,
-            )
+            try:
+                await self._retry_or_reject(
+                    task_id,
+                    version,
+                    retry_policy,
+                    exc,
+                    marker_id,
+                    retry_attempt=retry_attempt,
+                    retry_scope=retry_scope,
+                    ownership_lost=ownership_lost,
+                    run=run,
+                    cancellation=cancellation,
+                )
+            except ProtectionError as protection_error:
+                await self._park_after_protection_error(
+                    task_id, protection_error, marker_id
+                )
+                logger.error(
+                    "worker: protected failure write refused, parking "
+                    "task_id=%s error=%s reason=%s",
+                    task_id,
+                    type(protection_error).__name__,
+                    protection_error.reason,
+                )
             return
         if cancellation.canceled:
             return
-        if await self._fulfill_resolve(
-            task_id,
-            version,
-            result,
-            ownership_lost=ownership_lost,
-            run=run,
-            cancellation=cancellation,
-        ):
-            await self._close_marker(marker_id)
+        try:
+            if await self._fulfill_resolve(
+                task_id,
+                version,
+                result,
+                ownership_lost=ownership_lost,
+                run=run,
+                cancellation=cancellation,
+            ):
+                await self._close_marker(marker_id)
+        except ProtectionError as exc:
+            await self._park_after_protection_error(task_id, exc, marker_id)
+            logger.error(
+                "worker: protected result write refused, parking "
+                "task_id=%s error=%s reason=%s",
+                task_id,
+                type(exc).__name__,
+                exc.reason,
+            )
 
     async def _retry_or_reject(
         self,
@@ -2283,7 +2420,7 @@ class Worker:
                 task_id,
                 version,
                 f"{exc.operation} payload too large",
-                value=_payload_too_large_failure(exc, self._codec),
+                value=_payload_too_large_failure(exc, self._codec, task_id),
                 ownership_lost=ownership_lost,
                 run=run,
                 cancellation=cancellation,
@@ -2295,13 +2432,24 @@ class Worker:
         attempt = self._failed_attempts.record_failure(task_id)
         delay = retry_policy.next(attempt)
         if delay is None:
-            logger.error(
-                "worker: function exhausted retries task_id=%s attempt=%d", task_id, attempt, exc_info=exc
-            )
+            if getattr(self._codec, "protected", False):
+                logger.error(
+                    "worker: function exhausted retries task_id=%s attempt=%d",
+                    task_id,
+                    attempt,
+                )
+            else:
+                logger.error(
+                    "worker: function exhausted retries task_id=%s attempt=%d",
+                    task_id,
+                    attempt,
+                    exc_info=exc,
+                )
             if await self._fulfill_reject(
                 task_id,
                 version,
                 str(exc),
+                failure=exc,
                 ownership_lost=ownership_lost,
                 run=run,
                 cancellation=cancellation,
@@ -2314,14 +2462,23 @@ class Worker:
                 failure_class=classify_retry_failure(exc),
                 retry_after=retry_after_ms(delay),
             )
-            logger.warning(
-                "worker: function raised, committing retry in %dms "
-                "task_id=%s attempt=%d: %s",
-                decision.retry_after,
-                task_id,
-                attempt,
-                exc,
-            )
+            if getattr(self._codec, "protected", False):
+                logger.warning(
+                    "worker: function raised, committing retry in %dms "
+                    "task_id=%s attempt=%d",
+                    decision.retry_after,
+                    task_id,
+                    attempt,
+                )
+            else:
+                logger.warning(
+                    "worker: function raised, committing retry in %dms "
+                    "task_id=%s attempt=%d: %s",
+                    decision.retry_after,
+                    task_id,
+                    attempt,
+                    exc,
+                )
             await self._close_marker(marker_id)
             await self._release_task(
                 task_id,
@@ -2332,13 +2489,22 @@ class Worker:
                 cancellation=cancellation,
             )
             return
-        logger.warning(
-            "worker: function raised, retrying in %.2fs task_id=%s attempt=%d: %s",
-            delay,
-            task_id,
-            attempt,
-            exc,
-        )
+        if getattr(self._codec, "protected", False):
+            logger.warning(
+                "worker: function raised, retrying in %.2fs "
+                "task_id=%s attempt=%d",
+                delay,
+                task_id,
+                attempt,
+            )
+        else:
+            logger.warning(
+                "worker: function raised, retrying in %.2fs task_id=%s attempt=%d: %s",
+                delay,
+                task_id,
+                attempt,
+                exc,
+            )
         await self._close_marker(marker_id)
         await asyncio.sleep(delay)
         await self._release_task(
@@ -2366,11 +2532,27 @@ class Worker:
             "expectedPolicyId": error.expected_policy_id,
             "providedPolicyId": error.provided_policy_id,
         }
-        encoded = self._codec.encode(payload)
-        value = encoded.model_copy(
-            update={"headers": {ERROR_HEADER: RETRY_POLICY_MISMATCH_CODE}}
-        )
-        logger.error("worker: %s; rejecting task_id=%s", error, task_id)
+        if getattr(self._codec, "protected", False):
+            value = failure_with_context(
+                self._codec,
+                {
+                    "name": "RetryPolicyMismatch",
+                    "message": str(error),
+                    "detail": payload,
+                },
+                error_kind=RETRY_POLICY_MISMATCH_CODE,
+                promise_id=task_id,
+                field="value",
+            )
+            logger.error(
+                "worker: retry policy mismatch, rejecting task_id=%s", task_id
+            )
+        else:
+            encoded = self._codec.encode(payload)
+            value = encoded.model_copy(
+                update={"headers": {ERROR_HEADER: RETRY_POLICY_MISMATCH_CODE}}
+            )
+            logger.error("worker: %s; rejecting task_id=%s", error, task_id)
         await self._fulfill_reject(
             task_id,
             version,
@@ -2391,7 +2573,17 @@ class Worker:
         cancellation: CancellationState | None = None,
     ) -> bool:
         """Settle the task as resolved; True only for a confirmed outcome."""
-        settle = PromiseSettleData(id=task_id, state="resolved", value=self._codec.encode(value))
+        settle = PromiseSettleData(
+            id=task_id,
+            state="resolved",
+            value=encode_with_context(
+                self._codec,
+                value,
+                promise_id=task_id,
+                field="value",
+                outcome="resolved",
+            ),
+        )
         if await self._fulfill(
             task_id,
             version,
@@ -2408,15 +2600,27 @@ class Worker:
         self,
         task_id: str,
         version: int,
-        reason: str,
+        reason: Any,
         value: Value | None = None,
         *,
+        failure: Any = NO_VALUE,
         ownership_lost: asyncio.Event | None = None,
         run: _HandlerRun | None = None,
         cancellation: CancellationState | None = None,
     ) -> bool:
         """Settle the task as rejected; True only for a confirmed outcome."""
-        encoded = value if value is not None else self._codec.encode(reason)
+        if value is not None:
+            encoded = value
+        elif getattr(self._codec, "protected", False):
+            encoded = failure_with_context(
+                self._codec,
+                reason if failure is NO_VALUE else failure,
+                error_kind="application",
+                promise_id=task_id,
+                field="value",
+            )
+        else:
+            encoded = self._codec.encode(reason)
         settle = PromiseSettleData(id=task_id, state="rejected", value=encoded)
         if await self._fulfill(
             task_id,
@@ -2426,7 +2630,10 @@ class Worker:
             run=run,
             cancellation=cancellation,
         ):
-            logger.info("worker: rejected task_id=%s reason=%s", task_id, reason)
+            if getattr(self._codec, "protected", False):
+                logger.info("worker: rejected task_id=%s", task_id)
+            else:
+                logger.info("worker: rejected task_id=%s reason=%s", task_id, reason)
             return True
         return False
 
@@ -2484,7 +2691,7 @@ class Worker:
                 task_id,
                 version,
                 f"{e.operation} payload too large",
-                value=_payload_too_large_failure(e, self._codec),
+                value=_payload_too_large_failure(e, self._codec, task_id),
                 ownership_lost=ownership_lost,
                 run=run,
                 cancellation=cancellation,

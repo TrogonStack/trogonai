@@ -3,18 +3,43 @@
 The default `JsonCodec` serializes a Python object to JSON, then base64-url
 encodes the bytes (no padding) and stores the result in `Value.data`.
 
-An optional `Encryptor` can be layered on top for at-rest encryption of
-promise param/value payloads.
+`ProtectedCodec` implements the protected payload envelope. It is configured
+per origin and binds every Value to its promise ID and field.
 """
 
 from __future__ import annotations
 
 import base64
 import json
+import traceback
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from typing import Any
 
+from durable_nats_sdk.errors import KeyNotFound, UnsupportedEnvelope
+from durable_nats_sdk.protection import (
+    _aesgcm_class,
+    ERROR_KINDS,
+    ERROR_HEADER,
+    KEY_ALIAS_HEADER,
+    OpenedValue,
+    OriginProtection,
+    PROMISE_FIELDS,
+    PayloadProtection,
+    SIGNAL_FIELD,
+    SealedValue,
+    canonical_decode,
+    canonical_encode,
+    fingerprint_value,
+    open_protected_value,
+    redact_value,
+    seal_protected_value,
+    validate_tags,
+    verify_fingerprint,
+)
 from durable_nats_sdk.wire import Value
+
+NO_VALUE = object()
 
 
 def _b64_encode(raw: bytes) -> str:
@@ -43,13 +68,59 @@ class Encryptor(ABC):
 class Codec(ABC):
     """Abstract codec: Python value <-> wire `Value`."""
 
+    protected = False
+
     @abstractmethod
-    def encode(self, value: Any) -> Value:
+    def encode(
+        self,
+        value: Any,
+        *,
+        promise_id: str | None = None,
+        field: str | None = None,
+        origin: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        outcome: str | None = None,
+        signal_binding: bytes | None = None,
+    ) -> Value:
         """Encode a Python value into a wire `Value`."""
 
     @abstractmethod
-    def decode(self, v: Value) -> Any:
+    def decode(
+        self,
+        value: Value,
+        *,
+        promise_id: str | None = None,
+        field: str | None = None,
+        origin: str | None = None,
+        outcome: str | None = None,
+        signal_binding: bytes | None = None,
+    ) -> Any:
         """Decode a wire `Value` back into a Python value."""
+
+    def encode_failure(
+        self,
+        failure: Any,
+        *,
+        error_kind: str = "application",
+        promise_id: str | None = None,
+        field: str | None = None,
+        origin: str | None = None,
+    ) -> Value:
+        return self.encode(failure, promise_id=promise_id, field=field, origin=origin)
+
+    def fingerprint(self, arguments: Any, *, alias: str | None = None) -> str:
+        from durable_nats_sdk.journal import args_digest
+
+        return args_digest(JsonCodec.canonical_bytes(arguments))
+
+    def verify_fingerprint(self, recorded: str, arguments: Any) -> bool:
+        return recorded == self.fingerprint(arguments)
+
+    def validate_tags(self, tags: Mapping[str, str] | None) -> None:
+        return None
+
+    def redact(self, value: object, *, field: str | None = None) -> dict[str, Any]:
+        return redact_value(value, field_name=field)
 
 
 class JsonCodec(Codec):
@@ -67,16 +138,491 @@ class JsonCodec(Codec):
         """Plaintext JSON with sorted keys, stable for equal values; used for argument digests."""
         return json.dumps(value, separators=(",", ":"), sort_keys=True).encode("utf-8")
 
-    def encode(self, value: Any) -> Value:
+    def encode(
+        self,
+        value: Any,
+        *,
+        promise_id: str | None = None,
+        field: str | None = None,
+        origin: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        outcome: str | None = None,
+        signal_binding: bytes | None = None,
+    ) -> Value:
         raw = json.dumps(value, separators=(",", ":")).encode("utf-8")
         if self._encryptor is not None:
             raw = self._encryptor.encrypt(raw)
-        return Value(data=_b64_encode(raw))
+        return Value(
+            headers=dict(headers) if headers is not None else None,
+            data=_b64_encode(raw),
+        )
 
-    def decode(self, v: Value) -> Any:
-        if v.data is None:
+    def decode(
+        self,
+        value: Value,
+        *,
+        promise_id: str | None = None,
+        field: str | None = None,
+        origin: str | None = None,
+        outcome: str | None = None,
+        signal_binding: bytes | None = None,
+    ) -> Any:
+        if (value.headers or {}).get(KEY_ALIAS_HEADER) is not None:
+            raise UnsupportedEnvelope(
+                "protection_not_configured",
+                origin=origin,
+                field=field,
+                promise_id=promise_id,
+            )
+        if value.data is None:
             return None
-        raw = _b64_decode(v.data)
+        raw = _b64_decode(value.data)
         if self._encryptor is not None:
             raw = self._encryptor.decrypt(raw)
         return json.loads(raw.decode("utf-8"))
+
+
+class ProtectedCodec(Codec):
+    """Codec implementing the protected payload envelope for one origin."""
+
+    protected = True
+
+    def __init__(self, origin: str, protection: PayloadProtection) -> None:
+        if isinstance(protection, Mapping):
+            protection = PayloadProtection.from_mapping(protection)
+        if not isinstance(protection, PayloadProtection):
+            raise TypeError("protection must be a PayloadProtection")
+        _aesgcm_class()
+        self._origin = origin
+        self._protection = protection
+        self._origin_protection: OriginProtection = protection.for_origin(origin)
+
+    @property
+    def origin(self) -> str:
+        return self._origin
+
+    @property
+    def current_alias(self) -> str:
+        return self._origin_protection.current
+
+    @property
+    def failure_stacks(self) -> bool:
+        return self._protection.failure_stacks
+
+    def __repr__(self) -> str:
+        aliases = ", ".join(sorted(self._origin_protection.keys))
+        return f"ProtectedCodec(origin={self._origin!r}, current={self.current_alias!r}, aliases=[{aliases}])"
+
+    __str__ = __repr__
+
+    def _context(
+        self,
+        promise_id: str | None,
+        field: str | None,
+        origin: str | None,
+        signal_binding: bytes | None = None,
+    ) -> tuple[str, str, str]:
+        if not isinstance(promise_id, str) or not promise_id:
+            raise UnsupportedEnvelope(
+                "invalid_value",
+                origin=origin or self._origin,
+                field=field,
+                promise_id=promise_id,
+            )
+        if field == SIGNAL_FIELD:
+            if signal_binding is None:
+                raise UnsupportedEnvelope(
+                    "invalid_field",
+                    origin=origin or self._origin,
+                    field=field,
+                    promise_id=promise_id,
+                )
+        elif field in PROMISE_FIELDS:
+            if signal_binding is not None:
+                raise UnsupportedEnvelope(
+                    "invalid_field",
+                    origin=origin or self._origin,
+                    field=field,
+                    promise_id=promise_id,
+                )
+        else:
+            raise UnsupportedEnvelope(
+                "invalid_field",
+                origin=origin or self._origin,
+                field=field,
+                promise_id=promise_id,
+            )
+        return origin or self._origin, promise_id, field
+
+    def _decode_context(
+        self,
+        promise_id: str | None,
+        field: str | None,
+        origin: str | None,
+    ) -> tuple[str, str, str | None]:
+        if not isinstance(promise_id, str) or not promise_id:
+            raise UnsupportedEnvelope(
+                "invalid_value",
+                origin=origin or self._origin,
+                field=field,
+                promise_id=promise_id,
+            )
+        return origin or self._origin, promise_id, field
+
+    def _current_key(self) -> tuple[str, Any]:
+        alias = self._origin_protection.current
+        entry = self._origin_protection.keys.get(alias)
+        if entry is None or entry.read_only:
+            raise KeyNotFound("key_not_found", alias=alias, origin=self._origin)
+        return alias, entry
+
+    def _write_headers(
+        self,
+        headers: Mapping[str, str] | None,
+        *,
+        field: str,
+        outcome: str | None,
+        alias: str,
+    ) -> dict[str, str]:
+        supplied = dict(headers or {})
+        for name, value in supplied.items():
+            if not isinstance(name, str) or not isinstance(value, str):
+                raise UnsupportedEnvelope(
+                    "invalid_headers", alias=alias, origin=self._origin, field=field
+                )
+            if name == KEY_ALIAS_HEADER:
+                if value != alias:
+                    raise UnsupportedEnvelope(
+                        "forbidden_clear_metadata",
+                        alias=alias,
+                        origin=self._origin,
+                        field=field,
+                    )
+                continue
+            if name == ERROR_HEADER:
+                if value not in ERROR_KINDS:
+                    raise UnsupportedEnvelope(
+                        "forbidden_clear_metadata",
+                        alias=alias,
+                        origin=self._origin,
+                        field=field,
+                    )
+                if field == "param" or outcome == "resolved":
+                    raise UnsupportedEnvelope(
+                        "forbidden_clear_metadata",
+                        alias=alias,
+                        origin=self._origin,
+                        field=field,
+                    )
+                continue
+            raise UnsupportedEnvelope(
+                "forbidden_clear_metadata",
+                alias=alias,
+                origin=self._origin,
+                field=field,
+            )
+        if outcome == "rejected" and ERROR_HEADER not in supplied:
+            raise UnsupportedEnvelope(
+                "forbidden_clear_metadata",
+                alias=alias,
+                origin=self._origin,
+                field=field,
+            )
+        return supplied
+
+    def encode(
+        self,
+        value: Any,
+        *,
+        promise_id: str | None = None,
+        field: str | None = None,
+        origin: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        outcome: str | None = None,
+        signal_binding: bytes | None = None,
+    ) -> Value:
+        origin, promise_id, field = self._context(
+            promise_id, field, origin, signal_binding
+        )
+        alias, entry = self._current_key()
+        extra = self._write_headers(
+            headers, field=field, outcome=outcome, alias=alias
+        )
+        try:
+            plaintext = canonical_encode(value)
+        except (TypeError, ValueError, OverflowError):
+            raise UnsupportedEnvelope(
+                "invalid_plaintext",
+                alias=alias,
+                origin=origin,
+                field=field,
+                promise_id=promise_id,
+            ) from None
+        sealed = seal_protected_value(
+            plaintext=plaintext,
+            origin=origin,
+            promise_id=promise_id,
+            field_name=field,
+            alias=alias,
+            encryption_key=entry.encryption_key,
+            nonce=_random_nonce(),
+            extra_headers=extra,
+            signal_binding=signal_binding,
+        )
+        return sealed.value
+
+    def decode(
+        self,
+        value: Value,
+        *,
+        promise_id: str | None = None,
+        field: str | None = None,
+        origin: str | None = None,
+        outcome: str | None = None,
+        signal_binding: bytes | None = None,
+    ) -> Any:
+        origin, promise_id, field = self._decode_context(
+            promise_id, field, origin
+        )
+        opened = open_protected_value(
+            value,
+            origin=origin,
+            promise_id=promise_id,
+            field_name=field,
+            keyring=self._origin_protection.keys,
+            outcome=outcome,
+            signal_binding=signal_binding,
+        )
+        try:
+            return canonical_decode(opened.plaintext)
+        except (TypeError, ValueError, UnicodeDecodeError, OverflowError):
+            raise UnsupportedEnvelope(
+                "invalid_plaintext",
+                alias=opened.alias,
+                origin=origin,
+                field=field,
+                promise_id=promise_id,
+            ) from None
+
+    def encode_failure(
+        self,
+        failure: Any,
+        *,
+        error_kind: str = "application",
+        promise_id: str | None = None,
+        field: str | None = None,
+        origin: str | None = None,
+    ) -> Value:
+        origin, promise_id, field = self._context(promise_id, field, origin)
+        if error_kind not in ERROR_KINDS:
+            raise UnsupportedEnvelope(
+                "forbidden_clear_metadata",
+                origin=origin,
+                field=field,
+                promise_id=promise_id,
+            )
+        logical = self._failure_object(failure)
+        return self.encode(
+            logical,
+            promise_id=promise_id,
+            field=field,
+            origin=origin,
+            headers={ERROR_HEADER: error_kind},
+            outcome="rejected",
+        )
+
+    def _failure_object(self, failure: Any) -> dict[str, Any]:
+        if isinstance(failure, BaseException):
+            result: dict[str, Any] = {
+                "name": type(failure).__name__,
+                "message": str(failure),
+            }
+            if failure.__cause__ is not None:
+                result["cause"] = self._failure_object(failure.__cause__)
+            if self.failure_stacks:
+                result["stack"] = "".join(
+                    traceback.format_exception(
+                        type(failure), failure, failure.__traceback__
+                    )
+                )
+            return result
+        if isinstance(failure, Mapping):
+            name = failure.get("name")
+            message = failure.get("message")
+            if isinstance(name, str) and isinstance(message, str):
+                result = dict(failure)
+                if "cause" in result:
+                    result["cause"] = self._failure_cause(result["cause"])
+                return result
+            return {
+                "name": type(failure).__name__,
+                "message": str(failure),
+                "detail": failure,
+            }
+        if isinstance(failure, str):
+            return {"name": "Error", "message": failure}
+        result = {"name": type(failure).__name__, "message": str(failure)}
+        try:
+            canonical_encode(failure)
+        except (TypeError, ValueError, OverflowError):
+            pass
+        else:
+            result["detail"] = failure
+        return result
+
+    def _failure_cause(self, cause: Any) -> Any:
+        if isinstance(cause, BaseException):
+            return self._failure_object(cause)
+        return cause
+
+    def fingerprint(self, arguments: Any, *, alias: str | None = None) -> str:
+        current, entry = self._current_key()
+        alias = alias or current
+        entry = self._origin_protection.keys.get(alias)
+        if entry is None:
+            raise KeyNotFound("key_not_found", alias=alias, origin=self._origin)
+        return fingerprint_value(
+            arguments,
+            alias=alias,
+            origin=self._origin,
+            fingerprint_key=entry.fingerprint_key,
+        )
+
+    def verify_fingerprint(self, recorded: str, arguments: Any) -> bool:
+        return verify_fingerprint(
+            recorded,
+            arguments,
+            origin=self._origin,
+            keyring=self._origin_protection.keys,
+        )
+
+    def validate_tags(self, tags: Mapping[str, str] | None) -> None:
+        validate_tags(
+            tags,
+            origin=self._origin,
+            keyring=self._origin_protection.keys,
+        )
+
+    def open(
+        self,
+        value: object,
+        *,
+        promise_id: str,
+        field: str,
+        origin: str | None = None,
+        outcome: str | None = None,
+        signal_binding: bytes | None = None,
+    ) -> OpenedValue:
+        return open_protected_value(
+            value,
+            origin=origin or self._origin,
+            promise_id=promise_id,
+            field_name=field,
+            keyring=self._origin_protection.keys,
+            outcome=outcome,
+            signal_binding=signal_binding,
+        )
+
+    def seal_bytes(
+        self,
+        plaintext: bytes,
+        *,
+        promise_id: str,
+        field: str,
+        nonce: bytes,
+        alias: str | None = None,
+        origin: str | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+        signal_binding: bytes | None = None,
+    ) -> SealedValue:
+        selected = alias or self._origin_protection.current
+        entry = self._origin_protection.keys.get(selected)
+        if entry is None:
+            raise KeyNotFound("key_not_found", alias=selected, origin=self._origin)
+        return seal_protected_value(
+            plaintext=plaintext,
+            origin=origin or self._origin,
+            promise_id=promise_id,
+            field_name=field,
+            alias=selected,
+            encryption_key=entry.encryption_key,
+            nonce=nonce,
+            extra_headers=extra_headers,
+            signal_binding=signal_binding,
+        )
+
+
+def _random_nonce() -> bytes:
+    import os
+
+    return os.urandom(12)
+
+
+def encode_with_context(
+    codec: Codec,
+    value: Any,
+    *,
+    promise_id: str | None = None,
+    field: str | None = None,
+    origin: str | None = None,
+    headers: Mapping[str, str] | None = None,
+    outcome: str | None = None,
+) -> Value:
+    """Encode through a configured codec without breaking legacy codecs."""
+    if getattr(codec, "protected", False):
+        return codec.encode(
+            value,
+            promise_id=promise_id,
+            field=field,
+            origin=origin,
+            headers=headers,
+            outcome=outcome,
+        )
+    encoded = codec.encode(value)
+    if headers:
+        encoded = encoded.model_copy(update={"headers": dict(headers)})
+    return encoded
+
+
+def decode_with_context(
+    codec: Codec,
+    value: Value,
+    *,
+    promise_id: str | None = None,
+    field: str | None = None,
+    origin: str | None = None,
+    outcome: str | None = None,
+) -> Any:
+    """Decode through a configured codec without breaking legacy codecs."""
+    if getattr(codec, "protected", False):
+        return codec.decode(
+            value,
+            promise_id=promise_id,
+            field=field,
+            origin=origin,
+            outcome=outcome,
+        )
+    return codec.decode(value)
+
+
+def failure_with_context(
+    codec: Codec,
+    failure: Any,
+    *,
+    error_kind: str = "application",
+    promise_id: str | None = None,
+    field: str | None = None,
+    origin: str | None = None,
+) -> Value:
+    """Encode a failure using the protected shape when configured."""
+    if getattr(codec, "protected", False):
+        return codec.encode_failure(
+            failure,
+            error_kind=error_kind,
+            promise_id=promise_id,
+            field=field,
+            origin=origin,
+        )
+    if isinstance(failure, BaseException):
+        failure = str(failure)
+    return codec.encode(failure)

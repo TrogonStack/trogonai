@@ -8,7 +8,8 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from durable_nats_sdk.codec import JsonCodec
+from durable_nats_sdk.codec import Codec
+from durable_nats_sdk.errors import UnsupportedEnvelope
 from durable_nats_sdk.network import Network, ServerError
 from durable_nats_sdk.wire import (
     Envelope,
@@ -45,7 +46,7 @@ class Schedules:
         )
     """
 
-    def __init__(self, network: Network, codec: JsonCodec) -> None:
+    def __init__(self, network: Network, codec: Codec) -> None:
         self._network = network
         self._codec = codec
 
@@ -70,6 +71,11 @@ class Schedules:
             promise_param: Optional parameter to encode into the promise.
             promise_tags: Optional tags for the created promise.
         """
+        if getattr(self._codec, "protected", False):
+            raise UnsupportedEnvelope(
+                "schedule_binding_unsupported",
+                origin=getattr(self._codec, "origin", None),
+            )
         encoded_param = self._codec.encode(promise_param) if promise_param is not None else Value()
         timeout = promise_timeout_ms if promise_timeout_ms is not None else 24 * 3600 * 1000
 

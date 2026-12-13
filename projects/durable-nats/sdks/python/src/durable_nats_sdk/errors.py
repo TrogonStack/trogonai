@@ -645,3 +645,61 @@ class ResultWaitTimeoutError(TimeoutError):
         self.promise_id = promise_id
         self.timeout = timeout
         self.first_error = first_error
+
+
+class ProtectionError(Exception):
+    """Base class for redacted payload-protection failures."""
+
+    code = "protection_error"
+
+    def __init__(
+        self,
+        reason: str,
+        *,
+        alias: str | None = None,
+        origin: str | None = None,
+        field: str | None = None,
+        promise_id: str | None = None,
+    ) -> None:
+        self.reason = reason
+        self.alias = alias
+        self.origin = origin
+        self.field = field
+        self.promise_id = promise_id
+        super().__init__(f"{type(self).__name__}: {reason}")
+
+
+class KeyNotFound(ProtectionError):
+    """The configured keyring does not contain the named alias."""
+
+    code = "key_not_found"
+
+
+class AuthenticationFailed(ProtectionError):
+    """Authenticated decryption failed for a protected Value."""
+
+    code = "authentication_failed"
+
+
+class UnsupportedEnvelope(ProtectionError):
+    """A Value is not a supported protected envelope in this context."""
+
+    code = "unsupported_envelope"
+
+
+class ProtectionDependencyError(ProtectionError):
+    """The optional dependency required for payload protection is absent."""
+
+    code = "protection_dependency_missing"
+
+    def __init__(self) -> None:
+        super().__init__("cryptography_unavailable")
+        self.args = (
+            "ProtectionDependencyError: cryptography_unavailable: "
+            "install 'durable-nats-sdk[protection]'",
+        )
+
+
+KeyNotFoundError = KeyNotFound
+AuthenticationFailedError = AuthenticationFailed
+UnsupportedEnvelopeError = UnsupportedEnvelope
