@@ -659,6 +659,43 @@ fn unavailable_proc_filesystem_metadata_refuses_the_native_probe() -> TestResult
     worker_unavailable_proc_filesystem_metadata_refuses_the_native_probe()
 }
 
+pub(in crate::linux) fn worker_unavailable_child_creation_refuses_the_native_probe() -> TestResult {
+    refused_probe(
+        "linux::tests::unavailable_child_creation_refuses_the_native_probe",
+        libc::SYS_clone,
+    )
+}
+
+#[test]
+fn unavailable_child_creation_refuses_the_native_probe() -> TestResult {
+    worker_unavailable_child_creation_refuses_the_native_probe()
+}
+
+pub(in crate::linux) fn worker_hidden_nondumpable_child_refuses_the_native_probe() -> TestResult {
+    isolated(
+        "linux::tests::hidden_nondumpable_child_refuses_the_native_probe",
+        || {
+            assert_eq!(unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) }, 0);
+            // A `/proc` mounted `hidepid=invisible` makes the held child's stat unreadable.
+            assert_eq!(
+                super::nondumpable_child_visible(|_| Err(super::ErrorCode::IdentityUnknown)),
+                Err(super::ErrorCode::KernelPrerequisite)
+            );
+            let children = super::direct_children(super::MAX_CHILDREN)?;
+            assert!(children.children.is_empty() && !children.has_more);
+            super::nondumpable_child_visible(|pid| super::identity(pid).map(drop))?;
+            let children = super::direct_children(super::MAX_CHILDREN)?;
+            assert!(children.children.is_empty() && !children.has_more);
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn hidden_nondumpable_child_refuses_the_native_probe() -> TestResult {
+    worker_hidden_nondumpable_child_refuses_the_native_probe()
+}
+
 pub(in crate::linux) fn worker_unavailable_descriptor_isolation_refuses_the_native_probe() -> TestResult {
     refused_probe(
         "linux::tests::unavailable_descriptor_isolation_refuses_the_native_probe",
@@ -952,6 +989,12 @@ pub(in crate::linux) fn dispatch_worker(name: &str) -> Option<crate::linux::test
         }
         "linux::tests::unavailable_proc_filesystem_metadata_refuses_the_native_probe" => {
             Some(worker_unavailable_proc_filesystem_metadata_refuses_the_native_probe())
+        }
+        "linux::tests::unavailable_child_creation_refuses_the_native_probe" => {
+            Some(worker_unavailable_child_creation_refuses_the_native_probe())
+        }
+        "linux::tests::hidden_nondumpable_child_refuses_the_native_probe" => {
+            Some(worker_hidden_nondumpable_child_refuses_the_native_probe())
         }
         "linux::tests::unavailable_descriptor_isolation_refuses_the_native_probe" => {
             Some(worker_unavailable_descriptor_isolation_refuses_the_native_probe())

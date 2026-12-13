@@ -217,6 +217,43 @@ unsafe fn disposition(signal: i32, handler: libc::sighandler_t) -> Result<(), Er
     Ok(())
 }
 
+/// Held children inherit `PR_SET_DUMPABLE=0` until exec, and their identity is read from
+/// `/proc/{pid}/stat`. When `/proc` is mounted with `hidepid` and this process is neither
+/// in the mount's `gid=` group nor holds `CAP_SYS_PTRACE`, that read fails, so every init
+/// would fail with `IdentityUnknown`. Check it with a live non-dumpable child instead of
+/// parsing mount options, so exemptions the kernel honours are honoured here too.
+fn nondumpable_child_visible(read: impl FnOnce(i32) -> Result<(), ErrorCode>) -> Result<(), ErrorCode> {
+    let parent = unsafe { libc::getpid() };
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        return Err(ErrorCode::KernelPrerequisite);
+    }
+    if pid == 0 {
+        // Only async-signal-safe calls: stay alive, non-dumpable and unexeced until killed.
+        unsafe {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) < 0 || libc::getppid() != parent {
+                libc::_exit(0);
+            }
+            loop {
+                libc::pause();
+            }
+        }
+    }
+    let visible = read(pid);
+    let killed = unsafe { libc::kill(pid, libc::SIGKILL) } == 0;
+    let mut status = 0;
+    let reaped = loop {
+        let result = unsafe { libc::waitpid(pid, &mut status, 0) };
+        if result >= 0 || errno() != libc::EINTR {
+            break result == pid;
+        }
+    };
+    match (visible, killed, reaped) {
+        (Ok(()), true, true) => Ok(()),
+        _ => Err(ErrorCode::KernelPrerequisite),
+    }
+}
+
 pub fn probe() -> Result<(), ErrorCode> {
     unsafe {
         if libc::getpid() <= 1
@@ -244,6 +281,7 @@ pub fn probe() -> Result<(), ErrorCode> {
         if !children.children.is_empty() || children.has_more {
             return Err(ErrorCode::KernelPrerequisite);
         }
+        nondumpable_child_visible(|pid| identity(pid).map(drop))?;
         let own = pidfd(libc::getpid())?;
         signal_pidfd(&own, 0)?;
         // Child descriptor isolation uses the same syscall before any user exec.
