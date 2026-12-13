@@ -4,6 +4,7 @@ is told. No network and no model."""
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -59,3 +60,83 @@ def test_the_native_agent_gets_the_configured_timeout() -> None:
     finally:
         seams.SEAMS.clear()
         seams.SEAMS.update(previous)
+
+
+TRIAL = "click-3769-a1-click-3769-0123abcd"
+
+
+def network(name: str, *subnets: str, project: str | None = None) -> dict:
+    labels = {"com.docker.compose.project": project} if project else {}
+    return {
+        "Name": name,
+        "Labels": labels,
+        "IPAM": {"Config": [{"Subnet": s, "Gateway": "x"} for s in subnets]},
+    }
+
+
+def fake_docker(networks: list[dict]):
+    """A ``subprocess.run`` stand-in answering ``docker network ls`` and
+    ``docker network inspect`` from ``networks``."""
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        if argv[:3] == ["docker", "network", "ls"]:
+            out = "\n".join(n["Name"] for n in networks) + "\n"
+        else:
+            assert argv[:3] == ["docker", "network", "inspect"]
+            out = json.dumps([n for n in networks if n["Name"] in argv[3:]])
+        return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+    return run, calls
+
+
+def test_a_host_ip_inside_a_docker_subnet_is_refused_before_any_trial() -> None:
+    nets = [
+        network("bridge", "172.17.0.0/16"),
+        network("lan-clash", "192.168.0.0/20", "fd00::/64"),
+    ]
+    run, calls = fake_docker(nets)
+    with pytest.raises(SystemExit, match=r"lan-clash \(192\.168\.0\.0/20\)"):
+        bench.check_host_ip("192.168.1.20", bench.docker_networks(run))
+    assert calls[1][:3] == ["docker", "network", "inspect"]
+
+
+def test_a_host_ip_outside_every_docker_subnet_passes(capsys) -> None:
+    run, _ = fake_docker(
+        [network("bridge", "172.17.0.0/16", "fd00::/64"), network("none")]
+    )
+    bench.check_host_ip("100.64.0.7", bench.docker_networks(run))
+    assert capsys.readouterr().err == ""
+
+
+def test_no_networks_skips_inspect() -> None:
+    run, calls = fake_docker([])
+    assert bench.docker_networks(run) == []
+    assert len(calls) == 1
+
+
+def test_leaked_trial_networks_are_listed(capsys) -> None:
+    nets = [
+        network(f"{TRIAL}_default", "192.168.16.0/20", project=TRIAL),
+        network("other_default", "172.18.0.0/16", project="other"),
+    ]
+    bench.check_host_ip("10.0.0.5", nets)
+    err = capsys.readouterr().err
+    assert f"docker network rm {TRIAL}_default" in err
+    assert "other_default" not in err
+    with pytest.raises(SystemExit, match=f"network rm {TRIAL}_default"):
+        bench.check_host_ip("192.168.17.1", nets)
+
+
+def test_a_host_ip_that_is_not_an_address_is_refused() -> None:
+    with pytest.raises(SystemExit, match="not an IP address"):
+        bench.check_host_ip("host.example", [])
+
+
+def test_a_docker_failure_is_a_clear_exit() -> None:
+    def run(argv, **kwargs):
+        raise FileNotFoundError("docker")
+
+    with pytest.raises(SystemExit, match="docker network ls"):
+        bench.docker_networks(run)
