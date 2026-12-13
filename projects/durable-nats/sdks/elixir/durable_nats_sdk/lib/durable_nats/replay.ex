@@ -11,6 +11,18 @@ defmodule DurableNats.Replay.WriteAttemptError do
   end
 end
 
+defmodule DurableNats.Replay.Corrupt do
+  @moduledoc "A protected replay Value could not be authenticated or decoded."
+
+  @enforce_keys [:type, :reason]
+  defstruct [:type, :reason]
+
+  @type t :: %__MODULE__{
+          type: String.t(),
+          reason: atom() | String.t()
+        }
+end
+
 defmodule DurableNats.Replay.ReadOnly do
   @moduledoc """
   Network-level read-only wrapper used by replay.
@@ -73,6 +85,8 @@ defmodule DurableNats.Replay do
       stored children left unconsumed; the error `kind` tells them apart
     * `{:new_effect, call}` - the code made a call past the end of the journal
     * `{:frontier, child_id}` - the code reached a child that is still pending
+    * `{:corrupt, %DurableNats.Replay.Corrupt{}}` - a protected stored Value
+      could not be authenticated or decrypted
   """
 
   alias DurableNats.{
@@ -100,10 +114,10 @@ defmodule DurableNats.Replay do
 
     `reports` holds one `DurableNats.Replay.Report` per replayed run, `counts`
     maps each outcome (`:completed`, `:failed`, `:diverged`, `:new_effect`,
-    `:frontier`) to how many runs ended in it. `truncated` is true when the
-    limit stopped the scan before every pending run was seen, and
-    `safe_to_deploy` is true only for a complete scan with no divergence or new
-    effect.
+    `:frontier`, `:corrupt`) to how many runs ended in it. `truncated` is true
+    when the limit stopped the scan before every pending run was seen, and
+    `safe_to_deploy` is true only for a complete scan with no divergence, new
+    effect, or corrupt protected Value.
     """
 
     @type t :: %__MODULE__{
@@ -112,7 +126,8 @@ defmodule DurableNats.Replay do
             counts: %{atom() => non_neg_integer()},
             safe_to_deploy: boolean(),
             truncated: boolean(),
-            inventory_uncertain: boolean()
+            inventory_uncertain: boolean(),
+            protected: boolean()
           }
 
     defstruct [
@@ -121,7 +136,8 @@ defmodule DurableNats.Replay do
       counts: %{},
       safe_to_deploy: true,
       truncated: false,
-      inventory_uncertain: false
+      inventory_uncertain: false,
+      protected: false
     ]
   end
 
@@ -134,10 +150,16 @@ defmodule DurableNats.Replay do
             | {:diverged, Exception.t()}
             | {:new_effect, map()}
             | {:frontier, String.t()}
+            | {:corrupt, DurableNats.Replay.Corrupt.t()}
 
-    @type t :: %__MODULE__{root_id: String.t(), calls: [map()], outcome: outcome()}
+    @type t :: %__MODULE__{
+            root_id: String.t(),
+            calls: [map()],
+            outcome: outcome(),
+            protected: boolean()
+          }
 
-    defstruct [:root_id, :outcome, calls: []]
+    defstruct [:root_id, :outcome, calls: [], protected: false]
   end
 
   @type source :: Client.t() | (String.t(), map() -> {:ok, map()} | {:error, term()})
@@ -168,7 +190,7 @@ defmodule DurableNats.Replay do
   end
 
   @default_page_size 100
-  @outcomes [:completed, :failed, :diverged, :new_effect, :frontier]
+  @outcomes [:completed, :failed, :diverged, :new_effect, :frontier, :corrupt]
 
   @doc """
   Replays every pending root run of `function` against `registry`.
@@ -208,9 +230,10 @@ defmodule DurableNats.Replay do
          counts: counts,
          safe_to_deploy:
            not truncated and not inventory_uncertain and counts.diverged == 0 and
-             counts.new_effect == 0,
+             counts.new_effect == 0 and counts.corrupt == 0,
          truncated: truncated,
-         inventory_uncertain: inventory_uncertain
+         inventory_uncertain: inventory_uncertain,
+         protected: protected?(client)
        }}
     end
   end
@@ -421,7 +444,7 @@ defmodule DurableNats.Replay do
     case validate_root_tags(client, root) do
       {:error, exception} ->
         Agent.stop(ctx)
-        {:error, exception}
+        protection_failure(client, root.id, [], exception, exception)
 
       :ok ->
         case Codec.decode_args_safe(
@@ -430,7 +453,7 @@ defmodule DurableNats.Replay do
              ) do
           {:error, exception} ->
             Agent.stop(ctx)
-            {:error, decode_error(exception)}
+            protection_failure(client, root.id, [], exception, decode_error(exception))
 
           {:ok, args} ->
             run_with_args(client, root, fun, ctx, args)
@@ -465,12 +488,27 @@ defmodule DurableNats.Replay do
         try do
           check_consumed(ctx, {:done, fun.(ctx, args)})
         rescue
-          e in Halt -> {:halt, e.reason}
-          e in NondeterminismError -> {:diverged, e}
-          e in DurableNats.TransientError -> {:transient, e}
-          e in DurableNats.RequestError -> {:transient, e}
-          e in SuspendError -> {:halt, {:frontier, e.child_id}}
-          e -> check_consumed(ctx, {:error, e})
+          e in Halt ->
+            {:halt, e.reason}
+
+          e in NondeterminismError ->
+            {:diverged, e}
+
+          e in DurableNats.TransientError ->
+            {:transient, e}
+
+          e in DurableNats.RequestError ->
+            {:transient, e}
+
+          e in SuspendError ->
+            {:halt, {:frontier, e.child_id}}
+
+          e ->
+            if protected?(client) and protection_error?(e) do
+              {:error, e}
+            else
+              check_consumed(ctx, {:error, e})
+            end
         end
       end)
       |> Task.await(:infinity)
@@ -483,16 +521,73 @@ defmodule DurableNats.Replay do
       {:transient, e} ->
         {:error, e.reason}
 
-      _ ->
-        case outcome(client, result, root) do
-          {:decode_error, exception} ->
-            {:error, {:decode_error, exception}}
-
-          replay_outcome ->
-            {:ok, %Report{root_id: root.id, calls: calls, outcome: replay_outcome}}
+      {:error, e} ->
+        if protected?(client) and protection_error?(e) do
+          {:ok, corrupt_report(client, root.id, calls, e)}
+        else
+          finish_outcome(client, root, calls, result)
         end
+
+      _ ->
+        finish_outcome(client, root, calls, result)
     end
   end
+
+  defp finish_outcome(client, root, calls, result) do
+    case outcome(client, result, root) do
+      {:corrupt, exception} ->
+        {:ok, corrupt_report(client, root.id, calls, exception)}
+
+      {:decode_error, exception} ->
+        {:error, {:decode_error, exception}}
+
+      replay_outcome ->
+        {:ok,
+         %Report{
+           root_id: root.id,
+           calls: calls,
+           outcome: replay_outcome,
+           protected: protected?(client)
+         }}
+    end
+  end
+
+  defp protection_failure(client, root_id, calls, exception, fallback) do
+    if protected?(client) and protection_error?(exception) do
+      {:ok, corrupt_report(client, root_id, calls, exception)}
+    else
+      {:error, fallback}
+    end
+  end
+
+  defp corrupt_report(client, root_id, calls, exception) do
+    %Report{
+      root_id: root_id,
+      calls: calls,
+      outcome: {:corrupt, corrupt_error(exception)},
+      protected: protected?(client)
+    }
+  end
+
+  defp corrupt_error(exception) do
+    module = exception.__struct__
+    type = module |> Module.split() |> List.last()
+
+    reason =
+      case exception do
+        %{reason: reason} when is_atom(reason) or is_binary(reason) -> reason
+        _ -> :decode_failed
+      end
+
+    %DurableNats.Replay.Corrupt{type: type, reason: reason}
+  end
+
+  defp protected?(client), do: not is_nil(client.payload_protection)
+
+  defp protection_error?(%DurableNats.KeyNotFound{}), do: true
+  defp protection_error?(%DurableNats.AuthenticationFailed{}), do: true
+  defp protection_error?(%DurableNats.UnsupportedEnvelope{}), do: true
+  defp protection_error?(_exception), do: false
 
   defp check_consumed(ctx, result) do
     case Context.unconsumed(ctx) do
@@ -502,17 +597,54 @@ defmodule DurableNats.Replay do
   end
 
   defp outcome(client, {:done, value}, root) do
-    {:ok, matches} = matches_resolved(client, root, value)
-    {:completed, value, matches}
+    case validate_root_settlement(client, root) do
+      :ok ->
+        {:ok, matches} = matches_resolved(client, root, value)
+        {:completed, value, matches}
+
+      {:corrupt, exception} ->
+        {:corrupt, exception}
+    end
   end
 
   defp outcome(client, {:error, e}, root) do
-    {:ok, matches} = matches_rejected(client, root, e)
-    {:failed, e, matches}
+    case validate_root_settlement(client, root) do
+      :ok ->
+        {:ok, matches} = matches_rejected(client, root, e)
+        {:failed, e, matches}
+
+      {:corrupt, exception} ->
+        {:corrupt, exception}
+    end
   end
 
   defp outcome(_client, {:diverged, e}, _root), do: {:diverged, e}
   defp outcome(_client, {:halt, reason}, _root), do: reason
+
+  defp validate_root_settlement(client, root) do
+    cond do
+      not protected?(client) ->
+        :ok
+
+      root.state in ["pending", "rejected_timedout", "rejected_canceled"] ->
+        :ok
+
+      true ->
+        outcome = if root.state == "resolved", do: "resolved", else: "rejected"
+
+        case Codec.decode_safe(
+               root.value,
+               Codec.context_opts(client,
+                 promise_id: root.id,
+                 field: :value,
+                 outcome: outcome
+               )
+             ) do
+          {:ok, _decoded} -> :ok
+          {:error, exception} -> {:corrupt, exception}
+        end
+    end
+  end
 
   defp matches_resolved(client, %{id: id, state: "resolved", value: stored}, value) do
     case Codec.decode_safe(
@@ -532,6 +664,10 @@ defmodule DurableNats.Replay do
 
   defp matches_rejected(_client, %{state: "pending"}, _e), do: {:ok, nil}
   defp matches_rejected(_client, %{state: "resolved"}, _e), do: {:ok, false}
+
+  defp matches_rejected(_client, %{state: state}, _e)
+       when state in ["rejected_timedout", "rejected_canceled"],
+       do: {:ok, false}
 
   defp matches_rejected(client, %{id: id, value: stored}, e) do
     opts = Codec.context_opts(client, promise_id: id, field: :value, outcome: "rejected")
@@ -556,5 +692,181 @@ defmodule DurableNats.Replay do
     value |> Jason.encode!() |> Jason.decode!()
   rescue
     _ -> value
+  end
+end
+
+defimpl Inspect, for: DurableNats.Replay.Corrupt do
+  def inspect(%{type: type, reason: reason}, _opts) do
+    "#DurableNats.Replay.Corrupt<type: #{Kernel.inspect(type)}, reason: #{Kernel.inspect(reason)}>"
+  end
+end
+
+defimpl String.Chars, for: DurableNats.Replay.Corrupt do
+  def to_string(%{type: type, reason: reason}) do
+    Jason.encode!(%{type: type, reason: reason})
+  end
+end
+
+defimpl Jason.Encoder, for: DurableNats.Replay.Corrupt do
+  def encode(%{type: type, reason: reason}, opts) do
+    Jason.Encoder.encode(%{type: type, reason: reason}, opts)
+  end
+end
+
+defmodule DurableNats.Replay.Export do
+  @moduledoc false
+
+  alias DurableNats.Replay.{Corrupt, PendingSummary, Report}
+
+  @redacted %{redacted: true, reason: "protected"}
+
+  def report(%Report{} = report, force_redacted \\ false) do
+    redacted = force_redacted or report.protected
+
+    %{
+      root_id: report.root_id,
+      calls: Enum.map(report.calls, &call(&1, redacted)),
+      outcome: outcome(report.outcome, redacted),
+      protected: redacted
+    }
+  end
+
+  def summary(%PendingSummary{} = summary) do
+    redacted = summary.protected
+
+    %{
+      function: summary.function,
+      reports: Enum.map(summary.reports, &report(&1, redacted)),
+      counts: summary.counts,
+      safe_to_deploy: summary.safe_to_deploy,
+      truncated: summary.truncated,
+      inventory_uncertain: summary.inventory_uncertain,
+      protected: redacted
+    }
+  end
+
+  def json(value), do: value |> json_safe() |> Jason.encode!()
+
+  def json_safe(value) when is_map(value) and not is_struct(value) do
+    Map.new(value, fn {key, item} -> {json_key(key), json_safe(item)} end)
+  end
+
+  def json_safe(%_{} = value) do
+    value |> Map.from_struct() |> json_safe()
+  end
+
+  def json_safe(value) when is_tuple(value) do
+    value |> Tuple.to_list() |> Enum.map(&json_safe/1)
+  end
+
+  def json_safe(value) when is_list(value), do: Enum.map(value, &json_safe/1)
+
+  def json_safe(value)
+      when is_binary(value) or is_number(value) or is_boolean(value) or is_nil(value) or
+             is_atom(value),
+      do: value
+
+  def json_safe(value), do: Kernel.inspect(value)
+
+  defp json_key(key) when is_binary(key) or is_number(key) or is_atom(key), do: key
+  defp json_key(key), do: Kernel.inspect(key)
+
+  defp call(call, true), do: call |> safe_call() |> maybe_redact_outcome()
+  defp call(call, false), do: json_safe(call)
+
+  defp safe_call(call), do: Map.take(call, [:seq, :child_id, :kind, :name])
+
+  defp maybe_redact_outcome(call) do
+    if Map.has_key?(call, :outcome), do: Map.put(call, :outcome, @redacted), else: call
+  end
+
+  defp outcome({:completed, _value, matches}, true),
+    do: %{type: "completed", value: @redacted, matches_stored: matches}
+
+  defp outcome({:failed, _error, matches}, true),
+    do: %{type: "failed", error: @redacted, matches_stored: matches}
+
+  defp outcome({:diverged, error}, true),
+    do: %{type: "diverged", error: stable_error(error)}
+
+  defp outcome({:new_effect, call}, true), do: %{type: "new_effect", call: call(call, true)}
+  defp outcome({:frontier, child_id}, _redacted), do: %{type: "frontier", child_id: child_id}
+
+  defp outcome({:corrupt, %Corrupt{} = corrupt}, _redacted),
+    do: %{type: "corrupt", error: %{type: corrupt.type, reason: corrupt.reason}}
+
+  defp outcome({:completed, value, matches}, false),
+    do: %{type: "completed", value: json_safe(value), matches_stored: matches}
+
+  defp outcome({:failed, error, matches}, false),
+    do: %{type: "failed", error: exception(error), matches_stored: matches}
+
+  defp outcome({:diverged, error}, false),
+    do: %{type: "diverged", error: exception(error)}
+
+  defp outcome({:new_effect, call}, false), do: %{type: "new_effect", call: call(call, false)}
+
+  defp outcome(other, _redacted), do: json_safe(other)
+
+  defp stable_error(exception) do
+    %{
+      type: exception |> exception_type(),
+      reason: exception |> exception_reason()
+    }
+  end
+
+  defp exception(exception) when is_exception(exception) do
+    %{type: exception_type(exception), message: Exception.message(exception)}
+  end
+
+  defp exception(other), do: json_safe(other)
+
+  defp exception_type(exception) do
+    exception.__struct__ |> Module.split() |> List.last()
+  end
+
+  defp exception_reason(%{reason: reason}) when is_atom(reason) or is_binary(reason), do: reason
+  defp exception_reason(%{kind: kind}) when is_atom(kind) or is_binary(kind), do: kind
+  defp exception_reason(_exception), do: "error"
+end
+
+defimpl Inspect, for: DurableNats.Replay.Report do
+  def inspect(report, _opts) do
+    report |> DurableNats.Replay.Export.report() |> Kernel.inspect()
+  end
+end
+
+defimpl String.Chars, for: DurableNats.Replay.Report do
+  def to_string(report),
+    do: report |> DurableNats.Replay.Export.report() |> DurableNats.Replay.Export.json()
+end
+
+defimpl Jason.Encoder, for: DurableNats.Replay.Report do
+  def encode(report, opts) do
+    report
+    |> DurableNats.Replay.Export.report()
+    |> DurableNats.Replay.Export.json_safe()
+    |> Jason.Encoder.encode(opts)
+  end
+end
+
+defimpl Inspect, for: DurableNats.Replay.PendingSummary do
+  def inspect(summary, _opts) do
+    summary |> DurableNats.Replay.Export.summary() |> Kernel.inspect()
+  end
+end
+
+defimpl String.Chars, for: DurableNats.Replay.PendingSummary do
+  def to_string(summary) do
+    summary |> DurableNats.Replay.Export.summary() |> DurableNats.Replay.Export.json()
+  end
+end
+
+defimpl Jason.Encoder, for: DurableNats.Replay.PendingSummary do
+  def encode(summary, opts) do
+    summary
+    |> DurableNats.Replay.Export.summary()
+    |> DurableNats.Replay.Export.json_safe()
+    |> Jason.Encoder.encode(opts)
   end
 end

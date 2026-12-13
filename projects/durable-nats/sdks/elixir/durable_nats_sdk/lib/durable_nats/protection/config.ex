@@ -46,20 +46,18 @@ defmodule DurableNats.Protection.KeyEntry do
   defp decode_key!({:binary, value}, _label) when is_binary(value) and byte_size(value) == 32,
     do: value
 
-  defp decode_key!(value, label) when is_binary(value) do
-    decoded =
-      with true <- Regex.match?(~r/\A[A-Za-z0-9_-]*\z/, value),
-           {:ok, raw} <- Base.url_decode64(value, padding: false),
-           true <- Base.url_encode64(raw, padding: false) == value do
-        raw
-      else
-        _ -> nil
-      end
+  defp decode_key!({:binary, value}, label) when is_binary(value) do
+    raise ArgumentError, "#{label} must be exactly 32 bytes"
+  end
 
-    cond do
-      is_binary(decoded) and byte_size(decoded) == 32 -> decoded
-      byte_size(value) == 32 -> value
-      true -> raise ArgumentError, "#{label} must be 32 bytes or base64url text"
+  defp decode_key!(value, label) when is_binary(value) do
+    with true <- Regex.match?(~r/\A[A-Za-z0-9_-]*\z/, value),
+         {:ok, raw} <- Base.url_decode64(value, padding: false),
+         true <- Base.url_encode64(raw, padding: false) == value,
+         true <- byte_size(raw) == 32 do
+      raw
+    else
+      _ -> raise ArgumentError, "#{label} must be base64url text for exactly 32 bytes"
     end
   end
 

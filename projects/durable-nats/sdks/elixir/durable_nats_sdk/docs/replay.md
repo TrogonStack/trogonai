@@ -47,6 +47,27 @@ clients out of its closure when replay must stay read-only. Replay reports the
 function's return value or exception; it cannot classify an out-of-band side
 effect as a replay write.
 
+## Corrupt protected Values
+
+In a protected origin, replay authenticates and decrypts every stored Value it
+reads. A root param, settled root value, or child value that cannot be
+authenticated or decrypted produces:
+
+```elixir
+{:corrupt, %DurableNats.Replay.Corrupt{type: type, reason: reason}}
+```
+
+`type` is the stable protection error name, such as `"AuthenticationFailed"`
+or `"KeyNotFound"`, and `reason` is its stable reason atom. The corrupt outcome
+contains no plaintext, ciphertext, alias, or raw crypto error. Batch replay
+continues with the next run, increments `counts.corrupt`, and makes
+`safe_to_deploy` false.
+
+Protected reports and summaries keep typed values for the authorized
+in-process caller. `inspect/2`, `to_string/1`, and JSON encoding redact those
+values and any protected failures before rendering. Timeout and cancellation
+lifecycle settlements are not decoded as protected Values.
+
 ## Rules and tests
 
 | Rule | Test |

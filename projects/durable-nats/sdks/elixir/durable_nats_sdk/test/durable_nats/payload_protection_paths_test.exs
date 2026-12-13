@@ -21,14 +21,25 @@ defmodule DurableNats.PayloadProtectionPathsTest do
   @sentinel "PROTECTED-SENTINEL-7f3a9c"
 
   defp key(byte), do: :binary.copy(<<byte>>, 32)
+  defp key_material(byte), do: {:binary, key(byte)}
 
   defp config(current \\ "k2") do
     PayloadProtection.new(%{
       @origin => %{
         "current" => current,
         "keys" => %{
-          "k1" => KeyEntry.new(%{encryptionKey: key(1), fingerprintKey: key(2), readOnly: true}),
-          "k2" => KeyEntry.new(%{encryptionKey: key(3), fingerprintKey: key(4), readOnly: false})
+          "k1" =>
+            KeyEntry.new(%{
+              encryptionKey: key_material(1),
+              fingerprintKey: key_material(2),
+              readOnly: true
+            }),
+          "k2" =>
+            KeyEntry.new(%{
+              encryptionKey: key_material(3),
+              fingerprintKey: key_material(4),
+              readOnly: false
+            })
         }
       }
     })
@@ -263,8 +274,8 @@ defmodule DurableNats.PayloadProtectionPathsTest do
           "current" => "k2",
           "keys" => %{
             "k2" => %{
-              "encryptionKey" => key(9),
-              "fingerprintKey" => key(8),
+              "encryptionKey" => key_material(9),
+              "fingerprintKey" => key_material(8),
               "readOnly" => false
             }
           }
@@ -383,8 +394,8 @@ defmodule DurableNats.PayloadProtectionPathsTest do
           "current" => "k1",
           "keys" => %{
             "k1" => %{
-              "encryptionKey" => key(1),
-              "fingerprintKey" => key(2),
+              "encryptionKey" => key_material(1),
+              "fingerprintKey" => key_material(2),
               "readOnly" => false
             }
           }

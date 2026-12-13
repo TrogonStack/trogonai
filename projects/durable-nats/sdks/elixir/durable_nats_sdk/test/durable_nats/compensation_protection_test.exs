@@ -19,6 +19,7 @@ defmodule DurableNats.CompensationProtectionTest do
   @evidence_max_bytes 2048
 
   defp key(byte), do: :binary.copy(<<byte>>, 32)
+  defp key_material(byte), do: {:binary, key(byte)}
 
   defp protection do
     PayloadProtection.new(%{
@@ -27,8 +28,8 @@ defmodule DurableNats.CompensationProtectionTest do
         "keys" => %{
           "k1" =>
             KeyEntry.new(%{
-              encryptionKey: key(1),
-              fingerprintKey: key(2),
+              encryptionKey: key_material(1),
+              fingerprintKey: key_material(2),
               readOnly: false
             })
         }
@@ -43,8 +44,8 @@ defmodule DurableNats.CompensationProtectionTest do
         "keys" => %{
           "k2" =>
             KeyEntry.new(%{
-              encryptionKey: key(3),
-              fingerprintKey: key(4),
+              encryptionKey: key_material(3),
+              fingerprintKey: key_material(4),
               readOnly: false
             })
         }
