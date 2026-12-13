@@ -2,6 +2,9 @@ use std::fs;
 use std::task::Poll;
 
 use super::*;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use trogonai_harness_host::FileDescriptorLimit as _;
+
 use crate::workspace_files::WorkspaceFileLimits;
 
 struct Temp(PathBuf);
@@ -639,8 +642,14 @@ const LOWERED_LIMIT_CHILD: &str = "TROGONAI_TEST_LOWERED_NOFILE_CHILD";
 /// Returns `true` in the child, which lowers its soft limit to `soft` and runs
 /// the body; the parent waits for the child and fails with it.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        std_env_access,
+        reason = "The child marker is set on this process by its parent test, so it is read from the real environment."
+    )
+)]
 fn in_child_with_descriptor_limit(test: &str, soft: u64) -> bool {
-    use trogonai_harness_host::FileDescriptorLimit as _;
     if std::env::var_os(LOWERED_LIMIT_CHILD).is_some() {
         trogonai_harness_host_native::NativeFileDescriptorLimit::new()
             .raise_to(soft)
