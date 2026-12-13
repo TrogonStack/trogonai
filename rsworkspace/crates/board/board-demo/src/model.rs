@@ -12,19 +12,13 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, Result};
 use axum::Router;
 use axum::extract::State;
-use axum::http::header;
+use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::post;
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::Value;
 
-/// The model id the agent is configured with.
-pub const MODEL: &str = "demo/scripted";
-/// The workspace file the model reads when it can.
-pub const NOTES_FILE: &str = "NOTES.md";
-/// What prefixes a run's nonce in the task text.
-pub const NONCE_PREFIX: &str = "demo-run-";
-/// What prefixes the codename in the notes file.
-pub const CODENAME_LABEL: &str = "codename: ";
+use crate::constants::{CODENAME_LABEL, NONCE_PREFIX, NOTES_FILE};
 
 /// What the model saw over the run, for the demo's report.
 #[derive(Debug, Default, Clone)]
@@ -103,21 +97,116 @@ fn find_token(text: &str, prefix: &str) -> Option<String> {
     (!token.is_empty()).then_some(token)
 }
 
+/// The arguments of the scripted `read_file` call.
+#[derive(Serialize)]
+struct ReadFileArguments<'a> {
+    path: &'a str,
+}
+
+/// The function a streamed tool call names.
+#[derive(Serialize)]
+struct FunctionCall<'a> {
+    name: &'a str,
+    arguments: String,
+}
+
+/// One tool call in a streamed delta.
+#[derive(Serialize)]
+struct ToolCall<'a> {
+    index: u32,
+    id: &'a str,
+    #[serde(rename = "type")]
+    kind: &'a str,
+    function: FunctionCall<'a>,
+}
+
+/// What one streamed chunk adds to the assistant message.
+#[derive(Default, Serialize)]
+struct Delta<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content: Option<&'a str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tool_calls: Vec<ToolCall<'a>>,
+}
+
+/// One choice in a streamed chunk.
+#[derive(Serialize)]
+struct Choice<'a> {
+    index: u32,
+    delta: Delta<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    finish_reason: Option<&'a str>,
+}
+
+/// The token counts the last chunk reports.
+#[derive(Serialize)]
+struct Usage {
+    prompt_tokens: u32,
+    completion_tokens: u32,
+    total_tokens: u32,
+}
+
+/// One chat-completions stream chunk.
+#[derive(Serialize)]
+struct Chunk<'a> {
+    choices: Vec<Choice<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    usage: Option<Usage>,
+}
+
 /// The SSE body of one streamed reply.
-pub fn sse_body(reply: &Reply) -> String {
+pub fn sse_body(reply: &Reply) -> Result<String> {
     let (delta, finish) = match reply {
         Reply::ReadNotes => {
-            let arguments = json!({ "path": NOTES_FILE }).to_string();
-            let call = json!({ "index": 0, "id": "call-read-notes", "type": "function",
-                "function": { "name": "read_file", "arguments": arguments } });
-            (json!({ "role": "assistant", "tool_calls": [call] }), "tool_calls")
+            let arguments = serde_json::to_string(&ReadFileArguments { path: NOTES_FILE })?;
+            let call = ToolCall {
+                index: 0,
+                id: "call-read-notes",
+                kind: "function",
+                function: FunctionCall {
+                    name: "read_file",
+                    arguments,
+                },
+            };
+            let delta = Delta {
+                role: Some("assistant"),
+                tool_calls: vec![call],
+                ..Delta::default()
+            };
+            (delta, "tool_calls")
         }
-        Reply::Answer(text) => (json!({ "role": "assistant", "content": text }), "stop"),
+        Reply::Answer(text) => {
+            let delta = Delta {
+                role: Some("assistant"),
+                content: Some(text),
+                ..Delta::default()
+            };
+            (delta, "stop")
+        }
     };
-    let chunk = json!({ "choices": [{ "index": 0, "delta": delta }] });
-    let end = json!({ "choices": [{ "index": 0, "delta": {}, "finish_reason": finish }],
-        "usage": { "prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2 } });
-    format!("data: {chunk}\n\ndata: {end}\n\ndata: [DONE]\n\n")
+    let chunk = serde_json::to_string(&Chunk {
+        choices: vec![Choice {
+            index: 0,
+            delta,
+            finish_reason: None,
+        }],
+        usage: None,
+    })?;
+    let end = serde_json::to_string(&Chunk {
+        choices: vec![Choice {
+            index: 0,
+            delta: Delta::default(),
+            finish_reason: Some(finish),
+        }],
+        usage: Some(Usage {
+            prompt_tokens: 1,
+            completion_tokens: 1,
+            total_tokens: 2,
+        }),
+    })?;
+    Ok(format!("data: {chunk}\n\ndata: {end}\n\ndata: [DONE]\n\n"))
 }
 
 /// Serve the model on a loopback port. Returns its `/v1` base URL.
@@ -141,7 +230,10 @@ async fn complete(State(seen): State<Arc<Mutex<Seen>>>, body: axum::body::Bytes)
         seen.read_file_offered |= offers_read_file(&request);
         seen.read_file_called |= reply == Reply::ReadNotes;
     }
-    ([(header::CONTENT_TYPE, "text/event-stream")], sse_body(&reply))
+    match sse_body(&reply) {
+        Ok(body) => ([(header::CONTENT_TYPE, "text/event-stream")], body).into_response(),
+        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}")).into_response(),
+    }
 }
 
 #[cfg(test)]

@@ -8,6 +8,7 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
 pub mod board;
+pub mod constants;
 pub mod model;
 pub mod run;
 pub mod seal;

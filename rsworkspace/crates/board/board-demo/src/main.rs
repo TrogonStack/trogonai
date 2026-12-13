@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use board_demo::constants::WORKER_STACK;
 use board_demo::run::{RunSettings, run};
 use clap::Parser;
 
@@ -25,10 +26,10 @@ struct Args {
     keep: bool,
 }
 
-/// The gateway's request futures are deep in debug builds; tokio's default
-/// 2 MiB worker stacks overflow on them.
-const WORKER_STACK: usize = 8 * 1024 * 1024;
-
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(debug_remnants, reason = "the demo reports its failure to the person running it")
+)]
 fn main() -> ExitCode {
     let result = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -45,6 +46,10 @@ fn main() -> ExitCode {
     }
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(debug_remnants, reason = "the demo prints its result for the person running it")
+)]
 async fn main_inner() -> Result<()> {
     let args = Args::parse();
     let bin_dir = match args.bin_dir {

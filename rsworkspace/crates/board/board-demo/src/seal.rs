@@ -10,37 +10,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Result, bail};
-use serde_json::json;
+use serde::Serialize;
+use serde_json::Value;
 
-/// Variables that carry credentials or reach the developer's agents, beyond
-/// those [`SECRET_SUFFIXES`] already catch (`GH_TOKEN`, `AWS_SESSION_TOKEN`, ...).
-const CREDENTIAL_VARS: &[&str] = &[
-    "SSH_AUTH_SOCK",
-    "GIT_ASKPASS",
-    "SSH_ASKPASS",
-    "GIT_CONFIG_GLOBAL",
-    "AWS_ACCESS_KEY_ID",
-    "GPG_AGENT_INFO",
-];
-
-/// Suffixes that mark a variable as a secret.
-const SECRET_SUFFIXES: &[&str] = &["_API_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_KEY"];
-
-/// Files and directories under the real home the agent may not read.
-const CREDENTIAL_PATHS: &[&str] = &[
-    ".ssh",
-    ".config/gh",
-    ".gitconfig",
-    ".git-credentials",
-    ".netrc",
-    ".aws",
-    ".docker",
-    ".gnupg",
-    ".trogonai-agent",
-];
-
-/// The Seatbelt profiler on macOS.
-pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+use crate::constants::{CREDENTIAL_PATHS, CREDENTIAL_VARS, SANDBOX_EXEC, SECRET_SUFFIXES};
 
 /// The environment a sealed child gets: `HOME` and `PATH`, plus `extra`.
 pub fn sealed_env(home: &Path, extra: &[(&str, String)]) -> BTreeMap<String, String> {
@@ -79,7 +52,12 @@ pub fn check_sealed(env: &BTreeMap<String, String>, run_home: &Path, allowed: &[
 pub fn seatbelt_profile(real_home: &Path) -> String {
     let denied: Vec<String> = CREDENTIAL_PATHS
         .iter()
-        .map(|path| format!("(subpath {})", json!(real_home.join(path).display().to_string())))
+        .map(|path| {
+            format!(
+                "(subpath {})",
+                Value::String(real_home.join(path).display().to_string())
+            )
+        })
         .collect();
     format!(
         "(version 1) (allow default) (deny network-outbound) \
@@ -89,16 +67,35 @@ pub fn seatbelt_profile(real_home: &Path) -> String {
     )
 }
 
+/// The command `acp-host` runs as the agent.
+#[derive(Serialize)]
+struct AgentSpec {
+    command: String,
+    args: Vec<String>,
+}
+
 /// The `ACP_HOST_AGENT` spec that starts the agent, under Seatbelt when
 /// `profile` is given.
-pub fn agent_spec(agent: &Path, model: &str, profile: Option<&str>) -> String {
+pub fn agent_spec(agent: &Path, model: &str, profile: Option<&str>) -> Result<String> {
     let agent = agent.display().to_string();
     let spec = match profile {
-        Some(profile) => json!({ "command": SANDBOX_EXEC,
-            "args": ["-p", profile, agent, "acp", "--model", model] }),
-        None => json!({ "command": agent, "args": ["acp", "--model", model] }),
+        Some(profile) => AgentSpec {
+            command: SANDBOX_EXEC.to_owned(),
+            args: vec![
+                "-p".to_owned(),
+                profile.to_owned(),
+                agent,
+                "acp".to_owned(),
+                "--model".to_owned(),
+                model.to_owned(),
+            ],
+        },
+        None => AgentSpec {
+            command: agent,
+            args: vec!["acp".to_owned(), "--model".to_owned(), model.to_owned()],
+        },
     };
-    spec.to_string()
+    Ok(serde_json::to_string(&spec)?)
 }
 
 #[cfg(test)]
