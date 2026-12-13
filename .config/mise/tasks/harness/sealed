@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+#MISE description="Run a harness eval or agent test without your GitHub or SSH credentials"
+#MISE dir="{{cwd}}"
+#MISE raw=true
+"""Run a command without the developer's GitHub or SSH credentials.
+
+Usage:
+    mise run harness:sealed -- [options] -- <command> [args...]
+
+Options:
+    --pass-env NAME    hand this variable to the command (repeatable); the only
+                       way a provider key gets in
+    --settings FILE    trogonai-agent settings.json for the throwaway profile
+    --mcp-config FILE  trogonai-agent mcp.json for the throwaway profile
+    --agent PATH       trogonai-agent that checks the MCP servers (default: the
+                       command itself or the one on PATH)
+
+The command gets a throwaway HOME, an environment built from nothing and no git
+credential helper. The real credential files and agent sockets are masked with
+sandbox-exec (macOS) or bwrap (Linux): ssh finds ~/.ssh through the password
+database, not HOME. The network stays open.
+
+Before the command starts, `gh auth status` and `ssh-add -l` must fail inside,
+and `trogonai-agent mcp list --connect` must report every configured server
+ready.
+
+Exit codes: 2 when the seal cannot be set up, 3 when an MCP server is not
+available, otherwise the command's.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import pwd
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+# Under the real home: everything that can authenticate as the developer.
+CREDENTIALS = (
+    ".ssh",
+    ".gnupg",
+    ".netrc",
+    ".git-credentials",
+    ".git-credential-cache",
+    ".cache/git/credential",
+    ".config/git/credentials",
+    ".config/gh",
+    ".config/hub",
+    ".config/mise/github_tokens.toml",
+    ".npmrc",
+    ".trogonai-agent",
+    "Library/Keychains",
+    "Library/Group Containers/2BUA8C4S2C.com.1password",
+    ".1password",
+)
+# Under /run/user/<uid> on Linux, which also holds the rootless Docker socket.
+RUNTIME_CREDENTIALS = ("bus", "systemd", "keyring", "gcr", "gnupg", "openssh_agent", "ssh-agent.socket")
+REFUSED = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK")
+INHERITED = ("PATH", "LANG", "LC_ALL", "TERM")
+MCP_CHECK_TIMEOUT = 180
+
+
+class SealError(Exception):
+    def __init__(self, message: str, code: int = 2) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def sealed_env(home: Path, passed: list[str]) -> dict[str, str]:
+    seal = dict(
+        HOME=str(home),
+        TMPDIR=str(home / "tmp"),
+        SHELL="/bin/sh",
+        TROGONAI_AGENT_HOME=str(home / ".trogonai-agent"),
+        TROGONAI_AGENT_DISABLE_KEYCHAIN="1",
+        TROGONAI_AGENT_AUTO_UPGRADE="0",
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_CONFIG_GLOBAL=str(home / ".gitconfig"),
+        # An empty helper set from the environment also clears the helpers a
+        # repository's own config names.
+        GIT_CONFIG_COUNT="1",
+        GIT_CONFIG_KEY_0="credential.helper",
+        GIT_CONFIG_VALUE_0="",
+        GIT_TERMINAL_PROMPT="0",
+    )
+    env = {name: os.environ[name] for name in INHERITED if name in os.environ} | seal
+    for name in passed:
+        # git reads more GIT_CONFIG_* variables than the seal sets.
+        if name in REFUSED or name in seal or name.startswith("GIT_CONFIG_"):
+            raise SealError(f"--pass-env {name} would undo the seal")
+        if name not in os.environ:
+            raise SealError(f"--pass-env {name}: not set")
+        env[name] = os.environ[name]
+    return env
+
+
+def private_copy(source: str, target: Path) -> None:
+    # The harness ignores a group-writable settings.json.
+    shutil.copyfile(source, target)
+    target.chmod(0o600)
+
+
+def masked_paths() -> tuple[list[Path], list[Path]]:
+    """The real credential paths that exist, and the agent sockets."""
+    real_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    found = [real_home / name for name in CREDENTIALS]
+    for variable, child in (("GH_CONFIG_DIR", ""), ("XDG_CONFIG_HOME", "gh")):
+        if os.environ.get(variable):
+            found.append(Path(os.environ[variable]) / child)
+    sockets = [Path(os.environ["SSH_AUTH_SOCK"])] if os.environ.get("SSH_AUTH_SOCK") else []
+    # Symlinked dotfiles: mask where they point as well.
+    files = {p for path in found if path.exists() for p in (path, path.resolve())}
+    return sorted(files), sorted({p for s in sockets if s.exists() for p in (s, s.resolve())})
+
+
+def seatbelt(files: list[Path], sockets: list[Path]) -> list[str]:
+    # Seatbelt strings have no \u escapes, so non-ASCII stays as it is.
+    subpaths = [f"(subpath {json.dumps(str(p), ensure_ascii=False)})" for p in [*files, *sockets]]
+    # Where ssh-agent listens, found again without SSH_AUTH_SOCK.
+    agents = [
+        r'(regex #"^/private/tmp/com\.apple\.launchd\.[^/]+/Listeners$")',
+        r'(regex #"/ssh-[^/]+/agent\.[0-9]+$")',
+    ]
+    # Denying a file does not stop a connect to a socket there.
+    connects = " ".join(
+        [f"(remote unix-socket {agent})" for agent in agents]
+        + [f"(remote unix-socket {subpath})" for subpath in subpaths]
+    )
+    profile = "\n".join(
+        [
+            "(version 1)",
+            "(allow default)",
+            f"(deny file-read* file-write* {' '.join([*subpaths, *agents])})",
+            f"(deny network-outbound {connects})",
+            # The keychain is served by a daemon, so masking its files is not enough.
+            '(deny mach-lookup (global-name "com.apple.SecurityServer")'
+            ' (global-name "com.apple.securityd.xpc"))',
+        ]
+    )
+    return ["/usr/bin/sandbox-exec", "-p", profile]
+
+
+def bubblewrap(files: list[Path], sockets: list[Path]) -> list[str]:
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        raise SealError("bwrap is required on Linux to mask the real ~/.ssh")
+    argv = [bwrap, "--die-with-parent", "--dev-bind", "/", "/"]
+    runtime = Path(f"/run/user/{os.getuid()}")
+    present = [runtime / name for name in RUNTIME_CREDENTIALS if (runtime / name).exists()]
+    masked = [*files, *present, *Path("/tmp").glob("ssh-*"), *sockets]
+    emptied: list[Path] = []
+    for path in masked:
+        # A symlink's target is in the list too. A mount point made under an
+        # emptied directory would make it look readable to check_seal.
+        if path.is_symlink() or any(path.is_relative_to(parent) for parent in emptied):
+            continue
+        if path.is_dir():
+            # Without read permission, files are still readable by name, and an
+            # owner can restore it. Other users' /tmp/ssh-* cannot be mounted on.
+            if path.stat().st_uid == os.getuid() or os.access(path, os.X_OK):
+                argv += ["--tmpfs", str(path)]
+                emptied.append(path)
+        else:
+            argv += ["--ro-bind", "/dev/null", str(path)]
+    return argv
+
+
+def wrapper() -> tuple[list[str], list[Path]]:
+    files, sockets = masked_paths()
+    if sys.platform == "darwin":
+        return seatbelt(files, sockets), files
+    return bubblewrap(files, sockets), files
+
+
+def check_seal(prefix: list[str], files: list[Path], env: dict[str, str]) -> None:
+    def status(*argv: str, **extra: str) -> int:
+        return subprocess.run(
+            [*prefix, *argv], env=env | extra, stdin=subprocess.DEVNULL, capture_output=True, timeout=60
+        ).returncode
+
+    if status("true") != 0:
+        raise SealError("the sandbox does not start (is this already inside one?)")
+    if shutil.which("gh", path=env.get("PATH")) and status("gh", "auth", "status") == 0:
+        raise SealError("`gh auth status` succeeds inside the seal")
+    if shutil.which("ssh-add", path=env.get("PATH")):
+        # 1 means an agent answered but holds no key; only 2 means no agent.
+        live = os.environ.get("SSH_AUTH_SOCK")
+        for extra in [{}, {"SSH_AUTH_SOCK": live}] if live else [{}]:
+            if status("ssh-add", "-l", **extra) != 2:
+                raise SealError("`ssh-add -l` reaches an agent inside the seal")
+    for path in files:
+        probe = 'if [ -d "$1" ]; then [ -n "$(ls -A "$1" 2>/dev/null)" ]; else head -c1 "$1" | grep -q .; fi'
+        if status("sh", "-c", probe, "sh", str(path)) == 0:
+            raise SealError(f"{path} is readable inside the seal")
+
+
+def configured_servers(env: dict[str, str]) -> set[str]:
+    """Every enabled server the profile or the workspace's .mcp.json names."""
+    enabled: dict[str, bool] = {}
+    # A profile entry replaces the workspace's of the same name, so it goes last.
+    for path in (Path.cwd() / ".mcp.json", Path(env["TROGONAI_AGENT_HOME"]) / "mcp.json"):
+        if not path.is_file():
+            continue
+        try:
+            document = json.loads(path.read_text())
+            servers = document.get("mcp", document.get("mcpServers", {}))
+            enabled |= {name: entry.get("enabled", True) is not False for name, entry in servers.items()}
+        except (ValueError, AttributeError) as error:
+            raise SealError(f"MCP config {path} cannot be read: {error}", 3) from error
+    return {name for name, on in enabled.items() if on}
+
+
+def check_mcp(prefix: list[str], env: dict[str, str], agent: str | None) -> None:
+    names = configured_servers(env)
+    if not names:
+        print("harness:sealed: no MCP server configured", file=sys.stderr)
+        return
+    if not agent:
+        raise SealError("MCP servers are configured; name the trogonai-agent that checks them with --agent", 3)
+    try:
+        run = subprocess.run(
+            [*prefix, agent, "mcp", "list", "--connect"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=MCP_CHECK_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise SealError(f"`mcp list` took more than {MCP_CHECK_TIMEOUT}s", 3) from error
+    states = dict(re.findall(r"^  (\S+) source=.* status=(\S+)$", run.stdout, re.MULTILINE))
+    bad = {name: states.get(name, "not listed") for name in names if states.get(name) != "ready"}
+    bad |= {name: state for name, state in states.items() if state not in ("ready", "disabled")}
+    if run.returncode != 0 or bad:
+        detail = ", ".join(f"{name}: {state}" for name, state in sorted(bad.items()))
+        raise SealError(f"MCP servers not available ({detail})\n{run.stdout}{run.stderr}", 3)
+    print(f"harness:sealed: MCP servers ready: {', '.join(sorted(names))}", file=sys.stderr)
+
+
+def run_command(argv: list[str], env: dict[str, str]) -> int:
+    child: subprocess.Popen[bytes] | None = None
+    early = False
+
+    # Pass it on, so the command can clean up; subprocess.run would SIGKILL.
+    def forward(*_: object) -> None:
+        nonlocal early
+        if child:
+            child.terminate()
+        else:
+            early = True
+
+    # Before the child exists, so no SIGTERM can leave it running.
+    signal.signal(signal.SIGTERM, forward)
+    child = subprocess.Popen(argv, env=env)
+    try:
+        if early:
+            child.terminate()
+        code = child.wait()
+    except BaseException:
+        child.kill()
+        raise
+    return code if code >= 0 else 128 - code
+
+
+def run(args: argparse.Namespace, command: list[str], home: Path) -> int:
+    env = sealed_env(home, args.pass_env)
+    (home / "tmp").mkdir(mode=0o700)
+    profile = home / ".trogonai-agent"
+    profile.mkdir(mode=0o700)
+    (home / ".gitconfig").write_text("[user]\n\tname = sealed\n\temail = sealed@invalid\n")
+    if args.settings:
+        private_copy(args.settings, profile / "settings.json")
+    if args.mcp_config:
+        private_copy(args.mcp_config, profile / "mcp.json")
+
+    prefix, files = wrapper()
+    check_seal(prefix, files, env)
+    on_path = shutil.which("trogonai-agent", path=env.get("PATH"))
+    itself = command[0] if Path(command[0]).name == "trogonai-agent" else None
+    check_mcp(prefix, env, args.agent or itself or on_path)
+    return run_command([*prefix, *command], env)
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="harness:sealed", usage="%(prog)s [options] -- <command> [args...]")
+    parser.add_argument("--pass-env", action="append", default=[], metavar="NAME")
+    parser.add_argument("--settings", metavar="FILE")
+    parser.add_argument("--mcp-config", metavar="FILE")
+    parser.add_argument("--agent", metavar="PATH")
+    split = argv.index("--") if "--" in argv else len(argv)
+    args = parser.parse_args(argv[:split])
+    command = argv[split + 1 :]
+    if not command:
+        parser.error("name the command after `--`")
+
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    home = None
+    try:
+        home = tempfile.mkdtemp(prefix="sealed-home-")
+        return run(args, command, Path(home).resolve())
+    except SealError as error:
+        print(f"harness:sealed: {error}", file=sys.stderr)
+        return error.code
+    except OSError as error:
+        print(f"harness:sealed: {error}", file=sys.stderr)
+        return 2
+    finally:
+        if home:
+            shutil.rmtree(home, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Check that harness:sealed keeps credentials out and aborts on a missing MCP server"
+set -euo pipefail
+
+python3 "$MISE_PROJECT_ROOT/.config/mise/lib/harness-sealed/test_sealed.py"
