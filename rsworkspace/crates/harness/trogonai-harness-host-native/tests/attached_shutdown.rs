@@ -1,5 +1,6 @@
 //! Native attached-process cleanup must remain cooperative on a single executor.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 use std::cell::Cell;

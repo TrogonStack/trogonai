@@ -1,5 +1,7 @@
 //! Image retention for an accepted prompt that has not committed a history turn.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 #[path = "support/native_image_disk.rs"]
 mod native_image_disk;
 mod support;

@@ -2,6 +2,8 @@
 //! calls it through a running guest, the permission flow gates it, and the
 //! host refuses to start with a role it cannot serve safely.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::path::{Path, PathBuf};

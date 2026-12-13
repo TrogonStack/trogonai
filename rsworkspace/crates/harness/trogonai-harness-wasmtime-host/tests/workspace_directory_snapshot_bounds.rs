@@ -1,5 +1,7 @@
 //! Complete native directory snapshots at the exported workspace boundary.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::fs;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};

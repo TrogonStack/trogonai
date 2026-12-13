@@ -247,6 +247,7 @@ impl McpBrokerHandle {
     /// slots, and owned String and Vec capacities. Reference-count bookkeeping,
     /// allocator overhead, and channel-block overhead are excluded.
     #[must_use]
+    #[expect(clippy::expect_used, reason = "the event byte limits are non-zero constants")]
     pub fn channel(command_capacity: NonZeroUsize, event_capacity: NonZeroUsize) -> (Self, McpBrokerOwner) {
         let (sender, receiver) = mpsc::channel(command_capacity.get());
         (
@@ -278,6 +279,7 @@ impl McpBrokerHandle {
     }
 
     /// Starts a call with a bounded stream owned by the eventual guest handle.
+    #[expect(clippy::expect_used, reason = "the event byte limits are non-zero constants")]
     pub async fn call(
         &self,
         selection: SelectionId,
@@ -307,6 +309,7 @@ impl McpBrokerHandle {
     }
 
     /// Starts a typed feature operation with the same lifecycle rules as a call.
+    #[expect(clippy::expect_used, reason = "the event byte limits are non-zero constants")]
     pub async fn feature(
         &self,
         server: client::ServerId,
@@ -334,6 +337,7 @@ impl McpBrokerHandle {
     }
 
     /// Starts a typed catalog/resource subscription.
+    #[expect(clippy::expect_used, reason = "the event byte limits are non-zero constants")]
     pub async fn watch(
         &self,
         server: client::ServerId,

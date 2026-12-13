@@ -134,9 +134,11 @@ impl NativeProcessSpawn {
                 self.end_the_group(child, captures);
                 return Err(ProcessError::Cancelled);
             }
-            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            if let Some(limit) = limit
+                && deadline.is_some_and(|deadline| Instant::now() >= deadline)
+            {
                 self.end_the_group(child, captures);
-                return Err(ProcessError::Timeout(limit.expect("a deadline has a limit")));
+                return Err(ProcessError::Timeout(limit));
             }
             if let Some(watch) = &watch {
                 let left = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
@@ -413,7 +415,14 @@ impl NativeProcessSpawn {
             if let (Some(input), Some(stdin)) = (feed.take(), child.stdin.take()) {
                 writers.push(writer(stdin, input));
             }
-            errors.push((index, child.stderr.take().expect("a stage's error pipe")));
+            let Some(stderr) = child.stderr.take() else {
+                children.push(child);
+                end_group(&mut children, leader);
+                return Err(ProcessError::SpawnFailed(
+                    "a stage started without its error pipe".to_owned(),
+                ));
+            };
+            errors.push((index, stderr));
             // What the last stage writes is read here; what an earlier stage
             // writes is the next stage's input and never arrives.
             carried = child.stdout.take();

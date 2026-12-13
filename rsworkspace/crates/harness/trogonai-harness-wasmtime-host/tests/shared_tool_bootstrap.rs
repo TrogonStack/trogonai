@@ -1,5 +1,6 @@
 //! Native bootstrap shares compiled code while each host admits its own workspace.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     allow(

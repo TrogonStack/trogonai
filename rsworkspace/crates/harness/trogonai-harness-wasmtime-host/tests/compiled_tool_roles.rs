@@ -1,5 +1,7 @@
 //! Shared compiled tool code retains no session workspace or invocation authority.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::path::Path;

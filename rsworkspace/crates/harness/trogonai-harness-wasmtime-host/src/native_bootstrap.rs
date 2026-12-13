@@ -175,6 +175,10 @@ enum ToolCodeSource {
     Compiled(Arc<CompiledToolRoles>),
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "native settings are loaded whenever a native store is selected"
+)]
 async fn native_host_state_with_tool_code(
     options: NativeBootstrapOptions,
     tool_code: ToolCodeSource,

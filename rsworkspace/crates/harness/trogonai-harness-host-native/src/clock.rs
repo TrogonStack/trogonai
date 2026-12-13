@@ -138,6 +138,10 @@ static ALARMS: Alarms = Alarms {
     changed: Condvar::new(),
 };
 
+#[expect(
+    clippy::expect_used,
+    reason = "without its timer thread no deadline in the process can fire"
+)]
 fn alarms() -> &'static Alarms {
     static RINGER: Once = Once::new();
     RINGER.call_once(|| {

@@ -102,7 +102,7 @@ impl HttpPool {
         if self.deinitialized.swap(true, Ordering::AcqRel) {
             return DestroyDisposition::Destroyed;
         }
-        let requests = self.requests.lock().expect("request mutex");
+        let requests = self.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for request in requests.iter().filter_map(Weak::upgrade) {
             request.abort();
         }
@@ -111,11 +111,13 @@ impl HttpPool {
             .wait_timeout_while(requests, Duration::from_millis(WARM_TEARDOWN_WAIT_MS), |requests| {
                 !requests.is_empty()
             })
-            .expect("request mutex");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let remaining_requests = !requests.is_empty();
         drop(requests);
-        self.inner.lock().expect("pool mutex").agent =
-            build_agent(self.ttl_ms.load(Ordering::Acquire), self.tls_config.as_ref());
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .agent = build_agent(self.ttl_ms.load(Ordering::Acquire), self.tls_config.as_ref());
         self.free_connections.store(0, Ordering::Release);
         if remaining_requests {
             return DestroyDisposition::AbandonedRequests;
@@ -137,7 +139,7 @@ impl HttpPool {
         &'a self,
         request: &Arc<crate::http_agent::RequestCancellation>,
     ) -> RequestFlight<'a> {
-        let mut requests = self.requests.lock().expect("request mutex");
+        let mut requests = self.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if self.deinitialized.load(Ordering::Acquire) {
             request.abort();
         }
@@ -161,7 +163,11 @@ impl HttpPool {
     #[must_use]
     pub fn agent_for(&self, url: &str) -> ureq::Agent {
         self.drain_if_stale(url);
-        self.inner.lock().expect("pool mutex").agent.clone()
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .agent
+            .clone()
     }
 
     /// Spawns the warmer on a detached thread, at most once per pool.
@@ -199,7 +205,12 @@ impl HttpPool {
             let _ = self.ensure_tls_ready();
         }
         let started = now_ms();
-        let agent = self.inner.lock().expect("pool mutex").agent.clone();
+        let agent = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .agent
+            .clone();
         let warm_url = format!(
             "{}://{}:{}/",
             if origin.tls { "https" } else { "http" },
@@ -230,7 +241,12 @@ impl HttpPool {
     }
 
     fn ensure_tls_ready(&self) -> Result<(), ()> {
-        let _ = self.inner.lock().expect("pool mutex").agent.clone();
+        let _ = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .agent
+            .clone();
         Ok(())
     }
 
@@ -248,7 +264,7 @@ impl HttpPool {
         if parse_origin(url).is_none() {
             return;
         }
-        let mut inner = self.inner.lock().expect("pool mutex");
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         inner.agent = build_agent(ttl_ms, self.tls_config.as_ref());
         self.free_connections.store(0, Ordering::Release);
         self.last_activity_ms.store(now, Ordering::Release);
@@ -262,7 +278,11 @@ pub(crate) struct RequestFlight<'a> {
 
 impl Drop for RequestFlight<'_> {
     fn drop(&mut self) {
-        let mut requests = self.pool.requests.lock().expect("request mutex");
+        let mut requests = self
+            .pool
+            .requests
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         requests.retain(|request| !request.ptr_eq(&self.request));
         self.pool.requests_done.notify_all();
     }

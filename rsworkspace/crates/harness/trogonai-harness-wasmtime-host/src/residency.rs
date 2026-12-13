@@ -134,6 +134,10 @@ impl<A: ResidencyAdapter, P> ResidencyOwner<A, P> {
     }
 
     /// The resources currently retained by this owner.
+    #[expect(
+        clippy::expect_used,
+        reason = "the owned state is only taken inside a method that puts it back before returning"
+    )]
     pub fn state(&self) -> ResidencyState {
         match self.owned.as_ref().expect("owned residency state") {
             Owned::Resident { .. } => ResidencyState::Resident,
@@ -143,6 +147,10 @@ impl<A: ResidencyAdapter, P> ResidencyOwner<A, P> {
     }
 
     /// Live resources, when the owner is resident.
+    #[expect(
+        clippy::expect_used,
+        reason = "the owned state is only taken inside a method that puts it back before returning"
+    )]
     pub fn live(&self) -> Option<&A::Live> {
         match self.owned.as_ref().expect("owned residency state") {
             Owned::Resident { live, .. } => Some(live),
@@ -151,6 +159,10 @@ impl<A: ResidencyAdapter, P> ResidencyOwner<A, P> {
     }
 
     /// Exclusive access to the current live runtime.
+    #[expect(
+        clippy::expect_used,
+        reason = "the owned state is only taken inside a method that puts it back before returning"
+    )]
     pub fn live_mut(&mut self) -> Option<&mut A::Live> {
         match self.owned.as_mut().expect("owned residency state") {
             Owned::Resident { live, .. } => Some(live),
@@ -159,6 +171,10 @@ impl<A: ResidencyAdapter, P> ResidencyOwner<A, P> {
     }
 
     /// This owner's retained code handles, if any.
+    #[expect(
+        clippy::expect_used,
+        reason = "the owned state is only taken inside a method that puts it back before returning"
+    )]
     pub fn compiled_code(&self) -> Option<&A::CompiledCode> {
         match self.owned.as_ref().expect("owned residency state") {
             Owned::Resident { code, .. } => Some(code),
@@ -167,6 +183,10 @@ impl<A: ResidencyAdapter, P> ResidencyOwner<A, P> {
     }
 
     /// The durable receipt retained throughout sleep and failed wake attempts.
+    #[expect(
+        clippy::expect_used,
+        reason = "the owned state is only taken inside a method that puts it back before returning"
+    )]
     pub fn suspended(&self) -> Option<&A::Suspended> {
         match self.owned.as_ref().expect("owned residency state") {
             Owned::Resident { .. } => None,
@@ -178,6 +198,10 @@ impl<A: ResidencyAdapter, P> ResidencyOwner<A, P> {
     ///
     /// Successfully recompiled code is cached even if reopening then fails or
     /// is cancelled. Such an owner remains in light sleep for a later retry.
+    #[expect(
+        clippy::expect_used,
+        reason = "the owned state is only taken inside a method that puts it back before returning"
+    )]
     pub async fn wake(&mut self) -> Result<ResidencyState, A::Error> {
         let live = match self.owned.as_mut().expect("owned residency state") {
             Owned::Resident { .. } => return Ok(ResidencyState::Resident),
@@ -209,6 +233,10 @@ impl<A: ResidencyAdapter, P: ResidencyPolicy> ResidencyOwner<A, P> {
     /// adapter must also satisfy its cancellation and retry contract. A
     /// sleeping owner may deepen light sleep without suspending again; waking
     /// remains explicit through [`Self::wake`].
+    #[expect(
+        clippy::expect_used,
+        reason = "the owned state is only taken inside a method that puts it back before returning"
+    )]
     pub async fn consider_sleep(&mut self, context: &P::Context) -> Result<ResidencyState, A::Error> {
         let ResidencyDecision::Suspend(depth) = self.policy.decide(context) else {
             return Ok(self.state());

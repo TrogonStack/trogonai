@@ -194,6 +194,7 @@ impl LockedRevisionedSecretStore {
         }
     }
 
+    #[expect(clippy::expect_used, reason = "a fixed ASCII file name is always a valid leaf")]
     async fn lock(
         &self,
     ) -> Result<trogonai_harness_host::private_state::PrivateFileLock, oauth_store::OauthStoreError> {

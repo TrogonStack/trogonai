@@ -356,6 +356,10 @@ impl PrivateDirHandle for NativePrivateDir {
         }
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "a leaf name with a dot prefix and an ASCII suffix is still a leaf"
+    )]
     async fn create_temp_child(
         &self,
         base: &LeafName,

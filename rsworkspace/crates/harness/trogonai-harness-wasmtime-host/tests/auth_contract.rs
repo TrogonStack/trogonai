@@ -1,5 +1,7 @@
 //! Authentication and credential exposure contract regression tests.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use trogonai_harness_wasmtime_host::{Capability, ComponentProfile, declared_capabilities};
 
 const LEASE: &str = include_str!(concat!(

@@ -1,5 +1,6 @@
 //! The terminal component running through the production native host on a real PTY.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     allow(

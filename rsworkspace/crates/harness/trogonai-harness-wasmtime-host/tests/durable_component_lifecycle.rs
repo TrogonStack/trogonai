@@ -1,5 +1,6 @@
 //! Public built-guest durable lifecycle contract, with the existing real dispatcher.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",

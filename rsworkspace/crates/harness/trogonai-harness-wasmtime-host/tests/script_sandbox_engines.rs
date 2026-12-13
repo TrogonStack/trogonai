@@ -5,6 +5,8 @@
 //! `mise run harness:component-script-sandbox` builds with wasi-sdk, so they are
 //! ignored by default; run them with `--ignored` after building it.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 

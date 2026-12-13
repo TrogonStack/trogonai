@@ -1,5 +1,6 @@
 //! Durable receipts through independent admitted native directory handles.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 use std::path::PathBuf;

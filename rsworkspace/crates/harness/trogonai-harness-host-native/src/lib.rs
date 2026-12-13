@@ -6,6 +6,7 @@
 //!
 //! [`private_state`] is Unix-only.
 
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 #![forbid(unsafe_code)]
 
 pub mod abnormal_exit;

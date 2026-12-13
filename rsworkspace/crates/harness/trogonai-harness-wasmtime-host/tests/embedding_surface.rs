@@ -5,6 +5,8 @@
 //! each other, optional capabilities that stay denied until something grants them, and a
 //! component lifecycle that ends without leaving a store handle behind.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::sync::Arc;

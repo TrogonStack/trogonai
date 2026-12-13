@@ -1,5 +1,7 @@
 //! Host-issued journal grants remain fenced after trusted takeover.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::sync::Arc;
 
 use trogonai_harness_host::journal::{JournalId, JournalStore, JournalStoreError, LoadBounds};

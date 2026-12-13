@@ -1,6 +1,8 @@
 //! Extra CA roots: trusted alongside the bundled public roots, never instead of
 //! them, and a bad file is an error that names it.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 #[path = "support/tls_peer.rs"]
 mod tls_peer;
 

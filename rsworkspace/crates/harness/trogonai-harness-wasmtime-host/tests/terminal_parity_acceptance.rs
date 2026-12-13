@@ -1,5 +1,6 @@
 //! Terminal-profile child execution through the built production guest.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     allow(

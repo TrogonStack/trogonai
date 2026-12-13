@@ -93,7 +93,7 @@ impl Loopback for BoundSocket {
     }
 
     fn expect_state(&self, state: &str) {
-        *self.state.lock().expect("loopback state poisoned") = Some(state.to_owned());
+        *self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(state.to_owned());
     }
 
     async fn catch(&self, budget: Duration, cancel: &CancelToken) -> Result<String, LoopbackError> {
@@ -214,7 +214,12 @@ impl BoundSocket {
         if !target.starts_with(&self.prefix) {
             return None;
         }
-        if let Some(expected) = self.state.lock().expect("loopback state poisoned").as_deref() {
+        if let Some(expected) = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_deref()
+        {
             let query = &target[self.prefix.len()..];
             let carried = query.split('&').find_map(|pair| pair.strip_prefix("state="));
             if carried != Some(expected) {

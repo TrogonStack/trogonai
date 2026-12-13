@@ -1,5 +1,7 @@
 //! Link smoke tests for both top-level trogonai worlds.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use support::required_component;

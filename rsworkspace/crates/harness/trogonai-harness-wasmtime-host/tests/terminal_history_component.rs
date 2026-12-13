@@ -1,5 +1,7 @@
 //! Conversation and instruction acceptance through the built terminal guest.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::collections::VecDeque;

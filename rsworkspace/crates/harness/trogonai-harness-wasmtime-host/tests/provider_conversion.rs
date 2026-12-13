@@ -1,5 +1,7 @@
 //! Serializer-backed provider conversion fixtures.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::time::Duration;
 
 use trogonai_harness_contracts::provider::{

@@ -399,6 +399,10 @@ impl<T> ChargedSlotRegistry<T> {
         Self { closed: false, slots }
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "the channel permits bound how many charged slots can be registered at once"
+    )]
     fn register(&mut self, slot: &Arc<ChargedSlot<T>>) -> bool {
         if self.closed {
             return false;

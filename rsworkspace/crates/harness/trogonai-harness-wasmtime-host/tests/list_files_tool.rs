@@ -1,6 +1,8 @@
 //! Guest-driven coverage for the `list_files` tool component, a
 //! `workspace-read-tool` role built from the read tool's crate.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::fs;

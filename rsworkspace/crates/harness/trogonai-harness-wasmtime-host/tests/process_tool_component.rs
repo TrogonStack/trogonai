@@ -3,6 +3,8 @@
 //! approved command runs and its output reaches the model, a rejected one never
 //! spawns, and startup refuses what it cannot serve safely.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::path::PathBuf;

@@ -5,6 +5,8 @@
 //! `target/components/trogonai-contract-checker.wasm`. They are ignored by
 //! default for that reason; run them with `--ignored` after building both.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::path::PathBuf;
 
 use futures_executor::block_on;
