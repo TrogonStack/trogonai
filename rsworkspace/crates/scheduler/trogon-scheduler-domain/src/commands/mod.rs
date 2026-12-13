@@ -1,6 +1,5 @@
 mod create_schedule;
 pub mod domain;
-mod lifecycle;
 mod pause_schedule;
 mod proto_wire;
 mod remove_schedule;

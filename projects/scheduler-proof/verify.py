@@ -1,4 +1,4 @@
-"""Run the production scheduler lifecycle proofs and their negative controls."""
+"""Verify the original scheduler decision, replay and event serialization."""
 import argparse
 import json
 import os
@@ -8,57 +8,54 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from extract import DECIDE, DOMAIN, ENCODER, EVOLVE, REPO, WIRE, WORKSPACE, extract, mutation, prepare
+from project import project
 from setup import HERE, RUST, check, digest
 
-REPO = HERE.parents[1]
-DOMAIN = REPO / "rsworkspace/crates/scheduler/trogon-scheduler-domain"
-SOURCE = DOMAIN / "src/commands/lifecycle.rs"
 PROPERTIES = HERE / "Properties.lean"
 OUTPUT = HERE / ".evidence"
 RECEIPT = OUTPUT / "result.json"
 THEOREMS = {
     "removedIsDeleted", "deletedStaysDeleted", "deletionSurvivesReplay",
-    "deletedRejectsResume", "removalPreventsResume", "incompleteCanResume", "completedRejectsResume",
-    "missingRejectsResume", "enabledRejectsResume", "pausedIsReachable", "resumedIsEnabled",
+    "deletedRejectsResume", "removalPreventsResume", "incompleteCanResume", "resumedWireBytes",
+    "completedRejectsResume", "missingRejectsResume", "enabledRejectsResume",
+    "pausedIsReachable", "resumedIsEnabled", "pausedReplayWireBytes", "completionMarksDisabledSchedule",
 }
-# Each variant changes one branch in a temporary copy. The last field is a
-# concrete violation that Lean must independently confirm for the variant.
 CONTROLS = {
-    "deletedRejectsResume": (
-        "Lifecycle::Deleted => ResumeDecision::Deleted",
-        "Lifecycle::Deleted => ResumeDecision::EmitResumed",
-        "resume .Deleted none = .ok .EmitResumed",
-    ),
-    "deletedStaysDeleted": (
-        "(Lifecycle::Deleted, _) |",
-        "(Lifecycle::Deleted, Change::Resumed) => Lifecycle::Enabled,\n        (Lifecycle::Deleted, _) |",
-        "evolve .Deleted .Resumed = .ok .Enabled",
-    ),
-    "incompleteCanResume": (
-        "Some(false) | None => ResumeDecision::EmitResumed",
-        "Some(false) | None => ResumeDecision::AlreadyCompleted",
-        "resume .Disabled (some false) = .ok .AlreadyCompleted",
-    ),
+    "acceptDeleted": (DECIDE, "deletedRejectsResume",
+                      'resume id .Deleted none = .append "trogonai.scheduler.schedules.v1.ScheduleResumed" (stringField 1 id)'),
+    "reviveDeleted": (EVOLVE, "deletedStaysDeleted",
+                      "(evolve .Deleted none .Resumed).1 = .Enabled"),
+    "rejectAll": (DECIDE, "incompleteCanResume",
+                  "resume id .Disabled (some false) = .reject .AlreadyCompleted id"),
+    "wrongField": (ENCODER, "incompleteCanResume",
+                   'resume id .Disabled none = .append "trogonai.scheduler.schedules.v1.ScheduleResumed" (stringField 2 id)'),
 }
 
 
 def inputs(tools):
     files = [
-        PROPERTIES, HERE / "setup.py", HERE / "verify.py", HERE / "toolchain.json",
+        PROPERTIES, HERE / "toolchain.json", *sorted(HERE.glob("*.py")),
         REPO / ".config/mise/tasks/verification/scheduler-proof",
-        REPO / "rsworkspace/Cargo.lock", REPO / "rsworkspace/Cargo.toml",
-        DOMAIN / "Cargo.toml", *sorted((DOMAIN / "src").rglob("*.rs")),
+        WORKSPACE / "Cargo.lock", WORKSPACE / "Cargo.toml", WORKSPACE / ".cargo/config.toml",
+        WORKSPACE / "crates/decider/trogon-decider-runtime/src/execution.rs",
+        WORKSPACE / "crates/decider/trogon-decider-nats/src/store.rs",
+        WORKSPACE / "crates/decider/trogon-decider-nats/src/stream_store.rs",
+        WORKSPACE / "crates/scheduler/trogon-scheduler/src/nats.rs",
+        WORKSPACE / "crates/scheduler/trogon-scheduler/src/store/event_store.rs",
+        WORKSPACE / "crates/scheduler/trogon-scheduler/src/mocks/tests.rs",
+        REPO / "proto/trogonai/scheduler/schedules/v1/schedule_resumed.proto",
     ]
-    backend = tools / "backends/lean"
+    for crate in (DOMAIN, WIRE, Path("crates/decider/trogon-decider")):
+        files.append(WORKSPACE / crate / "Cargo.toml")
+        files.extend(sorted((WORKSPACE / crate / "src").rglob("*.rs")))
     return {
         "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip(),
-        "source": str(SOURCE.relative_to(REPO)),
-        "extraction": "rustc library, edition 2024, no Cargo features",
+        "extraction": {"trogon-scheduler-domain": ["default"], "trogonai-proto": ["schedules"]},
         "files_sha256": {str(p.relative_to(REPO)): digest(p) for p in files},
         "tools_sha256": {
-            **{name: digest(tools / name) for name in ("aeneas", "charon", "charon-driver")},
-            "lake-manifest.json": digest(backend / "lake-manifest.json"),
-            "Aeneas.olean": digest(backend / ".lake/build/lib/lean/Aeneas.olean"),
+            "charon": digest(tools / "charon"),
+            "charon-driver": digest(tools / "charon-driver"),
             "lean": digest(Path(shutil.which("lean"))),
         },
         "rustc": subprocess.check_output(["rustup", "run", RUST, "rustc", "-Vv"], text=True),
@@ -66,59 +63,38 @@ def inputs(tools):
     }
 
 
-def run(command, cwd, env, *, expect_failure=False):
-    result = subprocess.run(command, cwd=cwd, env=env, text=True, capture_output=True, timeout=300)
-    if result.returncode != (1 if expect_failure else 0):
-        raise SystemExit(f"Unexpected exit {result.returncode} for {command}\n{result.stdout}{result.stderr}")
-    return result.stdout
-
-
 def audit(messages):
     found = {}
     for message in messages:
-        if message["severity"] != "information":
-            raise SystemExit(f"Unexpected Lean diagnostic: {message}")
-        match = re.fullmatch(r"'Scheduler\.(\w+)' depends on axioms: \[(.*)\]", message["data"])
-        if match:
-            name, axioms = match.groups()
-            found[name] = axioms.split(", ")
-            if set(found[name]) - {"propext", "Classical.choice", "Quot.sound"}:
-                raise SystemExit(f"Unapproved axiom in {name}: {axioms}")
+        match = re.fullmatch(r"'Scheduler\.(\w+)' does not depend on any axioms", message["data"])
+        if message["severity"] != "information" or not match:
+            raise SystemExit(f"Unapproved axiom or unexpected Lean diagnostic: {message}")
+        found[match[1]] = []
     if set(found) != THEOREMS:
         raise SystemExit(f"Unexpected theorem inventory: {sorted(found)}")
     return found
 
 
-def prove(tools, directory, control=None):
-    directory.mkdir()
-    source = SOURCE.read_bytes()
-    if control:
-        old, new, witness = CONTROLS[control]
-        if source.count(old.encode()) != 1:
-            raise SystemExit(f"Update mutation for {control} to match the production source")
-        source = source.replace(old.encode(), new.encode())
-    (directory / "lifecycle.rs").write_bytes(source)
+def prove(directory, domain, wire, control=None):
+    (directory / "Replay.lean").write_text(project(domain, wire))
     shutil.copyfile(PROPERTIES, directory / PROPERTIES.name)
-    backend = tools / "backends/lean/.lake"
-    paths = [directory, backend / "build/lib/lean", *sorted(backend.glob("packages/*/.lake/build/lib/lean"))]
-    env = dict(os.environ, RUSTUP_TOOLCHAIN=RUST, LEAN_PATH=os.pathsep.join(map(str, paths)))
-    run([tools / "charon", "rustc", "--preset=aeneas", "--sysroot", "default",
-         "--dest-file", "lifecycle.llbc", "--", "--edition=2024", "--crate-type=lib",
-         "--crate-name", "lifecycle", "lifecycle.rs"], directory, env)
-    run([tools / "aeneas", "-backend", "lean", "-dest", ".", "-checks",
-         "-warnings-as-errors", "lifecycle.llbc"], directory, env)
-    generated = (directory / "Lifecycle.lean").read_text()
-    if re.search(r"\b(axiom|opaque|sorry)\b", generated):
-        raise SystemExit("Unresolved definition in the extracted lifecycle")
-    lean = ["lean", "-j", "2", "-M", "6144", "-DwarningAsError=true"]
-    run([*lean, "-o", "Lifecycle.olean", "Lifecycle.lean"], directory, env)
-    output = run([*lean, "--json", PROPERTIES.name], directory, env, expect_failure=bool(control))
+    env = dict(os.environ, LEAN_PATH=str(directory))
+
+    def lean(*args, expected=0):
+        proc = subprocess.run(["lean", "-j", "2", "-M", "6144", "-DwarningAsError=true", *args],
+                              cwd=directory, env=env, text=True, capture_output=True, timeout=300)
+        if proc.returncode != expected:
+            raise SystemExit(f"Unexpected Lean exit {proc.returncode}\n{proc.stdout}{proc.stderr}")
+        return proc.stdout
+
+    lean("-o", "Replay.olean", "Replay.lean")
+    output = lean("--json", PROPERTIES.name, expected=1 if control else 0)
     messages = [json.loads(line) for line in output.splitlines()]
     if not control:
         (directory / "lean.jsonl").write_text(output)
         return audit(messages)
 
-    # A translation error or an unrelated proof failure is never a successful control.
+    _, target, witness = CONTROLS[control]
     errors = [m for m in messages if m["severity"] == "error"]
     lines = PROPERTIES.read_text().splitlines()
     if not errors:
@@ -126,26 +102,29 @@ def prove(tools, directory, control=None):
     for error in errors:
         before = lines[:error["pos"]["line"]]
         theorem = next((line.split()[1] for line in reversed(before) if line.startswith("theorem ")), None)
-        if theorem != control or "Tactic `rfl` failed" not in error["data"]:
+        if theorem != target or "Tactic `rfl` failed" not in error["data"]:
             raise SystemExit(f"Unexpected failure for {control}: {error}")
+    binder = " (id : List UInt8)" if "resume id" in witness else ""
     (directory / "Witness.lean").write_text(
-        f"import Lifecycle\nopen Aeneas.Std lifecycle\nexample : {witness} := by rfl\n"
+        f"import Replay\nopen Scheduler\nexample{binder} : {witness} := by rfl\n"
     )
-    run([*lean, "Witness.lean"], directory, env)
-    print(f"Rejected {control}. Confirmed {witness}", flush=True)
+    lean("Witness.lean")
+    print(f"Rejected {control} in {target}. Confirmed {witness}", flush=True)
     return witness
 
 
 def result(identity, axioms, controls, directory):
     return {
-        "schema": 1, "scope": "scheduler.lifecycle", "inputs": identity,
+        "schema": 2, "scope": "scheduler.resume.marshalling", "inputs": identity,
         "assumptions": [
-            "One retained schedule stream, replayed in order from a known lifecycle state",
-            "Wire conversion, completion flag and emitted payloads correspond to the lifecycle inputs and outputs",
-            "The pinned extraction and Lean toolchain faithfully represent the source",
+            "One ordered stream, known lifecycle state and well-formed event cases",
+            "Charon and the reviewed LLBC evaluator preserve the relevant Rust semantics",
+            "UUID rendering yields the supplied 32 bytes and modeled library calls obey their contracts",
+            "Buffa encodes the observed string field using standard protobuf framing",
         ],
         "theorems": axioms, "rejected_variants": controls,
-        "generated_sha256": {name: digest(directory / name) for name in ("Lifecycle.lean", "lifecycle.llbc", "lean.jsonl")},
+        "generated_sha256": {name: digest(directory / name) for name in
+                             ("Replay.lean", "domain.llbc", "wire.llbc", "lean.jsonl")},
     }
 
 
@@ -164,9 +143,39 @@ def validate(identity, directory=OUTPUT):
     print(f"Evidence matches current inputs in {directory}")
 
 
+def verify(tools, root):
+    workspace = root / "rsworkspace"
+    prepare(workspace)
+    domain, wire = root / "domain.llbc", root / "wire.llbc"
+    extract(tools, workspace, DOMAIN, domain)
+    extract(tools, workspace, WIRE, wire)
+    axioms = prove(root, domain, wire)
+    print(f"Lean accepted {len(axioms)} scheduler theorems", flush=True)
+    controls = {}
+    for control, (file, _, _) in CONTROLS.items():
+        directory = root / control
+        directory.mkdir()
+        changed = directory / "mutant.llbc"
+        path = workspace / file
+        if path.is_symlink() or not path.resolve().is_relative_to(workspace):
+            raise SystemExit("Mutation outside disposable workspace")
+        original = path.read_bytes()
+        try:
+            path.write_text(mutation(path, control))
+            if file == ENCODER:
+                extract(tools, workspace, WIRE, changed)
+                controls[control] = prove(directory, domain, changed, control)
+            else:
+                extract(tools, workspace, DOMAIN, changed)
+                controls[control] = prove(directory, changed, wire, control)
+        finally:
+            path.write_bytes(original)
+    return axioms, controls
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="Check local evidence freshness without running Lean")
+    parser.add_argument("--check", action="store_true", help="Check evidence freshness without re-proving")
     args = parser.parse_args()
     tools = check()
     identity = inputs(tools)
@@ -177,15 +186,12 @@ def main():
     RECEIPT.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(dir=OUTPUT) as scratch:
         root = Path(scratch)
-        production = root / "production"
-        axioms = prove(tools, production)
-        print(f"Lean accepted {len(axioms)} scheduler theorems", flush=True)
-        controls = {name: prove(tools, root / name, name) for name in CONTROLS}
+        axioms, controls = verify(tools, root)
         if identity != inputs(tools):
             raise SystemExit("Proof inputs changed while checking")
-        report = result(identity, axioms, controls, production)
+        report = result(identity, axioms, controls, root)
         for name in report["generated_sha256"]:
-            (production / name).replace(OUTPUT / name)
+            (root / name).replace(OUTPUT / name)
         tmp = root / RECEIPT.name
         tmp.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
         tmp.replace(RECEIPT)

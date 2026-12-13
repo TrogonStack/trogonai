@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 import platform
-import re
 import shutil
 import subprocess
 import tarfile
@@ -24,15 +23,11 @@ def digest(path):
 
 
 def check(root=ROOT):
-    backend = root / "backends/lean"
-    for module in ("Aeneas", "AeneasMeta"):
-        path = backend / f".lake/build/lib/lean/{module}.olean"
-        if not path.is_file():
-            raise SystemExit(f"Missing {path}. Run setup.py first.")
+    for tool in ("charon", "charon-driver"):
+        if not os.access(root / tool, os.X_OK):
+            raise SystemExit(f"Missing {tool}. Run setup.py first.")
     for command, expected in (
         (["lean", "--version"], f"version {PIN['lean_version']},"),
-        (["lake", "--version"], f"Lean version {PIN['lean_version']}"),
-        ([root / "aeneas", "-version"], f"aeneas {PIN['release']}"),
         ([root / "charon", "version"], PIN["charon_revision"]),
     ):
         actual = subprocess.check_output(command, text=True, stderr=subprocess.STDOUT).strip()
@@ -66,17 +61,7 @@ def install():
     with tempfile.TemporaryDirectory(dir=ROOT.parent) as tmp:
         scratch = Path(tmp)
         stage = scratch / "aeneas"
-        backend = stage / "backends/lean"
         unpack(assets["bundle"], stage, scratch)
-        imports = set()
-        for source in backend.rglob("*.lean"):
-            if ".lake" not in source.parts:
-                imports.update(re.findall(r"\bimport\s+(Mathlib\.[\w.]+)", source.read_text()))
-        if not imports:
-            raise SystemExit("No Mathlib imports found in backend")
-        subprocess.run(["lake", "exe", "cache", "get", *sorted(imports)], cwd=backend, check=True)
-        unpack(assets["backend_cache"], backend / ".lake/build", scratch)
-        subprocess.run(["lake", "build", "Aeneas", "AeneasMeta"], cwd=backend, check=True)
         check(stage).rename(ROOT)
 
 

@@ -1,6 +1,5 @@
 use buffa::{EnumValue, MessageField};
 use trogon_decider::testing::TestCase;
-use trogonai_proto::scheduler::schedules::state_v1;
 
 use super::*;
 use crate::CreateSchedule;

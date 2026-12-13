@@ -1,68 +1,99 @@
-import Lifecycle
-
-open Aeneas.Std lifecycle
+import Replay
 
 namespace Scheduler
 
--- Fold the extracted Rust transition, preserving failure and divergence.
-def replay (initial : Lifecycle) : List Change → Result Lifecycle
-  | [] => .ok initial
-  | event :: rest => Aeneas.Std.bind (evolve initial event) fun next => replay next rest
+def replay (s : Status × Option Bool) (events : List Change) : Status × Option Bool :=
+  events.foldl (fun state event => evolve state.1 state.2 event) s
 
-theorem removedIsDeleted (initial : Lifecycle) :
-    evolve initial .Removed = .ok .Deleted := by
-  cases initial <;> rfl
+theorem removedIsDeleted (s : Status) (c : Option Bool) :
+    evolve s c .Removed = (.Deleted, c) := by
+  cases s <;> cases c with
+  | none => rfl
+  | some b => cases b <;> rfl
 
-theorem deletedStaysDeleted (event : Change) :
-    evolve .Deleted event = .ok .Deleted := by
-  cases event <;> rfl
+theorem deletedStaysDeleted (c : Option Bool) (event : Change) :
+    (evolve .Deleted c event).1 = .Deleted := by
+  cases c with
+  | none => cases event <;> rfl
+  | some b => cases b <;> cases event <;> rfl
 
-theorem deletionSurvivesReplay (initial : Lifecycle) (suffix : List Change) :
-    replay initial (.Removed :: suffix) = .ok .Deleted := by
-  rw [replay, removedIsDeleted, bind_ok]
-  induction suffix with
+theorem deletionSurvivesReplay (c : Option Bool) (suffix : List Change) :
+    (replay (.Deleted, c) suffix).1 = .Deleted := by
+  induction suffix generalizing c with
   | nil => rfl
   | cons event rest ih =>
-    rw [replay, deletedStaysDeleted, bind_ok]
-    exact ih
+    change (replay ((evolve .Deleted c event).1, (evolve .Deleted c event).2) rest).1 = .Deleted
+    rw [deletedStaysDeleted]
+    exact ih _
 
-theorem deletedRejectsResume (completed : Option Bool) :
-    resume .Deleted completed = .ok .Deleted := by
-  rfl
+theorem deletedRejectsResume (id : List UInt8) (c : Option Bool) :
+    resume id .Deleted c = .reject .ScheduleDeleted id := by
+  cases c with
+  | none => rfl
+  | some b => cases b <;> rfl
 
-theorem removalPreventsResume (initial : Lifecycle) (suffix : List Change) (completed : Option Bool) :
-    Aeneas.Std.bind (replay initial (.Removed :: suffix)) (fun state => resume state completed) =
-      .ok .Deleted := by
-  rw [deletionSurvivesReplay, bind_ok, deletedRejectsResume]
+theorem removalPreventsResume (id : List UInt8) (s : Status) (c : Option Bool) (suffix : List Change) :
+    let final := replay (s, c) (.Removed :: suffix)
+    resume id final.1 final.2 = .reject .ScheduleDeleted id := by
+  change resume id (replay (evolve s c .Removed) suffix).1
+    (replay (evolve s c .Removed) suffix).2 = _
+  rw [removedIsDeleted, deletionSurvivesReplay, deletedRejectsResume]
 
-theorem incompleteCanResume (completed : Option Bool) (h : completed ≠ some true) :
-    resume .Disabled completed = .ok .EmitResumed := by
-  cases completed with
+theorem incompleteCanResume (id : List UInt8) (c : Option Bool) (h : c ≠ some true) :
+    resume id .Disabled c =
+      .append "trogonai.scheduler.schedules.v1.ScheduleResumed" (stringField 1 id) := by
+  cases c with
   | none => rfl
   | some b =>
     cases b with
     | false => rfl
     | true => exact False.elim (h rfl)
 
-theorem completedRejectsResume :
-    resume .Disabled (some true) = .ok .AlreadyCompleted := by
+theorem resumedWireBytes (id : List UInt8) (width : id.length = 32)
+    (c : Option Bool) (h : c ≠ some true) :
+    resume id .Disabled c =
+      .append "trogonai.scheduler.schedules.v1.ScheduleResumed" (0x0a :: 0x20 :: id) := by
+  rw [incompleteCanResume id c h, stringField, width]
   rfl
 
-theorem missingRejectsResume (completed : Option Bool) :
-    resume .Missing completed = .ok .NotFound := by
+theorem completedRejectsResume (id : List UInt8) :
+    resume id .Disabled (some true) = .reject .AlreadyCompleted id := by
   rfl
 
-theorem enabledRejectsResume (completed : Option Bool) :
-    resume .Enabled completed = .ok .AlreadyActive := by
-  rfl
+theorem missingRejectsResume (id : List UInt8) (c : Option Bool) :
+    resume id .Missing c = .reject .ScheduleNotFound id := by
+  cases c with
+  | none => rfl
+  | some b => cases b <;> rfl
+
+theorem enabledRejectsResume (id : List UInt8) (c : Option Bool) :
+    resume id .Enabled c = .reject .AlreadyActive id := by
+  cases c with
+  | none => rfl
+  | some b => cases b <;> rfl
 
 theorem pausedIsReachable :
-    replay .Missing [.CreatedEnabled, .Paused] = .ok .Disabled := by
-  simp [replay, evolve]
-
-theorem resumedIsEnabled :
-    evolve .Disabled .Resumed = .ok .Enabled := by
+    replay (.Missing, none) [.CreatedEnabled, .Paused] = (.Disabled, none) := by
   rfl
+
+theorem pausedReplayWireBytes (id : List UInt8) (width : id.length = 32) :
+    let final := replay (.Missing, none) [.CreatedEnabled, .Paused]
+    resume id final.1 final.2 =
+      .append "trogonai.scheduler.schedules.v1.ScheduleResumed" (0x0a :: 0x20 :: id) := by
+  rw [pausedIsReachable]
+  exact resumedWireBytes id width none (by decide)
+
+theorem completionMarksDisabledSchedule (c : Option Bool) :
+    evolve .Disabled c .Completed = (.Disabled, some true) := by
+  cases c with
+  | none => rfl
+  | some b => cases b <;> rfl
+
+theorem resumedIsEnabled (c : Option Bool) :
+    evolve .Disabled c .Resumed = (.Enabled, c) := by
+  cases c with
+  | none => rfl
+  | some b => cases b <;> rfl
 
 #print axioms removedIsDeleted
 #print axioms deletedStaysDeleted
@@ -70,10 +101,13 @@ theorem resumedIsEnabled :
 #print axioms deletedRejectsResume
 #print axioms removalPreventsResume
 #print axioms incompleteCanResume
+#print axioms resumedWireBytes
 #print axioms completedRejectsResume
 #print axioms missingRejectsResume
 #print axioms enabledRejectsResume
 #print axioms pausedIsReachable
+#print axioms pausedReplayWireBytes
+#print axioms completionMarksDisabledSchedule
 #print axioms resumedIsEnabled
 
 end Scheduler

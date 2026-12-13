@@ -1,26 +1,23 @@
 # Prepare the scheduler proof tools
 
-Use Git, Rustup and mise. The project pins Python and the proof task pins Lean
-with its matching Lake. Run from the repository root on Apple silicon or
-x86-64 Linux.
+Use Git, Rustup and mise on Apple silicon or x86-64 Linux. From the
+repository root, run
 
 ```sh
 mise exec github:leanprover/lean4@4.35.0-rc4 -- python3 projects/scheduler-proof/setup.py
 mise exec github:leanprover/lean4@4.35.0-rc4 -- python3 projects/scheduler-proof/setup.py --check
 ```
 
-Setup installs the pinned nightly Rust toolchain and compiler components.
-It verifies the Aeneas release bundle and Lean backend cache against
-[toolchain.json](toolchain.json) before extraction. Lake downloads the
-dependencies and builds the backend. The result lives in
-`projects/scheduler-proof/.tools/aeneas`. Later runs check the installation
-and leave it in place.
+Setup installs the pinned nightly Rust compiler and components. It checks
+the archive's SHA-256 against [toolchain.json](toolchain.json) before
+unpacking the Aeneas release into `projects/scheduler-proof/.tools/aeneas`.
+The proof uses Charon and its driver from that bundle and Lean from mise.
+Later runs check the existing installation.
 
-To reuse a trusted installation, export `AENEAS_DIR` before running setup
-and verification. Point it to the directory containing `aeneas`, `charon`,
-`charon-driver` and `backends/lean` with its compiled Lake dependencies.
-With this override setup only checks the installation. Verify its provenance
-separately. Rustup must already have the pinned nightly and compiler components.
+To reuse trusted binaries, set `AENEAS_DIR` to the directory containing
+`charon` and `charon-driver` before setup and verification. With this
+override, setup checks the installed tools and skips the download. Verify
+their provenance separately and prepare the matching Rust toolchain first.
 
 ```sh
 rustup toolchain install nightly-2026-09-17 --profile minimal

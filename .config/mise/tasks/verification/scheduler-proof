@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Prove the Rust scheduler lifecycle and reject broken variants"
+#MISE description="Check scheduler replay, resume and protobuf marshalling against extracted Rust"
 #MISE tools={"github:leanprover/lean4"="4.35.0-rc4"}
 set -euo pipefail
 
