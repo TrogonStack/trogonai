@@ -1413,6 +1413,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             semantic: None,
             usage: Some(&shared),
             session_spent: Some(tokens_spent),
+            parent_budget: None,
             rejected: Some(&outcomes),
             failed: Some(&outcomes),
             full_detail: Some(&shared),

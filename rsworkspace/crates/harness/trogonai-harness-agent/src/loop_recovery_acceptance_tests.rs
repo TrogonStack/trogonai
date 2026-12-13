@@ -393,6 +393,7 @@ fn run_provider_controls(
                 semantic: None,
                 usage: controls.usage,
                 session_spent: None,
+                parent_budget: None,
                 rejected: None,
                 failed: None,
                 full_detail: None,

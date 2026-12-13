@@ -2199,6 +2199,7 @@ pub(crate) async fn process_queued_prompt_default<T: HttpTransport + Clone + 'st
         semantic: semantic.as_deref(),
         usage: Some(ctx),
         session_spent: Some(ctx.tokens_spent()),
+        parent_budget: None,
         rejected: Some(ctx),
         failed: Some(ctx),
         full_detail: Some(ctx),

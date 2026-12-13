@@ -668,9 +668,9 @@ impl crate::runtime_deps::ToolExecutor for ChildCallExecutor<'_> {
 ///
 /// [`ServiceError::Cancelled`] for a turn cancelled before it opened,
 /// [`ServiceError::ToolProgressStalled`] for a turn whose tool steps stopped
-/// producing new evidence, [`ServiceError::StepLimitReached`] and
-/// [`ServiceError::ReportDue`] for a turn that ran out of steps or time before
-/// reporting, [`ServiceError::ProviderFailed`] for every other way
+/// producing new evidence, [`ServiceError::StepLimitReached`],
+/// [`ServiceError::TokenLimitReached`] and [`ServiceError::ReportDue`] for a
+/// turn that ran out of steps, tokens or time before reporting, [`ServiceError::ProviderFailed`] for every other way
 /// the turn can fail to
 /// finish. [`ServiceError::AdmissionFailed`] is not reachable from this
 /// function: nothing here re-runs admission.
@@ -778,8 +778,9 @@ pub async fn run_with_permission_dispatch(
         // to show.
         steps: StepBudget::of(context.config().agent_step_limit).wrapping_up(),
         turn_tokens: context.config().turn_tokens,
-        // A child's spend is not counted against its parent session's ceiling.
-        session_tokens: trogonai_harness_config::MaxSessionTokens::Unbounded,
+        // The child's own ceiling, when it was given one; its parent's is
+        // enforced through `parent_budget` below.
+        session_tokens: context.config().session_tokens,
         tool_progress: crate::runtime_config::ToolProgressPolicy::default(),
         settings: settled_settings,
         cancel: context.cancel().clone(),
@@ -800,6 +801,9 @@ pub async fn run_with_permission_dispatch(
         // the subagent request cannot do yet.
         contract: crate::contract_gate::ContractSlot::default(),
     };
+
+    // What this turn of the child spends, under its own ceiling.
+    let child_spent = crate::session_spend::SessionTokens::default();
 
     let offered_tools = offered_tool_specs(context.admission(), context.config().tool_registry);
     let vision_tool_registered = offered_tools.iter().any(|spec| spec.name.as_str() == VISION_TOOL_NAME);
@@ -1001,8 +1005,10 @@ pub async fn run_with_permission_dispatch(
         progress: None,
         semantic: None,
         usage: Some(&context),
-        // A child's calls are counted in its own work record, not the parent session's tally.
-        session_spent: None,
+        // A child's replies count against its own tally and are charged to
+        // every session above it, so delegating cannot escape a ceiling.
+        session_spent: Some(&child_spent),
+        parent_budget: context.config().parent_budget.as_ref(),
         rejected: None,
         failed: None,
         full_detail: None,
@@ -1060,6 +1066,9 @@ fn child_run_outcome(
         ) => Err(ServiceError::ToolProgressStalled),
         (Some(TurnPresentationOutcome::Failed), Some(crate::finalization::FailedTurnCause::StepLimitReached)) => {
             Err(ServiceError::StepLimitReached)
+        }
+        (Some(TurnPresentationOutcome::Failed), Some(crate::finalization::FailedTurnCause::TokenLimitReached)) => {
+            Err(ServiceError::TokenLimitReached)
         }
         (Some(TurnPresentationOutcome::Failed), Some(crate::finalization::FailedTurnCause::ReportDue)) => {
             Err(ServiceError::ReportDue)

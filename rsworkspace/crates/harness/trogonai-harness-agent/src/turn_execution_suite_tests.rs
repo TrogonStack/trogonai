@@ -671,6 +671,12 @@ struct Rig {
     writer: Option<RefusingWriter>,
     usage: Option<Arc<dyn UsageTally>>,
     session_spent: Option<crate::session_spend::SessionTokens>,
+    /// The tally and ceiling of the session that started this one, when the
+    /// rig runs a child's turn.
+    parent_session: Option<(
+        crate::session_spend::SessionTokens,
+        trogonai_harness_config::MaxSessionTokens,
+    )>,
     steering: std::cell::RefCell<Option<Box<dyn SteeringBoundarySource>>>,
     /// Where the turn's accounting places its calls before the loop
     /// places them further, as a subagent's accounting does.
@@ -703,6 +709,7 @@ impl Rig {
             writer: None,
             usage: None,
             session_spent: None,
+            parent_session: None,
             steering: std::cell::RefCell::default(),
             origin: std::cell::Cell::default(),
             surface: Surface,
@@ -759,6 +766,10 @@ impl Rig {
             network: Some(&*self.network as &dyn crate::gateway_step::NetworkJournal),
         };
         let mut steering = self.steering.borrow_mut();
+        let parent_budget = self
+            .parent_session
+            .as_ref()
+            .map(|(tokens, ceiling)| crate::session_spend::SessionBudget::new(tokens, *ceiling, None));
         crate::step_dispatch::tests::with_permissive_tools(&config.cancel, |tools| {
             let tools = tool_override.unwrap_or(tools);
             let seams = TurnRunSeams {
@@ -792,6 +803,7 @@ impl Rig {
                 semantic: None,
                 usage: self.usage.as_deref(),
                 session_spent: self.session_spent.as_ref(),
+                parent_budget: parent_budget.as_ref(),
                 rejected: None,
                 failed: None,
                 full_detail: None,
@@ -2260,6 +2272,109 @@ fn a_session_already_at_its_ceiling_refuses_the_first_request_of_a_new_prompt() 
         "{}",
         rig.said.text()
     );
+}
+
+/// Runs the scripted steps as a child turn with a ceiling of `child_ceiling`
+/// (zero for none), started by a session that had spent `parent_spent` under
+/// a ceiling of `parent_ceiling`.
+fn run_in_child(parent_ceiling: u64, parent_spent: u64, child_ceiling: u64) -> (Rig, Arc<Answering>) {
+    let mut rig = Rig::new();
+    rig.session_spent = Some(crate::session_spend::SessionTokens::default());
+    rig.parent_session = Some((
+        crate::session_spend::SessionTokens::starting_at(parent_spent),
+        trogonai_harness_config::MaxSessionTokens::from_count(parent_ceiling),
+    ));
+    let mut config = a_config();
+    config.session_tokens = trogonai_harness_config::MaxSessionTokens::from_count(child_ceiling);
+    let provider = thousand_token_steps();
+    rig.run(&config, &a_named_job(), &Serving(provider.clone()))
+        .expect("a ceiling is an ending, not a failure");
+    (rig, provider)
+}
+
+/// Runs the scripted steps as the parent's own next turn, on the tally its
+/// child's turn left behind in `child`.
+fn run_parent_after(child: &mut Rig) -> (Rig, Arc<Answering>) {
+    let (tokens, ceiling) = child.parent_session.take().expect("the child ran under a parent");
+    let mut rig = Rig::new();
+    rig.session_spent = Some(tokens);
+    let mut config = a_config();
+    config.session_tokens = ceiling;
+    let provider = thousand_token_steps();
+    rig.run(&config, &a_named_job(), &Serving(provider.clone()))
+        .expect("a ceiling is an ending, not a failure");
+    (rig, provider)
+}
+
+#[test]
+fn a_parent_near_its_ceiling_cannot_get_past_it_by_delegating_to_a_child() {
+    // The parent has 600 left; the child's first reply spends 1000 of it.
+    let (mut child, provider) = run_in_child(1500, 900, 0);
+    assert_eq!(
+        provider.requests().len(),
+        1,
+        "the child stops before its next model call"
+    );
+    assert_eq!(child.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(
+        child.traced().contains("outcome_kind=token_limit"),
+        "{}",
+        child.traced()
+    );
+    assert!(
+        child
+            .said
+            .text()
+            .contains("the session that started this one reached its token ceiling (spent 1900 of 1500 tokens)"),
+        "{}",
+        child.said.text()
+    );
+    let (tokens, _) = child.parent_session.as_ref().expect("the parent's tally");
+    assert_eq!(tokens.spent(), 1900, "the child's reply is the parent's spend too");
+    assert_eq!(tokens.spent_by_children(), 1000);
+
+    let (parent, provider) = run_parent_after(&mut child);
+    assert!(
+        provider.requests().is_empty(),
+        "the parent sends nothing past its ceiling"
+    );
+    assert_eq!(parent.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(
+        parent.traced().contains("outcome_kind=token_limit"),
+        "{}",
+        parent.traced()
+    );
+    assert!(
+        parent.said.text().contains(
+            "this session reached its token ceiling inside a child session (spent 1900 of 1500 tokens, its children included)"
+        ),
+        "{}",
+        parent.said.text()
+    );
+}
+
+#[test]
+fn a_child_with_a_tighter_ceiling_stops_at_it_while_its_parent_continues() {
+    let (mut child, provider) = run_in_child(10_000, 0, 1500);
+    assert_eq!(
+        provider.requests().len(),
+        2,
+        "the child's own ceiling stops its third request"
+    );
+    assert_eq!(child.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(
+        child
+            .said
+            .text()
+            .contains(&crate::constants::session_token_limit_notice(2000, 1500)),
+        "{}",
+        child.said.text()
+    );
+
+    let (parent, provider) = run_parent_after(&mut child);
+    assert_eq!(provider.requests().len(), 3, "the parent has room left and finishes");
+    assert_eq!(parent.ended(), [TurnPresentationOutcome::Completed]);
+    assert_eq!(parent.session_spent.as_ref().map(|tokens| tokens.spent()), Some(5000));
 }
 
 #[test]

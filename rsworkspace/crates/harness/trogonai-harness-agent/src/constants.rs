@@ -637,6 +637,29 @@ pub fn session_token_limit_notice(spent: u64, ceiling: u64) -> String {
     )
 }
 
+/// What a person is told when a session's ceiling, or that of a session
+/// above it, stopped the turn.
+#[must_use]
+pub fn session_ceiling_notice(reached: crate::session_spend::CeilingReached) -> String {
+    match reached {
+        crate::session_spend::CeilingReached::Own {
+            spent,
+            ceiling,
+            inside_child: false,
+        } => session_token_limit_notice(spent, ceiling),
+        crate::session_spend::CeilingReached::Own {
+            spent,
+            ceiling,
+            inside_child: true,
+        } => format!(
+            "Stopped: this session reached its token ceiling inside a child session (spent {spent} of {ceiling} tokens, its children included). Raise max_session_tokens or start a new session."
+        ),
+        crate::session_spend::CeilingReached::Ancestor { spent, ceiling } => format!(
+            "Stopped: the session that started this one reached its token ceiling (spent {spent} of {ceiling} tokens)."
+        ),
+    }
+}
+
 /// What a step-limited model is told on the step it spends summarizing.
 ///
 /// It says outright that the limit outranks the task, because a model left to

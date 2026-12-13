@@ -259,6 +259,8 @@ pub enum FailedTurnCause {
     LiveOperationWaitExceeded,
     /// It spent every step its budget allows without finishing.
     StepLimitReached,
+    /// Its replies used every token its budget or a session ceiling allows.
+    TokenLimitReached,
     /// Its report fell due and it gave none.
     ReportDue,
 }
@@ -274,6 +276,7 @@ impl FailedTurnCause {
             PromptOutcome::ToolProgressStalled => Some(Self::ToolProgressStalled),
             PromptOutcome::LiveOperationWaitExceeded => Some(Self::LiveOperationWaitExceeded),
             PromptOutcome::StepLimit => Some(Self::StepLimitReached),
+            PromptOutcome::TokenLimit => Some(Self::TokenLimitReached),
             PromptOutcome::ReportDue => Some(Self::ReportDue),
             _ => None,
         }

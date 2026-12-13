@@ -84,8 +84,8 @@ token_cap!(
     ///
     /// Each reply any of its turns accepted counts its input and output tokens,
     /// as do a tool's own model calls. A ceiling is a policy binding: its absence
-    /// means no ceiling, never a cap of zero. Child sessions are not counted
-    /// against their parent's ceiling.
+    /// means no ceiling, never a cap of zero. A child session's replies count
+    /// against its parent's ceiling and every ceiling above it.
     MaxSessionTokens,
     "session"
 );

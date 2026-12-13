@@ -216,6 +216,8 @@ where
         };
 
         let handles = self.ctx.handles();
+        // The parent session's tally, which the child's replies are charged to.
+        let parent_spent = handles.session.tokens_spent().await;
         // A session with no workspace runs no child, as before; one that has
         // one roots the child's tools at the child's own session root, which
         // is its worktree when it was isolated.
@@ -456,6 +458,13 @@ where
             gateway_chat_url: handles.cfg.gateway_chat_url.clone(),
             agent_step_limit,
             turn_tokens,
+            // A child has no ceiling of its own here; it draws on the session's.
+            session_tokens: trogonai_harness_config::MaxSessionTokens::Unbounded,
+            parent_budget: Some(trogonai_harness_agent::session_spend::SessionBudget::new(
+                parent_spent,
+                handles.connection.borrow().session_tokens,
+                None,
+            )),
             access_scope: Some(handles.workspace_access.scope(project_root.clone())),
             context_limits: limits,
             agent_stream_provider: crate::server::stream_provider_for(

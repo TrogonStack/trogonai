@@ -187,6 +187,43 @@ fn a_looser_child_step_cap_does_not_lift_the_runs_own() {
 }
 
 #[test]
+fn a_child_stops_with_token_limit_once_its_parent_reaches_its_ceiling() {
+    // A tool call that costs a thousand tokens, then the answer the child
+    // would give if it were let go on.
+    const COSTLY_TOOL_CALL_TURN: &str = concat!(
+        "data: {\"type\":\"tool-input-start\",\"id\":\"c1\",\"toolName\":\"grep_files\"}\n\n",
+        "data: {\"type\":\"tool-input-delta\",\"id\":\"c1\",\"delta\":\"{\\\"pattern\\\":\\\"needle-phrase\\\"}\"}\n\n",
+        "data: {\"type\":\"tool-input-end\",\"id\":\"c1\"}\n\n",
+        "data: {\"type\":\"tool-call\",\"toolCallId\":\"c1\",\"toolName\":\"grep_files\",\"input\":{\"pattern\":\"needle-phrase\"}}\n\n",
+        "data: {\"type\":\"finish\",\"finishReason\":{\"unified\":\"tool-calls\"},",
+        "\"usage\":{\"inputTokens\":{\"total\":900},\"outputTokens\":{\"total\":100}}}\n\n",
+        "data: [DONE]\n\n",
+    );
+    const COMPLETION: &str = "data: {\"type\":\"text-delta\",\"id\":\"t1\",\"delta\":\"done\"}\n\ndata: {\"type\":\"finish\",\"finishReason\":{\"unified\":\"stop\"}}\n\ndata: [DONE]\n\n";
+    with_child_configured(
+        ScriptedTransport::new()
+            .answering(ScriptedReply::new(200).body(COSTLY_TOOL_CALL_TURN.as_bytes()))
+            .answering(ScriptedReply::new(200).body(COMPLETION.as_bytes())),
+        trogonai_harness_config::MaxAgentSteps::Unbounded,
+        trogonai_harness_contracts::PermissionMode::Ask,
+        |ctx| {
+            // The run has 600 of its 1500 tokens left when it delegates.
+            ctx.session_tokens = trogonai_harness_config::MaxSessionTokens::from_count(1500);
+            assert!(
+                ctx.tokens_spent
+                    .set(trogonai_harness_agent::session_spend::SessionTokens::starting_at(900))
+                    .is_ok()
+            );
+        },
+        |turn, result, _| {
+            assert!(turn.committed(), "partial work must survive the ceiling");
+            first_retained_needle_search(turn);
+            assert_eq!(result, Err(ServiceError::TokenLimitReached));
+        },
+    );
+}
+
+#[test]
 fn a_child_with_steps_to_spare_under_both_caps_finishes_its_work() {
     with_needle_child_capped(
         trogonai_harness_config::MaxAgentSteps::from_count(9),
