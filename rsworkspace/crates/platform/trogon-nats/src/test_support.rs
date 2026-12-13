@@ -21,7 +21,7 @@ use rcgen::{
 use tempfile::TempDir;
 use testcontainers_modules::nats::{Nats, NatsServerCmd};
 use testcontainers_modules::testcontainers::{
-    ContainerAsync, ContainerRequest, ImageExt, core::IntoContainerPort, runners::AsyncRunner,
+    ContainerAsync, ContainerRequest, ImageExt, TestcontainersError, core::IntoContainerPort, runners::AsyncRunner,
 };
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
@@ -85,6 +85,17 @@ impl TestServer {
     }
 
     async fn start_attempting(attempts: u32, build: impl Fn() -> ContainerRequest<Nats>) -> Self {
+        Self::start_recovering(attempts, build, is_transient_docker_failure, || std::future::ready(())).await
+    }
+
+    /// The attempt loop behind every start. `discard` removes what a failed attempt left in Docker, before the
+    /// next attempt or the panic, and `retries` picks the failures worth another attempt.
+    async fn start_recovering<Discarded: Future<Output = ()>>(
+        attempts: u32,
+        build: impl Fn() -> ContainerRequest<Nats>,
+        retries: fn(&TestcontainersError) -> bool,
+        discard: impl Fn() -> Discarded,
+    ) -> Self {
         let mut attempt = 1;
         loop {
             let request = build();
@@ -93,19 +104,22 @@ impl TestServer {
                 Some(diagnostics) => first_start_gate(diagnostics.try_start(request)).await,
                 None => first_start_gate(request.start()).await,
             };
-            match started {
+            let error = match started {
                 Ok(container) => return Self::reachable(container, diagnostics).await,
-                Err(error) if attempt < attempts && is_transient_docker_failure(&error) => {
-                    eprintln!(
-                        "start NATS testcontainer attempt {attempt} of {attempts} met a Docker server error; retrying"
-                    );
-                    tokio::time::sleep(START_RETRY_PAUSE * attempt).await;
-                    attempt += 1;
-                }
-                Err(error) => match diagnostics {
-                    Some(_) => panic!("start NATS testcontainer failed; retained diagnostics follow"),
-                    None => panic!("start NATS testcontainer: {error}"),
-                },
+                Err(error) => error,
+            };
+            discard().await;
+            if attempt < attempts && retries(&error) {
+                eprintln!(
+                    "start NATS testcontainer attempt {attempt} of {attempts} met a Docker server error; retrying"
+                );
+                tokio::time::sleep(START_RETRY_PAUSE * attempt).await;
+                attempt += 1;
+                continue;
+            }
+            match diagnostics {
+                Some(_) => panic!("start NATS testcontainer failed; retained diagnostics follow"),
+                None => panic!("start NATS testcontainer: {error}"),
             }
         }
     }
