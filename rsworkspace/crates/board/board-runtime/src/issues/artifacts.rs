@@ -227,7 +227,7 @@ impl Store {
         let command = ArtifactCommand {
             stream_id,
             issue_id: issue.id,
-            new_id: format!("art-{}", ulid::Ulid::new().to_string().to_lowercase()),
+            new_id: format!("art-{}", ulid::Ulid::generate().to_string().to_lowercase()),
             actor: caller.actor(),
             now_ms: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)?

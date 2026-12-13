@@ -962,7 +962,7 @@ fn new_issue_id() -> String {
     if let Ok(root) = admission::TEST_ROOT.try_with(Clone::clone) {
         return root;
     }
-    let mut id = format!("thr-{}", ulid::Ulid::new().to_string().to_ascii_lowercase());
+    let mut id = format!("thr-{}", ulid::Ulid::generate().to_string().to_ascii_lowercase());
     id.replace_range(14..17, "brd");
     id
 }
@@ -1329,7 +1329,7 @@ impl Store {
             match Mutation::issue_event(&book, &cmd) {
                 Ok(_) => {
                     let attempt = trogonai_proto::issues::v1::IssueRootAttempt {
-                        attempt_id: ulid::Ulid::new().to_string(),
+                        attempt_id: ulid::Ulid::generate().to_string(),
                         root: cmd.create_id.clone(),
                         deadline_ms: cmd.now.saturating_add(admission::constants::ADMISSION_TIMEOUT_MS),
                     };

@@ -493,7 +493,7 @@ enum TaskOp {
 }
 
 fn new_id(prefix: &str) -> String {
-    format!("{prefix}-{}", Ulid::new().to_string().to_ascii_lowercase())
+    format!("{prefix}-{}", Ulid::generate().to_string().to_ascii_lowercase())
 }
 fn write_id(id: Option<String>, prefix: &str, key: Option<&str>) -> String {
     id.unwrap_or_else(|| if key.is_some() { String::new() } else { new_id(prefix) })
@@ -1074,7 +1074,7 @@ async fn main() -> Result<()> {
                 },
                 _ => bail!("select a thread or --ready CHANNEL"),
             };
-            let key = key.map(str::to_owned).unwrap_or_else(|| Ulid::new().to_string());
+            let key = key.map(str::to_owned).unwrap_or_else(|| Ulid::generate().to_string());
             let status = board_client::tasks::run_with_outputs(
                 &rpc,
                 &board,

@@ -166,7 +166,7 @@ impl Fixture {
     }
 
     async fn native(&self) -> anyhow::Result<String> {
-        let id = format!("thr-{}", Ulid::new().to_string().to_ascii_lowercase());
+        let id = format!("thr-{}", Ulid::generate().to_string().to_ascii_lowercase());
         self.store
             .write_message(
                 BOARD,
@@ -842,7 +842,7 @@ async fn connector_receipt_kinds_keep_their_first_payload_and_project_in_first_a
 async fn retained_helper_views_keep_deleted_copy_locations_without_reviving_imports() -> anyhow::Result<()> {
     let fixture = Fixture::start().await?;
     let root = fixture.native().await?;
-    let reply = format!("msg-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let reply = format!("msg-{}", Ulid::generate().to_string().to_ascii_lowercase());
     fixture
         .store
         .write_message(
@@ -979,7 +979,7 @@ async fn retained_helper_views_keep_deleted_copy_locations_without_reviving_impo
 async fn a_workload_reply_records_its_actor_and_connector_writes_continue() -> anyhow::Result<()> {
     let fixture = Fixture::start().await?;
     let root = fixture.imported().await?;
-    let id = format!("msg-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let id = format!("msg-{}", Ulid::generate().to_string().to_ascii_lowercase());
     fixture
         .store
         .write_message(

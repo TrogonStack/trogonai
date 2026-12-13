@@ -80,7 +80,7 @@ fn plan_commands(
 
 fn plan_threads(count: usize) -> Vec<String> {
     (0..count)
-        .map(|_| format!("thr-{}", Ulid::new().to_string().to_lowercase()))
+        .map(|_| format!("thr-{}", Ulid::generate().to_string().to_lowercase()))
         .collect()
 }
 

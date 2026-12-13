@@ -444,7 +444,7 @@ pub(crate) fn task_sha(thread: &api::Thread) -> Option<&str> {
 /// A per-task ACP prefix under `base`. It is longer than `base`, so check
 /// `base` with [`check_task_prefix`] at startup.
 fn task_prefix(base: &str) -> String {
-    format!("{base}.task-{}", ulid::Ulid::new().to_string().to_lowercase())
+    format!("{base}.task-{}", ulid::Ulid::generate().to_string().to_lowercase())
 }
 
 /// Whether every task prefix under `base` is a valid ACP prefix.

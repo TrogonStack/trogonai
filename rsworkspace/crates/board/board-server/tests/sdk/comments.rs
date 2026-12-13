@@ -9,8 +9,8 @@ use ulid::Ulid;
 async fn board_comment_endpoints_filter_paginate_edit_and_revoke() -> Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
@@ -19,7 +19,7 @@ async fn board_comment_endpoints_filter_paginate_edit_and_revoke() -> Result<()>
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
-    let board = format!("brd-{}", Ulid::new().to_string().to_lowercase());
+    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
     let owner = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
     let reader = board_client::connect(&endpoint, Protocol::Grpc, Some(&auth.observer), None)?;
     owner
@@ -59,7 +59,7 @@ async fn board_comment_endpoints_filter_paginate_edit_and_revoke() -> Result<()>
             message["cursor"].as_str().context("reply cursor")?.to_string(),
         ));
     }
-    let ordinary = format!("thr-{}", Ulid::new().to_string().to_lowercase());
+    let ordinary = format!("thr-{}", Ulid::generate().to_string().to_lowercase());
     for action in [
         json!({"post":{"channel":"shared","content":{"markdown":"Independent discussion"}}}),
         json!({"reply":{"content":{"markdown":"Ordinary reply"}}}),

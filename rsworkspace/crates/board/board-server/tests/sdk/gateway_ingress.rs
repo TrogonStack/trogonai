@@ -82,8 +82,8 @@ fn list(board: &str) -> api::ListGatewayBindingsRequest {
 async fn board_managers_bind_list_and_unbind_gateway_locations() -> Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
@@ -95,7 +95,7 @@ async fn board_managers_bind_list_and_unbind_gateway_locations() -> Result<()> {
     let owner = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
     let observer = board_client::connect(&endpoint, Protocol::Grpc, Some(&auth.observer), None)?;
     let anonymous = board_client::connect(&endpoint, Protocol::Connect, None, None)?;
-    let board = format!("brd-{}", Ulid::new().to_string().to_lowercase());
+    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
     owner
         .mutate_board(serde_json::from_value(
             serde_json::json!({"boardId":board,"createName":"Support"}),
@@ -211,8 +211,8 @@ async fn board_managers_bind_list_and_unbind_gateway_locations() -> Result<()> {
 async fn operators_list_dismiss_and_replay_gateway_poison_records() -> Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let store = Store::open(broker.jetstream().await).await?;
     let domain_integration = GatewayIntegration::new("slack", "support")?;
@@ -474,9 +474,9 @@ impl ReplayFixture {
         .await?;
         let store = Store::open(js).await?;
         let auth = Arc::new(ReplayAuthority {
-            owner: Ulid::new().to_string(),
-            operator: Ulid::new().to_string(),
-            outsider: Ulid::new().to_string(),
+            owner: Ulid::generate().to_string(),
+            operator: Ulid::generate().to_string(),
+            outsider: Ulid::generate().to_string(),
         });
         let gateway = Gateway {
             store: store.clone(),
@@ -486,7 +486,7 @@ impl ReplayFixture {
         let endpoint = format!("http://{}", listener.local_addr()?);
         let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
         let owner = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
-        let board = format!("brd-{}", Ulid::new().to_string().to_lowercase());
+        let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
         owner
             .mutate_board(serde_json::from_value(
                 serde_json::json!({"boardId":board,"createName":"Support"}),

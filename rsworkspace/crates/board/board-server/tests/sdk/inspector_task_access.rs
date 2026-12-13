@@ -10,8 +10,8 @@ use ulid::Ulid;
 async fn thread_reports_native_task_actions_for_the_current_viewer() -> Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
@@ -20,7 +20,7 @@ async fn thread_reports_native_task_actions_for_the_current_viewer() -> Result<(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
-    let board = format!("brd-{}", Ulid::new().to_string().to_lowercase());
+    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
     board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?
         .mutate_board(api::MutateBoardRequest {
             board_id: board.clone(),

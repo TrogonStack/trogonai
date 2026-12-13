@@ -10,8 +10,8 @@ use ulid::Ulid;
 async fn issue_workflow_through_connect_grpc_and_rest() -> anyhow::Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
@@ -22,7 +22,7 @@ async fn issue_workflow_through_connect_grpc_and_rest() -> anyhow::Result<()> {
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
     let owner = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
     let reader = board_client::connect(&endpoint, Protocol::Grpc, Some(&auth.observer), None)?;
-    let board = format!("brd-{}", Ulid::new().to_string().to_lowercase());
+    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
     owner
         .mutate_board(api::MutateBoardRequest {
             board_id: board.clone(),
@@ -435,12 +435,12 @@ async fn transfer_redirect_uses_independent_board_stores_over_rest_connect_and_g
 async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> anyhow::Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let store = Store::open(broker.jetstream().await).await?;
-    let a = format!("brd-{}", Ulid::new().to_string().to_lowercase());
-    let b = format!("brd-{}", Ulid::new().to_string().to_lowercase());
+    let a = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let b = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
     let store = match destination {
         Some(peer) => store.with_board_routes([(b.clone(), peer.jetstream().await)])?,
         None => store,

@@ -91,7 +91,7 @@ pub(crate) struct Claimed {
 
 /// Wait up to `settings.wait` for a ready task and claim it.
 pub(crate) async fn claim(board: &BoardClient, settings: &WorkerSettings) -> Result<Option<(HeldTask, api::Thread)>> {
-    let key = format!("acp-worker-{}", ulid::Ulid::new().to_string().to_lowercase());
+    let key = format!("acp-worker-{}", ulid::Ulid::generate().to_string().to_lowercase());
     let target = RunTarget::Ready {
         channel: settings.channel.clone(),
         labels: settings.labels.clone(),
