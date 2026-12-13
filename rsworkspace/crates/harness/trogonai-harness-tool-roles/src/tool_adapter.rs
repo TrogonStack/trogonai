@@ -335,24 +335,23 @@ fn execution_policy(policy: Option<&wit::HostExecutionPolicy>) -> Option<HostToo
     let Some(policy) = policy else {
         return Some(HostToolExecutionPolicy::default());
     };
-    HostToolExecutionPolicy::new(
-        match policy.effect {
-            wit::HostEffect::Unknown => HostToolEffect::Unknown,
-            wit::HostEffect::ReadOnly => HostToolEffect::ReadOnly,
-            wit::HostEffect::Write => HostToolEffect::Write,
-        },
-        match policy.concurrency {
-            wit::HostConcurrency::Serial => HostToolConcurrency::Serial,
-            wit::HostConcurrency::BoundedRead(capacity) => {
-                HostToolConcurrency::BoundedRead(ToolConcurrencyCapacity::new(usize::try_from(capacity).ok()?).ok()?)
-            }
-        },
-        match policy.replay {
-            wit::HostReplayPolicy::Never => HostToolReplayPolicy::Never,
-            wit::HostReplayPolicy::Idempotent => HostToolReplayPolicy::Idempotent,
-        },
-    )
-    .ok()
+    let effect = match policy.effect {
+        wit::HostEffect::Unknown => HostToolEffect::Unknown,
+        wit::HostEffect::ReadOnly => HostToolEffect::ReadOnly,
+        wit::HostEffect::Write => HostToolEffect::Write,
+    };
+    let replay = match policy.replay {
+        wit::HostReplayPolicy::Never => HostToolReplayPolicy::Never,
+        wit::HostReplayPolicy::Idempotent => HostToolReplayPolicy::Idempotent,
+    };
+    let concurrency = match policy.concurrency {
+        None => HostToolConcurrency::host_default(effect, replay),
+        Some(wit::HostConcurrency::Serial) => HostToolConcurrency::Serial,
+        Some(wit::HostConcurrency::BoundedRead(capacity)) => {
+            HostToolConcurrency::BoundedRead(ToolConcurrencyCapacity::new(usize::try_from(capacity).ok()?).ok()?)
+        }
+    };
+    HostToolExecutionPolicy::new(effect, concurrency, replay).ok()
 }
 
 fn presentation(presentation: &wit::Presentation) -> CallPresentation {

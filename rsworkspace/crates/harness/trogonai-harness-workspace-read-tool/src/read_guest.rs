@@ -11,14 +11,13 @@ use trogonai_harness_text::read_view::{ReadSource, ReadView};
 use crate::bindings::refusal;
 use crate::bindings::trogonstack::trogonai_invocation::invocation_context::Invocation;
 use crate::bindings::trogonstack::trogonai_tool::types::{
-    ActivityKind, ApprovalPolicy, CallError, CallRequest, ContentHash, Definition, FileRead, HostConcurrency,
-    HostEffect, HostExecutionPolicy, HostReplayPolicy, Image, LabelArgKind, Outcome, PermissionTarget, Presentation,
-    ReadCoverage, Risk, WorkspaceError, WorkspacePath,
+    ActivityKind, ApprovalPolicy, CallError, CallRequest, ContentHash, Definition, FileRead, HostEffect,
+    HostExecutionPolicy, HostReplayPolicy, Image, LabelArgKind, Outcome, PermissionTarget, Presentation, ReadCoverage,
+    Risk, WorkspaceError, WorkspacePath,
 };
 use crate::bindings::trogonstack::trogonai_tool::workspace_read;
 use crate::constants::{
-    READ_DESCRIPTION as DESCRIPTION, READ_GROUP_CAPACITY, READ_MAX_SNAPSHOT_FILE_BYTES as MAX_SNAPSHOT_FILE_BYTES,
-    READ_SCHEMA as SCHEMA,
+    READ_DESCRIPTION as DESCRIPTION, READ_MAX_SNAPSHOT_FILE_BYTES as MAX_SNAPSHOT_FILE_BYTES, READ_SCHEMA as SCHEMA,
 };
 use crate::read::{self, Budget, Refused, Request};
 
@@ -39,7 +38,10 @@ pub(crate) fn definition() -> Definition {
         runs_in_parallel: false,
         execution_policy: Some(HostExecutionPolicy {
             effect: HostEffect::ReadOnly,
-            concurrency: HostConcurrency::BoundedRead(READ_GROUP_CAPACITY),
+            // Each call gets a store of its own and only reads, so the host
+            // runs a step's calls side by side at its default read-group
+            // capacity.
+            concurrency: None,
             // Reading again changes nothing, so a recovered session may repeat
             // a read it cannot account for.
             replay: HostReplayPolicy::Idempotent,

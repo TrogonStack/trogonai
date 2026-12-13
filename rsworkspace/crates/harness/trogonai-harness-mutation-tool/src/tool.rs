@@ -43,7 +43,7 @@ impl Guest for Component {
             runs_in_parallel: false,
             execution_policy: Some(HostExecutionPolicy {
                 effect: HostEffect::Write,
-                concurrency: HostConcurrency::Serial,
+                concurrency: Some(HostConcurrency::Serial),
                 // A change may have landed before its result was recorded, and
                 // an edit whose new text contains its old text applies again,
                 // so a session that cannot account for a call must not repeat it.

@@ -10,13 +10,12 @@ use trogonai_harness_workspace::{EntryKind, ListedEntry};
 use crate::bindings::refusal;
 use crate::bindings::trogonstack::trogonai_invocation::invocation_context::Invocation;
 use crate::bindings::trogonstack::trogonai_tool::types::{
-    ActivityKind, ApprovalPolicy, CallError, CallRequest, Definition, HostConcurrency, HostEffect, HostExecutionPolicy,
+    ActivityKind, ApprovalPolicy, CallError, CallRequest, Definition, HostEffect, HostExecutionPolicy,
     HostReplayPolicy, LabelArgKind, Outcome, PermissionTarget, Presentation, Risk, WorkspaceError, WorkspacePath,
 };
 use crate::bindings::trogonstack::trogonai_tool::workspace_read;
 use crate::constants::{
     LIST_DESCRIPTION as DESCRIPTION, LIST_MAX_RAW_ENTRIES as MAX_RAW_ENTRIES, LIST_SCHEMA as SCHEMA,
-    READ_GROUP_CAPACITY,
 };
 use crate::list::{self, Request};
 
@@ -37,7 +36,10 @@ pub(crate) fn definition() -> Definition {
         runs_in_parallel: false,
         execution_policy: Some(HostExecutionPolicy {
             effect: HostEffect::ReadOnly,
-            concurrency: HostConcurrency::BoundedRead(READ_GROUP_CAPACITY),
+            // Each call gets a store of its own and only reads, so the host
+            // runs a step's calls side by side at its default read-group
+            // capacity.
+            concurrency: None,
             // Reading again changes nothing, so a recovered session may repeat
             // a read it cannot account for.
             replay: HostReplayPolicy::Idempotent,

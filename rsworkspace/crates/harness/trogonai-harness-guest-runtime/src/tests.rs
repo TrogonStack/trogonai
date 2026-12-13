@@ -310,7 +310,7 @@ fn wit_host_policy_validates_capacity_effects_and_replay() {
         let mut definition = host_tool_wit_definition("lookup", false);
         definition.execution_policy = Some(wit_tool::HostExecutionPolicy {
             effect: wit_tool::HostEffect::ReadOnly,
-            concurrency: wit_tool::HostConcurrency::BoundedRead(capacity),
+            concurrency: Some(wit_tool::HostConcurrency::BoundedRead(capacity)),
             replay: wit_tool::HostReplayPolicy::Idempotent,
         });
         let parsed = host_tool_definition(definition);
@@ -325,10 +325,50 @@ fn wit_host_policy_validates_capacity_effects_and_replay() {
     let mut definition = host_tool_wit_definition("write", false);
     definition.execution_policy = Some(wit_tool::HostExecutionPolicy {
         effect: wit_tool::HostEffect::Write,
-        concurrency: wit_tool::HostConcurrency::BoundedRead(2),
+        concurrency: Some(wit_tool::HostConcurrency::BoundedRead(2)),
         replay: wit_tool::HostReplayPolicy::Never,
     });
     assert!(host_tool_definition(definition).is_none());
+}
+
+#[test]
+fn wit_host_policy_without_concurrency_takes_the_host_default() {
+    let cases = [
+        (
+            wit_tool::HostEffect::ReadOnly,
+            wit_tool::HostReplayPolicy::Idempotent,
+            None,
+            HostToolConcurrency::BoundedRead(ToolConcurrencyCapacity::default()),
+        ),
+        (
+            wit_tool::HostEffect::ReadOnly,
+            wit_tool::HostReplayPolicy::Never,
+            None,
+            HostToolConcurrency::Serial,
+        ),
+        (
+            wit_tool::HostEffect::Write,
+            wit_tool::HostReplayPolicy::Idempotent,
+            None,
+            HostToolConcurrency::Serial,
+        ),
+        (
+            wit_tool::HostEffect::ReadOnly,
+            wit_tool::HostReplayPolicy::Idempotent,
+            Some(wit_tool::HostConcurrency::Serial),
+            HostToolConcurrency::Serial,
+        ),
+    ];
+    for (effect, replay, concurrency, expected) in cases {
+        let mut definition = host_tool_wit_definition("lookup", false);
+        definition.execution_policy = Some(wit_tool::HostExecutionPolicy {
+            effect,
+            concurrency,
+            replay,
+        });
+        let policy = host_tool_definition(definition).unwrap().execution_policy;
+        assert_eq!(policy.concurrency(), expected);
+    }
 }
 
 #[test]
