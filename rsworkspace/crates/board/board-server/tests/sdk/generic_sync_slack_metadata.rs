@@ -17,7 +17,7 @@ fn plain_post(id: &str, stamp: &str) -> Value {
 }
 
 async fn registered() -> anyhow::Result<Connector> {
-    let connector = Connector::start().await?;
+    let connector = Box::pin(Connector::start()).await?;
     connector
         .register(&connector.token, KEY, "slack")
         .send()

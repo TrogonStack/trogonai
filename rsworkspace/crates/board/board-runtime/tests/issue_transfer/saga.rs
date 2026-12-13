@@ -265,16 +265,12 @@ async fn accepted_transfer_recovers_after_source_completion_cannot_commit() -> R
     let target = Store::open(target_js).await?;
     let who = owner();
     let callers = Credentials(who.clone(), None);
-    source
-        .mutate_board(A, &who, BoardAction::Create { name: A.into() })
-        .await?;
-    target
-        .mutate_board(B, &who, BoardAction::Create { name: B.into() })
-        .await?;
+    Box::pin(source.mutate_board(A, &who, BoardAction::Create { name: A.into() })).await?;
+    Box::pin(target.mutate_board(B, &who, BoardAction::Create { name: B.into() })).await?;
     for title in ["First", "Second", "Third", "Fourth"] {
-        source.create_issue(A, &who, data(title), None).await?;
+        Box::pin(source.create_issue(A, &who, data(title), None)).await?;
     }
-    let issue = source.create_issue(A, &who, data("Handoff"), None).await?;
+    let issue = Box::pin(source.create_issue(A, &who, data("Handoff"), None)).await?;
     // Allow the source lock to commit and fail the subsequent completion append.
     let original_config = limit_issue_appends(&source_js, &stream, A, 1).await?;
     assert!(
@@ -318,7 +314,7 @@ async fn accepted_transfer_recovers_after_source_completion_cannot_commit() -> R
             .await
             .is_err()
     );
-    source.reconcile_issue_transfers().await?;
+    Box::pin(source.reconcile_issue_transfers()).await?;
     assert!(!source.list_issues(A, &who).await?.iter().any(|i| i.id == issue.id));
     let receipt = source
         .transfer_issue(A, &callers, &issue.id, B, Some(1), "recover")
@@ -326,7 +322,10 @@ async fn accepted_transfer_recovers_after_source_completion_cannot_commit() -> R
     assert_eq!(receipt.revision, accepted.revision);
     let target = Store::open(target_js).await?;
     assert_eq!(target.get_issue(B, &who, &issue.id).await?.revision, edited.revision);
-    assert_eq!(target.create_issue(B, &who, data("Next"), None).await?.number, 2);
+    assert_eq!(
+        Box::pin(target.create_issue(B, &who, data("Next"), None)).await?.number,
+        2
+    );
     Ok(())
 }
 
