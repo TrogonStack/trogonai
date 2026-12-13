@@ -96,6 +96,8 @@ fn canonical_intake_preserves_explicit_invalid_unknown_and_provider_evidence() {
     )]
     let registry = Registry::new()
         .with(Arc::new(trogonai_harness_tools::shell::ShellTool::new()))
+        .unwrap()
+        .with(Arc::new(trogonai_harness_tools::shell::ShellTool::new().session()))
         .unwrap();
     for arguments in [
         r#"{"action":"run","command":"true"}"#,
@@ -128,8 +130,17 @@ fn canonical_intake_preserves_explicit_invalid_unknown_and_provider_evidence() {
     );
     assert!(registry.canonical_call(&provider).is_none());
     assert_eq!(provider.provider_result(), Some("raw result"));
-    let original = call("shell", r#"{"command":"true","tty":true,"reload":true,"cwd":"/work"}"#)
-        .announced_as(ToolCallId::new("provisional").unwrap());
+    assert!(
+        registry
+            .canonical_call(&call("shell", r#"{"command":"true","tty":true,"cwd":"/work"}"#))
+            .is_none(),
+        "shell takes no tty"
+    );
+    let original = call(
+        "shell_session",
+        r#"{"command":"true","tty":true,"reload":true,"cwd":"/work"}"#,
+    )
+    .announced_as(ToolCallId::new("provisional").unwrap());
     let normalized = registry.canonical_call(&original).unwrap();
     assert_eq!(normalized.provisional_id, original.provisional_id);
     assert_eq!(normalized.id, original.id);

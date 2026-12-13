@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use trogonai_harness_types::ToolName;
+use trogonai_harness_types::command_tool::is_shell_tool;
 
 /// The permission category a tool's calls are filed under.
 ///
@@ -30,6 +31,9 @@ impl PermissionName {
 
     /// The category a tool known only by its name belongs to.
     fn for_name(tool: &ToolName) -> Self {
+        if is_shell_tool(tool.as_str()) {
+            return Self("terminal".to_owned());
+        }
         let name = match tool.as_str() {
             "read_file" => "read",
             "write_file" | "edit_file" => "edit",
@@ -37,7 +41,6 @@ impl PermissionName {
             "grep_files" => "grep",
             "run_command" => "bash",
             "skill" | "install_skill" => "skill",
-            "shell" => "terminal",
             other => other,
         };
         Self(name.to_string())

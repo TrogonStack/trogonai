@@ -94,3 +94,36 @@ fn the_notice_names_what_was_left_out_and_the_fallback() {
 fn nothing_left_out_means_no_notice() {
     assert_eq!(Applied::default().notice(true), None);
 }
+
+#[test]
+fn withholding_shell_withholds_shell_session_too() {
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "the shell carries a terminal owner seam that is not Send/Sync"
+    )]
+    fn with_shells() -> Registry {
+        let shell = trogonai_harness_tools::shell::ShellTool::new();
+        let mut registry = builtin_registry();
+        registry.register(std::sync::Arc::new(shell.session())).unwrap();
+        registry.register(std::sync::Arc::new(shell)).unwrap();
+        registry
+    }
+
+    let mut registry = with_shells();
+    let applied = OfferedTools::parse("-shell").unwrap().apply(&mut registry);
+    assert!(applied.left_out.contains(&ToolName::new("shell").unwrap()));
+    assert!(applied.left_out.contains(&ToolName::new("shell_session").unwrap()));
+    assert!(!registered(&registry).iter().any(|name| name.starts_with("shell")));
+
+    let mut registry = with_shells();
+    OfferedTools::parse("-shell,+shell_session")
+        .unwrap()
+        .apply(&mut registry);
+    assert!(registered(&registry).contains(&"shell_session"));
+    assert!(!registered(&registry).contains(&"shell"));
+
+    let mut registry = with_shells();
+    OfferedTools::parse("-shell_session").unwrap().apply(&mut registry);
+    assert!(registered(&registry).contains(&"shell"));
+    assert!(!registered(&registry).contains(&"shell_session"));
+}

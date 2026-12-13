@@ -353,7 +353,7 @@ pub fn run_command_permission_label(command: &str) -> String {
     format!(
         "shell.run {}{}",
         encoded.as_str(),
-        command_approval_label_suffix("shell", command)
+        command_approval_label_suffix(trogonai_harness_types::command_tool::SHELL_TOOL_NAME, command)
     )
 }
 
@@ -419,7 +419,7 @@ fn append_domains(detail: &mut String, label: &str, value: Option<&Value>) {
 }
 
 fn command_approval_label_suffix(tool_name: &str, command: &str) -> String {
-    if tool_name != "run_command" && tool_name != "terminal" && tool_name != "shell" {
+    if !trogonai_harness_types::command_tool::is_command_tool(tool_name) {
         return String::new();
     }
     let risk = command_risk_note_for(command).map(strip_note_prefix);

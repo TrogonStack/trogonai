@@ -181,7 +181,7 @@ pub fn tool_update_content_text<'output>(is_failure: bool, output: &'output str,
 /// generic preview.
 #[must_use]
 pub fn shell_update_content_text(tool_name: &str, output: &str, tracer: &Tracer) -> Option<String> {
-    if tool_name != "shell" {
+    if !trogonai_harness_types::command_tool::is_shell_tool(tool_name) {
         return None;
     }
     let result: serde_json::Value = serde_json::from_str(output).ok()?;
@@ -220,7 +220,7 @@ pub fn shell_update_content_text(tool_name: &str, output: &str, tracer: &Tracer)
 /// command that ended.
 #[must_use]
 pub fn running_shell_session(tool_name: &str, output: &str) -> Option<String> {
-    if tool_name != "shell" {
+    if !trogonai_harness_types::command_tool::is_shell_tool(tool_name) {
         return None;
     }
     let result: serde_json::Value = serde_json::from_str(output).ok()?;
@@ -232,7 +232,7 @@ pub fn running_shell_session(tool_name: &str, output: &str) -> Option<String> {
 /// carries no snapshot, so it says nothing about the command it named.
 #[must_use]
 pub fn shell_run_ended(tool_name: &str, output: &str) -> bool {
-    tool_name == "shell"
+    trogonai_harness_types::command_tool::is_shell_tool(tool_name)
         && serde_json::from_str::<serde_json::Value>(output)
             .ok()
             .and_then(|result| result.get("state")?.as_str().map(|state| state != "running"))

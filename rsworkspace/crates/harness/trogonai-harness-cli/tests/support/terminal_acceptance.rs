@@ -550,7 +550,7 @@ impl Reply {
             Self::Shell { id, command } | Self::DelayedShell { id, command, .. } => (
                 json!({"tool_calls":[{
                     "index":0, "id":id, "type":"function", "function":{
-                        "name":"shell", "arguments":json!({
+                        "name":"shell_session", "arguments":json!({
                             "action":"run", "command":command,
                             "profile":"clean", "yield_time_ms":1000
                         }).to_string()

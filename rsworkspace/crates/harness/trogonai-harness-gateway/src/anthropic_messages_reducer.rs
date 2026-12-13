@@ -23,6 +23,16 @@ struct ThinkingBlock<'a> {
     signature: &'a str,
 }
 
+/// A call the API ran itself, saved so the turn goes back as it was.
+#[derive(Serialize)]
+struct ServerToolUseBlock<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    id: &'a str,
+    name: &'a str,
+    input: Value,
+}
+
 /// A thinking block the provider redacted, kept as the opaque data it sent.
 #[derive(Serialize)]
 struct RedactedThinkingBlock<'a> {
@@ -117,6 +127,15 @@ enum Block {
     /// Where another model took over after the requested one declined, as
     /// the API sent it.
     Fallback(Value),
+    /// A tool the API ran itself, a tool search: nothing here runs it, but its
+    /// call is sent back with the turn.
+    ServerToolUse {
+        id: String,
+        name: String,
+        input: String,
+    },
+    /// What a tool search found, as the API sent it.
+    ToolSearchResult(Value),
     /// A block type this route does not know. Its deltas are skipped.
     Unknown,
 }
@@ -375,13 +394,38 @@ impl AnthropicReducer {
                 for slot in &mut self.slots {
                     if matches!(
                         slot.block,
-                        Block::Thinking { .. } | Block::Redacted(_) | Block::ToolUse { .. }
+                        Block::Thinking { .. }
+                            | Block::Redacted(_)
+                            | Block::ToolUse { .. }
+                            | Block::ServerToolUse { .. }
+                            | Block::ToolSearchResult(_)
                     ) {
                         slot.block = Block::Unknown;
                     }
                 }
                 self.grow_replay(start.to_string().len())?;
                 Block::Fallback(start.clone())
+            }
+            Some("server_tool_use") => {
+                let id = text("id");
+                let name = text("name");
+                if id.is_empty() || id.len() > self.limits.identity_bytes {
+                    return Err(AnthropicReducerError::InvalidToolCallId);
+                }
+                if name.is_empty() || name.len() > self.limits.identity_bytes {
+                    return Err(AnthropicReducerError::InvalidToolName);
+                }
+                self.grow_replay(id.len() + name.len())?;
+                // As for a local call, the input arrives as deltas.
+                Block::ServerToolUse {
+                    id,
+                    name,
+                    input: String::new(),
+                }
+            }
+            Some("tool_search_tool_result") => {
+                self.grow_replay(start.to_string().len())?;
+                Block::ToolSearchResult(start.clone())
             }
             _ => Block::Unknown,
         };
@@ -437,6 +481,14 @@ impl AnthropicReducer {
             Some("input_json_delta") => {
                 let chunk = piece("partial_json")?;
                 let limit = self.limits.arguments_bytes;
+                if matches!(self.slot(index)?.block, Block::ServerToolUse { .. }) {
+                    self.grow_replay(chunk.len())?;
+                    let Block::ServerToolUse { input, .. } = &mut self.slot(index)?.block else {
+                        return Err(AnthropicReducerError::InvalidEvent);
+                    };
+                    input.push_str(chunk);
+                    return Ok(Vec::new());
+                }
                 let Block::ToolUse { id, arguments, .. } = &mut self.slot(index)?.block else {
                     return Err(AnthropicReducerError::InvalidEvent);
                 };
@@ -593,6 +645,28 @@ impl AnthropicReducer {
                         arguments,
                     ));
                     ids.push(id);
+                }
+                // Saved only once whole: the API refuses a search call
+                // without its result, and half an input is not one.
+                Block::ServerToolUse { id, name, input } => {
+                    if slot.closed {
+                        let input = if input.is_empty() {
+                            Value::Object(serde_json::Map::new())
+                        } else {
+                            serde_json::from_str(&input).map_err(|_| AnthropicReducerError::InvalidEvent)?
+                        };
+                        saved.push(to_value(&ServerToolUseBlock {
+                            kind: "server_tool_use",
+                            id: &id,
+                            name: &name,
+                            input,
+                        }));
+                    }
+                }
+                Block::ToolSearchResult(block) => {
+                    if slot.closed {
+                        saved.push(block);
+                    }
                 }
                 Block::Unknown => {}
             }

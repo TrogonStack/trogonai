@@ -33,7 +33,7 @@ impl RecordedStatus {
 
 /// Reads a shell call's action from its JSON arguments.
 fn shell_action_for_call(call: &ToolCall) -> Option<ShellAction> {
-    if call.name.as_str() != "shell" {
+    if !trogonai_harness_types::command_tool::is_shell_tool(call.name.as_str()) {
         return None;
     }
     let parsed = serde_json::from_str::<serde_json::Value>(&call.arguments_json).ok()?;
@@ -117,7 +117,7 @@ fn shell_tool_failure_code(result: Option<&ToolExecutionResult>) -> String {
     let Some(tool) = failure.get("tool").and_then(serde_json::Value::as_str) else {
         return "tool_failed".to_owned();
     };
-    if tool != "shell" {
+    if !trogonai_harness_types::command_tool::is_shell_tool(tool) {
         return "tool_failed".to_owned();
     }
     let Some(code) = failure.get("code").and_then(serde_json::Value::as_str) else {
@@ -151,7 +151,7 @@ fn append_tool_call_record(
     error_category: Option<ToolCallOutcome>,
     explicit_error_code: Option<&str>,
 ) {
-    let is_shell = call.name.as_str() == "shell";
+    let is_shell = trogonai_harness_types::command_tool::is_shell_tool(call.name.as_str());
     let shell_failure = error_category.filter(|_| is_shell);
     let action = shell_failure.and_then(|_| shell_action_for_call(call));
     let error_code = shell_failure.map(|category| {

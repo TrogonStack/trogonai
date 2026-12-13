@@ -22,17 +22,19 @@ use trogonai_harness_tooling::managed_execution::Runtime;
 use super::call::call;
 use super::call_types::{ShellCallError, ShellExecutionContext};
 use super::classification::{presentation, reads_only};
-use super::decode::{DecodeError, decode, try_decode};
+use super::decode::{DecodeError, decode_for, try_decode, try_decode_for};
+use super::fields::ShellSurface;
 use super::input::Action;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 use super::native::{ShellTerminalSource, call_with_terminal};
 use super::schema;
 use super::validation::validate;
 
-/// The managed shell tool.
+/// The managed shell tool, offered as `shell` or as `shell_session`.
 #[derive(Clone)]
 pub struct ShellTool {
     spec: ToolSpec,
+    surface: ShellSurface,
     runtime: Option<Arc<Runtime>>,
     authority: Option<CommandExecutionAuthority>,
     captured_command_host: CapturedCommandHost,
@@ -51,6 +53,7 @@ impl std::fmt::Debug for ShellTool {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("ShellTool")
+            .field("surface", &self.surface)
             .field("runtime", &self.runtime.is_some())
             .field("authority", &self.authority.is_some())
             .finish_non_exhaustive()
@@ -68,14 +71,8 @@ impl ShellTool {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            spec: ToolSpec {
-                name: shipped_name("shell"),
-                description: schema::DESCRIPTION.to_owned(),
-                input_schema: schema::input_schema().to_json(),
-                risk: ToolRisk::Reversible,
-                permission_target: PermissionTarget::ToolName,
-                permission_category: None,
-            },
+            spec: spec_for(ShellSurface::Shell),
+            surface: ShellSurface::Shell,
             runtime: None,
             authority: None,
             captured_command_host: CapturedCommandHost::Native,
@@ -92,6 +89,20 @@ impl ShellTool {
             replay_capability: Arc::new(UnsavedReplay),
             #[cfg(all(unix, not(target_arch = "wasm32")))]
             terminal: None,
+        }
+    }
+
+    /// The same tool, offered as `shell_session`: everything `shell` does, plus a TTY, typed
+    /// input, and the choice of shell and startup files.
+    ///
+    /// Build it from the `shell` a runtime registers, so both share one runtime, terminal and
+    /// set of sessions, and a session either starts can be observed or stopped through the other.
+    #[must_use]
+    pub fn session(&self) -> Self {
+        Self {
+            spec: spec_for(ShellSurface::Session),
+            surface: ShellSurface::Session,
+            ..self.clone()
         }
     }
 
@@ -225,6 +236,9 @@ impl Tool for ShellTool {
         true
     }
 
+    /// Read with every field the runtime accepts, whichever tool was called: a `shell` call
+    /// naming `tty` is refused before it runs, and until then it is judged as the command it asks
+    /// to run rather than as something less.
     fn uses_command_authority(&self, arguments: &Value) -> bool {
         try_decode(arguments)
             .ok()
@@ -232,7 +246,9 @@ impl Tool for ShellTool {
     }
 
     fn call_reads_only(&self, arguments: &Value) -> bool {
-        try_decode(arguments).ok().is_some_and(|input| reads_only(&input))
+        try_decode_for(self.surface, arguments)
+            .ok()
+            .is_some_and(|input| reads_only(&input))
     }
 
     fn captured_command_host(&self) -> CapturedCommandHost {
@@ -244,7 +260,7 @@ impl Tool for ShellTool {
         if object.contains_key("action") {
             return None;
         }
-        let input = try_decode(arguments).ok()?;
+        let input = try_decode_for(self.surface, arguments).ok()?;
         validate(&input).ok()?;
         let mut canonical = object.clone();
         canonical.insert("action".to_owned(), Value::String(input.action.label().to_owned()));
@@ -252,13 +268,14 @@ impl Tool for ShellTool {
     }
 
     fn validate(&self, arguments: &Value) -> Result<(), String> {
-        let input = try_decode(arguments)
-            .map_err(|DecodeError| super::correction::request_correction(arguments, self.runtime.is_some()))?;
+        let input = try_decode_for(self.surface, arguments).map_err(|DecodeError| {
+            super::correction::request_correction_for(self.surface, arguments, self.runtime.is_some())
+        })?;
         validate(&input)
     }
 
     async fn call(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
-        let input = decode(&arguments, self.runtime.is_some()).map_err(ToolError::Failed)?;
+        let input = decode_for(self.surface, &arguments, self.runtime.is_some()).map_err(ToolError::Failed)?;
         let mut result_commit_sink = None;
         let exec = self.execution_context(context, Some(&mut result_commit_sink))?;
         #[cfg(all(unix, not(target_arch = "wasm32")))]
@@ -322,16 +339,23 @@ fn map_call_error(error: ShellCallError) -> ToolError {
     }
 }
 
+fn spec_for(surface: ShellSurface) -> ToolSpec {
+    ToolSpec {
+        name: shipped_name(surface.tool_name()),
+        description: schema::description_for(surface).to_owned(),
+        input_schema: schema::input_schema_for(surface).to_json(),
+        risk: ToolRisk::Reversible,
+        permission_target: PermissionTarget::ToolName,
+        permission_category: None,
+    }
+}
+
 /// The `shell` tool spec exec-only ask turns advertise.
 #[must_use]
 pub fn shell_process_only_spec() -> ToolSpec {
     ToolSpec {
-        name: shipped_name("shell"),
-        description: schema::DESCRIPTION.to_owned(),
         input_schema: schema::process_input_schema().to_json(),
-        risk: ToolRisk::Reversible,
-        permission_target: PermissionTarget::ToolName,
-        permission_category: None,
+        ..spec_for(ShellSurface::Shell)
     }
 }
 

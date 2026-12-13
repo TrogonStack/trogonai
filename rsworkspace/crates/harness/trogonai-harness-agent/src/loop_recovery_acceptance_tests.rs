@@ -1311,7 +1311,10 @@ fn inferred_shell_actions_are_canonical_before_admission_durable_history_and_rep
     storage.journal_intents.set(true);
     let calls: Vec<_> = [
         ("run", serde_json::json!({"command":"printf canonical", "cwd":"/w"})),
-        ("interact", serde_json::json!({"session_id":"shell-r", "chars":"hello"})),
+        (
+            "interact",
+            serde_json::json!({"session_id":"shell-r", "yield_time_ms":5000}),
+        ),
         ("stop", serde_json::json!({"session_id":"shell-r", "force":true})),
     ]
     .into_iter()

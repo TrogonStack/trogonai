@@ -75,11 +75,11 @@ fn find_subagent_history_call<'a>(
 }
 
 fn shell_name() -> ToolName {
-    const { ToolName::from_static("shell") }
+    const { ToolName::from_static(trogonai_harness_types::command_tool::SHELL_TOOL_NAME) }
 }
 
 fn terminal_name() -> ToolName {
-    const { ToolName::from_static("terminal") }
+    const { ToolName::from_static(trogonai_harness_types::command_tool::LEGACY_TERMINAL_TOOL_NAME) }
 }
 
 fn subagent_name() -> ToolName {

@@ -11,6 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use trogonai_harness_types::command_tool::CommandTool;
 
 mod constants;
 use constants::{IDENTITY_PREFIX, TTY_IDENTITY_PREFIX};
@@ -281,14 +282,12 @@ pub fn command_from_permission_identity(identity: &str) -> &str {
 /// [`Tool::uses_command_authority`]: crate::tool::Tool::uses_command_authority
 #[must_use]
 pub fn is_captured_command_call(tool_name: &str, arguments_json: &str) -> bool {
-    if tool_name == "run_command" {
-        return true;
-    }
-    let legacy_terminal = tool_name == "terminal";
-    let shell = tool_name == "shell";
-    if !legacy_terminal && !shell {
-        return false;
-    }
+    let legacy_terminal = match CommandTool::of(tool_name) {
+        None => return false,
+        Some(CommandTool::LegacyRunCommand) => return true,
+        Some(CommandTool::LegacyTerminal) => true,
+        Some(CommandTool::Shell | CommandTool::ShellSession) => false,
+    };
     let Ok(arguments) = serde_json::from_str::<serde_json::Value>(arguments_json) else {
         return false;
     };

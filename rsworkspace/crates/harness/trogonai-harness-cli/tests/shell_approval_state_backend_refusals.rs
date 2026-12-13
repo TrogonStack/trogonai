@@ -130,7 +130,7 @@ fn persistent_shell_approval_docker_saved_ask_refuses_tty_before_effect() {
     let provider = terminal_acceptance_tests::Provider::new(vec![
         Reply::Tool {
             id: "docker-tty-refusal",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action":"run", "tty":true, "profile":"clean", "yield_time_ms":1000,
                 "command":"printf changed > docker-refused.internal.trogonai.md; printf 'TROGONAI_%s\\n' 'DOCKER_TTY_EXECUTED'",
@@ -183,7 +183,7 @@ fn persistent_shell_approval_child_runner_requires_permission_before_mutation() 
         },
         Reply::Tool {
             id: "permission-child-mutation",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action":"run", "tty":true, "profile":"clean", "yield_time_ms":1000,
                 "command":"printf changed > child-refused.internal.trogonai.md; printf 'TROGONAI_%s\\n' 'CHILD_MUTATION_EXECUTED'",

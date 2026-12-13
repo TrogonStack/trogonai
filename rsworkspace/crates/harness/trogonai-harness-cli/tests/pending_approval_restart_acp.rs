@@ -45,7 +45,7 @@ fn kill_with_a_call(label: &str, moment: KilledWhile) -> Observed {
     let provider = Provider::with_titles_apart(vec![
         Reply::Tool {
             id: CALL,
-            name: "shell",
+            name: "shell_session",
             arguments: json!({
                 "action": "run", "command": "echo started > started.log; sleep 5; echo ran > ran.log",
                 "profile": "clean", "yield_time_ms": 30_000,

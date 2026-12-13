@@ -306,7 +306,7 @@ fn unavailable_owner_fixture_reclaims_owned_processes_when_assertions_unwind() {
     let provider = terminal_acceptance::Provider::new(vec![
         Reply::Tool {
             id: "unwind-run",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action": "run", "tty": true, "profile": "clean", "yield_time_ms": 1000,
                 "command": pty_harness::OWNED_HEARTBEAT_COMMAND,
@@ -552,7 +552,7 @@ fn a_tui_exit_is_bounded_with_a_running_tty_shell_left_owned() {
     }
     let provider = terminal_acceptance::Provider::new(vec![Reply::Tool {
         id: "tty-run",
-        name: "shell",
+        name: "shell_session",
         arguments: serde_json::json!({
             "action": "run",
             "tty": true,
@@ -595,7 +595,7 @@ fn a_crash_leaves_no_owned_survivors_with_a_tty_shell_and_an_mcp_server() {
     let provider = terminal_acceptance::Provider::new(vec![
         Reply::Tool {
             id: "tty-run",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action": "run",
                 "tty": true,
@@ -664,7 +664,7 @@ fn a_forced_missing_owner_presence_ends_the_terminal_even_though_the_owner_is_al
     let provider = terminal_acceptance::Provider::new(vec![
         Reply::Tool {
             id: "tty-run",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action": "run",
                 "tty": true,
@@ -754,7 +754,7 @@ fn unavailable_owner_scenario(test: &str, yield_time_ms: u64, permission: OwnerP
     let provider = terminal_acceptance::Provider::new(vec![
         Reply::Tool {
             id: "tty-run",
-            name: "shell",
+            name: "shell_session",
             arguments: serde_json::json!({
                 "action": "run",
                 "tty": true,
@@ -832,7 +832,7 @@ fn unavailable_owner_scenario(test: &str, yield_time_ms: u64, permission: OwnerP
 fn capacity_run(ordinal: usize) -> terminal_acceptance::Reply {
     terminal_acceptance::Reply::Tool {
         id: Box::leak(format!("capacity-run-{ordinal}").into_boxed_str()),
-        name: "shell",
+        name: "shell_session",
         arguments: serde_json::json!({
             "action": "run",
             "tty": true,
@@ -1171,7 +1171,11 @@ fn persisted_shell_process_outcome(
                     .flat_map(|step| &step.tool_results)
                     .find(|result| result.call.as_str() == id)
             {
-                assert_eq!(result.tool_name.as_str(), "shell");
+                assert!(
+                    trogonai_harness_types::command_tool::is_shell_tool(result.tool_name.as_str()),
+                    "{}",
+                    result.tool_name.as_str()
+                );
                 return result.memory.command_process();
             }
         }
@@ -1282,7 +1286,11 @@ fn interrupted_shell_call(
                 && let Some(call) = turn.tool_call.as_ref()
                 && call.id.as_str() == id
             {
-                assert_eq!(call.name.as_str(), "shell");
+                assert!(
+                    trogonai_harness_types::command_tool::is_shell_tool(call.name.as_str()),
+                    "{}",
+                    call.name.as_str()
+                );
                 assert_eq!(
                     turn.terminal_reason,
                     trogonai_harness_types::InterruptedTerminalReason::Cancelled
@@ -1314,7 +1322,7 @@ fn shell_run_reply(
     }
     terminal_acceptance::Reply::Tool {
         id,
-        name: "shell",
+        name: "shell_session",
         arguments,
     }
 }
@@ -1927,7 +1935,7 @@ fn registered_tty_write_lease_matrix_with_arguments(
         Reply::Text("TROGONAI_LEASE_STARTED"),
         Reply::ToolFor {
             id: "lease-write",
-            name: "shell",
+            name: "shell_session",
             arguments_for: write_arguments,
         },
     ];

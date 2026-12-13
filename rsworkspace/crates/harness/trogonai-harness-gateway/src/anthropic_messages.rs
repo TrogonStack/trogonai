@@ -46,6 +46,9 @@ pub(crate) fn encode(
             refusal_fallback,
             cache_ttl: options.cache_ttl,
             model_max_tokens: metadata.and_then(|metadata| metadata.max_output_tokens),
+            // Tool search came with the models that think adaptively: one that predates it is
+            // sent every tool loaded.
+            tool_search: thinking == ThinkingMode::Adaptive,
             replay_thinking,
         },
     )

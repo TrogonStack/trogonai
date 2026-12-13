@@ -10,8 +10,6 @@ use trogonai_harness_tools::shell::{ShellEvidence, ShellSessionId};
 use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind};
 use trogonai_harness_types::{ArtifactHandle, CommittedFileContent, ContentHash, ToolCall, ToolName, ToolResultMemory};
 
-use crate::constants::SHELL_TOOL;
-
 /// Consecutive tool rounds allowed without new observable evidence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StalledRoundLimit(NonZeroUsize);
@@ -408,7 +406,7 @@ pub(crate) enum ToolObservation {
 
 impl ToolObservation {
     pub(crate) fn of(call: &ToolCall, failed: bool, output: &str, memory: Option<&ToolResultMemory>) -> Self {
-        let shell = (call.name.as_str() == SHELL_TOOL)
+        let shell = trogonai_harness_types::command_tool::is_shell_tool(call.name.as_str())
             .then(|| ShellEvidence::parse(output))
             .flatten();
         let Some(shell) = shell else {

@@ -79,8 +79,14 @@ impl InteractiveRegistryFactory {
             clippy::arc_with_non_send_sync,
             reason = "shell objects remain local to their calling thread"
         )]
+        let shell_session = Arc::new(shell.session());
+        #[expect(
+            clippy::arc_with_non_send_sync,
+            reason = "shell objects remain local to their calling thread"
+        )]
         let shell = Arc::new(shell);
         registry.register(shell).map_err(|error| error.to_string())?;
+        registry.register(shell_session).map_err(|error| error.to_string())?;
         let subagent_provider = trogonai_harness_cli::ask::subagent_provider::AskSubagentProvider::new();
         trogonai_harness_cli::ask::subagent_registry::register_native_subagent_tool(
             &mut registry,

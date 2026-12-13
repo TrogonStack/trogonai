@@ -29,7 +29,7 @@ fn answer_after_stopping_a_running_tool(label: &str, stop: Stop) -> String {
     let provider = Provider::with_titles_apart(vec![
         Reply::Tool {
             id: CALL,
-            name: "shell",
+            name: "shell_session",
             arguments: json!({
                 "action": "run", "command": "echo started > started.log; sleep 30",
                 "profile": "clean", "yield_time_ms": 30_000,
