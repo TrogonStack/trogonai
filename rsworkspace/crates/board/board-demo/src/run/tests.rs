@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use super::Outcome;
+use super::{Outcome, log_tail};
 use crate::constants::NONCE_PREFIX;
 use crate::model::Seen;
 
@@ -31,4 +31,14 @@ fn fails_without_the_codename_even_when_read_file_was_not_offered() {
     let answer = format!("Task {NONCE_PREFIX}abc123 is done.");
     let err = outcome(&answer, false).verify().unwrap_err().to_string();
     assert!(err.contains("cobalt-xyz"), "{err}");
+}
+
+#[test]
+fn log_tail_keeps_a_short_log_whole() {
+    assert_eq!(log_tail("a\nb\n", 5), "a\nb");
+}
+
+#[test]
+fn log_tail_keeps_the_last_lines_and_counts_the_rest() {
+    assert_eq!(log_tail("a\nb\nc\nd\n", 2), "[2 earlier lines left out]\nc\nd");
 }
