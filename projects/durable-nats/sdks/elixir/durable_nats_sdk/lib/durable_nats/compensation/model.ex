@@ -139,6 +139,9 @@ defmodule DurableNats.Compensation.Model do
       not is_list(raw_actions) ->
         error(state, 400, kind, "invalid_argument", nil)
 
+      raw_actions == [] ->
+        error(state, 400, kind, "invalid_compensation_plan", nil)
+
       true ->
         original_failure = failure(value(data, "originalFailure"))
 

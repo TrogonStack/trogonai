@@ -59,6 +59,11 @@ compensated child ID, and `action_key`; attempts, leases, and worker identity
 are deliberately excluded. The engine returns a reserved compensation child
 ID for each action and the SDK executes the action there.
 
+A plan must contain at least one action. `DurableNats.Context.compensate/3`
+raises `ArgumentError` for an empty plan before any request, and the low-level
+`DurableNats.Compensation.begin/3` refuses an empty `actions` list before
+writing. With nothing to undo, raise the original failure instead.
+
 Actions run in reverse declaration order by default. `parallel/3` labels
 independent actions as one batch:
 

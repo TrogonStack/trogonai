@@ -225,6 +225,7 @@ defmodule DurableNats.Compensation do
   @evidence_max_bytes 2048
   @max_allowed_resolutions 16
   @resolution_max_bytes 64
+  @empty_actions_message "compensation.begin requires at least one action; with nothing to undo, raise the original failure instead"
 
   def capability, do: @capability
   def record_version, do: @record_version
@@ -423,6 +424,7 @@ defmodule DurableNats.Compensation do
           {:ok, DurableNats.Compensation.Result.t()} | {:error, term()}
   def begin(%Client{} = client, run_id, opts) when is_binary(run_id) do
     opts = options(opts)
+    ensure_actions_present!(opts)
 
     with {:ok, data} <- begin_data(client, run_id, opts) do
       case send(client, "compensation.begin", data, opts) do
@@ -432,6 +434,16 @@ defmodule DurableNats.Compensation do
         {:error, reason} ->
           {:error, map_error(reason, "compensation.begin", data, client, run_id, opts)}
       end
+    end
+  end
+
+  defp ensure_actions_present!(opts) do
+    actions = option(opts, :actions, "actions")
+
+    if is_nil(actions) or actions == [] do
+      raise ArgumentError, @empty_actions_message
+    else
+      :ok
     end
   end
 

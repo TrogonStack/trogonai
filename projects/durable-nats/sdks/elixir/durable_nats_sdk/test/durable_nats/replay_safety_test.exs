@@ -8,10 +8,13 @@ defmodule DurableNats.ReplaySafetyTest do
     Context,
     InterruptedError,
     NondeterminismError,
+    PayloadProtection,
     Replay,
     SuspendError,
     Worker
   }
+
+  alias DurableNats.Protection.KeyEntry
 
   defmodule Engine do
     @moduledoc false
@@ -391,7 +394,8 @@ defmodule DurableNats.ReplaySafetyTest do
                failed: 0,
                diverged: 1,
                new_effect: 1,
-               frontier: 1
+               frontier: 1,
+               corrupt: 0
              }
 
       refute summary.safe_to_deploy
@@ -425,7 +429,7 @@ defmodule DurableNats.ReplaySafetyTest do
 
       assert {:ok, summary} =
                Replay.replay_pending(Engine.client(engine), %{"wf" => fun}, "wf",
-                 page_size: 1,
+                 page_size: 2,
                  limit: 2
                )
 
@@ -1454,5 +1458,278 @@ defmodule DurableNats.ReplaySafetyTest do
     run_worker_task(engine, functions, "wf")
     assert Engine.get(engine, "wf")["state"] == "rejected"
     assert Engine.get(engine, "wf")["value"][:headers] == %{"workflow:error" => "interrupted"}
+  end
+
+  describe "protected replay corruption" do
+    @protected_origin "replay-corruption"
+    @protected_sentinel "REPLAY-PLAINTEXT-4f2a81"
+
+    defp raw_key(byte), do: :binary.copy(<<byte>>, 32)
+
+    defp key_material(byte), do: {:binary, raw_key(byte)}
+
+    defp protection(current \\ "k1", keys \\ nil) do
+      PayloadProtection.new(%{
+        @protected_origin => %{
+          "current" => current,
+          "keys" =>
+            keys ||
+              %{
+                "k1" =>
+                  KeyEntry.new(%{
+                    encryptionKey: key_material(1),
+                    fingerprintKey: key_material(2),
+                    readOnly: false
+                  })
+              }
+        }
+      })
+    end
+
+    defp protected_client(engine, config) do
+      %{
+        Engine.client(engine)
+        | origin: @protected_origin,
+          payload_protection: config
+      }
+    end
+
+    defp sealed(client, id, field, value, outcome \\ nil) do
+      Codec.encode(
+        value,
+        Codec.context_opts(client, promise_id: id, field: field, outcome: outcome)
+      )
+    end
+
+    defp tamper_ciphertext(value) do
+      data = Map.get(value, :data) || Map.get(value, "data")
+      raw = Base.url_decode64!(data, padding: false)
+      [_, ciphertext] = Regex.run(~r/"ciphertext":"([A-Za-z0-9_-]*)"/, raw)
+
+      replacement =
+        if String.starts_with?(ciphertext, "A") do
+          "B" <> String.slice(ciphertext, 1, String.length(ciphertext) - 1)
+        else
+          "A" <> String.slice(ciphertext, 1, String.length(ciphertext) - 1)
+        end
+
+      tampered =
+        String.replace(
+          raw,
+          ~s("ciphertext":") <> ciphertext <> ~s("),
+          ~s("ciphertext":") <> replacement <> ~s(")
+        )
+
+      Map.put(value, :data, Base.url_encode64(tampered, padding: false))
+    end
+
+    test "a tampered protected root param is corrupt and never exposed" do
+      config = protection()
+      client = protected_client(nil, config)
+      param = client |> sealed("wf", :param, [@protected_sentinel]) |> tamper_ciphertext()
+      root = promise("wf", "pending", %{"workflow:fn" => "wf"}, %{}, param)
+      {:ok, engine} = Engine.start([root])
+      client = protected_client(engine, config)
+
+      assert {:ok, report} =
+               Replay.replay(client, %{"wf" => fn _ctx, _args -> :ok end}, "wf")
+
+      assert {:corrupt,
+              %Replay.Corrupt{type: "AuthenticationFailed", reason: :authentication_failed}} =
+               report.outcome
+
+      assert report.calls == []
+
+      for rendered <- [inspect(report), to_string(report), Jason.encode!(report)] do
+        assert rendered =~ "AuthenticationFailed"
+        assert rendered =~ "authentication_failed"
+        refute rendered =~ @protected_sentinel
+        refute rendered =~ param.data
+      end
+    end
+
+    test "a tampered settled root value is corrupt even when code returns" do
+      config = protection()
+      client = protected_client(nil, config)
+
+      param = sealed(client, "wf", :param, [])
+
+      value =
+        client
+        |> sealed("wf", :value, %{"secret" => @protected_sentinel}, "resolved")
+        |> tamper_ciphertext()
+
+      root = promise("wf", "resolved", %{"workflow:fn" => "wf"}, value, param)
+      {:ok, engine} = Engine.start([root])
+      client = protected_client(engine, config)
+
+      assert {:ok, report} =
+               Replay.replay(
+                 client,
+                 %{"wf" => fn _ctx, _args -> %{"secret" => @protected_sentinel} end},
+                 "wf"
+               )
+
+      assert {:corrupt,
+              %Replay.Corrupt{type: "AuthenticationFailed", reason: :authentication_failed}} =
+               report.outcome
+
+      for rendered <- [inspect(report), to_string(report), Jason.encode!(report)] do
+        refute rendered =~ @protected_sentinel
+        refute rendered =~ value.data
+      end
+    end
+
+    test "a tampered protected child value is corrupt" do
+      config = protection()
+      client = protected_client(nil, config)
+      root_param = sealed(client, "wf", :param, [])
+      child_param = sealed(client, "wf/0", :param, [])
+
+      child_value =
+        client
+        |> sealed("wf/0", :value, %{"secret" => @protected_sentinel}, "resolved")
+        |> tamper_ciphertext()
+
+      stored = [
+        promise("wf", "pending", %{"workflow:fn" => "wf"}, %{}, root_param),
+        promise("wf/0", "resolved", call_tags("child"), child_value, child_param)
+      ]
+
+      {:ok, engine} = Engine.start(stored)
+      client = protected_client(engine, config)
+
+      fun = fn ctx, _args ->
+        {:ok, value} = Context.run(ctx, "child", [])
+        value
+      end
+
+      assert {:ok, report} = Replay.replay(client, %{"wf" => fun}, "wf")
+
+      assert {:corrupt,
+              %Replay.Corrupt{type: "AuthenticationFailed", reason: :authentication_failed}} =
+               report.outcome
+
+      for rendered <- [inspect(report), to_string(report), Jason.encode!(report)] do
+        refute rendered =~ @protected_sentinel
+        refute rendered =~ child_value.data
+      end
+    end
+
+    test "a missing key alias is corrupt with only the stable type and reason" do
+      config = protection()
+      client = protected_client(nil, config)
+      param = sealed(client, "wf", :param, [])
+      root = promise("wf", "pending", %{"workflow:fn" => "wf"}, %{}, param)
+      {:ok, engine} = Engine.start([root])
+
+      other_keys = %{
+        "k2" =>
+          KeyEntry.new(%{
+            encryptionKey: key_material(3),
+            fingerprintKey: key_material(4),
+            readOnly: false
+          })
+      }
+
+      other = protection("k2", other_keys)
+
+      assert {:ok, report} =
+               Replay.replay(
+                 protected_client(engine, other),
+                 %{
+                   "wf" => fn _ctx, _args -> :ok end
+                 },
+                 "wf"
+               )
+
+      assert {:corrupt, %Replay.Corrupt{type: "KeyNotFound", reason: :key_not_found}} =
+               report.outcome
+
+      for rendered <- [inspect(report), to_string(report), Jason.encode!(report)] do
+        assert rendered =~ "KeyNotFound"
+        assert rendered =~ "key_not_found"
+        refute rendered =~ param.data
+      end
+    end
+
+    test "lifecycle settlements are not decoded as protected Values" do
+      config = protection()
+      client = protected_client(nil, config)
+      param = sealed(client, "wf", :param, [])
+
+      for state <- ["rejected_timedout", "rejected_canceled"] do
+        value =
+          client
+          |> sealed("wf", :value, %{"secret" => @protected_sentinel}, "resolved")
+          |> tamper_ciphertext()
+
+        root = promise("wf", state, %{"workflow:fn" => "wf"}, value, param)
+        {:ok, engine} = Engine.start([root])
+
+        assert {:ok, report} =
+                 Replay.replay(
+                   protected_client(engine, config),
+                   %{"wf" => fn _ctx, _args -> raise "boom" end},
+                   "wf"
+                 )
+
+        assert {:failed, %RuntimeError{message: "boom"}, false} = report.outcome
+        refute match?({:corrupt, _}, report.outcome)
+      end
+    end
+
+    test "a batch continues past a corrupt run, counts it, and redacts exports" do
+      config = protection()
+      client = protected_client(nil, config)
+      clean_a = sealed(client, "a", :param, [])
+      clean_c = sealed(client, "c", :param, [])
+      corrupt_b = client |> sealed("b", :param, [@protected_sentinel]) |> tamper_ciphertext()
+
+      roots = [
+        promise("a", "pending", %{"workflow:fn" => "wf"}, %{}, clean_a),
+        promise("b", "pending", %{"workflow:fn" => "wf"}, %{}, corrupt_b),
+        promise("c", "pending", %{"workflow:fn" => "wf"}, %{}, clean_c)
+      ]
+
+      {:ok, engine} = Engine.start(roots)
+      client = protected_client(engine, config)
+
+      fun = fn _ctx, _args -> %{"secret" => @protected_sentinel} end
+
+      assert {:ok, summary} =
+               Replay.replay_pending(client, %{"wf" => fun}, "wf",
+                 payload_protection: config,
+                 origin: @protected_origin
+               )
+
+      assert Enum.map(summary.reports, & &1.root_id) == ["a", "b", "c"]
+
+      assert summary.counts == %{
+               completed: 2,
+               failed: 0,
+               diverged: 0,
+               new_effect: 0,
+               frontier: 0,
+               corrupt: 1
+             }
+
+      refute summary.safe_to_deploy
+      refute summary.truncated
+      refute summary.inventory_uncertain
+
+      assert [%{outcome: {:completed, %{"secret" => @protected_sentinel}, nil}}, _, _] =
+               summary.reports
+
+      for rendered <- [inspect(summary), to_string(summary), Jason.encode!(summary)] do
+        assert rendered =~ "corrupt"
+        assert rendered =~ "AuthenticationFailed"
+        assert rendered =~ "authentication_failed"
+        refute rendered =~ @protected_sentinel
+        refute rendered =~ corrupt_b.data
+      end
+
+      assert ["promise.search"] = Engine.writes(engine) |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+    end
   end
 end

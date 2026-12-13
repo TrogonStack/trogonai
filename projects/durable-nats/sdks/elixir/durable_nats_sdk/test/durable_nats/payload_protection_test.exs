@@ -348,7 +348,7 @@ defmodule DurableNats.PayloadProtectionTest do
   end
 
   test "invalid keyring configurations are rejected" do
-    key = :binary.copy(<<7>>, 32)
+    key = {:binary, :binary.copy(<<7>>, 32)}
 
     assert_raise ArgumentError, fn ->
       PayloadProtection.new(%{
@@ -365,6 +365,91 @@ defmodule DurableNats.PayloadProtectionTest do
       OriginProtection.new("a", %{
         "a" => KeyEntry.new(%{"encryptionKey" => key, "fingerprintKey" => key})
       })
+    end
+  end
+
+  test "key text is canonical base64url for exactly 32 decoded bytes" do
+    valid_a = Base.url_encode64(:binary.copy(<<1>>, 32), padding: false)
+    valid_b = Base.url_encode64(:binary.copy(<<2>>, 32), padding: false)
+
+    entry =
+      KeyEntry.new(%{
+        "encryptionKey" => valid_a,
+        "fingerprintKey" => valid_b,
+        "readOnly" => false
+      })
+
+    assert entry.encryption_key == :binary.copy(<<1>>, 32)
+    assert entry.fingerprint_key == :binary.copy(<<2>>, 32)
+  end
+
+  test "key text that decodes to 31, 33, or zero bytes is rejected" do
+    valid = Base.url_encode64(:binary.copy(<<2>>, 32), padding: false)
+
+    for size <- [0, 31, 33] do
+      key = Base.url_encode64(:binary.copy(<<1>>, size), padding: false)
+
+      assert_raise ArgumentError, fn ->
+        KeyEntry.new(%{"encryptionKey" => key, "fingerprintKey" => valid})
+      end
+
+      assert_raise ArgumentError, fn ->
+        KeyEntry.new(%{"encryptionKey" => valid, "fingerprintKey" => key})
+      end
+    end
+  end
+
+  test "key text must be canonical base64url without padding" do
+    valid = Base.url_encode64(:binary.copy(<<2>>, 32), padding: false)
+    canonical_zeroes = Base.url_encode64(:binary.copy(<<0>>, 32), padding: false)
+
+    non_canonical_zeroes =
+      binary_part(canonical_zeroes, 0, byte_size(canonical_zeroes) - 1) <> "B"
+
+    for key <- [
+          "not+base64url",
+          "has=padding",
+          "A",
+          "contains space ",
+          non_canonical_zeroes
+        ] do
+      assert_raise ArgumentError, fn ->
+        KeyEntry.new(%{"encryptionKey" => key, "fingerprintKey" => valid})
+      end
+    end
+  end
+
+  test "a raw 32-byte binary is not accepted as string key text" do
+    valid = Base.url_encode64(:binary.copy(<<2>>, 32), padding: false)
+
+    for raw <- [:binary.copy(<<7>>, 32), String.duplicate("A", 32)] do
+      assert_raise ArgumentError, fn ->
+        KeyEntry.new(%{"encryptionKey" => raw, "fingerprintKey" => valid})
+      end
+    end
+  end
+
+  test "explicit binary key material is exactly 32 bytes" do
+    encryption = :binary.copy(<<1>>, 32)
+    fingerprint = :binary.copy(<<2>>, 32)
+
+    entry =
+      KeyEntry.new(%{
+        "encryptionKey" => {:binary, encryption},
+        "fingerprintKey" => {:binary, fingerprint},
+        "readOnly" => false
+      })
+
+    assert entry.encryption_key == encryption
+    assert entry.fingerprint_key == fingerprint
+
+    for size <- [0, 31, 33] do
+      assert_raise ArgumentError, fn ->
+        KeyEntry.new(%{
+          "encryptionKey" => {:binary, :binary.copy(<<1>>, size)},
+          "fingerprintKey" => {:binary, fingerprint}
+        })
+      end
     end
   end
 

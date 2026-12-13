@@ -242,6 +242,25 @@ defmodule DurableNats.CompensationTest do
     assert report_data["evidence"] == "provider timed out"
   end
 
+  test "begin refuses an empty action list before any request" do
+    transport = fn _kind, _data -> flunk("transport must not be called") end
+    client = client_with(transport)
+
+    error =
+      assert_raise ArgumentError, fn ->
+        Compensation.begin(client, "run-1",
+          pid: "worker-a",
+          version: 1,
+          original_failure: %{child_id: "run-1/1", value: %{data: "YmlsbGluZw"}},
+          actions: [],
+          transport: transport
+        )
+      end
+
+    assert error.message ==
+             "compensation.begin requires at least one action; with nothing to undo, raise the original failure instead"
+  end
+
   test "documented compensation refusals map to typed errors with retained records" do
     cases = [
       {"not_found", 404, DurableNats.CompensationNotFoundError},

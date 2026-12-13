@@ -16,6 +16,7 @@ defmodule DurableNats.CompensationContextTest do
   @origin "compensation-test"
 
   defp key(byte), do: :binary.copy(<<byte>>, 32)
+  defp key_material(byte), do: {:binary, key(byte)}
 
   defp protection do
     PayloadProtection.new(%{
@@ -24,8 +25,8 @@ defmodule DurableNats.CompensationContextTest do
         "keys" => %{
           "k1" =>
             KeyEntry.new(%{
-              encryptionKey: key(1),
-              fingerprintKey: key(2),
+              encryptionKey: key_material(1),
+              fingerprintKey: key_material(2),
               readOnly: false
             })
         }
@@ -120,8 +121,8 @@ defmodule DurableNats.CompensationContextTest do
         "keys" => %{
           "k2" =>
             KeyEntry.new(%{
-              encryptionKey: key(3),
-              fingerprintKey: key(4),
+              encryptionKey: key_material(3),
+              fingerprintKey: key_material(4),
               readOnly: false
             })
         }
@@ -248,6 +249,26 @@ defmodule DurableNats.CompensationContextTest do
              Context.compensate(ctx, plan, failure: %{})
 
     assert MapSet.member?(error.missing_capabilities, Compensation.capability())
+  end
+
+  test "an empty compensation plan is refused before any request" do
+    client = %Client{
+      origin: "test",
+      transport: fn _kind, _data -> flunk("transport must not be called") end
+    }
+
+    {:ok, ctx} =
+      Context.start_link("run", 1, [], client, "nats://workers.test", capabilities: %{})
+
+    for plan <- [Compensation.plan(), []] do
+      error =
+        assert_raise ArgumentError, fn ->
+          Context.compensate(ctx, plan, failure: %{})
+        end
+
+      assert error.message ==
+               "ctx.compensate() requires at least one action; with nothing to undo, raise the original failure instead"
+    end
   end
 
   test "actions run in reverse declaration order" do

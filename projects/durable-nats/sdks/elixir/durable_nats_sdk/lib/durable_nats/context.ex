@@ -30,6 +30,7 @@ defmodule DurableNats.Context do
   alias DurableNats.Cancellation.Observer
 
   @max_i64 9_223_372_036_854_775_807
+  @empty_compensation_plan_message "ctx.compensate() requires at least one action; with nothing to undo, raise the original failure instead"
 
   defstruct [
     :task_id,
@@ -189,6 +190,7 @@ defmodule DurableNats.Context do
           {:ok, DurableNats.Compensation.RunResult.t()} | {:error, term()}
   def compensate(ctx, plan, opts) do
     ensure_active!(ctx)
+    ensure_compensation_plan!(plan)
     opts = if is_list(opts), do: Map.new(opts), else: opts
     state = Agent.get(ctx, & &1)
 
@@ -214,6 +216,18 @@ defmodule DurableNats.Context do
            ) do
       run_compensation_batches(ctx, state, begun, actions, opts)
     end
+  end
+
+  defp ensure_compensation_plan!(%Compensation.Plan{actions: []}),
+    do: refuse_empty_compensation_plan!()
+
+  defp ensure_compensation_plan!(plan) when is_list(plan) and plan == [],
+    do: refuse_empty_compensation_plan!()
+
+  defp ensure_compensation_plan!(_plan), do: :ok
+
+  defp refuse_empty_compensation_plan! do
+    raise ArgumentError, @empty_compensation_plan_message
   end
 
   @doc false

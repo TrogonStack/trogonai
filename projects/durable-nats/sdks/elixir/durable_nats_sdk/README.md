@@ -602,8 +602,10 @@ report.outcome
 that may hold patched code, and the root promise ID. It only reads. The
 outcome is one of `{:completed, value, matches}`, `{:failed, exception,
 matches}`, `{:diverged, error}`, `{:new_effect, call}` and `{:frontier,
-child_id}`. Each call records `seq`, `child_id`, `kind`, `name` and the stored
-`outcome`.
+child_id}`. In a protected origin, a stored Value that cannot be authenticated
+or decrypted adds `{:corrupt, %DurableNats.Replay.Corrupt{}}`, carrying only
+the stable error type and reason. Each call records `seq`, `child_id`, `kind`,
+`name` and the stored `outcome`.
 
 ### Check pending runs before deploying
 
@@ -636,9 +638,11 @@ The wrapper does not revoke a replayed function's ambient authority. See
 
 The summary holds one report per run, `counts` per outcome, and
 `safe_to_deploy`, which is true only when the scan is complete and no inspected
-run diverged or made a new effect. A release check that requires complete
-coverage needs a stable inventory and a scan without truncation. A frontier
-covers only the recorded history.
+run diverged, made a new effect, or was corrupt. The scan continues past a
+corrupt run and counts it. `inspect/2`, `to_string/1`, and JSON encoding of a
+protected report or summary redact decoded values, calls, and failures.
+A release check that requires complete coverage needs a stable inventory and a
+scan without truncation. A frontier covers only the recorded history.
 
 Connect requests use a 30-second complete-operation budget by default. Set
 `request_timeout_ms` in `Client.connect/3` to choose a positive budget. A
@@ -791,7 +795,8 @@ plan =
 The result is a `DurableNats.Compensation.RunResult` with status
 `:completed`, `:failed`, `:needs_intervention`, `:waiting`, `:interrupted`,
 or `:open`. Actions default to reverse declaration order; completed actions
-replay from the engine record.
+replay from the engine record. An empty plan is refused with `ArgumentError`
+before any request; with nothing to undo, raise the original failure instead.
 
 An unknown external effect raises
 `DurableNats.CompensationActionUnknownError` and opens an operator

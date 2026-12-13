@@ -28,13 +28,13 @@ protection =
       "current" => "k2",
       "keys" => %{
         "k2" => %{
-          "encryptionKey" => encryption_key_k2,
-          "fingerprintKey" => fingerprint_key_k2,
+          "encryptionKey" => {:binary, encryption_key_k2},
+          "fingerprintKey" => {:binary, fingerprint_key_k2},
           "readOnly" => false
         },
         "k1" => %{
-          "encryptionKey" => encryption_key_k1,
-          "fingerprintKey" => fingerprint_key_k1,
+          "encryptionKey" => {:binary, encryption_key_k1},
+          "fingerprintKey" => {:binary, fingerprint_key_k1},
           "readOnly" => true
         }
       }
@@ -54,8 +54,11 @@ protection =
   DurableNats.Worker.start_link(client, functions)
 ```
 
-Keys are 32-byte binaries or base64url-without-padding text. The encryption and
-fingerprint keys in one entry must differ. Inspection output omits key bytes.
+Each key is either a 32-byte binary wrapped as `{:binary, bytes}` or a string
+of base64url-without-padding text that decodes to exactly 32 bytes. A bare
+string is always parsed as base64url text, never as raw key bytes. The
+encryption and fingerprint keys in one entry must differ. Inspection output
+omits key bytes.
 `DurableNats.Local.client(local, group: "orders", payload_protection: protection)`
 and `DurableNats.Local.run_until_idle(local, functions, payload_protection: protection)`
 use the same configuration. A worker inherits the client's configuration;
@@ -101,9 +104,10 @@ Pass the same protection configuration to replay:
 ```
 
 Replay returns typed decoded values to the authorized in-process caller.
-Serialized reports and inspection summaries must use redaction. Use
-`DurableNats.Codec.redact(value, context)` to produce a summary containing
-only the alias, envelope version, algorithm, field, and encoded byte count.
+`inspect/2`, `to_string/1`, and JSON encoding of protected reports and
+summaries redact those values. Use `DurableNats.Codec.redact(value, context)`
+when rendering an individual protected Value: the summary contains only the
+alias, envelope version, algorithm, field, and encoded byte count.
 
 Protected schedule creation is refused before writing with
 `DurableNats.UnsupportedEnvelope` and reason

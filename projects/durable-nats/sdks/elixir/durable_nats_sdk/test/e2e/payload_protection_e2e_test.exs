@@ -24,8 +24,8 @@ defmodule DurableNats.PayloadProtectionE2ETest do
           "keys" => %{
             "live" =>
               KeyEntry.new(%{
-                encryptionKey: :binary.copy(<<11>>, 32),
-                fingerprintKey: :binary.copy(<<12>>, 32),
+                encryptionKey: {:binary, :binary.copy(<<11>>, 32)},
+                fingerprintKey: {:binary, :binary.copy(<<12>>, 32)},
                 readOnly: false
               })
           }
@@ -148,14 +148,14 @@ defmodule DurableNats.PayloadProtectionE2ETest do
           "keys" => %{
             "live" =>
               KeyEntry.new(%{
-                encryptionKey: :binary.copy(<<11>>, 32),
-                fingerprintKey: :binary.copy(<<12>>, 32),
+                encryptionKey: {:binary, :binary.copy(<<11>>, 32)},
+                fingerprintKey: {:binary, :binary.copy(<<12>>, 32)},
                 readOnly: true
               }),
             "rotated" =>
               KeyEntry.new(%{
-                encryptionKey: :binary.copy(<<13>>, 32),
-                fingerprintKey: :binary.copy(<<14>>, 32),
+                encryptionKey: {:binary, :binary.copy(<<13>>, 32)},
+                fingerprintKey: {:binary, :binary.copy(<<14>>, 32)},
                 readOnly: false
               })
           }
