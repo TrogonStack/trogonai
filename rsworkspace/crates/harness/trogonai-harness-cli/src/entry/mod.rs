@@ -93,7 +93,7 @@ use trogonai_harness_host_native::{
 };
 use trogonai_harness_images::SnapshotUnavailableError;
 use trogonai_harness_images::source::ImageReader;
-use trogonai_harness_mcp::authorization::Authorizer;
+use trogonai_harness_mcp::authorization::{Authorizer, CommandGrantSource};
 use trogonai_harness_mcp::command::McpCommands;
 use trogonai_harness_mcp::config_store::StoreError;
 use trogonai_harness_mcp::contract::ProfileConfigDiagnostic;
@@ -2247,7 +2247,7 @@ impl EntryDeps {
                     self.machine.timer.clone(),
                     self.machine.entropy.clone(),
                 )
-                .with_process_spawn(self.machine.process.clone()),
+                .with_workload_grant_source(Arc::new(CommandGrantSource::new(self.machine.process.clone()))),
                 credentials: CredentialStore::new(
                     self.profile.store.clone(),
                     self.profile.secrets.clone(),

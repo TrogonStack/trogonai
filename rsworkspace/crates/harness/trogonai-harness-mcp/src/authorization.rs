@@ -42,7 +42,7 @@ mod constants;
 mod workload;
 use constants::{ACKNOWLEDGEMENT, CALLBACK_PATH, CANCEL_POLL, DEAD_GRANT_ERRORS};
 pub use constants::{AUTOMATED_REDIRECT_URI, INTERACTIVE_CALLBACK_TIMEOUT, REQUEST_TIMEOUT};
-pub use workload::WorkloadGrantSource;
+pub use workload::{CommandGrantSource, WorkloadGrantRequest, WorkloadGrantSource};
 
 /// Why an OAuth exchange could not be completed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -686,7 +686,7 @@ struct ClientRegistration {
 /// What a token endpoint handed back.
 #[derive(Debug)]
 struct TokenGrant {
-    client_id: String,
+    client_id: Option<String>,
     client_secret: Option<Credential>,
     access_token: Credential,
     refresh_token: Option<Credential>,
@@ -694,6 +694,32 @@ struct TokenGrant {
     token_type: String,
     token_endpoint_auth_method: String,
     expires_at_ms: i64,
+}
+
+impl TokenGrant {
+    /// The credential this grant is filed as, for `resource` reached at
+    /// `endpoint` and issued by the server `metadata` describes.
+    ///
+    /// Every way of getting a token ends here, so a credential records the
+    /// same things whichever flow produced it.
+    fn into_credentials(self, endpoint: String, resource: String, metadata: AuthorizationMetadata) -> Credentials {
+        Credentials {
+            endpoint,
+            resource,
+            issuer: metadata.issuer,
+            client_id: self.client_id,
+            client_secret: self.client_secret,
+            access_token: self.access_token,
+            refresh_token: self.refresh_token,
+            scope: self.scope,
+            token_type: self.token_type,
+            token_endpoint_auth_method: self.token_endpoint_auth_method,
+            expires_at_ms: self.expires_at_ms,
+            authorization_endpoint: metadata.authorization_endpoint,
+            token_endpoint: metadata.token_endpoint,
+            revocation_endpoint: metadata.revocation_endpoint,
+        }
+    }
 }
 
 /// Everything one authorization-code exchange needs.
@@ -1058,7 +1084,7 @@ async fn exchange_authorization_code(
         .await?;
     let (object, token_type) = read_token_response(&response)?;
     Ok(TokenGrant {
-        client_id: exchange.registration.client_id.clone(),
+        client_id: Some(exchange.registration.client_id.clone()),
         client_secret: exchange.registration.client_secret.clone(),
         access_token: access_token(&object)?,
         refresh_token: renewal_token(&object)?,
@@ -1214,8 +1240,9 @@ pub struct Authorizer {
     clock: Arc<dyn Clock>,
     timer: Arc<dyn Timer>,
     entropy: Arc<dyn Entropy>,
-    /// Runs a workload grant command; without one, none can be run.
-    spawn: Option<Arc<dyn trogonai_harness_host::ProcessSpawn>>,
+    /// Where a workload authorization grant comes from; without one, none
+    /// can be had.
+    workload_grants: Option<Arc<dyn WorkloadGrantSource>>,
 }
 
 impl std::fmt::Debug for Authorizer {
@@ -1238,14 +1265,15 @@ impl Authorizer {
             clock,
             timer,
             entropy,
-            spawn: None,
+            workload_grants: None,
         }
     }
 
-    /// The same authorizer, able to run a workload grant command with `spawn`.
+    /// The same authorizer, getting workload authorization grants from
+    /// `source`.
     #[must_use]
-    pub fn with_process_spawn(mut self, spawn: Arc<dyn trogonai_harness_host::ProcessSpawn>) -> Self {
-        self.spawn = Some(spawn);
+    pub fn with_workload_grant_source(mut self, source: Arc<dyn WorkloadGrantSource>) -> Self {
+        self.workload_grants = Some(source);
         self
     }
 
@@ -1403,22 +1431,9 @@ impl Authorizer {
         .await?;
         still_wanted(cancel)?;
 
-        Ok(AuthorizationResult::Credentials(Box::new(Credentials {
-            endpoint,
-            resource,
-            issuer: metadata.issuer.clone(),
-            client_id: Some(grant.client_id),
-            client_secret: grant.client_secret,
-            access_token: grant.access_token,
-            refresh_token: grant.refresh_token,
-            scope: grant.scope,
-            token_type: grant.token_type,
-            token_endpoint_auth_method: grant.token_endpoint_auth_method,
-            expires_at_ms: grant.expires_at_ms,
-            authorization_endpoint: metadata.authorization_endpoint.clone(),
-            token_endpoint: metadata.token_endpoint.clone(),
-            revocation_endpoint: metadata.revocation_endpoint.clone(),
-        })))
+        Ok(AuthorizationResult::Credentials(Box::new(
+            grant.into_credentials(endpoint, resource, *metadata),
+        )))
     }
 
     /// Trades a refresh token for a fresh credential.

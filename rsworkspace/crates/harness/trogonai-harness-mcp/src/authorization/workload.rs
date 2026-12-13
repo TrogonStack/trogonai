@@ -7,6 +7,8 @@
 //! filed like any other. No refresh token is issued: once the token runs out,
 //! the next refusal is answered with a fresh grant.
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use trogonai_harness_host::{CancelToken, Command, ProcessError, ProcessSpawn};
 use trogonai_harness_types::Credential;
@@ -14,38 +16,84 @@ use trogonai_harness_types::Credential;
 use super::constants::{GRANT_COMMAND_TIMEOUT, JWT_BEARER_GRANT, WAG_AUDIENCE_VARIABLE};
 use super::{
     AuthorizationError, AuthorizationOptions, Authorizer, Discovered, Discovery, Form, Method, Payload, Redirects,
-    access_token, discover, optional_text_or, read_token_response, still_wanted, token_expires_at,
+    TokenGrant, access_token, discover, optional_text_or, read_token_response, still_wanted, token_expires_at,
 };
 use crate::auth_metadata::requested_scope;
-use crate::credentials::{AuthorizationResult, Credentials};
+use crate::credentials::AuthorizationResult;
 use crate::streamable_http::now_ms;
+
+/// What one grant is asked for.
+#[derive(Clone, Copy, Debug)]
+pub struct WorkloadGrantRequest<'request> {
+    /// The authorization server's issuer identifier, which the grant is aimed at.
+    pub audience: &'request str,
+    /// The program, with its arguments, that the server's configuration names
+    /// to print the grant. A source that does not run programs ignores it.
+    pub command: &'request [String],
+}
 
 /// Where a grant comes from: a program the platform provides, a broker, a test.
 #[async_trait]
 pub trait WorkloadGrantSource: Send + Sync {
-    /// A fresh grant whose audience is `audience`, the authorization server's
-    /// issuer identifier.
+    /// A fresh grant whose audience is `request.audience`.
     ///
     /// # Errors
     ///
     /// [`AuthorizationError::WorkloadGrantUnavailable`] when none can be had.
-    async fn grant(&self, audience: &str, cancel: &CancelToken) -> Result<Credential, AuthorizationError>;
+    async fn grant(
+        &self,
+        request: &WorkloadGrantRequest<'_>,
+        cancel: &CancelToken,
+    ) -> Result<Credential, AuthorizationError>;
 }
 
-/// A grant printed by a program, with the audience in `WAG_AUDIENCE`.
+/// Running the grant command is the only process authorization starts, so
+/// each way it can fail to run is said in those terms.
+impl From<ProcessError> for AuthorizationError {
+    fn from(error: ProcessError) -> Self {
+        let unavailable = |why: &str| Self::WorkloadGrantUnavailable(why.to_owned());
+        match error {
+            ProcessError::Cancelled => Self::Cancelled,
+            ProcessError::Timeout(_) => unavailable("the grant command timed out"),
+            ProcessError::NotFound(_) | ProcessError::SpawnFailed(_) => {
+                unavailable("the grant command could not be run")
+            }
+        }
+    }
+}
+
+/// A grant printed by the program the server's configuration names, with the
+/// audience in `WAG_AUDIENCE`.
 ///
 /// The program is the platform's: it holds whatever signs the grant, so the
 /// agent's process never does. Its standard output, trimmed, is the grant.
-struct CommandGrantSource<'run> {
-    spawn: &'run dyn ProcessSpawn,
-    command: &'run [String],
+pub struct CommandGrantSource {
+    spawn: Arc<dyn ProcessSpawn>,
+}
+
+impl CommandGrantSource {
+    /// A source that runs the configured grant command through `spawn`.
+    #[must_use]
+    pub fn new(spawn: Arc<dyn ProcessSpawn>) -> Self {
+        Self { spawn }
+    }
+}
+
+impl std::fmt::Debug for CommandGrantSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CommandGrantSource").finish_non_exhaustive()
+    }
 }
 
 #[async_trait]
-impl WorkloadGrantSource for CommandGrantSource<'_> {
-    async fn grant(&self, audience: &str, cancel: &CancelToken) -> Result<Credential, AuthorizationError> {
+impl WorkloadGrantSource for CommandGrantSource {
+    async fn grant(
+        &self,
+        request: &WorkloadGrantRequest<'_>,
+        cancel: &CancelToken,
+    ) -> Result<Credential, AuthorizationError> {
         let unavailable = |why: &str| AuthorizationError::WorkloadGrantUnavailable(why.to_owned());
-        let (program, args) = self
+        let (program, args) = request
             .command
             .split_first()
             .ok_or_else(|| unavailable("no grant command is configured"))?;
@@ -53,18 +101,8 @@ impl WorkloadGrantSource for CommandGrantSource<'_> {
         command.args = args.to_vec();
         command
             .env
-            .insert(WAG_AUDIENCE_VARIABLE.to_owned(), audience.to_owned());
-        let output = self
-            .spawn
-            .run_cancellable(command, cancel)
-            .await
-            .map_err(|error| match error {
-                ProcessError::Cancelled => AuthorizationError::Cancelled,
-                ProcessError::Timeout(_) => unavailable("the grant command timed out"),
-                ProcessError::NotFound(_) | ProcessError::SpawnFailed(_) => {
-                    unavailable("the grant command could not be run")
-                }
-            })?;
+            .insert(WAG_AUDIENCE_VARIABLE.to_owned(), request.audience.to_owned());
+        let output = self.spawn.run_cancellable(command, cancel).await?;
         if !output.status.is_success() {
             return Err(unavailable("the grant command failed"));
         }
@@ -74,27 +112,28 @@ impl WorkloadGrantSource for CommandGrantSource<'_> {
 }
 
 impl Authorizer {
-    /// Authorizes with a grant printed by `command`, run through the spawner
-    /// this authorizer was given with [`Authorizer::with_process_spawn`].
+    /// Authorizes with a grant from the source this authorizer was given with
+    /// [`Authorizer::with_workload_grant_source`], asked to run `command`.
     ///
     /// # Errors
     ///
     /// [`AuthorizationError::WorkloadGrantUnavailable`] when this authorizer
-    /// cannot run programs, and otherwise as [`Authorizer::authorize_workload`].
-    pub async fn authorize_workload_command(
+    /// was given no grant source, and otherwise as
+    /// [`Authorizer::authorize_workload_from`].
+    pub async fn authorize_workload(
         &self,
         options: &AuthorizationOptions<'_>,
         command: &[String],
         cancel: &CancelToken,
     ) -> Result<AuthorizationResult, AuthorizationError> {
-        let spawn = self.spawn.as_deref().ok_or_else(|| {
-            AuthorizationError::WorkloadGrantUnavailable("this host cannot run a grant command".to_owned())
+        let source = self.workload_grants.as_deref().ok_or_else(|| {
+            AuthorizationError::WorkloadGrantUnavailable("this host cannot get a workload grant".to_owned())
         })?;
-        self.authorize_workload(options, &CommandGrantSource { spawn, command }, cancel)
-            .await
+        self.authorize_workload_from(options, source, command, cancel).await
     }
 
-    /// Authorizes against `endpoint` with a workload authorization grant.
+    /// Authorizes against `endpoint` with a workload authorization grant from
+    /// `source`, asked to run `command`.
     ///
     /// # Errors
     ///
@@ -102,10 +141,11 @@ impl Authorizer {
     /// list the JWT-bearer grant, [`AuthorizationError::WorkloadGrantUnavailable`]
     /// when no grant could be had, [`AuthorizationError::TokenExchangeRefused`]
     /// when the issuer refused it, and otherwise whatever discovery refused.
-    pub async fn authorize_workload(
+    pub async fn authorize_workload_from(
         &self,
         options: &AuthorizationOptions<'_>,
         source: &dyn WorkloadGrantSource,
+        command: &[String],
         cancel: &CancelToken,
     ) -> Result<AuthorizationResult, AuthorizationError> {
         let wire = self.wire(cancel);
@@ -126,7 +166,15 @@ impl Authorizer {
             return Err(AuthorizationError::JwtBearerUnsupported);
         }
 
-        let assertion = source.grant(&metadata.issuer, cancel).await?;
+        let assertion = source
+            .grant(
+                &WorkloadGrantRequest {
+                    audience: &metadata.issuer,
+                    command,
+                },
+                cancel,
+            )
+            .await?;
         still_wanted(cancel)?;
         // Keep what was held and widen it by what was demanded or configured,
         // as the browser flow does. The server's advertised scopes are not
@@ -159,9 +207,7 @@ impl Authorizer {
             .await?;
         still_wanted(cancel)?;
         let (object, token_type) = read_token_response(&response)?;
-        Ok(AuthorizationResult::Credentials(Box::new(Credentials {
-            endpoint,
-            resource,
+        let grant = TokenGrant {
             client_id: None,
             client_secret: None,
             access_token: access_token(&object)?,
@@ -170,10 +216,9 @@ impl Authorizer {
             token_type,
             token_endpoint_auth_method: "none".to_owned(),
             expires_at_ms: token_expires_at(&object, now_ms(self.clock.as_ref()))?,
-            issuer: metadata.issuer,
-            authorization_endpoint: metadata.authorization_endpoint,
-            token_endpoint: metadata.token_endpoint,
-            revocation_endpoint: metadata.revocation_endpoint,
-        })))
+        };
+        Ok(AuthorizationResult::Credentials(Box::new(
+            grant.into_credentials(endpoint, resource, *metadata),
+        )))
     }
 }

@@ -121,8 +121,7 @@ fn an_unscheduled_retry_is_not_a_retry_right_now() {
 fn a_required_server_that_is_switched_off_is_the_first_thing_to_say() {
     assert_eq!(
         health_failure_for_state(
-            true,
-            false,
+            facts(true, false),
             ConnectionState::Disabled,
             AuthenticationState::Required,
             "docs"
@@ -135,8 +134,7 @@ fn a_required_server_that_is_switched_off_is_the_first_thing_to_say() {
 fn an_optional_server_that_is_switched_off_is_nothing_to_report() {
     assert_eq!(
         health_failure_for_state(
-            false,
-            false,
+            facts(false, false),
             ConnectionState::Disabled,
             AuthenticationState::None,
             "docs"
@@ -148,8 +146,8 @@ fn an_optional_server_that_is_switched_off_is_nothing_to_report() {
 #[test]
 fn authentication_outranks_a_failed_connection() {
     assert_eq!(
-            health_failure_for_state(false,
-            false, ConnectionState::Failed, AuthenticationState::Required, "docs"),
+            health_failure_for_state(
+            facts(false, false), ConnectionState::Failed, AuthenticationState::Required, "docs"),
             Some(
                 "Authentication is required or the saved credentials lack access; run /mcp auth docs --open and check server permissions."
                     .to_owned()
@@ -160,7 +158,12 @@ fn authentication_outranks_a_failed_connection() {
 #[test]
 fn a_failed_connection_is_reported_once_nothing_else_explains_it() {
     assert_eq!(
-        health_failure_for_state(false, false, ConnectionState::Failed, AuthenticationState::None, "docs"),
+        health_failure_for_state(
+            facts(false, false),
+            ConnectionState::Failed,
+            AuthenticationState::None,
+            "docs"
+        ),
         Some("Connection or discovery failed; check the trusted profile configuration and trace logs.".to_owned()),
     );
 }
@@ -169,8 +172,7 @@ fn a_failed_connection_is_reported_once_nothing_else_explains_it() {
 fn a_working_server_has_nothing_to_report() {
     assert_eq!(
         health_failure_for_state(
-            true,
-            false,
+            facts(true, false),
             ConnectionState::Ready,
             AuthenticationState::Authenticated,
             "docs"
@@ -186,7 +188,7 @@ fn a_server_asking_for_credentials_needs_them_whatever_its_connection_did() {
         ConnectionState::Disconnected,
         ConnectionState::Connecting,
     ] {
-        let failure = health_failure_for_state(false, false, connection, AuthenticationState::Required, "docs")
+        let failure = health_failure_for_state(facts(false, false), connection, AuthenticationState::Required, "docs")
             .expect("a server asking for credentials");
         assert!(failure.contains("/mcp auth docs --open"));
     }
@@ -195,8 +197,7 @@ fn a_server_asking_for_credentials_needs_them_whatever_its_connection_did() {
 #[test]
 fn the_authentication_command_cannot_carry_terminal_controls() {
     let failure = health_failure_for_state(
-        false,
-        false,
+        facts(false, false),
         ConnectionState::Failed,
         AuthenticationState::Required,
         "docs\u{1b}[2J",
@@ -209,8 +210,7 @@ fn the_authentication_command_cannot_carry_terminal_controls() {
 #[test]
 fn a_server_answered_with_a_workload_grant_is_not_signed_in_to() {
     let failure = health_failure_for_state(
-        false,
-        true,
+        facts(false, true),
         ConnectionState::Failed,
         AuthenticationState::Required,
         "idp",
@@ -218,4 +218,12 @@ fn a_server_answered_with_a_workload_grant_is_not_signed_in_to() {
     .expect("a refused grant is something to report");
     assert!(failure.contains("workload authorization grant"), "{failure}");
     assert!(!failure.contains("/mcp auth"), "signing in is not offered: {failure}");
+}
+
+fn facts(required: bool, workload_grant: bool) -> ServerConfigFacts {
+    ServerConfigFacts {
+        required,
+        workload_grant,
+        ..ServerConfigFacts::default()
+    }
 }
