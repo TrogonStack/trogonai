@@ -156,6 +156,10 @@ pub struct Options {
     pub model_max_tokens: Option<u32>,
     /// Whether saved thinking is sent back. False on the one retry after the
     /// API refused a thinking block outright.
+    ///
+    /// That retry edits what was already sent, on purpose: it loses the cache
+    /// and every earlier thinking block, but the history as sent cannot be
+    /// answered at all, and resending it unchanged would be refused again.
     pub replay_thinking: bool,
 }
 
