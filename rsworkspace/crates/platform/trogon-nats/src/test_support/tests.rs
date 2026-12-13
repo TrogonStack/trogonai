@@ -14,6 +14,24 @@ fn default_jetstream_request_enables_failure_diagnostics() {
     assert!(FixtureDiagnostics::for_request(&request).is_some());
 }
 
+#[tokio::test]
+async fn a_config_file_server_reads_the_files_its_configuration_names() {
+    let server = ConfigFileTestServer::start(
+        "include \"extra/auth.conf\"\n",
+        &[(
+            "/etc/nats/extra/auth.conf",
+            b"authorization { token: \"from-the-file\" }\n",
+        )],
+    )
+    .await;
+
+    assert!(async_nats::connect(server.address()).await.is_err());
+    async_nats::ConnectOptions::with_token("from-the-file".to_owned())
+        .connect(server.address())
+        .await
+        .expect("connect with the token from the included file");
+}
+
 // Fault injection needs the private, test-owned container handle. Public callers cannot
 // change a fixture's filesystem or readiness conditions.
 #[tokio::test]
