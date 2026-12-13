@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: TrogonStack/github-actions
-          ref: 8d32cdde455b381daffbea5133a0319f374989ee
+          ref: ff564582a7aace69d2a6a6dea0cb91e2da158b28
           path: .coverage-tools
           sparse-checkout: actions/coverage-report
           persist-credentials: false
