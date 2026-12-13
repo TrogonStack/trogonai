@@ -184,7 +184,8 @@ pub(super) async fn start(
     for (name, value) in environment {
         request = request.with_env_var(name, value.configuration.as_str());
     }
-    let container = match super::first_start_gate(request.start()).await {
+    let started = super::failed_start::start_or_remove(request, |request| request.start());
+    let container = match started.await {
         Ok(container) => container,
         Err(cause) => {
             let error = ConfiguredFixtureStartupError::from(cause);

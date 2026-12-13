@@ -20,7 +20,7 @@ use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio::sync::OnceCell;
 
-use super::{NATS_IMAGE_TAG, first_start_gate};
+use super::{NATS_IMAGE_TAG, failed_start};
 
 /// Names the lifeline a container is tied to.
 const LABEL: &str = "org.trogonai.test-lifeline";
@@ -84,7 +84,7 @@ async fn start() -> Lifeline {
                 mapping.host_ip = Some("127.0.0.1".to_owned());
             }
         });
-    let container = first_start_gate(request.start())
+    let container = failed_start::start_or_remove(request, |request| request.start())
         .await
         .expect("start the test process lifeline container");
     let host = container.get_host().await.expect("get lifeline container host");

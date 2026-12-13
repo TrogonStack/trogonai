@@ -3,6 +3,7 @@
 mod configured_fixture;
 mod configured_fixture_startup_error;
 mod configured_fixture_startup_stage_error;
+mod failed_start;
 mod lifeline;
 mod tls_cluster;
 
@@ -81,7 +82,7 @@ impl TestServer {
 
     /// Starts the server from the request `build` makes, building another and trying again, a bounded number of
     /// times, when Docker answers the create or start with a server error. The daemon of a loaded CI host does
-    /// that now and then, and a request that names no container can simply be sent again.
+    /// that now and then.
     async fn start_retrying(build: impl Fn() -> ContainerRequest<Nats>) -> Self {
         Self::start_attempting(START_ATTEMPTS, true, build).await
     }
@@ -93,21 +94,17 @@ impl TestServer {
     }
 
     async fn start_attempting(attempts: u32, remove_on_exit: bool, build: impl Fn() -> ContainerRequest<Nats>) -> Self {
-        Self::start_recovering(attempts, remove_on_exit, build, is_transient_docker_failure, || {
-            std::future::ready(())
-        })
-        .await
+        Self::start_recovering(attempts, remove_on_exit, build, is_transient_docker_failure).await
     }
 
-    /// The attempt loop behind every start. `discard` removes what a failed attempt left in Docker, before the
-    /// next attempt or the panic, and `retries` picks the failures worth another attempt. Every container goes
-    /// with the test process, however it ends: see [`lifeline`].
-    async fn start_recovering<Discarded: Future<Output = ()>>(
+    /// The attempt loop behind every start. What a failed attempt left in Docker is removed before the next
+    /// attempt or the panic (see [`failed_start`]), and `retries` picks the failures worth another attempt.
+    /// Every container goes with the test process, however it ends: see [`lifeline`].
+    async fn start_recovering(
         attempts: u32,
         remove_on_exit: bool,
         build: impl Fn() -> ContainerRequest<Nats>,
         retries: fn(&TestcontainersError) -> bool,
-        discard: impl Fn() -> Discarded,
     ) -> Self {
         let mut attempt = 1;
         loop {
@@ -116,15 +113,18 @@ impl TestServer {
             // A fixture that keeps failure evidence reads it from the container after it exits, so Docker
             // must not remove that one on its own.
             let request = lifeline::tie_to_process(request, remove_on_exit && diagnostics.is_none()).await;
-            let started = match &diagnostics {
-                Some(diagnostics) => first_start_gate(diagnostics.try_start(request)).await,
-                None => first_start_gate(request.start()).await,
-            };
+            let evidence = diagnostics.as_ref();
+            let started = failed_start::start_or_remove(request, |request| async move {
+                match evidence {
+                    Some(evidence) => evidence.try_start(request).await,
+                    None => request.start().await,
+                }
+            })
+            .await;
             let error = match started {
                 Ok(container) => return Self::reachable(container, diagnostics).await,
                 Err(error) => error,
             };
-            discard().await;
             if attempt < attempts && retries(&error) {
                 eprintln!(
                     "start NATS testcontainer attempt {attempt} of {attempts} met a Docker server error; retrying"
