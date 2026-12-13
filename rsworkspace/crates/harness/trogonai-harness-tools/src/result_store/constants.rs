@@ -7,6 +7,12 @@
 /// The preview is what turns it to `grep` instead.
 pub const LARGE_RESULT_THRESHOLD_BYTES: usize = trogonai_harness_types::DurableToolText::OUT_OF_LINE_ABOVE_BYTES;
 
+/// Above this, a `read_file` result is written out of line.
+///
+/// Most previewed reads were 7 to 12 KB, and the model usually read the file
+/// again for the middle the preview hid. 12 KiB keeps most of them whole.
+pub const READ_FILE_THRESHOLD_BYTES: usize = 12 * 1024;
+
 /// How much of an out-of-line result is shown in its place.
 pub const PREVIEW_BYTES: usize = 3 * 1024;
 

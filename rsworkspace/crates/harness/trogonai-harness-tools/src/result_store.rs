@@ -33,7 +33,8 @@ use crate::read_tool_result::{READ_DEFAULT_BYTES, READ_MAX_BYTES};
 mod command_replay_results;
 mod constants;
 pub use constants::{
-    FULL_READ_CHUNK_BYTES, LARGE_RESULT_THRESHOLD_BYTES, MAX_RESULT_FRAME_BYTES, PREVIEW_BYTES, STORED_TEXT_MAX_BYTES,
+    FULL_READ_CHUNK_BYTES, LARGE_RESULT_THRESHOLD_BYTES, MAX_RESULT_FRAME_BYTES, PREVIEW_BYTES, READ_FILE_THRESHOLD_BYTES,
+    STORED_TEXT_MAX_BYTES,
 };
 use constants::{RESULT_SUFFIX, SEARCH_MATCH_LIMIT, TOOL_NAME_BUDGET, UNNAMED_TOOL};
 
@@ -133,7 +134,7 @@ pub fn prepare(
     inline_cap: usize,
 ) -> PreparedResult {
     if store_available {
-        if output_bytes > LARGE_RESULT_THRESHOLD_BYTES || durable_output.len() > inline_cap {
+        if output_bytes > out_of_line_threshold(tool_name) || durable_output.len() > inline_cap {
             return stored_result(tool_call_id, tool_name, output_bytes, durable_output, inline_cap);
         }
         return externally_backed_inline_result(tool_call_id, tool_name, output_bytes, durable_output);
@@ -143,6 +144,16 @@ pub fn prepare(
     PreparedResult::Inline {
         memory: ToolResultMemory::inline(output_bytes, durable_output.len(), truncated),
         model_output,
+    }
+}
+
+/// Above how many bytes a result from this tool is written out of line.
+#[must_use]
+pub fn out_of_line_threshold(tool_name: &str) -> usize {
+    if tool_name == "read_file" {
+        READ_FILE_THRESHOLD_BYTES
+    } else {
+        LARGE_RESULT_THRESHOLD_BYTES
     }
 }
 
