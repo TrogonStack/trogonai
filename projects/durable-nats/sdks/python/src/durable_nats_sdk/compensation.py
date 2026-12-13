@@ -71,9 +71,7 @@ class CompensationActionUnknownError(Exception):
         self.evidence = evidence
 
 
-def _validate_text(
-    name: str, value: object, *, maximum: int, allow_empty: bool
-) -> str:
+def _validate_text(name: str, value: object, *, maximum: int, allow_empty: bool) -> str:
     if not isinstance(value, str):
         raise TypeError(f"{name} must be a string")
     if not allow_empty and not value:
@@ -497,7 +495,9 @@ def validate_allowed_resolutions(values: list[str] | tuple[str, ...] | None) -> 
         )
 
 
-def _validate_failure(value: CompensationFailureInput, field_name: str) -> CompensationFailureInput:
+def _validate_failure(
+    value: CompensationFailureInput, field_name: str
+) -> CompensationFailureInput:
     if not isinstance(value, CompensationFailureInput):
         if isinstance(value, Mapping):
             value = CompensationFailureInput.model_validate(value)
@@ -631,7 +631,9 @@ class CompensationPlan:
         order: int | None = None,
         group: str | None = None,
         allowed_resolutions: list[str] | tuple[str, ...] | None = None,
-        evidence: str | Callable[[CompensationActionObservation], str | None] | None = None,
+        evidence: str
+        | Callable[[CompensationActionObservation], str | None]
+        | None = None,
         retry: Any = None,
         idempotent: bool | None = None,
         fn_name: str | None = None,
@@ -868,16 +870,8 @@ class Compensations:
                 {
                     "actionId": action.action_id,
                     "targetChildId": action.target_child_id,
-                    **(
-                        {"order": action.order}
-                        if action.order is not None
-                        else {}
-                    ),
-                    **(
-                        {"group": action.group}
-                        if action.group is not None
-                        else {}
-                    ),
+                    **({"order": action.order} if action.order is not None else {}),
+                    **({"group": action.group} if action.group is not None else {}),
                 }
                 for action in checked_actions
             ],
@@ -948,9 +942,7 @@ class Compensations:
         if outcome is not None:
             data["outcome"] = outcome
         if failure is not None:
-            data["failure"] = _failure_wire(
-                _validate_failure(failure, "failure")
-            )
+            data["failure"] = _failure_wire(_validate_failure(failure, "failure"))
         if checked_evidence is not None:
             data["evidence"] = checked_evidence
         if checked_wait_id is not None:

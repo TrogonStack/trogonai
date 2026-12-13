@@ -36,6 +36,7 @@ pytestmark = [
 def engine(live_engine: Any) -> Any:  # noqa: F811
     return live_engine
 
+
 ORIGIN = "compensation-e2e-origin"
 
 
@@ -260,9 +261,7 @@ async def test_protected_origin_refuses_compensation_before_write(
         except ValueError as failure:
             return (
                 yield ctx.compensate(
-                    CompensationPlan.empty().add(
-                        "release", reserve_child, release
-                    ),
+                    CompensationPlan.empty().add("release", reserve_child, release),
                     failure=failure,
                     failure_child_id=charge_child,
                 )

@@ -18,9 +18,7 @@ pytestmark = pytest.mark.asyncio
 
 VECTORS = json.loads(
     (
-        Path(__file__).resolve().parents[3]
-        / "conformance"
-        / "wire_vectors.json"
+        Path(__file__).resolve().parents[3] / "conformance" / "wire_vectors.json"
     ).read_text()
 )["compensationVectors"]
 
@@ -199,9 +197,7 @@ class CompensationVectorNetwork(Network):
             record["intervention"],
         ]
 
-    def _recompute(
-        self, record: dict[str, Any], allowed: list[str], now: int
-    ) -> None:
+    def _recompute(self, record: dict[str, Any], allowed: list[str], now: int) -> None:
         actions = record.get("actions") or []
         failed = next((a for a in actions if a.get("state") == "failed"), None)
         unknown = next((a for a in actions if a.get("state") == "unknown"), None)
@@ -231,9 +227,7 @@ class CompensationVectorNetwork(Network):
             record["blockingActionId"] = None
         elif in_progress is not None:
             record["phase"] = (
-                "waiting"
-                if record.get("externalWaitId") is not None
-                else "running"
+                "waiting" if record.get("externalWaitId") is not None else "running"
             )
             record["outcome"] = None
             record["terminalAt"] = None
@@ -265,12 +259,8 @@ class CompensationVectorNetwork(Network):
         for index, raw in enumerate(raw_actions):
             action_id = raw.get("actionId")
             target_child_id = raw.get("targetChildId")
-            if not isinstance(action_id, str) or not isinstance(
-                target_child_id, str
-            ):
-                self._fail(
-                    kind, 400, {"code": "invalid_argument", "message": "action"}
-                )
+            if not isinstance(action_id, str) or not isinstance(target_child_id, str):
+                self._fail(kind, 400, {"code": "invalid_argument", "message": "action"})
             if len(action_id) > 256 or len(target_child_id) > 512:
                 self._fail(
                     kind,
@@ -344,9 +334,7 @@ class CompensationVectorNetwork(Network):
                 },
             )
         if self.promises.get(run_id, {}).get("state") != "pending":
-            self._fail(
-                kind, 409, {"code": "run_not_pending", "message": "not pending"}
-            )
+            self._fail(kind, 409, {"code": "run_not_pending", "message": "not pending"})
         self._require_lease(kind, run_id, data)
         record = {
             "version": 1,
@@ -540,9 +528,8 @@ class CompensationVectorNetwork(Network):
             and record.get("phase") != "interrupted"
             and resolution in ("mark_completed", "mark_failed")
         )
-        if (
-            not terminal_mark
-            and resolution not in (intervention.get("allowedResolutions") or [])
+        if not terminal_mark and resolution not in (
+            intervention.get("allowedResolutions") or []
         ):
             self._fail(
                 kind,
@@ -588,10 +575,7 @@ class CompensationVectorNetwork(Network):
                 and resolution == "mark_failed"
                 and action_outcome in (None, "failed")
             )
-            or (
-                action.get("state") == "unknown"
-                and action_outcome is not None
-            )
+            or (action.get("state") == "unknown" and action_outcome is not None)
         )
         if record.get("outcome") is not None and not terminal_ack:
             self._fail(
@@ -744,8 +728,7 @@ async def _drive(network: Network, vector: dict[str, Any]) -> None:
             response = await network.send(_envelope(step["kind"], step["data"]))
         except ServerError as error:
             assert expected_status >= 400, (
-                f"{vector['id']} {step['kind']}: unexpected {error.status} "
-                f"{error.data}"
+                f"{vector['id']} {step['kind']}: unexpected {error.status} {error.data}"
             )
             assert error.status == expected_status
             if "code" in expected:
@@ -792,10 +775,7 @@ async def _drive(network: Network, vector: dict[str, Any]) -> None:
         if "interventionCount" in expected:
             assert len(record["interventions"]) == expected["interventionCount"]
         if "interventionAction" in expected:
-            assert (
-                record["intervention"]["actionId"]
-                == expected["interventionAction"]
-            )
+            assert record["intervention"]["actionId"] == expected["interventionAction"]
         if "allowedResolutions" in expected:
             assert (
                 record["intervention"]["allowedResolutions"]

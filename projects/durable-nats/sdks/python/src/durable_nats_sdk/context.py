@@ -400,7 +400,11 @@ class Context:
         self._check_canceled()
         if not isinstance(inbox, str) or not inbox:
             raise ValueError("signal inbox must be a non-empty string")
-        if isinstance(generation, bool) or not isinstance(generation, int) or generation < 1:
+        if (
+            isinstance(generation, bool)
+            or not isinstance(generation, int)
+            or generation < 1
+        ):
             raise ValueError("signal generation must be a positive integer")
         return SignalBindEffect(inbox=inbox, generation=generation)
 
@@ -652,9 +656,7 @@ class Context:
                 "to undo, raise the original failure instead"
             )
         child_id = (
-            failure_child_id
-            if failure_child_id is not None
-            else self._last_child_id
+            failure_child_id if failure_child_id is not None else self._last_child_id
         )
         return CompensationEffect(
             run_id=self._corr_id,
@@ -663,9 +665,7 @@ class Context:
             failure_child_id=child_id,
             original_failure=original_failure,
             allowed_resolutions=(
-                tuple(allowed_resolutions)
-                if allowed_resolutions is not None
-                else None
+                tuple(allowed_resolutions) if allowed_resolutions is not None else None
             ),
         )
 
