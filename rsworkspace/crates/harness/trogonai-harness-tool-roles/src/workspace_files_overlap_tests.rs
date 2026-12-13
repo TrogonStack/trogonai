@@ -3,7 +3,8 @@
 
 use std::any::Any;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use trogonai_harness_host::{DirectoryChildrenBatch, EntryState, FsError, StagedFile};
@@ -18,29 +19,64 @@ const LISTING: Duration = Duration::from_millis(400);
 /// Calls in the one read group.
 const CALLS: usize = 4;
 
+/// How long a blocking listing waits for the rest of the group before it
+/// gives up and answers alone.
+const GATHER: Duration = Duration::from_secs(5);
+
 /// Counts the listings in flight and the most seen at once.
 #[derive(Default)]
 struct InFlight {
     now: AtomicUsize,
     most: AtomicUsize,
+    /// How many blocking listings have arrived, guarded for [`Self::arrival`].
+    arrived: Mutex<usize>,
+    arrival: Condvar,
 }
 
-/// A directory whose listing answers after [`LISTING`], waking its waiter from
-/// another thread so the wait itself holds no executor.
+/// How a listing waits on the filesystem.
+#[derive(Clone, Copy)]
+enum Wait {
+    /// Its future pends and is woken from another thread, as a host tree
+    /// whose futures really yield.
+    Yields,
+    /// It blocks the polling thread inside its async fn, as a native syscall
+    /// does, until every listing of the group has arrived or [`GATHER`]
+    /// passes.
+    Blocks,
+}
+
+/// A directory whose listing waits on the filesystem the way `wait` says.
 #[derive(Clone)]
-struct SlowDirectory(Arc<InFlight>);
+struct SlowDirectory {
+    in_flight: Arc<InFlight>,
+    wait: Wait,
+}
 
 impl SlowDirectory {
     async fn slowly(&self) {
-        let now = self.0.now.fetch_add(1, Ordering::SeqCst) + 1;
-        self.0.most.fetch_max(now, Ordering::SeqCst);
-        let (done, answered) = futures_channel::oneshot::channel();
-        std::thread::spawn(move || {
-            std::thread::sleep(LISTING);
-            let _ = done.send(());
-        });
-        let _ = answered.await;
-        self.0.now.fetch_sub(1, Ordering::SeqCst);
+        let now = self.in_flight.now.fetch_add(1, Ordering::SeqCst) + 1;
+        self.in_flight.most.fetch_max(now, Ordering::SeqCst);
+        match self.wait {
+            Wait::Yields => {
+                let (done, answered) = futures_channel::oneshot::channel();
+                std::thread::spawn(move || {
+                    std::thread::sleep(LISTING);
+                    let _ = done.send(());
+                });
+                let _ = answered.await;
+            }
+            Wait::Blocks => {
+                let mut arrived = self.in_flight.arrived.lock().unwrap();
+                *arrived += 1;
+                self.in_flight.arrival.notify_all();
+                let _ = self
+                    .in_flight
+                    .arrival
+                    .wait_timeout_while(arrived, GATHER, |arrived| *arrived < CALLS)
+                    .unwrap();
+            }
+        }
+        self.in_flight.now.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -130,15 +166,11 @@ fn list_call(index: usize) -> ToolRoleCall {
     }
 }
 
-/// The tool-roles thread runs every call of a read group on one
-/// current-thread runtime. A listing that waits on the filesystem must let
-/// the group's other calls run meanwhile, so the group takes about one
-/// listing's time, not one per call.
-#[test]
-fn a_read_group_of_listings_overlaps_on_one_thread() {
-    let Some(artifact) = support::required_component("trogonai-list-files-tool.wasm") else {
-        return;
-    };
+/// Runs one read group of [`CALLS`] listings on one current-thread runtime,
+/// as the tool-roles thread does, and returns the most that were waiting on
+/// the filesystem at once.
+fn most_listings_at_once(wait: Wait) -> Option<usize> {
+    let artifact = support::required_component("trogonai-list-files-tool.wasm")?;
     let engine = crate::engine().unwrap();
     let component = load_tool_component(&engine, &artifact).unwrap();
     let pre = ToolRolePre::new(&engine, &component).unwrap();
@@ -147,29 +179,49 @@ fn a_read_group_of_listings_overlaps_on_one_thread() {
         .enable_all()
         .build()
         .unwrap();
-    let started = Instant::now();
     let runs = runtime.block_on(futures_util::future::join_all((0..CALLS).map(|index| {
         let mut state = ToolRoleState::new(WorkspaceFileLimits::default());
         // Admission is privileged fixture setup; the guest and the host
         // imports it calls are the real ones.
-        state
-            .files
-            .roots
-            .insert("main".into(), Arc::new(SlowDirectory(Arc::clone(&in_flight))));
+        state.files.roots.insert(
+            "main".into(),
+            Arc::new(SlowDirectory {
+                in_flight: Arc::clone(&in_flight),
+                wait,
+            }),
+        );
         pre.describe_and_call(state, list_call(index))
     })));
-    let elapsed = started.elapsed();
     for run in runs {
         let outcome = run.unwrap().outcome.unwrap();
         assert!(outcome.content.contains("note.txt"), "{}", outcome.content);
     }
+    Some(in_flight.most.load(Ordering::SeqCst))
+}
+
+/// A listing that waits on the filesystem must let the group's other calls
+/// run meanwhile. Every listing waiting at once is the proof; a wall-clock
+/// bound would add nothing but a flake under a loaded runner.
+#[test]
+fn a_read_group_of_listings_overlaps_on_one_thread() {
+    let Some(most) = most_listings_at_once(Wait::Yields) else {
+        return;
+    };
     assert_eq!(
-        in_flight.most.load(Ordering::SeqCst),
-        CALLS,
+        most, CALLS,
         "every listing in the group must be waiting on the filesystem at once"
     );
-    assert!(
-        elapsed < LISTING * 2,
-        "{CALLS} listings of {LISTING:?} each took {elapsed:?}, not about one listing's time"
+}
+
+/// The native tree blocks inside its async fns. Its syscalls must not run on
+/// the thread the group shares, or the first one holds up every other call.
+#[test]
+fn a_read_group_of_blocking_listings_overlaps_on_one_thread() {
+    let Some(most) = most_listings_at_once(Wait::Blocks) else {
+        return;
+    };
+    assert_eq!(
+        most, CALLS,
+        "a listing that blocks its thread must not keep the group's other listings from starting"
     );
 }
