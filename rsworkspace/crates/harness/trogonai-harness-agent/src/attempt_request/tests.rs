@@ -1443,3 +1443,134 @@ fn several_distinct_reads_in_one_step_all_go_out_paired_in_the_order_asked() {
         "each read keeps its own answer, paired with its call"
     );
 }
+
+/// A recovery attempt whose turn ends on a tool result.
+fn a_recovery_after_a_tool_result() -> AttemptRequest {
+    let config = a_config();
+    let job = a_job();
+    let mut state = a_state(&config, &job);
+    state.recovery.strategy = Some(Strategy::ContinueResponse);
+    let id = trogonai_harness_types::ToolCallId::new("listing").expect("a call id");
+    let name = ToolName::new("list_files").expect("a tool name");
+    let suffix = [
+        Message::assistant(
+            None,
+            vec![trogonai_harness_types::ToolCall::local(
+                id.clone(),
+                name.clone(),
+                "{}".into(),
+            )],
+        ),
+        Message::tool_result(id, name, "a.txt b.txt", trogonai_harness_types::ToolStatus::Success),
+    ];
+    AttemptRequest::prepare(AttemptRequestInput {
+        config: &config,
+        job: &job,
+        state: &state,
+        capabilities: &Capabilities::for_model(job.route.model.as_str()),
+        opening: an_opening(None),
+        messages: GatewayRequestMessages::build(
+            &[Message::system("be careful")],
+            &[],
+            &[],
+            Message::user(&job.prompt),
+            &suffix,
+        ),
+        checkpoint_assistant_source: "half an answer",
+        vision_tool_registered: false,
+        offered_tools: Vec::new(),
+        registry: &trogonai_harness_tooling::Registry::new(),
+    })
+    .expect("a request that can be laid out")
+}
+
+/// Asserts the tool's output went out as its own unaltered JSON string, with
+/// the recovery note after it rather than inside it.
+fn assert_note_beside_result(route: &str, body: &str) {
+    let output = body
+        .find("\"a.txt b.txt\"")
+        .unwrap_or_else(|| unreachable!("{route}: the tool output was altered: {body}"));
+    let note = body
+        .find("context-note")
+        .unwrap_or_else(|| unreachable!("{route}: the recovery note is missing: {body}"));
+    assert!(output < note, "{route}: the note precedes the tool output: {body}");
+}
+
+#[test]
+fn a_recovery_note_rides_beside_the_tool_result_not_inside_it() {
+    let request = a_recovery_after_a_tool_result();
+    let messages = request.messages();
+    let result = messages
+        .iter()
+        .position(|message| matches!(message, Message::ToolResult { .. }))
+        .expect("the tool result is sent");
+    assert_eq!(messages[result].content(), Some("a.txt b.txt"));
+    assert!(matches!(messages[result + 1], Message::User { .. }));
+    assert!(
+        messages[result + 1]
+            .content()
+            .is_some_and(|text| text.contains("<context-note") && text.contains("half an answer"))
+    );
+}
+
+#[test]
+fn a_recovery_note_stays_out_of_the_tool_result_on_every_route() {
+    let request = a_recovery_after_a_tool_result();
+    let sent = request.sent_as(a_model(), &VerifiedAttachments::none());
+
+    let gateway = trogonai_harness_gateway::request_body(&sent).expect("a gateway body");
+    assert_note_beside_result("gateway", &gateway);
+
+    let (instructions, conversation): (Vec<_>, Vec<_>) = sent
+        .messages
+        .iter()
+        .cloned()
+        .partition(|message| matches!(message, Message::System { .. }));
+    let data = trogonai_harness_contracts::provider::RequestData {
+        model: sent.model.clone(),
+        instructions,
+        messages: conversation,
+        tools: trogonai_harness_contracts::provider::ToolSelection::default(),
+        tool_choice: ToolChoice::Auto,
+        options: trogonai_harness_contracts::provider::RequestOptions::default(),
+        images: trogonai_harness_contracts::provider::VerifiedImages::none(),
+    };
+
+    let anthropic = trogonai_harness_gateway::anthropic_messages_protocol::build_request(
+        &data,
+        &trogonai_harness_gateway::anthropic_messages_protocol::Options {
+            provider: ProviderSelection {
+                provider: ProviderId::parse("anthropic").expect("a provider"),
+                model: sent.model.clone(),
+            },
+            supports_vision: false,
+            thinking: trogonai_harness_gateway::ThinkingMode::default(),
+            thinking_binding: trogonai_harness_gateway::ThinkingBinding::default(),
+            refusal_fallback: trogonai_harness_gateway::RefusalFallback::default(),
+            cache_ttl: trogonai_harness_gateway::CacheTtl::default(),
+            model_max_tokens: None,
+            replay_thinking: true,
+        },
+    )
+    .expect("an anthropic body");
+    assert_note_beside_result("anthropic", &anthropic.body);
+    let wire: serde_json::Value = serde_json::from_str(&anthropic.body).expect("json");
+    let last = wire["messages"]
+        .as_array()
+        .and_then(|turns| turns.last())
+        .expect("a last turn");
+    assert_eq!(last["role"], "user");
+    let blocks = last["content"].as_array().expect("blocks");
+    assert_eq!(blocks.first().map(|block| &block["type"]), Some(&"tool_result".into()));
+    assert_eq!(blocks.last().map(|block| &block["type"]), Some(&"text".into()));
+
+    let chat = trogonai_harness_gateway::chat_completions_protocol::build_request(
+        &data,
+        trogonai_harness_gateway::chat_completions_protocol::Options::default(),
+    )
+    .expect("a chat completions body");
+    assert_note_beside_result("chat-completions", &chat);
+
+    // The Responses encoder is private to the gateway; its own tests cover
+    // a note placed after a tool result.
+}
