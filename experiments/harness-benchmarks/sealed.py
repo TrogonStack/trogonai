@@ -23,7 +23,8 @@ def enter(pass_env: Iterable[str] = (), settings: Path | None = None) -> Path | 
     """
     if "HARNESS_SEALED" not in os.environ:
         names = list(pass_env)
-        argv = [sys.executable, str(SEALED)]
+        # Drivers run their agents in workspaces of their own, not the launch directory.
+        argv = [sys.executable, str(SEALED), "--no-workspace-mcp"]
         if settings:
             argv += ["--settings", str(settings)]
             try:

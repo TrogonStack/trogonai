@@ -119,6 +119,8 @@ class Sealed(unittest.TestCase):
             "print(os.environ['HARNESS_SEALED'], os.environ.get('PILOT_KEY'), os.environ.get('OTHER'),"
             " read != Path(sys.argv[1]), read.read_text() == sys.argv[2])\n"
         )
+        # Drivers run elsewhere, so servers in the launch directory do not gate them.
+        (self.dir / ".mcp.json").write_text('{"mcpServers": {"elsewhere": {}}}')
         env = {name: value for name, value in os.environ.items() if name != "HARNESS_SEALED"}
         run = subprocess.run(
             [sys.executable, str(driver), str(profile), profile.read_text()],
