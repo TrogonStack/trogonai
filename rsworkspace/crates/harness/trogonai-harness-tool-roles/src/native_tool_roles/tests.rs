@@ -17,7 +17,7 @@ fn embedded_bytes_that_are_not_a_component_are_refused_by_name() {
         .expect("a runtime");
     let error = runtime
         .block_on(CompiledToolRoles::load_embedded(
-            &[("carried-tool.wasm", b"not a component")],
+            &[EmbeddedComponent::new("carried-tool.wasm", b"not a component")],
             None,
         ))
         .expect_err("bytes that are not a component are refused");
@@ -45,10 +45,10 @@ fn embedded_components_are_admitted_as_their_files_are() {
         .enable_all()
         .build()
         .expect("a runtime");
-    let embedded: Vec<(&str, &[u8])> = names
+    let embedded: Vec<EmbeddedComponent<'_>> = names
         .iter()
         .zip(&bytes)
-        .map(|(name, bytes)| (*name, bytes.as_slice()))
+        .map(|(name, bytes)| EmbeddedComponent::new(name, bytes))
         .collect();
     let from_bytes = runtime
         .block_on(CompiledToolRoles::load_embedded(&embedded, None))

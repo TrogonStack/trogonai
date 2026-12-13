@@ -89,6 +89,11 @@ unwrap_used = "deny"
 name = "component_call"
 harness = false
 
+# The built-in file tools and trogonai-core, compiled or precompiled.
+[[bench]]
+name = "component_load"
+harness = false
+
 # Claims about the file tools, held against the built components.
 [[test]]
 name = "file_tool_components"

@@ -45,6 +45,7 @@ mod invocation;
 pub mod invocation_adapter;
 pub mod mutation_approval;
 pub mod native_tool_roles;
+mod precompiled;
 pub mod process_service;
 pub mod pty_service;
 pub mod staged_mutation;
@@ -77,6 +78,7 @@ pub use invocation::{
     ByteBudget, Invocation, InvocationError, InvocationInfo, InvocationInput, InvocationRegistry, WorkspaceScopeId,
 };
 pub use native_tool_roles::{CompiledToolRoles, EmptyToolComponentPathError, NativeToolRoles, ToolComponentPath};
+pub use precompiled::{EmbeddedComponent, precompile_component};
 
 mod constants;
 pub use constants::{EPOCH_TICK, FORBIDDEN_IMPORTS, INTERRUPTED, MAX_CAPTURE_BYTES};

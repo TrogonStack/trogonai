@@ -22,12 +22,12 @@ use crate::process_service::{ProcessAdmission, ProcessGrant, ProcessRequest};
 use crate::pty_service::{PtyAdmission, PtyGrant, PtyRequest};
 use crate::tool_role::bindings::trogonstack::trogonai_tool::types::{CallError, Definition, FileMutation, Outcome};
 use crate::tool_role::{
-    ToolRoleCall, ToolRolePre, ToolRoleState, ToolRoleWorld, load_tool_component, load_tool_component_bytes,
+    ToolRoleCall, ToolRolePre, ToolRoleState, ToolRoleWorld, load_tool_component, load_tool_component_embedded,
 };
 use crate::workspace_files::{
     MutationKind, MutationPreview, WorkspaceFileError, WorkspaceFileLimits, relative_components,
 };
-use crate::{HostToolCallContext, NetworkGrant, ResourceBudget, RoleLoadError, engine};
+use crate::{EmbeddedComponent, HostToolCallContext, NetworkGrant, ResourceBudget, RoleLoadError, engine};
 
 mod constants;
 use constants::{DESCRIBE_TIMEOUT, EXTERNAL_TARGET_ID, MAX_DEFINITION_TEXT_BYTES, WORKSPACE_ID};
@@ -100,7 +100,10 @@ impl CompiledToolRoles {
     /// It admits exactly what [`Self::load`] admits from files. With a `cache`
     /// directory, compiled code is kept there and reused while the bytes are
     /// unchanged.
-    pub async fn load_embedded(components: &[(&str, &[u8])], cache: Option<&Path>) -> anyhow::Result<Self> {
+    ///
+    /// A component that carries precompiled code loads from it when Wasmtime
+    /// accepts it for this engine, and compiles its bytes otherwise.
+    pub async fn load_embedded(components: &[EmbeddedComponent<'_>], cache: Option<&Path>) -> anyhow::Result<Self> {
         let engine = match cache {
             Some(cache) => crate::engine_with_cache(cache)?,
             None => engine()?,
@@ -111,7 +114,7 @@ impl CompiledToolRoles {
             let engine = &engine;
             let compiling: Vec<_> = components
                 .iter()
-                .map(|(name, bytes)| scope.spawn(move || load_tool_component_bytes(engine, name, bytes)))
+                .map(|component| scope.spawn(move || load_tool_component_embedded(engine, component)))
                 .collect();
             compiling
                 .into_iter()
@@ -125,7 +128,8 @@ impl CompiledToolRoles {
                 .collect()
         });
         let mut roles: Vec<LoadedRole> = Vec::new();
-        for ((name, _), component) in components.iter().zip(compiled) {
+        for (carried, component) in components.iter().zip(compiled) {
+            let name = carried.name();
             let component = component.map_err(|error| anyhow::anyhow!("tool component {name} refused: {error}"))?;
             let pre = ToolRolePre::new(&engine, &component)
                 .map_err(|error| anyhow::anyhow!("tool component {name} refused: {error}"))?;

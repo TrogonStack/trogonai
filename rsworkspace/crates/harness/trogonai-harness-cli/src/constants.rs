@@ -38,6 +38,14 @@ pub(crate) const OTLP_EXPORTER_VARIABLE: &str = "TROGONAI_AGENT_EMBED_OTLP_EXPOR
 )]
 pub(crate) const EMBED_TOOLS_VARIABLE: &str = "TROGONAI_AGENT_EMBED_TOOL_COMPONENTS";
 
+/// The build variable naming the directory of the file-tool and check
+/// components' precompiled code, `<name>.cwasm` for each, to embed beside them.
+#[allow(
+    dead_code,
+    reason = "Only the build script reads it; the library shares this file for the component names."
+)]
+pub(crate) const EMBED_PRECOMPILED_TOOLS_VARIABLE: &str = "TROGONAI_AGENT_EMBED_PRECOMPILED_TOOL_COMPONENTS";
+
 /// The `run_check` component, embedded beside the file tools.
 pub(crate) const CHECK_TOOL_COMPONENT: &str = "trogonai-check-tool.wasm";
 
