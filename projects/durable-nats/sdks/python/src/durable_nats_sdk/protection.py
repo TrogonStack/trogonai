@@ -968,6 +968,13 @@ def parse_fingerprint(
 ) -> tuple[str, bytes]:
     """Parse a keyed fingerprint and resolve its key alias."""
 
+    alias, mac = _split_fingerprint(value, origin=origin)
+    if alias not in keyring:
+        raise KeyNotFound("key_not_found", alias=alias, origin=origin)
+    return alias, mac
+
+
+def _split_fingerprint(value: object, *, origin: str) -> tuple[str, bytes]:
     def invalid() -> UnsupportedEnvelope:
         return UnsupportedEnvelope("invalid_fingerprint", origin=origin)
 
@@ -982,8 +989,6 @@ def parse_fingerprint(
     mac = _b64_decode(value[separator + 1 :], "invalid_fingerprint", origin=origin)
     if len(mac) != 32:
         raise invalid()
-    if alias not in keyring:
-        raise KeyNotFound("key_not_found", alias=alias, origin=origin)
     return alias, mac
 
 
@@ -1117,12 +1122,34 @@ def redact_value(
 
 
 def restore_receipt(
-    origin: str, entries: Iterable[tuple[str, object]]
+    origin: str,
+    entries: Iterable[
+        tuple[str, object] | tuple[str, object, Mapping[str, str] | None]
+    ],
+    tags: Iterable[Mapping[str, str] | None]
+    | Mapping[str, str]
+    | None = None,
 ) -> dict[str, Any]:
-    """Build a restore receipt from ``(field, Value)`` entries."""
+    """Build a restore receipt from ``(field, Value)`` entries and their tags.
+
+    ``entries`` may also carry a third item with the promise tags. ``tags``
+    accepts one tag mapping or an iterable of mappings, which lets a restore
+    scan retained ``workflow:args`` fingerprints as well as Value headers.
+    """
     aliases: dict[str, dict[str, set[Any]]] = {}
     fields: set[str] = set()
-    for field_name, value in entries:
+    tag_sets: list[Mapping[str, str] | None] = []
+    if isinstance(tags, Mapping):
+        tag_sets.append(tags)
+    elif tags is not None:
+        tag_sets.extend(tags)
+    for entry in entries:
+        if len(entry) == 3:
+            field_name, value, entry_tags = entry
+            if entry_tags is not None:
+                tag_sets.append(entry_tags)
+        else:
+            field_name, value = entry
         if field_name not in ("param", "value"):
             raise UnsupportedEnvelope(
                 "invalid_field", origin=origin, field=field_name
@@ -1149,18 +1176,36 @@ def restore_receipt(
             promise_id="",
         )
         bucket = aliases.setdefault(
-            alias, {"versions": set(), "algorithms": set()}
+            alias,
+            {"versions": set(), "algorithms": set(), "purposes": set()},
         )
         bucket["versions"].add(envelope["v"])
         bucket["algorithms"].add(envelope["alg"])
+        bucket["purposes"].update(("decrypt", "fingerprint"))
         fields.add(field_name)
+    for tag_set in tag_sets:
+        if tag_set is None:
+            continue
+        if not isinstance(tag_set, Mapping):
+            raise UnsupportedEnvelope(
+                "forbidden_clear_metadata", origin=origin
+            )
+        fingerprint = tag_set.get("workflow:args")
+        if fingerprint is None:
+            continue
+        alias, _ = _split_fingerprint(fingerprint, origin=origin)
+        bucket = aliases.setdefault(
+            alias,
+            {"versions": set(), "algorithms": set(), "purposes": set()},
+        )
+        bucket["purposes"].add("fingerprint")
     return {
         "format": "durable-nats-protection-restore/v1",
         "origin": origin,
         "requiredKeys": [
             {
                 "alias": alias,
-                "purposes": ["decrypt", "fingerprint"],
+                "purposes": sorted(aliases[alias]["purposes"]),
                 "envelopeVersions": sorted(aliases[alias]["versions"]),
                 "algorithms": sorted(aliases[alias]["algorithms"]),
             }

@@ -117,7 +117,11 @@ from durable_nats_sdk.journal import (
     Journal,
     args_digest,
 )
-from durable_nats_sdk.protection import ERROR_HEADER
+from durable_nats_sdk.protection import (
+    ERROR_HEADER,
+    canonical_decode,
+    canonical_encode,
+)
 from durable_nats_sdk.network import (
     Network,
     ServerError,
@@ -198,6 +202,25 @@ def _make_envelope(kind: str, data: dict[str, Any]) -> Envelope:
         head=Head(**{"corrId": "", "version": VERSION, "workflow:origin": ""}),
         data=data,
     )
+
+
+def _logical_child_arguments(
+    codec: Codec, args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> tuple[tuple[Any, ...], dict[str, Any]]:
+    """Return the logical arguments a remote child would decode."""
+    if not getattr(codec, "protected", False):
+        return args, kwargs
+    try:
+        logical = canonical_decode(
+            canonical_encode({"args": list(args), "kwargs": kwargs})
+        )
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        raise UnsupportedEnvelope(
+            "invalid_plaintext",
+            origin=getattr(codec, "origin", None),
+            field="param",
+        ) from None
+    return tuple(logical["args"]), logical["kwargs"]
 
 
 async def _promise_get(network: Network, promise_id: str) -> DurablePromise | None:
@@ -414,6 +437,7 @@ class CoroutineEngine:
         self._cancellation = cancellation or CancellationState(task_id)
         self._journal = Journal()
         self._effect_failed = False
+        self._new_effect_started = False
         self._race_tasks: set[asyncio.Task[None]] = set()
         self._race_task_errors: list[BaseException] = []
 
@@ -421,6 +445,11 @@ class CoroutineEngine:
     def effect_failed(self) -> bool:
         """Whether a call failed on the server or the network during the run."""
         return self._effect_failed
+
+    @property
+    def new_effect_started(self) -> bool:
+        """Whether this attempt created or executed an effect."""
+        return self._new_effect_started
 
     async def run_unless_aborted(self, fn: Callable[..., Any], args: tuple, kwargs: dict) -> Any:
         """Like `run`, but never lets a function outcome stand after a call failed.
@@ -459,6 +488,7 @@ class CoroutineEngine:
         if inspect.isgeneratorfunction(fn):
             return await self._drive_generator(fn, ctx, args, kwargs)
         else:
+            self._new_effect_started = True
             result = fn(ctx, *args, **kwargs)
             if asyncio.iscoroutine(result):
                 result = await result
@@ -528,8 +558,10 @@ class CoroutineEngine:
 
     async def _dispatch_effect_inner(self, effect: Effect) -> Any:
         if isinstance(effect, SignalBindEffect):
+            self._new_effect_started = True
             return await self._dispatch_signal_bind(effect)
         if isinstance(effect, SignalReceiveEffect):
+            self._new_effect_started = True
             return await self._dispatch_signal_receive(effect)
         if isinstance(effect, RaceEffect):
             return await self._dispatch_race(effect)
@@ -546,6 +578,11 @@ class CoroutineEngine:
 
         if self._recorder is not None:
             return self._replay_call(effect, kind, fn_name, stored)
+        if isinstance(effect, (DetachedEffect, SleepEffect)):
+            if stored is None:
+                self._new_effect_started = True
+        elif stored is None or not stored.is_settled:
+            self._new_effect_started = True
         if self._replay_tracker is not None and stored is not None:
             if isinstance(effect, DetachedEffect) or stored.is_settled:
                 self._replay_tracker.replayed_steps += 1
@@ -726,7 +763,15 @@ class CoroutineEngine:
 
     def _settled_value(self, promise: DurablePromise) -> Any:
         if promise.is_resolved:
-            return self._decode_promise_value(promise, outcome="resolved")
+            value = self._decode_promise_value(promise, outcome="resolved")
+            if (
+                promise.tags.get(TIMER_TAG) == "true"
+                and not is_empty_value(promise.value)
+            ):
+                raise ValueError(
+                    "timer promise resolved with an application value"
+                )
+            return value
         if is_lifecycle_settlement(promise.state, promise.value):
             raise ValueError("child promise rejected: None")
         protected = getattr(self._codec, "protected", False)
@@ -772,6 +817,11 @@ class CoroutineEngine:
         child_id = effect.child_id
         if stored is None:
             raise ReplayHalt(NewEffect(child_id, kind, fn_name))
+        empty_timer = (
+            kind is CallKind.SLEEP
+            and stored.is_resolved
+            and is_empty_value(stored.value)
+        )
         self._recorder.record(
             ReplayedCall(
                 seq=int(child_id.rsplit("/", 1)[1]),
@@ -779,7 +829,7 @@ class CoroutineEngine:
                 kind=kind,
                 fn=fn_name,
                 outcome=self._stored_outcome(
-                    stored, decode_value=kind is not CallKind.SLEEP
+                    stored, decode_value=not empty_timer
                 ),
             )
         )
@@ -788,7 +838,9 @@ class CoroutineEngine:
         if stored.is_pending:
             raise ReplayHalt(Frontier(child_id))
         if kind is CallKind.SLEEP:
-            return None
+            if empty_timer:
+                return None
+            return self._settled_value(stored)
         return self._settled_value(stored)
 
     async def _dispatch_version(self, effect: VersionEffect) -> int:
@@ -810,6 +862,7 @@ class CoroutineEngine:
             return version
 
         try:
+            self._new_effect_started = True
             if marker is None:
                 await _promise_create(
                     self._network,
@@ -839,6 +892,7 @@ class CoroutineEngine:
         promise = await _promise_get(self._network, wait_id.value)
         if promise is None:
             create = external_wait_create_data(wait_id, effect.timeout_at)
+            self._new_effect_started = True
             self._codec.validate_tags(create.tags)
             env = _make_envelope("promise.create", create.to_dict())
             resp = await self._network.send(env)
@@ -1008,6 +1062,7 @@ class CoroutineEngine:
                 for branch in effect.branches
             ]
         }
+        self._new_effect_started = True
         choice = await _promise_create(
             self._network,
             self._codec,
@@ -1067,6 +1122,7 @@ class CoroutineEngine:
             create = external_wait_create_data(
                 branch.wait_id, branch.timeout_at
             )
+            self._new_effect_started = True
             self._codec.validate_tags(create.tags)
             env = _make_envelope("promise.create", create.to_dict())
             resp = await self._network.send(env)
@@ -1076,6 +1132,7 @@ class CoroutineEngine:
             return stored, False
         if isinstance(branch, SleepEffect):
             duration_ms = max(0, math.ceil(branch.duration * 1000))
+            self._new_effect_started = True
             stored = await _promise_create(
                 self._network,
                 self._codec,
@@ -1102,6 +1159,7 @@ class CoroutineEngine:
             tags[FUNCTION_VERSION_TAG] = version
         if isinstance(branch, LfcEffect) and self._worker_target is not None:
             tags[TARGET_TAG] = self._worker_target
+        self._new_effect_started = True
         stored = await _promise_create(
             self._network,
             self._codec,
@@ -1147,6 +1205,7 @@ class CoroutineEngine:
     ) -> None:
         if not stored.is_pending:
             return
+        self._new_effect_started = True
         _, fn_name = self._race_branch_identity(branch)
         if from_journal and fn_name in self._non_idempotent:
             await _settle_promise(
@@ -1185,6 +1244,8 @@ class CoroutineEngine:
     async def _wait_for_any_race_branch(self, promise_ids: list[str]) -> None:
         delay = 0.1
         while True:
+            if self._race_task_errors:
+                return
             for promise_id in promise_ids:
                 promise = await _promise_get(self._network, promise_id)
                 if promise is not None and promise.is_settled:
@@ -1227,6 +1288,7 @@ class CoroutineEngine:
         choice = await self._ensure_race_choice(effect)
         if choice.is_settled:
             return choice
+        self._new_effect_started = True
         retained = await _settle_promise(
             self._network,
             self._codec,
@@ -1251,6 +1313,7 @@ class CoroutineEngine:
                 continue
             timer = await _promise_get(self._network, branch.child_id)
             if timer is not None and timer.is_pending:
+                self._new_effect_started = True
                 await _settle_promise(
                     self._network,
                     self._codec,
@@ -1443,6 +1506,8 @@ class CoroutineEngine:
                     )
 
             await asyncio.sleep(0)
+            if self._race_task_errors:
+                raise self._race_task_errors.pop(0)
             choice = await self._read_race_choice(effect)
             if choice is not None and choice.is_settled:
                 return await self._finish_recorded_race(effect, choice)
@@ -1624,8 +1689,11 @@ class CoroutineEngine:
             replay_tracker=self._replay_tracker,
             cancellation=self._cancellation,
         )
+        args, kwargs = _logical_child_arguments(
+            self._codec, effect.args, effect.kwargs
+        )
         try:
-            result = await child_engine.run_unless_aborted(fn, effect.args, effect.kwargs)
+            result = await child_engine.run_unless_aborted(fn, args, kwargs)
             self._cancellation.raise_if_canceled(child_id)
             retained = await _settle_promise(
                 self._network, self._codec, child_id, "resolved", result
@@ -1759,7 +1827,10 @@ class CoroutineEngine:
                 worker_target=self._worker_target,
                 non_idempotent=self._non_idempotent,
             )
-            asyncio.create_task(_run_detached(child_engine, fn, effect.args, effect.kwargs, child_id, self._network, self._codec))
+            args, kwargs = _logical_child_arguments(
+                self._codec, effect.args, effect.kwargs
+            )
+            asyncio.create_task(_run_detached(child_engine, fn, args, kwargs, child_id, self._network, self._codec))
         return child_id
 
     async def _suspend_on(self, awaited_id: str) -> None:
@@ -1871,7 +1942,41 @@ async def _run_detached(
     except _ATTEMPT_ENDING:
         logger.error("detached child left unsettled child_id=%s", child_id)
     except Exception as e:
-        await _settle_promise(network, codec, child_id, "rejected", e)
+        try:
+            await _settle_promise(network, codec, child_id, "rejected", e)
+        except ProtectionError as protection_error:
+            await _settle_detached_failure(
+                network, codec, child_id, protection_error
+            )
+
+
+async def _settle_detached_failure(
+    network: Network,
+    codec: Codec,
+    child_id: str,
+    error: ProtectionError,
+) -> None:
+    """Settle a detached child whose application failure cannot be encoded."""
+    logger.error(
+        "detached child failure could not be encoded child_id=%s reason=%s",
+        child_id,
+        error.reason,
+    )
+    failure = {
+        "name": "ProtectionError",
+        "message": "detached child failure could not be encoded",
+    }
+    try:
+        await _settle_promise(
+            network,
+            codec,
+            child_id,
+            "rejected",
+            failure,
+            headers={ERROR_HEADER: "protection_failed"},
+        )
+    except Exception:  # noqa: BLE001
+        logger.error("detached child left unsettled child_id=%s", child_id)
 
 
 def _fn_name(fn: Callable, registry: dict[str, Callable]) -> str:

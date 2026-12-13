@@ -33,6 +33,7 @@ from durable_nats_sdk.report import (
     ReplayHalt,
     ReplayRecorder,
     PendingReplaySummary,
+    ReplayedCall,
     ReplayReport,
 )
 from durable_nats_sdk.wire import DurablePromise
@@ -213,6 +214,28 @@ def _matches_stored_failure(codec: Codec, error: BaseException, stored: Any) -> 
     )
 
 
+def _safe_error_text(error: BaseException) -> str:
+    try:
+        return str(error)
+    except Exception:  # noqa: BLE001
+        return type(error).__name__
+
+
+def _corrupt_report(
+    root_id: str,
+    calls: tuple[ReplayedCall, ...],
+    error: BaseException,
+    *,
+    protected: bool,
+) -> ReplayReport:
+    return ReplayReport(
+        root_id=root_id,
+        calls=calls,
+        outcome=Corrupt(_safe_error_text(error)),
+        protected=protected,
+    )
+
+
 async def replay(
     network: Network,
     registry: Mapping[str, Callable[..., Any]],
@@ -268,7 +291,24 @@ async def replay(
     except ProtectionError as err:
         outcome = Corrupt(str(err))
     except Exception as err:
-        if root.is_rejected and not is_lifecycle_settlement(
+        if root.is_resolved:
+            try:
+                decode_with_context(
+                    codec,
+                    root.value,
+                    promise_id=root.id,
+                    field="value",
+                    outcome="resolved",
+                )
+            except Exception as decode_err:  # noqa: BLE001
+                return _corrupt_report(
+                    root_id,
+                    tuple(recorder.calls),
+                    decode_err,
+                    protected=codec.protected,
+                )
+            outcome = Failed(_safe_error_text(err))
+        elif root.is_rejected and not is_lifecycle_settlement(
             root.state, root.value
         ):
             try:
@@ -280,35 +320,44 @@ async def replay(
                     outcome="rejected",
                 )
             except Exception as decode_err:
-                return ReplayReport(
-                    root_id=root_id,
-                    calls=tuple(recorder.calls),
-                    outcome=Corrupt(str(decode_err)),
+                return _corrupt_report(
+                    root_id,
+                    tuple(recorder.calls),
+                    decode_err,
                     protected=codec.protected,
                 )
-            outcome = Failed(
-                str(err), _matches_stored_failure(codec, err, stored)
-            )
+            try:
+                matches = _matches_stored_failure(codec, err, stored)
+            except Exception:  # noqa: BLE001
+                matches = False
+            outcome = Failed(_safe_error_text(err), matches)
         else:
-            outcome = Failed(str(err))
+            outcome = Failed(_safe_error_text(err))
     else:
-        if root.is_resolved:
+        stored = None
+        if root.is_settled and not is_lifecycle_settlement(
+            root.state, root.value
+        ):
             try:
                 stored = decode_with_context(
                     codec,
                     root.value,
                     promise_id=root.id,
                     field="value",
-                    outcome="resolved",
+                    outcome="resolved" if root.is_resolved else "rejected",
                 )
-                matches = _matches_stored_result(codec, stored, value)
             except Exception as decode_err:
-                return ReplayReport(
-                    root_id=root_id,
-                    calls=tuple(recorder.calls),
-                    outcome=Corrupt(str(decode_err)),
+                return _corrupt_report(
+                    root_id,
+                    tuple(recorder.calls),
+                    decode_err,
                     protected=codec.protected,
                 )
+        if root.is_resolved:
+            try:
+                matches = _matches_stored_result(codec, stored, value)
+            except Exception:  # noqa: BLE001
+                matches = False
         else:
             matches = None
         outcome = Completed(value, matches)
