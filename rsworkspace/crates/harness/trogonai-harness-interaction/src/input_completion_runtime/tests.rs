@@ -47,20 +47,6 @@ fn editor_holding(text: &str) -> Editor {
 }
 
 #[test]
-fn inline_slash_completion_shows_the_rest_of_the_command() {
-    let runtime = completion_runtime(&[], 1);
-    let editor = editor_holding("explain /he");
-
-    assert_eq!(
-        runtime
-            .visible_inline_completion(&editor)
-            .expect("help continues the query")
-            .suffix(),
-        "lp"
-    );
-}
-
-#[test]
 fn an_inline_suffix_needs_room_for_its_first_display_unit() {
     let editor = editor_holding("explain /he");
 
@@ -107,7 +93,6 @@ fn a_zero_candidate_root_query_remains_dismissible() {
     let runtime = completion_runtime(&[], 80);
     let mut editor = editor_holding("/hezzzzz");
 
-    assert_eq!(runtime.visible_slash_completion_count(&editor), 0);
     assert!(runtime.dismiss_visible_inline_picker(&mut editor));
     assert!(editor.pickers().is_inline_picker_dismissed(InlinePickerKind::Slash));
     assert!(!runtime.dismiss_visible_inline_picker(&mut editor));
@@ -263,53 +248,4 @@ fn completion_navigation_scrolls_within_the_rows_the_picker_painted() {
         navigate_picker_options_within(&mut shorter, 12, MenuStep::Next, 6);
     }
     assert_eq!(shorter, Highlight::new(9, 4));
-}
-
-#[derive(Debug)]
-struct Models {
-    ids: Vec<ModelId>,
-    current: ModelId,
-}
-
-impl ModelPickerCatalog for Models {
-    fn model_completions(&self, query: &str, limit: usize) -> Vec<ModelId> {
-        self.ids
-            .iter()
-            .filter(|model| {
-                model
-                    .as_str()
-                    .to_ascii_lowercase()
-                    .contains(&query.to_ascii_lowercase())
-            })
-            .take(limit)
-            .cloned()
-            .collect()
-    }
-
-    fn current_model(&self) -> Option<&ModelId> {
-        Some(&self.current)
-    }
-}
-
-fn model(raw: &str) -> ModelId {
-    ModelId::new(raw).expect("a valid test model")
-}
-
-#[test]
-fn current_model_anchor_adds_and_selects_an_omitted_catalog_row() {
-    let runtime = completion_runtime(&[], 80);
-    let catalog = Models {
-        ids: vec![model("provider/other")],
-        current: model("provider/current"),
-    };
-    let mut editor = Editor::new();
-    editor.rewrite(&Tracer::disabled(), "/model ");
-    editor.pickers_mut().anchor_model_picker_to_current();
-    let projection = runtime.presentation(&editor, &catalog);
-
-    assert_eq!(
-        projection.models.iter().map(ModelId::as_str).collect::<Vec<_>>(),
-        ["provider/other", "provider/current"]
-    );
-    assert_eq!(projection.model_index, 1);
 }

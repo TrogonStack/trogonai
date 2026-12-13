@@ -6,12 +6,12 @@ use trogonai_harness_commands::{
 };
 use trogonai_harness_host::Tracer;
 use trogonai_harness_input::{
-    Editor, Highlight, ImageBlocks, InlinePickerKind, ModelPickerStage, WriteOutcome, is_bare_model_command_at_cursor,
+    Editor, Highlight, ImageBlocks, InlinePickerKind, WriteOutcome, is_bare_model_command_at_cursor,
     is_file_picker_terminator,
 };
 use trogonai_harness_skills::{MenuView, Skill, SourceFilter, first_name_completion};
 use trogonai_harness_text::{PickerPath, TextCursor, visible_width};
-use trogonai_harness_types::{MenuStep, ModelId, Span, Window};
+use trogonai_harness_types::{MenuStep, Span, Window};
 use trogonai_harness_workspace::{CandidateKind, FileCompletion, PathUnavailableError, WorkspaceRuntime};
 
 pub use crate::constants::FILE_PICKER_COMPLETION_CAP;
@@ -34,26 +34,6 @@ pub struct InlineSkillCompletion<'a> {
 pub struct InlineSlashCompletion<'a> {
     /// The untyped suffix of the command.
     pub suffix: &'a str,
-}
-
-/// The inline completion currently visible after the cursor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum InlineCompletion<'a> {
-    /// A skill mention beginning with `$`.
-    Skill(InlineSkillCompletion<'a>),
-    /// A slash command.
-    Slash(InlineSlashCompletion<'a>),
-}
-
-impl<'a> InlineCompletion<'a> {
-    /// The bytes drawn after the cursor and inserted on acceptance.
-    #[must_use]
-    pub const fn suffix(self) -> &'a str {
-        match self {
-            Self::Skill(completion) => completion.suffix,
-            Self::Slash(completion) => completion.suffix,
-        }
-    }
 }
 
 /// Whether accepting a completion changed the composer.
@@ -103,19 +83,6 @@ enum CompletionCandidate<'a> {
     Slash(&'static str),
     /// A skill invocation, ranked after matching commands.
     Skill(&'a Skill),
-}
-
-/// Catalog facts consumed by the three-stage `/model` picker.
-///
-/// The catalog remains owned by the agent layer. Completion only needs its
-/// filtered identifiers and the current selection, which keeps the
-/// interactive input crate independent of the concrete cache.
-pub trait ModelPickerCatalog {
-    /// Up to `limit` model identifiers matching `query`, in presentation order.
-    fn model_completions(&self, query: &str, limit: usize) -> Vec<ModelId>;
-
-    /// The model currently selected for new turns.
-    fn current_model(&self) -> Option<&ModelId>;
 }
 
 /// Coordinates completion queries, ranked candidates, movement, and acceptance.
@@ -200,15 +167,6 @@ impl<'catalog> CompletionRuntime<'catalog> {
         self.slash_completion_candidate_count(editor)
     }
 
-    /// Number of root slash candidates that may currently be selected.
-    #[must_use]
-    fn visible_slash_completion_count(&self, editor: &Editor) -> usize {
-        if !self.visible_slash_query_active(editor) {
-            return 0;
-        }
-        self.slash_completion_candidate_count(editor)
-    }
-
     /// The visible skill-name suffix after the cursor.
     #[must_use]
     fn visible_inline_skill_completion(&self, editor: &Editor) -> Option<InlineSkillCompletion<'catalog>> {
@@ -243,17 +201,6 @@ impl<'catalog> CompletionRuntime<'catalog> {
         let suffix = &command[query.prefix().len()..];
         self.inline_suffix_can_render(suffix)
             .then_some(InlineSlashCompletion { suffix })
-    }
-
-    /// The inline completion currently visible after the cursor.
-    #[must_use]
-    fn visible_inline_completion(&self, editor: &Editor) -> Option<InlineCompletion<'_>> {
-        self.visible_inline_skill_completion(editor)
-            .map(InlineCompletion::Skill)
-            .or_else(|| {
-                self.visible_inline_slash_completion(editor)
-                    .map(InlineCompletion::Slash)
-            })
     }
 
     /// Dismisses the picker that visibly owns the inline completion surface.
@@ -424,67 +371,6 @@ impl<'catalog> CompletionRuntime<'catalog> {
         )
     }
 
-    /// Model identifiers projected for one picker query.
-    ///
-    /// An empty picker opened through "current model" keeps that model
-    /// selectable even when the catalog's ordinary first page omitted it.
-    #[must_use]
-    fn model_picker_completions<C: ModelPickerCatalog>(
-        &self,
-        editor: &Editor,
-        catalog: &C,
-        query: &str,
-    ) -> Vec<ModelId> {
-        let mut completions = catalog.model_completions(query, FILE_PICKER_COMPLETION_CAP);
-        completions.truncate(FILE_PICKER_COMPLETION_CAP);
-        if !editor.pickers().model_anchor_current() || !query.is_empty() {
-            return completions;
-        }
-        let Some(current) = catalog.current_model() else {
-            return completions;
-        };
-        if completions.iter().any(|candidate| candidate == current) {
-            return completions;
-        }
-        if completions.len() == FILE_PICKER_COMPLETION_CAP {
-            if let Some(last) = completions.last_mut() {
-                *last = current.clone();
-            }
-        } else {
-            completions.push(current.clone());
-        }
-        completions
-    }
-
-    /// Effective selected model row, including current-model anchoring.
-    #[must_use]
-    fn model_picker_index<C: ModelPickerCatalog>(
-        &self,
-        editor: &Editor,
-        catalog: &C,
-        completions: &[ModelId],
-    ) -> usize {
-        if completions.is_empty() {
-            return 0;
-        }
-        if editor.pickers().model_anchor_current()
-            && let Some(current) = catalog.current_model()
-            && let Some(index) = completions.iter().position(|candidate| candidate == current)
-        {
-            return index;
-        }
-        editor.pickers().model_highlight().row() % completions.len()
-    }
-
-    /// Effective first visible model row.
-    #[must_use]
-    fn model_picker_window_start(&self, editor: &Editor, count: usize, index: usize) -> usize {
-        if editor.pickers().model_anchor_current() {
-            return Window::scrolled_to(0, count, index, Window::DEFAULT_MAX_PICKER_ROWS).start();
-        }
-        editor.pickers().model_highlight().window_start()
-    }
-
     fn visible_inline_picker_kind(&self, editor: &Editor) -> Option<InlinePickerKind> {
         if self.surface.prompt_active {
             return None;
@@ -540,42 +426,6 @@ impl<'catalog> CompletionRuntime<'catalog> {
         let first_end = TextCursor::new(suffix, 0).next_character().at();
         let first_width = visible_width(&suffix[..first_end]);
         first_end > 0 && first_width > 0 && first_width <= self.surface.available_inline_cells
-    }
-}
-
-/// Completion facts consumed by footer presentation.
-#[derive(Debug)]
-pub struct CompletionPresentation<'a> {
-    /// Inline ghost text after the cursor.
-    pub inline: Option<InlineCompletion<'a>>,
-    /// Selectable root slash rows.
-    pub slash_count: usize,
-    /// Inline model rows.
-    pub models: Vec<ModelId>,
-    /// Selected inline model row.
-    pub model_index: usize,
-    /// First visible inline model row.
-    pub model_window_start: usize,
-}
-
-impl<'catalog> CompletionRuntime<'catalog> {
-    /// Projects all synchronous completion facts used by the footer.
-    #[must_use]
-    pub fn presentation<C: ModelPickerCatalog>(&self, editor: &Editor, catalog: &C) -> CompletionPresentation<'_> {
-        let query = editor
-            .pickers()
-            .active_model_picker_query(editor.composer())
-            .filter(|query| query.stage() == ModelPickerStage::Model)
-            .map_or("", |query| query.query());
-        let models = self.model_picker_completions(editor, catalog, query);
-        let model_index = self.model_picker_index(editor, catalog, &models);
-        CompletionPresentation {
-            inline: self.visible_inline_completion(editor),
-            slash_count: self.visible_slash_completion_count(editor),
-            model_window_start: self.model_picker_window_start(editor, models.len(), model_index),
-            model_index,
-            models,
-        }
     }
 }
 
