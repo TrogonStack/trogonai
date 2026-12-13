@@ -1087,7 +1087,7 @@ pub struct CompensationBeginData {
     #[serde(rename = "originalFailure")]
     #[validate(nested)]
     pub original_failure: CompensationFailureInput,
-    #[validate(length(min = 1, max = 256), nested)]
+    #[validate(length(max = 256), nested)]
     pub actions: Vec<CompensationActionInput>,
 }
 

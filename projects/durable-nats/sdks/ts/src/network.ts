@@ -1961,6 +1961,14 @@ export class LocalNetwork implements Network {
         "actions must be an array",
       );
     }
+    if (rawActions.length === 0) {
+      throw this.compensationError(
+        kind,
+        400,
+        "invalid_compensation_plan",
+        "a compensation plan requires at least one action",
+      );
+    }
     const originalFailure = this.localFailure(data["originalFailure"]);
     const actions: CompensationAction[] = [];
     const seen = new Set<string>();

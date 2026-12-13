@@ -2874,6 +2874,24 @@ fn completed_and_interrupted_records_refuse_every_resolution() {
 }
 
 #[test]
+fn empty_actions_use_the_invalid_plan_code_without_writing_a_record() {
+    let mut state = OriginState::new(ORIGIN);
+    create_run(&mut state, "booking-1");
+    let version = acquire(&mut state, "booking-1", "worker-a", 0);
+    let empty = begin(
+        &mut state,
+        "booking-1",
+        "worker-a",
+        version,
+        json!([]),
+        original_failure(),
+    );
+    assert_eq!(empty["head"]["status"], 400, "{empty}");
+    assert_eq!(empty["data"]["code"], "invalid_compensation_plan");
+    assert!(state.compensations.is_empty());
+}
+
+#[test]
 fn duplicate_action_ids_use_the_invalid_plan_code() {
     let mut state = OriginState::new(ORIGIN);
     create_run(&mut state, "booking-1");

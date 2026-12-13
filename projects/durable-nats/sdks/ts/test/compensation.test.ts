@@ -19,6 +19,7 @@ import {
   runCoroutine,
   type CompensationRunResult,
   type Network,
+  type NetworkForCompensation,
 } from "../src/index.js";
 
 const RUN_TIMEOUT = 60_000;
@@ -28,6 +29,18 @@ function targetTags(runId: string): Record<string, string> {
     "workflow:fn": "workflow",
     "workflow:target": "workers.test",
     "workflow:branch": runId,
+  };
+}
+
+function networkRecording(sent: string[]): Network {
+  return {
+    send: async (env) => {
+      sent.push(env.kind);
+      throw new Error("unexpected network request");
+    },
+    subscribe: async () => () => undefined,
+    publish: async () => undefined,
+    close: async () => undefined,
   };
 }
 
@@ -157,6 +170,58 @@ describe("compensation capability", () => {
 });
 
 describe("compensation execution", () => {
+  it("refuses an empty plan in ctx.compensate before any network request", () => {
+    const sent: string[] = [];
+    const ctx = new Context({
+      corrId: "run-empty-ctx",
+      network: networkRecording(sent),
+      codec: defaultCodec,
+      pid: "test-worker",
+      ttl: 30_000,
+      group: "test",
+      registry: new FunctionRegistry(),
+    });
+    const attempt = () =>
+      ctx
+        .compensate(CompensationPlan.empty(), { failure: new Error("boom") })
+        .next();
+
+    expect(attempt).toThrow(TypeError);
+    expect(attempt).toThrow(
+      "ctx.compensate() requires at least one action; with nothing to undo, raise the original failure instead",
+    );
+    expect(sent).toEqual([]);
+  });
+
+  it("refuses an empty plan in compensation begin before any network request", async () => {
+    const sent: string[] = [];
+    const network: NetworkForCompensation = {
+      send: async (env) => {
+        sent.push(env.kind);
+        throw new Error("unexpected network request");
+      },
+    };
+    const compensations = new CompensationNamespace(network);
+
+    const error = await compensations
+      .begin("run-empty-begin", {
+        pid: "worker-a",
+        version: 1,
+        originalFailure: { value: {} },
+        actions: [],
+      })
+      .then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+
+    expect(error).toBeInstanceOf(TypeError);
+    expect((error as Error).message).toBe(
+      "compensation begin requires at least one action; with nothing to undo, raise the original failure instead",
+    );
+    expect(sent).toEqual([]);
+  });
+
   it("uses reverse declaration order by default", async () => {
     const network = new LocalNetwork();
     const runId = "compensation-order";

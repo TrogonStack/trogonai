@@ -202,6 +202,7 @@ fn compensation_vectors_cover_the_acceptance_surface() {
         "begin-declares-plan-and-reserved-child",
         "begin-retries-and-plan-conflict",
         "duplicate-action-ids-are-invalid-plan",
+        "empty-actions-are-invalid-plan",
         "action-completion-settles-root-once",
         "settled-action-replays-across-lease-version",
         "permanent-failure-opens-intervention",

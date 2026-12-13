@@ -2157,6 +2157,57 @@
       ]
     },
     {
+      "id": "empty-actions-are-invalid-plan",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": {
+              "workflow:target": "nats://workers"
+            }
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "task.acquire",
+          "data": {
+            "id": "vec-run",
+            "version": 0,
+            "pid": "worker-a",
+            "ttl": 60000
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.begin",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "recordVersion": 1,
+            "originalFailure": {
+              "value": {
+                "data": "YmlsbGluZw=="
+              }
+            },
+            "actions": []
+          },
+          "expect": {
+            "status": 400,
+            "code": "invalid_compensation_plan",
+            "compensationCount": 0
+          }
+        }
+      ]
+    },
+    {
       "id": "action-completion-settles-root-once",
       "steps": [
         {

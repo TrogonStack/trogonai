@@ -60,6 +60,10 @@ stable action id from the run id, that child id, and the application
 returns a reserved child id for each action, and the SDK executes the action
 there.
 
+A plan must declare at least one action. `ctx.compensate()` and
+`client.beginCompensation()` refuse an empty plan with `TypeError` before any
+network write. With nothing to undo, raise the original failure instead.
+
 Actions run in reverse declaration order by default. `parallel(group, actions)`
 labels independent actions as one batch. A completed action is read from the
 engine record on replay and is not executed again. Each action can set its own
