@@ -45,7 +45,7 @@ pub struct Outcome {
 
 impl Outcome {
     /// Check the outcome: the task completed with an answer that carries the
-    /// run's nonce, and the codename when the agent could read files.
+    /// run's nonce and the codename from the workspace notes.
     pub fn verify(&self) -> Result<()> {
         if self.state != "completed" {
             bail!("the task ended {} instead of completed", self.state);
@@ -54,10 +54,11 @@ impl Outcome {
         let Some(answer) = self.answers.iter().find(|answer| answer.contains(&token)) else {
             bail!("no answer carries the run's task id {token}: {:?}", self.answers);
         };
-        if self.seen.read_file_offered && !answer.contains(&self.codename) {
+        if !answer.contains(&self.codename) {
             bail!(
-                "the agent had read_file but the answer lacks the codename {}",
-                self.codename
+                "the answer lacks the codename {} from {NOTES_FILE} (read_file offered: {})",
+                self.codename,
+                self.seen.read_file_offered
             );
         }
         Ok(())
@@ -289,7 +290,14 @@ impl Run<'_> {
                 starts += 1;
                 worker = Some(Running::spawn("worker", &program, &args, &env, logs)?);
             }
-            let thread = local.thread(board_id, task).await?;
+            // Bound the read by what is left of the budget, so a stalled
+            // read still reaches the deadline check and the cleanup below.
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let thread = match tokio::time::timeout(remaining, local.thread(board_id, task)).await {
+                Ok(Ok(thread)) => thread,
+                Ok(Err(err)) => break Err(err),
+                Err(_) => continue,
+            };
             let state = thread
                 .task
                 .as_option()
@@ -349,3 +357,6 @@ fn write_agent_settings(home: &Path, model_url: &str) -> Result<()> {
     std::fs::write(profile.join("settings.json"), serde_json::to_vec_pretty(&settings)?)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

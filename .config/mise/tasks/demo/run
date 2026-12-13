@@ -5,5 +5,6 @@
 set -euo pipefail
 
 root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
-nats_url="nats://127.0.0.1:${DEMO_NATS_PORT:-34222}"
-exec "$root/rsworkspace/target/debug/trogonai-demo" --nats-url "$nats_url" "$@"
+# A default in the environment, so an explicit --nats-url still wins.
+export DEMO_NATS_URL="${DEMO_NATS_URL:-nats://127.0.0.1:${DEMO_NATS_PORT:-34222}}"
+exec "$root/rsworkspace/target/debug/trogonai-demo" "$@"
