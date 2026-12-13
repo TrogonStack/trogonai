@@ -1909,6 +1909,7 @@ impl Runtime {
             coverage: result.coverage.map(read_coverage),
             read: result.read.map(tool_read_evidence).transpose()?,
             usage,
+            selected_dynamic_tool: None,
         };
         let mut execution = bounded_execution(&request, result.is_error, text, images, output_fragments, observations);
         execution.inner_usage = usage;

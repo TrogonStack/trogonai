@@ -2370,6 +2370,7 @@ fn hydration_preserves_complete_rich_result_metadata_through_progress_commit_and
                             content_hash: ContentHash::of(b"observed source bytes"),
                         }),
                         usage: None,
+                        selected_dynamic_tool: None,
                     })
                     .saving_images("native-image-artifact-handle")
                     .carrying(vec![images[0].clone()]);

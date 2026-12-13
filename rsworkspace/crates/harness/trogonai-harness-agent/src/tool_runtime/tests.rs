@@ -939,6 +939,7 @@ fn dispatched_operational_observations_reach_execution_memory() {
             output_tokens: 3,
             web_search_requests: 1,
         }),
+        selected_dynamic_tool: None,
     });
 
     let result = execution_result_from_dispatch(outcome);
