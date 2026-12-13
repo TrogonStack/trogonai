@@ -729,7 +729,8 @@ impl StagedCommit {
 /// Returns [`StagedMutationError::Denied`] when the definition is not a
 /// serial, host-executed file tool or the keys are not exactly its own, and
 /// [`StagedMutationError::InvalidRequest`] when the document is malformed,
-/// too large, or fails the schema.
+/// too large, or fails the schema, and [`StagedMutationError::Refused`] with
+/// the native tool's words when an edit's arguments do not form a change.
 pub fn decode(definition: &Definition, arguments: &str) -> Result<MutationInput, StagedMutationError> {
     if !definition.available || definition.provider_executed || definition.runs_in_parallel {
         return Err(StagedMutationError::Denied);
@@ -767,8 +768,13 @@ pub fn decode(definition: &Definition, arguments: &str) -> Result<MutationInput,
                 .keys()
                 .all(|key| matches!(key.as_str(), "path" | "old_string" | "new_string" | "edits")) =>
         {
-            trogonai_harness_tooling::mutation_arguments::edit_input(&value)
-                .map_err(|_| StagedMutationError::InvalidRequest)?
+            // The schema leaves `old_string` and `new_string` optional so
+            // `edits` can stand in for them; a call giving neither shape is
+            // refused in the words the native tool uses, naming what is missing.
+            trogonai_harness_tooling::mutation_arguments::edit_input(&value).map_err(|error| match error {
+                ToolError::InvalidArguments(message) => StagedMutationError::Refused(message),
+                _ => StagedMutationError::InvalidRequest,
+            })?
         }
         _ => return Err(StagedMutationError::Denied),
     };
