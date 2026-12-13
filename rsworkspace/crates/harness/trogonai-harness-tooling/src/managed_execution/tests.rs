@@ -215,6 +215,57 @@ fn a_cancelled_delivery_replays_the_same_suffix() {
 }
 
 #[test]
+fn output_read_before_a_run_returns_is_delivered_with_its_result() {
+    block_on(async {
+        let runtime = runtime();
+        runtime.reserve_tty_capacity().expect("capacity is free");
+        let mut early = tty("tty-early", SnapshotState::Running);
+        early.output = b"abc".to_vec();
+        early.published_running = false;
+        early.capacity_reserved = true;
+        let held = runtime.register_tty(early).await.expect("TTY is admitted");
+        runtime
+            .cancel_delivery("tty-early", held.reservation_id)
+            .expect("nothing is delivered before the run returns");
+        let mut later = tty("tty-early", SnapshotState::Running);
+        later.output = b"def".to_vec();
+        later.published_running = false;
+        runtime.refresh_tty(later).await.expect("later output is kept");
+
+        let returned = runtime
+            .register_tty(tty("tty-early", SnapshotState::Running))
+            .await
+            .expect("the run's result registers it again");
+
+        assert_eq!(returned.snapshot.output_delta, b"abcdef");
+        assert_eq!(runtime.lock().pending_admissions, 0);
+    });
+}
+
+#[test]
+fn a_run_that_fails_before_returning_leaves_nothing_registered() {
+    block_on(async {
+        let runtime = runtime();
+        let mut unpublished = tty("tty-failed", SnapshotState::Running);
+        unpublished.published_running = false;
+        let held = runtime.register_tty(unpublished).await.expect("TTY is admitted");
+        runtime
+            .cancel_delivery("tty-failed", held.reservation_id)
+            .expect("owner cancels");
+        runtime
+            .register_tty(tty("tty-published", SnapshotState::Running))
+            .await
+            .expect("TTY is admitted");
+
+        runtime.discard_unpublished_tty("tty-failed").await;
+        runtime.discard_unpublished_tty("tty-published").await;
+
+        assert_eq!(runtime.state_for("tty-failed"), None);
+        assert_eq!(runtime.state_for("tty-published"), Some(SnapshotState::Running));
+    });
+}
+
+#[test]
 fn retried_deliveries_of_a_chatty_run_stay_within_its_allowance() {
     block_on(async {
         let runtime = runtime();

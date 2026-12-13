@@ -149,6 +149,20 @@ pub struct Observation {
     pub output_incomplete: bool,
     /// Whether the session's wait window ran out.
     pub timed_out: bool,
+    /// Whether the bytes read repaint the screen.
+    pub repainted: bool,
+}
+
+/// When an observation shows the screen instead of the bytes it read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenRead {
+    /// Show the screen when the bytes read repaint it.
+    WhenRepainted,
+    /// Show the screen even when the bytes read do not repaint it, as at the end of a wait whose
+    /// earlier reads did.
+    Always,
+    /// Never show the screen, as for a read partway through a wait, whose screen is not shown.
+    Never,
 }
 
 /// What it takes to observe the TTY sessions one session owns.
@@ -235,7 +249,10 @@ impl Observer<'_, '_> {
             .state_for(execution_id)
             .ok_or(ObserveError::ExecutionNotFound)?;
         let previous_cursor = self.managed_runtime.tty_cursor_for(execution_id);
-        let observed = match self.observe(&session_id, state, previous_cursor).await {
+        let observed = match self
+            .observe(&session_id, state, previous_cursor, ScreenRead::WhenRepainted)
+            .await
+        {
             Ok(observed) => observed,
             Err(error) => {
                 if error.is_definitive_loss() {
@@ -281,6 +298,7 @@ impl Observer<'_, '_> {
         session_id: &SessionId,
         current_state: SnapshotState,
         previous_cursor: Option<TtyCursor>,
+        screen: ScreenRead,
     ) -> Result<Observation, ObserveError> {
         let held = self.reload_authority(session_id).await?;
         let authority = held.claim().clone();
@@ -345,7 +363,13 @@ impl Observer<'_, '_> {
             .resolve_completed_status(session_id, observed_state, &authority)
             .await?;
 
-        let output = if replay_output.contains(&ESCAPE) {
+        let repainted = replay_output.contains(&ESCAPE);
+        let show_screen = match screen {
+            ScreenRead::WhenRepainted => repainted,
+            ScreenRead::Always => true,
+            ScreenRead::Never => false,
+        };
+        let output = if show_screen {
             self.current_screen_text(session_id, &authority).await?.into_bytes()
         } else {
             replay_output.clone()
@@ -360,6 +384,7 @@ impl Observer<'_, '_> {
             },
             output_incomplete,
             timed_out: facts.timed_out,
+            repainted,
         })
     }
 
@@ -408,7 +433,12 @@ impl Observer<'_, '_> {
                 continue;
             };
             let observed = self
-                .observe(&facts.session_id, snapshot_state(facts, None), None)
+                .observe(
+                    &facts.session_id,
+                    snapshot_state(facts, None),
+                    None,
+                    ScreenRead::WhenRepainted,
+                )
                 .await?;
             let prepared = self
                 .managed_runtime
