@@ -267,6 +267,10 @@ defmodule DurableNats.Protection do
     workflow:version
     workflow:marker
     workflow:args
+    workflow:compensation
+    workflow:compensation-action
+    workflow:compensation-idempotent
+    workflow:compensation-retry
   )
 
   @spec valid_alias?(term()) :: boolean()

@@ -86,7 +86,14 @@ defmodule DurableNats.LocalTest do
           "task.fulfill",
           "task.heartbeat",
           "task.fence",
-          "worker.announce"
+          "worker.announce",
+          "run.inspect",
+          "compensation.begin",
+          "compensation.action_report",
+          "compensation.intervention_open",
+          "compensation.resolve",
+          "compensation.get",
+          "cancel.request"
         ] do
       assert Local.capability?(operation), "#{operation} should be supported"
     end
@@ -101,7 +108,6 @@ defmodule DurableNats.LocalTest do
           "schedule.delete",
           "schedule.search",
           "engine.info",
-          "run.inspect",
           "debug.start"
         ] do
       refute Local.capability?(operation), "#{operation} should be unsupported"
@@ -109,6 +115,7 @@ defmodule DurableNats.LocalTest do
 
     assert Local.capability?("promise.settlement_sequence.v1")
     assert Local.capability?("task.attempt.v1")
+    assert Local.capability?("run.compensation.v1")
     refute Local.capability?("task.retry_accounting.v1")
   end
 

@@ -20,6 +20,7 @@ defmodule DurableNats.Protection.Envelope do
   @b64_pattern ~r/\A[A-Za-z0-9_-]*\z/
   @envelope_pattern ~r|\A\{"v":(0\|[1-9][0-9]*),"alg":"([A-Za-z0-9-]+)","nonce":"([A-Za-z0-9_-]*)","ciphertext":"([A-Za-z0-9_-]*)","tag":"([A-Za-z0-9_-]*)"\}\z|
   @max_safe_integer 9_007_199_254_740_991
+  @retry_tag_keys ~w(baseDelayMs jitter maxAttempts maxDelayMs multiplier)
 
   @type context :: keyword() | map()
 
@@ -258,6 +259,71 @@ defmodule DurableNats.Protection.Envelope do
       plaintext ->
         %{alias: alias_name, envelope: envelope, plaintext: plaintext, aad: aad, headers: headers}
     end
+  end
+
+  @spec validate_value!(term(), keyword() | map()) :: :ok
+  def validate_value!(value, opts) do
+    opts = Map.new(opts)
+    origin = required!(opts, :origin)
+    field_name = required!(opts, :field) |> normalize_field()
+    promise_id = Map.get(opts, :promise_id)
+    outcome = normalize_outcome(Map.get(opts, :outcome))
+    binding = Map.get(opts, :signal_binding)
+    context = %{origin: origin, field: field_name, promise_id: promise_id}
+
+    headers = validate_headers!(value, context)
+    alias_name = Map.get(headers, @alias_header)
+
+    if is_nil(alias_name) do
+      raise UnsupportedEnvelope, put_context(:missing_key_alias, context)
+    end
+
+    data = value_data(value)
+
+    if not is_binary(data) or data == "" do
+      raise UnsupportedEnvelope,
+            put_context(:missing_envelope, Map.put(context, :alias, alias_name))
+    end
+
+    context = Map.put(context, :alias, alias_name)
+    validate_field!(field_name, binding, context)
+
+    if field_name in ["param", "value"] and
+         (not is_binary(promise_id) or promise_id == "") do
+      raise UnsupportedEnvelope, put_context(:invalid_value, context)
+    end
+
+    if field_name == "param" and Map.has_key?(headers, @error_header) do
+      raise UnsupportedEnvelope, put_context(:forbidden_clear_metadata, context)
+    end
+
+    if outcome == "resolved" and Map.has_key?(headers, @error_header) do
+      raise UnsupportedEnvelope, put_context(:forbidden_clear_metadata, context)
+    end
+
+    if outcome == "rejected" and not Map.has_key?(headers, @error_header) do
+      raise UnsupportedEnvelope, put_context(:forbidden_clear_metadata, context)
+    end
+
+    envelope = parse_envelope!(data, context)
+
+    if envelope.v != @version do
+      raise UnsupportedEnvelope, put_context(:unsupported_version, context)
+    end
+
+    if envelope.alg != @algorithm do
+      raise UnsupportedEnvelope, put_context(:unsupported_algorithm, context)
+    end
+
+    nonce = decode_base64!(envelope.nonce, :invalid_nonce, context)
+    _ciphertext = decode_base64!(envelope.ciphertext, :invalid_ciphertext, context)
+    tag = decode_base64!(envelope.tag, :invalid_tag, context)
+
+    if byte_size(nonce) != 12 or byte_size(tag) != 16 do
+      raise UnsupportedEnvelope, put_context(:invalid_envelope, context)
+    end
+
+    :ok
   end
 
   @spec seal(binary(), keyword() | map()) :: map()
@@ -511,10 +577,68 @@ defmodule DurableNats.Protection.Envelope do
       name == "workflow:marker" ->
         value == "inflight"
 
+      name == "workflow:compensation" ->
+        value == "true"
+
+      name == "workflow:compensation-action" ->
+        valid_compensation_action?(value)
+
+      name == "workflow:compensation-idempotent" ->
+        value in ["true", "false"]
+
+      name == "workflow:compensation-retry" ->
+        valid_compensation_retry?(value)
+
       true ->
         false
     end
   end
+
+  defp valid_compensation_action?(value) do
+    is_binary(value) and String.valid?(value) and byte_size(value) in 1..256 and
+      not String.match?(value, ~r/[\x00-\x1F\x7F-\x9F]/u)
+  end
+
+  defp valid_compensation_retry?(value) when is_binary(value) do
+    byte_size(value) <= 256 and valid_compensation_retry_json?(value)
+  end
+
+  defp valid_compensation_retry?(_value), do: false
+
+  defp valid_compensation_retry_json?(value) do
+    case Jason.decode(value) do
+      {:ok, decoded} when is_map(decoded) ->
+        Enum.sort(Map.keys(decoded)) == @retry_tag_keys and
+          valid_retry_attempts?(Map.get(decoded, "maxAttempts")) and
+          valid_retry_delay?(Map.get(decoded, "baseDelayMs")) and
+          valid_retry_delay?(Map.get(decoded, "maxDelayMs")) and
+          valid_retry_multiplier?(Map.get(decoded, "multiplier")) and
+          is_boolean(Map.get(decoded, "jitter"))
+
+      _ ->
+        false
+    end
+  end
+
+  defp valid_retry_attempts?("infinity"), do: true
+  defp valid_retry_attempts?(attempts) when is_integer(attempts) and attempts > 0, do: true
+  defp valid_retry_attempts?(_attempts), do: false
+
+  defp valid_retry_delay?(delay)
+       when is_integer(delay) and delay >= 0 and delay <= @max_safe_integer,
+       do: true
+
+  defp valid_retry_delay?(_delay), do: false
+
+  defp valid_retry_multiplier?(multiplier) when is_integer(multiplier) and multiplier >= 1,
+    do: true
+
+  defp valid_retry_multiplier?(multiplier)
+       when is_float(multiplier) and multiplier >= 1.0 and
+              multiplier <= 1.7976931348623157e308,
+       do: true
+
+  defp valid_retry_multiplier?(_multiplier), do: false
 
   defp valid_target?(value) do
     if value == "" or String.contains?(value, "@") or String.match?(value, ~r/[\x00-\x1f]/) do

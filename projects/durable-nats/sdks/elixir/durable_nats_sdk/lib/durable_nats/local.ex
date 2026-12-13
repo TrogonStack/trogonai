@@ -60,6 +60,7 @@ defmodule DurableNats.Local do
   alias DurableNats.{
     Attempts,
     Client,
+    Compensation,
     Local,
     PayloadTooLargeError,
     Registry,
@@ -104,6 +105,12 @@ defmodule DurableNats.Local do
     "signal.close" => :signal_inbox,
     "engine.info" => :engine_discovery,
     "run.inspect" => :run_inspection,
+    "compensation.begin" => :compensation,
+    "compensation.action_report" => :compensation,
+    "compensation.intervention_open" => :compensation,
+    "compensation.resolve" => :compensation,
+    "compensation.get" => :compensation,
+    "cancel.request" => :cancellation,
     "worker.announce" => :worker_announce,
     "debug.start" => :debug_control,
     "debug.stop" => :debug_control,
@@ -139,9 +146,11 @@ defmodule DurableNats.Local do
     schedules: false,
     signal_inbox: false,
     engine_discovery: false,
+    compensation: true,
+    cancellation: true,
     worker_announce: true,
     task_retry_accounting: false,
-    run_inspection: false,
+    run_inspection: true,
     debug_control: false,
     task_fence_action: false,
     task_fulfill_action: false,
@@ -153,7 +162,8 @@ defmodule DurableNats.Local do
     "promise.settlement_sequence.v1" => true,
     "task.attempt.v1" => true,
     "task.retry_accounting.v1" => false,
-    "signal.inbox.v1" => false
+    "signal.inbox.v1" => false,
+    "run.compensation.v1" => true
   }
 
   @type t :: %__MODULE__{
@@ -270,7 +280,8 @@ defmodule DurableNats.Local do
         now: state.now,
         promises: state.promises,
         tasks: Map.new(state.tasks, fn {id, task} -> {id, public_task(task)} end),
-        callbacks: state.callbacks
+        callbacks: state.callbacks,
+        compensations: state.compensations
       }
     end)
   end
@@ -469,6 +480,7 @@ defmodule DurableNats.Local do
       promises: %{},
       tasks: %{},
       callbacks: %{},
+      compensations: %{},
       last_settlement_seq: 0,
       operations: []
     }
@@ -654,6 +666,7 @@ defmodule DurableNats.Local do
          {:ok, task} <- fetch_task(state, id, "task.fulfill"),
          :ok <- require_live_task(state, task, "task.fulfill"),
          :ok <- require_acquired(task, version, "task.fulfill"),
+         :ok <- reject_open_compensation(state, id, "task.fulfill"),
          action = value(data, "action"),
          {:ok, settle_data} <- fulfill_action(action),
          {:ok, promise, updated} <- apply_promise_settle(state, settle_data, state.now) do
@@ -674,8 +687,15 @@ defmodule DurableNats.Local do
          {:ok, kind, action_data} <- fence_action(action) do
       case apply_fenced_action(state, kind, action_data) do
         {:ok, action_status, promise, updated} ->
+          action_data =
+            if action_status >= 400 do
+              promise || %{}
+            else
+              %{promise: promise}
+            end
+
           reply = %{
-            action: %{kind: kind, head: %{status: action_status}, data: %{promise: promise}},
+            action: %{kind: kind, head: %{status: action_status}, data: action_data},
             preload: preload(updated, id)
           }
 
@@ -693,6 +713,31 @@ defmodule DurableNats.Local do
     tasks = value(data, "tasks") || []
     state = renew_heartbeats(state, tasks)
     {:ok, %{}, state}
+  end
+
+  defp dispatch(state, "run.inspect", data) do
+    with {:ok, id} <- required_id(data, "run.inspect") do
+      case Compensation.Model.inspect(state, id) do
+        {:ok, reply} -> {:ok, reply, state}
+        {:error, reason} -> {:error, reason, state}
+      end
+    else
+      {:error, reason} -> {:error, reason, state}
+    end
+  end
+
+  defp dispatch(state, "cancel.request", data) do
+    case Compensation.Model.cancel(state, data, state.now) do
+      {:ok, reply, updated} -> {:ok, reply, updated}
+      {:error, reason, updated} -> {:error, reason, updated}
+    end
+  end
+
+  defp dispatch(state, "compensation." <> _operation = kind, data) do
+    case Compensation.Model.apply(state, kind, data) do
+      {:ok, reply, updated} -> {:ok, reply, updated}
+      {:error, reason, updated} -> {:error, reason, updated}
+    end
   end
 
   defp dispatch(state, "worker.announce", data) do
@@ -917,7 +962,8 @@ defmodule DurableNats.Local do
   defp apply_promise_settle(state, data, now) do
     with {:ok, id} <- required_id(data, "promise.settle"),
          requested_state = value(data, "state"),
-         {:ok, promise} <- fetch_promise(state, id, "promise.settle") do
+         {:ok, promise} <- fetch_promise(state, id, "promise.settle"),
+         :ok <- reject_open_compensation(state, id, "promise.settle") do
       cond do
         requested_state not in ["resolved", "rejected", "rejected_canceled"] ->
           {:error, {400, "promise.settle", "bad request"}}
@@ -945,6 +991,16 @@ defmodule DurableNats.Local do
       end
     else
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp reject_open_compensation(state, id, kind) do
+    case Compensation.Model.open_record(state, id) do
+      nil ->
+        :ok
+
+      record ->
+        {:error, {409, kind, %{"code" => "compensation_open", "compensation" => record}}}
     end
   end
 
@@ -995,9 +1051,9 @@ defmodule DurableNats.Local do
   defp apply_fenced_action(state, "promise.settle", action_data) do
     case apply_promise_settle(state, action_data, state.now) do
       {:ok, promise, updated} -> {:ok, 200, promise, updated}
-      {:error, {404, _kind, _reason}} -> {:ok, 404, nil, state}
-      {:error, {400, _kind, _reason}} -> {:ok, 400, nil, state}
-      {:error, reason} -> {:error, reason}
+      {:error, {404, _kind, _reason}} -> {:ok, 404, %{}, state}
+      {:error, {400, _kind, _reason}} -> {:ok, 400, %{}, state}
+      {:error, {status, _kind, data}} -> {:ok, status, data, state}
     end
   end
 
@@ -1155,6 +1211,21 @@ defmodule DurableNats.Local do
         })
 
       {settled, acc} = assign_settlement_seq(acc, settled)
+
+      {interrupted, acc} = Compensation.Model.interrupt(acc, promise.id, acc.now)
+
+      acc =
+        case interrupted do
+          nil ->
+            acc
+
+          record ->
+            put_in(acc.compensations[promise.id], %{
+              record
+              | root_state: settled_state,
+                settled_at: settled.settledAt
+            })
+        end
 
       updated =
         acc
