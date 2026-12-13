@@ -7,18 +7,21 @@ use acp_nats::AgentHandler;
 use agent_client_protocol::ErrorCode;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
-    CancelNotification, ContentBlock, Implementation, InitializeRequest, InitializeResponse, NewSessionRequest,
-    PromptRequest, StopReason, TextContent,
+    CancelNotification, ContentBlock, Implementation, InitializeRequest, InitializeResponse, LoadSessionRequest, Meta,
+    NewSessionRequest, PromptRequest, PromptResponse, SessionId, StopReason, TextContent,
 };
 use anyhow::{Context, Result, bail};
 use board_client::BoardClient;
 use board_client::tasks::{self, HeldTask, RunTarget};
 use board_client::trogonai::board::v1 as api;
+use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::agent_client::TaskClient;
-use crate::constants::{HOST_WAIT_BACKOFF_MAX, HOST_WAIT_BACKOFF_START, RETRY_AFTER};
+use crate::constants::{
+    ACTIVE_TURN_RETRY, HOST_WAIT_BACKOFF_MAX, HOST_WAIT_BACKOFF_START, OPERATION_ACTIVE, OPERATION_META, RETRY_AFTER,
+};
 use crate::prompt::task_prompt;
 
 #[cfg(test)]
@@ -117,7 +120,7 @@ pub enum Turn {
 /// more from this worker, since its lease will expire.
 pub async fn run_one(
     board: &BoardClient,
-    agent: &impl AgentHandler,
+    agent: &(impl AgentHandler + Sync),
     client: &TaskClient,
     settings: &WorkerSettings,
     stop: &CancellationToken,
@@ -162,7 +165,7 @@ pub(crate) async fn claim(board: &BoardClient, settings: &WorkerSettings) -> Res
 /// that path, and settle the claim: complete, fail or release it.
 pub(crate) async fn work(
     board: &BoardClient,
-    agent: &impl AgentHandler,
+    agent: &(impl AgentHandler + Sync),
     client: &TaskClient,
     settings: &WorkerSettings,
     claimed: Claimed,
@@ -174,21 +177,26 @@ pub(crate) async fn work(
         tasks::release(board, &settings.board, &task).await?;
         return Ok(Turn::Stopped);
     }
-    let session = match agent.new_session(NewSessionRequest::new(cwd)).await {
-        Ok(session) => session.session_id,
+    let session = match open_session(agent, &thread, cwd).await {
+        Ok(session) => session,
         Err(error) => {
             let reason = format!("could not open an agent session: {error}");
             return fail(board, settings, &task, reason).await;
         }
     };
+    if recorded_session(&thread) != Some(&*session.0) {
+        tasks::record_session(board, &settings.board, &task, &session.0).await?;
+    }
     info!(task = %task.id, session = %session, cwd = %cwd.display(), "Opened an agent session");
+    let body = task_prompt(&thread);
     let request = PromptRequest::new(
         session.clone(),
-        vec![ContentBlock::Text(TextContent::new(task_prompt(&thread)))],
-    );
+        vec![ContentBlock::Text(TextContent::new(body.as_str()))],
+    )
+    .meta(operation_meta(&thread.thread_id, &body));
     client.open(&session.0);
     let expires_at_ms = task.live_until(&thread)?;
-    let prompt = agent.prompt(request);
+    let prompt = prompt_when_free(agent, request);
     let held = tasks::hold(board, &settings.board, &task, expires_at_ms, prompt, stop.cancelled()).await;
     let text = client.take_text(&session.0);
     let ended = match held {
@@ -199,7 +207,9 @@ pub(crate) async fn work(
             return Ok(Turn::Stopped);
         }
         Err(error) => {
-            cancel(agent, &session).await;
+            if !resumable(board, settings, &task.id).await {
+                cancel(agent, &session).await;
+            }
             return Err(error.context(format!("task {}", task.id)));
         }
     };
@@ -223,12 +233,100 @@ pub(crate) async fn work(
     fail(board, settings, &task, reason).await
 }
 
+/// Whether the next claim of a task whose claim was lost will resume its
+/// turn: true unless Board says the task ended or was blocked. The turn is
+/// then left running, since a cancel would stop the turn that claim resumes.
+async fn resumable(board: &BoardClient, settings: &WorkerSettings, task: &str) -> bool {
+    match current_thread(board, &settings.board, task).await {
+        Ok(thread) => thread
+            .task
+            .as_option()
+            .is_some_and(|task| matches!(task.state.as_str(), "ready" | "claimed")),
+        Err(error) => {
+            warn!(%task, error = format!("{error:#}"), "Could not read the task after losing its claim");
+            true
+        }
+    }
+}
+
+/// The task's thread as Board has it now.
+pub(crate) async fn current_thread(board: &BoardClient, board_id: &str, thread_id: &str) -> Result<api::Thread> {
+    Ok(board
+        .get_thread(api::GetThreadRequest {
+            board_id: board_id.into(),
+            thread_id: thread_id.into(),
+            ..Default::default()
+        })
+        .await
+        .context("read the task's thread")?
+        .into_owned())
+}
+
+/// Send `request`, waiting while the agent answers that another turn, such
+/// as the one a lost claim left running in the same session, is still
+/// active. Once that turn ends, the agent continues it or replays its end.
+async fn prompt_when_free(
+    agent: &impl AgentHandler,
+    request: PromptRequest,
+) -> agent_client_protocol::Result<PromptResponse> {
+    loop {
+        match agent.prompt(request.clone()).await {
+            Err(error) if i32::from(error.code) == OPERATION_ACTIVE => {
+                tokio::time::sleep(ACTIVE_TURN_RETRY).await;
+            }
+            ended => return ended,
+        }
+    }
+}
+
+/// The session the task's last lost claim ran in, if Board recorded one.
+fn recorded_session(thread: &api::Thread) -> Option<&str> {
+    thread.task.as_option().and_then(|task| task.session.as_deref())
+}
+
+/// Load the session a lost claim of this task ran in, so the agent can
+/// finish that turn rather than start the task over, or open a new one.
+async fn open_session(
+    agent: &(impl AgentHandler + Sync),
+    thread: &api::Thread,
+    cwd: &Path,
+) -> agent_client_protocol::Result<SessionId> {
+    if let Some(recorded) = recorded_session(thread) {
+        match agent
+            .load_session(LoadSessionRequest::new(recorded.to_owned(), cwd))
+            .await
+        {
+            Ok(_) => return Ok(SessionId::new(recorded)),
+            Err(error) => {
+                warn!(session = recorded, %error, "Could not load the task's agent session; opening a new one")
+            }
+        }
+    }
+    Ok(agent.new_session(NewSessionRequest::new(cwd)).await?.session_id)
+}
+
+/// The prompt's operation id, the same for every claim that sends the same
+/// prompt for the task, so an agent that journals turns continues a cut-off
+/// turn instead of running its tool calls again.
+fn operation_meta(thread_id: &str, prompt: &str) -> Meta {
+    let digest = Sha256::new()
+        .chain_update(thread_id)
+        // A separator, so no two (thread, prompt) pairs hash the same bytes.
+        .chain_update([0])
+        .chain_update(prompt)
+        .finalize();
+    let id = format!("board-task-{}", hex::encode(&digest[..16]));
+    let mut meta = Meta::new();
+    meta.insert(OPERATION_META.to_owned(), serde_json::json!({ "operationId": id }));
+    meta
+}
+
 /// Run tasks one after another until `stop` fires. Errors from one task are
 /// logged and the worker claims again after a pause. An error means the
 /// worker cannot go on (see [`ClientEndedError`]).
 pub async fn run(
     board: &BoardClient,
-    agent: &impl AgentHandler,
+    agent: &(impl AgentHandler + Sync),
     client: &TaskClient,
     settings: &WorkerSettings,
     stop: &CancellationToken,

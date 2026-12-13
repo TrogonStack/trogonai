@@ -64,7 +64,7 @@ use crate::constants::{
     PROBE_INTERVAL, SANDBOX_WORKSPACE, SHA_LABEL, STDIO_BRIDGE_FLAG,
 };
 use crate::worker::{
-    Claimed, ClientEndedError, Turn, WorkerSettings, claim, fail, initialize_request, run_passes, work,
+    Claimed, ClientEndedError, Turn, WorkerSettings, claim, current_thread, fail, initialize_request, run_passes, work,
 };
 
 type TaskBridge = Bridge<async_nats::Client, SystemClock, NatsJetStreamClient>;
@@ -250,18 +250,6 @@ async fn hold_from<T>(
 ) -> Result<Option<T>> {
     let expires_at_ms = task.live_until(thread)?;
     tasks::hold(board, &settings.board, task, expires_at_ms, work, stop).await
-}
-
-async fn current_thread(board: &BoardClient, board_id: &str, thread_id: &str) -> Result<api::Thread> {
-    Ok(board
-        .get_thread(api::GetThreadRequest {
-            board_id: board_id.into(),
-            thread_id: thread_id.into(),
-            ..Default::default()
-        })
-        .await
-        .context("read the task's thread")?
-        .into_owned())
 }
 
 /// One task's sandbox: its lease, its `acp-host` and the ACP connection to it.
