@@ -131,6 +131,15 @@ failure object. A caller-supplied raw Value is never written through. Action
 ids, evidence reported to the engine, and resolution evidence remain clear
 operator metadata in every origin.
 
+The original failure Value is sealed for the root run's promise id because the
+root stores it at settlement. `childId` remains operator metadata and is never
+an authentication input. When the failed child's stored rejected Value is the
+source, the worker authenticates and decodes it under the child id first, then
+re-seals the same failure, with the same `workflow:error` kind, for the root
+id. A child Value that fails authentication is not re-sealed. A child that
+timed out or was canceled has no stored Value to decode, so the worker seals
+the workflow's own failure instead.
+
 An action that cannot classify its effect is written as a rejected Value with
 `workflow:error` set to `application`. Its authenticated failure object has
 `detail.compensationOutcome` equal to `unknown` and optional

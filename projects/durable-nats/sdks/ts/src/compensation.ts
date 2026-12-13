@@ -754,6 +754,7 @@ export class CompensationNamespace {
     const originalFailure = await this.sealFailure(
       validateFailure(options.originalFailure, "originalFailure"),
       id,
+      id,
     );
     const data = {
       id,
@@ -1006,10 +1007,11 @@ export class CompensationNamespace {
   private async sealFailure(
     failure: CompensationFailureInput,
     runId: string,
+    boundPromiseId?: string,
   ): Promise<CompensationFailureInput> {
     const codec = this.codec;
     if (codec === undefined || !isProtectedCodec(codec)) return failure;
-    const promiseId = failure.childId ?? runId;
+    const promiseId = boundPromiseId ?? failure.childId ?? runId;
     if (isSealedValue(failure.value)) {
       await codec.decodeAsync(failure.value, {
         promiseId,
