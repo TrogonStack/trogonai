@@ -240,16 +240,19 @@ impl Profile {
             .expect("a generated session ID is text")
     }
 
+    pub fn events_path(&self, session: &str) -> PathBuf {
+        self.home
+            .join(".trogonai-agent/sessions")
+            .join(session)
+            .join("events.jsonl")
+    }
+
     pub fn has_committed_turn(&self) -> bool {
         self.committed_turn_count() > 0
     }
 
     pub fn recovery_checkpoint(&self) -> Option<trogonai_harness_session::RecoveryCheckpoint> {
-        let path = self
-            .home
-            .join(".trogonai-agent/sessions")
-            .join(self.only_session_id())
-            .join("events.jsonl");
+        let path = self.events_path(&self.only_session_id());
         let events = std::fs::read_to_string(path).expect("the actual native event log is readable");
         let mut checkpoint = None;
         for line in events.split_inclusive('\n') {
@@ -268,17 +271,16 @@ impl Profile {
     }
 
     pub fn committed_turn_count(&self) -> usize {
-        let path = self
-            .home
-            .join(".trogonai-agent/sessions")
-            .join(self.only_session_id())
-            .join("events.jsonl");
+        let path = self.events_path(&self.only_session_id());
         let events = std::fs::read_to_string(path).expect("the actual native event log is readable");
-        events
-            .lines()
-            .filter(|line| line.contains("\"turn_completed\"") || line.contains("\"kind\":\"history_turn_committed\""))
-            .count()
+        events.lines().filter(|line| is_turn_commit(line)).count()
     }
+}
+
+/// Whether an event log line commits a turn, in either the live or the
+/// reopened log format.
+pub fn is_turn_commit(line: &str) -> bool {
+    line.contains("\"turn_completed\"") || line.contains("\"kind\":\"history_turn_committed\"")
 }
 
 /// One `read_tool_result` call inside a [`Reply::ReadsStored`] turn.
