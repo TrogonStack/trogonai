@@ -1,5 +1,7 @@
 //! Built-component ACP transport and activation boundary coverage.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::collections::VecDeque;

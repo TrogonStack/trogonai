@@ -1,6 +1,8 @@
 //! The `headless` world: one prompt through `trogonai-embed.wasm`, reported the way
 //! `trogonai-agent ask` reports one, against an offline provider.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::sync::atomic::{AtomicUsize, Ordering};

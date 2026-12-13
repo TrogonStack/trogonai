@@ -1,6 +1,7 @@
 //! Recovery of acknowledged idle guest queues after an owned process is killed.
 //! This does not exercise interruption during provider execution or power loss.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",

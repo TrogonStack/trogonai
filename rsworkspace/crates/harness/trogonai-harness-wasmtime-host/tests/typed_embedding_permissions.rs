@@ -1,5 +1,7 @@
 //! Guest-driven permission responses and cancellation over a live typed stream.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::collections::VecDeque;

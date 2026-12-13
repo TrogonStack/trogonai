@@ -5,6 +5,8 @@
 //! component-http-tool`). They are ignored by default for that reason; run
 //! them with `--ignored` after building those.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

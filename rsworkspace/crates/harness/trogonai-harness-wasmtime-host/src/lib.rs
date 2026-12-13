@@ -21,6 +21,8 @@
 //! cargo run -p trogonai-harness-wasmtime-host -- core target/components/trogonai-core.wasm --native --script-sandbox target/components/trogonai-script-sandbox.wasm
 //! cargo run -p trogonai-harness-wasmtime-host -- core target/components/trogonai-core.wasm --native --session-store memory --provider-component target/components/trogonai-reference-provider.wasm --configuration '{"defaultModel":"reference/offline"}'
 //! ```
+
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     expect(
@@ -1701,6 +1703,10 @@ impl HostState {
         self
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "only capabilities the active profile declares are granted, and a declared capability is always grantable"
+    )]
     fn make_capability_available(&mut self, capability: Capability) {
         self.granted_capabilities.insert(capability);
         self.available_capabilities.insert(capability);
@@ -1714,6 +1720,10 @@ impl HostState {
         }
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "only capabilities the active profile declares are granted, and a declared capability is always grantable"
+    )]
     fn activate_profile(&mut self, profile: ComponentProfile) {
         let authority = CapabilityAuthority::new(profile);
         for capability in self.granted_capabilities.iter().copied() {

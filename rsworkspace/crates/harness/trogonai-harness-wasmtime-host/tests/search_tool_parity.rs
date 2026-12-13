@@ -3,6 +3,8 @@
 //! outside the workspace, files the user's global git excludes ignore, and
 //! the native glob's modes, file roots, and output.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::fs;

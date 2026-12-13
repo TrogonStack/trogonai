@@ -1,5 +1,7 @@
 //! Resource ownership and measured baselines through the built guest entrypoints.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 #[path = "support/resource_observers.rs"]
 mod resource_observers;
 mod support;

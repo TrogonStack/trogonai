@@ -1,5 +1,7 @@
 //! Built terminal usage through explicit host authority and the existing WASI HTTP ABI.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::collections::VecDeque;

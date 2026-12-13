@@ -1,5 +1,6 @@
 //! Native terminal refusal retains its setup step and returned and same-thread OS errors.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use std::collections::BTreeMap;

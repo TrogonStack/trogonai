@@ -2,6 +2,8 @@
 //! with the ordinary constructors. Its own test binary, so the process-wide
 //! slot starts empty and no other test observes it.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 #[path = "support/tls_peer.rs"]
 mod tls_peer;
 

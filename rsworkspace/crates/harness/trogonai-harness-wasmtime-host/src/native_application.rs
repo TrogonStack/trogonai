@@ -49,6 +49,10 @@ pub(super) fn managed_receipt(
 }
 
 impl NativeRecordTransaction {
+    #[expect(
+        clippy::expect_used,
+        reason = "receipt fields are plain data types that always serialize as JSON"
+    )]
     pub(super) async fn prepare_application_operation(
         &mut self,
         kind: K,

@@ -97,6 +97,10 @@ impl DurableJournalStore {
         })
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "a hex digest and a fixed extension always name one directory entry"
+    )]
     fn leaf(id: &JournalId, extension: &str) -> LeafName {
         LeafName::new(format!(
             "journal-{}.{extension}",

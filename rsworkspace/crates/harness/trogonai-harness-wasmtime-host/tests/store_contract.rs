@@ -11,6 +11,8 @@
 //! into a record that arrived without one), so the contract is that the
 //! record read back *is the same session*, not that it is the same bytes.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::sync::Arc;

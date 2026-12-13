@@ -1,4 +1,7 @@
 //! Permission authority on the first component session publication.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::num::NonZeroU64;

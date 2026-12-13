@@ -1,5 +1,7 @@
 //! Running-component proof for native store slots, OAuth writes, and file tools.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::path::PathBuf;

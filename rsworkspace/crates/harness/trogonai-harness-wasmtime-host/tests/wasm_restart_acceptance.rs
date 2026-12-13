@@ -1,6 +1,7 @@
 //! Built guests over canonical disk storage. Reopening handles and killing an
 //! owned host process are separate acceptance cases; neither simulates power loss.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     allow(

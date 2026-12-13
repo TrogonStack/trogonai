@@ -1,5 +1,7 @@
 //! Thin command-line runner for trogonai components.
 
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 use std::env;
 use std::io::Write as _;
 use std::sync::Arc;

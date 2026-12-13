@@ -1,5 +1,6 @@
 //! Public awaited claim capability contracts over real native private storage.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 #[path = "support/async_claim_capability.rs"]

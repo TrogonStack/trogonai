@@ -301,6 +301,7 @@ impl FileSystem for NativeFileSystem {
     }
 
     #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a fixed ASCII file name is always a valid leaf")]
     async fn lock_private_file_mutation(
         &self,
         path: &Path,

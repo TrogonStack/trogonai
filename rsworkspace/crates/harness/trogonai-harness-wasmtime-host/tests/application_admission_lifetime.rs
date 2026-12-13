@@ -1,5 +1,7 @@
 //! Retired scheduler admissions leave room for later application work.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::collections::VecDeque;

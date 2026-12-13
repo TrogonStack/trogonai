@@ -1,4 +1,6 @@
 //! The resize reset against a real tmux server on its own socket.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};

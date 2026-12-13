@@ -1,6 +1,8 @@
 //! Guest-driven coverage for the active `workspace-mutation-tool` role, built
 //! as `write_file` and `edit_file`.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::fs;

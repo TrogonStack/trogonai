@@ -4,6 +4,8 @@
 //! real client spawns the runner and speaks over its standard streams, so the
 //! argument handling and the stdio wiring in `main.rs` are only reached here.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::io::{BufRead, BufReader, Write};

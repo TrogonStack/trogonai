@@ -88,6 +88,10 @@ impl mcp_client::HostPendingInputWithStore<HostState> for HostData {
 }
 
 impl mcp_client::HostSelectedTool for HostState {
+    #[expect(
+        clippy::expect_used,
+        reason = "the guest can only hold resource handles the host created and has not dropped"
+    )]
     fn describe(&mut self, resource: Resource<mcp_client::SelectedTool>) -> mcp_client::SelectedToolInfo {
         self.mcp_resources
             .selected
@@ -627,6 +631,10 @@ impl workspace_context::HostWithStore<HostState> for HostData {
 impl artifacts::Host for HostState {}
 
 impl artifacts::HostArtifact for HostState {
+    #[expect(
+        clippy::expect_used,
+        reason = "the guest can only hold resource handles the host created and has not dropped"
+    )]
     fn info(&mut self, artifact: Resource<artifacts::Artifact>) -> artifacts::ArtifactRef {
         self.artifacts
             .info(artifact.rep())
