@@ -38,8 +38,8 @@ pub use delivery::{
 pub use errors::{runtime_failure, unavailable};
 pub use evidence::{ObservedState, ShellContent, ShellEvidence, ShellSessionId};
 pub use fields::{
-    FieldContract, INTERACTIVE_FIELDS, ShellSurface, contract, contract_for, correction as field_correction,
-    elide_known_nulls, is_public_field, names_interactive_field,
+    FieldContract, INTERACTIVE_FIELDS, SESSION_FIELDS, ShellSurface, contract, contract_for,
+    correction as field_correction, elide_known_nulls, is_public_field, names_interactive_field,
 };
 pub use input::{Action, Input, PUBLIC_FIELD_NAMES, ShellInput, ShellKind};
 pub use model_projection::{model_snapshot_content, rewrites_output};

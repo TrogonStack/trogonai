@@ -1,5 +1,5 @@
 use super::*;
-use crate::shell::fields::{INTERACTIVE_FIELDS, ShellSurface, contract_for};
+use crate::shell::fields::{INTERACTIVE_FIELDS, SESSION_FIELDS, ShellSurface, contract_for};
 use serde_json::Value;
 
 fn json_names(schema: &Value) -> Vec<String> {
@@ -31,9 +31,10 @@ fn every_advertised_field_matches_the_runtime_contract() {
     for surface in ShellSurface::ALL {
         let schema = input_schema_for(surface).to_json();
         let advertised = json_names(&schema);
-        let mut allowed: Vec<&str> = Action::ALL
-            .into_iter()
-            .flat_map(|action| contract_for(surface, action).allowed.iter().copied())
+        let mut allowed: Vec<&str> = surface
+            .actions()
+            .iter()
+            .flat_map(|action| contract_for(surface, *action).allowed.iter().copied())
             .collect();
         allowed.sort_unstable();
         allowed.dedup();
@@ -42,18 +43,19 @@ fn every_advertised_field_matches_the_runtime_contract() {
         assert_eq!(sorted, allowed, "{surface:?}");
 
         for name in &advertised {
-            let description = schema["properties"][name.as_str()]["description"]
-                .as_str()
-                .expect("every field is described");
             if name == "action" {
                 continue;
             }
-            let owner = Action::ALL
-                .into_iter()
+            let description = schema["properties"][name.as_str()]["description"]
+                .as_str()
+                .expect("every field is described");
+            let owner = surface
+                .actions()
+                .iter()
                 .find(|action| description.starts_with(action.label()))
                 .unwrap_or_else(|| panic!("{name} description names no action"));
             assert!(
-                contract_for(surface, owner).allowed.contains(&name.as_str()),
+                contract_for(surface, *owner).allowed.contains(&name.as_str()),
                 "{surface:?} {name}"
             );
         }
@@ -66,20 +68,45 @@ fn shell_leaves_the_interactive_fields_to_shell_session() {
     let session = json_names(&session_input_schema().to_json());
     for field in INTERACTIVE_FIELDS {
         assert!(!shell.iter().any(|name| name == field), "shell advertises {field}");
+    }
+    for field in SESSION_FIELDS {
         assert!(session.iter().any(|name| name == field), "shell_session lacks {field}");
     }
-    for field in &shell {
-        assert!(session.contains(field), "shell_session lacks {field}");
+}
+
+#[test]
+fn shell_session_advertises_only_what_shell_cannot_do() {
+    let session = json_names(&session_input_schema().to_json());
+    let mut expected = vec!["action", "command", "cwd", "session_id"];
+    expected.extend(SESSION_FIELDS);
+    let mut sorted = session.clone();
+    sorted.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(sorted, expected);
+    // A provider that cannot defer `shell_session` sends it on every request, so it must cost
+    // less than `shell` itself.
+    let bytes =
+        |surface: ShellSurface| input_schema_for(surface).to_json().to_string().len() + description_for(surface).len();
+    assert!(bytes(ShellSurface::Session) < bytes(ShellSurface::Shell));
+    let shell_text = format!("{DESCRIPTION}{}", input_schema().to_json());
+    for (name, property) in session_input_schema().to_json()["properties"]
+        .as_object()
+        .into_iter()
+        .flatten()
+    {
+        if let Some(text) = property["description"].as_str() {
+            assert!(!shell_text.contains(text), "{name} repeats shell's text");
+        }
     }
-    assert!(input_schema().to_json().to_string().len() < session_input_schema().to_json().to_string().len());
 }
 
 #[test]
 fn each_surface_takes_the_same_actions_as_the_runtime() {
     for surface in ShellSurface::ALL {
+        let labels: Vec<&str> = surface.actions().iter().map(|action| action.label()).collect();
         assert_eq!(
             input_schema_for(surface).to_json()["properties"]["action"]["enum"],
-            serde_json::json!(["run", "interact", "stop"]),
+            serde_json::json!(labels),
             "{surface:?}"
         );
     }

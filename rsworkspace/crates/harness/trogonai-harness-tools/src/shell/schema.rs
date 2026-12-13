@@ -6,7 +6,7 @@ use trogonai_harness_tooling::managed_execution_contract::{
     DEFAULT_WAIT_CEILING_MS, DEFAULT_YIELD_TIME_MS, MAX_WAIT_CEILING_MS,
 };
 
-use super::fields::{INTERACTIVE_FIELDS, ShellSurface};
+use super::fields::ShellSurface;
 use super::input::Action;
 
 mod constants;
@@ -39,23 +39,8 @@ fn at_most(name: &str, largest: u64) -> Property {
     }
 }
 
-fn object(name: &str, schema: ObjectSchema) -> Property {
-    Property::new(name, PropertyValue::Object(schema))
-}
-
-fn shell_executable_schema() -> ObjectSchema {
-    ObjectSchema::Fields(Fields {
-        properties: vec![
-            Property::new("kind", PropertyValue::one_of(JsonType::String, ["executable"])),
-            text("path").described("Absolute path to Bash or zsh."),
-            boolean("clean_start").described("Skip startup files when true."),
-        ],
-        required: vec!["kind".to_owned(), "path".to_owned()],
-        additional_properties: Some(false),
-        ..Fields::default()
-    })
-}
-
+/// What `shell` advertises: running, observing and stopping, without the fields only
+/// `shell_session` takes.
 fn properties() -> Vec<Property> {
     vec![
         Property::new(
@@ -69,35 +54,42 @@ fn properties() -> Vec<Property> {
         }
         .described("run: the command to execute once."),
         text("cwd").described("run: working directory; defaults to the workspace."),
-        Property::new(
-            "profile",
-            PropertyValue::one_of(JsonType::String, ["clean", "user"]),
-        )
-        .described("run: clean skips startup files; not with shell."),
-        object("shell", shell_executable_schema()).described(
-            "run with tty=true only: the terminal's shell.",
-        ),
-        boolean("tty").described(
-            "run: a persistent TTY, only for interactive programs.",
-        ),
         at_most("yield_time_ms", u64::from(MAX_WAIT_CEILING_MS)).described(format!(
             "run: ms to wait before returning (default {DEFAULT_YIELD_TIME_MS}); interact: ms to wait for output (default {DEFAULT_WAIT_CEILING_MS}). If still running, interact again; never rerun it."
         )),
         at_least("timeout_ms", 1).described(
             "run: a deadline in ms, only when the user asks for one.",
         ),
-        boolean("reload").described(
-            "run: reload startup files first, e.g. after installing a tool.",
-        ),
         text("session_id").described("interact and stop: the handle run returned."),
+        boolean("force").described("stop: terminate immediately when true."),
+    ]
+}
+
+/// What `shell_session` advertises: only what `shell` cannot do, with short text of its own.
+fn session_properties() -> Vec<Property> {
+    vec![
+        Property::new(
+            "action",
+            PropertyValue::one_of(
+                JsonType::String,
+                ShellSurface::Session.actions().iter().map(|action| action.label()),
+            ),
+        ),
+        Property {
+            max_length: Some(MAX_COMMAND_BYTES),
+            ..text("command")
+        }
+        .described("run: the command."),
+        text("cwd").described("run: working directory."),
+        boolean("tty").described("run: true for a terminal."),
+        text("session_id").described("interact: the handle run returned."),
         Property {
             max_length: Some(MAX_WRITE_BYTES),
             ..text("chars")
         }
         .described(
-            "interact: exact characters for tty=true work; omit to only observe. Enter is a newline character, Ctrl-C is U+0003; backslash-n is two characters.",
+            "interact: exact text to type. Enter is a newline, Ctrl-C is U+0003; backslash-n is two characters.",
         ),
-        boolean("force").described("stop: terminate immediately when true."),
     ]
 }
 
@@ -117,13 +109,8 @@ fn flat(properties: Vec<Property>) -> ObjectSchema {
 #[must_use]
 pub fn input_schema_for(surface: ShellSurface) -> ObjectSchema {
     match surface {
-        ShellSurface::Session => flat(properties()),
-        ShellSurface::Shell => flat(
-            properties()
-                .into_iter()
-                .filter(|property| !INTERACTIVE_FIELDS.contains(&property.name.as_str()))
-                .collect(),
-        ),
+        ShellSurface::Session => flat(session_properties()),
+        ShellSurface::Shell => flat(properties()),
     }
 }
 
@@ -134,8 +121,7 @@ pub fn input_schema() -> ObjectSchema {
     input_schema_for(ShellSurface::Shell)
 }
 
-/// The schema the model reads for one `shell_session` call: every field the
-/// runtime accepts.
+/// The schema the model reads for one `shell_session` call: a TTY run and typed input.
 #[must_use]
 pub fn session_input_schema() -> ObjectSchema {
     input_schema_for(ShellSurface::Session)

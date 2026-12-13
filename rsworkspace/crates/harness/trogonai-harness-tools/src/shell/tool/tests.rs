@@ -376,11 +376,13 @@ fn shell_session_is_shell_under_its_own_name_with_the_interactive_fields() {
     assert!(session.requires_approval());
     assert_eq!(session.spec().permission_target, shell.spec().permission_target);
     assert_eq!(session.spec().risk, shell.spec().risk);
-    for field in crate::shell::INTERACTIVE_FIELDS {
+    for field in crate::shell::SESSION_FIELDS {
         assert!(
             session.spec().input_schema["properties"].get(field).is_some(),
             "{field}"
         );
+    }
+    for field in crate::shell::INTERACTIVE_FIELDS {
         assert!(shell.spec().input_schema["properties"].get(field).is_none(), "{field}");
     }
 }

@@ -28,7 +28,7 @@ pub struct FieldContract {
 pub enum ShellSurface {
     /// `shell`: `run`, `interact` and `stop` without the interactive fields.
     Shell,
-    /// `shell_session`: every field the runtime accepts.
+    /// `shell_session`: a TTY run and typed input, and nothing `shell` already offers.
     Session,
 }
 
@@ -44,17 +44,50 @@ impl ShellSurface {
             Self::Session => trogonai_harness_types::command_tool::SHELL_SESSION_TOOL_NAME,
         }
     }
+
+    /// The actions this surface advertises. `shell_session` leaves observing and stopping to
+    /// `shell`.
+    #[must_use]
+    pub const fn actions(self) -> &'static [Action] {
+        match self {
+            Self::Shell => &Action::ALL,
+            Self::Session => &[Action::Run, Action::Interact],
+        }
+    }
 }
 
 /// The fields only `shell_session` takes: a TTY, typed input, and which shell and startup
 /// files a run uses.
 pub const INTERACTIVE_FIELDS: [&str; 5] = ["profile", "shell", "tty", "reload", "chars"];
 
-/// What one action does with the fields of the tool offering `surface`.
+/// The interactive fields `shell_session` advertises: a TTY for a run, and the characters typed
+/// into it.
+///
+/// The rest of [`INTERACTIVE_FIELDS`] are still read from a `shell_session` call, which decodes
+/// against the whole runtime [`contract`], but no schema advertises them: they cost bytes on every
+/// request a provider cannot defer, for choices a model rarely needs to make.
+pub const SESSION_FIELDS: [&str; 2] = ["tty", "chars"];
+
+/// What one action does with the fields the tool offering `surface` advertises.
+///
+/// `shell_session` decodes against the whole runtime [`contract`], so a call to it may also send
+/// what this leaves out. Its `stop` is not advertised and reads as `shell`'s.
 #[must_use]
 pub const fn contract_for(surface: ShellSurface, action: Action) -> FieldContract {
     match surface {
-        ShellSurface::Session => contract(action),
+        ShellSurface::Session => match action {
+            Action::Run => FieldContract {
+                allowed: &["action", "command", "cwd", "tty"],
+                required: &["action", "command"],
+                conflicts: &[],
+            },
+            Action::Interact => FieldContract {
+                allowed: &["action", "session_id", "chars"],
+                required: &["action", "session_id"],
+                conflicts: &[],
+            },
+            Action::Stop => contract(action),
+        },
         ShellSurface::Shell => match action {
             Action::Run => FieldContract {
                 allowed: &["action", "command", "cwd", "yield_time_ms", "timeout_ms"],
