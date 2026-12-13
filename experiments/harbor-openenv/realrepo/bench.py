@@ -67,8 +67,9 @@ NATIVE_LIMITS = {
     "context_window": 262144,
     "max_output_tokens": 65536,
 }
-# A compose project Harbor starts for one trial, named after ``trial_name``.
-TRIAL_PROJECT = re.compile(r"^.+-a\d+-.+-[0-9a-f]{8}$")
+# A compose project Harbor starts for one trial: ``trial_name`` plus
+# ``__env``, or ``__verifier__<key>`` for a separate verifier environment.
+TRIAL_PROJECT = re.compile(r"^.+-a\d+-.+-[0-9a-f]{8}__.+$")
 
 
 def docker_networks(run: Any = subprocess.run) -> list[dict[str, Any]]:
@@ -79,7 +80,10 @@ def docker_networks(run: Any = subprocess.run) -> list[dict[str, Any]]:
             return run(
                 ["docker", *argv], capture_output=True, text=True, check=True
             ).stdout
-        except (OSError, subprocess.CalledProcessError) as error:
+        except subprocess.CalledProcessError as error:
+            reason = (error.stderr or "").strip() or str(error)
+            raise SystemExit(f"docker {argv[0]} {argv[1]}: {reason}") from None
+        except OSError as error:
             raise SystemExit(f"docker {argv[0]} {argv[1]}: {error}") from None
 
     ids = docker("network", "ls", "--quiet").split()

@@ -62,7 +62,7 @@ def test_the_native_agent_gets_the_configured_timeout() -> None:
         seams.SEAMS.update(previous)
 
 
-TRIAL = "click-3769-a1-click-3769-0123abcd"
+TRIAL = "click-3769-a1-click-3769-0123abcd__env"
 
 
 def network(name: str, *subnets: str, project: str | None = None) -> dict:
@@ -140,3 +140,24 @@ def test_a_docker_failure_is_a_clear_exit() -> None:
 
     with pytest.raises(SystemExit, match="docker network ls"):
         bench.docker_networks(run)
+
+
+def test_a_docker_error_keeps_its_diagnostic() -> None:
+    def run(argv, **kwargs):
+        raise subprocess.CalledProcessError(
+            1, argv, stderr="Cannot connect to the Docker daemon\n"
+        )
+
+    with pytest.raises(SystemExit, match="Cannot connect to the Docker daemon"):
+        bench.docker_networks(run)
+
+
+def test_only_harbor_trial_projects_count_as_leaked() -> None:
+    bare = "click-3769-a1-click-3769-0123abcd"
+    nets = [
+        network("a", project=f"{bare}__env"),
+        network("b", project=f"{bare}__verifier__tests"),
+        network("c", project=bare),
+        network("d", project="myapp"),
+    ]
+    assert bench.leaked_networks(nets) == ["a", "b"]
