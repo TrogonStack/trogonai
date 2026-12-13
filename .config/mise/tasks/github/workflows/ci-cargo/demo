@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Run the end-to-end autonomous Board demo against the components this job built"
+set -euo pipefail
+
+# The same run as `mise run demo`, minus the component build an earlier step
+# did. Stops the demo's NATS on exit.
+
+trap 'mise run --skip-tools demo:down >/dev/null 2>&1 || true' EXIT
+mise run --skip-tools demo:build
+mise run --skip-tools demo:up
+mise run --skip-tools demo:run --timeout 5m

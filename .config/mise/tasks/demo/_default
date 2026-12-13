@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Build, start and run the end-to-end autonomous Board demo (demo:init, demo:up, demo:run)"
+set -euo pipefail
+
+mise run demo:init
+mise run demo:up
+exec mise run demo:run "$@"

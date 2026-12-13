@@ -11,6 +11,9 @@ exercise runs locally with a checked-in example.
 
 To try Board, [hand an issue to a worker](./board/first-worker-handoff.md)
 and review the result in the browser.
+To watch a task run with no one at the keyboard,
+[run the autonomous demo](./board/autonomous-demo.md): one command, no
+accounts.
 
 For agent-to-agent work, editor connections and tool access, start with
 [how A2A, ACP and MCP fit together](../architecture/agent-protocols.md).

@@ -1,0 +1,13 @@
+# NATS with JetStream for `mise run demo`. Only loopback can reach it.
+name: trogonai-demo
+services:
+  nats:
+    image: nats:2.14.2-alpine
+    command: ["-js", "-m", "8222"]
+    ports:
+      - "127.0.0.1:${DEMO_NATS_PORT:-34222}:4222"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8222/healthz"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
