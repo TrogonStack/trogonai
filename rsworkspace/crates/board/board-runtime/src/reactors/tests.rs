@@ -374,12 +374,14 @@ async fn a_step_that_read_before_the_schedule_moved_on_never_skips_the_next_occu
 #[tokio::test]
 async fn a_step_refused_because_another_started_the_occurrence_leaves_it_pending() {
     let board = "brd-01jd0000000000000000000a13";
-    let (_server, store, who) = started(board).await;
-    let schedules = due_schedule(&store, board, &who).await;
-    let lapsed = Box::pin(Schedules::open(&store))
-        .await
-        .unwrap()
-        .with_attempt_lease(Duration::ZERO);
+    let (_server, store, who) = Box::pin(started(board)).await;
+    let schedules = Box::new(Box::pin(due_schedule(&store, board, &who)).await);
+    let lapsed = Box::new(
+        Box::pin(Schedules::open(&store))
+            .await
+            .unwrap()
+            .with_attempt_lease(Duration::ZERO),
+    );
     let fault = crash(board, FaultPoint::Issued);
     assert!(
         Box::pin(lapsed.step(board, SCH, async |_| Ok(Some(who.clone()))))
@@ -393,7 +395,7 @@ async fn a_step_refused_because_another_started_the_occurrence_leaves_it_pending
         point: FaultPoint::Observed,
         action: Action::Pause(pause.clone()),
     });
-    let starter = Box::pin(Schedules::open(&store)).await.unwrap();
+    let starter = Box::new(Box::pin(Schedules::open(&store)).await.unwrap());
     // The held step resumes the recorded delivery after the starter started it and crashed
     // before posting, so its Started is refused while the occurrence is live.
     let (held, started) = tokio::join!(
@@ -410,7 +412,7 @@ async fn a_step_refused_because_another_started_the_occurrence_leaves_it_pending
     assert!(started.is_err());
     held.unwrap();
     assert!(schedule_lane(&store, board).await.pending.is_some());
-    let resumed = Box::pin(Schedules::open(&store)).await.unwrap();
+    let resumed = Box::new(Box::pin(Schedules::open(&store)).await.unwrap());
     let view = Box::pin(resumed.step(board, SCH, async |_| Ok(Some(who.clone()))))
         .await
         .unwrap();

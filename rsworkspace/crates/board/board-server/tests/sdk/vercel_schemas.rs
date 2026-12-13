@@ -77,9 +77,9 @@ impl Fixture {
         bindings: board_server::VercelBindings,
         team: Option<&str>,
     ) -> anyhow::Result<Self> {
-        let broker = common::Server::start().await;
+        let broker = Box::pin(common::Server::start()).await;
         let gateway = Gateway {
-            store: Store::open(broker.jetstream().await).await?,
+            store: Box::pin(Store::open(broker.jetstream().await)).await?,
             auth: verifier,
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;

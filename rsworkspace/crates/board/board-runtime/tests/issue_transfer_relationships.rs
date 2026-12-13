@@ -167,14 +167,14 @@ async fn a_moved_parent_keeps_child_order_dependencies_and_related_links() -> Re
         .with_board_routes([(A.to_owned(), a_js)])?;
     let who = owner();
     let all = Credentials(who.clone(), None);
-    boards(&source, &who).await?;
-    let parent = source.create_issue(A, &who, data("Parent"), None).await?;
-    let first = source.create_issue(A, &who, data("First"), None).await?;
-    let second = source.create_issue(A, &who, data("Second"), None).await?;
-    let third = source.create_issue(A, &who, data("Third"), None).await?;
-    let blocker = source.create_issue(A, &who, data("Blocker"), None).await?;
-    let blocked = source.create_issue(A, &who, data("Blocked"), None).await?;
-    let peer = source.create_issue(A, &who, data("Peer"), None).await?;
+    Box::pin(boards(&source, &who)).await?;
+    let parent = Box::pin(source.create_issue(A, &who, data("Parent"), None)).await?;
+    let first = Box::pin(source.create_issue(A, &who, data("First"), None)).await?;
+    let second = Box::pin(source.create_issue(A, &who, data("Second"), None)).await?;
+    let third = Box::pin(source.create_issue(A, &who, data("Third"), None)).await?;
+    let blocker = Box::pin(source.create_issue(A, &who, data("Blocker"), None)).await?;
+    let blocked = Box::pin(source.create_issue(A, &who, data("Blocked"), None)).await?;
+    let peer = Box::pin(source.create_issue(A, &who, data("Peer"), None)).await?;
     for child in [&first, &second, &third] {
         source
             .change_scoped_relationship(
@@ -401,16 +401,16 @@ async fn removals_on_the_destination_survive_moving_back() -> Result<()> {
         .with_board_routes([(B.to_owned(), b_js.clone())])?;
     let who = owner();
     let all = Credentials(who.clone(), None);
-    boards(&source, &who).await?;
-    let parent = source.create_issue(A, &who, data("Parent"), None).await?;
-    let child = source.create_issue(A, &who, data("Child"), None).await?;
-    let related = source.create_issue(A, &who, data("Related"), None).await?;
-    let blocker = source.create_issue(A, &who, data("Blocker"), None).await?;
-    let blocked = source.create_issue(A, &who, data("Blocked"), None).await?;
-    let sibling = source.create_issue(A, &who, data("Sibling"), None).await?;
-    let destination_related = source.create_issue(A, &who, data("Destination related"), None).await?;
-    let destination_child = source.create_issue(A, &who, data("Destination child"), None).await?;
-    let destination_blocker = source.create_issue(A, &who, data("Destination blocker"), None).await?;
+    Box::pin(boards(&source, &who)).await?;
+    let parent = Box::pin(source.create_issue(A, &who, data("Parent"), None)).await?;
+    let child = Box::pin(source.create_issue(A, &who, data("Child"), None)).await?;
+    let related = Box::pin(source.create_issue(A, &who, data("Related"), None)).await?;
+    let blocker = Box::pin(source.create_issue(A, &who, data("Blocker"), None)).await?;
+    let blocked = Box::pin(source.create_issue(A, &who, data("Blocked"), None)).await?;
+    let sibling = Box::pin(source.create_issue(A, &who, data("Sibling"), None)).await?;
+    let destination_related = Box::pin(source.create_issue(A, &who, data("Destination related"), None)).await?;
+    let destination_child = Box::pin(source.create_issue(A, &who, data("Destination child"), None)).await?;
+    let destination_blocker = Box::pin(source.create_issue(A, &who, data("Destination blocker"), None)).await?;
     for (issue, action) in [
         (
             &child,
@@ -526,7 +526,7 @@ async fn removals_on_the_destination_survive_moving_back() -> Result<()> {
         source.transfer_issue(B, &all, &child.id, A, None, "back").await?,
         receipt
     );
-    source.reconcile_issue_transfers().await?;
+    Box::pin(source.reconcile_issue_transfers()).await?;
     let restarted = Store::open(a_js).await?.with_board_routes([(B.to_owned(), b_js)])?;
     let replayed = restarted.scoped_relationships(A, &all, &child.id).await?;
     assert!(replayed.parent.is_none());

@@ -78,9 +78,9 @@ async fn deleting_enrolled_issues_clears_ready_and_claimed_work() -> Result<()> 
     let broker = common::Server::start().await;
     let store = Store::open(broker.jetstream().await).await?;
     let who = owner();
-    boards(&store, &who).await?;
+    Box::pin(boards(&store, &who)).await?;
     let queue = TaskQueue::open(&store).await?;
-    let claimed = store.create_issue(A, &who, data("Claimed fixture"), None).await?;
+    let claimed = Box::pin(store.create_issue(A, &who, data("Claimed fixture"), None)).await?;
     store
         .write_message(A, &who, &claimed.id, None, ThreadAction::AttachTask)
         .await?;
@@ -92,22 +92,22 @@ async fn deleting_enrolled_issues_clears_ready_and_claimed_work() -> Result<()> 
         wait_ms: 0,
         idempotency_key: "initial".into(),
     };
-    assert_eq!(queue.claim_next(A, &request).await?.unwrap().0, claimed.id);
-    let ready = store.create_issue(A, &who, data("Ready fixture"), None).await?;
+    assert_eq!(Box::pin(queue.claim_next(A, &request)).await?.unwrap().0, claimed.id);
+    let ready = Box::pin(store.create_issue(A, &who, data("Ready fixture"), None)).await?;
     store
         .write_message(A, &who, &ready.id, None, ThreadAction::AttachTask)
         .await?;
-    queue.tick(A).await?;
+    Box::pin(queue.tick(A)).await?;
     store.delete_issue(A, &who, &ready.id, ready.revision).await?;
     store.delete_issue(A, &who, &claimed.id, claimed.revision).await?;
-    queue.tick(A).await?;
-    let replay = queue.claim_next(A, &request).await.unwrap_err();
+    Box::pin(queue.tick(A)).await?;
+    let replay = Box::pin(queue.claim_next(A, &request)).await.unwrap_err();
     assert!(replay.chain().any(|e| matches!(
         e.downcast_ref::<board_domain::thread::ThreadError>(),
         Some(board_domain::thread::ThreadError::NoThread)
     )));
     request.idempotency_key = "next".into();
-    assert!(queue.claim_next(A, &request).await?.is_none());
+    assert!(Box::pin(queue.claim_next(A, &request)).await?.is_none());
     Ok(())
 }
 async fn catalog(store: &Store, who: &Caller) -> Result<()> {
@@ -445,8 +445,8 @@ async fn enrolled_lease_and_racing_transfer_leave_exactly_one_destination_number
     let other = Store::open(js).await?;
     let who = owner();
     let all = Credentials(who.clone(), None);
-    boards(&store, &who).await?;
-    let blocked = store.create_issue(A, &who, data("Worker"), None).await?;
+    Box::pin(boards(&store, &who)).await?;
+    let blocked = Box::pin(store.create_issue(A, &who, data("Worker"), None)).await?;
     store
         .write_message(A, &who, &blocked.id, None, ThreadAction::AttachTask)
         .await?;
@@ -459,7 +459,7 @@ async fn enrolled_lease_and_racing_transfer_leave_exactly_one_destination_number
         wait_ms: 0,
         idempotency_key: "claim".into(),
     };
-    assert_eq!(queue.claim_next(A, &claim).await?.unwrap().0, blocked.id);
+    assert_eq!(Box::pin(queue.claim_next(A, &claim)).await?.unwrap().0, blocked.id);
     let leased = store.read_thread(A, &who, &blocked.id).await?.task().cloned();
     let err = store
         .transfer_issue(A, &all, &blocked.id, B, None, "blocked")
@@ -468,7 +468,7 @@ async fn enrolled_lease_and_racing_transfer_leave_exactly_one_destination_number
     assert!(err.is::<TransferError>());
     assert_eq!(store.read_thread(A, &who, &blocked.id).await?.task(), leased.as_ref());
     assert!(store.list_issues(B, &who).await?.is_empty());
-    let good = store.create_issue(A, &who, data("Transferable"), None).await?;
+    let good = Box::pin(store.create_issue(A, &who, data("Transferable"), None)).await?;
     let (first, second) = tokio::join!(
         store.transfer_issue(A, &all, &good.id, B, Some(1), "same"),
         other.transfer_issue(A, &all, &good.id, B, Some(1), "same")
@@ -486,10 +486,13 @@ async fn enrolled_lease_and_racing_transfer_leave_exactly_one_destination_number
         wait_ms: 0,
         idempotency_key: "new claim".into(),
     };
-    assert_eq!(queue.claim_next(B, &destination_claim).await?.unwrap().0, good.id);
-    let another = store.create_issue(B, &who, data("Next"), None).await?;
+    assert_eq!(
+        Box::pin(queue.claim_next(B, &destination_claim)).await?.unwrap().0,
+        good.id
+    );
+    let another = Box::pin(store.create_issue(B, &who, data("Next"), None)).await?;
     assert_eq!(another.number, 2);
-    let next = store.create_issue(A, &who, data("Race with edit"), None).await?;
+    let next = Box::pin(store.create_issue(A, &who, data("Race with edit"), None)).await?;
     let (edit, moved) = tokio::join!(
         store.update_issue(
             A,

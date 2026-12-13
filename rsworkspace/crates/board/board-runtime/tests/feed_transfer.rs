@@ -119,10 +119,10 @@ async fn independent_store_history_survives_source_loss_and_second_move() -> Res
         .with_board_routes([(B.to_owned(), middle_js.clone())])?;
     let who = owner();
     let callers = Credentials(who.clone(), None);
-    create_board(&source, A, &who).await?;
-    create_board(source.for_board(B).await?, B, &who).await?;
+    Box::pin(create_board(&source, A, &who)).await?;
+    Box::pin(create_board(source.for_board(B).await?, B, &who)).await?;
 
-    let issue = source.create_issue(A, &who, data("Original"), None).await?;
+    let issue = Box::pin(source.create_issue(A, &who, data("Original"), None)).await?;
     source
         .update_issue(
             A,
@@ -152,11 +152,15 @@ async fn independent_store_history_survives_source_loss_and_second_move() -> Res
             .await?,
         receipt
     );
-    let source_audit = read(&source, A, &who, &callers, &issue.id, &[]).await?;
+    let source_audit = Box::pin(read(&source, A, &who, &callers, &issue.id, &[])).await?;
     assert_eq!(issue_kinds(&source_audit), ["issue.transferred_out"]);
     assert_cursor_board(&source_audit[0].cursor, A);
     let source_only = Credentials(who.clone(), Some(A));
-    assert!(read(&source, A, &who, &source_only, &issue.id, &[]).await?.is_empty());
+    assert!(
+        Box::pin(read(&source, A, &who, &source_only, &issue.id, &[]))
+            .await?
+            .is_empty()
+    );
     let source_address = source_server.address();
     drop(source);
     drop(source_server);
@@ -165,7 +169,7 @@ async fn independent_store_history_survives_source_loss_and_second_move() -> Res
     let middle = Store::open(middle_js)
         .await?
         .with_board_routes([(C.to_owned(), destination_js.clone())])?;
-    let first_hop = read(&middle, B, &who, &callers, &issue.id, &[]).await?;
+    let first_hop = Box::pin(read(&middle, B, &who, &callers, &issue.id, &[])).await?;
     assert_eq!(
         issue_kinds(&first_hop),
         [
@@ -181,11 +185,11 @@ async fn independent_store_history_survives_source_loss_and_second_move() -> Res
             .iter()
             .all(|event| event.actor.as_deref() == Some(actor.as_str()))
     );
-    let created_only = read(&middle, B, &who, &callers, &issue.id, &["issue.created"]).await?;
+    let created_only = Box::pin(read(&middle, B, &who, &callers, &issue.id, &["issue.created"])).await?;
     assert_eq!(created_only.len(), 1);
     assert_cursor_board(&created_only[0].cursor, B);
 
-    create_board(middle.for_board(C).await?, C, &who).await?;
+    Box::pin(create_board(middle.for_board(C).await?, C, &who)).await?;
     let second = middle
         .transfer_issue(B, &callers, &issue.id, C, Some(receipt.revision), "second move")
         .await?;
@@ -195,18 +199,22 @@ async fn independent_store_history_survives_source_loss_and_second_move() -> Res
             .await?,
         second
     );
-    let middle_audit = read(&middle, B, &who, &callers, &issue.id, &[]).await?;
+    let middle_audit = Box::pin(read(&middle, B, &who, &callers, &issue.id, &[])).await?;
     assert_eq!(issue_kinds(&middle_audit), ["issue.transferred_out"]);
     assert_cursor_board(&middle_audit[0].cursor, B);
     let middle_only = Credentials(who.clone(), Some(B));
-    assert!(read(&middle, B, &who, &middle_only, &issue.id, &[]).await?.is_empty());
+    assert!(
+        Box::pin(read(&middle, B, &who, &middle_only, &issue.id, &[]))
+            .await?
+            .is_empty()
+    );
     let middle_address = middle_server.address();
     drop(middle);
     drop(middle_server);
     assert!(!common::accepts_connections(&middle_address).await);
 
     let destination = Store::open(destination_js).await?;
-    let history = read(&destination, C, &who, &callers, &issue.id, &[]).await?;
+    let history = Box::pin(read(&destination, C, &who, &callers, &issue.id, &[])).await?;
     assert_eq!(
         issue_kinds(&history),
         [
@@ -218,29 +226,28 @@ async fn independent_store_history_survives_source_loss_and_second_move() -> Res
         ]
     );
     assert_eq!(
-        issue_kinds(&read(&destination, C, &who, &callers, &issue.id, &["issue.created"]).await?).len(),
+        issue_kinds(&Box::pin(read(&destination, C, &who, &callers, &issue.id, &["issue.created"])).await?).len(),
         1
     );
     let created = history
         .iter()
         .find(|event| matches!(&event.event, FeedPayload::Issue { kind, .. } if kind == "issue.created"))
         .unwrap();
-    let after_first = Feed::new(&destination)
-        .read_scoped(
-            C,
-            &who.access,
-            FeedPage {
-                after: Some(&created.cursor),
-                limit: 100,
-            },
-            &EventFilter {
-                thread: Some(issue.id.clone()),
-                ..Default::default()
-            },
-            || async { Ok(who.access.clone()) },
-            Some(&callers),
-        )
-        .await?;
+    let after_first = Box::pin(Feed::new(&destination).read_scoped(
+        C,
+        &who.access,
+        FeedPage {
+            after: Some(&created.cursor),
+            limit: 100,
+        },
+        &EventFilter {
+            thread: Some(issue.id.clone()),
+            ..Default::default()
+        },
+        || async { Ok(who.access.clone()) },
+        Some(&callers),
+    ))
+    .await?;
     assert_eq!(
         issue_kinds(&after_first),
         [
