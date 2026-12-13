@@ -110,7 +110,7 @@ impl Running {
 pub async fn run(settings: &RunSettings) -> Result<Outcome> {
     let started = Instant::now();
     let step = |text: &str| println!("[{:>5.1}s] {text}", started.elapsed().as_secs_f64());
-    let id = ulid::Ulid::new().to_string().to_lowercase();
+    let id = ulid::Ulid::generate().to_string().to_lowercase();
     let run_dir = std::env::temp_dir().join(format!("trogonai-demo-{id}"));
     std::fs::create_dir_all(&run_dir)?;
     let run_dir = std::fs::canonicalize(&run_dir)?;
@@ -142,7 +142,7 @@ pub async fn run(settings: &RunSettings) -> Result<Outcome> {
             settings.nats_url
         )
     })?;
-    let local = board::serve(nats, format!("demo-{}", ulid::Ulid::new())).await?;
+    let local = board::serve(nats, format!("demo-{}", ulid::Ulid::generate())).await?;
     let board_id = format!("brd-{id}");
     local.create_board(&board_id, "Demo").await?;
     step(&format!("Board gateway on {} with board {board_id}", local.endpoint));
