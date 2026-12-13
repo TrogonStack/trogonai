@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use async_trait::async_trait;
 use trogonai_harness_contracts::{
     AdmittedToolInvocation, MutationApprover, Rationale, RetainedFileMutation, Risk, ToolError,
 };
@@ -160,14 +161,13 @@ impl Declaring {
     fn stage(&self, arguments: serde_json::Value) -> StagedChange {
         let id = self.sequence.get() + 1;
         self.sequence.set(id);
-        self.service
-            .stage(
-                &self.admission,
-                &self.registry,
-                &self.authority,
-                request(id, "write_file", &arguments),
-            )
-            .unwrap()
+        futures_executor::block_on(self.service.stage(
+            &self.admission,
+            &self.registry,
+            &self.authority,
+            request(id, "write_file", &arguments),
+        ))
+        .unwrap()
     }
 }
 
@@ -213,21 +213,23 @@ impl Serving {
         id
     }
 
-    fn stage(&self, name: &str, arguments: &serde_json::Value) -> Result<StagedChange, StagedMutationError> {
-        self.service.stage(
-            self.roles.as_ref(),
-            &self.registry,
-            &self.authority,
-            request(self.next(), name, arguments),
-        )
+    async fn stage(&self, name: &str, arguments: &serde_json::Value) -> Result<StagedChange, StagedMutationError> {
+        self.service
+            .stage(
+                self.roles.as_ref(),
+                &self.registry,
+                &self.authority,
+                request(self.next(), name, arguments),
+            )
+            .await
     }
 
     /// Stages `arguments` and leases the change as the agent loop holds it.
-    fn lease(&self, name: &str, arguments: &serde_json::Value) -> StagedFileMutation {
-        self.lease_under(self.roles.clone(), name, arguments)
+    async fn lease(&self, name: &str, arguments: &serde_json::Value) -> StagedFileMutation {
+        self.lease_under(self.roles.clone(), name, arguments).await
     }
 
-    fn lease_under(
+    async fn lease_under(
         &self,
         admission: Rc<dyn MutationAdmission>,
         name: &str,
@@ -242,6 +244,7 @@ impl Serving {
                 &self.authority,
                 request(id, name, arguments),
             )
+            .await
             .expect("the change stages");
         let input_json = arguments.to_string();
         StagedFileMutation::new(
@@ -294,10 +297,12 @@ async fn a_staged_write_lands_only_once_it_is_committed() {
     let Some(session) = Serving::new().await else {
         return;
     };
-    let lease = session.lease(
-        "write_file",
-        &serde_json::json!({"path":"result.txt","content":"approved"}),
-    );
+    let lease = session
+        .lease(
+            "write_file",
+            &serde_json::json!({"path":"result.txt","content":"approved"}),
+        )
+        .await;
     assert!(!session.roots.path("result.txt").exists(), "staging writes nothing");
     assert_eq!(lease.after_hash(), ContentHash::of(b"approved"));
     assert_eq!(lease.before_hash(), None);
@@ -314,10 +319,12 @@ async fn an_approved_edit_replaces_the_previewed_text() {
         return;
     };
     session.roots.write("notes.txt", "one two three");
-    let lease = session.lease(
-        "edit_file",
-        &serde_json::json!({"path":"notes.txt","old_string":"two","new_string":"2"}),
-    );
+    let lease = session
+        .lease(
+            "edit_file",
+            &serde_json::json!({"path":"notes.txt","old_string":"two","new_string":"2"}),
+        )
+        .await;
     assert_eq!(lease.before_hash(), Some(ContentHash::of(b"one two three")));
 
     commit(&lease).await.expect("the approved edit commits");
@@ -331,13 +338,15 @@ async fn an_approved_multi_edit_commits_every_replacement_in_order() {
         return;
     };
     session.roots.write("notes.txt", "one two three");
-    let lease = session.lease(
-        "edit_file",
-        &serde_json::json!({"path":"notes.txt","edits":[
-            {"old_string":"one","new_string":"1"},
-            {"old_string":"three","new_string":"3"},
-        ]}),
-    );
+    let lease = session
+        .lease(
+            "edit_file",
+            &serde_json::json!({"path":"notes.txt","edits":[
+                {"old_string":"one","new_string":"1"},
+                {"old_string":"three","new_string":"3"},
+            ]}),
+        )
+        .await;
 
     commit(&lease).await.expect("the approved edits commit");
 
@@ -358,10 +367,12 @@ async fn a_file_past_the_old_component_bound_is_edited_as_natively() {
     };
     let before = twelve_mebibytes();
     session.roots.write("large.txt", &before);
-    let lease = session.lease(
-        "edit_file",
-        &serde_json::json!({"path":"large.txt","old_string":"marker","new_string":"edited"}),
-    );
+    let lease = session
+        .lease(
+            "edit_file",
+            &serde_json::json!({"path":"large.txt","old_string":"marker","new_string":"edited"}),
+        )
+        .await;
 
     let outcome = commit(&lease).await.expect("the approved edit commits");
 
@@ -376,7 +387,9 @@ async fn a_large_file_is_replaced_by_the_largest_write_native_accepts() {
     };
     session.roots.write("large.txt", &twelve_mebibytes());
     let content = "b".repeat(trogonai_harness_tooling::mutation_arguments::MAX_ARGUMENT_CONTENT_BYTES);
-    let lease = session.lease("write_file", &serde_json::json!({"path":"large.txt","content":content}));
+    let lease = session
+        .lease("write_file", &serde_json::json!({"path":"large.txt","content":content}))
+        .await;
 
     let outcome = commit(&lease).await.expect("the approved write commits");
 
@@ -393,10 +406,12 @@ async fn a_file_past_the_native_bound_is_refused_in_the_native_words() {
     oversized.push_str("marker");
     session.roots.write("oversized.txt", &oversized);
 
-    let refused = session.stage(
-        "edit_file",
-        &serde_json::json!({"path":"oversized.txt","old_string":"marker","new_string":"x"}),
-    );
+    let refused = session
+        .stage(
+            "edit_file",
+            &serde_json::json!({"path":"oversized.txt","old_string":"marker","new_string":"x"}),
+        )
+        .await;
 
     assert_eq!(
         refused.unwrap_err(),
@@ -418,10 +433,12 @@ async fn an_edit_of_a_file_exactly_at_the_preparation_bound_is_accepted() {
     before.push_str("marker");
     assert_eq!(before.len(), 16 * 1024 * 1024);
     session.roots.write("ceiling.txt", &before);
-    let lease = session.lease(
-        "edit_file",
-        &serde_json::json!({"path":"ceiling.txt","old_string":"marker","new_string":"edited"}),
-    );
+    let lease = session
+        .lease(
+            "edit_file",
+            &serde_json::json!({"path":"ceiling.txt","old_string":"marker","new_string":"edited"}),
+        )
+        .await;
 
     let outcome = commit(&lease).await.expect("the approved edit commits");
 
@@ -438,11 +455,13 @@ async fn a_denied_change_leaves_the_file_as_it_was() {
     let arguments = serde_json::json!({"path":"kept.txt","content":"after"});
 
     // Denied at the prompt: the agent loop drops the lease uncommitted.
-    drop(session.lease("write_file", &arguments));
+    drop(session.lease("write_file", &arguments).await);
     assert_eq!(session.roots.read("kept.txt"), "before");
 
     // Approved by someone the host does not take approvals from.
-    let lease = session.lease_under(Rc::new(PeopleOnly(session.roles.clone())), "write_file", &arguments);
+    let lease = session
+        .lease_under(Rc::new(PeopleOnly(session.roles.clone())), "write_file", &arguments)
+        .await;
     let refused = lease
         .commit(
             &MutationApprover::Reviewer {
@@ -469,10 +488,12 @@ async fn a_change_between_stage_and_commit_is_refused_as_stale() {
         return;
     };
     session.roots.write("raced.txt", "previewed");
-    let lease = session.lease(
-        "edit_file",
-        &serde_json::json!({"path":"raced.txt","old_string":"previewed","new_string":"edited"}),
-    );
+    let lease = session
+        .lease(
+            "edit_file",
+            &serde_json::json!({"path":"raced.txt","old_string":"previewed","new_string":"edited"}),
+        )
+        .await;
     session.roots.write("raced.txt", "changed since");
 
     let stale = commit(&lease).await;
@@ -489,7 +510,9 @@ async fn a_second_commit_is_refused() {
     let Some(session) = Serving::new().await else {
         return;
     };
-    let lease = session.lease("write_file", &serde_json::json!({"path":"once.txt","content":"first"}));
+    let lease = session
+        .lease("write_file", &serde_json::json!({"path":"once.txt","content":"first"}))
+        .await;
     commit(&lease).await.expect("the first commit lands");
     session.roots.write("once.txt", "moved on");
 
@@ -501,16 +524,19 @@ async fn a_second_commit_is_refused() {
     // The service itself refuses a second start, whoever drives it.
     let mut staged = session
         .stage("write_file", &serde_json::json!({"path":"twice.txt","content":"x"}))
+        .await
         .unwrap();
     staged
         .approve(session.roles.as_ref(), &session.authority, MutationApprover::PersonOnce)
         .unwrap();
     staged
         .begin_commit(session.roles.as_ref(), &session.authority)
+        .await
         .expect("the first start");
     assert_eq!(
         staged
             .begin_commit(session.roles.as_ref(), &session.authority)
+            .await
             .unwrap_err(),
         StagedMutationError::Denied
     );
@@ -522,10 +548,12 @@ async fn a_missing_parent_chain_is_created_once() {
     let Some(session) = Serving::new().await else {
         return;
     };
-    let first = session.lease(
-        "write_file",
-        &serde_json::json!({"path":"missing/deeper/result.txt","content":"first"}),
-    );
+    let first = session
+        .lease(
+            "write_file",
+            &serde_json::json!({"path":"missing/deeper/result.txt","content":"first"}),
+        )
+        .await;
     assert!(!session.roots.path("missing").exists(), "staging creates nothing");
     commit(&first).await.expect("the chain and the file land");
     assert_eq!(session.roots.read("missing/deeper/result.txt"), "first");
@@ -536,6 +564,7 @@ async fn a_missing_parent_chain_is_created_once() {
             "write_file",
             &serde_json::json!({"path":"missing/deeper/other.txt","content":"second"}),
         )
+        .await
         .unwrap();
     let approval = staged.component_approval(MutationApprover::PersonOnce).unwrap();
     assert_eq!(approval.created_directory(), None);
@@ -552,14 +581,18 @@ async fn an_external_target_is_refused() {
         "../outside/escaped.txt".to_owned(),
         escaping.to_str().unwrap().to_owned(),
     ] {
-        let refused = session.stage("write_file", &serde_json::json!({"path":path,"content":"x"}));
+        let refused = session
+            .stage("write_file", &serde_json::json!({"path":path,"content":"x"}))
+            .await;
         assert_eq!(refused.unwrap_err(), StagedMutationError::Denied, "{path}");
     }
     std::os::unix::fs::symlink(&session.roots.outside, session.roots.path("link")).unwrap();
-    let through_link = session.stage(
-        "write_file",
-        &serde_json::json!({"path":"link/escaped.txt","content":"x"}),
-    );
+    let through_link = session
+        .stage(
+            "write_file",
+            &serde_json::json!({"path":"link/escaped.txt","content":"x"}),
+        )
+        .await;
     assert_eq!(through_link.unwrap_err(), StagedMutationError::Denied);
     assert!(!escaping.exists());
     assert_eq!(session.service.retained(), 0);
@@ -589,12 +622,12 @@ fn the_retention_bound_refuses_a_seventeenth_change() {
         .map(|index| fixture.stage(serde_json::json!({"path":format!("f{index}.txt"),"content":"x"})))
         .collect();
     assert_eq!(fixture.service.retained(), MAX_RETAINED_MUTATIONS);
-    let refused = fixture.service.stage(
+    let refused = futures_executor::block_on(fixture.service.stage(
         &fixture.admission,
         &fixture.registry,
         &fixture.authority,
         request(99, "write_file", &serde_json::json!({"path":"g.txt","content":"x"})),
-    );
+    ));
     assert_eq!(refused.unwrap_err(), StagedMutationError::InvalidRequest);
     drop(held);
     assert_eq!(fixture.service.retained(), 0);
@@ -619,12 +652,12 @@ fn a_tool_no_component_serves_cannot_be_staged() {
         definitions: fixture.admission.definitions.clone(),
         workspace: fixture.admission.workspace.clone(),
     });
-    let refused = fixture.service.stage(
+    let refused = futures_executor::block_on(fixture.service.stage(
         &unserved,
         &fixture.registry,
         &fixture.authority,
         request(1, "write_file", &serde_json::json!({"path":"a.txt","content":"x"})),
-    );
+    ));
     assert_eq!(refused.unwrap_err(), StagedMutationError::Unavailable);
 }
 
@@ -773,6 +806,60 @@ fn only_the_approved_directory_chain_may_be_created() {
     );
 }
 
+/// The native tree, noting every thread that opens its root.
+struct Watched {
+    threads: Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>>,
+}
+
+#[async_trait]
+impl trogonai_harness_host::DirectoryTree for Watched {
+    async fn root(&self) -> Result<Box<dyn trogonai_harness_host::Directory>, trogonai_harness_host::FsError> {
+        self.threads.lock().unwrap().push(std::thread::current().id());
+        trogonai_harness_host_native::NativeDirectoryTree::new().root().await
+    }
+}
+
+/// The native tree blocks whatever thread polls it, so staging and a
+/// commit's start, reached from an agent loop's executor, walk it on the
+/// blocking pool instead of the executor thread.
+#[tokio::test]
+async fn staging_and_starting_a_commit_walk_the_workspace_off_the_callers_thread() {
+    let threads = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut fixture = Declaring::new();
+    fixture.admission.workspace.directories = Arc::new(Watched {
+        threads: Arc::clone(&threads),
+    });
+    let mut staged = fixture
+        .service
+        .stage(
+            &fixture.admission,
+            &fixture.registry,
+            &fixture.authority,
+            request(1, "write_file", &serde_json::json!({"path":"a.txt","content":"x"})),
+        )
+        .await
+        .expect("the change stages");
+    let staging = threads.lock().unwrap().len();
+    staged
+        .approve(&fixture.admission, &fixture.authority, MutationApprover::PersonOnce)
+        .unwrap();
+    staged
+        .begin_commit(&fixture.admission, &fixture.authority)
+        .await
+        .expect("the commit starts");
+
+    let caller = std::thread::current().id();
+    let walked = threads.lock().unwrap().clone();
+    assert!(
+        staging > 0 && walked.len() > staging,
+        "both steps walk the tree: {walked:?}"
+    );
+    assert!(
+        walked.iter().all(|thread| *thread != caller),
+        "the caller's executor thread walked the tree"
+    );
+}
+
 #[test]
 fn a_cancelled_change_cannot_be_approved_or_started() {
     let fixture = Declaring::new();
@@ -780,6 +867,6 @@ fn a_cancelled_change_cannot_be_approved_or_started() {
     assert!(staged.cancel());
     assert!(!staged.cancel(), "a change settles once");
     assert!(staged.is_settled());
-    assert!(staged.begin_commit(&fixture.admission, &fixture.authority).is_err());
+    assert!(futures_executor::block_on(staged.begin_commit(&fixture.admission, &fixture.authority)).is_err());
     assert!(!Path::new(&fixture.roots.path("a.txt")).exists());
 }

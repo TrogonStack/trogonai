@@ -6,7 +6,6 @@
 //! table, the WIT values, and how a refusal is spelled on the wire.
 #![allow(refining_impl_trait_reachable, reason = "generated async host traits")]
 
-use std::future::{Ready, ready};
 use std::sync::Arc;
 
 use trogonai_harness_contracts::mutation::{
@@ -15,8 +14,9 @@ use trogonai_harness_contracts::mutation::{
 use trogonai_harness_contracts::{MutationApprover, Rationale, Risk};
 use trogonai_harness_text::PreviewRow;
 use trogonai_harness_tool_roles::staged_mutation::{
-    MutationAdmission, StageRequest, StagedChange, StagedMutationError, StagedMutations, changes_files,
+    MutationAdmission, StageRequest, StagedChange, StagedCommit, StagedMutationError, StagedMutations, changes_files,
 };
+use trogonai_harness_tool_roles::{CapabilityAuthority, InvocationRegistry};
 use trogonai_harness_types::{FileIdentity, FileKind};
 use wasmtime::component::{Accessor, HasSelf, Resource, ResourceTable};
 
@@ -38,7 +38,9 @@ pub(crate) struct MutationResources {
 
 struct Mutation {
     request: ToolCall,
-    staged: StagedChange,
+    /// Taken out while its commit starts, because that start walks the
+    /// workspace off the store and so cannot hold the store borrowed.
+    staged: Option<StagedChange>,
     preview: wit::Preview,
     /// What every later commit answers once the change has settled.
     outcome: Option<Box<wit::Publication>>,
@@ -48,6 +50,68 @@ struct Mutation {
 enum ComponentCommit {
     Immediate(Box<wit::Publication>),
     Running(futures_util::future::BoxFuture<'static, wit::Publication>),
+}
+
+/// What staging a guest's call needs once the store is let go.
+struct Staging {
+    request: ToolCall,
+    policy: Arc<dyn HostPolicy>,
+    service: StagedMutations,
+    invocations: InvocationRegistry,
+    authority: CapabilityAuthority,
+}
+
+impl Staging {
+    /// Stages the call; its workspace walk runs on the blocking pool.
+    async fn stage(&self) -> Result<StagedChange, ToolError> {
+        let request = &self.request;
+        self.service
+            .stage(
+                &Admission {
+                    policy: self.policy.as_ref(),
+                    request,
+                },
+                &self.invocations,
+                &self.authority,
+                StageRequest {
+                    session_id: request.session_id.clone(),
+                    turn_id: request.turn_id,
+                    id: request.id.clone(),
+                    name: request.name.clone(),
+                    input_json: request.input_json.clone(),
+                    workspace_ids: request.workspace_ids.clone(),
+                    input_byte_length: request.input_byte_length,
+                    max_result_bytes: request.max_result_bytes,
+                    deadline_after: request.deadline_after_nanos.map(std::time::Duration::from_nanos),
+                },
+            )
+            .await
+            .map_err(tool_error)
+    }
+}
+
+/// A commit whose change was taken out of the table to be started.
+struct Starting {
+    staged: StagedChange,
+    request: ToolCall,
+    policy: Arc<dyn HostPolicy>,
+    authority: CapabilityAuthority,
+}
+
+impl Starting {
+    /// Starts the commit; its workspace walk runs on the blocking pool.
+    async fn begin(&mut self) -> Result<StagedCommit, StagedMutationError> {
+        let admission = Admission {
+            policy: self.policy.as_ref(),
+            request: &self.request,
+        };
+        self.staged.begin_commit(&admission, &self.authority).await
+    }
+}
+
+enum CommitStart {
+    Settled(Box<wit::Publication>),
+    Starting(Box<Starting>),
 }
 
 /// The host policy, asked about one guest call.
@@ -141,44 +205,45 @@ impl HostState {
     }
 
     /// Stages a declared file tool using the same host invocation replay ledger.
-    pub fn stage_host_mutation(&mut self, request: ToolCall) -> Result<Resource<wit::StagedMutation>, ToolError> {
+    ///
+    /// # Errors
+    ///
+    /// Returns why the call cannot be staged.
+    pub async fn stage_host_mutation(&mut self, request: ToolCall) -> Result<Resource<wit::StagedMutation>, ToolError> {
+        let staging = self.staging(request)?;
+        let staged = staging.stage().await;
+        self.retain_mutation(staging.request, staged)
+    }
+
+    fn staging(&self, request: ToolCall) -> Result<Staging, ToolError> {
         if request.cancelled {
             return Err(ToolError::Cancelled);
         }
         if !request.metadata.is_empty() || request.replay_policy != HostReplayPolicy::Never {
             return Err(ToolError::InvalidRequest);
         }
-        let policy = Arc::clone(&self.policy);
-        let staged = self
-            .mutation_resources
-            .staged
-            .stage(
-                &Admission {
-                    policy: policy.as_ref(),
-                    request: &request,
-                },
-                &self.invocations,
-                &self.authority,
-                StageRequest {
-                    session_id: request.session_id.clone(),
-                    turn_id: request.turn_id,
-                    id: request.id.clone(),
-                    name: request.name.clone(),
-                    input_json: request.input_json.clone(),
-                    workspace_ids: request.workspace_ids.clone(),
-                    input_byte_length: request.input_byte_length,
-                    max_result_bytes: request.max_result_bytes,
-                    deadline_after: request.deadline_after_nanos.map(std::time::Duration::from_nanos),
-                },
-            )
-            .map_err(tool_error)?;
+        Ok(Staging {
+            request,
+            policy: Arc::clone(&self.policy),
+            service: self.mutation_resources.staged.clone(),
+            invocations: self.invocations.clone(),
+            authority: self.authority.clone(),
+        })
+    }
+
+    fn retain_mutation(
+        &mut self,
+        request: ToolCall,
+        staged: Result<StagedChange, ToolError>,
+    ) -> Result<Resource<wit::StagedMutation>, ToolError> {
+        let staged = staged?;
         let preview = preview_to_wit(&staged)?;
         let resource = self
             .mutation_resources
             .table
             .push(Mutation {
                 request,
-                staged,
+                staged: Some(staged),
                 preview,
                 outcome: None,
                 cleanup: Vec::new(),
@@ -187,23 +252,52 @@ impl HostState {
         Ok(Resource::new_own(resource.rep()))
     }
 
-    fn start_component_mutation(&mut self, resource: &Resource<wit::StagedMutation>) -> ComponentCommit {
+    /// Takes the change out of the table to start its commit, unless it
+    /// already settled.
+    fn take_for_commit(&mut self, resource: &Resource<wit::StagedMutation>) -> CommitStart {
         let authority = self.authority.clone();
         let policy = Arc::clone(&self.policy);
         let mutation = match self.mutation(resource) {
             Ok(mutation) => mutation,
-            Err(error) => {
-                return ComponentCommit::Immediate(Box::new(wit::Publication::NotApplied(error)));
-            }
+            Err(error) => return CommitStart::Settled(Box::new(wit::Publication::NotApplied(error))),
         };
         if let Some(outcome) = &mutation.outcome {
-            return ComponentCommit::Immediate(outcome.clone());
+            return CommitStart::Settled(outcome.clone());
         }
-        let admission = Admission {
-            policy: policy.as_ref(),
-            request: &mutation.request,
+        let Some(staged) = mutation.staged.take() else {
+            return CommitStart::Settled(Box::new(wit::Publication::NotApplied(ToolError::Denied)));
         };
-        let commit = match mutation.staged.begin_commit(&admission, &authority) {
+        // Until the start settles, a second commit learns only that this one
+        // started and may have changed the file.
+        mutation.outcome = Some(Box::new(wit::Publication::Indeterminate(ToolError::Failed)));
+        CommitStart::Starting(Box::new(Starting {
+            staged,
+            request: mutation.request.clone(),
+            policy,
+            authority,
+        }))
+    }
+
+    /// Puts the change back and runs the component under what its start
+    /// handed out, or records why it did not start.
+    fn run_component_mutation(
+        &mut self,
+        resource: &Resource<wit::StagedMutation>,
+        starting: Starting,
+        commit: Result<StagedCommit, StagedMutationError>,
+    ) -> ComponentCommit {
+        let Starting {
+            staged,
+            request,
+            policy,
+            authority,
+        } = starting;
+        let mutation = match self.mutation(resource) {
+            Ok(mutation) => mutation,
+            Err(error) => return ComponentCommit::Immediate(Box::new(wit::Publication::NotApplied(error))),
+        };
+        mutation.staged = Some(staged);
+        let commit = match commit {
             Ok(commit) => commit,
             Err(error) => {
                 let outcome = wit::Publication::NotApplied(tool_error(error));
@@ -211,10 +305,6 @@ impl HostState {
                 return ComponentCommit::Immediate(Box::new(outcome));
             }
         };
-        // Until the run reports, a second commit learns only that this one
-        // started and may have changed the file.
-        mutation.outcome = Some(Box::new(wit::Publication::Indeterminate(ToolError::Failed)));
-        let request = mutation.request.clone();
         ComponentCommit::Running(Box::pin(async move {
             let expected = request.id.clone();
             let maximum = request.max_result_bytes;
@@ -273,7 +363,12 @@ impl wit::HostStagedMutation for HostState {
             policy: policy.as_ref(),
             request: &mutation.request,
         };
-        mutation.staged.check(&admission, &authority).map_err(tool_error)?;
+        mutation
+            .staged
+            .as_ref()
+            .ok_or(ToolError::Denied)?
+            .check(&admission, &authority)
+            .map_err(tool_error)?;
         Ok(mutation.preview.clone())
     }
     fn approve(&mut self, resource: Resource<wit::StagedMutation>, by: wit::Approval) -> Result<(), ToolError> {
@@ -287,12 +382,14 @@ impl wit::HostStagedMutation for HostState {
         };
         mutation
             .staged
+            .as_mut()
+            .ok_or(ToolError::Denied)?
             .approve(&admission, &authority, approver)
             .map_err(tool_error)
     }
     fn cancel(&mut self, resource: Resource<wit::StagedMutation>) {
         if let Ok(mutation) = self.mutation(&resource)
-            && mutation.staged.cancel()
+            && mutation.staged.as_mut().is_some_and(StagedChange::cancel)
         {
             mutation.outcome = Some(Box::new(wit::Publication::NotApplied(ToolError::Cancelled)));
         }
@@ -311,16 +408,23 @@ impl wit::HostStagedMutation for HostState {
     }
 }
 impl wit::HostWithStore<HostState> for Data {
-    fn stage(
+    async fn stage(
         a: &Accessor<HostState, Self>,
         request: ToolCall,
-    ) -> Ready<Result<Resource<wit::StagedMutation>, ToolError>> {
-        ready(a.with(|mut access| access.get().stage_host_mutation(request)))
+    ) -> Result<Resource<wit::StagedMutation>, ToolError> {
+        let staging = a.with(|mut access| access.get().staging(request))?;
+        let staged = staging.stage().await;
+        a.with(|mut access| access.get().retain_mutation(staging.request, staged))
     }
 }
 impl wit::HostStagedMutationWithStore<HostState> for Data {
     async fn commit(a: &Accessor<HostState, Self>, resource: Resource<wit::StagedMutation>) -> wit::Publication {
-        let started = a.with(|mut access| access.get().start_component_mutation(&resource));
+        let mut starting = match a.with(|mut access| access.get().take_for_commit(&resource)) {
+            CommitStart::Settled(outcome) => return *outcome,
+            CommitStart::Starting(starting) => starting,
+        };
+        let commit = starting.begin().await;
+        let started = a.with(|mut access| access.get().run_component_mutation(&resource, *starting, commit));
         match started {
             ComponentCommit::Immediate(outcome) => *outcome,
             ComponentCommit::Running(run) => {
