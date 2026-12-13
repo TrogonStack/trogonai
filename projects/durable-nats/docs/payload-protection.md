@@ -139,6 +139,10 @@ header is application data and must be rejected before a write.
 | `workflow:version` | Change ID for a version marker. |
 | `workflow:marker` | Exactly `inflight` for an in-flight marker. |
 | `workflow:args` | Only the keyed fingerprint format defined below. |
+| `workflow:compensation` | Exactly `true` on a compensation action child. |
+| `workflow:compensation-action` | Compensation action ID, 1 to 256 UTF-8 bytes with no control characters (U+0000 to U+001F and U+007F to U+009F). |
+| `workflow:compensation-idempotent` | Exactly `true` or `false`. |
+| `workflow:compensation-retry` | Action retry policy in the strict form defined below. |
 
 The presence of an allowlisted name is not enough. The SDK must validate its
 value shape. In particular, `workflow:args` must not contain the legacy plain
@@ -151,6 +155,18 @@ subscriptions. The group token percent-encodes, as uppercase UTF-8 octets,
 characters, and whitespace. Every other character stays literal, so a group
 that already produced a valid target keeps its subject. Caller-supplied
 targets with user info remain forbidden.
+
+The compensation tags describe a compensation action child. They carry no
+application data, and an SDK that does not need one omits it.
+`workflow:compensation-action` repeats the action ID that the compensation
+record already stores and returns in clear, so an action ID is clear operator
+metadata in every origin. `workflow:compensation-retry` is a JSON object with
+exactly the keys `maxAttempts`, `baseDelayMs`, `maxDelayMs`, `multiplier`, and
+`jitter`, at most 256 bytes. `maxAttempts` is a positive integer or the string
+`infinity`. `baseDelayMs` and `maxDelayMs` are non-negative integers no
+greater than 2^53 - 1. `multiplier` is a finite number of at least 1.
+`jitter` is a boolean. A seal or read that finds any other shape, key, or
+value refuses it with `UnsupportedEnvelope` reason `forbidden_clear_metadata`.
 
 Application search tags are not available in a protected origin. Search may
 still use the allowlisted routing and lifecycle tags. A feature that needs
@@ -167,6 +183,45 @@ These names live in `Value.headers`, not in NATS message headers. The `error`
 header, `workflow:decode_field`, `workflow:decode_promise_sha256`, and
 `workflow:journal` are forbidden in protected origins. Their contents must
 move into the encrypted payload or the operation must be refused.
+
+The compensation headers `workflow:compensation-outcome` and
+`workflow:compensation-evidence` are also forbidden in protected origins. The
+AAD does not cover them, so a store writer could flip an action between
+failed and unknown. A compensation action that ends with an unknown outcome
+instead writes a rejected Value with `workflow:error` `application` whose
+failure object carries the marker in `detail`:
+
+```json
+{
+  "name": "CompensationActionUnknownError",
+  "message": "The refund status could not be confirmed",
+  "detail": {
+    "compensationOutcome": "unknown",
+    "evidence": "provider request timed out"
+  }
+}
+```
+
+`detail.compensationOutcome` is exactly `unknown`. `detail.evidence` is
+optional, at most 2048 UTF-8 bytes, and contains no null byte. A writer
+refuses evidence outside that limit. A reader treats the action outcome as
+unknown only after it authenticates the Value and finds that marker. A marker
+whose evidence is not a string within the limit still means unknown, without
+evidence. Every other rejected Value that the reader authenticates is a failed
+action. A reader that cannot authenticate or decrypt the Value does not
+classify the action. It reports the read failure the way every protected read
+does, so a missing key never turns an unknown effect into a failed action that
+may run again.
+
+Compensation evidence that an SDK reports to the engine, and evidence that an
+operator records with a resolution, are clear operator metadata. The engine
+stores them in the compensation record and returns them from inspection in
+every origin. Applications must not put application data in evidence.
+
+Cancellation metadata follows the same rule. The cancel reason, requester,
+acknowledgement evidence, and reconciliation evidence are clear operator
+metadata in every origin, as [cancellation](cancellation.md#protected-origins)
+defines, so cancellation and reconciliation are allowed in a protected origin.
 
 ## Envelope format
 
@@ -803,7 +858,7 @@ nonces use the HMAC-SHA256 primitive in the final column.
 
 | SDK | AES-256-GCM | Random promise nonce | HMAC-SHA256 and base64url |
 | --- | --- | --- | --- |
-| TypeScript | Web Crypto `crypto.subtle` with `AES-GCM` | `crypto.getRandomValues` | Web Crypto HMAC and a base64url helper |
+| TypeScript | `node:crypto` `createCipheriv` and `createDecipheriv` with `aes-256-gcm` | `randomBytes(12)` from `node:crypto` | `createHmac("sha256")` and `Buffer` `base64url` encoding |
 | Python | `cryptography` AESGCM | `os.urandom` or the library nonce generator | `hmac`, `hashlib`, and `base64.urlsafe_b64encode` |
 | Rust | `aes-gcm` with the `aead` API | `OsRng` through the `aead` rand feature | `hmac`, `sha2`, and the `base64` URL-safe engine |
 | Elixir | `:crypto.crypto_one_time_aead/6` with `:aes_256_gcm` | `:crypto.strong_rand_bytes/1` | `:crypto.mac/4` and `Base.url_encode64(padding: false)` |

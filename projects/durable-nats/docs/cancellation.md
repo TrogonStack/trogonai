@@ -227,6 +227,16 @@ cancellation interpretation, so the retained completed outcome stays visible.
 This is deliberate: a canceled promise does not prove that an external effect
 did not happen.
 
+## Protected origins
+
+The cancel reason `code` and `detail`, `requester`, the acknowledgement
+`effect.evidence`, and reconcile `evidence` are clear operator metadata in
+every origin. The engine stores them in the cancellation record and returns
+them from `cancel.get` and `run.inspect` without decryption, so an SDK does
+not refuse `cancel.request`, `cancel.ack`, or `cancel.reconcile` in a
+[protected origin](payload-protection.md). Applications must not put
+application data in these fields.
+
 ## Retention
 
 Cancellation records and their acknowledgement and reconciliation evidence
