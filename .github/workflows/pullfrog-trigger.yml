@@ -12,7 +12,9 @@ name: Pullfrog trigger
 # is on main. Whatever a pull request changes here, the review still runs
 # pullfrog.yml from main, and anyone who can push a branch to this repository
 # can already dispatch it by hand. Forks are skipped: their runs get a read-only
-# token, and their authors have no write access here.
+# token, and their authors have no write access here. Release-please branches
+# are skipped too: release-please force-pushes them on every merge to main, and
+# reviewing its generated changelog and version bumps only spends runner time.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -24,6 +26,7 @@ jobs:
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository
       && !github.event.pull_request.draft
+      && !startsWith(github.event.pull_request.head.ref, 'release-please--')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
