@@ -109,6 +109,7 @@ impl TlsJetStreamCluster {
                 "authorization": {"users": authorization},
                 "cluster": {
                     "name": network, "listen": "0.0.0.0:6222", "routes": routes,
+                    "no_advertise": true,
                     "tls": {
                         "cert_file": "/tls/route.pem", "key_file": "/tls/route.key",
                         "ca_file": "/tls/route-ca.pem", "verify": true, "min_version": "1.3"

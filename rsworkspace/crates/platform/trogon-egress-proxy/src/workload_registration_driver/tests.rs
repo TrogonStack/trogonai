@@ -225,6 +225,7 @@ impl Relay {
         admin.flush().await.unwrap();
         let fault = Arc::new(Mutex::new(Fault::Pass));
         let selected = Arc::clone(&fault);
+        let probe = reader;
         let reader = reader.clone();
         let stream = format!("KV_{}", config.registration_bucket());
         let task = tokio::spawn(async move {
@@ -270,6 +271,14 @@ impl Relay {
                     .unwrap();
             }
         });
+        // The relay and the reader can sit on different cluster nodes, so the subscription takes a moment to reach the reader.
+        tokio::time::timeout(WAIT, async {
+            while probe.request(format!("{RELAY}.INFO"), "".into()).await.is_err() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("relay reachable from the reader");
         Self { fault, task }
     }
 
