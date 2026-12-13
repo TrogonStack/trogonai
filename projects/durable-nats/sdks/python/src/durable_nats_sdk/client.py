@@ -43,6 +43,7 @@ from durable_nats_sdk.compensation import (
 from durable_nats_sdk.connect_network import DEFAULT_CONNECT_BODY_LIMIT
 from durable_nats_sdk.durable import is_interrupted
 from durable_nats_sdk.errors import (
+    CompensationError,
     EffectInterruptedError,
     ResultWaitTimeoutError,
     compensation_error_from_reply,
@@ -598,6 +599,8 @@ class Promises:
         try:
             resp = await self._network.send(env)
         except ServerError as exc:
+            if isinstance(exc, CompensationError):
+                raise
             mapped = compensation_error_from_reply(
                 exc.status, "promise.settle", exc.data
             )
@@ -614,6 +617,8 @@ class Promises:
         try:
             resp = await self._network.send(env)
         except ServerError as exc:
+            if isinstance(exc, CompensationError):
+                raise
             mapped = compensation_error_from_reply(
                 exc.status, "promise.settle", exc.data
             )

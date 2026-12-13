@@ -2383,7 +2383,12 @@ class Worker:
             return
         if engine.settled_by_compensation:
             if run is not None:
-                status = getattr(result, "status", None)
+                retained = engine.compensation_record
+                status = (
+                    retained.outcome
+                    if retained is not None
+                    else getattr(result, "status", None)
+                )
                 run.outcome = (
                     HandlerOutcome.COMPLETED
                     if status == "completed"

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -38,6 +38,9 @@ COMPENSATION_WAIT_REASON_MAX_BYTES = 1024
 COMPENSATION_EVIDENCE_MAX_BYTES = 2048
 COMPENSATION_MAX_ALLOWED_RESOLUTIONS = 16
 COMPENSATION_RESOLUTION_MAX_BYTES = 64
+COMPENSATION_MAX_ORDER = 4_294_967_295
+
+DEFAULT_ALLOWED_RESOLUTIONS = ("mark_completed", "mark_failed", "retry")
 
 COMPENSATION_UNKNOWN_HEADER = "workflow:compensation-outcome"
 COMPENSATION_UNKNOWN_EVIDENCE_HEADER = "workflow:compensation-evidence"
@@ -457,6 +460,8 @@ def validate_compensation_action_input(
             raise TypeError("order must be a non-negative integer")
         if action.order < 0:
             raise ValueError("order must be a non-negative integer")
+        if action.order > COMPENSATION_MAX_ORDER:
+            raise ValueError(f"order must be at most {COMPENSATION_MAX_ORDER}")
     if action.group is not None:
         _validate_text(
             "group",
@@ -578,17 +583,25 @@ def compensation_run_result(result: CompensationResult) -> CompensationRunResult
         and intervention.status == "resolved"
         and intervention.resolution is not None
     ):
+        action = next(
+            (
+                candidate
+                for candidate in record.actions
+                if candidate.action_id == intervention.action_id
+            ),
+            None,
+        )
+        recorded_outcome = None
+        if action is not None:
+            if action.outcome in ("completed", "failed"):
+                recorded_outcome = action.outcome
+            elif action.state in ("completed", "failed"):
+                recorded_outcome = action.state
         resolved = CompensationResolutionView(
             action_id=intervention.action_id,
             resolution=intervention.resolution,
             evidence=intervention.resolution_evidence,
-            action_outcome=(
-                "completed"
-                if intervention.resolution == "mark_completed"
-                else "failed"
-                if intervention.resolution == "mark_failed"
-                else None
-            ),
+            action_outcome=recorded_outcome,
             resolved_at=intervention.resolved_at,
         )
     return CompensationRunResult(
@@ -618,7 +631,9 @@ class CompensationPlan:
     def from_actions(
         cls, actions: list[CompensationActionDefinition]
     ) -> CompensationPlan:
-        return cls(tuple(actions))
+        return cls(
+            tuple(replace(action, kwargs=dict(action.kwargs)) for action in actions)
+        )
 
     def add(
         self,
@@ -639,7 +654,7 @@ class CompensationPlan:
         fn_name: str | None = None,
     ) -> CompensationPlan:
         if isinstance(action_key, CompensationActionDefinition):
-            definition = action_key
+            definition = replace(action_key, kwargs=dict(action_key.kwargs))
         else:
             if target_child_id is None or run is None:
                 raise TypeError("action key, target child id, and run are required")
@@ -680,7 +695,7 @@ class CompensationPlan:
                 target_child_id=action.target_child_id,
                 run=action.run,
                 args=action.args,
-                kwargs=action.kwargs,
+                kwargs=dict(action.kwargs),
                 order=action.order,
                 group=group,
                 allowed_resolutions=action.allowed_resolutions,
@@ -822,9 +837,18 @@ class Compensations:
         try:
             return await self._network.send(envelope)
         except ServerError as exc:
-            if isinstance(exc, CompensationError):
+            typed = isinstance(exc, CompensationError)
+            if typed and (
+                exc.record is not None
+                or kind == "compensation.get"
+                or exc.code == "not_found"
+            ):
                 raise
-            mapped = compensation_error_from_reply(exc.status, kind, exc.data)
+            mapped = (
+                exc
+                if typed
+                else compensation_error_from_reply(exc.status, kind, exc.data)
+            )
             if mapped is None:
                 raise
             if (
@@ -858,6 +882,11 @@ class Compensations:
             else CompensationActionInput.model_validate(action)
             for action in actions
         ]
+        if not checked_actions:
+            raise ValueError(
+                "compensation plan requires at least one action; with "
+                "nothing to undo, raise the original failure instead"
+            )
         validate_compensation_actions(checked_actions)
         checked_failure = _validate_failure(original_failure, "originalFailure")
         data = {
@@ -992,7 +1021,12 @@ class Compensations:
             if external_wait_id is not None
             else None
         )
-        validate_allowed_resolutions(allowed_resolutions)
+        effective_resolutions = (
+            list(DEFAULT_ALLOWED_RESOLUTIONS)
+            if allowed_resolutions is None
+            else list(allowed_resolutions)
+        )
+        validate_allowed_resolutions(effective_resolutions)
         data: dict[str, Any] = {
             "id": id,
             "pid": _validate_text("pid", pid, maximum=256, allow_empty=False),
@@ -1002,8 +1036,7 @@ class Compensations:
         }
         if checked_evidence is not None:
             data["evidence"] = checked_evidence
-        if allowed_resolutions is not None:
-            data["allowedResolutions"] = list(allowed_resolutions)
+        data["allowedResolutions"] = effective_resolutions
         if checked_wait_id is not None:
             data["externalWaitId"] = checked_wait_id
         response = await self._send("compensation.intervention_open", data, id)
@@ -1058,6 +1091,16 @@ class Compensations:
         intervention = result.record.intervention
         if intervention is None:
             raise TypeError("compensation response has no intervention")
+        retained = [
+            candidate
+            for candidate in result.record.interventions
+            if candidate.action_id == action_id
+            and candidate.status == "resolved"
+            and candidate.resolution == checked_resolution
+            and (candidate.resolution_evidence or None) == (checked_evidence or None)
+        ]
+        if retained:
+            intervention = retained[-1]
         return CompensationResolutionResult(
             compensation=result.record,
             promise=result.promise,
@@ -1083,12 +1126,14 @@ __all__ = [
     "COMPENSATION_GROUP_MAX_BYTES",
     "COMPENSATION_MAX_ACTIONS",
     "COMPENSATION_MAX_ALLOWED_RESOLUTIONS",
+    "COMPENSATION_MAX_ORDER",
     "COMPENSATION_RECORD_VERSION",
     "COMPENSATION_RESOLUTION_MAX_BYTES",
     "COMPENSATION_TARGET_CHILD_ID_MAX_BYTES",
     "COMPENSATION_UNKNOWN_EVIDENCE_HEADER",
     "COMPENSATION_UNKNOWN_HEADER",
     "COMPENSATION_WAIT_REASON_MAX_BYTES",
+    "DEFAULT_ALLOWED_RESOLUTIONS",
     "RUN_COMPENSATION_CAPABILITY",
     "CompensationAction",
     "CompensationActionDefinition",

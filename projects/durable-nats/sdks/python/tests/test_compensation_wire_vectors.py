@@ -254,6 +254,15 @@ class CompensationVectorNetwork(Network):
         raw_actions = data.get("actions")
         if not isinstance(raw_actions, list):
             self._fail(kind, 400, {"code": "invalid_argument", "message": "actions"})
+        if not raw_actions:
+            self._fail(
+                kind,
+                400,
+                {
+                    "code": "invalid_compensation_plan",
+                    "message": "empty plan",
+                },
+            )
         seen: set[str] = set()
         actions: list[dict[str, Any]] = []
         for index, raw in enumerate(raw_actions):
@@ -422,6 +431,7 @@ class CompensationVectorNetwork(Network):
         if outcome is None:
             action["state"] = "in_progress"
             wait_id = data.get("externalWaitId")
+            action["externalWaitId"] = wait_id if isinstance(wait_id, str) else None
             if isinstance(wait_id, str):
                 record["externalWaitId"] = wait_id
             wait_reason = data.get("waitReason")
@@ -736,8 +746,9 @@ async def _drive(network: Network, vector: dict[str, Any]) -> None:
             if "compensation" in expected:
                 assert error.data["compensation"] is not None
             continue
-        assert expected_status == 200, (
-            f"{vector['id']} {step['kind']}: expected {expected_status}, got 200"
+        assert response.head.status == expected_status, (
+            f"{vector['id']} {step['kind']}: expected {expected_status}, "
+            f"got {response.head.status}"
         )
         data = response.data
         record = data.get("compensation")
@@ -787,6 +798,11 @@ async def _drive(network: Network, vector: dict[str, Any]) -> None:
             assert record["blockingActionId"] == expected["blockingActionId"]
         if "externalWaitId" in expected:
             assert record["externalWaitId"] == expected["externalWaitId"]
+        if "actionExternalWaitId" in expected:
+            assert (
+                record["actions"][0]["externalWaitId"]
+                == expected["actionExternalWaitId"]
+            )
         if "reasonKind" in expected:
             assert data["reason"]["kind"] == expected["reasonKind"]
         if "reasonWaitId" in expected:
