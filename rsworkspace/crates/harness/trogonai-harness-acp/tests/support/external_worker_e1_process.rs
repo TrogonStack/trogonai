@@ -526,3 +526,20 @@ pub fn callback_helper() {
         }
     }
 }
+
+/// Asserts the recovery note rides beside the tool result as its own user
+/// message (#2650), not inside the result.
+pub fn assert_note_follows_result(messages: &[trogonai_harness_types::chat::Message], note: &str) {
+    use trogonai_harness_types::chat::Message;
+    let result_at = messages
+        .iter()
+        .position(|message| matches!(message, Message::ToolResult { .. }))
+        .expect("the result is sent");
+    assert!(
+        matches!(
+            messages.get(result_at + 1),
+            Some(Message::User { content, .. }) if content == note
+        ),
+        "the recovery note rides beside the result as its own user message"
+    );
+}
