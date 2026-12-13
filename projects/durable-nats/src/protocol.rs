@@ -1005,6 +1005,7 @@ pub const COMPENSATION_MAX_ALLOWED_RESOLUTIONS: usize = 16;
 pub const COMPENSATION_NOT_FOUND_CODE: &str = "not_found";
 pub const COMPENSATION_UNSUPPORTED_VERSION_CODE: &str = "unsupported_compensation_version";
 pub const COMPENSATION_PLAN_CONFLICT_CODE: &str = "compensation_plan_conflict";
+pub const COMPENSATION_INVALID_PLAN_CODE: &str = "invalid_compensation_plan";
 pub const COMPENSATION_ACTION_CONFLICT_CODE: &str = "compensation_action_outcome_conflict";
 pub const COMPENSATION_ACTION_NOT_FOUND_CODE: &str = "compensation_action_not_found";
 pub const COMPENSATION_OPEN_CODE: &str = "compensation_open";

@@ -57,6 +57,9 @@ message CompensationAction {
   bool started = 11;
   repeated CompensationActionReport reports = 12;
   optional int64 reported_at = 13;
+  optional string external_wait_id = 14;
+  optional string wait_reason = 15;
+  repeated string allowed_resolutions = 16;
 }
 
 message NeedsIntervention {
@@ -95,6 +98,7 @@ message CompensationRecord {
   optional int64 terminal_at = 14;
   string root_state = 15;
   optional int64 settled_at = 16;
+  repeated NeedsIntervention interventions = 17;
 }
 
 message CompensationServiceBeginRequest {

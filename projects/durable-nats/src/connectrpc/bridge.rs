@@ -397,6 +397,9 @@ fn compensation_action_to_proto(
             .map(compensation_action_report_to_proto)
             .collect(),
         reported_at: action.reported_at,
+        external_wait_id: action.external_wait_id.clone(),
+        wait_reason: action.wait_reason.clone(),
+        allowed_resolutions: action.allowed_resolutions.clone(),
         ..Default::default()
     }
 }
@@ -424,6 +427,16 @@ fn needs_intervention_to_proto(
 pub(crate) fn compensation_to_proto(
     record: &crate::store::CompensationRecord,
 ) -> ProtoCompensationRecord {
+    let mut interventions: Vec<ProtoNeedsIntervention> = record
+        .interventions
+        .iter()
+        .map(needs_intervention_to_proto)
+        .collect();
+    if interventions.is_empty() {
+        if let Some(intervention) = record.intervention.as_ref() {
+            interventions.push(needs_intervention_to_proto(intervention));
+        }
+    }
     ProtoCompensationRecord {
         version: record.version,
         id: record.id.clone(),
@@ -452,6 +465,7 @@ pub(crate) fn compensation_to_proto(
         terminal_at: record.terminal_at,
         root_state: record.root_state.clone(),
         settled_at: record.settled_at,
+        interventions,
         ..Default::default()
     }
 }

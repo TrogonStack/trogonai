@@ -56,7 +56,9 @@ Each action in `actions` declares:
 The SDK derives `actionId` from the run id, the compensated child id, and an
 application action key. It must not include attempt, lease, or worker
 identity. The engine validates uniqueness and stores the id exactly as
-supplied.
+supplied. Duplicate ids within one plan are invalid input and return 400
+`invalid_compensation_plan`. A different plan for a run that already has a
+record returns 409 `compensation_plan_conflict`.
 
 For each action the engine derives a reserved compensation child id from the
 run id and action id:
@@ -80,8 +82,10 @@ serialize, or parallelize actions; the SDK owns execution.
 
 `outcome` is `completed`, `failed`, or `unknown`. Omit it to report that the
 action started or suspended without a terminal outcome. A suspension may
-carry `externalWaitId` and `waitReason`; the record then names the blocking
-action and wait for inspection.
+carry `externalWaitId` and `waitReason`; the wait is stored on that action.
+Another action's progress or completion does not clear it. A later
+no-outcome report without `externalWaitId` clears that action's wait and
+returns it to progress.
 
 Each terminal report appends an immutable report entry and updates the
 current action outcome. `failure` is `{childId, value}` and `evidence` is a
@@ -92,10 +96,13 @@ A settled action outcome is idempotent by action id and outcome:
 
 | Retry | Result |
 | --- | --- |
-| Same action id and same outcome | 200 with the retained record. The first report is not appended twice. |
-| Same action id and different outcome | 409 `compensation_action_outcome_conflict` with the retained record. |
+| Same action id and same outcome | 200 with the retained record, including on terminal and interrupted records. The first report is not appended twice. |
+| Same action id and different outcome on a live record | 409 `compensation_action_outcome_conflict` with the retained record. |
+| Same action id and different outcome on a terminal or interrupted record | 409 `compensation_closed` with the retained record. |
 | New outcome from a stale pid or lease version | 409 `lease_holder_mismatch`. |
 | New outcome after the record became terminal or interrupted | 409 `compensation_closed`. |
+| Authorized `unknown` action, then a definite worker outcome | 200. The worker outcome settles the action once. |
+| Authorized `unknown` action, then another `unknown` report | 200. The action stays `unknown` and a fresh intervention opens. |
 
 An idempotent replay does not require a live lease because it performs no
 mutation. A new outcome does. Leased writes always check the current task
@@ -104,7 +111,9 @@ attempts and lease versions.
 
 ### Interventions and resolution
 
-`needs_intervention` contains the action id, failure, evidence, allowed
+`intervention` is the current or most recent structured intervention.
+`interventions` retains every intervention in order, including resolved
+ones. An intervention contains the action id, failure, evidence, allowed
 resolutions, optional external wait id, status, and resolution fields. An
 action report can supply `allowedResolutions`. When it does not, the engine
 uses `mark_completed`, `mark_failed`, and `retry`.
@@ -114,21 +123,78 @@ identity is the action id plus failure, evidence, allowed resolutions, and
 external wait id. A retry with the same intent returns the retained record;
 a different intent returns 409 `intervention_conflict`.
 
-`compensation.resolve` is an operator operation, not a leased write. It is
-idempotent by action id, resolution, evidence, and optional action outcome.
-A different resolution returns 409 `resolution_conflict` with the retained
-record. The resolution must appear in `allowedResolutions`, or the operation
-returns 400 `invalid_resolution`.
+`compensation.resolve` is an operator operation, not a leased write. Its
+identity is the action id, resolution, evidence, and optional action outcome.
+The engine checks that identity against every retained intervention before
+any phase refusal. A replay of any earlier resolution returns the current
+record unchanged in every phase, including `completed`, `interrupted`, and
+`compensation_failed`. Resolving a later intervention for the same action
+needs a different resolution, usually different evidence. A non-replay
+resolution for an already-resolved intervention returns 409
+`resolution_conflict` with the retained record. A non-replay resolution on a
+`completed` or `interrupted` record returns 409 `compensation_closed`.
+
+`actionOutcome: "unknown"` is never a valid resolution. It returns 400
+`invalid_resolution` in every phase, before any record-state refusal. Any
+other resolution must appear in `allowedResolutions`, or the operation
+returns 400 `invalid_resolution`, except for the terminal acknowledgment
+labels described below.
 
 For an unknown action, the operator may supply `actionOutcome` as
-`completed`, `failed`, or `unknown`. The engine appends that outcome, keeps
-the earlier reports, and recomputes the aggregate. Without an action
-outcome, resolution records the operator decision but does not change the
-action outcome. A settled `completed` or `failed` action outcome is not
-rewritten: a different `actionOutcome` returns 409 `resolution_conflict` and
-the intervention stays open. The engine never interprets a resolution as
-permission to execute provider work. In particular, `retry` is a label for
-the caller and does not schedule or re-execute an action.
+`completed` or `failed`. The engine appends that outcome, keeps the earlier
+reports, and recomputes the aggregate. Without an action outcome, the action
+stays `unknown` and the resolution authorizes the worker to settle it. One
+later worker report with a definite `completed` or `failed` outcome is
+accepted for that action while the record remains open. Another `unknown`
+report opens a fresh intervention. A settled `completed` or `failed` action
+outcome is not rewritten: a different `actionOutcome` returns 409
+`resolution_conflict` and the intervention stays open. The engine never
+interprets a resolution as permission to execute provider work. In
+particular, `retry` is a label for the caller and does not schedule or
+re-execute an action.
+
+A non-replay `compensation.resolve` refuses `completed` and `interrupted`
+records with 409 `compensation_closed`. A `compensation_failed` record is
+different: its open intervention is an operator acknowledgment step. The
+operator acknowledges the terminal failure without reopening the record,
+changing a settled action outcome, or changing the root settlement. Every
+open intervention on such a record has at least one accepted
+acknowledgment: a failed action accepts `mark_failed`, a completed action
+accepts `mark_completed`, and an `unknown` or `in_progress` action accepts
+`mark_failed` or `mark_completed` with the matching `actionOutcome`, even
+when `allowedResolutions` does not list the mark label.
+
+On a `compensation_failed` record:
+
+- A non-replay `retry` always returns 409 `compensation_closed`, even when it
+  is allowed.
+- When the intervention action is settled (`failed` or `completed`), the
+  matching `mark_failed` or `mark_completed` acknowledges it even when
+  `allowedResolutions` does not list that label. Any other resolution must be
+  allowed, including caller-defined labels. `actionOutcome` is optional and
+  must match the settled outcome. `mark_completed` on a failed action,
+  `mark_failed` on a completed action, or a different `actionOutcome` returns
+  409 `resolution_conflict`.
+- When the intervention action is unsettled (`unknown` or `in_progress`),
+  `mark_failed` or `mark_completed` requires the matching `actionOutcome` of
+  `failed` or `completed`, and is accepted even when `allowedResolutions` does
+  not list the label. Any other resolution must be allowed and requires a
+  definite `actionOutcome`. A missing outcome returns 409
+  `compensation_closed`; `actionOutcome: "unknown"` returns 400
+  `invalid_resolution`. A mark label with a mismatched `actionOutcome`
+  returns 409 `resolution_conflict`. The supplied outcome is recorded on the
+  action as evidence and does not change the record outcome.
+- An exact replay of any retained resolution returns 200 with the current
+  record before the closed and allowed-list checks. A non-replay resolution
+  against a resolved intervention returns 409 `resolution_conflict`, and a
+  non-replay resolution outside `allowedResolutions` returns 400
+  `invalid_resolution`, except for the terminal mark labels above.
+
+Acknowledging a terminal failure records the resolution, evidence,
+`resolvedAt`, and resolution digest on the intervention and its history. It
+does not open a fresh intervention, change the record outcome, or re-settle
+the root. Inspection reports `needs_intervention` only while that intervention
+is open; after acknowledgment it reports the terminal reason.
 
 ## Record schema
 
@@ -145,7 +211,8 @@ never silently dropped.
 | `originalFailure` | `{childId, value}` retained exactly for the root settlement. |
 | `actions` | Declared plan and per-action outcomes. |
 | `intervention` | Current structured intervention, when one exists. |
-| `blockingActionId` | Action currently blocking progress, when known. |
+| `interventions` | Ordered history of all interventions, including resolved ones. |
+| `blockingActionId` | Action currently blocking progress, when known. On `compensation_failed` with an open intervention it names the intervention's action; otherwise it names the failed action. |
 | `externalWaitId` | Optional external wait blocking the action. |
 | `waitReason` | Optional bounded reason for the wait. |
 | `intentDigest` | SHA-256 of the canonical begin intent. |
@@ -155,8 +222,9 @@ never silently dropped.
 
 Each action retains `actionId`, `targetChildId`, `compensationChildId`,
 `declarationIndex`, `order`, optional `group`, `state`, optional `outcome`,
-optional `failure`, optional `evidence`, `started`, `reports`, and
-`reportedAt`.
+optional `failure`, optional `evidence`, `started`, `reports`, `reportedAt`,
+optional `externalWaitId`, optional `waitReason`, and
+`allowedResolutions`.
 
 ### Action states
 
@@ -174,34 +242,40 @@ optional `failure`, optional `evidence`, `started`, `reports`, and
 | --- | --- | --- |
 | none | `declared` | Leased `begin` commits the plan and original failure. |
 | `declared` | `running` | An action reports started or an outcome while other actions remain open. |
-| `running` | `waiting` | The current action reports an external wait without an outcome. |
-| `waiting` | `running` | The current action reports progress without an external wait. |
-| any open phase | `needs_intervention` | An action reports `unknown`, or a caller opens an intervention. |
+| `running` | `waiting` | The in-progress actions are all waiting on external waits. |
+| `waiting` | `running` | A waiting action reports progress without a wait, or another action is in progress without a wait. |
+| any open phase | `needs_intervention` | An action reports `unknown`, or a caller opens an intervention, and the aggregate is not terminal. |
 | any open phase | `compensation_failed` | Any action reports `failed`. |
 | any open phase | `completed` | Every action is `completed`. |
-| any open phase | `interrupted` | Cancellation wins the terminal race. |
+| any open phase | `interrupted` | Cancellation or the absolute root deadline wins the terminal race. |
 | `needs_intervention` | `completed` or `compensation_failed` | Operator resolution supplies an action outcome and the aggregate becomes terminal. |
+| `needs_intervention` | `running` | Operator resolution without an action outcome authorizes the worker, leaving the action `unknown` while it settles. |
 
 The open phases are `declared`, `running`, `waiting`, and
 `needs_intervention`. `completed`, `compensation_failed`, and `interrupted`
 are terminal outcomes. A `compensation_failed` record can still carry an
-open intervention for the operator; the root settlement has already
-happened by then.
+open intervention for operator acknowledgment; the root settlement has
+already happened and resolution cannot reopen the record or rewrite an action
+outcome.
 
 ### Aggregate outcome
 
 The aggregate is `completed` only when every action is `completed`. Any
 `failed` action makes the aggregate `compensation_failed`. An `unknown`
-action does not count as completed and leaves the record in
-`needs_intervention` until an operator supplies an outcome. Successful
-actions remain visible when another action fails.
+action does not count as completed. While its intervention is open, the
+record is in `needs_intervention`; after a resolution without an action
+outcome, the record can be `running` while the action remains `unknown` and
+the authorized worker settles it. Successful actions remain visible when
+another action fails.
 
 ## Terminal visibility and root settlement
 
 Compensation does not add a promise state. While the record is open, the
-engine refuses the leased root settlement path, `task.fulfill`, with 409
-`compensation_open` and the current record. The root stays pending and
-callers continue to observe a non-terminal run.
+engine refuses every external root settlement path with 409
+`compensation_open` and the current record: leased `task.fulfill`, direct
+`promise.settle`, and a `task.fence` nested `promise.settle`. The nested
+fence refusal is carried in the inner action status and data. The root stays
+pending and callers continue to observe a non-terminal run.
 
 When the aggregate becomes `completed` or `compensation_failed`, the engine
 settles the root once through the normal settlement path as `rejected`,
@@ -210,9 +284,9 @@ authoritative in the compensation record, not in a new promise state.
 `promise.get`, `compensation.get`, and `run.inspect` expose the relevant
 views.
 
-An external `promise.settle` is not a leased write and can win independently.
-If it settles the root first, the compensation record cannot rewrite that
-settlement. This is the same terminal-race boundary as cancellation.
+An external `promise.settle` cannot settle a root while its compensation is
+open. Cancellation and the absolute root deadline are the terminal races
+that can interrupt compensation.
 
 ### Cancellation interplay
 
@@ -221,9 +295,18 @@ Cancellation keeps its existing terminal race and fencing:
 - If cancellation commits while compensation is open, the compensation
   record becomes `interrupted`. Completed and failed action outcomes are
   retained. Started but unfinished actions become `unknown`; actions never
-  started remain `not_started`. Later leased compensation writes are
-  refused. Inspection reports `reason.kind=interrupted` with unknown
-  authority and never describes a clean rollback.
+  started remain `not_started`. Later leased compensation writes and
+  non-replay resolutions are refused with 409 `compensation_closed`; an
+  exact replay of a retained resolution returns 200. Inspection reports
+  `reason.kind=interrupted` with unknown authority and never describes a
+  clean rollback.
+- If the root's absolute deadline elapses while compensation is open, the
+  root settles as `rejected_timedout` and the compensation record becomes
+  `interrupted` in the same way. Later compensation writes and non-replay
+  resolutions are refused with 409 `compensation_closed`; an exact replay of
+  a retained resolution returns 200. Inspection reports
+  `reason.kind=interrupted` with unknown authority and a timeout-specific
+  detail.
 - If compensation committed its terminal outcome first, the root is already
   `rejected`. A later cancellation records
   `winner=completed_before_cancel` and leaves the compensation outcome
@@ -249,14 +332,17 @@ the compensation phase:
 | --- | --- |
 | `waiting` | `kind=approval`, `action=settle_approval`, with `waitId`. |
 | `needs_intervention` | `kind=needs_intervention`, `action=resolve_intervention`. |
-| `compensation_failed` with open intervention | `kind=needs_intervention`, `action=resolve_intervention`. |
+| `compensation_failed` with open intervention | `kind=needs_intervention`, `action=resolve_intervention`. The intervention is an operator acknowledgment step; resolving it does not reopen the record. After acknowledgment, inspection reports the terminal reason. |
 | `interrupted` | `kind=interrupted`, `action=reconcile_effect`, `authority=unknown`. |
 | open `declared` or `running` | `kind=unknown`, `action=inspect_run`, `authority=observed`, with the blocking action in the record. |
 
 The reason's `state` is the compensation phase. When a blocking action is
 known, `childId` names its target child and `function` carries the reserved
-compensation child id. The compensation record remains the authoritative
-source for action outcomes.
+compensation child id. On `compensation_failed` with an open intervention,
+`blockingActionId` names the intervention's action and `childId` names that
+action's target child. Once no intervention is open, they name the failed
+action. The compensation record remains the authoritative source for action
+outcomes.
 
 ## Retention and authority
 
@@ -313,6 +399,6 @@ status and Connect error code, with the message form
 
 | Engine status | Connect code | Compensation refusals |
 | --- | --- | --- |
-| 400 | `invalid_argument` | `unsupported_compensation_version`, `invalid_resolution`, malformed input, bound violations |
+| 400 | `invalid_argument` | `unsupported_compensation_version`, `invalid_compensation_plan`, `invalid_resolution`, malformed input, bound violations |
 | 404 | `not_found` | `not_found`, `compensation_action_not_found` |
 | 409 | `already_exists` | `compensation_plan_conflict`, `compensation_action_outcome_conflict`, `compensation_open`, `compensation_closed`, `intervention_conflict`, `resolution_conflict`, `run_not_pending`, `lease_holder_mismatch`, `not_acquired` |

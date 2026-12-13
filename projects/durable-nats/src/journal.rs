@@ -803,12 +803,19 @@ pub fn inspect_state(
                 .find(|action| &action.action_id == action_id)
         });
         let mut reason = match record.phase.as_str() {
-            crate::compensation::PHASE_INTERRUPTED => InspectionReason::new(
-                ReasonKind::Interrupted,
-                ReasonAction::ReconcileEffect,
-                ReasonAuthority::Unknown,
-                "Cancellation interrupted compensation before every action reached a terminal outcome. Do not treat this run as cleanly rolled back.",
-            ),
+            crate::compensation::PHASE_INTERRUPTED => {
+                let detail = if root.state == "rejected_timedout" {
+                    "The root deadline elapsed and the run timed out before compensation finished. Do not treat this run as cleanly rolled back."
+                } else {
+                    "Cancellation interrupted compensation before every action reached a terminal outcome. Do not treat this run as cleanly rolled back."
+                };
+                InspectionReason::new(
+                    ReasonKind::Interrupted,
+                    ReasonAction::ReconcileEffect,
+                    ReasonAuthority::Unknown,
+                    detail,
+                )
+            }
             crate::compensation::PHASE_NEEDS_INTERVENTION => InspectionReason::new(
                 ReasonKind::NeedsIntervention,
                 ReasonAction::ResolveIntervention,

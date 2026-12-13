@@ -1272,6 +1272,13 @@ pub fn handle_task_fence(
                     crate::promises::apply_promise_settle(state, settle_action, now);
                 action_status = status;
                 action_promise_id = pid;
+                if status == 409 {
+                    if let Some(record) = crate::compensation::open_record(state, &settle_action.id)
+                    {
+                        action_failure =
+                            Some(crate::compensation::root_settlement_refusal_data(&record));
+                    }
+                }
             }
         }
         _ => {}

@@ -105,6 +105,7 @@ pub fn apply_timeouts(state: &mut OriginState, now: i64) {
         // The settlement is backdated to the expiry instant, but downstream
         // resume arming must use the real clock.
         settle_promise(state, &id.clone(), &new_state, value, timeout_at, now);
+        crate::compensation::interrupt_for_timeout(state, &id, timeout_at, now);
     }
 }
 
@@ -613,6 +614,9 @@ pub fn apply_promise_settle(
     {
         return (200, Some(data.id.clone()));
     }
+    if crate::compensation::open_record(state, &data.id).is_some() {
+        return (409, Some(data.id.clone()));
+    }
     settle_promise(state, &data.id, &data.state, data.value.clone(), now, now);
     (200, Some(data.id.clone()))
 }
@@ -674,6 +678,16 @@ pub fn handle_promise_settle(
     let (status, promise_id) = apply_promise_settle(state, data, now);
     if status == 404 {
         return crate::protocol::response("promise.settle", &head.corr_id, 404, "not found");
+    }
+    if status == 409 {
+        if let Some(record) = crate::compensation::open_record(state, &data.id) {
+            return crate::compensation::root_settlement_refusal(
+                "promise.settle",
+                &head.corr_id,
+                &record,
+            );
+        }
+        return crate::protocol::response("promise.settle", &head.corr_id, 409, "conflict");
     }
     let p = state.promises[promise_id.as_ref().unwrap()].to_promise();
     crate::protocol::response(

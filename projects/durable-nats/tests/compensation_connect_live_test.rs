@@ -342,3 +342,107 @@ async fn compensation_round_trip_over_connect_and_nats() -> anyhow::Result<()> {
     let _ = tokio::time::timeout(Duration::from_secs(5), http_task).await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires Docker"]
+async fn compensation_begin_requires_original_failure_on_both_transports() -> anyhow::Result<()> {
+    let container = GenericImage::new("nats", "2.14.6")
+        .with_exposed_port(4222.tcp())
+        .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
+        .with_cmd(["-js"])
+        .start()
+        .await?;
+    let port = container.get_host_port_ipv4(4222).await?;
+    let nats_url = format!("nats://127.0.0.1:{port}");
+    let nc = async_nats::connect(&nats_url).await?;
+    let js = async_nats::jetstream::new(nc.clone());
+    durable_nats::stream::ensure_stream(&js, 1).await?;
+    let kv = durable_nats::stream::ensure_kv(&js).await?;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let http_addr = listener.local_addr()?;
+    drop(listener);
+
+    let (shutdown_tx, shutdown_rx) = watch::channel(true);
+    let (nats_ready_tx, nats_ready_rx) = oneshot::channel();
+    let (http_ready_tx, http_ready_rx) = oneshot::channel();
+
+    let nats_task = tokio::spawn(durable_nats::server::serve_with_debug_flag(
+        shutdown_rx.clone(),
+        nc.clone(),
+        js.clone(),
+        nats_url,
+        durable_nats::protocol::TASK_RETRY_TTL,
+        1,
+        vec![],
+        false,
+        durable_nats::debug::DebugMode::default(),
+        Some(nats_ready_tx),
+    ));
+    let http_task = tokio::spawn(durable_nats::connectrpc::serve_connectrpc_with_debug_flag(
+        http_addr,
+        nc.clone(),
+        js,
+        kv,
+        shutdown_rx,
+        durable_nats::debug::DebugMode::default(),
+        durable_nats::protocol::TASK_RETRY_TTL,
+        Some(http_ready_tx),
+    ));
+
+    tokio::time::timeout(Duration::from_secs(10), nats_ready_rx).await??;
+    tokio::time::timeout(Duration::from_secs(10), http_ready_rx).await??;
+
+    let base = format!("http://{http_addr}");
+    let client = reqwest::Client::new();
+    let origin = "compensation-begin-validation";
+    let version = create_and_acquire(&client, &base, origin, "run-1").await;
+    let actions = json!([{"actionId": "release", "targetChildId": "run-1/reserve"}]);
+
+    let nats = nats_call(
+        &nc,
+        origin,
+        "compensation.begin",
+        json!({
+            "id": "run-1",
+            "pid": "worker-a",
+            "version": version,
+            "recordVersion": 1,
+            "actions": actions,
+        }),
+    )
+    .await?;
+    assert_eq!(nats["head"]["status"], 400, "{nats}");
+
+    let (status, body) = post(
+        &client,
+        &base,
+        "CompensationService",
+        "Begin",
+        json!({
+            "origin": origin,
+            "id": "run-1",
+            "pid": "worker-a",
+            "version": version,
+            "recordVersion": 1,
+            "actions": actions,
+        }),
+    )
+    .await;
+    assert_eq!(status, 400, "{body}");
+
+    let (status, body) = post(
+        &client,
+        &base,
+        "CompensationService",
+        "Get",
+        json!({"origin": origin, "id": "run-1"}),
+    )
+    .await;
+    assert_eq!(status, 404, "{body}");
+
+    let _ = shutdown_tx.send(false);
+    let _ = tokio::time::timeout(Duration::from_secs(5), nats_task).await;
+    let _ = tokio::time::timeout(Duration::from_secs(5), http_task).await;
+    Ok(())
+}

@@ -1550,7 +1550,12 @@ impl CompensationService for CompensationServiceImpl {
             .original_failure
             .into_option()
             .map(|failure| compensation_failure_json(failure.child_id, failure.value.into_option()))
-            .unwrap_or_else(|| compensation_failure_json(None, None));
+            .ok_or_else(|| {
+                ConnectError::new(
+                    ErrorCode::InvalidArgument,
+                    "originalFailure required".to_owned(),
+                )
+            })?;
         let data = serde_json::json!({
             "id": req.id,
             "pid": req.pid,

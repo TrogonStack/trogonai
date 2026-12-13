@@ -552,6 +552,12 @@ pub struct CompensationActionRecord {
     pub reports: Vec<CompensationActionReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reported_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_wait_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_resolutions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -597,6 +603,8 @@ pub struct CompensationRecord {
     pub actions: Vec<CompensationActionRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intervention: Option<NeedsIntervention>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interventions: Vec<NeedsIntervention>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocking_action_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

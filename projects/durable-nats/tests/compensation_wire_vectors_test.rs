@@ -112,6 +112,20 @@ fn check_expectation(state: &OriginState, response: &Json, expected: &Json) {
                     "{response}"
                 )
             }
+            "actionExternalWaitId" => {
+                assert_eq!(
+                    compensation(response)["actions"][0]["externalWaitId"],
+                    *wanted,
+                    "{response}"
+                )
+            }
+            "interventionCount" => assert_eq!(
+                compensation(response)["interventions"]
+                    .as_array()
+                    .map_or(0, Vec::len),
+                wanted.as_u64().unwrap() as usize,
+                "{response}"
+            ),
             "interventionStatus" => assert_eq!(
                 compensation(response)["intervention"]["status"],
                 *wanted,
@@ -187,9 +201,11 @@ fn compensation_vectors_cover_the_acceptance_surface() {
     for id in [
         "begin-declares-plan-and-reserved-child",
         "begin-retries-and-plan-conflict",
+        "duplicate-action-ids-are-invalid-plan",
         "action-completion-settles-root-once",
         "settled-action-replays-across-lease-version",
         "permanent-failure-opens-intervention",
+        "terminal-unknown-intervention-acknowledgment",
         "wait-blocks-root-settlement",
         "unknown-outcome-requires-resolution",
         "cancellation-interrupts-open-compensation",

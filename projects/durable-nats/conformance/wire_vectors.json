@@ -2098,6 +2098,65 @@
       ]
     },
     {
+      "id": "duplicate-action-ids-are-invalid-plan",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": {
+              "workflow:target": "nats://workers"
+            }
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "task.acquire",
+          "data": {
+            "id": "vec-run",
+            "version": 0,
+            "pid": "worker-a",
+            "ttl": 60000
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.begin",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "recordVersion": 1,
+            "originalFailure": {
+              "value": {
+                "data": "YmlsbGluZw=="
+              }
+            },
+            "actions": [
+              {
+                "actionId": "release",
+                "targetChildId": "vec-run/reserve"
+              },
+              {
+                "actionId": "release",
+                "targetChildId": "vec-run/other"
+              }
+            ]
+          },
+          "expect": {
+            "status": 400,
+            "code": "invalid_compensation_plan"
+          }
+        }
+      ]
+    },
+    {
       "id": "action-completion-settles-root-once",
       "steps": [
         {
@@ -2422,6 +2481,7 @@
             "outcome": "compensation_failed",
             "interventionStatus": "open",
             "interventionAction": "release",
+            "interventionCount": 1,
             "allowedResolutions": [
               "retry",
               "mark_failed",
@@ -2441,9 +2501,23 @@
           },
           "expect": {
             "status": 200,
+            "phase": "compensation_failed",
+            "outcome": "compensation_failed",
             "interventionStatus": "resolved",
+            "interventionCount": 1,
             "resolution": "mark_failed",
+            "actionOutcome": "failed",
             "rootPromiseState": "rejected"
+          }
+        },
+        {
+          "kind": "run.inspect",
+          "data": {
+            "id": "vec-run"
+          },
+          "expect": {
+            "status": 200,
+            "reasonKind": "terminal"
           }
         },
         {
@@ -2455,7 +2529,381 @@
           },
           "expect": {
             "status": 409,
-            "code": "resolution_conflict"
+            "code": "compensation_closed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "terminal-unknown-intervention-acknowledgment",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": {
+              "workflow:target": "nats://workers"
+            }
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "task.acquire",
+          "data": {
+            "id": "vec-run",
+            "version": 0,
+            "pid": "worker-a",
+            "ttl": 60000
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.begin",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "recordVersion": 1,
+            "originalFailure": {
+              "value": {}
+            },
+            "actions": [
+              {
+                "actionId": "refund",
+                "targetChildId": "vec-run/charge"
+              },
+              {
+                "actionId": "release",
+                "targetChildId": "vec-run/reserve"
+              }
+            ]
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.action_report",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "actionId": "refund",
+            "outcome": "unknown",
+            "allowedResolutions": [
+              "mark_failed",
+              "mark_completed"
+            ]
+          },
+          "expect": {
+            "status": 200,
+            "phase": "needs_intervention",
+            "interventionStatus": "open",
+            "interventionAction": "refund"
+          }
+        },
+        {
+          "kind": "compensation.action_report",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "actionId": "release",
+            "outcome": "failed",
+            "failure": {
+              "value": {
+                "data": "cmVsZWFzZQ=="
+              }
+            }
+          },
+          "expect": {
+            "status": 200,
+            "phase": "compensation_failed",
+            "outcome": "compensation_failed",
+            "interventionStatus": "open",
+            "interventionCount": 1,
+            "actionState": "unknown",
+            "secondActionState": "failed"
+          }
+        },
+        {
+          "kind": "compensation.resolve",
+          "data": {
+            "id": "vec-run",
+            "actionId": "refund",
+            "resolution": "mark_failed"
+          },
+          "expect": {
+            "status": 409,
+            "code": "compensation_closed"
+          }
+        },
+        {
+          "kind": "compensation.resolve",
+          "data": {
+            "id": "vec-run",
+            "actionId": "refund",
+            "resolution": "mark_completed",
+            "actionOutcome": "completed"
+          },
+          "expect": {
+            "status": 200,
+            "phase": "compensation_failed",
+            "outcome": "compensation_failed",
+            "interventionStatus": "resolved",
+            "interventionCount": 1,
+            "resolution": "mark_completed",
+            "actionState": "completed",
+            "secondActionState": "failed",
+            "rootPromiseState": "rejected"
+          }
+        },
+        {
+          "kind": "run.inspect",
+          "data": {
+            "id": "vec-run"
+          },
+          "expect": {
+            "status": 200,
+            "reasonKind": "terminal"
+          }
+        }
+      ]
+    },
+    {
+      "id": "terminal-failed-mark-acknowledgment-outside-allowed-list",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": {
+              "workflow:target": "nats://workers"
+            }
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "task.acquire",
+          "data": {
+            "id": "vec-run",
+            "version": 0,
+            "pid": "worker-a",
+            "ttl": 60000
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.begin",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "recordVersion": 1,
+            "originalFailure": {
+              "value": {}
+            },
+            "actions": [
+              {
+                "actionId": "release",
+                "targetChildId": "vec-run/reserve"
+              }
+            ]
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.action_report",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "actionId": "release",
+            "outcome": "failed",
+            "failure": {
+              "value": {
+                "data": "cmVsZWFzZQ=="
+              }
+            },
+            "allowedResolutions": [
+              "mark_completed"
+            ]
+          },
+          "expect": {
+            "status": 200,
+            "phase": "compensation_failed",
+            "outcome": "compensation_failed",
+            "interventionStatus": "open",
+            "interventionAction": "release",
+            "allowedResolutions": [
+              "mark_completed"
+            ],
+            "actionOutcome": "failed",
+            "rootPromiseState": "rejected"
+          }
+        },
+        {
+          "kind": "compensation.resolve",
+          "data": {
+            "id": "vec-run",
+            "actionId": "release",
+            "resolution": "mark_failed"
+          },
+          "expect": {
+            "status": 200,
+            "phase": "compensation_failed",
+            "outcome": "compensation_failed",
+            "interventionStatus": "resolved",
+            "interventionCount": 1,
+            "resolution": "mark_failed",
+            "actionOutcome": "failed",
+            "rootPromiseState": "rejected"
+          }
+        },
+        {
+          "kind": "run.inspect",
+          "data": {
+            "id": "vec-run"
+          },
+          "expect": {
+            "status": 200,
+            "reasonKind": "terminal"
+          }
+        }
+      ]
+    },
+    {
+      "id": "terminal-failed-unsettled-mark-acknowledgment-outside-allowed-list",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": {
+              "workflow:target": "nats://workers"
+            }
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "task.acquire",
+          "data": {
+            "id": "vec-run",
+            "version": 0,
+            "pid": "worker-a",
+            "ttl": 60000
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.begin",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "recordVersion": 1,
+            "originalFailure": {
+              "value": {}
+            },
+            "actions": [
+              {
+                "actionId": "refund",
+                "targetChildId": "vec-run/charge"
+              },
+              {
+                "actionId": "release",
+                "targetChildId": "vec-run/reserve"
+              }
+            ]
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.action_report",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "actionId": "refund",
+            "outcome": "unknown",
+            "allowedResolutions": [
+              "retry"
+            ]
+          },
+          "expect": {
+            "status": 200,
+            "phase": "needs_intervention",
+            "interventionStatus": "open",
+            "interventionAction": "refund",
+            "allowedResolutions": [
+              "retry"
+            ]
+          }
+        },
+        {
+          "kind": "compensation.action_report",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "actionId": "release",
+            "outcome": "failed",
+            "failure": {
+              "value": {
+                "data": "cmVsZWFzZQ=="
+              }
+            }
+          },
+          "expect": {
+            "status": 200,
+            "phase": "compensation_failed",
+            "outcome": "compensation_failed",
+            "interventionStatus": "open",
+            "interventionAction": "refund",
+            "actionState": "unknown",
+            "secondActionState": "failed"
+          }
+        },
+        {
+          "kind": "compensation.resolve",
+          "data": {
+            "id": "vec-run",
+            "actionId": "refund",
+            "resolution": "mark_completed",
+            "actionOutcome": "completed"
+          },
+          "expect": {
+            "status": 200,
+            "phase": "compensation_failed",
+            "outcome": "compensation_failed",
+            "interventionStatus": "resolved",
+            "interventionCount": 1,
+            "resolution": "mark_completed",
+            "actionState": "completed",
+            "secondActionState": "failed",
+            "rootPromiseState": "rejected"
           }
         }
       ]
@@ -2525,6 +2973,7 @@
             "phase": "waiting",
             "blockingActionId": "release",
             "externalWaitId": "approval-7",
+            "actionExternalWaitId": "approval-7",
             "rootPromiseState": "pending"
           }
         },
@@ -2633,6 +3082,7 @@
             "phase": "needs_intervention",
             "outcomeAbsent": true,
             "interventionStatus": "open",
+            "interventionCount": 1,
             "rootPromiseState": "pending"
           }
         },
@@ -2648,7 +3098,39 @@
             "status": 200,
             "phase": "completed",
             "outcome": "completed",
+            "interventionCount": 1,
             "rootPromiseState": "rejected"
+          }
+        },
+        {
+          "kind": "compensation.resolve",
+          "data": {
+            "id": "vec-run",
+            "actionId": "release",
+            "resolution": "mark_completed",
+            "actionOutcome": "completed"
+          },
+          "expect": {
+            "status": 200,
+            "phase": "completed",
+            "outcome": "completed",
+            "interventionStatus": "resolved",
+            "interventionCount": 1,
+            "resolution": "mark_completed",
+            "rootPromiseState": "rejected"
+          }
+        },
+        {
+          "kind": "compensation.resolve",
+          "data": {
+            "id": "vec-run",
+            "actionId": "release",
+            "resolution": "mark_failed",
+            "actionOutcome": "failed"
+          },
+          "expect": {
+            "status": 409,
+            "code": "compensation_closed"
           }
         }
       ]

@@ -124,15 +124,16 @@ begin. The complete contract, states, and limits are in
 | Mutation | Request identity and intent comparison | Evidence a caller reads | Retention | Same identity, different intent |
 | --- | --- | --- | --- | --- |
 | `compensation.begin` | Origin and run `id`. Intent is record version, original failure, action ids, target children, order, and group. | `data.compensation`, `data.promise`, or `compensation.get`. Compare `intentDigest`, `originalFailure`, and the action mapping. | Root record lifetime in origin state. | Same intent returns 200 with the first record and `created: false`. Different intent returns 409 `compensation_plan_conflict` with the first record. |
-| `compensation.action_report` | Run `id` and `actionId`. New outcomes also require the current lease `pid` and `version`. | `data.compensation.actions`, `reports`, `phase`, and `intervention`. | Root record lifetime. | Same action id and outcome returns 200 without a second report. Different outcome returns 409 `compensation_action_outcome_conflict`. Stale lease is 409 `lease_holder_mismatch`. |
+| `compensation.action_report` | Run `id` and `actionId`. New outcomes also require the current lease `pid` and `version`. | `data.compensation.actions`, `reports`, `phase`, and `intervention`. | Root record lifetime. | Same action id and outcome returns 200 without a second report, including on terminal and interrupted records. A different outcome returns 409 `compensation_action_outcome_conflict` on a live record and 409 `compensation_closed` on a terminal or interrupted record. Stale lease is 409 `lease_holder_mismatch`. |
 | `compensation.intervention_open` | Run `id`, `actionId`, failure, evidence, allowed resolutions, and external wait id. New opens require the current lease. | `data.compensation.intervention`. | Root record lifetime. | Same intent returns 200. Different intent returns 409 `intervention_conflict`. |
-| `compensation.resolve` | Run `id`, `actionId`, resolution, evidence, and optional action outcome. Operator operation, not leased. | `data.compensation.intervention.resolution`, `resolutionDigest`, action reports, and aggregate outcome. | Root record lifetime. | Same intent returns 200. Different intent returns 409 `resolution_conflict`. A resolution outside the allowed list is 400 `invalid_resolution`. |
+| `compensation.resolve` | Run `id`, `actionId`, resolution, evidence, and optional action outcome. Operator operation, not leased. | `data.compensation.intervention.resolution`, `resolutionDigest`, action reports, and aggregate outcome. | Root record lifetime. | An exact replay returns 200 in every phase because the retained history is checked first. A different intent against a resolved intervention returns 409 `resolution_conflict`; a non-replay on a `completed` or `interrupted` record returns 409 `compensation_closed`. `actionOutcome: "unknown"` is 400 `invalid_resolution`. A resolution outside the allowed list is 400 `invalid_resolution`; terminal mark acknowledgments bypass only the allowed-list check. |
 | `compensation.get` | Origin and run `id`. | `data.compensation` and `data.promise`. | Root record lifetime. | Read only. 404 means no compensation record exists. |
 
 When the aggregate reaches `completed` or `compensation_failed`, the engine
 settles the root once as `rejected` with the exact `originalFailure.value`.
 The compensation record is the authoritative outcome. While the record is
-open, leased `task.fulfill` returns 409 `compensation_open` and writes no
+open, leased `task.fulfill`, direct `promise.settle`, and a `task.fence`
+nested `promise.settle` return 409 `compensation_open` and write no
 settlement.
 
 ## Broker-internal mutations
@@ -256,15 +257,26 @@ not participate in the application reconciliation contract above.
   and action plan. Compare `intentDigest` and the reserved child mapping.
   A different plan is `compensation_plan_conflict`; read the first record.
 - `compensation.action_report`: repeat the same action id and outcome. A
-  different outcome is `compensation_action_outcome_conflict` and never
-  replaces the retained outcome. A new outcome needs the current lease;
-  an exact replay does not mutate and can be answered without one.
+  different outcome is `compensation_action_outcome_conflict` on a live
+  record and `compensation_closed` on a terminal or interrupted record. It
+  never replaces the retained outcome. A new outcome needs the current
+  lease; an exact replay does not mutate and can be answered without one.
 - `compensation.intervention_open`: repeat the same action, failure,
   evidence, allowed resolutions, and wait id. A different body is
   `intervention_conflict`.
 - `compensation.resolve`: repeat the same resolution and optional action
-  outcome. A different resolution is `resolution_conflict`. Resolution does
-  not rewrite the original failure or earlier action reports.
+  outcome. Replay is checked across the retained intervention history before
+  phase refusals, so an exact replay returns 200 in every phase. A different
+  resolution is `resolution_conflict`; a non-replay on a `completed` or
+  `interrupted` record is `compensation_closed`. `actionOutcome: "unknown"`
+  is 400 `invalid_resolution` in every phase. Resolution does not rewrite the
+  original failure or earlier action reports. A terminal
+  `compensation_failed` record accepts `mark_completed` and `mark_failed`
+  even when `allowedResolutions` does not list them; any other resolution
+  must be allowed. A non-replay `retry` is `compensation_closed`, and an
+  unsettled action needs a definite `actionOutcome`. Without
+  `actionOutcome`, an unknown action stays unknown and the next definite
+  worker report settles it once while the record remains open.
 - `compensation.get`: read the record after any lost reply. If it returns
   404, no plan was declared. If the root is still pending, the record's
   `phase` and `blockingActionId` are the reconciliation path.
