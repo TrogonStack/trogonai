@@ -841,8 +841,8 @@ impl NativeEmbedSessionStore {
     pub async fn start_component_child(
         &self,
         state: DurableSessionState,
-    ) -> Result<crate::writable::WritableSession, crate::start::StartError> {
-        crate::start::start_writable_session(&self.store, state, &Options::default(), self.wait(), &self.host()).await
+    ) -> Result<crate::loaded_writable::LoadedWritableSession, crate::start::StartError> {
+        crate::start::start_child_session(&self.store, state, &Options::default(), &self.host()).await
     }
 
     /// Retain the canonical native writer for a component turn.
