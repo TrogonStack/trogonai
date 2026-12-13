@@ -36,6 +36,7 @@ fn a_live_turn_is_scoped_to_the_interactive_session_it_belongs_to() {
 
 use std::cell::{Cell, RefCell};
 
+use trogonai_harness_agent::parallel_execution::InnerToolUsageSink as _;
 use trogonai_harness_session::{RecoveryCheckpoint, RecoveryCheckpointDisposition, TurnAuthority};
 use trogonai_harness_types::ProviderId;
 use trogonai_harness_types::UserTurn;
@@ -2630,8 +2631,6 @@ fn a_resumed_session_counts_its_tokens_from_the_replies_it_persisted() {
 
 #[test]
 fn a_resumed_session_counts_the_model_calls_its_tools_made_in_an_earlier_process() {
-    use trogonai_harness_agent::parallel_execution::InnerToolUsageSink as _;
-
     let sessions: Arc<dyn trogonai_harness_host::PrivateDirHandle> =
         trogonai_harness_host::private_state::memory::MemoryPrivateDir::with_mode(
             trogonai_harness_host::Mode::PRIVATE_DIR,

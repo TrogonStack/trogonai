@@ -340,7 +340,8 @@ fn operation_meta(thread_id: &str, prompt: &str) -> Meta {
         .finalize();
     let id = format!("board-task-{}", hex::encode(&digest[..16]));
     let mut meta = Meta::new();
-    meta.insert(OPERATION_META.to_owned(), serde_json::json!({ "operationId": id }));
+    let entry = serde_json::Map::from_iter([("operationId".to_owned(), serde_json::Value::String(id))]);
+    meta.insert(OPERATION_META.to_owned(), serde_json::Value::Object(entry));
     meta
 }
 
