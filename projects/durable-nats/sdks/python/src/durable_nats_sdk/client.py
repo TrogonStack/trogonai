@@ -6,19 +6,22 @@ with a polling loop so a lost fire-and-forget unblock can never cause a hang.
 """
 
 from __future__ import annotations
+from durable_nats_sdk.network import NatsNetwork
+from durable_nats_sdk.signals import SignalClient
+import os
 
 import asyncio
 import hashlib
 import json
 import logging
 import math
-import os
 import secrets
 import uuid
-from contextlib import suppress
 from collections.abc import Iterable, Mapping
+from contextlib import suppress
 from typing import Any
 
+from durable_nats_sdk.cancellation import Cancellations
 from durable_nats_sdk.codec import (
     NO_VALUE,
     Codec,
@@ -30,10 +33,20 @@ from durable_nats_sdk.codec import (
     is_lifecycle_settlement,
     protected_failure_summary,
 )
-from durable_nats_sdk.cancellation import Cancellations
+from durable_nats_sdk.compensation import (
+    CompensationActionInput,
+    CompensationFailureInput,
+    CompensationResolutionOutcome,
+    CompensationResult,
+    Compensations,
+)
 from durable_nats_sdk.connect_network import DEFAULT_CONNECT_BODY_LIMIT
 from durable_nats_sdk.durable import is_interrupted
-from durable_nats_sdk.errors import EffectInterruptedError, ResultWaitTimeoutError
+from durable_nats_sdk.errors import (
+    EffectInterruptedError,
+    ResultWaitTimeoutError,
+    compensation_error_from_reply,
+)
 from durable_nats_sdk.events import OperationalEventObserver
 from durable_nats_sdk.local_network import (
     DEFAULT_MAX_PENDING_TIMERS,
@@ -43,7 +56,6 @@ from durable_nats_sdk.local_network import (
 )
 from durable_nats_sdk.network import (
     LazyNatsNetwork,
-    NatsNetwork,
     Network,
     ServerError,
     discover_engine,
@@ -54,21 +66,21 @@ from durable_nats_sdk.network import (
 )
 from durable_nats_sdk.protection import PayloadProtection
 from durable_nats_sdk.schedules import Schedules
-from durable_nats_sdk.signals import SignalClient, Signals
+from durable_nats_sdk.signals import Signals
 from durable_nats_sdk.waits import Waits
 from durable_nats_sdk.wire import (
-    DurablePromise,
-    Envelope,
-    FUNCTION_VERSION_TAG,
     ENGINE_INFO_CAPABILITY,
-    EngineInfo,
-    Head,
+    FUNCTION_VERSION_TAG,
     PYTHON_SDK_VERSION,
+    VERSION,
+    DurablePromise,
+    EngineInfo,
+    Envelope,
+    Head,
     PromiseCreateData,
     PromiseGetData,
     PromiseSettleData,
     Value,
-    VERSION,
     normalize_function_version,
     split_function_reference,
 )
@@ -212,7 +224,7 @@ class Handle:
     def __init__(
         self,
         promise_id: str,
-        promises: "Promises",
+        promises: Promises,
         reregister_interval: float = _LISTENER_REREGISTER_INTERVAL,
     ) -> None:
         self._promise_id = promise_id
@@ -345,8 +357,9 @@ class Handle:
             await asyncio.get_event_loop().create_future()
             raise  # unreachable, satisfies type checker
 
-        from durable_nats_sdk.network import NatsNetwork as _Nats, LazyNatsNetwork as _LazyNats
         from durable_nats_sdk.connect_network import ConnectNetwork as _Connect
+        from durable_nats_sdk.network import LazyNatsNetwork as _LazyNats
+        from durable_nats_sdk.network import NatsNetwork as _Nats
         _nats_backed = isinstance(network, (_Nats, _LazyNats)) or (
             isinstance(network, _Connect) and isinstance(network._inner, (_Nats, _LazyNats))
         )
@@ -378,7 +391,7 @@ class Handle:
                         asyncio.shield(done_event.wait()),
                         timeout=self._reregister_interval,
                     )
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     continue
 
         reregister_task = asyncio.create_task(_reregister_loop())
@@ -590,7 +603,15 @@ class Promises:
         )
         settle = PromiseSettleData(id=id, state="resolved", value=encoded_value)
         env = _make_envelope("promise.settle", settle.to_dict())
-        resp = await self._network.send(env)
+        try:
+            resp = await self._network.send(env)
+        except ServerError as exc:
+            mapped = compensation_error_from_reply(
+                exc.status, "promise.settle", exc.data
+            )
+            if mapped is not None:
+                raise mapped from exc
+            raise
         return DurablePromise.model_validate(resp.data["promise"])
 
     async def reject(self, id: str, reason: Any = NO_VALUE) -> DurablePromise:
@@ -598,7 +619,15 @@ class Promises:
         encoded_value = _reject_value(self._codec, reason, id)
         settle = PromiseSettleData(id=id, state="rejected", value=encoded_value)
         env = _make_envelope("promise.settle", settle.to_dict())
-        resp = await self._network.send(env)
+        try:
+            resp = await self._network.send(env)
+        except ServerError as exc:
+            mapped = compensation_error_from_reply(
+                exc.status, "promise.settle", exc.data
+            )
+            if mapped is not None:
+                raise mapped from exc
+            raise
         return DurablePromise.model_validate(resp.data["promise"])
 
     async def register_callback(self, awaited_id: str, awaiter_id: str) -> None:
@@ -633,7 +662,7 @@ class Workflows:
     Accessed as ``client.workflows``.
     """
 
-    def __init__(self, client: "Client") -> None:
+    def __init__(self, client: Client) -> None:
         self._client = client
 
     async def start(
@@ -643,7 +672,7 @@ class Workflows:
         args: list[Any] | None = None,
         *,
         version: str | int | None = None,
-    ) -> "Handle":
+    ) -> Handle:
         """Start a workflow instance and return a Handle.
 
         Creates a durable promise tagged with the routing metadata needed for the
@@ -681,7 +710,7 @@ class Workflows:
         )
         return self._client.promises.handle(id)
 
-    async def get(self, id: str) -> "DurablePromise":
+    async def get(self, id: str) -> DurablePromise:
         """Fetch the current state of a workflow instance by ID."""
         return await self._client.promises.get(id)
 
@@ -732,6 +761,7 @@ class Client:
         self.schedules = Schedules(network, self._codec)
         self.signals = Signals(network, self._codec)
         self.cancellations = Cancellations(network)
+        self.compensations = Compensations(network, self._codec)
         self._dependencies: dict[str, Any] = {}
         self._ownership: _ConnectionOwnership | None = None
 
@@ -745,7 +775,7 @@ class Client:
         request_timeout: float = 30.0,
         body_limit: int = DEFAULT_CONNECT_BODY_LIMIT,
         payload_protection: PayloadProtection | Mapping[str, Any] | None = None,
-    ) -> "Client":
+    ) -> Client:
         """Connect to a durable-nats server and return a `Client` instance.
 
         Requests travel over HTTP via Connect-RPC (`http_url`). Work delivery
@@ -785,7 +815,7 @@ class Client:
         max_pending_timers: int = DEFAULT_MAX_PENDING_TIMERS,
         retry_accounting: bool = False,
         payload_protection: PayloadProtection | Mapping[str, Any] | None = None,
-    ) -> "Client":
+    ) -> Client:
         """Create a Client instance backed by the in-process `LocalNetwork`.
 
         No NATS connection required. Suitable for unit tests.
@@ -816,7 +846,7 @@ class Client:
             payload_protection=payload_protection,
         )
 
-    def with_dependency(self, key: str, value: Any) -> "Client":
+    def with_dependency(self, key: str, value: Any) -> Client:
         """Register a dependency available via `ctx.get_dependency(key)`.
 
         Returns self for chaining.
@@ -832,7 +862,7 @@ class Client:
         optional_capabilities: Iterable[str] | None = None,
         event_observer: OperationalEventObserver | None = None,
         cleanup_timeout: float = 10.0,
-    ) -> "Worker":
+    ) -> Worker:
         """Create a `Worker` bound to this Client instance.
 
         ``max_concurrency`` bounds active handlers in this worker process.
@@ -867,6 +897,60 @@ class Client:
             w._owns_connection = True
         return w
 
+    async def begin_compensation(
+        self,
+        id: str,
+        *,
+        pid: str,
+        version: int,
+        original_failure: CompensationFailureInput,
+        actions: list[CompensationActionInput],
+        record_version: int = 1,
+    ) -> CompensationResult:
+        """Declare a compensation plan for an acquired run."""
+        return await self.compensations.begin(
+            id,
+            pid=pid,
+            version=version,
+            original_failure=original_failure,
+            actions=actions,
+            record_version=record_version,
+        )
+
+    async def report_compensation_action(
+        self, id: str, **kwargs: Any
+    ) -> CompensationResult:
+        """Report a compensation action start, outcome, or wait."""
+        return await self.compensations.report_action(id, **kwargs)
+
+    async def open_compensation_intervention(
+        self, id: str, **kwargs: Any
+    ) -> CompensationResult:
+        """Open a structured intervention for a compensation action."""
+        return await self.compensations.open_intervention(id, **kwargs)
+
+    async def get_compensation(self, id: str) -> CompensationResult:
+        """Read the durable compensation record and root promise."""
+        return await self.compensations.get(id)
+
+    async def resolve_compensation(
+        self,
+        id: str,
+        *,
+        action_id: str,
+        resolution: str,
+        evidence: str | None = None,
+        action_outcome: CompensationResolutionOutcome | None = None,
+    ) -> Any:
+        """Resolve an open compensation intervention as the operator."""
+        return await self.compensations.resolve(
+            id,
+            action_id=action_id,
+            resolution=resolution,
+            evidence=evidence,
+            action_outcome=action_outcome,
+        )
+
     async def engine_info(self) -> EngineInfo:
         """Return capabilities of the engine instance that answers."""
         return await discover_engine(self._network)
@@ -898,8 +982,8 @@ class Client:
         else:
             await self._network.close()
 
-    async def __aenter__(self) -> "Client":
+    async def __aenter__(self) -> Client:
         return self
 
-    async def __aexit__(self, *_: Any) -> None:
+    async def __aexit__(self, *_: object) -> None:
         await self.close()

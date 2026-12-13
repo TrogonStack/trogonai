@@ -27,31 +27,37 @@ from __future__ import annotations
 import inspect
 import math
 import warnings
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
+from durable_nats_sdk.cancellation import CancellationState, CleanupHook
+from durable_nats_sdk.compensation import (
+    CompensationActionDefinition,
+    CompensationPlan,
+)
 from durable_nats_sdk.effects import (
+    CompensationEffect,
     DetachedEffect,
     ExternalWaitEffect,
     LfcEffect,
     LfiEffect,
     NowEffect,
-    RandomEffect,
     RaceBranchEffect,
     RaceEffect,
+    RandomEffect,
     SignalBindEffect,
     SignalReceiveEffect,
     SleepEffect,
     UuidEffect,
     VersionEffect,
 )
-from durable_nats_sdk.cancellation import CancellationState, CleanupHook
 from durable_nats_sdk.errors import RaceBranchTimeoutError
-from durable_nats_sdk.wire import normalize_function_version
 from durable_nats_sdk.waits import (
     EXTERNAL_WAIT_TIMEOUT_AT,
     ExternalWaitId,
     validate_timeout_at,
 )
+from durable_nats_sdk.wire import normalize_function_version
 
 
 class _LfiNamespace:
@@ -62,7 +68,7 @@ class _LfiNamespace:
         result = yield ctx.lfi.run(my_fn, arg1, arg2)
     """
 
-    def __init__(self, ctx: "Context") -> None:
+    def __init__(self, ctx: Context) -> None:
         self._ctx = ctx
 
     def run(
@@ -91,7 +97,7 @@ class _LfcNamespace:
         result = yield ctx.lfc.run("remote_fn", arg1)
     """
 
-    def __init__(self, ctx: "Context") -> None:
+    def __init__(self, ctx: Context) -> None:
         self._ctx = ctx
 
     def run(
@@ -168,6 +174,7 @@ class Context:
         self._retry_attempt_scope = retry_attempt_scope
         self._dependencies: dict[str, Any] = dependencies or {}
         self._seq = 0
+        self._last_child_id: str | None = None
         self._cancellation = cancellation or CancellationState(corr_id)
         self.lfi = _LfiNamespace(self)
         self.lfc = _LfcNamespace(self)
@@ -291,7 +298,22 @@ class Context:
         self._check_canceled()
         child_id = f"{self._corr_id}/{self._seq}"
         self._seq += 1
+        self._last_child_id = child_id
         return child_id
+
+    def next_child_id(self) -> str:
+        """Read the next ordinary child id without consuming it.
+
+        Capture this before a step that may need compensation so the plan can
+        name the child whose effect it compensates.
+        """
+        self._check_canceled()
+        return f"{self._corr_id}/{self._seq}"
+
+    @property
+    def last_child_id(self) -> str | None:
+        """The most recently claimed ordinary child id, when one exists."""
+        return self._last_child_id
 
     def _reset_seq(self) -> None:
         """Reset sequence counter for replay."""
@@ -598,6 +620,62 @@ class Context:
             request_id = yield ctx.uuid()
         """
         return UuidEffect(child_id=self._next_child_id())
+
+    def compensate(
+        self,
+        plan: CompensationPlan | list[CompensationActionDefinition],
+        *,
+        failure: Any = None,
+        failure_child_id: str | None = None,
+        original_failure: Any = None,
+        allowed_resolutions: list[str] | tuple[str, ...] | None = None,
+    ) -> CompensationEffect:
+        """Declare and run a durable compensation plan for this run.
+
+        The plan is persisted before any action runs. Completed actions replay
+        from the engine record and never execute again.
+        """
+        self._check_canceled()
+        if original_failure is None and failure is None:
+            raise TypeError("ctx.compensate() requires failure or original_failure")
+        resolved_plan = (
+            plan
+            if isinstance(plan, CompensationPlan)
+            else CompensationPlan.from_actions(list(plan))
+        )
+        actions = resolved_plan.resolve(self._corr_id)
+        if not actions:
+            # An empty record could never reach a terminal outcome, so the root
+            # would stay pending forever.
+            raise ValueError(
+                "ctx.compensate() requires at least one action; with nothing "
+                "to undo, raise the original failure instead"
+            )
+        child_id = (
+            failure_child_id
+            if failure_child_id is not None
+            else self._last_child_id
+        )
+        return CompensationEffect(
+            run_id=self._corr_id,
+            actions=tuple(actions),
+            failure=failure,
+            failure_child_id=child_id,
+            original_failure=original_failure,
+            allowed_resolutions=(
+                tuple(allowed_resolutions)
+                if allowed_resolutions is not None
+                else None
+            ),
+        )
+
+    def compensation(
+        self,
+        plan: CompensationPlan | list[CompensationActionDefinition],
+        **kwargs: Any,
+    ) -> CompensationEffect:
+        """Alias for :meth:`compensate`."""
+        return self.compensate(plan, **kwargs)
 
     def get_dependency(self, key: str) -> Any:
         """Return an injected dependency by key.

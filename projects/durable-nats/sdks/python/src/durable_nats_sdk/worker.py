@@ -20,6 +20,9 @@ deterministic replay.
 """
 
 from __future__ import annotations
+from durable_nats_sdk.context import Context
+from durable_nats_sdk.network import new_corr_id
+import uuid
 
 import asyncio
 import inspect
@@ -28,12 +31,19 @@ import logging
 import math
 import random
 import time
-import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Literal
 
+from durable_nats_sdk.cancellation import (
+    CancelCleanup,
+    CancelEffect,
+    CancellationNotice,
+    Cancellations,
+    CancellationState,
+)
+from durable_nats_sdk.compensation import CompensationRunResult
 from durable_nats_sdk.codec import (
     NO_VALUE,
     Codec,
@@ -43,14 +53,6 @@ from durable_nats_sdk.codec import (
     encode_with_context,
     failure_with_context,
 )
-from durable_nats_sdk.cancellation import (
-    CancelCleanup,
-    CancelEffect,
-    CancellationNotice,
-    CancellationState,
-    Cancellations,
-)
-from durable_nats_sdk.context import Context
 from durable_nats_sdk.durable import (
     CoroutineEngine,
     TaskLease,
@@ -63,6 +65,7 @@ from durable_nats_sdk.errors import (
     PAYLOAD_TOO_LARGE_CODE,
     RETRY_POLICY_MISMATCH_CODE,
     AttemptSuspendedError,
+    CompensationOpenError,
     EngineDiscoveryError,
     EngineIncompatibleError,
     EngineUnavailableError,
@@ -77,7 +80,6 @@ from durable_nats_sdk.errors import (
     SuspendRefusedError,
     UnsupportedEnvelope,
 )
-from durable_nats_sdk.protection import PayloadProtection
 from durable_nats_sdk.events import (
     DEFAULT_EVENT_QUEUE_CAPACITY,
     DEFAULT_EVENT_SHUTDOWN_TIMEOUT_SECS,
@@ -88,8 +90,8 @@ from durable_nats_sdk.events import (
     HandlerOutcome,
     OperationalEventObserver,
     OperationalEventStats,
-    OwnershipLost,
     OwnershipLossReason,
+    OwnershipLost,
     ReplayPerformed,
     ReplayTracker,
     SuspensionTracker,
@@ -109,18 +111,18 @@ from durable_nats_sdk.network import (
     ServerError,
     UnknownReplyError,
     discover_engine,
-    is_version_mismatch,
     is_ambiguous_reply,
     is_fencing_conflict,
     is_infrastructure_error,
     is_retry_policy_mismatch,
-    new_corr_id,
+    is_version_mismatch,
     retry_policy_mismatch_ids,
-    worker_address,
     versioned_queue_group,
     versioned_worker_subject,
+    worker_address,
     worker_subject,
 )
+from durable_nats_sdk.protection import PayloadProtection
 from durable_nats_sdk.retry import (
     DEFAULT_RETRY,
     FailedAttempts,
@@ -138,6 +140,8 @@ from durable_nats_sdk.wire import (
     RETRY_ACCOUNTING_CAPABILITY,
     TASK_VERSION_ADMISSION_CAPABILITY,
     TASK_VERSION_ROUTING_CAPABILITY,
+    VERSION,
+    EngineInfo,
     Envelope,
     ExecuteMsg,
     Head,
@@ -146,8 +150,6 @@ from durable_nats_sdk.wire import (
     TaskReleaseData,
     TaskRetryDecision,
     Value,
-    VERSION,
-    EngineInfo,
     WorkerFunction,
     normalize_function_version,
     split_function_reference,
@@ -901,7 +903,7 @@ class Worker:
                 self._engine_answered = True
                 self._request_available = not is_infrastructure_error(exc)
                 error = exc
-            except (TimeoutError, asyncio.TimeoutError) as exc:
+            except TimeoutError as exc:
                 self._request_available = False
                 error = exc
             except Exception as exc:
@@ -2342,6 +2344,9 @@ class Worker:
                     exc,
                 )
                 return
+            if engine.compensation_open:
+                await self._end_open_compensation_attempt(task_id, marker_id, run)
+                return
             try:
                 await self._retry_or_reject(
                     task_id,
@@ -2355,6 +2360,8 @@ class Worker:
                     run=run,
                     cancellation=cancellation,
                 )
+            except CompensationOpenError:
+                await self._end_open_compensation_attempt(task_id, marker_id, run)
             except ProtectionError as protection_error:
                 await self._park_after_protection_error(
                     task_id, protection_error, marker_id
@@ -2369,6 +2376,22 @@ class Worker:
             return
         if cancellation.canceled:
             return
+        if engine.settled_by_compensation:
+            if run is not None:
+                status = getattr(result, "status", None)
+                run.outcome = (
+                    HandlerOutcome.COMPLETED
+                    if status == "completed"
+                    else HandlerOutcome.FAILED
+                )
+            await self._close_marker(marker_id)
+            return
+        if engine.compensation_open or (
+            isinstance(result, CompensationRunResult)
+            and result.record.outcome is None
+        ):
+            await self._end_open_compensation_attempt(task_id, marker_id, run)
+            return
         try:
             if await self._fulfill_resolve(
                 task_id,
@@ -2379,6 +2402,8 @@ class Worker:
                 cancellation=cancellation,
             ):
                 await self._close_marker(marker_id)
+        except CompensationOpenError:
+            await self._end_open_compensation_attempt(task_id, marker_id, run)
         except ProtectionError as exc:
             await self._park_after_protection_error(task_id, exc, marker_id)
             logger.error(
@@ -2388,6 +2413,26 @@ class Worker:
                 type(exc).__name__,
                 exc.reason,
             )
+
+    async def _end_open_compensation_attempt(
+        self,
+        task_id: str,
+        marker_id: str | None,
+        run: _HandlerRun | None,
+    ) -> None:
+        """End an attempt whose run has an open compensation record.
+
+        The engine refuses root settlement while compensation is open, so the
+        run stays pending and lease recovery redelivers it. Closing the marker
+        lets the redelivery replay the compensation effect instead of treating
+        the attempt as interrupted.
+        """
+        if run is not None:
+            run.outcome = HandlerOutcome.SUSPENDED
+        await self._close_marker(marker_id)
+        logger.info(
+            "worker: compensation open, leaving run pending task_id=%s", task_id
+        )
 
     async def _retry_or_reject(
         self,
@@ -2710,6 +2755,14 @@ class Worker:
                 cancellation=cancellation,
             )
         except Exception as e:
+            if isinstance(e, ServerError):
+                from durable_nats_sdk.errors import compensation_error_from_reply
+
+                compensation_error = compensation_error_from_reply(
+                    e.status, "task.fulfill", e.data
+                )
+                if compensation_error is not None:
+                    raise compensation_error from e
             if is_infrastructure_error(e):
                 logger.debug(
                     "worker: task.fulfill failed, releasing task task_id=%s: %s",

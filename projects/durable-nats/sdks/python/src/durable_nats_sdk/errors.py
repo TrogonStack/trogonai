@@ -705,3 +705,197 @@ class ProtectionDependencyError(ProtectionError):
 KeyNotFoundError = KeyNotFound
 AuthenticationFailedError = AuthenticationFailed
 UnsupportedEnvelopeError = UnsupportedEnvelope
+
+
+# ---- Durable run compensation errors ----
+
+COMPENSATION_NOT_FOUND_CODE = "not_found"
+COMPENSATION_ACTION_NOT_FOUND_CODE = "compensation_action_not_found"
+COMPENSATION_UNSUPPORTED_VERSION_CODE = "unsupported_compensation_version"
+COMPENSATION_PLAN_CONFLICT_CODE = "compensation_plan_conflict"
+COMPENSATION_INVALID_PLAN_CODE = "invalid_compensation_plan"
+COMPENSATION_ACTION_OUTCOME_CONFLICT_CODE = "compensation_action_outcome_conflict"
+COMPENSATION_OPEN_CODE = "compensation_open"
+COMPENSATION_CLOSED_CODE = "compensation_closed"
+COMPENSATION_INTERVENTION_CONFLICT_CODE = "intervention_conflict"
+COMPENSATION_RESOLUTION_CONFLICT_CODE = "resolution_conflict"
+COMPENSATION_INVALID_RESOLUTION_CODE = "invalid_resolution"
+COMPENSATION_RUN_NOT_PENDING_CODE = "run_not_pending"
+COMPENSATION_NOT_ACQUIRED_CODE = "not_acquired"
+COMPENSATION_LEASE_HOLDER_MISMATCH_CODE = "lease_holder_mismatch"
+
+COMPENSATION_ERROR_CODES = frozenset(
+    {
+        COMPENSATION_NOT_FOUND_CODE,
+        COMPENSATION_ACTION_NOT_FOUND_CODE,
+        COMPENSATION_UNSUPPORTED_VERSION_CODE,
+        COMPENSATION_PLAN_CONFLICT_CODE,
+        COMPENSATION_INVALID_PLAN_CODE,
+        COMPENSATION_ACTION_OUTCOME_CONFLICT_CODE,
+        COMPENSATION_OPEN_CODE,
+        COMPENSATION_CLOSED_CODE,
+        COMPENSATION_INTERVENTION_CONFLICT_CODE,
+        COMPENSATION_RESOLUTION_CONFLICT_CODE,
+        COMPENSATION_INVALID_RESOLUTION_CODE,
+        COMPENSATION_RUN_NOT_PENDING_CODE,
+        COMPENSATION_NOT_ACQUIRED_CODE,
+        COMPENSATION_LEASE_HOLDER_MISMATCH_CODE,
+    }
+)
+
+_COMPENSATION_ERROR_MESSAGE = re.compile(r"failed: ([a-z][a-z0-9_]*): ")
+
+
+class CompensationError(ServerError):
+    """Base class for a documented durable compensation refusal.
+
+    ``record`` is the retained compensation record when the engine returned
+    one, including conflict replies. It is also available as
+    ``compensation``.
+    """
+
+    code = "compensation_error"
+
+    def __init__(
+        self,
+        status: int,
+        kind: str,
+        data: object,
+        *,
+        record: object | None = None,
+    ) -> None:
+        super().__init__(status, kind, data)
+        self.record = record
+        self.compensation = record
+
+
+class CompensationNotFoundError(CompensationError):
+    code = COMPENSATION_NOT_FOUND_CODE
+
+
+class CompensationActionNotFoundError(CompensationError):
+    code = COMPENSATION_ACTION_NOT_FOUND_CODE
+
+
+class UnsupportedCompensationVersionError(CompensationError):
+    code = COMPENSATION_UNSUPPORTED_VERSION_CODE
+
+
+class CompensationPlanConflictError(CompensationError):
+    code = COMPENSATION_PLAN_CONFLICT_CODE
+
+
+class InvalidCompensationPlanError(CompensationError):
+    code = COMPENSATION_INVALID_PLAN_CODE
+
+
+class CompensationActionOutcomeConflictError(CompensationError):
+    code = COMPENSATION_ACTION_OUTCOME_CONFLICT_CODE
+
+
+class CompensationOpenError(CompensationError):
+    code = COMPENSATION_OPEN_CODE
+
+
+class CompensationClosedError(CompensationError):
+    code = COMPENSATION_CLOSED_CODE
+
+
+class CompensationInterventionConflictError(CompensationError):
+    code = COMPENSATION_INTERVENTION_CONFLICT_CODE
+
+
+class ResolutionConflictError(CompensationError):
+    code = COMPENSATION_RESOLUTION_CONFLICT_CODE
+
+
+class InvalidResolutionError(CompensationError):
+    code = COMPENSATION_INVALID_RESOLUTION_CODE
+
+
+class CompensationRunNotPendingError(CompensationError):
+    code = COMPENSATION_RUN_NOT_PENDING_CODE
+
+
+class CompensationNotAcquiredError(CompensationError):
+    code = COMPENSATION_NOT_ACQUIRED_CODE
+
+
+class CompensationLeaseHolderMismatchError(CompensationError):
+    code = COMPENSATION_LEASE_HOLDER_MISMATCH_CODE
+
+
+def _compensation_error_code(data: object) -> str | None:
+    if isinstance(data, dict):
+        code = data.get("code")
+        if isinstance(code, str):
+            if code in COMPENSATION_ERROR_CODES:
+                return code
+            message = data.get("message")
+            if isinstance(message, str):
+                match = _COMPENSATION_ERROR_MESSAGE.search(message)
+                if match is not None:
+                    return match.group(1)
+            return None
+        return None
+    if isinstance(data, str):
+        match = _COMPENSATION_ERROR_MESSAGE.search(data)
+        if match is not None:
+            return match.group(1)
+    return None
+
+
+def _compensation_reply_record(data: object) -> object | None:
+    if not isinstance(data, dict):
+        return None
+    raw = data.get("compensation")
+    if not isinstance(raw, dict):
+        return None
+    try:
+        from durable_nats_sdk.compensation import CompensationRecord
+
+        return CompensationRecord.model_validate(raw)
+    except Exception:  # noqa: BLE001
+        return raw
+
+
+def compensation_error_from_reply(
+    status: int,
+    kind: str,
+    data: object,
+    *,
+    record: object | None = None,
+) -> CompensationError | None:
+    """Map a documented compensation refusal to its typed SDK error.
+
+    Non-compensation failures return None so callers keep their existing
+    error behavior. ``not_found`` is only a compensation error on a
+    compensation operation.
+    """
+    code = _compensation_error_code(data)
+    if code is None or code not in COMPENSATION_ERROR_CODES:
+        return None
+    if code == COMPENSATION_NOT_FOUND_CODE and not kind.startswith("compensation."):
+        return None
+    retained = record if record is not None else _compensation_reply_record(data)
+    cls = {
+        COMPENSATION_NOT_FOUND_CODE: CompensationNotFoundError,
+        COMPENSATION_ACTION_NOT_FOUND_CODE: CompensationActionNotFoundError,
+        COMPENSATION_UNSUPPORTED_VERSION_CODE: UnsupportedCompensationVersionError,
+        COMPENSATION_PLAN_CONFLICT_CODE: CompensationPlanConflictError,
+        COMPENSATION_INVALID_PLAN_CODE: InvalidCompensationPlanError,
+        COMPENSATION_ACTION_OUTCOME_CONFLICT_CODE: CompensationActionOutcomeConflictError,
+        COMPENSATION_OPEN_CODE: CompensationOpenError,
+        COMPENSATION_CLOSED_CODE: CompensationClosedError,
+        COMPENSATION_INTERVENTION_CONFLICT_CODE: CompensationInterventionConflictError,
+        COMPENSATION_RESOLUTION_CONFLICT_CODE: ResolutionConflictError,
+        COMPENSATION_INVALID_RESOLUTION_CODE: InvalidResolutionError,
+        COMPENSATION_RUN_NOT_PENDING_CODE: CompensationRunNotPendingError,
+        COMPENSATION_NOT_ACQUIRED_CODE: CompensationNotAcquiredError,
+        COMPENSATION_LEASE_HOLDER_MISMATCH_CODE: CompensationLeaseHolderMismatchError,
+    }[code]
+    return cls(status, kind, data, record=retained)
+
+
+# Convenience alias matching the TypeScript SDK name.
+map_compensation_error = compensation_error_from_reply

@@ -38,17 +38,19 @@ first unsettled step actually executes new work.
 """
 
 from __future__ import annotations
+import time
 
 import asyncio
 import inspect
 import logging
 import math
 import random
-import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
+from durable_nats_sdk.cancellation import CancellationState
 from durable_nats_sdk.codec import (
     NO_VALUE,
     Codec,
@@ -60,17 +62,32 @@ from durable_nats_sdk.codec import (
     is_lifecycle_settlement,
     protected_failure_summary,
 )
+from durable_nats_sdk.compensation import (
+    COMPENSATION_CAPABILITY,
+    CompensationActionObservation,
+    CompensationActionUnknownError,
+    CompensationFailureInput,
+    CompensationResult,
+    Compensations,
+    ResolvedCompensationAction,
+    compensation_run_result,
+    compensation_unknown_evidence,
+    compensation_unknown_value,
+    is_compensation_unknown_value,
+    require_compensation_capability,
+)
 from durable_nats_sdk.context import Context
 from durable_nats_sdk.effects import (
+    CompensationEffect,
     DetachedEffect,
     Effect,
     ExternalWaitEffect,
     LfcEffect,
     LfiEffect,
     NowEffect,
-    RandomEffect,
     RaceBranchEffect,
     RaceEffect,
+    RandomEffect,
     SignalBindEffect,
     SignalReceiveEffect,
     SleepEffect,
@@ -78,9 +95,6 @@ from durable_nats_sdk.effects import (
     VersionEffect,
 )
 from durable_nats_sdk.errors import (
-    ParentCanceledError,
-    ProtectionError,
-    UnsupportedEnvelope,
     AttemptAbortedError,
     AttemptSuspendedError,
     EffectInterruptedError,
@@ -88,39 +102,36 @@ from durable_nats_sdk.errors import (
     EngineIncompatibleError,
     NondeterminismError,
     NotExternalError,
+    ParentCanceledError,
+    ProtectionError,
     RaceBranchTimeoutError,
     RaceRejectedError,
     RaceSettlementOrderError,
     RunCanceledError,
     StoreUnavailableError,
     SuspendRefusedError,
+    UnsupportedEnvelope,
 )
-from durable_nats_sdk.cancellation import CancellationState
 from durable_nats_sdk.events import ReplayTracker
 from durable_nats_sdk.journal import (
-    NOW_FN,
-    RACE_FN,
-    RANDOM_FN,
-    UUID_FN,
     ARGS_TAG,
     ERROR_HEADER,
     FN_TAG,
     GLOBAL_SCOPE,
-    PARENT_TAG,
-    SCOPE_TAG,
     INTERRUPTED,
+    NOW_FN,
+    PARENT_TAG,
+    RACE_FN,
+    RANDOM_FN,
+    SCOPE_TAG,
     TARGET_TAG,
     TIMER_TAG,
+    UUID_FN,
     VERSION_TAG,
     CallIdentity,
     DivergenceKind,
     Journal,
     args_digest,
-)
-from durable_nats_sdk.protection import (
-    ERROR_HEADER,
-    canonical_decode,
-    canonical_encode,
 )
 from durable_nats_sdk.network import (
     Network,
@@ -130,6 +141,11 @@ from durable_nats_sdk.network import (
     is_ambiguous_reply,
     is_infrastructure_error,
     network_now_ms,
+)
+from durable_nats_sdk.protection import (
+    ERROR_HEADER,
+    canonical_decode,
+    canonical_encode,
 )
 from durable_nats_sdk.race import RaceResult, TimedWaitResult
 from durable_nats_sdk.report import (
@@ -148,24 +164,24 @@ from durable_nats_sdk.signals import (
     SignalReceiveOptions,
     Signals,
 )
+from durable_nats_sdk.waits import (
+    EXTERNAL_WAIT_TAG,
+    EXTERNAL_WAIT_TIMEOUT_AT,
+    external_wait_create_data,
+    is_external_wait,
+)
 from durable_nats_sdk.wire import (
+    FUNCTION_VERSION_TAG,
+    SETTLEMENT_SEQUENCE_CAPABILITY,
+    VERSION,
     DurablePromise,
     Envelope,
-    FUNCTION_VERSION_TAG,
     Head,
     PromiseCreateData,
     PromiseSettleData,
-    SETTLEMENT_SEQUENCE_CAPABILITY,
     Value,
-    VERSION,
     normalize_function_version,
     split_function_reference,
-)
-from durable_nats_sdk.waits import (
-    EXTERNAL_WAIT_TIMEOUT_AT,
-    EXTERNAL_WAIT_TAG,
-    external_wait_create_data,
-    is_external_wait,
 )
 
 logger = logging.getLogger(__name__)
@@ -283,9 +299,7 @@ async def _promise_create(
     """Create a promise, idempotent (returns existing on 200)."""
     now_ms = network_now_ms(network)
     codec.validate_tags(tags)
-    if param is NO_VALUE:
-        encoded_param = Value()
-    elif param is None and not getattr(codec, "protected", False):
+    if param is NO_VALUE or param is None and not getattr(codec, "protected", False):
         encoded_param = Value()
     else:
         encoded_param = encode_with_context(
@@ -440,6 +454,9 @@ class CoroutineEngine:
         self._new_effect_started = False
         self._race_tasks: set[asyncio.Task[None]] = set()
         self._race_task_errors: list[BaseException] = []
+        self._settled_by_compensation = False
+        self._compensation_open = False
+        self._compensation_lease: TaskLease | None = None
 
     @property
     def effect_failed(self) -> bool:
@@ -450,6 +467,16 @@ class CoroutineEngine:
     def new_effect_started(self) -> bool:
         """Whether this attempt created or executed an effect."""
         return self._new_effect_started
+
+    @property
+    def settled_by_compensation(self) -> bool:
+        """Whether a terminal compensation record settled the root."""
+        return self._settled_by_compensation
+
+    @property
+    def compensation_open(self) -> bool:
+        """Whether the run's compensation record is open, so the root cannot settle."""
+        return self._compensation_open
 
     async def run_unless_aborted(self, fn: Callable[..., Any], args: tuple, kwargs: dict) -> Any:
         """Like `run`, but never lets a function outcome stand after a call failed.
@@ -557,6 +584,9 @@ class CoroutineEngine:
             raise
 
     async def _dispatch_effect_inner(self, effect: Effect) -> Any:
+        if isinstance(effect, CompensationEffect):
+            self._new_effect_started = True
+            return await self._dispatch_compensation(effect)
         if isinstance(effect, SignalBindEffect):
             self._new_effect_started = True
             return await self._dispatch_signal_bind(effect)
@@ -1832,6 +1862,562 @@ class CoroutineEngine:
             )
             asyncio.create_task(_run_detached(child_engine, fn, args, kwargs, child_id, self._network, self._codec))
         return child_id
+
+    # ------------------------------------------------------------------
+    # Compensation
+    # ------------------------------------------------------------------
+
+    async def _resolve_compensation_lease(self) -> TaskLease:
+        if self._lease is not None:
+            return self._lease
+        if self._compensation_lease is not None:
+            return self._compensation_lease
+        supports = getattr(self._network, "supports", None)
+        if not callable(supports) or not supports(COMPENSATION_CAPABILITY):
+            raise EngineIncompatibleError(
+                "compensation requires a worker task lease",
+                missing_capabilities=frozenset({COMPENSATION_CAPABILITY}),
+            )
+        task: dict[str, Any] | None = None
+        try:
+            response = await self._network.send(
+                _make_envelope("task.get", {"id": self._task_id})
+            )
+            task = response.data.get("task")
+        except ServerError as exc:
+            if exc.status != 404:
+                raise
+        if (
+            isinstance(task, dict)
+            and task.get("state") == "acquired"
+            and task.get("pid") == self._pid
+        ):
+            self._compensation_lease = TaskLease(
+                self._task_id, int(task.get("version", 0))
+            )
+            return self._compensation_lease
+        version = int(task.get("version", 0)) if isinstance(task, dict) else 0
+        response = await self._network.send(
+            _make_envelope(
+                "task.acquire",
+                {
+                    "id": self._task_id,
+                    "version": version,
+                    "pid": self._pid,
+                    "ttl": 30_000,
+                },
+            )
+        )
+        acquired = response.data.get("task") or {}
+        self._compensation_lease = TaskLease(
+            self._task_id, int(acquired.get("version", 0))
+        )
+        return self._compensation_lease
+
+    async def _resolve_compensation_original_failure(
+        self, effect: CompensationEffect
+    ) -> CompensationFailureInput:
+        if effect.original_failure is not None:
+            if isinstance(effect.original_failure, CompensationFailureInput):
+                return effect.original_failure
+            return CompensationFailureInput.model_validate(effect.original_failure)
+        child_id = effect.failure_child_id
+        if child_id is not None:
+            child = await _promise_get(self._network, child_id)
+            if child is not None:
+                return CompensationFailureInput(childId=child_id, value=child.value)
+        failure = effect.failure
+        if getattr(self._codec, "protected", False):
+            if (
+                isinstance(failure, dict)
+                and set(failure).issubset({"data", "headers"})
+            ):
+                raise UnsupportedEnvelope(
+                    "invalid_value",
+                    origin=getattr(self._codec, "origin", None),
+                    field="value",
+                    promise_id=effect.run_id,
+                )
+            value = failure_with_context(
+                self._codec,
+                failure,
+                error_kind="application",
+                promise_id=effect.run_id,
+                field="value",
+            )
+        elif isinstance(failure, BaseException):
+            value = self._codec.encode(str(failure))
+        else:
+            value = self._codec.encode(failure)
+        return CompensationFailureInput(childId=child_id, value=value)
+
+    @staticmethod
+    def _compensation_batches(
+        actions: list[Any],
+    ) -> list[list[Any]]:
+        ordered = sorted(
+            actions,
+            key=lambda action: (action.order, action.declaration_index),
+        )
+        batches: list[list[Any]] = []
+        consumed: set[str] = set()
+        for action in ordered:
+            if action.action_id in consumed:
+                continue
+            if action.group is not None:
+                group = [
+                    candidate
+                    for candidate in ordered
+                    if candidate.group == action.group
+                ]
+                for member in group:
+                    consumed.add(member.action_id)
+                batches.append(group)
+                continue
+            consumed.add(action.action_id)
+            batches.append([action])
+        return batches
+
+    @staticmethod
+    def _compensation_action_can_execute(action: Any) -> bool:
+        if action.outcome is not None:
+            return False
+        return action.state in ("not_started", "in_progress")
+
+    @staticmethod
+    def _compensation_evidence(
+        definition: ResolvedCompensationAction,
+        outcome: str,
+        value: Any = None,
+        error: BaseException | None = None,
+    ) -> str | None:
+        evidence = definition.evidence
+        if callable(evidence):
+            observed = evidence(
+                CompensationActionObservation(
+                    outcome=outcome,  # type: ignore[arg-type]
+                    value=value,
+                    error=error,
+                )
+            )
+            if observed is not None:
+                return observed
+        elif evidence is not None:
+            return evidence
+        if outcome != "completed" and error is not None:
+            return str(error)
+        return None
+
+    async def _settle_compensation_child(
+        self, child_id: str, state: str, value: Any
+    ) -> DurablePromise:
+        settle = PromiseSettleData(id=child_id, state=state, value=value)
+        env = _make_envelope("promise.settle", settle.to_dict())
+        response = await self._network.send(env)
+        return DurablePromise.model_validate(response.data["promise"])
+
+    async def _ensure_compensation_child(
+        self,
+        action: Any,
+        definition: ResolvedCompensationAction,
+        effect: CompensationEffect,
+    ) -> tuple[DurablePromise, bool]:
+        fn_name = (
+            definition.fn_name
+            or getattr(definition.run, "__name__", "")
+            or definition.action_key
+        )
+        args = tuple(definition.args)
+        kwargs = dict(definition.kwargs)
+        child_id = action.compensation_child_id
+        existing = await _promise_get(self._network, child_id)
+        if existing is not None:
+            recorded_fn = existing.tags.get(FN_TAG)
+            if recorded_fn is not None and recorded_fn != fn_name:
+                raise NondeterminismError(
+                    child_id, recorded_fn, fn_name, DivergenceKind.IDENTITY
+                )
+            return existing, True
+        arguments = {"args": list(args), "kwargs": kwargs}
+        tags = {
+            FN_TAG: fn_name,
+            ARGS_TAG: self._codec.fingerprint(arguments),
+            PARENT_TAG: effect.run_id,
+            SCOPE_TAG: "local",
+            "workflow:branch": effect.run_id,
+            "workflow:invoke": fn_name,
+            "workflow:compensation": "true",
+            "workflow:compensation-action": action.action_id,
+        }
+        param = {"func": fn_name, "args": list(args), "kwargs": kwargs}
+        timeout_ms = None
+        if effect.parent_timeout > 0:
+            timeout_ms = max(
+                0, effect.parent_timeout - network_now_ms(self._network)
+            )
+        created = await _promise_create(
+            self._network,
+            self._codec,
+            child_id,
+            param,
+            tags=tags,
+            timeout_ms=timeout_ms,
+        )
+        return created, False
+
+    def _settled_compensation_outcome(
+        self,
+        child: DurablePromise,
+        action: Any,
+        definition: ResolvedCompensationAction,
+    ) -> dict[str, Any]:
+        unknown = is_interrupted(child) or is_compensation_unknown_value(child.value)
+        outcome = (
+            "completed"
+            if child.is_resolved
+            else "unknown"
+            if unknown
+            else "failed"
+        )
+        evidence = (
+            compensation_unknown_evidence(child.value)
+            or self._compensation_evidence(definition, outcome)
+            or ("effect outcome is unknown" if outcome == "unknown" else None)
+        )
+        return {
+            "type": "outcome",
+            "action_id": action.action_id,
+            "outcome": outcome,
+            "child_id": child.id,
+            "value": child.value,
+            "evidence": evidence,
+            "allowed_resolutions": definition.allowed_resolutions,
+        }
+
+    async def _run_compensation_child(
+        self,
+        definition: ResolvedCompensationAction,
+        child_id: str,
+    ) -> Any:
+        child_engine = CoroutineEngine(
+            network=self._network,
+            codec=self._codec,
+            registry=self._registry,
+            task_id=child_id,
+            pid=self._pid,
+            dependencies=self._dependencies,
+            worker_target=self._worker_target,
+            non_idempotent=self._non_idempotent,
+            lease=self._lease,
+            retry_attempt=self._retry_attempt,
+            retry_attempt_scope=self._retry_attempt_scope,
+            replay_tracker=self._replay_tracker,
+            cancellation=self._cancellation,
+        )
+        return await child_engine.run_unless_aborted(
+            definition.run, tuple(definition.args), dict(definition.kwargs)
+        )
+
+    async def _execute_compensation_action(
+        self,
+        action: Any,
+        definition: ResolvedCompensationAction,
+        effect: CompensationEffect,
+    ) -> dict[str, Any]:
+        child, existed = await self._ensure_compensation_child(
+            action, definition, effect
+        )
+        if not child.is_pending:
+            return self._settled_compensation_outcome(child, action, definition)
+
+        fn_name = (
+            definition.fn_name
+            or getattr(definition.run, "__name__", "")
+            or definition.action_key
+        )
+        idempotent = (
+            definition.idempotent
+            if definition.idempotent is not None
+            else fn_name not in self._non_idempotent
+        )
+        if existed and not idempotent:
+            interrupted = interrupted_value(self._codec, child.id)
+            settled = await self._settle_compensation_child(
+                child.id, "rejected", interrupted
+            )
+            return self._settled_compensation_outcome(
+                settled, action, definition
+            )
+
+        retry = definition.retry
+        if retry is None:
+            from durable_nats_sdk.retry import NeverRetry
+
+            retry = NeverRetry()
+        attempt = 0
+        while True:
+            try:
+                value = await self._run_compensation_child(definition, child.id)
+                encoded = encode_with_context(
+                    self._codec,
+                    value,
+                    promise_id=child.id,
+                    field="value",
+                    outcome="resolved",
+                )
+                settled = await self._settle_compensation_child(
+                    child.id, "resolved", encoded
+                )
+                return self._settled_compensation_outcome(
+                    settled, action, definition
+                )
+            except AttemptSuspendedError as exc:
+                return {
+                    "type": "suspended",
+                    "action_id": action.action_id,
+                    "awaiting": [exc.awaited_id],
+                }
+            except CompensationActionUnknownError as exc:
+                evidence = (
+                    exc.evidence
+                    if exc.evidence is not None
+                    else self._compensation_evidence(definition, "unknown", error=exc)
+                )
+                if getattr(self._codec, "protected", False):
+                    value = failure_with_context(
+                        self._codec,
+                        exc,
+                        error_kind="application",
+                        promise_id=child.id,
+                        field="value",
+                    )
+                else:
+                    value = compensation_unknown_value(evidence)
+                settled = await self._settle_compensation_child(
+                    child.id, "rejected", value
+                )
+                return self._settled_compensation_outcome(
+                    settled, action, definition
+                )
+            except _ATTEMPT_ENDING:
+                raise
+            except Exception as exc:
+                if (
+                    is_ambiguous_reply(exc)
+                    or is_infrastructure_error(exc)
+                    or isinstance(
+                        exc,
+                        (
+                            ProtectionError,
+                            NondeterminismError,
+                            RunCanceledError,
+                            EffectInterruptedError,
+                            SuspendRefusedError,
+                            StoreUnavailableError,
+                        ),
+                    )
+                ):
+                    raise
+                attempt += 1
+                delay = retry.next(attempt)
+                if delay is None:
+                    value = failure_with_context(
+                        self._codec,
+                        exc,
+                        error_kind="application",
+                        promise_id=child.id,
+                        field="value",
+                    )
+                    settled = await self._settle_compensation_child(
+                        child.id, "rejected", value
+                    )
+                    return self._settled_compensation_outcome(
+                        settled, action, definition
+                    )
+                if delay > 0:
+                    await asyncio.sleep(delay)
+
+    async def _dispatch_compensation(
+        self, effect: CompensationEffect
+    ) -> Any:
+        await require_compensation_capability(self._network)
+        namespace = Compensations(self._network, self._codec)
+        if self._recorder is not None:
+            try:
+                result = await namespace.get(effect.run_id)
+            except Exception as exc:
+                from durable_nats_sdk.errors import CompensationNotFoundError
+
+                if isinstance(exc, CompensationNotFoundError):
+                    raise ReplayHalt(
+                        NewEffect(
+                            f"{effect.run_id}/compensation",
+                            CallKind.COMPENSATION,
+                            None,
+                        )
+                    ) from None
+                raise
+            return compensation_run_result(result)
+
+        lease = await self._resolve_compensation_lease()
+        original_failure = await self._resolve_compensation_original_failure(effect)
+        begun = await namespace.begin(
+            effect.run_id,
+            pid=self._pid,
+            version=lease.version,
+            original_failure=original_failure,
+            actions=[
+                {
+                    "actionId": action.action_id,
+                    "targetChildId": action.target_child_id,
+                    **(
+                        {"order": action.order}
+                        if action.order is not None
+                        else {}
+                    ),
+                    **(
+                        {"group": action.group}
+                        if action.group is not None
+                        else {}
+                    ),
+                }
+                for action in effect.actions
+            ],
+        )
+        record = begun.record
+        promise = begun.promise
+        definitions = {action.action_id: action for action in effect.actions}
+
+        if record.outcome is not None or record.phase == "interrupted":
+            self._settled_by_compensation = True
+            return compensation_run_result(begun)
+
+        for batch in self._compensation_batches(record.actions):
+            if record.outcome is not None:
+                break
+            if (
+                record.intervention is not None
+                and record.intervention.status == "open"
+            ):
+                break
+            executable = [
+                action
+                for action in batch
+                if self._compensation_action_can_execute(action)
+            ]
+            if not executable:
+                continue
+            for action in executable:
+                if action.state != "not_started":
+                    continue
+                started = await namespace.report_action(
+                    effect.run_id,
+                    pid=self._pid,
+                    version=lease.version,
+                    action_id=action.action_id,
+                )
+                record = started.record
+                promise = started.promise
+
+            executions = await asyncio.gather(
+                *(
+                    self._execute_compensation_action(
+                        action,
+                        definitions[action.action_id],
+                        effect,
+                    )
+                    for action in executable
+                )
+            )
+            suspended = [
+                execution
+                for execution in executions
+                if execution["type"] == "suspended"
+            ]
+            outcomes = [
+                execution
+                for execution in executions
+                if execution["type"] == "outcome"
+            ]
+            for suspension in suspended:
+                waiting = await namespace.report_action(
+                    effect.run_id,
+                    pid=self._pid,
+                    version=lease.version,
+                    action_id=suspension["action_id"],
+                    external_wait_id=(
+                        suspension["awaiting"][0]
+                        if suspension["awaiting"]
+                        else None
+                    ),
+                    wait_reason="compensation action suspended",
+                )
+                record = waiting.record
+                promise = waiting.promise
+            ordered = [
+                *[e for e in outcomes if e["outcome"] == "completed"],
+                *[e for e in outcomes if e["outcome"] == "unknown"],
+                *[e for e in outcomes if e["outcome"] == "failed"],
+            ]
+            for outcome in ordered:
+                report: dict[str, Any] = {
+                    "outcome": outcome["outcome"],
+                }
+                if outcome.get("evidence") is not None:
+                    report["evidence"] = outcome["evidence"]
+                if outcome["outcome"] != "completed":
+                    report["failure"] = {
+                        "childId": outcome["child_id"],
+                        "value": outcome["value"],
+                    }
+                if outcome.get("allowed_resolutions") is not None:
+                    report["allowed_resolutions"] = list(
+                        outcome["allowed_resolutions"]
+                    )
+                reported = await namespace.report_action(
+                    effect.run_id,
+                    pid=self._pid,
+                    version=lease.version,
+                    action_id=outcome["action_id"],
+                    outcome=report["outcome"],
+                    evidence=report.get("evidence"),
+                    failure=report.get("failure"),
+                    allowed_resolutions=report.get("allowed_resolutions"),
+                )
+                record = reported.record
+                promise = reported.promise
+
+            if record.outcome is not None or record.phase == "interrupted":
+                break
+            if (
+                record.intervention is not None
+                and record.intervention.status == "open"
+            ):
+                break
+            if suspended:
+                awaited = next(
+                    (
+                        item
+                        for execution in suspended
+                        for item in execution["awaiting"]
+                        if item
+                    ),
+                    effect.run_id,
+                )
+                raise AttemptSuspendedError(
+                    self._lease.task_id if self._lease is not None else effect.run_id,
+                    awaited,
+                )
+
+        result = compensation_run_result(
+            CompensationResult(compensation=record, promise=promise)
+        )
+        if record.outcome is not None:
+            self._settled_by_compensation = True
+        else:
+            self._compensation_open = True
+        return result
+
 
     async def _suspend_on(self, awaited_id: str) -> None:
         """Suspend the held task, registering a callback on `awaited_id`.

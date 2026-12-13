@@ -9,10 +9,11 @@ import httpx
 from pydantic import TypeAdapter
 
 from durable_nats_sdk.errors import (
-    SIGNAL_ERROR_CODES,
     SIGNAL_ERROR_CODE_STATUS,
+    SIGNAL_ERROR_CODES,
     PayloadTooLargeError,
     cancellation_error_from_reply,
+    compensation_error_from_reply,
     payload_too_large_from_http_body_reply,
     payload_too_large_from_state_reply,
     signal_error_code_token,
@@ -108,6 +109,14 @@ _KIND_TO_ENDPOINT: dict[str, tuple[str, str]] = {
     "cancel.get": ("CancelService", "Get"),
     "cancel.ack": ("CancelService", "Ack"),
     "cancel.reconcile": ("CancelService", "Reconcile"),
+    "compensation.begin": ("CompensationService", "Begin"),
+    "compensation.action_report": ("CompensationService", "ReportAction"),
+    "compensation.intervention_open": (
+        "CompensationService",
+        "OpenIntervention",
+    ),
+    "compensation.resolve": ("CompensationService", "Resolve"),
+    "compensation.get": ("CompensationService", "Get"),
 }
 
 _FENCE_KIND_MAP = {
@@ -321,13 +330,7 @@ def _build_http_body(kind: str, data: dict[str, Any], origin: str) -> dict[str, 
         body["version"] = data.get("version", 0)
         body["action"] = fence_action
 
-    elif kind == "task.halt":
-        body["id"] = data["id"]
-
-    elif kind == "task.continue":
-        body["id"] = data["id"]
-
-    elif kind == "schedule.get":
+    elif kind == "task.halt" or kind == "task.continue" or kind == "schedule.get":
         body["id"] = data["id"]
 
     elif kind == "schedule.create":
@@ -399,7 +402,95 @@ def _build_http_body(kind: str, data: dict[str, Any], origin: str) -> dict[str, 
     elif kind == "signal.close":
         body["inbox"] = data["inbox"]
 
+    elif kind == "compensation.begin":
+        body["id"] = data["id"]
+        body["pid"] = data.get("pid", "")
+        body["version"] = data.get("version", 0)
+        body["recordVersion"] = data.get("recordVersion", 1)
+        body["originalFailure"] = data.get("originalFailure", {})
+        body["actions"] = data.get("actions", [])
+
+    elif kind == "compensation.action_report":
+        body["id"] = data["id"]
+        body["pid"] = data.get("pid", "")
+        body["version"] = data.get("version", 0)
+        body["actionId"] = data.get("actionId", "")
+        for key in (
+            "outcome",
+            "failure",
+            "evidence",
+            "externalWaitId",
+            "waitReason",
+            "allowedResolutions",
+        ):
+            if data.get(key) is not None:
+                body[key] = data[key]
+
+    elif kind == "compensation.intervention_open":
+        body["id"] = data["id"]
+        body["pid"] = data.get("pid", "")
+        body["version"] = data.get("version", 0)
+        body["actionId"] = data.get("actionId", "")
+        body["failure"] = data.get("failure", {})
+        for key in ("evidence", "allowedResolutions", "externalWaitId"):
+            if data.get(key) is not None:
+                body[key] = data[key]
+
+    elif kind == "compensation.resolve":
+        body["id"] = data["id"]
+        body["actionId"] = data.get("actionId", "")
+        body["resolution"] = data.get("resolution", "")
+        for key in ("evidence", "actionOutcome"):
+            if data.get(key) is not None:
+                body[key] = data[key]
+
+    elif kind == "compensation.get":
+        body["id"] = data["id"]
+
     return body
+
+
+def _compensation_record(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {}
+    record = dict(raw)
+    for key in ("createdAt", "updatedAt", "terminalAt", "settledAt"):
+        _normalize_optional_int64(record, key)
+    actions = record.get("actions")
+    if isinstance(actions, list):
+        normalized_actions = []
+        for entry in actions:
+            if not isinstance(entry, dict):
+                continue
+            action = dict(entry)
+            _normalize_optional_int64(action, "reportedAt")
+            reports = action.get("reports")
+            if isinstance(reports, list):
+                normalized_reports = []
+                for report in reports:
+                    if isinstance(report, dict):
+                        item = dict(report)
+                        _normalize_optional_int64(item, "reportedAt")
+                        normalized_reports.append(item)
+                action["reports"] = normalized_reports
+            normalized_actions.append(action)
+        record["actions"] = normalized_actions
+
+    def _intervention(value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        item = dict(value)
+        for key in ("openedAt", "resolvedAt"):
+            _normalize_optional_int64(item, key)
+        return item
+
+    if "intervention" in record:
+        record["intervention"] = _intervention(record["intervention"])
+    if isinstance(record.get("interventions"), list):
+        record["interventions"] = [
+            _intervention(entry) for entry in record["interventions"]
+        ]
+    return record
 
 
 def _reconstruct_response(kind: str, corr_id: str, http_body: dict[str, Any], request_data: dict[str, Any]) -> ResponseEnvelope:
@@ -511,6 +602,20 @@ def _reconstruct_response(kind: str, corr_id: str, http_body: dict[str, Any], re
         data = {}
         if "cancellations" in http_body:
             data["cancellations"] = http_body["cancellations"]
+
+    elif kind in (
+        "compensation.begin",
+        "compensation.action_report",
+        "compensation.intervention_open",
+        "compensation.resolve",
+        "compensation.get",
+    ):
+        data = {
+            "compensation": _compensation_record(http_body.get("compensation")),
+            "promise": _promise(http_body.get("promise", {})),
+        }
+        if "created" in http_body:
+            data["created"] = http_body["created"]
 
     elif kind in (
         "cancel.request",
@@ -643,7 +748,7 @@ class ConnectNetwork(Network):
         http_url: str,
         request_timeout: float = 30.0,
         body_limit: int = DEFAULT_CONNECT_BODY_LIMIT,
-    ) -> "ConnectNetwork":
+    ) -> ConnectNetwork:
         client = httpx.AsyncClient(timeout=30.0)
         return cls(inner, http_url, client, request_timeout, body_limit)
 
@@ -701,6 +806,16 @@ class ConnectNetwork(Network):
                 raise _signal_connect_error(
                     kind, code, message, response.status_code
                 )
+            compensation_status = _CONNECT_ERROR_CODE_TO_STATUS.get(
+                code, response.status_code
+            )
+            compensation_error = compensation_error_from_reply(
+                compensation_status,
+                kind,
+                message,
+            )
+            if compensation_error is not None:
+                raise compensation_error
             if kind.startswith("cancel.") or code == "already_exists":
                 engine_status = _CONNECT_ERROR_CODE_TO_STATUS.get(code)
                 if engine_status is not None:

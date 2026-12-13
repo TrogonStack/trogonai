@@ -33,6 +33,15 @@ from typing import Any
 from croniter import croniter
 from pydantic import TypeAdapter, ValidationError
 
+from durable_nats_sdk.compensation import (
+    COMPENSATION_ACTION_ID_MAX_BYTES,
+    COMPENSATION_CAPABILITY,
+    COMPENSATION_GROUP_MAX_BYTES,
+    COMPENSATION_MAX_ACTIONS,
+    COMPENSATION_RECORD_VERSION,
+    COMPENSATION_TARGET_CHILD_ID_MAX_BYTES,
+    compensation_child_id,
+)
 from durable_nats_sdk.errors import (
     ServerError,
     payload_too_large_from_state_reply,
@@ -46,11 +55,11 @@ from durable_nats_sdk.wire import (
     RETRY_ACCOUNTING_CAPABILITY,
     TASK_VERSION_ADMISSION_CAPABILITY,
     TASK_VERSION_ROUTING_CAPABILITY,
+    VERSION,
     ResponseEnvelope,
     ResponseHead,
     TaskRetryDecision,
     WorkerDeclaration,
-    VERSION,
     validate_function_version,
 )
 
@@ -70,6 +79,12 @@ class LocalCapability(StrEnum):
     """Operation names the in-process backend can report as supported or missing."""
 
     ENGINE_INFO = "engine.info"
+    COMPENSATION = "run.compensation.v1"
+    COMPENSATION_BEGIN = "compensation.begin"
+    COMPENSATION_ACTION_REPORT = "compensation.action_report"
+    COMPENSATION_INTERVENTION_OPEN = "compensation.intervention_open"
+    COMPENSATION_RESOLVE = "compensation.resolve"
+    COMPENSATION_GET = "compensation.get"
     PROMISE_SETTLEMENT_SEQUENCE = "promise.settlement_sequence.v1"
     TASK_ATTEMPT = "task.attempt.v1"
     TASK_RETRY_ACCOUNTING = "task.retry_accounting.v1"
@@ -116,6 +131,13 @@ class LocalCapability(StrEnum):
 LOCAL_SUPPORTED_CAPABILITIES = frozenset(
     {
         LocalCapability.ENGINE_INFO,
+        LocalCapability.COMPENSATION,
+        LocalCapability.COMPENSATION_BEGIN,
+        LocalCapability.COMPENSATION_ACTION_REPORT,
+        LocalCapability.COMPENSATION_INTERVENTION_OPEN,
+        LocalCapability.COMPENSATION_RESOLVE,
+        LocalCapability.COMPENSATION_GET,
+        LocalCapability.RUN_INSPECT,
         LocalCapability.PROMISE_SETTLEMENT_SEQUENCE,
         LocalCapability.TASK_ATTEMPT,
         LocalCapability.TASK_RETRY_ACCOUNTING,
@@ -356,6 +378,7 @@ class LocalNetwork(Network):
         self._promises: dict[str, dict[str, Any]] = {}
         self._tasks: dict[str, dict[str, Any]] = {}
         self._schedules: dict[str, dict[str, Any]] = {}
+        self._compensations: dict[str, dict[str, Any]] = {}
         # subject -> list[_LocalSub]
         self._subs: dict[str, list[_LocalSub]] = {}
         # promise_id -> list of listener addresses (NATS subjects)
@@ -498,6 +521,7 @@ class LocalNetwork(Network):
             self._subs.clear()
             self._listeners.clear()
             self._callbacks.clear()
+            self._compensations.clear()
             timer_tasks = list(self._timer_tasks.values())
             self._timer_tasks.clear()
             retry_timer_tasks = list(self._retry_timers.values())
@@ -564,16 +588,26 @@ class LocalNetwork(Network):
             copy.deepcopy(self._schedules),
             copy.deepcopy(self._listeners),
             copy.deepcopy(self._callbacks),
+            copy.deepcopy(self._compensations),
             self._last_settlement_seq,
         )
 
     def _restore(self, snapshot: tuple[Any, ...]) -> None:
-        promises, tasks, schedules, listeners, callbacks, last_settlement_seq = snapshot
+        (
+            promises,
+            tasks,
+            schedules,
+            listeners,
+            callbacks,
+            compensations,
+            last_settlement_seq,
+        ) = snapshot
         self._promises = promises
         self._tasks = tasks
         self._schedules = schedules
         self._listeners = listeners
         self._callbacks = callbacks
+        self._compensations = compensations
         self._last_settlement_seq = last_settlement_seq
 
     def _state_size(self) -> int:
@@ -583,6 +617,7 @@ class LocalNetwork(Network):
             "schedules": self._schedules,
             "listeners": self._listeners,
             "callbacks": self._callbacks,
+            "compensations": self._compensations,
             "lastSettlementSeq": self._last_settlement_seq,
         }
         encoded = json.dumps(
@@ -950,6 +985,7 @@ class LocalNetwork(Network):
     async def _handle_engine_info(self, corr_id: str, data: dict[str, Any]) -> ResponseEnvelope:
         capabilities = [
             ENGINE_INFO_CAPABILITY,
+            COMPENSATION_CAPABILITY,
             LocalCapability.PROMISE_SETTLEMENT_SEQUENCE.value,
             LocalCapability.TASK_ATTEMPT.value,
             TASK_VERSION_ADMISSION_CAPABILITY,
@@ -1104,6 +1140,10 @@ class LocalNetwork(Network):
         p = self._promise_raw(pid)
         if p is None:
             return _error("promise.settle", corr_id, 404, f"promise not found: {pid}")
+
+        refusal = self._refuse_open_compensation(pid, "promise.settle", corr_id)
+        if refusal is not None:
+            return refusal
 
         if p["state"] != "pending":
             return _make_response("promise.settle", corr_id, 200, {"promise": self._promise_to_wire(p)})
@@ -1290,6 +1330,10 @@ class LocalNetwork(Network):
 
         if not self._backing_promise_ok(promise_id):
             return _error("task.fulfill", corr_id, 409, f"settle-target promise unavailable: {promise_id}")
+
+        refusal = self._refuse_open_compensation(promise_id, "task.fulfill", corr_id)
+        if refusal is not None:
+            return refusal
 
         p = self._promise_raw(promise_id)
         state = action.get("state", "resolved")
@@ -1654,8 +1698,1303 @@ class LocalNetwork(Network):
             {"reoffered": len(matched), "truncated": truncated},
         )
 
+    # ------------------------------------------------------------------
+    # Compensation
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _compensation_clone(record: dict[str, Any]) -> dict[str, Any]:
+        return copy.deepcopy(record)
+
+    def _compensation_error_response(
+        self,
+        kind: str,
+        corr_id: str,
+        status: int,
+        code: str,
+        message: str,
+        record: dict[str, Any] | None = None,
+    ) -> ResponseEnvelope:
+        data: dict[str, Any] = {"code": code, "message": message}
+        if record is not None:
+            data["compensation"] = self._compensation_clone(record)
+        return _make_response(kind, corr_id, status, data)
+
+    def _open_compensation(self, run_id: str) -> dict[str, Any] | None:
+        record = self._compensations.get(run_id)
+        if record is None:
+            return None
+        if record.get("outcome") is not None or record.get("phase") == "interrupted":
+            return None
+        return record
+
+    def _refuse_open_compensation(
+        self, run_id: str, kind: str, corr_id: str
+    ) -> ResponseEnvelope | None:
+        record = self._open_compensation(run_id)
+        if record is None:
+            return None
+        return self._compensation_error_response(
+            kind,
+            corr_id,
+            409,
+            "compensation_open",
+            "root settlement is refused while compensation is open",
+            record,
+        )
+
+    def _require_compensation_lease(
+        self, data: dict[str, Any], kind: str, corr_id: str
+    ) -> ResponseEnvelope | None:
+        task = self._tasks.get(data.get("id", ""))
+        if task is None or task.get("state") != "acquired":
+            return self._compensation_error_response(
+                kind, corr_id, 409, "not_acquired", "run has no acquired lease"
+            )
+        if task.get("pid") != data.get("pid") or task.get("version") != data.get(
+            "version"
+        ):
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                409,
+                "lease_holder_mismatch",
+                "only the current lease holder may write compensation",
+            )
+        return None
+
+    @staticmethod
+    def _local_failure(value: Any) -> dict[str, Any]:
+        if not isinstance(value, dict):
+            return {"value": {}}
+        child_id = value.get("childId")
+        raw_value = value.get("value")
+        failure: dict[str, Any] = {}
+        if isinstance(child_id, str) and child_id:
+            failure["childId"] = child_id
+        failure["value"] = raw_value if isinstance(raw_value, dict) else {}
+        return failure
+
+    @staticmethod
+    def _compensation_digest(prefix: str, value: Any) -> str:
+        import hashlib
+
+        encoded = json.dumps(
+            value, sort_keys=True, separators=(",", ":"), default=str
+        ).encode("utf-8")
+        return hashlib.sha256(prefix + b"\x00" + encoded).hexdigest()
+
+    def _compensation_intent(
+        self,
+        record_version: int,
+        original_failure: dict[str, Any],
+        actions: list[dict[str, Any]],
+    ) -> str:
+        return self._compensation_digest(
+            b"local-compensation-intent-v1",
+            {
+                "recordVersion": record_version,
+                "originalFailure": original_failure,
+                "actions": [
+                    {
+                        "actionId": action["actionId"],
+                        "targetChildId": action["targetChildId"],
+                        "compensationChildId": action["compensationChildId"],
+                        "declarationIndex": action["declarationIndex"],
+                        "order": action["order"],
+                        "group": action.get("group", ""),
+                    }
+                    for action in actions
+                ],
+            },
+        )
+
+    def _compensation_intervention_digest(
+        self,
+        action_id: str,
+        failure: dict[str, Any],
+        evidence: str | None,
+        allowed_resolutions: list[str],
+        external_wait_id: str | None,
+    ) -> str:
+        return self._compensation_digest(
+            b"local-compensation-intervention-v1",
+            {
+                "actionId": action_id,
+                "failure": failure,
+                "evidence": evidence or "",
+                "allowedResolutions": allowed_resolutions,
+                "externalWaitId": external_wait_id or "",
+            },
+        )
+
+    def _compensation_resolution_digest(
+        self,
+        action_id: str,
+        resolution: str,
+        evidence: str | None,
+        action_outcome: str | None,
+    ) -> str:
+        return self._compensation_digest(
+            b"local-compensation-resolution-v1",
+            {
+                "actionId": action_id,
+                "resolution": resolution,
+                "evidence": evidence or "",
+                "actionOutcome": action_outcome or "",
+            },
+        )
+
+    @staticmethod
+    def _default_allowed_resolutions() -> list[str]:
+        return ["mark_completed", "mark_failed", "retry"]
+
+    def _open_intervention(
+        self,
+        record: dict[str, Any],
+        action_id: str,
+        failure: dict[str, Any],
+        evidence: str | None,
+        allowed_resolutions: list[str],
+        external_wait_id: str | None,
+        now: int,
+    ) -> None:
+        current = record.get("intervention")
+        if isinstance(current, dict) and current.get("status") == "open":
+            return
+        resolutions = (
+            list(allowed_resolutions)
+            if allowed_resolutions
+            else self._default_allowed_resolutions()
+        )
+        digest = self._compensation_intervention_digest(
+            action_id, failure, evidence, resolutions, external_wait_id
+        )
+        intervention: dict[str, Any] = {
+            "actionId": action_id,
+            "failure": failure,
+            "allowedResolutions": resolutions,
+            "status": "open",
+            "openedAt": now,
+            "intentDigest": digest,
+        }
+        if evidence:
+            intervention["evidence"] = evidence
+        if external_wait_id:
+            intervention["externalWaitId"] = external_wait_id
+        record["intervention"] = intervention
+        record["interventions"] = [
+            *(record.get("interventions") or []), intervention
+        ]
+        record["blockingActionId"] = action_id
+
+    def _sync_intervention_history(
+        self, record: dict[str, Any], current: dict[str, Any]
+    ) -> None:
+        history = list(record.get("interventions") or [])
+        found = -1
+        for index in range(len(history) - 1, -1, -1):
+            entry = history[index]
+            if (
+                entry.get("actionId") == current.get("actionId")
+                and entry.get("openedAt") == current.get("openedAt")
+                and entry.get("intentDigest") == current.get("intentDigest")
+            ):
+                found = index
+                break
+        if found >= 0:
+            history[found] = current
+        else:
+            history.append(current)
+        record["interventions"] = history
+
+    def _settle_root_for_compensation(
+        self, record: dict[str, Any], now: int
+    ) -> None:
+        if record.get("outcome") in ("completed", "compensation_failed"):
+            root = self._promises.get(record["id"])
+            if root is not None and root["state"] == "pending":
+                original = record.get("originalFailure") or {}
+                self._settle_promise_nolock(
+                    record["id"],
+                    "rejected",
+                    original.get("value") or {},
+                    settled_at_ms=now,
+                )
+                self._schedule_unblock(record["id"])
+                task = self._tasks.get(record["id"])
+                if task is not None and task.get("state") != "fulfilled":
+                    task["state"] = "fulfilled"
+                    task["pid"] = None
+                    task["ttl"] = None
+                    task["lease_expires_at"] = None
+                    self._cancel_retry_timer(record["id"])
+        root = self._promises.get(record["id"])
+        if root is not None:
+            record["rootState"] = root["state"]
+            record["settledAt"] = root.get("settledAt")
+
+    def _recompute_compensation(
+        self,
+        record: dict[str, Any],
+        allowed_resolutions: list[str],
+        now: int,
+    ) -> None:
+        if record.get("phase") == "interrupted":
+            return
+        actions = record.get("actions") or []
+        failed = next(
+            (action for action in actions if action.get("state") == "failed"),
+            None,
+        )
+        authorized_unknown = {
+            entry.get("actionId")
+            for entry in (record.get("interventions") or [])
+            if entry.get("status") == "resolved"
+        }
+        unknown = next(
+            (
+                action
+                for action in actions
+                if action.get("state") == "unknown"
+                and action.get("actionId") not in authorized_unknown
+            ),
+            None,
+        )
+        in_progress = next(
+            (
+                action
+                for action in actions
+                if action.get("state") == "in_progress"
+            ),
+            None,
+        )
+        any_report = any(
+            action.get("state") != "not_started" for action in actions
+        )
+        all_completed = bool(actions) and all(
+            action.get("state") == "completed" for action in actions
+        )
+
+        if failed is not None:
+            failure = failed.get("failure") or {
+                "childId": failed.get("targetChildId"),
+                "value": {},
+            }
+            self._open_intervention(
+                record,
+                failed["actionId"],
+                failure,
+                failed.get("evidence"),
+                failed.get("allowedResolutions") or allowed_resolutions,
+                None,
+                now,
+            )
+            record["phase"] = "compensation_failed"
+            record["outcome"] = "compensation_failed"
+            record.setdefault("terminalAt", now)
+            intervention = record.get("intervention")
+            record["blockingActionId"] = (
+                intervention.get("actionId")
+                if isinstance(intervention, dict)
+                and intervention.get("status") == "open"
+                else failed["actionId"]
+            )
+            record.pop("externalWaitId", None)
+            record.pop("waitReason", None)
+        elif unknown is not None:
+            failure = unknown.get("failure") or {
+                "childId": unknown.get("targetChildId"),
+                "value": {},
+            }
+            self._open_intervention(
+                record,
+                unknown["actionId"],
+                failure,
+                unknown.get("evidence"),
+                unknown.get("allowedResolutions") or allowed_resolutions,
+                None,
+                now,
+            )
+            record["phase"] = "needs_intervention"
+            record["outcome"] = None
+            record["terminalAt"] = None
+            record["blockingActionId"] = unknown["actionId"]
+        elif all_completed:
+            record["phase"] = "completed"
+            record["outcome"] = "completed"
+            record.setdefault("terminalAt", now)
+            record["blockingActionId"] = None
+            record.pop("externalWaitId", None)
+            record.pop("waitReason", None)
+        elif in_progress is not None:
+            in_progress_actions = [
+                action for action in actions if action.get("state") == "in_progress"
+            ]
+            waiting = bool(in_progress_actions) and all(
+                action.get("externalWaitId") is not None
+                for action in in_progress_actions
+            )
+            waiting_action = next(
+                (
+                    action
+                    for action in in_progress_actions
+                    if action.get("externalWaitId") is not None
+                ),
+                None,
+            )
+            record["outcome"] = None
+            record["terminalAt"] = None
+            record["phase"] = "waiting" if waiting else "running"
+            if waiting_action is not None:
+                record["externalWaitId"] = waiting_action.get("externalWaitId")
+                record["waitReason"] = waiting_action.get("waitReason")
+            else:
+                record.pop("externalWaitId", None)
+                record.pop("waitReason", None)
+            if record.get("blockingActionId") is None:
+                record["blockingActionId"] = in_progress["actionId"]
+        elif authorized_unknown:
+            record["outcome"] = None
+            record["terminalAt"] = None
+            record["phase"] = "running"
+            record.pop("externalWaitId", None)
+            record.pop("waitReason", None)
+        else:
+            record["outcome"] = None
+            record["terminalAt"] = None
+            record["phase"] = "running" if any_report else "declared"
+        record["updatedAt"] = now
+        self._settle_root_for_compensation(record, now)
+
+    async def _handle_compensation_begin(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
+        kind = "compensation.begin"
+        run_id = data.get("id")
+        if not isinstance(run_id, str) or not run_id:
+            return self._compensation_error_response(
+                kind, corr_id, 400, "invalid_argument", "id is required"
+            )
+        if data.get("recordVersion") != COMPENSATION_RECORD_VERSION:
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                400,
+                "unsupported_compensation_version",
+                "unsupported compensation record version",
+            )
+        if data.get("originalFailure") is None:
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                400,
+                "invalid_argument",
+                "originalFailure is required",
+            )
+        root = self._promises.get(run_id)
+        if root is None:
+            return self._compensation_error_response(
+                kind, corr_id, 404, "not_found", "run not found"
+            )
+        raw_actions = data.get("actions")
+        if not isinstance(raw_actions, list):
+            return self._compensation_error_response(
+                kind, corr_id, 400, "invalid_argument", "actions must be an array"
+            )
+        if len(raw_actions) > COMPENSATION_MAX_ACTIONS:
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                400,
+                "invalid_argument",
+                f"compensation plan must contain at most {COMPENSATION_MAX_ACTIONS} actions",
+            )
+        original_failure = self._local_failure(data.get("originalFailure"))
+        actions: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for index, raw in enumerate(raw_actions):
+            if not isinstance(raw, dict):
+                return self._compensation_error_response(
+                    kind, corr_id, 400, "invalid_argument", "action must be an object"
+                )
+            action_id = raw.get("actionId")
+            target_child_id = raw.get("targetChildId")
+            if not isinstance(action_id, str) or not isinstance(target_child_id, str):
+                return self._compensation_error_response(
+                    kind,
+                    corr_id,
+                    400,
+                    "invalid_argument",
+                    "actionId and targetChildId are required",
+                )
+            if action_id in seen:
+                return self._compensation_error_response(
+                    kind,
+                    corr_id,
+                    400,
+                    "invalid_compensation_plan",
+                    "action ids must be unique within a run",
+                )
+            seen.add(action_id)
+            order = (
+                len(raw_actions) - index - 1
+                if raw.get("order") is None
+                else raw.get("order")
+            )
+            group = raw.get("group")
+            if (
+                not action_id
+                or len(action_id.encode("utf-8")) > COMPENSATION_ACTION_ID_MAX_BYTES
+                or not target_child_id
+                or len(target_child_id.encode("utf-8"))
+                > COMPENSATION_TARGET_CHILD_ID_MAX_BYTES
+                or "\x00" in action_id
+                or "\x00" in target_child_id
+                or isinstance(order, bool)
+                or not isinstance(order, int)
+                or order < 0
+                or (
+                    group is not None
+                    and (
+                        not isinstance(group, str)
+                        or len(group.encode("utf-8")) > COMPENSATION_GROUP_MAX_BYTES
+                        or "\x00" in group
+                    )
+                )
+            ):
+                return self._compensation_error_response(
+                    kind, corr_id, 400, "invalid_argument", "invalid action"
+                )
+            action: dict[str, Any] = {
+                "actionId": action_id,
+                "targetChildId": target_child_id,
+                "compensationChildId": compensation_child_id(run_id, action_id),
+                "declarationIndex": index,
+                "order": order,
+                "state": "not_started",
+                "started": False,
+                "reports": [],
+            }
+            if isinstance(group, str) and group:
+                action["group"] = group
+            actions.append(action)
+
+        intent = self._compensation_intent(
+            data.get("recordVersion"), original_failure, actions
+        )
+        existing = self._compensations.get(run_id)
+        if existing is not None:
+            if existing.get("version") != COMPENSATION_RECORD_VERSION:
+                return self._compensation_error_response(
+                    kind,
+                    corr_id,
+                    400,
+                    "unsupported_compensation_version",
+                    "unsupported compensation record version",
+                    existing,
+                )
+            if existing.get("intentDigest") != intent:
+                return self._compensation_error_response(
+                    kind,
+                    corr_id,
+                    409,
+                    "compensation_plan_conflict",
+                    "a different compensation plan was already declared",
+                    existing,
+                )
+            return _make_response(
+                kind,
+                corr_id,
+                200,
+                {
+                    "compensation": self._compensation_clone(existing),
+                    "promise": self._promise_to_wire(self._promises[run_id]),
+                    "created": False,
+                },
+            )
+        if root["state"] != "pending":
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                409,
+                "run_not_pending",
+                "compensation requires a pending run",
+            )
+        lease_error = self._require_compensation_lease(data, kind, corr_id)
+        if lease_error is not None:
+            return lease_error
+        now = self._clock.now_ms()
+        record: dict[str, Any] = {
+            "version": COMPENSATION_RECORD_VERSION,
+            "id": run_id,
+            "phase": "declared",
+            "originalFailure": original_failure,
+            "actions": actions,
+            "interventions": [],
+            "intentDigest": intent,
+            "createdAt": now,
+            "updatedAt": now,
+            "rootState": root["state"],
+        }
+        self._compensations[run_id] = record
+        return _make_response(
+            kind,
+            corr_id,
+            200,
+            {
+                "compensation": self._compensation_clone(record),
+                "promise": self._promise_to_wire(root),
+                "created": True,
+            },
+        )
+
+    async def _handle_compensation_report_action(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
+        kind = "compensation.action_report"
+        run_id = data.get("id")
+        action_id = data.get("actionId")
+        if not isinstance(run_id, str) or not isinstance(action_id, str):
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                400,
+                "invalid_argument",
+                "id and actionId are required",
+            )
+        stored = self._compensations.get(run_id)
+        if stored is None:
+            return self._compensation_error_response(
+                kind, corr_id, 404, "not_found", "compensation not found"
+            )
+        if stored.get("version") != COMPENSATION_RECORD_VERSION:
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                400,
+                "unsupported_compensation_version",
+                "unsupported compensation record version",
+                stored,
+            )
+        index = next(
+            (
+                i
+                for i, action in enumerate(stored.get("actions") or [])
+                if action.get("actionId") == action_id
+            ),
+            -1,
+        )
+        if index < 0:
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                404,
+                "compensation_action_not_found",
+                "compensation action not found",
+                stored,
+            )
+        incoming = data.get("outcome")
+        if incoming is not None and incoming not in (
+            "completed",
+            "failed",
+            "unknown",
+        ):
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                400,
+                "invalid_argument",
+                "unknown compensation action outcome",
+                stored,
+            )
+        existing_outcome = stored["actions"][index].get("outcome")
+        intervention = stored.get("intervention")
+        authorized_unknown = (
+            isinstance(intervention, dict)
+            and intervention.get("status") == "resolved"
+            and intervention.get("actionId") == action_id
+            and stored.get("outcome") is None
+        )
+        reopen_unknown = False
+        if existing_outcome is not None:
+            if incoming == existing_outcome:
+                if incoming == "unknown" and authorized_unknown:
+                    reopen_unknown = True
+                else:
+                    return _make_response(
+                        kind,
+                        corr_id,
+                        200,
+                        {
+                            "compensation": self._compensation_clone(stored),
+                            "promise": self._promise_to_wire(
+                                self._promises[run_id]
+                            ),
+                        },
+                    )
+            elif (
+                existing_outcome == "unknown"
+                and authorized_unknown
+                and incoming in ("completed", "failed")
+            ):
+                pass
+            else:
+                closed = (
+                    stored.get("outcome") is not None
+                    or stored.get("phase") == "interrupted"
+                )
+                return self._compensation_error_response(
+                    kind,
+                    corr_id,
+                    409,
+                    "compensation_closed"
+                    if closed
+                    else "compensation_action_outcome_conflict",
+                    "compensation is terminal"
+                    if closed
+                    else "action already has a different outcome",
+                    stored,
+                )
+        if stored.get("outcome") is not None or stored.get("phase") == "interrupted":
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                409,
+                "compensation_closed",
+                "compensation is terminal",
+                stored,
+            )
+        lease_error = self._require_compensation_lease(data, kind, corr_id)
+        if lease_error is not None:
+            return lease_error
+
+        now = self._clock.now_ms()
+        record = self._compensation_clone(stored)
+        action = record["actions"][index]
+        action["started"] = True
+        if incoming is None:
+            action["state"] = "in_progress"
+            action["reportedAt"] = now
+            wait_id = data.get("externalWaitId")
+            wait_reason = data.get("waitReason")
+            action["externalWaitId"] = (
+                wait_id if isinstance(wait_id, str) and wait_id else None
+            )
+            action["waitReason"] = (
+                wait_reason
+                if isinstance(wait_reason, str) and wait_reason
+                else None
+            )
+            record["blockingActionId"] = action_id
+            record["externalWaitId"] = action["externalWaitId"]
+            record["waitReason"] = action["waitReason"]
+            record["phase"] = (
+                "waiting" if action["externalWaitId"] is not None else "running"
+            )
+            record["updatedAt"] = now
+            self._compensations[run_id] = record
+            return _make_response(
+                kind,
+                corr_id,
+                200,
+                {
+                    "compensation": self._compensation_clone(record),
+                    "promise": self._promise_to_wire(self._promises[run_id]),
+                },
+            )
+
+        failure = self._local_failure(data.get("failure"))
+        evidence = data.get("evidence")
+        evidence = evidence if isinstance(evidence, str) and evidence else None
+        action["state"] = incoming
+        action["outcome"] = incoming
+        action["failure"] = failure
+        action["evidence"] = evidence
+        action["reportedAt"] = now
+        report = {
+            "outcome": incoming,
+            "failure": failure,
+            "pid": data.get("pid") if isinstance(data.get("pid"), str) else "",
+            "version": data.get("version")
+            if isinstance(data.get("version"), int)
+            else 0,
+            "reportedAt": now,
+        }
+        if evidence is not None:
+            report["evidence"] = evidence
+        action["reports"] = [*(action.get("reports") or []), report]
+        if record.get("blockingActionId") == action_id:
+            record.pop("externalWaitId", None)
+            record.pop("waitReason", None)
+        record["blockingActionId"] = action_id
+        allowed = data.get("allowedResolutions")
+        allowed = (
+            [entry for entry in allowed if isinstance(entry, str)]
+            if isinstance(allowed, list)
+            else []
+        )
+        if allowed:
+            action["allowedResolutions"] = allowed
+        self._recompute_compensation(record, allowed, now)
+        if reopen_unknown:
+            self._open_intervention(
+                record, action_id, failure, evidence, allowed, None, now
+            )
+            record["phase"] = "needs_intervention"
+            record["outcome"] = None
+            record["terminalAt"] = None
+            record["blockingActionId"] = action_id
+        self._compensations[run_id] = record
+        return _make_response(
+            kind,
+            corr_id,
+            200,
+            {
+                "compensation": self._compensation_clone(record),
+                "promise": self._promise_to_wire(self._promises[run_id]),
+            },
+        )
+
+    async def _handle_compensation_open_intervention(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
+        kind = "compensation.intervention_open"
+        run_id = data.get("id")
+        action_id = data.get("actionId")
+        if not isinstance(run_id, str) or not isinstance(action_id, str):
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                400,
+                "invalid_argument",
+                "id and actionId are required",
+            )
+        stored = self._compensations.get(run_id)
+        if stored is None:
+            return self._compensation_error_response(
+                kind, corr_id, 404, "not_found", "compensation not found"
+            )
+        if stored.get("version") != COMPENSATION_RECORD_VERSION:
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                400,
+                "unsupported_compensation_version",
+                "unsupported compensation record version",
+                stored,
+            )
+        action = next(
+            (
+                entry
+                for entry in stored.get("actions") or []
+                if entry.get("actionId") == action_id
+            ),
+            None,
+        )
+        if action is None:
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                404,
+                "compensation_action_not_found",
+                "compensation action not found",
+                stored,
+            )
+        failure = self._local_failure(data.get("failure"))
+        evidence = data.get("evidence")
+        evidence = evidence if isinstance(evidence, str) and evidence else None
+        wait_id = data.get("externalWaitId")
+        wait_id = wait_id if isinstance(wait_id, str) and wait_id else None
+        allowed = data.get("allowedResolutions")
+        allowed = (
+            [entry for entry in allowed if isinstance(entry, str)]
+            if isinstance(allowed, list)
+            else []
+        )
+        digest = self._compensation_intervention_digest(
+            action_id,
+            failure,
+            evidence,
+            allowed or self._default_allowed_resolutions(),
+            wait_id,
+        )
+        existing = stored.get("intervention")
+        if isinstance(existing, dict):
+            if existing.get("intentDigest") == digest:
+                return _make_response(
+                    kind,
+                    corr_id,
+                    200,
+                    {
+                        "compensation": self._compensation_clone(stored),
+                        "promise": self._promise_to_wire(
+                            self._promises[run_id]
+                        ),
+                    },
+                )
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                409,
+                "intervention_conflict",
+                "compensation already has a different intervention",
+                stored,
+            )
+        if stored.get("outcome") is not None or stored.get("phase") == "interrupted":
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                409,
+                "compensation_closed",
+                "compensation is terminal",
+                stored,
+            )
+        lease_error = self._require_compensation_lease(data, kind, corr_id)
+        if lease_error is not None:
+            return lease_error
+        now = self._clock.now_ms()
+        record = self._compensation_clone(stored)
+        target = next(
+            entry
+            for entry in record["actions"]
+            if entry.get("actionId") == action_id
+        )
+        if target.get("state") == "not_started":
+            target["state"] = "in_progress"
+            target["started"] = True
+        record["phase"] = "needs_intervention"
+        record["blockingActionId"] = action_id
+        if wait_id is not None:
+            record["externalWaitId"] = wait_id
+        self._open_intervention(
+            record, action_id, failure, evidence, allowed, wait_id, now
+        )
+        record["updatedAt"] = now
+        self._compensations[run_id] = record
+        return _make_response(
+            kind,
+            corr_id,
+            200,
+            {
+                "compensation": self._compensation_clone(record),
+                "promise": self._promise_to_wire(self._promises[run_id]),
+            },
+        )
+
+    async def _handle_compensation_resolve(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
+        kind = "compensation.resolve"
+        run_id = data.get("id")
+        action_id = data.get("actionId")
+        resolution = data.get("resolution")
+        if (
+            not isinstance(run_id, str)
+            or not isinstance(action_id, str)
+            or not isinstance(resolution, str)
+        ):
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                400,
+                "invalid_argument",
+                "id, actionId, and resolution are required",
+            )
+        stored = self._compensations.get(run_id)
+        if stored is None:
+            return self._compensation_error_response(
+                kind, corr_id, 404, "not_found", "compensation not found"
+            )
+        if stored.get("version") != COMPENSATION_RECORD_VERSION:
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                400,
+                "unsupported_compensation_version",
+                "unsupported compensation record version",
+                stored,
+            )
+        raw_outcome = data.get("actionOutcome")
+        if raw_outcome is not None and raw_outcome not in ("completed", "failed"):
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                400,
+                "invalid_resolution",
+                "actionOutcome must be completed or failed",
+                stored,
+            )
+        evidence = data.get("evidence")
+        evidence = evidence if isinstance(evidence, str) and evidence else None
+        digest = self._compensation_resolution_digest(
+            action_id, resolution, evidence, raw_outcome
+        )
+        retained = [
+            *(stored.get("interventions") or []),
+            *(
+                [stored["intervention"]]
+                if isinstance(stored.get("intervention"), dict)
+                else []
+            ),
+        ]
+        if any(
+            entry.get("status") == "resolved"
+            and entry.get("resolutionDigest") == digest
+            for entry in retained
+        ):
+            return _make_response(
+                kind,
+                corr_id,
+                200,
+                {
+                    "compensation": self._compensation_clone(stored),
+                    "promise": self._promise_to_wire(self._promises[run_id]),
+                },
+            )
+        terminal_failed = (
+            stored.get("outcome") == "compensation_failed"
+            and stored.get("phase") != "interrupted"
+        )
+        if (
+            (stored.get("outcome") is not None and not terminal_failed)
+            or stored.get("phase") == "interrupted"
+            or (terminal_failed and resolution == "retry")
+        ):
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                409,
+                "compensation_closed",
+                "compensation is terminal",
+                stored,
+            )
+        intervention = stored.get("intervention")
+        if not isinstance(intervention, dict):
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                409,
+                "intervention_conflict",
+                "compensation has no intervention",
+                stored,
+            )
+        if intervention.get("actionId") != action_id:
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                409,
+                "intervention_conflict",
+                "intervention belongs to a different action",
+                stored,
+            )
+        if intervention.get("status") == "resolved":
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                409,
+                "resolution_conflict",
+                "intervention was already resolved differently",
+                stored,
+            )
+        label_outcome = (
+            "completed"
+            if resolution == "mark_completed"
+            else "failed"
+            if resolution == "mark_failed"
+            else None
+        )
+        allowed = intervention.get("allowedResolutions") or []
+        if resolution not in allowed and not (
+            terminal_failed and label_outcome is not None
+        ):
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                400,
+                "invalid_resolution",
+                "resolution is not allowed for this intervention",
+                stored,
+            )
+        index = next(
+            (
+                i
+                for i, entry in enumerate(stored.get("actions") or [])
+                if entry.get("actionId") == action_id
+            ),
+            -1,
+        )
+        if index < 0:
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                404,
+                "compensation_action_not_found",
+                "compensation action not found",
+                stored,
+            )
+        action = stored["actions"][index]
+        settled = action.get("state") in ("completed", "failed")
+        if terminal_failed:
+            effective_outcome = action.get("state") if settled else raw_outcome
+            if effective_outcome is None:
+                return self._compensation_error_response(
+                    kind,
+                    corr_id,
+                    409,
+                    "compensation_closed",
+                    "compensation is terminal",
+                    stored,
+                )
+            if (
+                label_outcome is not None
+                and label_outcome != effective_outcome
+            ) or (
+                raw_outcome is not None and raw_outcome != effective_outcome
+            ):
+                return self._compensation_error_response(
+                    kind,
+                    corr_id,
+                    409,
+                    "resolution_conflict",
+                    "a settled action outcome cannot be changed by resolution",
+                    stored,
+                )
+        elif (
+            raw_outcome is not None
+            and action.get("state") != "unknown"
+            and action.get("outcome") != raw_outcome
+        ):
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                409,
+                "resolution_conflict",
+                "a settled action outcome cannot be changed by resolution",
+                stored,
+            )
+
+        now = self._clock.now_ms()
+        record = self._compensation_clone(stored)
+        next_intervention = record["intervention"]
+        next_intervention["status"] = "resolved"
+        next_intervention["resolution"] = resolution
+        next_intervention["resolutionEvidence"] = evidence
+        next_intervention["resolvedAt"] = now
+        next_intervention["resolutionDigest"] = digest
+        self._sync_intervention_history(record, next_intervention)
+        record_action = record["actions"][index]
+        if raw_outcome is not None and not settled:
+            record_action["started"] = True
+            record_action["state"] = raw_outcome
+            record_action["outcome"] = raw_outcome
+            record_action["reportedAt"] = now
+            report = {
+                "outcome": raw_outcome,
+                "failure": action.get("failure") or {"value": {}},
+                "pid": "",
+                "version": 0,
+                "reportedAt": now,
+            }
+            if evidence is not None:
+                report["evidence"] = evidence
+            record_action["reports"] = [
+                *(record_action.get("reports") or []),
+                report,
+            ]
+        if terminal_failed:
+            failed = next(
+                (
+                    entry
+                    for entry in record["actions"]
+                    if entry.get("state") == "failed"
+                ),
+                None,
+            )
+            record["blockingActionId"] = (
+                failed["actionId"]
+                if failed is not None
+                else record.get("blockingActionId")
+            )
+            record["updatedAt"] = now
+            self._settle_root_for_compensation(record, now)
+        else:
+            self._recompute_compensation(record, [], now)
+        self._compensations[run_id] = record
+        return _make_response(
+            kind,
+            corr_id,
+            200,
+            {
+                "compensation": self._compensation_clone(record),
+                "promise": self._promise_to_wire(self._promises[run_id]),
+            },
+        )
+
+    async def _handle_compensation_get(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
+        kind = "compensation.get"
+        run_id = data.get("id", "")
+        record = self._compensations.get(run_id)
+        if record is None:
+            return self._compensation_error_response(
+                kind, corr_id, 404, "not_found", "compensation not found"
+            )
+        if record.get("version") != COMPENSATION_RECORD_VERSION:
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                400,
+                "unsupported_compensation_version",
+                "unsupported compensation record version",
+                record,
+            )
+        root = self._promises.get(run_id)
+        if root is None:
+            return self._compensation_error_response(
+                kind, corr_id, 404, "not_found", "run not found"
+            )
+        return _make_response(
+            kind,
+            corr_id,
+            200,
+            {
+                "compensation": self._compensation_clone(record),
+                "promise": self._promise_to_wire(root),
+            },
+        )
+
+    async def _handle_run_inspect(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
+        kind = "run.inspect"
+        run_id = data.get("id", "")
+        root = self._promises.get(run_id)
+        if root is None:
+            return _error(kind, corr_id, 404, "run not found")
+        now = self._clock.now_ms()
+        record = self._compensations.get(run_id)
+        reason: dict[str, Any]
+        if record is not None:
+            if record.get("phase") == "interrupted":
+                reason = {
+                    "kind": "interrupted",
+                    "action": "reconcile_effect",
+                    "authority": "unknown",
+                    "detail": "Compensation was interrupted before every effect was known.",
+                    "state": "interrupted",
+                }
+            elif record.get("outcome") is not None:
+                intervention = record.get("intervention")
+                if (
+                    record.get("phase") == "compensation_failed"
+                    and isinstance(intervention, dict)
+                    and intervention.get("status") == "open"
+                ):
+                    reason = {
+                        "kind": "needs_intervention",
+                        "action": "resolve_intervention",
+                        "authority": "authoritative",
+                        "detail": "A compensation action failed and needs acknowledgement.",
+                        "state": record.get("phase"),
+                        "outcome": record.get("outcome"),
+                    }
+                else:
+                    reason = {
+                        "kind": "terminal",
+                        "action": "none",
+                        "authority": "authoritative",
+                        "detail": "The compensation record is terminal.",
+                        "state": record.get("phase"),
+                        "outcome": record.get("outcome"),
+                    }
+            elif record.get("phase") == "needs_intervention":
+                reason = {
+                    "kind": "needs_intervention",
+                    "action": "resolve_intervention",
+                    "authority": "authoritative",
+                    "detail": "A compensation action is waiting for an operator resolution.",
+                    "state": record.get("phase"),
+                }
+            elif record.get("phase") == "waiting":
+                reason = {
+                    "kind": "approval",
+                    "action": "settle_approval",
+                    "authority": "authoritative",
+                    "detail": "A compensation action is waiting on an external wait.",
+                    "state": record.get("phase"),
+                }
+                if record.get("externalWaitId") is not None:
+                    reason["waitId"] = record.get("externalWaitId")
+            else:
+                reason = {
+                    "kind": "unknown",
+                    "action": "inspect_run",
+                    "authority": "observed",
+                    "detail": "The compensation record is open.",
+                    "state": record.get("phase"),
+                }
+        else:
+            reason = {
+                "kind": "terminal"
+                if root["state"] != "pending"
+                else "unknown",
+                "action": "none" if root["state"] != "pending" else "inspect_run",
+                "authority": "authoritative"
+                if root["state"] != "pending"
+                else "unknown",
+                "detail": "No compensation record exists for this run.",
+            }
+        if record is not None:
+            blocking_id = record.get("blockingActionId")
+            blocking_action = next(
+                (
+                    action
+                    for action in record.get("actions") or []
+                    if action.get("actionId") == blocking_id
+                ),
+                None,
+            )
+            if blocking_action is not None:
+                reason["childId"] = blocking_action.get("targetChildId")
+                reason["function"] = blocking_action.get(
+                    "compensationChildId"
+                )
+        response_data: dict[str, Any] = {
+            "root": {
+                "id": run_id,
+                "state": root["state"],
+                "function": (root.get("tags") or {}).get("workflow:fn"),
+                "createdAt": root.get("createdAt", 0),
+                "timeoutAt": root.get("timeoutAt", 0),
+                "value": "",
+            },
+            "observedAt": now,
+            "reason": reason,
+            "observations": {
+                "children": [],
+                "timers": [],
+                "waits": [],
+                "inflight": [],
+                "taskState": (self._tasks.get(run_id) or {}).get("state"),
+            },
+            "missingEvidence": [],
+            "truncated": False,
+        }
+        if record is not None:
+            response_data["compensation"] = self._compensation_clone(record)
+        return _make_response(kind, corr_id, 200, response_data)
+
+
     _dispatch: dict[str, Any] = {
         "engine.info": _handle_engine_info,
+        "compensation.begin": _handle_compensation_begin,
+        "compensation.action_report": _handle_compensation_report_action,
+        "compensation.intervention_open": _handle_compensation_open_intervention,
+        "compensation.resolve": _handle_compensation_resolve,
+        "compensation.get": _handle_compensation_get,
+        "run.inspect": _handle_run_inspect,
         "promise.get": _handle_promise_get,
         "promise.search": _handle_promise_search,
         "promise.create": _handle_promise_create,

@@ -111,6 +111,7 @@ async def test_local_engine_info_reports_supported_record_capabilities() -> None
     assert info.capabilities == frozenset(
         {
             ENGINE_INFO_CAPABILITY,
+            "run.compensation.v1",
             "promise.settlement_sequence.v1",
             "task.attempt.v1",
                 "task.version_admission.v1",

@@ -30,14 +30,13 @@ from durable_nats_sdk.report import (
     Corrupt,
     Diverged,
     Failed,
-    ReplayHalt,
-    ReplayRecorder,
     PendingReplaySummary,
     ReplayedCall,
+    ReplayHalt,
+    ReplayRecorder,
     ReplayReport,
 )
 from durable_nats_sdk.wire import DurablePromise
-
 
 REPLAY_READ_KINDS = frozenset(
     {
@@ -49,6 +48,7 @@ REPLAY_READ_KINDS = frozenset(
         "schedule.get",
         "schedule.search",
         "run.inspect",
+        "compensation.get",
     }
 )
 
