@@ -361,11 +361,12 @@ defmodule DurableNats.BookingCompensationTest do
     assert Enum.filter([:detached, :detach], &(&1 in exported)) == []
   end
 
-  test "the SDK has no compensation terminal result or handoff API" do
+  test "the SDK exposes compensation and no handoff API" do
     exported = exported_functions([Context, Worker, Handle, Client])
 
+    assert :compensate in exported
+
     forbidden = [
-      :compensate,
       :compensated,
       :escalate,
       :handoff

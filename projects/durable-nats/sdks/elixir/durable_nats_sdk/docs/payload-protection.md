@@ -110,6 +110,50 @@ Protected schedule creation is refused before writing with
 `:schedule_binding_unsupported`; see
 [the schedule limitation](../../../docs/payload-protection.md#schedule-limitation-in-the-sdk-strictness-phase).
 
+## Compensation metadata
+
+Compensation action children may carry only the four allowlisted
+compensation tags. `workflow:compensation` is exactly `true`,
+`workflow:compensation-action` is 1 to 256 UTF-8 bytes with no Unicode
+control characters in U+0000 to U+001F or U+007F to U+009F, and
+`workflow:compensation-idempotent` is exactly `true` or `false`. Action IDs
+passed to the low-level compensation API follow the same character rule.
+`workflow:compensation-retry` is a JSON object of at most 256 bytes with
+exactly `maxAttempts`, `baseDelayMs`, `maxDelayMs`, `multiplier`, and
+`jitter`: a positive integer or `"infinity"` for `maxAttempts`, non-negative
+integers no greater than 2^53 - 1 for both delays, a finite number of at
+least 1 for `multiplier`, and a boolean for `jitter`. Any other shape, key,
+or value is refused on seal and on read with
+`DurableNats.UnsupportedEnvelope` reason `:forbidden_clear_metadata`.
+
+The Value headers `workflow:compensation-outcome` and
+`workflow:compensation-evidence` are forbidden in a protected origin. An
+unknown action outcome is a rejected Value with `workflow:error`
+`application` whose encrypted failure object carries
+`detail.compensationOutcome` set to `unknown` and optional
+`detail.evidence`. Evidence is at most 2048 UTF-8 bytes with no null byte.
+The reader authenticates and decodes the Value before it reads the marker.
+
+Only a rejected action Value is read for the marker. Resolved actions are
+completed from their promise state. Timed-out, canceled, and empty Values are
+not decoded for classification. An interrupted settlement remains unknown
+without reading the Value.
+
+A missing key alias, unknown key, failed authentication, or corrupt envelope
+does not classify the action. The read follows the same protection-failure
+path as any other protected child read, leaving the run for reconciliation
+instead of reporting the action as failed or unknown. An evidence callback
+that needs the decoded Value has the same behavior. An action that does not
+need a decoded Value, such as a resolved child without an evidence callback,
+can be reported completed without reading it.
+
+The low-level `DurableNats.Compensation.begin/3` accepts either `nil` for
+`original_failure` or a Value with the protected envelope data form, a valid
+`durable-nats:key-alias` header, and only allowlisted Value headers. A
+plaintext map, a missing envelope, or a forbidden header raises
+`DurableNats.UnsupportedEnvelope` with the same reason the envelope reader
+uses. Clear origins keep their existing behavior.
+
 ## Signal payloads and errors
 
 Signal payloads use the `signal` field and the signal binding defined in

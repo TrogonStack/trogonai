@@ -66,15 +66,15 @@ child by itself. A recorded step placed in `after` still runs during suspension
 and replay, so it is not tied to the failure being undone. Put required cleanup
 in the `{:error, _}` branch instead.
 
-The SDK does not provide:
+For engine-visible compensation, use `DurableNats.Context.compensate/3`. It
+declares the plan before any action runs, executes each action as a recorded
+child, retains the original failure, and exposes operator resolution through
+`DurableNats.Client.resolve_compensation/3`. See
+[durable run compensation](compensation.md).
 
-- a compensation-specific terminal result: the workflow returns whatever value
-  the application chooses, and the engine does not mark a run as compensated
-  or cancelled;
-- a structured hand-off to a person: reconciliation is an ordinary step, with
-  no built-in escalation queue;
-- cleanup-aware cancellation: there is no engine-level cancel that executes
-  compensating steps.
+The direct `Context.run/3` pattern in this guide remains useful when the
+application wants to own the recovery decision without an engine-visible
+record. It is also the lower-level mechanism used by the compensation API.
 
 The executable workflow and fake provider are in
 [`test/durable_nats/booking_compensation_test.exs`](../test/durable_nats/booking_compensation_test.exs).

@@ -4,6 +4,7 @@ defmodule DurableNats.Client do
   alias DurableNats.{
     Cancellation,
     Codec,
+    Compensation,
     ConnectTransport,
     EngineDiscovery,
     EngineInfo,
@@ -395,8 +396,14 @@ defmodule DurableNats.Client do
       data = %{"id" => id, "state" => "resolved", "value" => encoded}
 
       case send_request(client, "promise.settle", data) do
-        {:ok, resp} -> {:ok, resp.data.promise}
-        error -> error
+        {:ok, resp} ->
+          {:ok, resp.data.promise}
+
+        {:error, reason} ->
+          {:error, Compensation.Error.from_reason(reason, data, "promise.settle") || reason}
+
+        other ->
+          other
       end
     end
   end
@@ -409,8 +416,14 @@ defmodule DurableNats.Client do
       data = %{"id" => id, "state" => "rejected", "value" => encoded}
 
       case send_request(client, "promise.settle", data) do
-        {:ok, resp} -> {:ok, resp.data.promise}
-        error -> error
+        {:ok, resp} ->
+          {:ok, resp.data.promise}
+
+        {:error, reason} ->
+          {:error, Compensation.Error.from_reason(reason, data, "promise.settle") || reason}
+
+        other ->
+          other
       end
     end
   end
@@ -602,6 +615,55 @@ defmodule DurableNats.Client do
           {:ok, Cancellation.Result.t()} | {:error, term()}
   def cancellation(%__MODULE__{} = client, run_id, opts \\ []) do
     get_cancellation(client, run_id, opts)
+  end
+
+  @doc "Declare or read back a compensation plan for an acquired run."
+  @spec begin_compensation(t(), String.t(), keyword() | map()) ::
+          {:ok, Compensation.Result.t()} | {:error, term()}
+  def begin_compensation(%__MODULE__{} = client, run_id, opts) do
+    Compensation.begin(client, run_id, opts)
+  end
+
+  @doc "Report a compensation action start, wait, or terminal outcome."
+  @spec report_compensation_action(t(), String.t(), keyword() | map()) ::
+          {:ok, Compensation.Result.t()} | {:error, term()}
+  def report_compensation_action(%__MODULE__{} = client, run_id, opts) do
+    Compensation.report_action(client, run_id, opts)
+  end
+
+  @doc "Open a structured compensation intervention."
+  @spec open_compensation_intervention(t(), String.t(), keyword() | map()) ::
+          {:ok, Compensation.Result.t()} | {:error, term()}
+  def open_compensation_intervention(%__MODULE__{} = client, run_id, opts) do
+    Compensation.open_intervention(client, run_id, opts)
+  end
+
+  @doc "Resolve a compensation intervention as the operator."
+  @spec resolve_compensation(t(), String.t(), keyword() | map()) ::
+          {:ok, Compensation.ResolutionResult.t()} | {:error, term()}
+  def resolve_compensation(%__MODULE__{} = client, run_id, opts) do
+    Compensation.resolve_compensation(client, run_id, opts)
+  end
+
+  @doc "Read a run's compensation record and root promise."
+  @spec get_compensation(t(), String.t(), keyword()) ::
+          {:ok, Compensation.Result.t()} | {:error, term()}
+  def get_compensation(%__MODULE__{} = client, run_id, opts \\ []) do
+    Compensation.get(client, run_id, opts)
+  end
+
+  @doc "Alias for `get_compensation/3`."
+  @spec compensation(t(), String.t(), keyword()) ::
+          {:ok, Compensation.Result.t()} | {:error, term()}
+  def compensation(%__MODULE__{} = client, run_id, opts \\ []) do
+    get_compensation(client, run_id, opts)
+  end
+
+  @doc "Read the engine inspection view for a run."
+  @spec inspect_run(t(), String.t(), keyword()) ::
+          {:ok, DurableNats.Inspection.Result.t()} | {:error, term()}
+  def inspect_run(%__MODULE__{} = client, run_id, opts \\ []) do
+    DurableNats.Inspection.get(client, run_id, opts)
   end
 
   @doc """

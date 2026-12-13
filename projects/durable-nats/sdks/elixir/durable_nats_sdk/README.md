@@ -23,6 +23,10 @@ See [undoing completed steps](docs/undoing-completed-steps.md) for a booking
 workflow that releases a reserved seat when the charge fails, reconciles an
 interrupted charge, and explains why cleanup belongs in a recorded step.
 
+See [durable run compensation](docs/compensation.md) for engine-visible
+compensation plans, operator resolution, local parity, and protected failure
+handling.
+
 See [durable workflow patterns](docs/workflows.md) for races, timed waits,
 and the replay rules that keep their winner deterministic, and
 [the API reference](docs/api.md) for the branch shapes and typed results.
@@ -760,6 +764,54 @@ The typed refusal errors are `DurableNats.CancellationNotFoundError`,
 `DurableNats.LeaseHolderMismatchError`, `DurableNats.AckConflictError`, and
 `DurableNats.ReconcileConflictError`. Conflict errors carry the retained
 record when the engine returns one or when a follow-up read finds it.
+
+## Compensate a run
+
+Compensation is an engine-visible plan whose actions execute as ordinary
+recorded children. Require `DurableNats.Compensation.capability()` on the
+worker, then call `DurableNats.Context.compensate/3` from the failure branch:
+
+```elixir
+plan =
+  DurableNats.Compensation.plan()
+  |> DurableNats.Compensation.add(%{
+    action_key: "release",
+    target_child_id: reserve_child,
+    run: "release",
+    args: [seat]
+  })
+
+{:ok, compensation} =
+  DurableNats.Context.compensate(ctx, plan,
+    failure: failure,
+    failure_child_id: charge_child
+  )
+```
+
+The result is a `DurableNats.Compensation.RunResult` with status
+`:completed`, `:failed`, `:needs_intervention`, `:waiting`, `:interrupted`,
+or `:open`. Actions default to reverse declaration order; completed actions
+replay from the engine record.
+
+An unknown external effect raises
+`DurableNats.CompensationActionUnknownError` and opens an operator
+intervention. Resolve it with `DurableNats.Client.resolve_compensation/3`
+and a definite `action_outcome`:
+
+```elixir
+{:ok, resolved} =
+  DurableNats.Client.resolve_compensation(client, "order-42",
+    action_id: action_id,
+    resolution: "mark_completed",
+    action_outcome: :completed,
+    evidence: "provider confirms the refund"
+  )
+```
+
+Read state with `DurableNats.Client.get_compensation/3` and inspect the run
+with `DurableNats.Client.inspect_run/3`. The local backend implements the
+same record, resolution, cancellation, and inspection rules. Protected
+origins keep failure values on the configured codec path.
 
 ## Design notes
 

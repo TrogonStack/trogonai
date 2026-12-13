@@ -1,7 +1,7 @@
 defmodule DurableNats.ConnectTransport do
   @moduledoc false
 
-  alias DurableNats.{SignalWire, Wire}
+  alias DurableNats.{Compensation, SignalWire, Wire}
 
   @kind_to_endpoint %{
     "engine.info" => {"EngineService", "Info"},
@@ -15,6 +15,11 @@ defmodule DurableNats.ConnectTransport do
     "cancel.get" => {"CancelService", "Get"},
     "cancel.ack" => {"CancelService", "Ack"},
     "cancel.reconcile" => {"CancelService", "Reconcile"},
+    "compensation.begin" => {"CompensationService", "Begin"},
+    "compensation.action_report" => {"CompensationService", "ReportAction"},
+    "compensation.intervention_open" => {"CompensationService", "OpenIntervention"},
+    "compensation.resolve" => {"CompensationService", "Resolve"},
+    "compensation.get" => {"CompensationService", "Get"},
     "task.get" => {"TaskService", "Get"},
     "task.create" => {"TaskService", "Create"},
     "task.acquire" => {"TaskService", "Acquire"},
@@ -582,6 +587,26 @@ defmodule DurableNats.ConnectTransport do
     |> put_response_value(body, "cancellation")
     |> put_response_promise(body)
     |> put_created(body)
+  end
+
+  defp build_response_data(kind, _corr_id, body, _req)
+       when kind in [
+              "compensation.begin",
+              "compensation.action_report",
+              "compensation.intervention_open",
+              "compensation.resolve",
+              "compensation.get"
+            ] do
+    data = %{
+      compensation: Compensation.normalize_record(body["compensation"]),
+      promise: Wire.normalize_promise(body["promise"])
+    }
+
+    if kind == "compensation.begin" do
+      Map.put(data, :created, body["created"] == true)
+    else
+      data
+    end
   end
 
   defp build_response_data(kind, _corr_id, body, _req)

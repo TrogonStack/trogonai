@@ -52,6 +52,62 @@ defmodule DurableNats.ConnectTransportTest do
       assert [notice] = resp.data.cancellations
       assert notice["id"] == "run"
     end
+
+    test "compensation kinds have Connect endpoints and normalized records" do
+      assert ConnectTransport.endpoint("compensation.begin") ==
+               {"CompensationService", "Begin"}
+
+      assert ConnectTransport.endpoint("compensation.action_report") ==
+               {"CompensationService", "ReportAction"}
+
+      assert ConnectTransport.endpoint("compensation.intervention_open") ==
+               {"CompensationService", "OpenIntervention"}
+
+      assert ConnectTransport.endpoint("compensation.resolve") ==
+               {"CompensationService", "Resolve"}
+
+      assert ConnectTransport.endpoint("compensation.get") ==
+               {"CompensationService", "Get"}
+
+      response =
+        ConnectTransport.reconstruct_response("compensation.begin", "c1", 200, %{
+          "compensation" => %{
+            "version" => 1,
+            "id" => "run-1",
+            "phase" => "needs_intervention",
+            "originalFailure" => %{"value" => %{}},
+            "actions" => [],
+            "interventions" => [
+              %{
+                "actionId" => "release",
+                "failure" => %{"value" => %{}},
+                "allowedResolutions" => ["mark_completed"],
+                "status" => "open",
+                "openedAt" => "1700000000001",
+                "intentDigest" => "digest"
+              }
+            ],
+            "intentDigest" => "record",
+            "createdAt" => "1700000000000",
+            "updatedAt" => "1700000000001",
+            "rootState" => "pending"
+          },
+          "promise" => %{
+            "id" => "run-1",
+            "state" => "pending",
+            "param" => %{},
+            "value" => %{},
+            "tags" => %{},
+            "timeoutAt" => 1,
+            "createdAt" => 1
+          },
+          "created" => true
+        })
+
+      assert response.data.created == true
+      assert response.data.compensation.created_at == 1_700_000_000_000
+      assert hd(response.data.compensation.interventions).opened_at == 1_700_000_000_001
+    end
   end
 
   describe "reconstruct_response/5 - error mapping" do

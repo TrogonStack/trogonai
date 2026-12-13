@@ -9,6 +9,7 @@ defmodule DurableNats.Worker do
     Cancellation,
     Client,
     Codec,
+    Compensation,
     Context,
     EngineDiscovery,
     EngineIncompatibleError,
@@ -1428,13 +1429,18 @@ defmodule DurableNats.Worker do
         note_settlement(state, result, :failed)
         result
 
-      {:ok, fn_ref, idempotent} ->
+      {:ok, fn_ref, registered_idempotent} ->
         case Codec.decode_args_safe(
                promise.param,
                codec_opts(state, task_id, :param)
              ) do
           {:ok, args} ->
-            retry = Registry.retry_policy(state.functions, fn_name, fn_version)
+            idempotent =
+              compensation_idempotent(promise.tags, registered_idempotent)
+
+            retry =
+              compensation_retry_policy(promise.tags) ||
+                Registry.retry_policy(state.functions, fn_name, fn_version)
 
             case verify_retry_policy(state, task_id, task_version, retry) do
               :ok ->
@@ -1526,7 +1532,8 @@ defmodule DurableNats.Worker do
         retry_attempt_scope: Map.get(state, :retry_scope, :worker_local),
         replay_tracking: event_state(state) != nil,
         capabilities: engine_capabilities(state),
-        cancellation: Map.get(state, :cancellation)
+        cancellation: Map.get(state, :cancellation),
+        pid: Map.get(state, :pid, "")
       )
 
     task =
@@ -1593,13 +1600,32 @@ defmodule DurableNats.Worker do
 
   defp check_consumed(ctx, result) do
     case Context.unconsumed(ctx) do
-      nil -> result
+      nil -> tag_compensation(ctx, result)
       error -> {:diverged, error}
+    end
+  end
+
+  defp tag_compensation(ctx, result) do
+    case Context.compensation_outcome(ctx) do
+      nil -> result
+      outcome -> {:compensation_settled, result, outcome}
     end
   end
 
   defp settle_attempt(result, task_id, task_version, fn_spec, args, state, marker) do
     case result do
+      {:compensation_settled, {:done, value}, outcome} ->
+        Attempts.clear(state.attempts, task_id)
+        put_outcome(state, if(outcome == "completed", do: :completed, else: :failed))
+        close_if_committed({:ok, value}, marker, state)
+        {:ok, {:compensation_settled, outcome, value}}
+
+      {:compensation_settled, {:error, exception}, outcome} ->
+        Attempts.clear(state.attempts, task_id)
+        put_outcome(state, if(outcome == "completed", do: :completed, else: :failed))
+        close_if_committed({:ok, nil}, marker, state)
+        {:error, exception}
+
       {:done, {:error, %PayloadTooLargeError{} = error}} ->
         Attempts.clear(state.attempts, task_id)
 
@@ -1686,6 +1712,20 @@ defmodule DurableNats.Worker do
     )
 
     :ok
+  end
+
+  defp do_fail_attempt(
+         task_id,
+         task_version,
+         %DurableNats.CompensationActionUnknownError{} = exception,
+         {_fn_ref, _idempotent, _retry},
+         state,
+         marker
+       ) do
+    Attempts.clear(state.attempts, task_id)
+    result = fulfill_reject_exception(state, task_id, task_version, exception)
+    note_settlement(state, result, :failed)
+    close_if_committed(result, marker, state)
   end
 
   defp do_fail_attempt(task_id, task_version, exception, {_, _, retry}, state, marker) do
@@ -2148,19 +2188,34 @@ defmodule DurableNats.Worker do
 
         reject_payload_too_large(state, task_id, task_version, error)
 
-      {:error, reason} = result ->
-        if Client.lease_lost?(reason) do
-          Observer.discover(Map.get(state, :cancellation))
-          ownership_lost(state, task_id, task_version, reason)
-        else
-          log_request_failure(
-            :error,
-            "worker: task.fulfill failed task_id=#{task_id} reason=#{inspect(reason)}",
-            reason
-          )
+      {:error, reason} ->
+        mapped =
+          case Compensation.Error.from_reason(reason, data, "task.fulfill") do
+            %DurableNats.CompensationOpenError{} = error -> error
+            _ -> reason
+          end
+
+        cond do
+          mapped != reason ->
+            log_request_failure(
+              :warning,
+              "worker: task.fulfill refused task_id=#{task_id} reason=#{inspect(mapped)}",
+              mapped
+            )
+
+          Client.lease_lost?(reason) ->
+            Observer.discover(Map.get(state, :cancellation))
+            ownership_lost(state, task_id, task_version, reason)
+
+          true ->
+            log_request_failure(
+              :error,
+              "worker: task.fulfill failed task_id=#{task_id} reason=#{inspect(reason)}",
+              reason
+            )
         end
 
-        result
+        {:error, mapped}
     end
   end
 
@@ -2190,6 +2245,17 @@ defmodule DurableNats.Worker do
   end
 
   defp fulfill_reject_exception(state, task_id, task_version, exception) do
+    case exception do
+      %DurableNats.CompensationActionUnknownError{} ->
+        value = encode_unknown_compensation_value(state, task_id, exception)
+        fulfill_value(state, task_id, task_version, "rejected", value)
+
+      _ ->
+        fulfill_known_exception(state, task_id, task_version, exception)
+    end
+  end
+
+  defp fulfill_known_exception(state, task_id, task_version, exception) do
     if protected?(state) do
       value = encode_failure_value(state, task_id, exception)
       fulfill_value(state, task_id, task_version, "rejected", value)
@@ -2203,6 +2269,71 @@ defmodule DurableNats.Worker do
       )
     end
   end
+
+  defp encode_unknown_compensation_value(state, task_id, exception) do
+    :ok = Compensation.validate_unknown_evidence!(exception.evidence)
+
+    if protected?(state) do
+      detail =
+        case exception.evidence do
+          nil -> %{"compensationOutcome" => "unknown"}
+          evidence -> %{"compensationOutcome" => "unknown", "evidence" => evidence}
+        end
+
+      encode_failure_value(
+        state,
+        task_id,
+        %{
+          "name" => "CompensationActionUnknownError",
+          "message" => Exception.message(exception),
+          "detail" => detail
+        },
+        "application"
+      )
+    else
+      value =
+        Codec.encode(%{
+          "message" => Exception.message(exception),
+          "evidence" => exception.evidence
+        })
+
+      headers =
+        if is_binary(exception.evidence) do
+          %{
+            "workflow:compensation-outcome" => "unknown",
+            "workflow:compensation-evidence" => exception.evidence
+          }
+        else
+          %{"workflow:compensation-outcome" => "unknown"}
+        end
+
+      Map.put(value, :headers, headers)
+    end
+  end
+
+  defp compensation_idempotent(tags, default) when is_map(tags) do
+    case Map.get(tags, "workflow:compensation-idempotent") do
+      "true" -> true
+      "false" -> false
+      _ -> default
+    end
+  end
+
+  defp compensation_idempotent(_tags, default), do: default
+
+  defp compensation_retry_policy(tags) when is_map(tags) do
+    case Map.get(tags, "workflow:compensation-retry") do
+      nil ->
+        nil
+
+      json ->
+        RetryPolicy.from_json(json)
+    end
+  rescue
+    _exception -> nil
+  end
+
+  defp compensation_retry_policy(_tags), do: nil
 
   defp ownership_lost(state, task_id, task_version, reason) do
     stop_heartbeat(Map.get(state, :heartbeat_pid))

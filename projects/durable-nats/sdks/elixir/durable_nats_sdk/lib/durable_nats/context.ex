@@ -8,6 +8,7 @@ defmodule DurableNats.Context do
     ChildRejectedError,
     Client,
     Codec,
+    Compensation,
     EngineIncompatibleError,
     EngineInfo,
     EngineUnavailableError,
@@ -19,6 +20,7 @@ defmodule DurableNats.Context do
     Race,
     Registry,
     Replay,
+    RetryPolicy,
     Signals,
     SignalSuspendError,
     SuspendError,
@@ -38,6 +40,9 @@ defmodule DurableNats.Context do
     :client,
     :worker_address,
     :cancellation,
+    :pid,
+    last_child_id: nil,
+    compensation_outcome: nil,
     mode: :live,
     aborted: nil,
     versions: %{},
@@ -65,6 +70,7 @@ defmodule DurableNats.Context do
         journal_size: Journal.size(journal, task_id),
         client: client,
         worker_address: worker_address,
+        pid: Keyword.get(opts, :pid, ""),
         cancellation: Keyword.get(opts, :cancellation),
         mode: Keyword.get(opts, :mode, :live),
         retry_attempt: Keyword.get(opts, :retry_attempt, 0),
@@ -171,6 +177,52 @@ defmodule DurableNats.Context do
       end
     )
   end
+
+  @doc "Return the child id the next ordinary operation will use without consuming it."
+  @spec next_child_id(t()) :: String.t()
+  def next_child_id(ctx) do
+    Agent.get(ctx, fn state -> "#{state.task_id}/#{state.seq}" end)
+  end
+
+  @doc "Declare and run an engine-visible compensation plan."
+  @spec compensate(t(), DurableNats.Compensation.Plan.t() | [map()], keyword() | map()) ::
+          {:ok, DurableNats.Compensation.RunResult.t()} | {:error, term()}
+  def compensate(ctx, plan, opts) do
+    ensure_active!(ctx)
+    opts = if is_list(opts), do: Map.new(opts), else: opts
+    state = Agent.get(ctx, & &1)
+
+    with :ok <- ensure_compensation_capability(state),
+         {:ok, actions} <- resolve_compensation_plan(plan, state.task_id),
+         {:ok, original_failure} <- compensation_original_failure(state, opts),
+         {:ok, begun} <-
+           Compensation.begin(
+             state.client,
+             state.task_id,
+             compensation_request_opts(state, opts,
+               original_failure: original_failure,
+               actions:
+                 Enum.map(actions, fn action ->
+                   %{
+                     action_id: action.action_id,
+                     target_child_id: action.target_child_id,
+                     order: action.order,
+                     group: action.group
+                   }
+                 end)
+             )
+           ) do
+      run_compensation_batches(ctx, state, begun, actions, opts)
+    end
+  end
+
+  @doc false
+  @spec settled_by_compensation?(t()) :: boolean()
+  def settled_by_compensation?(ctx), do: not is_nil(Agent.get(ctx, & &1.compensation_outcome))
+
+  @doc false
+  @spec compensation_outcome(t()) :: String.t() | nil
+  def compensation_outcome(ctx), do: Agent.get(ctx, & &1.compensation_outcome)
 
   defp child_version!(opts) do
     case Keyword.fetch(opts, :version) do
@@ -449,6 +501,535 @@ defmodule DurableNats.Context do
     end
   end
 
+  defp ensure_compensation_capability(state) do
+    capabilities = state.capabilities || state.client.capabilities
+
+    cond do
+      compensation_capability?(capabilities) ->
+        :ok
+
+      not is_nil(capabilities) ->
+        {:error, missing_compensation_capability(nil)}
+
+      true ->
+        case Client.engine_info(state.client) do
+          {:ok, info} ->
+            if compensation_capability?(info.capabilities) do
+              :ok
+            else
+              {:error, missing_compensation_capability(info)}
+            end
+
+          {:error, %EngineIncompatibleError{} = error} ->
+            {:error,
+             %{
+               error
+               | missing_capabilities:
+                   MapSet.put(
+                     error.missing_capabilities,
+                     Compensation.capability()
+                   )
+             }}
+
+          {:error, _reason} ->
+            {:error, missing_compensation_capability(nil)}
+        end
+    end
+  end
+
+  defp compensation_capability?(%MapSet{} = capabilities) do
+    MapSet.member?(capabilities, Compensation.capability())
+  end
+
+  defp compensation_capability?(capabilities) when is_map(capabilities) do
+    Map.get(capabilities, Compensation.capability(), false) == true
+  end
+
+  defp compensation_capability?(_capabilities), do: false
+
+  defp missing_compensation_capability(engine_info) do
+    %EngineIncompatibleError{
+      message: "compensation requires engine capability #{Compensation.capability()}",
+      missing_capabilities: MapSet.new([Compensation.capability()]),
+      engine_info: engine_info,
+      status: nil
+    }
+  end
+
+  defp resolve_compensation_plan(plan, run_id) do
+    plan = if is_list(plan), do: Compensation.plan(plan), else: plan
+    {:ok, Compensation.resolve(plan, run_id)}
+  rescue
+    exception -> {:error, exception}
+  end
+
+  defp compensation_request_opts(state, opts, values) do
+    values
+    |> Keyword.merge(pid: state.pid, version: state.task_version)
+    |> then(fn request ->
+      case Map.fetch(opts, :transport) do
+        {:ok, transport} -> Keyword.put(request, :transport, transport)
+        :error -> request
+      end
+    end)
+  end
+
+  defp compensation_original_failure(state, opts) do
+    case Map.fetch(opts, :original_failure) do
+      {:ok, %{value: value} = failure} ->
+        {:ok,
+         %{
+           child_id: Map.get(failure, :child_id),
+           value: DurableNats.Wire.normalize_value(value)
+         }}
+
+      {:ok, %{"value" => value} = failure} ->
+        {:ok,
+         %{
+           child_id: Map.get(failure, "childId"),
+           value: DurableNats.Wire.normalize_value(value)
+         }}
+
+      _ ->
+        child_id = Map.get(opts, :failure_child_id) || state.last_child_id
+        failure = Map.get(opts, :failure)
+
+        case fetch_compensation_failure_child(state, child_id) do
+          {:ok, value} ->
+            {:ok, %{child_id: child_id, value: value}}
+
+          :missing ->
+            {:ok,
+             %{
+               child_id: child_id,
+               value: encode_compensation_failure(state, failure)
+             }}
+
+          {:error, _reason} = error ->
+            error
+        end
+    end
+  end
+
+  defp fetch_compensation_failure_child(_state, nil), do: :missing
+
+  defp fetch_compensation_failure_child(state, child_id) do
+    case Client.get_promise(state.client, child_id) do
+      {:ok, promise} -> {:ok, promise.value}
+      {:error, {404, _, _}} -> :missing
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp encode_compensation_failure(state, failure) do
+    cond do
+      not is_nil(state.client.payload_protection) ->
+        if valid_failure_object?(failure) do
+          Codec.encode_failure(
+            failure,
+            Codec.context_opts(state.client,
+              promise_id: state.task_id,
+              field: :value,
+              outcome: "rejected",
+              error_kind: "application"
+            )
+          )
+        else
+          raise DurableNats.UnsupportedEnvelope,
+            reason: :forbidden_clear_metadata,
+            origin: state.client.origin,
+            field: "value",
+            promise_id: state.task_id
+        end
+
+      is_map(failure) and
+          (Map.has_key?(failure, :data) or Map.has_key?(failure, "data") or
+             Map.has_key?(failure, :headers) or Map.has_key?(failure, "headers")) ->
+        DurableNats.Wire.normalize_value(failure)
+
+      true ->
+        Codec.encode(failure)
+    end
+  end
+
+  defp valid_failure_object?(failure) when is_map(failure) do
+    name = Map.get(failure, "name", Map.get(failure, :name))
+    message = Map.get(failure, "message", Map.get(failure, :message))
+    is_binary(name) and is_binary(message)
+  end
+
+  defp valid_failure_object?(_failure), do: false
+
+  defp run_compensation_batches(ctx, state, begun, actions, opts) do
+    definitions = Map.new(actions, &{&1.action_id, &1})
+    batches = compensation_batches(begun.record.actions)
+
+    outcome =
+      Enum.reduce_while(batches, {begun.record, begun.promise}, fn batch, {record, promise} ->
+        cond do
+          record.outcome != nil or record.phase == "interrupted" ->
+            {:halt, {:terminal, record, promise}}
+
+          record.intervention && record.intervention.status == "open" ->
+            {:halt, {:blocked, record, promise}}
+
+          true ->
+            case run_compensation_batch(ctx, state, record, promise, batch, definitions, opts) do
+              {:ok, record, promise} -> {:cont, {record, promise}}
+              {:halt, record, promise} -> {:halt, {:terminal, record, promise}}
+              {:error, _reason} = error -> {:halt, error}
+            end
+        end
+      end)
+
+    case outcome do
+      {:error, _reason} = error ->
+        error
+
+      {:terminal, record, promise} ->
+        finish_compensation(ctx, record, promise)
+
+      {:blocked, record, promise} ->
+        finish_compensation(ctx, record, promise)
+
+      {record, promise} ->
+        finish_compensation(ctx, record, promise)
+    end
+  end
+
+  defp run_compensation_batch(_ctx, state, record, promise, batch, definitions, opts) do
+    executable =
+      Enum.filter(batch, fn action ->
+        is_nil(action.outcome) and action.state in ["not_started", "in_progress"]
+      end)
+
+    if executable == [] do
+      {:ok, record, promise}
+    else
+      with {:ok, record, promise} <-
+             report_started_actions(state, record, promise, executable, opts) do
+        {settled, pending} =
+          Enum.reduce(executable, {[], []}, fn action, {settled, pending} ->
+            definition = Map.fetch!(definitions, action.action_id)
+
+            case ensure_compensation_child(state, action, definition) do
+              {:settled, observation} ->
+                {[{action, definition, observation} | settled], pending}
+
+              {:pending, child_id} ->
+                {settled, [child_id | pending]}
+            end
+          end)
+
+        settled = Enum.reverse(settled)
+        pending = Enum.reverse(pending)
+
+        if pending != [] do
+          raise SuspendError, child_ids: pending
+        end
+
+        report_action_outcomes(state, record, promise, settled, opts)
+      end
+    end
+  end
+
+  defp report_started_actions(state, record, promise, actions, opts) do
+    Enum.reduce_while(actions, {:ok, record, promise}, fn action, {:ok, record, promise} ->
+      if action.state == "not_started" do
+        case Compensation.report_action(
+               state.client,
+               state.task_id,
+               compensation_request_opts(state, opts,
+                 action_id: action.action_id,
+                 outcome: nil
+               )
+             ) do
+          {:ok, result} ->
+            {:cont, {:ok, result.record, result.promise}}
+
+          {:error, _reason} = error ->
+            {:halt, error}
+        end
+      else
+        {:cont, {:ok, record, promise}}
+      end
+    end)
+  end
+
+  defp ensure_compensation_child(state, action, definition) do
+    child_id = action.compensation_child_id
+
+    case Client.get_promise(state.client, child_id) do
+      {:ok, promise} ->
+        compensation_child_status(state, definition, promise)
+
+      {:error, {404, _, _}} ->
+        case create_compensation_child(state, action, definition) do
+          {:ok, promise} ->
+            compensation_child_status(state, definition, promise)
+
+          {:error, reason} ->
+            raise DurableNats.RequestError, child_id: child_id, reason: reason
+        end
+
+      {:error, reason} ->
+        raise DurableNats.RequestError, child_id: child_id, reason: reason
+    end
+  end
+
+  defp create_compensation_child(state, action, definition) do
+    child_id = action.compensation_child_id
+    fn_name = definition.fn_name || definition.run
+    args = definition.args || []
+    codec_opts = Codec.context_opts(state.client, [])
+    digest = Codec.fingerprint(args, codec_opts)
+
+    tags =
+      %{
+        "workflow:fn" => fn_name,
+        "workflow:invoke" => fn_name,
+        "workflow:target" => state.worker_address,
+        "workflow:args" => digest,
+        "workflow:parent" => state.task_id,
+        "workflow:compensation" => "true",
+        "workflow:compensation-action" => action.action_id
+      }
+      |> maybe_put_compensation_tag(
+        "workflow:compensation-idempotent",
+        definition.idempotent
+      )
+      |> maybe_put_retry_tag(definition.retry)
+
+    data = %{
+      "timeoutAt" => Client.now_ms(state.client) + 24 * 60 * 60 * 1_000,
+      "param" =>
+        Codec.encode(
+          args,
+          Codec.context_opts(state.client, promise_id: child_id, field: :param)
+        ),
+      "tags" => tags
+    }
+
+    case fence_create(state, child_id, data) do
+      {:ok, response} ->
+        case created_promise(response) do
+          nil ->
+            Client.get_promise(state.client, child_id)
+
+          promise ->
+            {:ok, promise}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp maybe_put_compensation_tag(tags, _key, nil), do: tags
+
+  defp maybe_put_compensation_tag(tags, key, value) when is_boolean(value) do
+    Map.put(tags, key, to_string(value))
+  end
+
+  defp maybe_put_compensation_tag(tags, _key, _value), do: tags
+
+  defp maybe_put_retry_tag(tags, %RetryPolicy{} = retry) do
+    Map.put(tags, "workflow:compensation-retry", RetryPolicy.to_json(retry))
+  end
+
+  defp maybe_put_retry_tag(tags, _retry), do: tags
+
+  defp compensation_child_status(state, definition, promise) do
+    if DurableNats.Wire.settled?(promise) do
+      {:settled, compensation_observation(state, definition, promise)}
+    else
+      {:pending, promise.id}
+    end
+  end
+
+  defp compensation_observation(state, definition, promise) do
+    codec_opts =
+      Codec.context_opts(state.client,
+        promise_id: promise.id,
+        field: :value,
+        outcome: promise.state
+      )
+
+    interrupted = DurableNats.Journal.interrupted?(promise)
+
+    marker_unknown =
+      not interrupted and promise.state == "rejected" and
+        not empty_compensation_value?(promise.value) and
+        Compensation.unknown_value?(promise.value, codec_opts)
+
+    unknown = interrupted or marker_unknown
+
+    outcome =
+      cond do
+        promise.state == "resolved" -> "completed"
+        unknown -> "unknown"
+        true -> "failed"
+      end
+
+    decoded =
+      if is_function(definition.evidence, 1) do
+        decode_compensation_observation(state, promise)
+      end
+
+    evidence =
+      cond do
+        is_function(definition.evidence, 1) ->
+          definition.evidence.(%{outcome: outcome, value: decoded, error: nil})
+
+        is_binary(definition.evidence) ->
+          definition.evidence
+
+        marker_unknown ->
+          Compensation.unknown_evidence(promise.value, codec_opts) ||
+            "effect outcome is unknown"
+
+        outcome == "unknown" ->
+          "effect outcome is unknown"
+
+        true ->
+          nil
+      end
+
+    %{
+      outcome: outcome,
+      value: promise.value,
+      evidence: evidence
+    }
+  end
+
+  defp empty_compensation_value?(nil), do: true
+
+  defp empty_compensation_value?(value) when is_map(value) do
+    headers = Map.get(value, :headers) || Map.get(value, "headers")
+    data = Map.get(value, :data) || Map.get(value, "data")
+    (is_nil(headers) or headers == %{}) and (is_nil(data) or data == "")
+  end
+
+  defp empty_compensation_value?(_value), do: false
+
+  defp decode_compensation_observation(state, promise) do
+    cond do
+      not protected?(state) ->
+        try do
+          decode_value(state, promise.id, :value, promise.value, promise.state)
+        rescue
+          _exception -> nil
+        end
+
+      promise.state in ["rejected_timedout", "rejected_canceled"] ->
+        nil
+
+      empty_compensation_value?(promise.value) ->
+        nil
+
+      true ->
+        decode_value(state, promise.id, :value, promise.value, promise.state)
+    end
+  end
+
+  defp report_action_outcomes(state, record, promise, settled, opts) do
+    ordered =
+      Enum.filter(settled, fn {_action, _definition, observation} ->
+        observation.outcome == "completed"
+      end) ++
+        Enum.filter(settled, fn {_action, _definition, observation} ->
+          observation.outcome == "unknown"
+        end) ++
+        Enum.filter(settled, fn {_action, _definition, observation} ->
+          observation.outcome == "failed"
+        end)
+
+    Enum.reduce_while(ordered, {:ok, record, promise}, fn {action, definition, observation},
+                                                          {:ok, _record, _promise} ->
+      report_opts =
+        [
+          action_id: action.action_id,
+          outcome: observation.outcome,
+          evidence: observation.evidence,
+          allowed_resolutions: definition.allowed_resolutions
+        ]
+        |> then(fn request ->
+          if observation.outcome == "completed" do
+            request
+          else
+            Keyword.put(request, :failure, %{
+              child_id: action.compensation_child_id,
+              value: observation.value
+            })
+          end
+        end)
+
+      case Compensation.report_action(
+             state.client,
+             state.task_id,
+             compensation_request_opts(state, opts, report_opts)
+           ) do
+        {:ok, result} ->
+          if result.record.outcome != nil or result.record.phase == "interrupted" or
+               (result.record.intervention && result.record.intervention.status == "open") do
+            {:halt, {:halt, result.record, result.promise}}
+          else
+            {:cont, {:ok, result.record, result.promise}}
+          end
+
+        {:error, _reason} = error ->
+          {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, _record, _promise} = result -> result
+      {:halt, record, promise} -> {:halt, record, promise}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  defp compensation_batches(actions) do
+    sorted = Enum.sort_by(actions, &{&1.order, &1.declaration_index})
+
+    {batches, _consumed} =
+      Enum.reduce(sorted, {[], MapSet.new()}, fn action, {batches, consumed} ->
+        if MapSet.member?(consumed, action.action_id) do
+          {batches, consumed}
+        else
+          batch =
+            if action.group do
+              Enum.filter(sorted, &(&1.group == action.group))
+            else
+              [action]
+            end
+
+          consumed =
+            Enum.reduce(batch, consumed, &MapSet.put(&2, &1.action_id))
+
+          {batches ++ [batch], consumed}
+        end
+      end)
+
+    batches
+  end
+
+  defp finish_compensation(ctx, record, promise) do
+    if record.outcome do
+      Agent.update(ctx, &%{&1 | compensation_outcome: record.outcome})
+    end
+
+    result =
+      %DurableNats.Compensation.Result{
+        compensation: record,
+        promise: promise,
+        created: nil,
+        record: record,
+        root_promise: promise
+      }
+
+    {:ok, Compensation.run_result(result)}
+  end
+
   defp recorded(ctx, kind, name, producer, producer_args) do
     ensure_active!(ctx)
 
@@ -633,7 +1214,7 @@ defmodule DurableNats.Context do
   defp claim_position(ctx) do
     Agent.get_and_update(ctx, fn state ->
       child_id = "#{state.task_id}/#{state.seq}"
-      {{child_id, state}, %{state | seq: state.seq + 1}}
+      {{child_id, state}, %{state | seq: state.seq + 1, last_child_id: child_id}}
     end)
   end
 
@@ -1275,7 +1856,7 @@ defmodule DurableNats.Context do
       Agent.get_and_update(ctx, fn s ->
         child_id = "#{s.task_id}/#{s.seq}"
         replayed = s.replay_tracking and replay_step?(s.journal, child_id, kind)
-        next = %{s | seq: s.seq + 1}
+        next = %{s | seq: s.seq + 1, last_child_id: child_id}
         next = if replayed, do: %{next | replayed_steps: next.replayed_steps + 1}, else: next
         {{child_id, s}, next}
       end)

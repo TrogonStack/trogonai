@@ -132,4 +132,37 @@ defmodule DurableNats.RetryPolicy do
     jitter = if policy.jitter, do: :rand.uniform() * policy.base_delay_ms, else: 0
     round(min(grown + jitter, policy.max_delay_ms))
   end
+
+  @doc false
+  @spec to_json(t()) :: String.t()
+  def to_json(%__MODULE__{} = policy) do
+    Jason.encode!(%{
+      "maxAttempts" => encode_attempts(policy.max_attempts),
+      "baseDelayMs" => policy.base_delay_ms,
+      "maxDelayMs" => policy.max_delay_ms,
+      "multiplier" => policy.multiplier,
+      "jitter" => policy.jitter
+    })
+  end
+
+  @doc false
+  @spec from_json(String.t()) :: t()
+  def from_json(json) when is_binary(json) do
+    decoded = Jason.decode!(json)
+
+    new(
+      decode_attempts(decoded["maxAttempts"]),
+      decoded["baseDelayMs"],
+      decoded["maxDelayMs"],
+      decoded["multiplier"],
+      decoded["jitter"]
+    )
+  end
+
+  defp encode_attempts(:infinity), do: "infinity"
+  defp encode_attempts(attempts), do: attempts
+
+  defp decode_attempts("infinity"), do: :infinity
+  defp decode_attempts(attempts) when is_integer(attempts), do: attempts
+  defp decode_attempts(_attempts), do: :infinity
 end
