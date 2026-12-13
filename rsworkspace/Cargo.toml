@@ -606,6 +606,19 @@ codegen-units = 1
 # Bridge crates use catch_unwind for panic isolation, which requires panic = "unwind".
 # All workspace crates will use unwinding in release builds for this reason.
 
+# opt-level 1 for the Board crates and every test crate in them. At 0, every
+# temporary gets a stack slot of its own, so an async fn's poll frame holds a
+# copy of each future it awaits: Store::resume_lock alone took 383 KB, and with
+# a NATS container 31 board-runtime and board-server tests overflowed the
+# 2 MiB default stack of a test thread. At 1 the same frames are 5 to 30 times
+# smaller, and every Board test passes on the default stack. Bazel does not
+# read this table; see _TEST_ENV in .config/bazel/rust.bzl.
+[profile.dev.package.board-runtime]
+opt-level = 1
+
+[profile.dev.package.board-server]
+opt-level = 1
+
 # Own crates on the same path: base64 and journal encoding of the checkpoint.
 [profile.dev.package.trogonai-harness-text]
 opt-level = 3
