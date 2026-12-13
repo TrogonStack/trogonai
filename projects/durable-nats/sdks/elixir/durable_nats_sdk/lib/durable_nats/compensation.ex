@@ -212,7 +212,6 @@ defmodule DurableNats.Compensation do
   @moduledoc "Durable run compensation records, plans, and client operations."
 
   alias DurableNats.{Cancellation, Client, Codec, Wire}
-  alias DurableNats.Protection.Envelope
 
   @capability "run.compensation.v1"
   @record_version 1
@@ -940,12 +939,16 @@ defmodule DurableNats.Compensation do
   defp validate_original_failure(%Client{}, _run_id, nil, _failure), do: :ok
 
   defp validate_original_failure(%Client{} = client, run_id, _input, failure) do
-    Envelope.validate_value!(Map.fetch!(failure, "value"),
-      origin: client.origin,
-      promise_id: run_id,
-      field: :value,
-      outcome: "rejected"
+    Codec.decode(
+      Map.fetch!(failure, "value"),
+      Codec.context_opts(client,
+        promise_id: run_id,
+        field: :value,
+        outcome: "rejected"
+      )
     )
+
+    :ok
   end
 
   defp report_data(run_id, opts) do

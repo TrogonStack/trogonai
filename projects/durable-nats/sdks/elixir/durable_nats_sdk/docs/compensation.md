@@ -161,15 +161,25 @@ without an engine.
 
 Protected origins use the configured payload codec for original failures,
 action failures, and unknown-outcome values. The original failure passed to
-`DurableNats.Context.compensate/3` must be a failure object with string
-`name` and `message`; a raw Value is refused with
-`DurableNats.UnsupportedEnvelope` and reason `:forbidden_clear_metadata`.
-The low-level `DurableNats.Compensation.begin/3` accepts `nil` or an
-already-sealed original-failure Value in a protected origin. The Value must
-have the protected envelope data form, a valid `durable-nats:key-alias`
-header, and only allowlisted Value headers. Other shapes are refused with
-the envelope reader's `DurableNats.UnsupportedEnvelope` reason. Clear origins
-keep their existing behavior.
+`DurableNats.Context.compensate/3` is sealed as a structured failure; a raw
+Value is refused with `DurableNats.UnsupportedEnvelope` and reason
+`:forbidden_clear_metadata`. The low-level
+`DurableNats.Compensation.begin/3` accepts `nil` or an already-sealed
+original-failure Value in a protected origin. The Value must have the
+protected envelope data form, a valid `durable-nats:key-alias` header, and
+only allowlisted Value headers. Other shapes are refused with the envelope
+reader's `DurableNats.UnsupportedEnvelope` reason. Clear origins keep their
+existing behavior.
+
+The original failure Value is sealed for the root run's promise id because
+the root stores it at settlement. `child_id` remains operator metadata and is
+never an authentication input. When the failed child's stored rejected Value
+is the source, the worker authenticates and decodes it under the child id
+first, then re-seals the same failure, with the same `workflow:error` kind,
+for the root id. A child Value that fails authentication is not re-sealed. A
+child that timed out or was canceled has no stored Value to decode, so the
+worker seals the workflow's own failure for the root id with
+`workflow:error` set to `application`.
 
 A compensation action child may carry the clear tags
 `workflow:compensation`, `workflow:compensation-action`,

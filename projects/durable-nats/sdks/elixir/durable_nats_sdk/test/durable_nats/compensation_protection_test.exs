@@ -400,7 +400,7 @@ defmodule DurableNats.CompensationProtectionTest do
       Codec.encode_failure(
         %{"name" => "Error", "message" => "failed"},
         codec_opts(
-          promise_id: "run/1",
+          promise_id: "run",
           field: :value,
           outcome: "rejected",
           error_kind: "application"

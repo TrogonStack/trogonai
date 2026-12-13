@@ -132,10 +132,10 @@ defmodule DurableNats.Handle do
         end
 
       {:ok, %{state: "rejected_timedout", id: id, value: value}} ->
-        {:error, {:timed_out, id, decode_value(handle, id, value, "rejected")}}
+        {:error, {:timed_out, id, decode_value(handle, id, value, "rejected_timedout")}}
 
       {:ok, %{state: "rejected_canceled", value: value}} ->
-        {:error, {:canceled, decode_value(handle, handle.promise_id, value, "rejected")}}
+        {:error, {:canceled, decode_value(handle, handle.promise_id, value, "rejected_canceled")}}
 
       {:ok, promise} ->
         {:error, {:rejected, promise}}
@@ -143,14 +143,19 @@ defmodule DurableNats.Handle do
   end
 
   defp decode_value(handle, id, value, outcome) do
-    Codec.decode(
-      value,
-      Codec.context_opts(handle.client,
-        promise_id: id,
-        field: :value,
-        outcome: outcome
+    if not is_nil(handle.client.payload_protection) and
+         Wire.lifecycle_settlement?(outcome, value) do
+      nil
+    else
+      Codec.decode(
+        value,
+        Codec.context_opts(handle.client,
+          promise_id: id,
+          field: :value,
+          outcome: outcome
+        )
       )
-    )
+    end
   end
 
   defp child_error_summary(%__MODULE__{client: client}, reason) do
