@@ -309,6 +309,20 @@ reached within 5 seconds, or a stream that does not bind `{prefix}.>`, fails the
 launch. A stream that does not exist yet is created with one replica; provision
 it ahead of time for more.
 
+The Board ACP worker relies on this journal to take over a task whose worker
+was lost mid-turn. It records each task's session on Board, and the worker that
+claims the task next loads that session and sends the same prompt with the same
+`_meta.trogonai.operationId`. The agent then finishes the cut-off turn without
+running a finished tool call again, so a tool server sees the same idempotency
+key for the same action. A worker that loses its claim cancels its turn only
+when the task ended or was blocked, since a cancel would stop the turn the next
+claim resumes; while that turn still runs,
+the agent answers the new prompt with -32020 and the worker sends it again.
+Start the agent behind `acp-host` with
+`TROGONAI_AGENT_JOURNAL=nats` so any agent process can load the session. When
+`session/load` fails, the worker starts the task over in a new session. Tasks
+run in a sandbox always start over, because each claim gets a new sandbox.
+
 Each session's journal is named by its session id. Its records sit on
 `{prefix}.{hex(session id)}.e` (events), `.s` (checkpoints) and `.a` (worker
 authority), and its blobs on `{prefix}.{hex(session id)}.b.{digest}`. Every turn

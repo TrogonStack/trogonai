@@ -71,3 +71,13 @@ pub(crate) const ACP_HOST_AGENT_ENV: &str = "ACP_HOST_AGENT";
 
 /// Read buffer size for the bridges between sockets and pipes.
 pub(crate) const COPY_BUFFER: usize = 16 * 1024;
+
+/// The `_meta` key under which the worker sends a prompt's operation id.
+pub(crate) const OPERATION_META: &str = "trogonai";
+
+/// The error an agent answers a prompt with while another turn in the
+/// session is still running.
+pub(crate) const OPERATION_ACTIVE: i32 = -32020;
+
+/// Pause before sending a prompt again while another turn is running.
+pub(crate) const ACTIVE_TURN_RETRY: Duration = Duration::from_secs(1);
