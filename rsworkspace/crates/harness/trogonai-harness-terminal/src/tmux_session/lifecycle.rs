@@ -102,7 +102,7 @@ pub(crate) fn decode_lifecycle_frames(bytes: &[u8]) -> Result<Vec<LifecycleFrame
     let mut frames = Vec::with_capacity(bytes.len() / LIFECYCLE_FRAME_BYTES);
     for chunk in bytes.as_chunks::<LIFECYCLE_FRAME_BYTES>().0 {
         let kind = LifecycleKind::from_byte(chunk[0])?;
-        let value_bytes: [u8; 4] = chunk[1..5].try_into().expect("chunk is exactly 5 bytes");
+        let value_bytes = [chunk[1], chunk[2], chunk[3], chunk[4]];
         frames.push(LifecycleFrame {
             kind,
             value: u32::from_le_bytes(value_bytes),

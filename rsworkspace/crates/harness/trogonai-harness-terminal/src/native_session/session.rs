@@ -600,6 +600,10 @@ impl Session {
             _ => None,
         };
         let dimensions = request.dimensions().unwrap_or(super::DEFAULT_DIMENSIONS);
+        #[expect(
+            clippy::expect_used,
+            reason = "a request's Dimensions is validated to a size a grid accepts"
+        )]
         let engine = Grid::new(dimensions.columns(), dimensions.rows())
             .expect("a request's own Dimensions is already a valid grid size");
 
@@ -895,11 +899,10 @@ impl Session {
         )
         .await;
 
-        let backend = self
-            .tmux_backend
-            .as_mut()
-            .expect("just set above, and nothing between clears it");
-        if let Err(error) = backend.release(seams).await {
+        // The backend was stored just above and nothing between clears it.
+        if let Some(backend) = self.tmux_backend.as_mut()
+            && let Err(error) = backend.release(seams).await
+        {
             backend.kill_session(seams).await;
             return Err(error.into());
         }
@@ -934,7 +937,7 @@ impl Session {
         let (program, args) = invocation
             .argv()
             .split_first()
-            .expect("a resolved invocation always names its own shell first");
+            .ok_or(InvocationError::MissingLoginShell)?;
         let mut command = HostCommand::new(program.clone());
         command.args = args.to_vec();
         command.cwd = Some(PathBuf::from(request.cwd().as_str()));
@@ -1007,14 +1010,14 @@ impl Session {
         let frames = self
             .tmux_backend
             .as_ref()
-            .expect("just set above, and nothing between clears it")
+            .ok_or(TmuxCompletionUnavailableError)?
             .lifecycle(seams.tmux)
             .await?;
         let terminal_present = tmux_terminal_frame(&frames).is_some();
         let pane_is_dead = self
             .tmux_backend
             .as_ref()
-            .expect("just set above, and nothing between clears it")
+            .ok_or(TmuxCompletionUnavailableError)?
             .pane_is_dead();
         if pane_is_dead && !terminal_present {
             return Err(TmuxCompletionUnavailableError.into());
@@ -1026,7 +1029,7 @@ impl Session {
             let identity = self
                 .tmux_backend
                 .as_ref()
-                .expect("just set above, and nothing between clears it")
+                .ok_or(TmuxCompletionUnavailableError)?
                 .shell_identity(seams.tmux)
                 .await?;
             if u32::try_from(identity.pid).ok() != Some(raw_pid) {
@@ -1091,7 +1094,7 @@ impl Session {
         let capture = self
             .tmux_backend
             .as_ref()
-            .expect("set by the caller before this runs")
+            .ok_or(TmuxCompletionUnavailableError)?
             .capture_screen(seams.tmux)
             .await?;
         self.reanchor_tmux_screen(&capture, seams, now).await?;
@@ -1108,7 +1111,7 @@ impl Session {
             self.apply_recovered_tmux_frames(frames, &control_seams, now).await?;
             self.tmux_backend
                 .as_ref()
-                .expect("set by the caller before this runs")
+                .ok_or(TmuxCompletionUnavailableError)?
                 .cleanup_checked(seams.tmux)
                 .await?;
             if let Some(backend) = self.tmux_backend.take() {
@@ -1122,13 +1125,13 @@ impl Session {
         }
         self.tmux_backend
             .as_mut()
-            .expect("set by the caller before this runs")
+            .ok_or(TmuxCompletionUnavailableError)?
             .begin_capture(seams.tmux)
             .await?;
         let stream = self
             .tmux_backend
             .as_mut()
-            .expect("set by the caller before this runs")
+            .ok_or(TmuxCompletionUnavailableError)?
             .accept_capture(seams.tmux)
             .await?;
         self.tmux_capture = Some(stream);
@@ -1137,7 +1140,7 @@ impl Session {
         if self.lifecycle == Lifecycle::Starting && self.child_pid.is_none() {
             self.tmux_backend
                 .as_ref()
-                .expect("set by the caller before this runs")
+                .ok_or(TmuxCompletionUnavailableError)?
                 .release(seams.tmux)
                 .await?;
             self.child_released = true;
@@ -1308,10 +1311,8 @@ impl Session {
                 return DriveOutcome::Reached;
             }
             if let Some(ceiling) = ceiling
-                && clock
-                    .elapsed()
-                    .saturating_sub(start.expect("start is set whenever ceiling is set"))
-                    >= ceiling
+                && let Some(start) = start
+                && clock.elapsed().saturating_sub(start) >= ceiling
             {
                 return DriveOutcome::SafetyCeiling;
             }
@@ -1446,7 +1447,7 @@ impl Session {
             .and_then(NonZeroU32::new)
             .ok_or(SessionCheckpointError::InvalidPayloadLength(payload.len()))?;
         let envelope = CheckpointEnvelope::new(
-            NonZeroU16::new(CHECKPOINT_SCHEMA_REVISION).expect("the engine checkpoint schema revision is not zero"),
+            NonZeroU16::new(CHECKPOINT_SCHEMA_REVISION).unwrap_or(NonZeroU16::MIN),
             applied_cursor,
             payload_len,
             CheckpointChecksum::of(&payload),
@@ -2359,18 +2360,12 @@ async fn drive_tmux_control(
 
         let now = UnixMillis::from_system_time(clock.now()).unwrap_or(UnixMillis::new(0));
         let mut guard = session.lock().await;
-        if guard.tmux_backend.is_none() {
+        let Some(backend) = guard.tmux_backend.as_ref() else {
             guard.mark_lost(now).await;
             break;
-        }
+        };
 
-        let frames = match guard
-            .tmux_backend
-            .as_ref()
-            .expect("checked just above")
-            .lifecycle(tmux)
-            .await
-        {
+        let frames = match backend.lifecycle(tmux).await {
             Ok(frames) => frames,
             Err(_) => {
                 drop(guard);

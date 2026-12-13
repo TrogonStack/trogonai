@@ -427,7 +427,7 @@ async fn refresh_catalog_once<'reader>(
         ..*connect.publication
     };
     let mut replacement = build_protocol_tools(&publication, &fetched.catalog.tools, claimed, by_identity);
-    replacement.metadata = Some(SnapshotMetadata {
+    let proposed = SnapshotMetadata {
         key: replacement_key,
         connection_generation: current.connection_generation,
         catalog_generation: current.catalog_generation,
@@ -439,7 +439,8 @@ async fn refresh_catalog_once<'reader>(
         freshness: crate::feature_cache::Freshness::Fresh,
         refresh_attempt: 0,
         retry_at_ms: 0,
-    });
+    };
+    replacement.metadata = Some(proposed);
 
     if server.connection_generation != current.connection_generation {
         *attempt = None;
@@ -456,7 +457,6 @@ async fn refresh_catalog_once<'reader>(
         *attempt = None;
         return Ok(false);
     };
-    let proposed = replacement.metadata.expect("the replacement was just given metadata");
     let transition = authorize_replacement(
         &latest,
         current.connection_generation,
@@ -524,7 +524,9 @@ fn commit_replacement(
             Ok(commit.may_serve_snapshot)
         }
         ReplacementDecision::MetadataOnly => {
-            let mut metadata = replacement.metadata.take().expect("the replacement carries metadata");
+            let Some(mut metadata) = replacement.metadata.take() else {
+                return Ok(server_catalog_available(server));
+            };
             metadata.catalog_generation = commit.latest.catalog_generation;
             metadata.connection_generation = commit.latest.connection_generation;
             let fetched_at_ms = metadata.fetched_at_ms;
@@ -557,7 +559,9 @@ fn commit_replacement(
                 .catalog_generation
                 .checked_add(1)
                 .ok_or(RefreshError::GenerationExhausted)?;
-            let mut metadata = replacement.metadata.take().expect("the replacement carries metadata");
+            let Some(mut metadata) = replacement.metadata.take() else {
+                return Ok(server_catalog_available(server));
+            };
             metadata.catalog_generation = next_catalog_generation;
             metadata.connection_generation = commit.latest.connection_generation;
             replacement.metadata = Some(metadata);

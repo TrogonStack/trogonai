@@ -1,5 +1,7 @@
 //! Wire and storage identities are pinned: any change to them is deliberate.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::path::PathBuf;
 use std::sync::Arc;
 

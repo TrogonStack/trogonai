@@ -1,5 +1,7 @@
 //! Regional indicators retain their cells across incremental repainting.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use trogonai_harness_terminal::engine::Grid;
 
 #[test]

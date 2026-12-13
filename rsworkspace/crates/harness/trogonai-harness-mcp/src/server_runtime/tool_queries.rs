@@ -396,12 +396,12 @@ fn select_search_schemas(
             );
             break;
         }
+        remaining = remaining.saturating_sub(payload.model_output.len());
         selected.push(SelectedTool {
             name: matched.tool.prefixed_name.clone(),
             schema_json: payload.model_output,
             mcp_binding: Some(binding_for_snapshot(runtime_generation, matched.server, matched.tool)),
         });
-        remaining = remaining.saturating_sub(selected.last().expect("just pushed").schema_json.len());
     }
     selected
 }
@@ -437,9 +437,9 @@ fn collect_search(
     let mut selected_count = matched_tools.len();
     let mut observed_bytes = 0;
     loop {
-        let next_cursor = page
-            .cursor_after(selected_count)
-            .expect("retained count stays within the page");
+        // The retained count never exceeds the page, so the cursor is always
+        // there; were it not, the result would just offer no continuation.
+        let next_cursor = page.cursor_after(selected_count).ok().flatten();
         let selection = SearchSelection {
             selected_count,
             total_matches,
@@ -550,8 +550,10 @@ fn ranked_matches<'server>(
         }
     }
 
-    let prepared = LexicalPreparedQuery::prepare(search.text)
-        .unwrap_or_else(|_| LexicalPreparedQuery::prepare("").expect("an empty query is always within bounds"));
+    let prepared = match LexicalPreparedQuery::prepare(search.text) {
+        Ok(prepared) => prepared,
+        Err(_) => LexicalPreparedQuery::prepare("").ok()?,
+    };
     let request = CapabilityRequest {
         query: &prepared,
         kind: CapabilityKind::Mcp,
@@ -560,8 +562,8 @@ fn ranked_matches<'server>(
         cursor: None,
         relevance_policy: CapabilityRelevancePolicy::Compatible,
     };
-    let page = retrieve_capabilities(&request, CapabilityDomain::Mcp, &documents)
-        .expect("search does not continue from a cursor");
+    // A search without a cursor has nothing to continue from that could fail.
+    let page = retrieve_capabilities(&request, CapabilityDomain::Mcp, &documents).ok()?;
     let matches: Vec<ToolSearchMatch<'_>> = page
         .matches
         .iter()

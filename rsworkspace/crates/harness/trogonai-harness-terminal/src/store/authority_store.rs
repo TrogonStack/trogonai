@@ -55,6 +55,7 @@ pub(crate) async fn write_authority(
         verifier: proof_verifier(proof, grant),
         revoked,
     };
+    #[expect(clippy::expect_used, reason = "an authority wire writes down")]
     let bytes = serde_json::to_vec(&wire).expect("an authority wire writes down");
     let name = ManagedName::new(authority_name(session_id))?;
     capability
@@ -110,6 +111,7 @@ pub(crate) async fn write_owner_catalog_authority(
         actor: claim.actor,
         verifier: owner_catalog_verifier(claim),
     };
+    #[expect(clippy::expect_used, reason = "an owner-catalog authority wire writes down")]
     let bytes = serde_json::to_vec(&wire).expect("an owner-catalog authority wire writes down");
     let name = ManagedName::new(name.to_owned())?;
     capability

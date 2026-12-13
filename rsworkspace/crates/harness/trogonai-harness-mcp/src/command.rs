@@ -218,7 +218,7 @@ pub fn render_profile_warning(warning: ProfileConfigWarning) -> String {
 /// Appends bounded, terminal-safe skipped-entry reasons to a warning line.
 pub fn append_profile_entry_warnings(line: &mut String, warning: &ProfileConfigWarning) {
     for entry in warning.entries() {
-        let name = serde_json::to_string(entry.name()).expect("a server name is JSON text");
+        let name = crate::json_text::string(entry.name());
         line.push_str(&format!("; skipped {name}: {}", entry.reason()));
     }
     if warning.omitted_entries() > 0 {
@@ -495,7 +495,7 @@ pub fn issuer_mismatch_message(server_name: &str, mismatch: &IssuerMismatch) -> 
 /// An issuer, made safe to print and then quoted the way JSON quotes it.
 fn quoted(issuer: &str) -> String {
     let safe = TerminalSafe::encode(issuer.as_bytes(), ISSUER_ECHO_LIMIT);
-    serde_json::to_string(safe.as_str()).expect("encoding a string as JSON cannot fail")
+    crate::json_text::string(safe.as_str())
 }
 
 #[cfg(test)]

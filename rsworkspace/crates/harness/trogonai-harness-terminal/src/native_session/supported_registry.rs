@@ -1077,6 +1077,7 @@ where
             .await
         {
             Ok(authorization) => {
+                #[expect(clippy::expect_used, reason = "no accepted bytes is never more than a write carries")]
                 let result = WriteResult::new(projected_facts(guard.durable().facts(), &authorization), 0)
                     .expect("no accepted bytes is never more than a write carries");
                 ActionOutcome::Success(ActionResult::Write(Box::new(result)))
