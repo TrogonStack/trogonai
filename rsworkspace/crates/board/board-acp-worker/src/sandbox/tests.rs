@@ -81,6 +81,17 @@ fn the_lease_exposes_the_agent_port_and_denies_the_network() {
 }
 
 #[test]
+fn every_claim_of_a_task_names_its_lease_after_the_task() {
+    let first = lease_request(&settings(), "board-acp-worker-thr-1-1", &thread_labelled(&[])).unwrap();
+    let next = lease_request(&settings(), "board-acp-worker-thr-1-2", &thread_labelled(&[])).unwrap();
+    assert_eq!(first.name.as_ref().map(|name| name.as_str()), Some("board-task-thr-1"));
+    assert_eq!(
+        first.name, next.name,
+        "the next claim would not get the lost claim's sandbox"
+    );
+}
+
+#[test]
 fn each_task_gets_its_own_prefix_under_the_base() {
     let first = task_prefix("agents");
     let second = task_prefix("agents");

@@ -3,7 +3,7 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -85,11 +85,18 @@ struct Seen {
     opened: Mutex<Vec<String>>,
     permission: Mutex<Option<RequestPermissionOutcome>>,
     cancelled: Mutex<Vec<String>>,
+    /// Each session's ended turns, prompt and answer, which a load replays.
+    history: Mutex<HashMap<String, Vec<(String, String)>>>,
+    /// The operations whose turns ended, answered again without text as the
+    /// harness does.
+    ended: Mutex<HashSet<String>>,
 }
 
 /// An agent that asks one permission and answers from the prompt: a task
 /// saying "silent" gets no text, one saying "hang" never ends its turn, and
-/// one saying "busy" is first refused as another turn still running.
+/// one saying "busy" is first refused as another turn still running. A load
+/// replays the session's ended turns, and a prompt naming an operation that
+/// already ended gets its stop reason again without text.
 struct FakeAgent {
     nats: async_nats::Client,
     prefix: AcpPrefix,
@@ -117,6 +124,26 @@ impl AgentHandler for FakeAgent {
             .unwrap()
             .contains(&args.session_id.0.to_string())
         {
+            let session = AcpSessionId::new(&*args.session_id.0).unwrap();
+            let client = NatsClientProxy::new(self.nats.clone(), session, self.prefix.clone(), WAIT);
+            let turns = self
+                .seen
+                .history
+                .lock()
+                .unwrap()
+                .get(&*args.session_id.0)
+                .cloned()
+                .unwrap_or_default();
+            for (prompt, answer) in turns {
+                for update in [
+                    SessionUpdate::UserMessageChunk(ContentChunk::new(ContentBlock::Text(TextContent::new(prompt)))),
+                    SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(TextContent::new(answer)))),
+                ] {
+                    client
+                        .session_notification(SessionNotification::new(args.session_id.clone(), update))
+                        .await?;
+                }
+            }
             Ok(LoadSessionResponse::new())
         } else {
             Err(agent_client_protocol::Error::invalid_params())
@@ -137,6 +164,9 @@ impl AgentHandler for FakeAgent {
             .lock()
             .unwrap()
             .push(operation.unwrap_or_default().to_owned());
+        if operation.is_some_and(|operation| self.seen.ended.lock().unwrap().contains(operation)) {
+            return Ok(PromptResponse::new(StopReason::EndTurn));
+        }
         if text.text.contains("busy") && self.seen.prompts.lock().unwrap().len() == 1 {
             return Err(agent_client_protocol::Error::new(-32020, "Operation is active"));
         }
@@ -155,10 +185,13 @@ impl AgentHandler for FakeAgent {
         );
         let answer = client.request_permission(ask).await?;
         *self.seen.permission.lock().unwrap() = Some(answer.outcome);
-        if !text.text.contains("silent") {
-            let chunk = ContentChunk::new(ContentBlock::Text(TextContent::new(
-                "The guide has a Rollback heading.",
-            )));
+        let answer = if text.text.contains("silent") {
+            ""
+        } else {
+            "The guide has a Rollback heading."
+        };
+        if !answer.is_empty() {
+            let chunk = ContentChunk::new(ContentBlock::Text(TextContent::new(answer)));
             client
                 .session_notification(SessionNotification::new(
                     args.session_id.clone(),
@@ -171,6 +204,16 @@ impl AgentHandler for FakeAgent {
         } else {
             StopReason::EndTurn
         };
+        self.seen
+            .history
+            .lock()
+            .unwrap()
+            .entry(args.session_id.0.to_string())
+            .or_default()
+            .push((text.text.clone(), answer.to_owned()));
+        if let Some(operation) = operation {
+            self.seen.ended.lock().unwrap().insert(operation.to_owned());
+        }
         Ok(PromptResponse::new(reason))
     }
     async fn cancel(&self, args: CancelNotification) -> agent_client_protocol::Result<()> {
@@ -433,6 +476,66 @@ async fn worker_loss_after_first_result_write_leaves_one_answer_after_expiry() {
         assert_eq!(state.messages[1].content.as_option().unwrap().markdown, "The guide has a Rollback heading.");
         assert_eq!(recovered, Turn::Idle);
     }).await;
+}
+
+/// Issue #2578. The agent ended the turn, but the worker was lost before it
+/// posted the answer. The replacement's prompt names the same operation, so
+/// the agent answers with the turn's end and no text; the answer is in the
+/// history the session's load replays.
+#[tokio::test]
+async fn a_turn_that_ended_before_the_worker_was_lost_is_answered_from_the_history() {
+    // Hold the worker's second write, its answer, before it reaches Board.
+    // The first is the agent session it records, which passes.
+    let (signal, held) = tokio::sync::oneshot::channel();
+    let signal = Arc::new(Mutex::new(Some(signal)));
+    let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let fixture = Box::pin(board_with_router(|router| {
+        router.layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| {
+                let (signal, writes) = (signal.clone(), writes.clone());
+                async move {
+                    let path = request.uri().path();
+                    let write = path.ends_with("/WriteMessage") || path.ends_with("/ChangeTask");
+                    if write && writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+                        let first = signal.lock().unwrap().take();
+                        if let Some(signal) = first {
+                            signal.send(()).unwrap();
+                            std::future::pending::<()>().await;
+                        }
+                    }
+                    next.run(request).await
+                }
+            },
+        ))
+    }))
+    .await;
+    let id = ready_task(&fixture, "Check the guide").await;
+    let seen = Arc::new(Seen::default());
+    with_agent(seen.clone(), PermissionPolicy::Deny, |bridge, client| Box::pin(async move {
+        let stop = CancellationToken::new();
+        let settings = settings(&fixture, Duration::from_secs(60));
+        tokio::select! {
+            result = Box::pin(run_one(&fixture.client, bridge.as_ref(), &client, &settings, &stop)) => panic!("the worker was not held: {result:?}"),
+            result = tokio::time::timeout(WAIT, held) => result.expect("the worker posts its answer").unwrap(),
+        }
+        let state = thread(&fixture, &id).await;
+        assert_eq!(state.messages.len(), 1, "the lost worker's answer never reached Board");
+        let lease = state.task.as_option().unwrap().lease.as_option().unwrap().clone();
+        Box::pin(expire_claim(&fixture, &id, &lease)).await;
+        let recovered = run_one(&fixture.client, bridge.as_ref(), &client, &settings, &stop).await.unwrap();
+        assert_eq!(recovered, Turn::Completed { task: id.clone() });
+        let state = thread(&fixture, &id).await;
+        assert_eq!(state.task.as_option().unwrap().state, "completed");
+        assert_eq!(state.messages.len(), 2, "expected the root and one answer");
+        assert_eq!(state.messages[1].content.as_option().unwrap().markdown, "The guide has a Rollback heading.");
+    }))
+    .await;
+    let operations = seen.operations.lock().unwrap();
+    assert_eq!(operations.len(), 2, "{operations:?}");
+    assert_eq!(
+        operations[0], operations[1],
+        "the replacement retries the same operation"
+    );
 }
 
 #[tokio::test]

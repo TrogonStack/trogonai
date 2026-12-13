@@ -53,18 +53,19 @@ use tracing::{info, warn};
 use trogon_nats::jetstream::NatsJetStreamClient;
 use trogon_sandbox_client::SandboxClient;
 use trogon_sandbox_contract::{
-    BootMode, CloneAuth, GetSandboxDomainResponse, LeaseId, LeaseRequest, LeaseRequestKey, NetworkPolicy, OciImageRef,
-    Port, ProviderKind, SandboxImage, SandboxSpec, SandboxSpecParts, TenantId, WorkspaceSource,
+    BootMode, CloneAuth, GetSandboxDomainResponse, LeaseId, LeaseName, LeaseRequest, LeaseRequestKey, NetworkPolicy,
+    OciImageRef, Port, ProviderKind, SandboxImage, SandboxSpec, SandboxSpecParts, TenantId, WorkspaceSource,
 };
 use trogon_std::time::SystemClock;
 
 use crate::agent_client::{PermissionPolicy, TaskClient};
 use crate::constants::{
-    ACP_HOST_AGENT_ENV, AGENT_PORT_ENV, HOST_STREAMS, INITIALIZE_RETRY, LEASE_GRANT_TIMEOUT, PROBE_HOLD,
-    PROBE_INTERVAL, SANDBOX_WORKSPACE, SHA_LABEL, STDIO_BRIDGE_FLAG,
+    ACP_HOST_AGENT_ENV, AGENT_PORT_ENV, HOST_STREAMS, INITIALIZE_RETRY, LEASE_GRANT_TIMEOUT, LEASE_NAME_PREFIX,
+    PROBE_HOLD, PROBE_INTERVAL, SANDBOX_WORKSPACE, SHA_LABEL, STDIO_BRIDGE_FLAG,
 };
 use crate::worker::{
-    Claimed, ClientEndedError, Turn, WorkerSettings, claim, current_thread, fail, initialize_request, run_passes, work,
+    Claimed, ClientEndedError, Turn, WorkerSettings, claim, current_thread, fail, initialize_request, resumable,
+    run_passes, work,
 };
 
 type TaskBridge = Bridge<async_nats::Client, SystemClock, NatsJetStreamClient>;
@@ -147,7 +148,7 @@ pub async fn run_one_sandboxed(
     let held = tasks::hold(board, &settings.board, &task, expires_at_ms, grant.as_mut(), pending()).await;
     let (held, abandoned) = finish_abandoned(grant, held).await;
     if let Some(sandbox) = abandoned {
-        sandbox.close(runtime).await;
+        sandbox.close(runtime, false).await;
     }
     let mut sandbox = match held {
         Ok(Some(Ok(sandbox))) => sandbox,
@@ -158,8 +159,12 @@ pub async fn run_one_sandboxed(
         Ok(None) => bail!("the sandbox lease was given up without a stop"),
         Err(error) => return Err(error.context(format!("task {}", task.id))),
     };
+    let task_id = task.id.clone();
     let turn = Box::pin(run_in(board, runtime, settings, &mut sandbox, task, stop)).await;
-    sandbox.close(runtime).await;
+    // A claim lost mid-turn leaves the sandbox for the task's next claim,
+    // which gets it back by the lease's name and resumes the turn there.
+    let keep_lease = turn.is_err() && resumable(board, settings, &task_id).await;
+    sandbox.close(runtime, keep_lease).await;
     turn
 }
 
@@ -328,9 +333,10 @@ impl TaskSandbox {
         }
     }
 
-    /// Stop the task's `acp-host`, delete its streams and delete the lease.
-    /// Failures are logged: the lease's TTL is the backstop.
-    async fn close(mut self, runtime: &SandboxRuntime) {
+    /// Stop the task's `acp-host`, delete its streams and, unless
+    /// `keep_lease`, delete the lease. Failures are logged: the lease's TTL
+    /// is the backstop.
+    async fn close(mut self, runtime: &SandboxRuntime, keep_lease: bool) {
         if let Some(task) = self.client_task.take() {
             task.abort();
         }
@@ -345,6 +351,10 @@ impl TaskSandbox {
                 warn!(stream = %name, %error, "Could not delete the task's ACP stream");
             }
         }
+        if keep_lease {
+            info!(lease = %self.lease, "Kept the task's sandbox for its next claim");
+            return;
+        }
         match runtime
             .sandboxes
             .delete_lease(runtime.settings.tenant.clone(), &self.lease)
@@ -358,7 +368,10 @@ impl TaskSandbox {
 
 /// The lease for one claim of a task: the repository cloned at the task's
 /// commit, the network denied, and the agent's port exposed. `key` makes a
-/// retried request return the same sandbox.
+/// retried request return the same sandbox. The lease is named after the
+/// task, so while a lost claim's sandbox still runs, the next claim gets that
+/// sandbox, with the agent's sessions and the turn's work in it, instead of
+/// a new one.
 pub(crate) fn lease_request(settings: &SandboxSettings, key: &str, thread: &api::Thread) -> Result<LeaseRequest> {
     let mut env = settings.env.clone();
     env.insert(AGENT_PORT_ENV.to_owned(), settings.port.to_string());
@@ -410,7 +423,7 @@ pub(crate) fn lease_request(settings: &SandboxSettings, key: &str, thread: &api:
         required_capabilities: None,
         prewarm: Default::default(),
         tags: Default::default(),
-        name: None,
+        name: Some(LeaseName::new(format!("{LEASE_NAME_PREFIX}{}", thread.thread_id))?),
         persistent: Default::default(),
         native: None,
         region: None,

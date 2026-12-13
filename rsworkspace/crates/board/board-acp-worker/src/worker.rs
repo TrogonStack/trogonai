@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
-use crate::agent_client::TaskClient;
+use crate::agent_client::{TaskClient, TurnText};
 use crate::constants::{
     ACTIVE_TURN_RETRY, HOST_WAIT_BACKOFF_MAX, HOST_WAIT_BACKOFF_START, OPERATION_ACTIVE, OPERATION_META, RETRY_AFTER,
 };
@@ -177,8 +177,9 @@ pub(crate) async fn work(
         tasks::release(board, &settings.board, &task).await?;
         return Ok(Turn::Stopped);
     }
-    let session = match open_session(agent, &thread, cwd).await {
-        Ok(session) => session,
+    let body = task_prompt(&thread);
+    let (session, resumed) = match open_session(agent, client, &thread, cwd, &body).await {
+        Ok(opened) => opened,
         Err(error) => {
             let reason = format!("could not open an agent session: {error}");
             return fail(board, settings, &task, reason).await;
@@ -188,7 +189,6 @@ pub(crate) async fn work(
         tasks::record_session(board, &settings.board, &task, &session.0).await?;
     }
     info!(task = %task.id, session = %session, cwd = %cwd.display(), "Opened an agent session");
-    let body = task_prompt(&thread);
     let request = PromptRequest::new(
         session.clone(),
         vec![ContentBlock::Text(TextContent::new(body.as_str()))],
@@ -198,7 +198,9 @@ pub(crate) async fn work(
     let expires_at_ms = task.live_until(&thread)?;
     let prompt = prompt_when_free(agent, request);
     let held = tasks::hold(board, &settings.board, &task, expires_at_ms, prompt, stop.cancelled()).await;
-    let text = client.take_text(&session.0);
+    // A turn a lost claim started already wrote `resumed`; the retried
+    // prompt only adds what came after, and nothing when the turn had ended.
+    let text = resumed + &client.take_text(&session.0);
     let ended = match held {
         Ok(Some(ended)) => ended,
         Ok(None) => {
@@ -236,7 +238,7 @@ pub(crate) async fn work(
 /// Whether the next claim of a task whose claim was lost will resume its
 /// turn: true unless Board says the task ended or was blocked. The turn is
 /// then left running, since a cancel would stop the turn that claim resumes.
-async fn resumable(board: &BoardClient, settings: &WorkerSettings, task: &str) -> bool {
+pub(crate) async fn resumable(board: &BoardClient, settings: &WorkerSettings, task: &str) -> bool {
     match current_thread(board, &settings.board, task).await {
         Ok(thread) => thread
             .task
@@ -286,23 +288,44 @@ fn recorded_session(thread: &api::Thread) -> Option<&str> {
 
 /// Load the session a lost claim of this task ran in, so the agent can
 /// finish that turn rather than start the task over, or open a new one.
+///
+/// Also returns the answer the loaded session's history holds so far for
+/// this same prompt: the agent text a lost claim's turn wrote before it was
+/// cut off, or all of it when the turn had ended. The load replays the
+/// history as session updates, which the bridge hands to `client` before the
+/// load is answered.
 async fn open_session(
     agent: &(impl AgentHandler + Sync),
+    client: &TaskClient,
     thread: &api::Thread,
     cwd: &Path,
-) -> agent_client_protocol::Result<SessionId> {
+    prompt: &str,
+) -> agent_client_protocol::Result<(SessionId, String)> {
     if let Some(recorded) = recorded_session(thread) {
-        match agent
+        client.open(recorded);
+        let loaded = agent
             .load_session(LoadSessionRequest::new(recorded.to_owned(), cwd))
-            .await
-        {
-            Ok(_) => return Ok(SessionId::new(recorded)),
+            .await;
+        let replayed = client.take_turn(recorded);
+        match loaded {
+            Ok(_) => return Ok((SessionId::new(recorded), resumed_answer(replayed, prompt))),
             Err(error) => {
                 warn!(session = recorded, %error, "Could not load the task's agent session; opening a new one")
             }
         }
     }
-    Ok(agent.new_session(NewSessionRequest::new(cwd)).await?.session_id)
+    let session = agent.new_session(NewSessionRequest::new(cwd)).await?.session_id;
+    Ok((session, String::new()))
+}
+
+/// The agent's text in a replayed history's last turn when that turn
+/// answers `prompt`; a turn for another prompt is not this task's answer.
+pub(crate) fn resumed_answer(replayed: TurnText, prompt: &str) -> String {
+    if replayed.user.trim() == prompt.trim() {
+        replayed.agent
+    } else {
+        String::new()
+    }
 }
 
 /// The prompt's operation id, the same for every claim that sends the same
