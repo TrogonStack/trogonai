@@ -189,6 +189,34 @@ pub enum TaskCommand {
     },
 }
 
+impl TaskCommand {
+    /// The claim epoch this command must prove a live lease for, or `None`
+    /// when it needs no live claim. Every command that `decide` checks with
+    /// `require_lease` answers `Some`, so callers that gate on the claim
+    /// (workload-only tasks, the lease holder's actor kind) stay in step.
+    pub fn lease_epoch(&self) -> Option<u64> {
+        match self {
+            TaskCommand::Renew { epoch, .. }
+            | TaskCommand::Release { epoch }
+            | TaskCommand::Complete { epoch }
+            | TaskCommand::CompleteWithReply { epoch, .. }
+            | TaskCommand::FinishReview { epoch, .. }
+            | TaskCommand::Fail { epoch, .. }
+            | TaskCommand::RecordSession { epoch, .. } => Some(*epoch),
+            TaskCommand::Block { epoch, .. } => *epoch,
+            // Expire fences on the epoch but is the timer's, not the holder's.
+            TaskCommand::Claim { .. }
+            | TaskCommand::Unblock
+            | TaskCommand::Cancel
+            | TaskCommand::Reopen
+            | TaskCommand::Assign { .. }
+            | TaskCommand::SetNeeds { .. }
+            | TaskCommand::DependencyChanged { .. }
+            | TaskCommand::Expire { .. } => None,
+        }
+    }
+}
+
 pub trait TaskExt {
     fn start_vercel(start: &VercelTaskStart) -> Result<Self, TaskError>
     where

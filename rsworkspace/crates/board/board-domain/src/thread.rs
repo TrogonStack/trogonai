@@ -1585,31 +1585,23 @@ impl ThreadState {
         }
         if self.task().is_some_and(|task| task.workload_only())
             && !cmd.actor_is_workload
-            && matches!(
-                &cmd.action,
+            && match &cmd.action {
                 ThreadAction::ClaimReady { .. }
-                    | ThreadAction::VercelTask {
-                        command: VercelTaskCommand::Claim { .. }
-                            | VercelTaskCommand::Renew { .. }
-                            | VercelTaskCommand::Release { .. }
-                            | VercelTaskCommand::Complete { .. }
-                            | VercelTaskCommand::Fail { .. }
-                            | VercelTaskCommand::Block { proof: Some(_), .. },
-                        ..
-                    }
-                    | ThreadAction::Task {
-                        command: TaskCommand::Claim { .. }
-                            | TaskCommand::Renew { .. }
-                            | TaskCommand::Release { .. }
-                            | TaskCommand::Complete { .. }
-                            | TaskCommand::CompleteWithReply { .. }
-                            | TaskCommand::FinishReview { .. }
-                            | TaskCommand::Fail { .. }
-                            | TaskCommand::RecordSession { .. }
-                            | TaskCommand::Block { epoch: Some(_), .. },
-                        ..
-                    }
-            )
+                | ThreadAction::VercelTask {
+                    command:
+                        VercelTaskCommand::Claim { .. }
+                        | VercelTaskCommand::Renew { .. }
+                        | VercelTaskCommand::Release { .. }
+                        | VercelTaskCommand::Complete { .. }
+                        | VercelTaskCommand::Fail { .. }
+                        | VercelTaskCommand::Block { proof: Some(_), .. },
+                    ..
+                } => true,
+                ThreadAction::Task { command, .. } => {
+                    matches!(command, TaskCommand::Claim { .. }) || command.lease_epoch().is_some()
+                }
+                _ => false,
+            }
         {
             return Err(ThreadError::WorkloadRequired);
         }
@@ -2392,17 +2384,7 @@ impl ThreadState {
                 };
                 if vercel.is_none()
                     && task.lease_is_workload.is_some_and(|kind| kind != cmd.actor_is_workload)
-                    && matches!(
-                        command,
-                        TaskCommand::Renew { .. }
-                            | TaskCommand::Release { .. }
-                            | TaskCommand::Complete { .. }
-                            | TaskCommand::CompleteWithReply { .. }
-                            | TaskCommand::FinishReview { .. }
-                            | TaskCommand::Fail { .. }
-                            | TaskCommand::RecordSession { .. }
-                            | TaskCommand::Block { epoch: Some(_), .. }
-                    )
+                    && command.lease_epoch().is_some()
                 {
                     return Err(ThreadError::Task(crate::task::TaskError::StaleLease));
                 }
