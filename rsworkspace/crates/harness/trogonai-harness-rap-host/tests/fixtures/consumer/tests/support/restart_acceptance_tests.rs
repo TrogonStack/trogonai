@@ -15,7 +15,11 @@ use trogonai_harness_types::ContentHasher;
 
 const CONTROL_CAP: usize = 32 * 1024;
 const STREAM_CAP: usize = 64 * 1024;
-const EXECUTABLE_CAP: u64 = 128 * 1024 * 1024;
+// Bounds the read that hashes this test binary, so a runaway or swapped file
+// cannot stall a child past RESTART_CHILD_LIMIT. Cargo dev builds of this
+// binary already reach 200 to 230 MB, so the cap sits well above that while
+// staying finite.
+const EXECUTABLE_CAP: u64 = 1024 * 1024 * 1024;
 // Each child also hashes its executable and syncs its proof records to disk.
 const RESTART_CHILD_LIMIT: Duration = Duration::from_secs(30);
 // Every request in this test crosses a process boundary and waits on fsynced
