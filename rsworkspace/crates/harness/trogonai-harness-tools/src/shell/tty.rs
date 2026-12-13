@@ -925,7 +925,7 @@ impl SlicedWait for TtyDrain<'_, '_, '_, '_> {
 
     async fn drain(&mut self, state: SnapshotState) -> Result<(), ShellCallError> {
         let runtime = &self.ctx.runtime;
-        let observed = observe_tty(
+        let mut observed = observe_tty(
             self.wiring,
             self.ctx,
             self.session_id,
@@ -934,7 +934,7 @@ impl SlicedWait for TtyDrain<'_, '_, '_, '_> {
             ScreenRead::Never,
         )
         .await?;
-        self.repainted |= observed.repainted;
+        mid_wait_view(&mut observed, &mut self.repainted);
         let (command, cwd) = match self.registration {
             Registration::Pending { command, cwd } => (command.to_owned(), Some(cwd.to_owned())),
             Registration::Done | Registration::Published => (String::new(), None),
@@ -945,12 +945,7 @@ impl SlicedWait for TtyDrain<'_, '_, '_, '_> {
             command,
             cwd,
             state: observed.state,
-            // Bytes that repaint the screen are not output to show; the screen at the end is.
-            output: if observed.repainted {
-                Vec::new()
-            } else {
-                observed.output
-            },
+            output: observed.output,
             replay_output: Some(observed.replay_output),
             next_cursor: Some(observed.next_cursor),
             output_incomplete: observed.output_incomplete,
@@ -970,6 +965,20 @@ impl SlicedWait for TtyDrain<'_, '_, '_, '_> {
             runtime.refresh_tty(update).await
         };
         result.map_err(|error| ShellCallError::Runtime(runtime_failure(&error)))
+    }
+}
+
+/// Turns a read partway through a wait into what the registry may take before the wait ends.
+///
+/// The read stays running even if the session has exited: a finished entry seals its replay, and
+/// the read at the end of the wait still has the last bytes to add. Once any read has repainted
+/// the screen, the bytes are not output to show, even a read that only continues an escape
+/// sequence; the screen at the end is.
+fn mid_wait_view(observed: &mut managed_observer::Observation, repainted: &mut bool) {
+    observed.state = SnapshotState::Running;
+    *repainted |= observed.repainted;
+    if *repainted {
+        observed.output.clear();
     }
 }
 
