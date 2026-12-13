@@ -64,7 +64,7 @@ async fn stream_create_evidence_survives_container_teardown() {
     );
     assert!(evidence.contains("AUDIT"));
     assert!(evidence.contains(&id));
-    assert!(evidence.contains("size_rw"));
+    assert!(evidence.contains("size_rw"), "missing container size: {evidence}");
     eprintln!("retained-store-evidence:\n{evidence}");
 }
 

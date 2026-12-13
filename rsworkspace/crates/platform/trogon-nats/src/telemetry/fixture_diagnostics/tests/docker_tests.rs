@@ -13,6 +13,7 @@ enum Reply {
     Unavailable,
     Logs(Vec<u8>),
     Pending,
+    SlowJson(Duration, Value),
 }
 
 struct Exchange {
@@ -60,13 +61,18 @@ impl DockerPeer {
                     ),
                     Reply::Logs(bytes) => (200, "application/vnd.docker.raw-stream", bytes),
                     Reply::Pending => pending().await,
+                    Reply::SlowJson(delay, value) => {
+                        tokio::time::sleep(delay).await;
+                        (200, "application/json", serde_json::to_vec(&value).unwrap())
+                    }
                 };
                 socket.write_all(format!("HTTP/1.1 {status} response\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes()).await.unwrap();
                 socket.write_all(&body).await.unwrap();
             }
         });
         Self {
-            docker: Docker::connect_with_http(&format!("http://{address}"), 10, API_DEFAULT_VERSION).unwrap(),
+            // Longer than the collection budget, so the budget is what cancels a stalled reply.
+            docker: Docker::connect_with_http(&format!("http://{address}"), 60, API_DEFAULT_VERSION).unwrap(),
             task,
         }
     }
@@ -362,6 +368,24 @@ async fn stalled_failure_tail_is_cancelled_at_the_original_collection_budget() {
         records[1],
         json!({"kind":"collection", "operation":"failure_collection", "outcome":"collection_timeout"})
     );
+}
+
+#[tokio::test]
+async fn a_size_inspect_slower_than_a_second_still_reaches_the_failure_evidence() {
+    let diagnostics = FixtureDiagnostics::for_request(&plain()).unwrap();
+    let slow = Reply::SlowJson(Duration::from_secs(2), inspected(&diagnostics));
+    let mut peer = DockerPeer::start(vec![
+        logs(Reply::Logs(Vec::new())),
+        inspect(&diagnostics, slow),
+        logs(Reply::Logs(Vec::new())),
+        image(Reply::Unavailable),
+    ])
+    .await;
+    let report = diagnostics
+        .capture_owned(&"a".repeat(64), &|| ready(Ok(peer.docker.clone())))
+        .await;
+    assert_eq!(observations(&report)[1]["size_rw"], 321, "{report}");
+    peer.finish().await;
 }
 
 #[tokio::test(start_paused = true)]
