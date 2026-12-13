@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextvars
 import dataclasses
 import ipaddress
 import json
@@ -175,6 +176,71 @@ def serve(app: Any, port: int, cert: Path, key: Path, timeout_s: float = 30.0) -
                 f"capture server did not come up on :{port} and :{port + 1}"
             )
         time.sleep(0.1)
+
+
+# The upstream 429 seen while serving the current request, if any. A fresh
+# dict per request, so a copied context (a task the app spawns) still writes
+# into the request's own record.
+_RATE_LIMITED: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
+    "bench_rate_limited", default=None
+)
+
+
+def pass_rate_limits_through(app: Any) -> Any:
+    """Answer the agent with the provider's 429 and ``Retry-After``.
+
+    OpenEnv's capture proxy retries an upstream 429 itself (2 s backoff,
+    doubling, three attempts) and then answers 502 with no ``Retry-After``.
+    The agent then reads a busy provider as a server error, spends its request
+    budget on it and gives up, so the bench measures the proxy instead of the
+    agent. This stops the proxy's own 429 retries, keeps every other retry,
+    and turns the 502 that a 429 became back into a 429 carrying the
+    provider's ``Retry-After``, so the agent's own backoff decides.
+    """
+    from openenv.core.harness.capture.upstream import InferenceClient
+
+    if not getattr(InferenceClient, "_bench_passes_429", False):
+        InferenceClient._RETRY_STATUSES = InferenceClient._RETRY_STATUSES - {429}
+        raise_for_status = InferenceClient._raise_for_status
+
+        async def noting_429(self: Any, response: Any) -> None:
+            seen = _RATE_LIMITED.get()
+            if response.status_code == 429 and seen is not None:
+                seen["retry_after"] = response.headers.get("retry-after")
+            await raise_for_status(self, response)
+
+        InferenceClient._raise_for_status = noting_429
+        InferenceClient._bench_passes_429 = True
+
+    async def wrapped(scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await app(scope, receive, send)
+            return
+        seen: dict[str, Any] = {}
+        token = _RATE_LIMITED.set(seen)
+
+        async def rewrite(message: dict[str, Any]) -> None:
+            if (
+                message["type"] == "http.response.start"
+                and message["status"] == 502
+                and "retry_after" in seen
+            ):
+                headers = [
+                    (k, v)
+                    for k, v in message.get("headers", [])
+                    if k.lower() != b"retry-after"
+                ]
+                if seen["retry_after"]:
+                    headers.append((b"retry-after", seen["retry_after"].encode()))
+                message = {**message, "status": 429, "headers": headers}
+            await send(message)
+
+        try:
+            await app(scope, receive, rewrite)
+        finally:
+            _RATE_LIMITED.reset(token)
+
+    return wrapped
 
 
 def seal_trials(host_ip: str, ignore_cpu_limit: bool) -> None:
@@ -353,7 +419,7 @@ async def main(args: argparse.Namespace) -> None:
             max_output_tokens=NATIVE_LIMITS["max_output_tokens"],
             admin_key=uuid.uuid4().hex,
         )
-        serve(capture.app, args.port, cert, key)
+        serve(pass_rate_limits_through(capture.app), args.port, cert, key)
         os.environ["TROGONAI_AGENT_ARTIFACT"] = str(Path(args.artifact).resolve())
         os.environ["TROGONAI_HARBOR_EXTRA_CA_FILE"] = str(ca)
         seal_trials(args.host_ip, ignore_cpu)
