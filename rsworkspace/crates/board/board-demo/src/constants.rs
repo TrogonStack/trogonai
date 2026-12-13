@@ -16,6 +16,8 @@ pub const CODENAME_LABEL: &str = "codename: ";
 
 /// How often the demo looks at the task while it runs.
 pub const POLL: Duration = Duration::from_millis(500);
+/// How many lines of a failed child's log the demo prints.
+pub const LOG_TAIL_LINES: usize = 80;
 /// How long a stopped child has to exit before it is killed.
 pub const STOP_GRACE: Duration = Duration::from_secs(5);
 

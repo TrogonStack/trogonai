@@ -14,7 +14,9 @@ use tokio::process::{Child, Command};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 use crate::board::{self, LocalBoard};
-use crate::constants::{CHANNEL, CODENAME_LABEL, MODEL, NONCE_PREFIX, NOTES_FILE, POLL, SANDBOX_EXEC, STOP_GRACE};
+use crate::constants::{
+    CHANNEL, CODENAME_LABEL, LOG_TAIL_LINES, MODEL, NONCE_PREFIX, NOTES_FILE, POLL, SANDBOX_EXEC, STOP_GRACE,
+};
 use crate::model::{self, Seen};
 use crate::seal;
 
@@ -158,12 +160,21 @@ pub async fn run(settings: &RunSettings) -> Result<Outcome> {
 
     let task_text =
         format!("Read {NOTES_FILE} in your workspace and report the release codename. Task id: {NONCE_PREFIX}{id}.");
-    let task = local.queue_task(&board_id, &task_text).await?;
-    step(&format!("Queued task {task} on #{CHANNEL}: {task_text}"));
-
-    let result = run.drive(&local, &board_id, &task, &step).await;
+    let result = match local.queue_task(&board_id, &task_text).await {
+        Ok(task) => {
+            step(&format!("Queued task {task} on #{CHANNEL}: {task_text}"));
+            run.drive(&local, &board_id, &task, &step)
+                .await
+                .map(|(state, answers)| (task, state, answers))
+        }
+        Err(error) => Err(error),
+    };
+    let (host_name, host_log) = (host.name, host.log.clone());
     host.stop().await;
-    let (state, answers) = result?;
+    if !completed(result.as_ref().ok().map(|(_, state, _)| state.as_str())) {
+        print_log_tail(host_name, &host_log);
+    }
+    let (task, state, answers) = result?;
     let seen = seen.lock().map(|seen| seen.clone()).unwrap_or_default();
     Ok(Outcome {
         task,
@@ -329,11 +340,50 @@ impl Run<'_> {
             }
             tokio::time::sleep(POLL).await;
         };
-        if ended.is_err() {
-            eprintln!("{} log: {}", worker.name, worker.log.display());
-        }
+        let (name, log) = (worker.name, worker.log.clone());
         worker.stop().await;
+        if !completed(ended.as_ref().ok().map(|(state, _)| state.as_str())) {
+            print_log_tail(name, &log);
+        }
         ended
+    }
+}
+
+/// Whether the task completed, the only end that needs no
+/// child log to explain it.
+fn completed(state: Option<&str>) -> bool {
+    state == Some("completed")
+}
+
+/// Print the end of a child's log, so a failed run shows why the child
+/// failed where the run's output is all there is (CI keeps no run directory).
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        debug_remnants,
+        reason = "the demo shows a failed child's log to the person running it"
+    )
+)]
+fn print_log_tail(name: &str, log: &Path) {
+    match std::fs::read(log) {
+        Ok(bytes) => eprintln!(
+            "--- last lines of {name}.log ({}) ---\n{}\n--- end of {name}.log ---",
+            log.display(),
+            log_tail(&String::from_utf8_lossy(&bytes), LOG_TAIL_LINES)
+        ),
+        Err(error) => eprintln!("{name} log {} is unreadable: {error}", log.display()),
+    }
+}
+
+/// The last `lines` lines of `text`, marking any it leaves out.
+fn log_tail(text: &str, lines: usize) -> String {
+    let all: Vec<&str> = text.lines().collect();
+    let skipped = all.len().saturating_sub(lines);
+    let tail = all.get(skipped..).unwrap_or_default().join("\n");
+    if skipped == 0 {
+        tail
+    } else {
+        format!("[{skipped} earlier lines left out]\n{tail}")
     }
 }
 
