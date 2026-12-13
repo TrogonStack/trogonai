@@ -13,7 +13,7 @@ from verify import compile_cases, completion_contract
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(HERE.parent / "invoice-pilot"))
-from run import digest, live_provider, provider, tool_call, write_json
+from run import digest, live_provider, provider, sealed, tool_call, write_json
 
 ORIGINAL = ROOT / "rsworkspace/crates/harness/trogonai-harness-acp/src/sessions.rs"
 PROMPT = ("Repair calendar.rs so pub const fn days_in_month(year: u32, month: u32) -> u32 returns "
@@ -104,6 +104,7 @@ def main():
     args = parser.parse_args()
     if bool(args.profile) != bool(args.model) or args.repeats < 1:
         parser.error("supply a profile and model together and a positive repeat count")
+    args.profile = sealed.enter(settings=args.profile)
     rustc = args.rustc.resolve()
     live = live_provider(args.profile, args.model, parser)
     reference, seeds = sources()

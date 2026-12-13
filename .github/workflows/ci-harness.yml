@@ -5,8 +5,9 @@ name: CI Harness
 # the dependency policy, the wasm32 build of the host-independent crates and
 # their clock guard; the fuzz crate's seed replay and Markdown smoke runs,
 # which need a nightly toolchain; the layout and tool-call benchmarks against
-# their ceilings in experiments/harness-benchmarks; and the journal handoff
-# walks that everystate checks against their TLA+ model. Nightly, every fuzz target runs from its
+# their ceilings in experiments/harness-benchmarks; the journal handoff walks
+# that everystate checks against their TLA+ model; and the credential seal that
+# eval drivers run their agents under. Nightly, every fuzz target runs from its
 # cached corpus and the dependency graphs are checked against the advisory
 # database, which changes without any change in this repository.
 on:
@@ -23,6 +24,10 @@ on:
       - 'rsworkspace/Cargo.lock'
       - 'rsworkspace/rust-toolchain.toml'
       - 'experiments/harness-benchmarks/thresholds.tsv'
+      - 'experiments/harness-benchmarks/sealed.py'
+      - '.config/mise/tasks/harness/sealed'
+      - '.config/mise/tasks/check/harness-sealed'
+      - '.config/mise/lib/harness-sealed/**'
       - 'tlaworkspace/harness-journal-handoff/**'
       - '.config/mise/config.toml'
       - '.config/mise/mise.lock'
@@ -110,6 +115,25 @@ jobs:
 
       - name: Check bans, licenses and sources
         run: mise run --skip-tools github:workflows:ci-harness:deny
+
+  sealed:
+    name: Credential seal for eval drivers
+    if: github.event_name != 'schedule'
+    # GitHub-hosted only: the task relaxes a kernel setting for the whole machine.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          install_args: python
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Keep GitHub and SSH credentials out of sealed commands
+        run: mise run --skip-tools github:workflows:ci-harness:sealed
 
   relay-wasm:
     if: github.event_name != 'schedule'
