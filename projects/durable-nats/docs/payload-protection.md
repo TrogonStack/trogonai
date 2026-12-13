@@ -162,9 +162,9 @@ application data, and an SDK that does not need one omits it.
 record already stores and returns in clear, so an action ID is clear operator
 metadata in every origin. `workflow:compensation-retry` is a JSON object with
 exactly the keys `maxAttempts`, `baseDelayMs`, `maxDelayMs`, `multiplier`, and
-`jitter`, at most 256 bytes. `maxAttempts` is a positive integer or the string
-`infinity`. `baseDelayMs` and `maxDelayMs` are non-negative integers no
-greater than 2^53 - 1. `multiplier` is a finite number of at least 1.
+`jitter`, at most 256 bytes. `maxAttempts` is the string `infinity` or an
+integer from 1 to 2^53 - 1. `baseDelayMs` and `maxDelayMs` are integers from
+0 to 2^53 - 1. `multiplier` is a finite number of at least 1.
 `jitter` is a boolean. A seal or read that finds any other shape, key, or
 value refuses it with `UnsupportedEnvelope` reason `forbidden_clear_metadata`.
 

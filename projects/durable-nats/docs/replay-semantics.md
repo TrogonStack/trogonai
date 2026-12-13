@@ -132,7 +132,7 @@ Every SDK also exposes a batch entry point that runs the replay debugger over al
 - It lists runs with `promise.search` on state `pending` and the tag `workflow:fn`, following cursors, and drops journal entries so only root runs are replayed.
 - Each run is replayed as above, so the batch only issues `promise.search` and `promise.get`.
 - The result holds one report per run, a count per outcome, and a verdict: safe to deploy when no run Diverged and none made a New effect.
-- In a protected origin, a run whose stored Values cannot be authenticated or decrypted gets the outcome `corrupt`. The batch continues past it, counts it, and is not safe to deploy. A corrupt report carries only the stable error type and reason, never plaintext, ciphertext, or a raw crypto error.
+- In a protected origin, a run whose stored Values cannot be authenticated or decrypted gets the outcome `corrupt`. The batch continues past it, counts it, and is not safe to deploy. The corrupt outcome carries only the stable error type and reason, never plaintext, ciphertext, or a raw crypto error. Rendered and exported reports redact every protected value, but a report held in process keeps the values the replay decoded before it reached the corrupt one, so keep it as private as the keys that decoded them.
 
 Roots and children carry the same function tags, so each SDK tells them apart with what its own journal layout guarantees: the TypeScript SDK by the `workflow:parent` tag on every child, the Rust SDK by the branch, version, marker, and timer tags every child carries, and the Python and Elixir SDKs by a child ID ending in a sequence number. The server-side equivalent for listing runs and reading a journal is described in [`inspect-a-run.md`](./inspect-a-run.md).
 
