@@ -581,13 +581,30 @@ impl ToolRolePre {
         let read_scope = state.files.read_scope();
         let interruption = state.interruption();
         let cancellation = state.cancellation();
-        // A free slot is taken even for a cancelled call, so the guest still
-        // sees the cancellation and answers it; only a wait is cut short.
-        let _slots = tokio::select! {
-            biased;
-            slots = self.admit() => slots?,
-            () = cancellation.cancelled() => anyhow::bail!("cancelled while waiting for a pool slot"),
+        // A free slot is taken even for a cancelled or interrupted call, so the
+        // guest still sees the stop and answers it; only a wait is cut short,
+        // and the wait counts against the call's deadline.
+        let admission_started = tokio::time::Instant::now();
+        let admission = async {
+            tokio::select! {
+                biased;
+                slots = self.admit() => slots,
+                () = cancellation.cancelled() => Err(anyhow::anyhow!("cancelled while waiting for a pool slot")),
+                () = interruption.until_requested() => {
+                    interruption.deliver();
+                    Err(anyhow::anyhow!(INTERRUPTED))
+                }
+            }
         };
+        let _slots = match call.deadline_after {
+            Some(deadline) => tokio::time::timeout(deadline, admission)
+                .await
+                .map_err(|_| anyhow::anyhow!("the deadline passed while waiting for a pool slot"))??,
+            None => admission.await?,
+        };
+        let deadline_after = call
+            .deadline_after
+            .map(|deadline| deadline.saturating_sub(admission_started.elapsed()));
         let mut store = tool_role_store(engine, state);
         let _epoch = EpochHold::new(engine)?;
         let guest = self.instantiate(&mut store).await?;
@@ -601,7 +618,7 @@ impl ToolRolePre {
             workspaces: call.workspaces,
             max_input_bytes: call.max_input_bytes,
             max_result_bytes: call.max_result_bytes,
-            deadline_after: call.deadline_after,
+            deadline_after,
         };
         let invocation = store
             .data_mut()

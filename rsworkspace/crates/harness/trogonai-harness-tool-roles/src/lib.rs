@@ -435,6 +435,10 @@ fn pooling_config() -> PoolingAllocationConfig {
         .max_core_instances_per_component(count(budget.instances))
         .max_memories_per_component(count(budget.memories))
         .max_tables_per_component(count(budget.tables))
+        // The pool otherwise allows one of each per core module, refusing a
+        // multi-memory module the budget admits.
+        .max_memories_per_module(count(budget.memories))
+        .max_tables_per_module(count(budget.tables))
         .max_memory_size(budget.memory_bytes)
         .table_elements(budget.table_elements);
     pooling
