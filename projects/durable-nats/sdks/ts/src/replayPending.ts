@@ -122,10 +122,7 @@ export async function replayPending(opts: ReplayPendingOptions): Promise<ReplayP
           ...(opts.origin !== undefined ? { origin: opts.origin } : {}),
         });
       } catch (error) {
-        if (
-          !protectedRun ||
-          !(error instanceof ValueDecodeError || isProtectionError(error))
-        ) {
+        if (!(error instanceof ValueDecodeError || isProtectionError(error))) {
           throw error;
         }
         report = {

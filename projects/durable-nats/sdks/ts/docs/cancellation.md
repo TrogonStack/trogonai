@@ -41,7 +41,8 @@ does not implement cancellation: `Client.local()` raises
 Cancellation and reconciliation are also available in a protected origin.
 The reason code, requester, detail, evidence, worker acknowledgement, and
 reconciliation evidence are clear operator metadata in every origin, so they
-are not sealed as application payloads.
+are not sealed as application payloads. Applications must not put application
+data in evidence.
 
 ## Read the outcome
 

@@ -105,14 +105,17 @@ export async function materializeCreateParam(
     if (!isProtectedCodec(codec)) {
       throw new Error("deferred protected value reached a clear codec");
     }
+    const fingerprint = deferred.fingerprint === true
+      ? codec.fingerprint(deferred.value)
+      : undefined;
     createReq.param = await codec.encodeAsync(deferred.value, {
       promiseId: createReq.id,
       field: deferred.field,
     });
-    if (deferred.fingerprint === true) {
+    if (fingerprint !== undefined) {
       createReq.tags = {
         ...(createReq.tags ?? {}),
-        [ARGS_TAG]: codec.fingerprint(deferred.value),
+        [ARGS_TAG]: fingerprint,
       };
     }
     (createReq as typeof createReq & DeferredCarrier)[MATERIALIZED_CODEC_VALUE] =
@@ -661,19 +664,29 @@ function normalizeFailure(
   }
   if (typeof failure === "object" && failure !== null && !Array.isArray(failure)) {
     const record = failure as Record<string, unknown>;
-    if (hasFailureShape(failure)) {
+    const name = record["name"];
+    const message = record["message"];
+    if (typeof name === "string" && typeof message === "string") {
       if (seen.has(failure)) {
-        return {
-          name: record["name"] as string,
-          message: record["message"] as string,
-        };
+        return { name, message };
       }
       seen.add(failure);
-      const result: Record<string, unknown> = { ...record };
-      if ("cause" in result) {
-        result["cause"] = normalizeFailureCause(result["cause"], failureStacks, seen);
+      const result: Record<string, unknown> = {};
+      for (const key of Object.keys(record)) {
+        if (key === "name" || key === "message" || key === "cause" || key === "stack") {
+          continue;
+        }
+        result[key] = record[key];
       }
-      if (!failureStacks) delete result["stack"];
+      result["name"] = name;
+      result["message"] = message;
+      if (Object.prototype.hasOwnProperty.call(record, "cause")) {
+        result["cause"] = normalizeFailureCause(record["cause"], failureStacks, seen);
+      }
+      if (failureStacks) {
+        const stack = record["stack"];
+        if (typeof stack === "string") result["stack"] = stack;
+      }
       return result;
     }
     const result: Record<string, unknown> = {
@@ -710,7 +723,12 @@ function normalizeFailureCause(
   seen: WeakSet<object>,
 ): unknown {
   if (cause instanceof Error) return normalizeFailure(cause, failureStacks, seen, {});
-  if (typeof cause !== "object" || cause === null || Array.isArray(cause)) return cause;
+  if (Array.isArray(cause)) {
+    if (seen.has(cause)) return [];
+    seen.add(cause);
+    return cause.map((entry) => normalizeFailureCause(entry, failureStacks, seen));
+  }
+  if (typeof cause !== "object" || cause === null) return cause;
   if (seen.has(cause)) {
     if (hasFailureShape(cause)) {
       const record = cause as Record<string, unknown>;

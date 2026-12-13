@@ -247,13 +247,20 @@ export function inspectRetained(opts: InspectionBuildOptions): RunInspection | u
   if (!rootPromise) return undefined;
 
   const rootFunction = functionName(rootPromise) ?? null;
+  const summarizerInput = opts.protected === true
+    ? {
+        ...rootPromise,
+        param: redactValue(rootPromise.param, "param") as unknown as DurablePromise["param"],
+        value: redactValue(rootPromise.value, "value") as unknown as DurablePromise["value"],
+      }
+    : rootPromise;
   const root: InspectionRoot = {
     id: rootPromise.id,
     state: rootPromise.state,
     function: rootFunction,
     createdAt: rootPromise.createdAt,
     timeoutAt: rootPromise.timeoutAt,
-    value: opts.summarize?.(rootPromise) ??
+    value: opts.summarize?.(summarizerInput) ??
       summarizePromise(rootPromise, opts.protected === true),
   };
   const taskState = source.taskState(rootId);

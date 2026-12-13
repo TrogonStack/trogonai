@@ -55,6 +55,7 @@ import {
   invalidInputFailureValue,
   isInfrastructureError,
   isInterruptedValue,
+  isProtectionError,
   isProtectedFailure,
   isUnrecognizedReply,
   payloadTooLargeFailureValue,
@@ -323,23 +324,40 @@ export class Handle<T> {
       data: { id: this.id },
     };
 
-    try {
-      const response = await Promise.race([
-        this.network.send<{ id: string }, unknown>(env),
-        deadline,
-        cancelled,
-      ]);
+    const genericProtectedSummary = (): string =>
+      JSON.stringify({ redacted: true, reason: "protected" });
+    const readInspection = async (): Promise<RunInspection> => {
+      const response = await this.network.send<{ id: string }, unknown>(env);
       const inspection = parseRunInspection(response.data);
-      if (isProtectedCodec(this.codec)) {
-        const stored = await this.promises.get(this.id);
-        if (!isEmptyValue(stored.value) && !isLifecycleSettlement(stored.state, stored.value)) {
+      if (!isProtectedCodec(this.codec)) return inspection;
+
+      const stored = await this.promises.get(this.id);
+      if (stored.state !== inspection.root.state) {
+        inspection.root.value = genericProtectedSummary();
+        return inspection;
+      }
+      if (stored.state === "pending") {
+        if (!isEmptyValue(stored.value)) {
           await decodeStoredValueAsync(this.codec, stored.value, stored.id, "value", {
-            outcome: stored.state === "resolved" ? "resolved" : "rejected",
+            outcome: "rejected",
           });
         }
-        inspection.root.value = JSON.stringify(redactValue(stored.value, "value"));
+        inspection.root.value = genericProtectedSummary();
+        return inspection;
       }
+      if (isLifecycleSettlement(stored.state, stored.value)) {
+        inspection.root.value = genericProtectedSummary();
+        return inspection;
+      }
+      await decodeStoredValueAsync(this.codec, stored.value, stored.id, "value", {
+        outcome: stored.state === "resolved" ? "resolved" : "rejected",
+      });
+      inspection.root.value = JSON.stringify(redactValue(stored.value, "value"));
       return inspection;
+    };
+
+    try {
+      return await Promise.race([readInspection(), deadline, cancelled]);
     } finally {
       clearTimeout(timer);
       if (timer !== undefined) resources.inspectTimers--;
@@ -1132,6 +1150,11 @@ export class Client {
         void (async () => {
           try {
             await this.runLocal(promise, name, args, registered);
+          } catch (error) {
+            if (!isProtectionError(error)) throw error;
+            console.error(
+              `[client] ${error.message} for ${promise.id}; leaving the local run pending`,
+            );
           } finally {
             this.activeLocalRuns.delete(promise.id);
           }

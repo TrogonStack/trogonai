@@ -26,7 +26,6 @@ import { ReplayHalt, runCoroutine, type Effect } from "./coroutine.js";
 import {
   PayloadProtection,
   canonicalEncode,
-  isEmptyValue,
   isLifecycleSettlement,
   type PayloadProtectionOptions,
 } from "./protection.js";
@@ -261,43 +260,42 @@ export async function replay(opts: ReplayOptions): Promise<ReplayReport> {
   async function matchesStoredValue(value: unknown): Promise<boolean | undefined> {
     if (root.state === "pending") return undefined;
     if (isLifecycleSettlement(root.state, root.value)) return undefined;
-    if (root.state !== "resolved") {
-      if (isProtectedCodec(codec) && !isEmptyValue(root.value)) {
-        await decodeStoredValueAsync(codec, root.value, root.id, "value", {
-          outcome: "rejected",
-        });
-      }
-      return undefined;
+    if (!isProtectedCodec(codec)) {
+      if (root.state !== "resolved") return undefined;
+      const stored = await decodeStoredValueAsync(codec, root.value, root.id, "value", {
+        outcome: "resolved",
+      });
+      return valuesEqual(value, stored);
     }
-    if (isProtectedCodec(codec) && isEmptyValue(root.value)) return undefined;
     const stored = await decodeStoredValueAsync(codec, root.value, root.id, "value", {
-      outcome: "resolved",
+      outcome: root.state === "resolved" ? "resolved" : "rejected",
     });
-    return valuesEqual(value, stored);
+    return root.state === "resolved" ? valuesEqual(value, stored) : undefined;
   }
 
   async function matchesStoredError(error: unknown): Promise<boolean | undefined> {
     if (root.state === "pending") return undefined;
     if (isLifecycleSettlement(root.state, root.value)) return undefined;
-    if (root.state === "resolved") {
-      if (isProtectedCodec(codec) && !isEmptyValue(root.value)) {
+    if (isProtectedCodec(codec)) {
+      if (root.state === "resolved") {
         await decodeStoredValueAsync(codec, root.value, root.id, "value", {
           outcome: "resolved",
         });
+        return undefined;
       }
-      return undefined;
-    }
-    if (isProtectedCodec(codec) && isEmptyValue(root.value)) return undefined;
-    const stored = await storedRejection(codec, root.value, root.id);
-    const found = isProtectedCodec(codec)
-      ? error instanceof ProtectedFailureError
+      const stored = await decodeStoredValueAsync(codec, root.value, root.id, "value", {
+        outcome: "rejected",
+      });
+      const found = error instanceof ProtectedFailureError
         ? error.reason
         : error instanceof Error
-          ? { name: error.name, message: error.message }
-          : error
-      : error instanceof Error
-        ? { message: error.message }
-        : error;
+          ? codec.failureObject(error)
+          : error;
+      return valuesEqual(found, stored);
+    }
+    if (root.state === "resolved") return undefined;
+    const stored = await storedRejection(codec, root.value, root.id);
+    const found = error instanceof Error ? { message: error.message } : error;
     return valuesEqual(found, stored);
   }
 
