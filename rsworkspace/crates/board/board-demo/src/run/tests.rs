@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 
 use super::Outcome;
-use crate::model::{NONCE_PREFIX, Seen};
+use crate::constants::NONCE_PREFIX;
+use crate::model::Seen;
 
 fn outcome(answer: &str, read_file_offered: bool) -> Outcome {
     Outcome {

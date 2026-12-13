@@ -27,6 +27,10 @@ struct Args {
     keep: bool,
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(debug_remnants, reason = "the demo reports its failure to the person running it")
+)]
 fn main() -> ExitCode {
     let result = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -42,6 +46,10 @@ fn main() -> ExitCode {
     }
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(debug_remnants, reason = "the demo prints its result for the person running it")
+)]
 async fn main_inner() -> Result<()> {
     let args = Args::parse();
     let bin_dir = match args.bin_dir {

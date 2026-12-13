@@ -1571,9 +1571,11 @@ dependencies = [
  "clap",
  "connectrpc",
  "humantime",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "trogon-std",
  "ulid",
 ]
 

@@ -1,23 +1,22 @@
 //! One run of the demo: queue a Board task and wait for the agent to answer it.
 
 use std::collections::BTreeMap;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use serde_json::json;
+use serde::Serialize;
 use tokio::process::{Child, Command};
+use trogon_std::env::{ReadEnv, SystemEnv};
 
-use crate::board::{self, CHANNEL, LocalBoard};
-use crate::model::{self, CODENAME_LABEL, MODEL, NONCE_PREFIX, NOTES_FILE, Seen};
+use crate::board::{self, LocalBoard};
+use crate::constants::{CHANNEL, CODENAME_LABEL, MODEL, NONCE_PREFIX, NOTES_FILE, POLL, SANDBOX_EXEC, STOP_GRACE};
+use crate::model::{self, Seen};
 use crate::seal;
-
-/// How often the demo looks at the task while it runs.
-const POLL: Duration = Duration::from_millis(500);
-/// How long a stopped child has to exit before it is killed.
-const STOP_GRACE: Duration = Duration::from_secs(5);
 
 /// What one run needs.
 #[derive(Debug, Clone)]
@@ -105,6 +104,10 @@ impl Running {
 }
 
 /// Run the demo and report what happened. The caller removes `run_dir`.
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(debug_remnants, reason = "the demo narrates its progress to the person running it")
+)]
 pub async fn run(settings: &RunSettings) -> Result<Outcome> {
     let started = Instant::now();
     let step = |text: &str| println!("[{:>5.1}s] {text}", started.elapsed().as_secs_f64());
@@ -203,9 +206,16 @@ impl Run<'_> {
     }
 
     /// Start `acp-host` with the agent under the sealed environment.
+    #[cfg_attr(
+        dylint_lib = "trogon_dylint_lints",
+        allow(
+            debug_remnants,
+            reason = "the demo tells the person running it how the agent is sealed"
+        )
+    )]
     fn start_host(&self) -> Result<Running> {
         let profile = seatbelt_available().then(|| {
-            let real_home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+            let real_home = SystemEnv.var_os("HOME").map(PathBuf::from).unwrap_or_default();
             seal::seatbelt_profile(&real_home)
         });
         println!(
@@ -218,7 +228,7 @@ impl Run<'_> {
         );
         let agent = self.settings.bin_dir.join("trogonai-agent");
         let env = self.child_env(&[
-            ("ACP_HOST_AGENT", seal::agent_spec(&agent, MODEL, profile.as_deref())),
+            ("ACP_HOST_AGENT", seal::agent_spec(&agent, MODEL, profile.as_deref())?),
             ("TROGONAI_AGENT_DISABLE_KEYCHAIN", "1".to_owned()),
             ("TROGONAI_AGENT_AUTO_UPGRADE", "0".to_owned()),
         ]);
@@ -234,6 +244,13 @@ impl Run<'_> {
 
     /// Start the worker, which waits for `acp-host` to serve, and wait for
     /// the task to end.
+    #[cfg_attr(
+        dylint_lib = "trogon_dylint_lints",
+        allow(
+            debug_remnants,
+            reason = "the demo points the person running it at a failed worker's log"
+        )
+    )]
     async fn drive(
         &self,
         local: &LocalBoard,
@@ -321,7 +338,32 @@ impl Run<'_> {
 }
 
 fn seatbelt_available() -> bool {
-    cfg!(target_os = "macos") && Path::new(seal::SANDBOX_EXEC).exists()
+    cfg!(target_os = "macos") && Path::new(SANDBOX_EXEC).exists()
+}
+
+/// The agent's `settings.json`.
+#[derive(Serialize)]
+struct AgentSettings<'a> {
+    provider: &'a str,
+    models: BTreeMap<&'a str, &'a str>,
+    context: bool,
+    session_titles: bool,
+    providers: BTreeMap<&'a str, ProviderSettings<'a>>,
+}
+
+/// One provider in the agent's settings.
+#[derive(Serialize)]
+struct ProviderSettings<'a> {
+    protocol: &'a str,
+    base_url: &'a str,
+    auth: ProviderAuth<'a>,
+}
+
+/// How the agent authenticates to a provider.
+#[derive(Serialize)]
+struct ProviderAuth<'a> {
+    #[serde(rename = "type")]
+    kind: &'a str,
 }
 
 /// The agent's settings: the scripted model, and nothing else.
@@ -329,21 +371,21 @@ fn write_agent_settings(home: &Path, model_url: &str) -> Result<()> {
     let profile = home.join(".trogonai-agent");
     std::fs::create_dir_all(&profile)?;
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&profile, std::fs::Permissions::from_mode(0o700))?;
-    }
-    let settings = json!({
-        "provider": "demo",
-        "models": { "demo": MODEL },
-        "context": false,
-        "session_titles": false,
-        "providers": { "demo": {
-            "protocol": "openai-chat-completions",
-            "base_url": model_url,
-            "auth": { "type": "none" },
-        } },
-    });
+    std::fs::set_permissions(&profile, std::fs::Permissions::from_mode(0o700))?;
+    let settings = AgentSettings {
+        provider: "demo",
+        models: BTreeMap::from([("demo", MODEL)]),
+        context: false,
+        session_titles: false,
+        providers: BTreeMap::from([(
+            "demo",
+            ProviderSettings {
+                protocol: "openai-chat-completions",
+                base_url: model_url,
+                auth: ProviderAuth { kind: "none" },
+            },
+        )]),
+    };
     std::fs::write(profile.join("settings.json"), serde_json::to_vec_pretty(&settings)?)?;
     Ok(())
 }

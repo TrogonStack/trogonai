@@ -39,9 +39,10 @@ fn the_seatbelt_profile_denies_credential_reads_and_remote_network() {
 #[test]
 fn the_agent_spec_wraps_the_agent_in_seatbelt_when_given_a_profile() {
     let spec: serde_json::Value =
-        serde_json::from_str(&agent_spec(Path::new("/bin/agent"), "m", Some("(version 1)"))).unwrap();
+        serde_json::from_str(&agent_spec(Path::new("/bin/agent"), "m", Some("(version 1)")).unwrap()).unwrap();
     assert_eq!(spec["command"], SANDBOX_EXEC);
     assert_eq!(spec["args"][2], "/bin/agent");
-    let plain: serde_json::Value = serde_json::from_str(&agent_spec(Path::new("/bin/agent"), "m", None)).unwrap();
+    let plain: serde_json::Value =
+        serde_json::from_str(&agent_spec(Path::new("/bin/agent"), "m", None).unwrap()).unwrap();
     assert_eq!(plain["command"], "/bin/agent");
 }

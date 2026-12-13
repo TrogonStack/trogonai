@@ -27,8 +27,10 @@ board-server = { workspace = true }
 clap = { workspace = true, features = ["env"] }
 connectrpc = { workspace = true }
 humantime = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "process", "rt-multi-thread", "time"] }
+trogon-std = { workspace = true }
 ulid = { workspace = true }
 async-nats = { workspace = true }
 

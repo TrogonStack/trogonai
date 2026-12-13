@@ -16,9 +16,9 @@ use board_runtime::access::Caller;
 use board_server::Gateway;
 use board_server::auth::Authority;
 use connectrpc::{ConnectError, ErrorCode};
+use serde::Serialize;
 
-/// The channel the demo's task goes to and its worker takes tasks from.
-pub const CHANNEL: &str = "agents";
+use crate::constants::CHANNEL;
 
 /// Accepts exactly one bearer token, as the operator.
 struct RunToken(String);
@@ -59,6 +59,12 @@ impl Authority for RunToken {
             },
         })
     }
+}
+
+/// One step of a Board plan.
+#[derive(Serialize)]
+struct PlanStep<'a> {
+    text: &'a str,
 }
 
 /// A running gateway and a client for it.
@@ -107,7 +113,7 @@ impl LocalBoard {
 
     /// Queue one ready task on [`CHANNEL`]. Returns its thread id.
     pub async fn queue_task(&self, board: &str, text: &str) -> Result<String> {
-        let plan = serde_json::to_vec(&serde_json::json!([{ "text": text }]))?;
+        let plan = serde_json::to_vec(&[PlanStep { text }])?;
         board_client::tasks::create_plan(&self.client, board, CHANNEL, "demo", &plan)
             .await?
             .into_iter()

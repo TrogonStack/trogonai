@@ -47,9 +47,9 @@ fn a_prompt_without_a_nonce_gets_no_nonce_back() {
 
 #[test]
 fn sse_bodies_end_with_done_and_name_their_finish() {
-    let call = sse_body(&Reply::ReadNotes);
+    let call = sse_body(&Reply::ReadNotes).unwrap();
     assert!(call.contains("\"finish_reason\":\"tool_calls\""), "{call}");
     assert!(call.ends_with("data: [DONE]\n\n"));
-    let answer = sse_body(&Reply::Answer("ok".into()));
+    let answer = sse_body(&Reply::Answer("ok".into())).unwrap();
     assert!(answer.contains("\"finish_reason\":\"stop\""), "{answer}");
 }
