@@ -29,3 +29,19 @@ fn a_high_or_unknown_limit_admits_the_largest_read_group() {
     let room = descriptors_for_searches(Err(FileDescriptorLimitError::Unsupported));
     assert_eq!(room / search_cost(room, true), 64);
 }
+
+#[test]
+fn a_low_soft_limit_is_raised_towards_the_hard_limit() {
+    assert_eq!(
+        raised_soft_limit(FileDescriptorBudget::new(256, u64::MAX)),
+        Some(WANTED_SOFT_LIMIT)
+    );
+    assert_eq!(raised_soft_limit(FileDescriptorBudget::new(256, 4096)), Some(4096));
+}
+
+#[test]
+fn a_soft_limit_is_never_lowered_or_raised_past_the_hard_limit() {
+    assert_eq!(raised_soft_limit(FileDescriptorBudget::new(256, 256)), None);
+    assert_eq!(raised_soft_limit(FileDescriptorBudget::new(65_536, u64::MAX)), None);
+    assert_eq!(raised_soft_limit(FileDescriptorBudget::new(512, 128)), None);
+}

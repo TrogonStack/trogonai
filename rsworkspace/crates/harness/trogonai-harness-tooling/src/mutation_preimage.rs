@@ -115,9 +115,11 @@ async fn read_target(dir: &dyn Directory, name: &str) -> Result<String, Mutation
         .await
         .map_err(|error| match error {
             FsError::NotFound(_) | FsError::WrongKind(_) => refused(IDENTITY_CHANGED),
-            FsError::AlreadyExists(_) | FsError::NotEmpty(_) | FsError::Other { .. } | FsError::Unsupported => {
-                MutationPrepareError::Host(error)
-            }
+            FsError::AlreadyExists(_)
+            | FsError::NotEmpty(_)
+            | FsError::OutOfDescriptors(_)
+            | FsError::Other { .. }
+            | FsError::Unsupported => MutationPrepareError::Host(error),
             FsError::PermissionDenied(_) | FsError::NotUtf8(_) => refused(UNREADABLE_PREIMAGE),
         })?;
     if bytes.len() > MAX_CONTENT_BYTES {

@@ -45,6 +45,7 @@ fn map_fs_error(error: FsError) -> LoadError {
         | FsError::WrongKind(_)
         | FsError::AlreadyExists(_)
         | FsError::NotEmpty(_)
+        | FsError::OutOfDescriptors(_)
         | FsError::Other { .. } => LoadError::ThemeNotFound,
     }
 }

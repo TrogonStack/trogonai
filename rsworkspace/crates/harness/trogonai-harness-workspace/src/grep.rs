@@ -8,6 +8,10 @@
 //! Only regular files are read. A pipe or a device found by a walk is skipped,
 //! because reading one waits for a writer that may never come.
 //!
+//! Running out of open files is not an unreadable file: the files after it
+//! were never tried, so a search that meets it fails with
+//! [`FsError::OutOfDescriptors`] instead of answering from what it had read.
+//!
 //! Nothing that is not text reaches a match. A file whose bytes are not
 //! model-safe is skipped whole, even when the matching line itself reads
 //! cleanly, because the bytes around it are what would arrive in the reply.
@@ -674,6 +678,7 @@ impl<'read> GrepSearch<'read> {
             let candidate = match self.candidate_file(workspace, &absolute).await {
                 Ok(Some(candidate)) => candidate,
                 Ok(None) => continue,
+                Err(error @ FsError::OutOfDescriptors(_)) => return Err(GrepError::Fs(error)),
                 Err(_) => {
                     found.read_coverage.record_unreadable();
                     continue;
@@ -693,6 +698,7 @@ impl<'read> GrepSearch<'read> {
                 Ok(None) => {}
                 Err(GrepError::Cancelled) => return Err(GrepError::Cancelled),
                 Err(GrepError::ReadPolicy) => return Err(GrepError::ReadPolicy),
+                Err(error @ GrepError::Fs(FsError::OutOfDescriptors(_))) => return Err(error),
                 Err(GrepError::ReadDenied) => found.content_coverage.record(SearchContentGap::Unauthorized),
                 Err(_) => found.read_coverage.record_unreadable(),
             }
@@ -718,6 +724,7 @@ impl<'read> GrepSearch<'read> {
             let candidate = match self.candidate_file(workspace, &absolute).await {
                 Ok(Some(candidate)) => candidate,
                 Ok(None) => continue,
+                Err(error @ FsError::OutOfDescriptors(_)) => return Err(GrepError::Fs(error)),
                 Err(_) => {
                     counts.read_coverage.record_unreadable();
                     continue;
@@ -731,6 +738,7 @@ impl<'read> GrepSearch<'read> {
                 Ok(None) => continue,
                 Err(GrepError::Cancelled) => return Err(GrepError::Cancelled),
                 Err(GrepError::ReadPolicy) => return Err(GrepError::ReadPolicy),
+                Err(error @ GrepError::Fs(FsError::OutOfDescriptors(_))) => return Err(error),
                 Err(GrepError::ReadDenied) => {
                     counts.content_coverage.record(SearchContentGap::Unauthorized);
                     continue;

@@ -35,6 +35,13 @@ pub enum FsError {
     /// A directory still holds names, and the caller asked to remove it.
     #[error("directory not empty: {0}")]
     NotEmpty(PathBuf),
+    /// The process or the system ran out of open files (`EMFILE`/`ENFILE`).
+    ///
+    /// Not a property of the path: the same open succeeds once descriptors
+    /// are released, so a walk that meets it has not seen the rest of the
+    /// tree and must not report what it found as the whole answer (#2561).
+    #[error("too many open files opening {0}")]
+    OutOfDescriptors(PathBuf),
     /// Anything the host reports that runtime does not model.
     #[error("{path}: {message}")]
     Other {

@@ -640,7 +640,8 @@ const LOWERED_LIMIT_CHILD: &str = "TROGONAI_TEST_LOWERED_NOFILE_CHILD";
 /// Runs the test named `test` again in a child of this test binary, so what
 /// it does to the process (a lowered limit, a full search gate) cannot starve
 /// tests running beside it here. Returns `true` in the child, which lowers its
-/// soft limit to `soft` when given and runs the body; the parent waits for the
+/// soft limit to `soft` when given, its hard limit too when `hard_too` (so
+/// nothing can raise it back), and runs the body; the parent waits for the
 /// child and fails with it.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[cfg_attr(
@@ -650,12 +651,23 @@ const LOWERED_LIMIT_CHILD: &str = "TROGONAI_TEST_LOWERED_NOFILE_CHILD";
         reason = "The child marker is set on this process by its parent test, so it is read from the real environment."
     )
 )]
-fn in_child_process(test: &str, soft: Option<u64>) -> bool {
+fn in_child_process(test: &str, soft: Option<u64>, hard_too: bool) -> bool {
     if std::env::var_os(LOWERED_LIMIT_CHILD).is_some() {
         if let Some(soft) = soft {
-            trogonai_harness_host_native::NativeFileDescriptorLimit::new()
-                .raise_to(soft)
-                .expect("lower the soft limit");
+            if hard_too {
+                rustix::process::setrlimit(
+                    rustix::process::Resource::Nofile,
+                    rustix::process::Rlimit {
+                        current: Some(soft),
+                        maximum: Some(soft),
+                    },
+                )
+                .expect("lower both limits");
+            } else {
+                trogonai_harness_host_native::NativeFileDescriptorLimit::new()
+                    .raise_to(soft)
+                    .expect("lower the soft limit");
+            }
         }
         return true;
     }
@@ -681,6 +693,7 @@ async fn a_grep_without_context_finds_more_matching_files_than_the_descriptor_li
     if !in_child_process(
         "a_grep_without_context_finds_more_matching_files_than_the_descriptor_limit",
         Some(160),
+        false,
     ) {
         return;
     }
@@ -700,8 +713,72 @@ async fn a_grep_without_context_finds_more_matching_files_than_the_descriptor_li
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[tokio::test]
+async fn a_grep_with_context_finds_more_matching_files_than_a_low_soft_limit() {
+    const MATCHING: usize = 300;
+    if !in_child_process(
+        "a_grep_with_context_finds_more_matching_files_than_a_low_soft_limit",
+        Some(160),
+        false,
+    ) {
+        return;
+    }
+    let hard = trogonai_harness_host_native::NativeFileDescriptorLimit::new()
+        .budget()
+        .expect("read the limit")
+        .maximum();
+    if hard < 1024 {
+        eprintln!("skipped: the hard open-files limit {hard} leaves nothing to raise the soft limit to");
+        return;
+    }
+    let temp = Temp::new("descriptors-context");
+    for index in 0..MATCHING {
+        temp.write(&format!("d{}/f{index}.txt", index % 10), "before\na hit here\nafter\n");
+    }
+    let files = temp.files();
+
+    let page = run(&files, shaped(grep("hit"), OutputMode::Matches, 1, 0))
+        .await
+        .expect("searched");
+
+    assert_eq!(page.window.total as usize, MATCHING, "{page:?}");
+    assert!(!page.incomplete, "{page:?}");
+    assert!(page.hits.iter().all(|hit| hit.context_before.len() == 1), "{page:?}");
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test]
+async fn a_grep_that_runs_out_of_open_files_fails_instead_of_answering_in_part() {
+    const MATCHING: usize = 300;
+    if !in_child_process(
+        "a_grep_that_runs_out_of_open_files_fails_instead_of_answering_in_part",
+        Some(64),
+        true,
+    ) {
+        return;
+    }
+    let temp = Temp::new("descriptors-exhausted");
+    for index in 0..MATCHING {
+        temp.write(&format!("d{}/f{index}.txt", index % 10), "a hit here\n");
+    }
+    let files = temp.files();
+
+    let outcome = run(&files, shaped(grep("hit"), OutputMode::Matches, 1, 0)).await;
+
+    assert_eq!(
+        outcome.unwrap_err(),
+        WorkspaceSearchError::File(WorkspaceFileError::LimitExceeded),
+        "a search that ran out of open files must not pass for a partial answer"
+    );
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test]
 async fn a_search_waiting_for_the_gate_stops_when_dropped_or_cancelled() {
-    if !in_child_process("a_search_waiting_for_the_gate_stops_when_dropped_or_cancelled", None) {
+    if !in_child_process(
+        "a_search_waiting_for_the_gate_stops_when_dropped_or_cancelled",
+        None,
+        false,
+    ) {
         return;
     }
     let temp = Temp::new("gate-wait");
