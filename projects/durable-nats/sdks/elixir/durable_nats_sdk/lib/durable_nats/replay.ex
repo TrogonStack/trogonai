@@ -152,7 +152,7 @@ defmodule DurableNats.Replay do
   @spec replay(source(), Registry.t(), String.t(), keyword()) ::
           {:ok, Report.t()} | {:error, term()}
   def replay(source, registry, root_id, opts \\ []) do
-    client = to_client(source, Keyword.get(opts, :spy))
+    client = to_client(source, Keyword.get(opts, :spy), opts)
     do_replay(client, registry, root_id)
   end
 
@@ -189,7 +189,7 @@ defmodule DurableNats.Replay do
   @spec replay_pending(source(), Registry.t(), String.t(), keyword()) ::
           {:ok, PendingSummary.t()} | {:error, term()}
   def replay_pending(source, registry, function, opts \\ []) when is_binary(function) do
-    client = to_client(source, Keyword.get(opts, :spy))
+    client = to_client(source, Keyword.get(opts, :spy), opts)
     page_size = Keyword.get(opts, :page_size, @default_page_size)
     limit = Keyword.get(opts, :limit)
 
@@ -357,12 +357,14 @@ defmodule DurableNats.Replay do
   defp outcome_type({type, _}), do: type
   defp outcome_type({type, _, _}), do: type
 
-  defp to_client(source, spy) do
+  defp to_client(source, spy, opts) do
     client =
       case source do
         %Client{} = client -> client
         transport when is_function(transport, 2) -> %Client{transport: transport}
       end
+
+    client = apply_protection(client, opts)
 
     provider =
       case client.transport do
@@ -378,6 +380,34 @@ defmodule DurableNats.Replay do
     %{client | transport: DurableNats.Replay.ReadOnly.wrap(provider, spy: spy)}
   end
 
+  defp apply_protection(client, opts) do
+    protection =
+      case Keyword.fetch(opts, :payload_protection) do
+        {:ok, nil} -> nil
+        {:ok, value} -> DurableNats.PayloadProtection.new(value)
+        :error -> client.payload_protection
+      end
+
+    origin = Keyword.get(opts, :origin) || client.origin
+
+    origin =
+      cond do
+        is_binary(origin) and origin != "" ->
+          origin
+
+        match?(%DurableNats.PayloadProtection{}, protection) ->
+          case Map.keys(protection.origins) do
+            [only] -> only
+            _ -> origin
+          end
+
+        true ->
+          origin
+      end
+
+    %{client | payload_protection: protection, origin: origin}
+  end
+
   defp fetch_function(registry, name, version) do
     case Registry.fetch(registry, name, version) do
       :error -> {:error, {:function_not_found, name}}
@@ -388,17 +418,48 @@ defmodule DurableNats.Replay do
   defp run(client, root, journal, fun) do
     {:ok, ctx} = Context.start_link(root.id, 0, journal, client, "", mode: :replay)
 
-    case Codec.decode_args_safe(root.param) do
+    case validate_root_tags(client, root) do
       {:error, exception} ->
         Agent.stop(ctx)
-        {:error, {:decode_error, exception}}
+        {:error, exception}
 
-      {:ok, args} ->
-        run_with_args(root, fun, ctx, args)
+      :ok ->
+        case Codec.decode_args_safe(
+               root.param,
+               Codec.context_opts(client, promise_id: root.id, field: :param)
+             ) do
+          {:error, exception} ->
+            Agent.stop(ctx)
+            {:error, decode_error(exception)}
+
+          {:ok, args} ->
+            run_with_args(client, root, fun, ctx, args)
+        end
     end
   end
 
-  defp run_with_args(root, fun, ctx, args) do
+  defp validate_root_tags(client, root) do
+    Codec.validate_tags(
+      root.tags,
+      Codec.context_opts(client, promise_id: root.id, field: :param)
+    )
+
+    :ok
+  rescue
+    exception -> {:error, exception}
+  end
+
+  defp decode_error(exception) do
+    if match?(%DurableNats.KeyNotFound{}, exception) or
+         match?(%DurableNats.AuthenticationFailed{}, exception) or
+         match?(%DurableNats.UnsupportedEnvelope{}, exception) do
+      exception
+    else
+      {:decode_error, exception}
+    end
+  end
+
+  defp run_with_args(client, root, fun, ctx, args) do
     result =
       Task.async(fn ->
         try do
@@ -423,7 +484,7 @@ defmodule DurableNats.Replay do
         {:error, e.reason}
 
       _ ->
-        case outcome(result, root) do
+        case outcome(client, result, root) do
           {:decode_error, exception} ->
             {:error, {:decode_error, exception}}
 
@@ -440,35 +501,54 @@ defmodule DurableNats.Replay do
     end
   end
 
-  defp outcome({:done, value}, root) do
-    {:ok, matches} = matches_resolved(root, value)
+  defp outcome(client, {:done, value}, root) do
+    {:ok, matches} = matches_resolved(client, root, value)
     {:completed, value, matches}
   end
 
-  defp outcome({:error, e}, root) do
-    {:ok, matches} = matches_rejected(root, e)
+  defp outcome(client, {:error, e}, root) do
+    {:ok, matches} = matches_rejected(client, root, e)
     {:failed, e, matches}
   end
 
-  defp outcome({:diverged, e}, _root), do: {:diverged, e}
-  defp outcome({:halt, reason}, _root), do: reason
+  defp outcome(_client, {:diverged, e}, _root), do: {:diverged, e}
+  defp outcome(_client, {:halt, reason}, _root), do: reason
 
-  defp matches_resolved(%{state: "resolved", value: stored}, value) do
-    case Codec.decode_safe(stored) do
+  defp matches_resolved(client, %{id: id, state: "resolved", value: stored}, value) do
+    case Codec.decode_safe(
+           stored,
+           Codec.context_opts(client,
+             promise_id: id,
+             field: :value,
+             outcome: "resolved"
+           )
+         ) do
       {:ok, decoded} -> {:ok, decoded == json_roundtrip(value)}
       {:error, _} -> {:ok, false}
     end
   end
 
-  defp matches_resolved(_root, _value), do: {:ok, nil}
+  defp matches_resolved(_client, _root, _value), do: {:ok, nil}
 
-  defp matches_rejected(%{state: "pending"}, _e), do: {:ok, nil}
-  defp matches_rejected(%{state: "resolved"}, _e), do: {:ok, false}
+  defp matches_rejected(_client, %{state: "pending"}, _e), do: {:ok, nil}
+  defp matches_rejected(_client, %{state: "resolved"}, _e), do: {:ok, false}
 
-  defp matches_rejected(%{value: stored}, e) do
-    case Codec.decode_safe(stored) do
-      {:ok, decoded} -> {:ok, decoded == Exception.message(e)}
-      {:error, _} -> {:ok, false}
+  defp matches_rejected(client, %{id: id, value: stored}, e) do
+    opts = Codec.context_opts(client, promise_id: id, field: :value, outcome: "rejected")
+
+    case Codec.decode_safe(stored, opts) do
+      {:ok, decoded} ->
+        expected =
+          if Codec.protected?(opts) do
+            Codec.failure_object(e, opts)
+          else
+            Exception.message(e)
+          end
+
+        {:ok, decoded == json_roundtrip(expected)}
+
+      {:error, _} ->
+        {:ok, false}
     end
   end
 

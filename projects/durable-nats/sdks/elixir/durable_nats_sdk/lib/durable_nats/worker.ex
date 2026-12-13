@@ -79,6 +79,7 @@ defmodule DurableNats.Worker do
           max_concurrency: pos_integer() | :infinity,
           attempts: Attempts.t(),
           retry_accounting: :unknown | :run_wide | :worker_local,
+          protection_parked: MapSet.t(String.t()),
           discovery_transport: :connect | :nats,
           stopping_from: GenServer.from() | nil,
           engine_info: EngineInfo.t() | nil,
@@ -105,7 +106,8 @@ defmodule DurableNats.Worker do
   @spec start_link(Client.t(), Registry.t(), keyword()) ::
           GenServer.on_start()
   def start_link(%Client{} = client, functions_map, opts \\ []) do
-    with {:ok, plan} <- Registry.plan(functions_map),
+    with {:ok, client} <- apply_payload_protection(client, opts),
+         {:ok, plan} <- Registry.plan(functions_map),
          {:ok, _own_connection} <-
            validate_own_connection(Keyword.get(opts, :own_connection, false), client),
          {:ok, required} <- normalize_capabilities(Keyword.get(opts, :required_capabilities)),
@@ -115,6 +117,21 @@ defmodule DurableNats.Worker do
          {:ok, engine_info} <- admit(client, required, optional, opts) do
       do_start_link(client, functions_map, plan, opts, engine_info, observers)
     end
+  end
+
+  defp apply_payload_protection(client, opts) do
+    case Keyword.fetch(opts, :payload_protection) do
+      :error ->
+        {:ok, client}
+
+      {:ok, nil} ->
+        {:ok, %{client | payload_protection: nil}}
+
+      {:ok, protection} ->
+        {:ok, %{client | payload_protection: DurableNats.PayloadProtection.new(protection)}}
+    end
+  rescue
+    exception -> {:error, exception}
   end
 
   @doc """
@@ -226,6 +243,7 @@ defmodule DurableNats.Worker do
           running: 0,
           max_concurrency: max_concurrency,
           attempts: Attempts.new(),
+          protection_parked: MapSet.new(),
           retry_accounting: initial_retry_accounting(engine_info),
           discovery_transport: discovery_transport,
           stopping_from: nil,
@@ -505,6 +523,10 @@ defmodule DurableNats.Worker do
 
   def handle_info({:request_transport_result, status, reason}, state) do
     {:noreply, record_request_result(state, status, reason)}
+  end
+
+  def handle_info({:protection_parked, task_id}, state) do
+    {:noreply, %{state | protection_parked: MapSet.put(state.protection_parked, task_id)}}
   end
 
   def handle_info(:run_request_probe, state) do
@@ -1017,20 +1039,25 @@ defmodule DurableNats.Worker do
   end
 
   defp start_delivery(%TaskDelivery{} = delivery, state) do
-    if MapSet.member?(state.held, delivery) do
-      Logger.debug(
-        "worker: duplicate delivery dropped task_id=#{delivery.task_id} version=#{delivery.version}"
-      )
+    cond do
+      MapSet.member?(Map.get(state, :protection_parked, MapSet.new()), delivery.task_id) ->
+        state
 
-      state
-    else
-      state = %{state | held: MapSet.put(state.held, delivery)}
+      MapSet.member?(state.held, delivery) ->
+        Logger.debug(
+          "worker: duplicate delivery dropped task_id=#{delivery.task_id} version=#{delivery.version}"
+        )
 
-      if capacity_available?(state) do
-        start_task(delivery, state)
-      else
-        %{state | pending: :queue.in(delivery, state.pending)}
-      end
+        state
+
+      true ->
+        state = %{state | held: MapSet.put(state.held, delivery)}
+
+        if capacity_available?(state) do
+          start_task(delivery, state)
+        else
+          %{state | pending: :queue.in(delivery, state.pending)}
+        end
     end
   end
 
@@ -1371,6 +1398,24 @@ defmodule DurableNats.Worker do
     fn_name = get_fn_name(promise)
     fn_version = get_fn_version(promise)
 
+    case validate_promise_tags(state, task_id, promise) do
+      {:error, exception} ->
+        park_protection(task_id, exception, state)
+
+      :ok ->
+        run_validated_function(
+          task_id,
+          task_version,
+          promise,
+          preload,
+          state,
+          fn_name,
+          fn_version
+        )
+    end
+  end
+
+  defp run_validated_function(task_id, task_version, promise, preload, state, fn_name, fn_version) do
     case Registry.fetch(state.functions, fn_name, fn_version) do
       :error ->
         Logger.error(
@@ -1384,7 +1429,10 @@ defmodule DurableNats.Worker do
         result
 
       {:ok, fn_ref, idempotent} ->
-        case Codec.decode_args_safe(promise.param) do
+        case Codec.decode_args_safe(
+               promise.param,
+               codec_opts(state, task_id, :param)
+             ) do
           {:ok, args} ->
             retry = Registry.retry_policy(state.functions, fn_name, fn_version)
 
@@ -1404,13 +1452,26 @@ defmodule DurableNats.Worker do
             end
 
           {:error, exception} ->
-            reason = "failed to decode function arguments: #{Exception.message(exception)}"
-            Logger.error("worker: #{reason} task_id=#{task_id}")
-            result = fulfill_reject(state, task_id, task_version, reason)
-            note_settlement(state, result, :failed)
-            result
+            case protection_error(exception) do
+              nil ->
+                reason = "failed to decode function arguments: #{Exception.message(exception)}"
+                Logger.error("worker: #{reason} task_id=#{task_id}")
+                result = fulfill_reject(state, task_id, task_version, reason)
+                note_settlement(state, result, :failed)
+                result
+
+              protection ->
+                park_protection(task_id, protection, state)
+            end
         end
     end
+  end
+
+  defp validate_promise_tags(state, task_id, promise) do
+    Codec.validate_tags(promise.tags, codec_opts(state, task_id, :param))
+    :ok
+  rescue
+    exception -> {:error, exception}
   end
 
   defp do_run_loop(task_id, task_version, {fn_ref, idempotent, _} = fn_spec, args, preload, state) do
@@ -1594,10 +1655,15 @@ defmodule DurableNats.Worker do
   end
 
   defp fail_attempt(task_id, task_version, exception, fn_spec, state, marker \\ nil) do
-    if Client.unrecognized_reply?(request_reason(exception)) do
-      park_unrecognized(task_id, exception, state)
-    else
-      do_fail_attempt(task_id, task_version, exception, fn_spec, state, marker)
+    cond do
+      protection_error(exception) != nil ->
+        park_protection(task_id, protection_error(exception), state)
+
+      Client.unrecognized_reply?(request_reason(exception)) ->
+        park_unrecognized(task_id, exception, state)
+
+      true ->
+        do_fail_attempt(task_id, task_version, exception, fn_spec, state, marker)
     end
   end
 
@@ -1653,12 +1719,12 @@ defmodule DurableNats.Worker do
     case RetryPolicy.next_delay_ms(retry, failures) do
       nil ->
         Logger.error(
-          "worker: attempt #{failures} failed, rejecting task_id=#{task_id} error=#{inspect(exception)}"
+          "worker: attempt #{failures} failed, rejecting task_id=#{task_id} error=#{safe_exception_label(exception, state)}"
         )
 
         Attempts.clear(state.attempts, task_id)
 
-        result = fulfill_reject(state, task_id, task_version, Exception.message(exception))
+        result = fulfill_reject_exception(state, task_id, task_version, exception)
         note_settlement(state, result, :failed)
         close_if_committed(result, marker, state)
 
@@ -1668,7 +1734,7 @@ defmodule DurableNats.Worker do
         case retry_scope do
           :run_wide ->
             Logger.warning(
-              "worker: attempt #{failures} failed, committing retry in #{delay}ms task_id=#{task_id} error=#{inspect(exception)}"
+              "worker: attempt #{failures} failed, committing retry in #{delay}ms task_id=#{task_id} error=#{safe_exception_label(exception, state)}"
             )
 
             decision = RetryAccounting.decision(retry, exception, delay)
@@ -1676,7 +1742,7 @@ defmodule DurableNats.Worker do
 
           :worker_local ->
             Logger.warning(
-              "worker: attempt #{failures} failed, releasing in #{delay}ms task_id=#{task_id} error=#{inspect(exception)}"
+              "worker: attempt #{failures} failed, releasing in #{delay}ms task_id=#{task_id} error=#{safe_exception_label(exception, state)}"
             )
 
             Process.sleep(delay)
@@ -1739,7 +1805,17 @@ defmodule DurableNats.Worker do
   defp reject_retry_policy_mismatch(state, task_id, task_version, error) do
     Attempts.clear(state.attempts, task_id)
 
-    Logger.error("worker: #{Exception.message(error)}, rejecting task task_id=#{task_id}")
+    log_error =
+      if protected?(state), do: safe_exception_label(error, state), else: Exception.message(error)
+
+    Logger.error("worker: #{log_error}, rejecting task task_id=#{task_id}")
+
+    value =
+      if protected?(state) do
+        encode_failure_value(state, task_id, error, "retry_policy_mismatch")
+      else
+        RetryPolicyMismatchError.to_value(error)
+      end
 
     result =
       fulfill_value(
@@ -1747,7 +1823,7 @@ defmodule DurableNats.Worker do
         task_id,
         task_version,
         "rejected",
-        RetryPolicyMismatchError.to_value(error)
+        value
       )
 
     note_settlement(state, result, :failed)
@@ -1868,7 +1944,18 @@ defmodule DurableNats.Worker do
   end
 
   defp fulfill_interrupted(state, task_id, task_version) do
-    value = Map.put(Codec.encode("interrupted"), :headers, %{"workflow:error" => "interrupted"})
+    value =
+      if protected?(state) do
+        encode_failure_value(
+          state,
+          task_id,
+          %{"name" => "Interrupted", "message" => "interrupted"},
+          "interrupted"
+        )
+      else
+        Map.put(Codec.encode("interrupted"), :headers, %{"workflow:error" => "interrupted"})
+      end
+
     fulfill_value(state, task_id, task_version, "rejected", value)
   end
 
@@ -1959,8 +2046,77 @@ defmodule DurableNats.Worker do
     )
   end
 
+  defp codec_opts(state, promise_id, field, extra \\ []) do
+    Codec.context_opts(
+      state.client,
+      Keyword.merge([promise_id: promise_id, field: field], extra)
+    )
+  end
+
+  defp encode_value(state, promise_id, field, value, extra) do
+    Codec.encode(value, codec_opts(state, promise_id, field, extra))
+  end
+
+  defp encode_failure_value(state, promise_id, failure, error_kind \\ "application") do
+    Codec.encode_failure(
+      failure,
+      codec_opts(state, promise_id, :value,
+        outcome: "rejected",
+        error_kind: error_kind
+      )
+    )
+  end
+
+  defp protected?(state), do: not is_nil(state.client.payload_protection)
+
+  defp encode_application_value(state, promise_id, value) do
+    {:ok, encode_value(state, promise_id, :value, value, outcome: "resolved")}
+  rescue
+    exception -> {:error, exception}
+  end
+
+  defp protection_error(%DurableNats.KeyNotFound{} = error), do: error
+  defp protection_error(%DurableNats.AuthenticationFailed{} = error), do: error
+  defp protection_error(%DurableNats.UnsupportedEnvelope{} = error), do: error
+  defp protection_error(%DurableNats.RequestError{reason: reason}), do: protection_error(reason)
+  defp protection_error(_exception), do: nil
+
+  defp safe_exception_label(exception, state) do
+    if protected?(state) do
+      case exception do
+        %{__struct__: module} -> module |> Module.split() |> Enum.join(".")
+        _ -> "error"
+      end
+    else
+      inspect(exception)
+    end
+  end
+
+  defp park_protection(task_id, exception, state) do
+    Attempts.clear(state.attempts, task_id)
+    put_outcome(state, :abandoned)
+
+    if worker_pid = Map.get(state, :worker_pid) do
+      send(worker_pid, {:protection_parked, task_id})
+    end
+
+    Logger.error(
+      "worker: protected payload unusable, leaving task for reconciliation " <>
+        "task_id=#{task_id} type=#{safe_exception_label(exception, state)}"
+    )
+
+    :ok
+  end
+
   defp fulfill_resolve(state, task_id, task_version, value) do
-    fulfill_value(state, task_id, task_version, "resolved", Codec.encode(value))
+    if protected?(state) do
+      case encode_application_value(state, task_id, value) do
+        {:ok, encoded} -> fulfill_value(state, task_id, task_version, "resolved", encoded)
+        {:error, exception} -> park_protection(task_id, exception, state)
+      end
+    else
+      fulfill_value(state, task_id, task_version, "resolved", Codec.encode(value))
+    end
   end
 
   defp fulfill_value(
@@ -2009,7 +2165,12 @@ defmodule DurableNats.Worker do
   end
 
   defp reject_payload_too_large(state, task_id, task_version, %PayloadTooLargeError{} = error) do
-    value = PayloadLimit.failure_value(error)
+    value =
+      if protected?(state) do
+        encode_failure_value(state, task_id, error, "payload_too_large")
+      else
+        PayloadLimit.failure_value(error)
+      end
 
     case fulfill_value(state, task_id, task_version, "rejected", value, false) do
       {:ok, _} -> {:ok, :payload_too_large_rejected}
@@ -2018,7 +2179,29 @@ defmodule DurableNats.Worker do
   end
 
   defp fulfill_reject(state, task_id, task_version, reason) do
-    fulfill_value(state, task_id, task_version, "rejected", Codec.encode(reason))
+    value =
+      if protected?(state) do
+        encode_failure_value(state, task_id, reason)
+      else
+        Codec.encode(reason)
+      end
+
+    fulfill_value(state, task_id, task_version, "rejected", value)
+  end
+
+  defp fulfill_reject_exception(state, task_id, task_version, exception) do
+    if protected?(state) do
+      value = encode_failure_value(state, task_id, exception)
+      fulfill_value(state, task_id, task_version, "rejected", value)
+    else
+      fulfill_value(
+        state,
+        task_id,
+        task_version,
+        "rejected",
+        Codec.encode(Exception.message(exception))
+      )
+    end
   end
 
   defp ownership_lost(state, task_id, task_version, reason) do

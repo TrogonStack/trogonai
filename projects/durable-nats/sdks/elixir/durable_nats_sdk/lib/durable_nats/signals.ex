@@ -11,7 +11,8 @@ defmodule DurableNats.Signals do
   `transport: :nats` to use the NATS request transport.
   """
 
-  alias DurableNats.{Client, NatsTransport, SignalWire}
+  alias DurableNats.{Client, Codec, NatsTransport, SignalWire}
+  alias DurableNats.Protection.Envelope
 
   import Kernel, except: [send: 2]
 
@@ -59,13 +60,15 @@ defmodule DurableNats.Signals do
 
     with {:ok, inbox} <- required(opts, :inbox, @inbox_keys),
          {:ok, signal} <- required(opts, :signal, @signal_keys),
-         {:ok, message_id} <- required(opts, :message_id, @message_id_keys) do
+         {:ok, message_id} <- required(opts, :message_id, @message_id_keys),
+         {:ok, payload} <-
+           encode_payload(client, inbox, signal, message_id, option(opts, @payload_keys, %{})) do
       data =
         %{
           "inbox" => inbox,
           "signal" => signal,
           "messageId" => message_id,
-          "payload" => option(opts, @payload_keys, %{})
+          "payload" => payload
         }
         |> put_optional(opts, "timeoutAt", @timeout_at_keys)
         |> put_optional(opts, "generation", @generation_keys)
@@ -117,6 +120,7 @@ defmodule DurableNats.Signals do
       client
       |> request("signal.receive", data, opts)
       |> normalize_success("signal.receive")
+      |> decode_received(client, inbox, signal)
     end
   end
 
@@ -269,6 +273,64 @@ defmodule DurableNats.Signals do
 
   defp malformed(kind, detail) do
     {:error, {:malformed_reply, "#{kind} response: #{detail}"}}
+  end
+
+  defp encode_payload(client, inbox, signal, message_id, payload) do
+    if is_nil(client.payload_protection) do
+      {:ok, payload}
+    else
+      binding = Envelope.make_signal_binding(inbox, signal, message_id)
+      identity = signal_identity(inbox, signal, message_id)
+
+      try do
+        {:ok,
+         Codec.encode(
+           payload,
+           Codec.context_opts(client,
+             promise_id: identity,
+             field: :signal,
+             signal_binding: binding
+           )
+         )}
+      rescue
+        exception -> {:error, exception}
+      end
+    end
+  end
+
+  defp decode_received({:ok, %{message: nil} = result}, _client, _inbox, _signal),
+    do: {:ok, result}
+
+  defp decode_received(
+         {:ok, %{message: %{receipt: %{messageId: message_id}, payload: payload}} = result},
+         client,
+         inbox,
+         signal
+       )
+       when not is_nil(client.payload_protection) do
+    binding = Envelope.make_signal_binding(inbox, signal, message_id)
+    identity = signal_identity(inbox, signal, message_id)
+
+    decoded =
+      Codec.decode(
+        payload,
+        Codec.context_opts(client,
+          promise_id: identity,
+          field: :signal,
+          signal_binding: binding
+        )
+      )
+
+    message = %{result.message | payload: decoded}
+    {:ok, %{result | message: message}}
+  rescue
+    exception -> {:error, exception}
+  end
+
+  defp decode_received(result, _client, _inbox, _signal), do: result
+
+  defp signal_identity(inbox, signal, message_id) do
+    "signal:" <> Jason.encode!([inbox, signal, message_id])
   end
 
   defp put_optional(data, opts, key, aliases) do

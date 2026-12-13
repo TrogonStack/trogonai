@@ -16,6 +16,9 @@ See [payload limits](docs/payload-limits.md) for the typed
 `payload_too_large` error, transport pre-send checks, state refusals, and the
 worker's terminal rejection.
 
+See [payload protection](docs/payload-protection.md) for protected-origin
+configuration, key rotation, signals, replay, and typed protection errors.
+
 See [undoing completed steps](docs/undoing-completed-steps.md) for a booking
 workflow that releases a reserved seat when the charge fails, reconciles an
 interrupted charge, and explains why cleanup belongs in a recorded step.

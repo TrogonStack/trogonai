@@ -10,7 +10,9 @@ defmodule DurableNats.Client do
     ExternalWait,
     LazyNats,
     PayloadLimit,
+    PayloadProtection,
     PayloadTooLargeError,
+    UnsupportedEnvelope,
     Wire
   }
 
@@ -18,6 +20,7 @@ defmodule DurableNats.Client do
   @default_timeout_ms 24 * 60 * 60 * 1_000
   @default_request_timeout_ms 30_000
   @default_http_body_limit 4_194_304
+  @no_value :__durable_nats_no_value__
   @recognized_statuses [0, 200, 300, 400, 403, 404, 408, 409, 410, 422, 429, 500, 501, 503]
   @recognized_http_statuses [200, 400, 403, 404, 408, 409, 422, 429, 500, 501, 503]
 
@@ -33,7 +36,8 @@ defmodule DurableNats.Client do
           nats_ownership: LazyNats.ownership(),
           request_observer: pid() | nil,
           clock_ms: (-> integer()) | nil,
-          capabilities: map() | MapSet.t(String.t()) | nil
+          capabilities: map() | MapSet.t(String.t()) | nil,
+          payload_protection: PayloadProtection.t() | nil
         }
 
   defstruct http_url: nil,
@@ -46,7 +50,8 @@ defmodule DurableNats.Client do
             nats_ownership: :owned,
             request_observer: nil,
             clock_ms: nil,
-            capabilities: nil
+            capabilities: nil,
+            payload_protection: nil
 
   @doc """
   Connect to a durable-nats server.
@@ -65,6 +70,8 @@ defmodule DurableNats.Client do
     - `nats_connection` (pid()) - an application-owned Gnat connection. The
       client uses it for subscriptions and never closes it. When absent, the
       client creates and owns the connection.
+    - `payload_protection` - a `DurableNats.PayloadProtection` value or the
+      equivalent map, keyed by origin. The `group` selects the origin.
 
   There is no application-config or environment lookup. An explicit
   `nats_connection` takes precedence over `nats_url` for the connection. The
@@ -76,9 +83,11 @@ defmodule DurableNats.Client do
     request_timeout_ms = Keyword.get(opts, :request_timeout_ms, @default_request_timeout_ms)
     http_body_limit = Keyword.get(opts, :http_body_limit, @default_http_body_limit)
     nats_connection = Keyword.get(opts, :nats_connection)
+    payload_protection = Keyword.get(opts, :payload_protection)
 
     with {:ok, request_timeout_ms} <- validate_request_timeout(request_timeout_ms),
          {:ok, http_body_limit} <- validate_http_body_limit(http_body_limit),
+         {:ok, payload_protection} <- normalize_protection(payload_protection),
          {:ok, lazy_nats} <- start_nats(nats_url, nats_connection) do
       client = %__MODULE__{
         http_url: String.trim_trailing(http_url, "/"),
@@ -87,7 +96,8 @@ defmodule DurableNats.Client do
         origin: group,
         request_timeout_ms: request_timeout_ms,
         http_body_limit: http_body_limit,
-        nats_ownership: if(nats_connection, do: :external, else: :owned)
+        nats_ownership: if(nats_connection, do: :external, else: :owned),
+        payload_protection: payload_protection
       }
 
       {:ok, client}
@@ -101,6 +111,15 @@ defmodule DurableNats.Client do
   end
 
   defp start_nats(_nats_url, connection), do: {:error, {:invalid_nats_connection, connection}}
+
+  defp normalize_protection(nil), do: {:ok, nil}
+  defp normalize_protection(%PayloadProtection{} = protection), do: {:ok, protection}
+
+  defp normalize_protection(value) do
+    {:ok, PayloadProtection.new(value)}
+  rescue
+    exception -> {:error, exception}
+  end
 
   @doc "Stop the client, releasing the NATS connection."
   @spec stop(t()) :: :ok
@@ -331,28 +350,31 @@ defmodule DurableNats.Client do
           {:ok, Wire.durable_promise()} | {:error, term()}
   def create_promise(%__MODULE__{} = client, id, opts \\ []) do
     tags = Keyword.get(opts, :tags, %{})
-    param = Keyword.get(opts, :param, %{})
+    param_option = Keyword.get(opts, :param, @no_value)
     timeout_ms = Keyword.get(opts, :timeout_ms, @default_timeout_ms)
 
     timeout_at =
       if timeout_ms == :infinity, do: @max_i64, else: now_ms(client) + timeout_ms
 
-    data = %{
-      "id" => id,
-      "timeoutAt" => timeout_at,
-      "param" => param,
-      "tags" => tags
-    }
+    with :ok <- validate_tags(client, tags),
+         {:ok, param} <- encode_param(client, id, param_option) do
+      data = %{
+        "id" => id,
+        "timeoutAt" => timeout_at,
+        "param" => param,
+        "tags" => tags
+      }
 
-    case send_request(client, "promise.create", data) do
-      {:ok, resp} ->
-        {:ok, resp.data.promise}
+      case send_request(client, "promise.create", data) do
+        {:ok, resp} ->
+          {:ok, resp.data.promise}
 
-      {:error, reason} ->
-        {:error, Cancellation.Error.from_reason(reason, data) || reason}
+        {:error, reason} ->
+          {:error, Cancellation.Error.from_reason(reason, data) || reason}
 
-      other ->
-        other
+        other ->
+          other
+      end
     end
   end
 
@@ -368,24 +390,28 @@ defmodule DurableNats.Client do
   @doc "Resolve a promise with a value."
   @spec resolve_promise(t(), String.t(), term()) ::
           {:ok, Wire.durable_promise()} | {:error, term()}
-  def resolve_promise(%__MODULE__{} = client, id, value \\ %{}) do
-    data = %{"id" => id, "state" => "resolved", "value" => value}
+  def resolve_promise(%__MODULE__{} = client, id, value \\ @no_value) do
+    with {:ok, encoded} <- encode_settlement_value(client, id, value, "resolved") do
+      data = %{"id" => id, "state" => "resolved", "value" => encoded}
 
-    case send_request(client, "promise.settle", data) do
-      {:ok, resp} -> {:ok, resp.data.promise}
-      error -> error
+      case send_request(client, "promise.settle", data) do
+        {:ok, resp} -> {:ok, resp.data.promise}
+        error -> error
+      end
     end
   end
 
   @doc "Reject a promise with a reason."
   @spec reject_promise(t(), String.t(), term()) ::
           {:ok, Wire.durable_promise()} | {:error, term()}
-  def reject_promise(%__MODULE__{} = client, id, reason \\ %{}) do
-    data = %{"id" => id, "state" => "rejected", "value" => reason}
+  def reject_promise(%__MODULE__{} = client, id, reason \\ @no_value) do
+    with {:ok, encoded} <- encode_rejection(client, id, reason) do
+      data = %{"id" => id, "state" => "rejected", "value" => encoded}
 
-    case send_request(client, "promise.settle", data) do
-      {:ok, resp} -> {:ok, resp.data.promise}
-      error -> error
+      case send_request(client, "promise.settle", data) do
+        {:ok, resp} -> {:ok, resp.data.promise}
+        error -> error
+      end
     end
   end
 
@@ -503,10 +529,12 @@ defmodule DurableNats.Client do
           {:ok, Wire.durable_promise()} | {:error, term()}
   def start_workflow(%__MODULE__{} = client, id, fn_name, opts \\ []) do
     timeout_ms = Keyword.get(opts, :timeout_ms, @max_i64)
-    param = Keyword.get(opts, :param, %{})
+    param_option = Keyword.get(opts, :param, @no_value)
     worker_address = worker_address(client.group)
 
-    with {:ok, tags} <- workflow_tags(fn_name, worker_address, opts) do
+    with {:ok, tags} <- workflow_tags(fn_name, worker_address, opts),
+         :ok <- validate_tags(client, tags),
+         {:ok, param} <- encode_workflow_param(client, id, param_option) do
       timeout_at =
         if timeout_ms == @max_i64 do
           @max_i64
@@ -633,6 +661,18 @@ defmodule DurableNats.Client do
         promise_timeout_ms,
         opts \\ []
       ) do
+    if protected?(client) do
+      {:error,
+       %UnsupportedEnvelope{
+         reason: :schedule_binding_unsupported,
+         origin: client.origin
+       }}
+    else
+      do_create_schedule(client, id, cron, promise_id_template, promise_timeout_ms, opts)
+    end
+  end
+
+  defp do_create_schedule(client, id, cron, promise_id_template, promise_timeout_ms, opts) do
     promise_param = Keyword.get(opts, :promise_param, %{})
     promise_tags = Keyword.get(opts, :promise_tags, %{})
 
@@ -713,7 +753,7 @@ defmodule DurableNats.Client do
   defp write_external(client, %ExternalWait{} = wait, state_name, value) do
     with {:ok, existing} <- find_external(client, wait),
          {:ok, settled} <- settle_external_write(client, wait, state_name, value, existing),
-         :ok <- verify_external_settlement(wait, state_name, value, settled) do
+         :ok <- verify_external_settlement(client, wait, state_name, value, settled) do
       {:ok, settled}
     end
   end
@@ -748,21 +788,24 @@ defmodule DurableNats.Client do
   end
 
   defp settle_external_write(client, %ExternalWait{} = wait, state_name, value, _existing) do
-    data = %{
-      "id" => wait.id,
-      "state" => state_name,
-      "value" => Codec.encode(value)
-    }
+    with {:ok, encoded} <- encode_external_value(client, wait.id, state_name, value) do
+      data = %{
+        "id" => wait.id,
+        "state" => state_name,
+        "value" => encoded
+      }
 
-    case send_request(client, "promise.settle", data) do
-      {:ok, %{data: %{promise: promise}}} -> {:ok, promise}
-      {:ok, _resp} -> {:error, {:missing_external_wait, wait.id}}
-      {:error, reason} -> {:error, reason}
+      case send_request(client, "promise.settle", data) do
+        {:ok, %{data: %{promise: promise}}} -> {:ok, promise}
+        {:ok, _resp} -> {:error, {:missing_external_wait, wait.id}}
+        {:error, reason} -> {:error, reason}
+      end
     end
   end
 
-  defp verify_external_settlement(%ExternalWait{} = wait, state_name, value, settled) do
-    if settled.state == state_name and same_settlement_value?(settled.value, value) do
+  defp verify_external_settlement(client, %ExternalWait{} = wait, state_name, value, settled) do
+    if settled.state == state_name and
+         same_settlement_value?(client, wait, state_name, settled.value, value) do
       :ok
     else
       {:error,
@@ -777,10 +820,53 @@ defmodule DurableNats.Client do
   defp settlement_tag("resolved"), do: :resolved
   defp settlement_tag("rejected"), do: :rejected
 
-  defp same_settlement_value?(stored, attempted) do
-    case Codec.decode_safe(stored) do
-      {:ok, decoded} -> decoded == json_roundtrip(attempted)
-      {:error, _} -> false
+  defp same_settlement_value?(client, %ExternalWait{} = wait, state_name, stored, attempted) do
+    opts =
+      codec_opts(client,
+        promise_id: wait.id,
+        field: :value,
+        outcome: state_name
+      )
+
+    case Codec.decode_safe(stored, opts) do
+      {:ok, decoded} ->
+        expected =
+          if protected?(client) and state_name == "rejected" do
+            Codec.failure_object(attempted, opts)
+          else
+            attempted
+          end
+
+        decoded == json_roundtrip(expected)
+
+      {:error, _} ->
+        false
+    end
+  end
+
+  defp encode_external_value(client, id, state_name, value) do
+    if protected?(client) do
+      opts =
+        codec_opts(client,
+          promise_id: id,
+          field: :value,
+          outcome: state_name
+        )
+
+      try do
+        encoded =
+          if state_name == "rejected" do
+            Codec.encode_failure(value, Keyword.put(opts, :error_kind, "application"))
+          else
+            Codec.encode(value, opts)
+          end
+
+        {:ok, encoded}
+      rescue
+        exception -> {:error, exception}
+      end
+    else
+      {:ok, Codec.encode(value)}
     end
   end
 
@@ -788,6 +874,101 @@ defmodule DurableNats.Client do
     value |> Jason.encode!() |> Jason.decode!()
   rescue
     _ -> value
+  end
+
+  defp protected?(%__MODULE__{payload_protection: protection}), do: not is_nil(protection)
+
+  defp codec_opts(%__MODULE__{} = client, attrs) do
+    Codec.context_opts(client, attrs)
+  end
+
+  defp validate_tags(client, tags) do
+    Codec.validate_tags(tags, codec_opts(client, []))
+    :ok
+  rescue
+    exception -> {:error, exception}
+  end
+
+  defp encode_param(_client, _id, @no_value), do: {:ok, %{}}
+
+  defp encode_param(client, id, value) do
+    if protected?(client) do
+      safe_encode(client, id, value, :param, nil)
+    else
+      {:ok, value}
+    end
+  end
+
+  defp encode_workflow_param(client, id, @no_value) do
+    if protected?(client) do
+      safe_encode(client, id, [], :param, nil)
+    else
+      {:ok, %{}}
+    end
+  end
+
+  defp encode_workflow_param(client, id, value) do
+    if protected?(client) do
+      safe_encode(client, id, value, :param, nil)
+    else
+      {:ok, value}
+    end
+  end
+
+  defp encode_settlement_value(client, id, value, state_name) do
+    cond do
+      protected?(client) ->
+        logical = if value == @no_value, do: nil, else: value
+        safe_encode(client, id, logical, :value, state_name)
+
+      value == @no_value ->
+        {:ok, %{}}
+
+      true ->
+        {:ok, value}
+    end
+  end
+
+  defp encode_rejection(client, id, reason) do
+    cond do
+      protected?(client) ->
+        logical = if reason == @no_value, do: nil, else: reason
+
+        opts =
+          codec_opts(client,
+            promise_id: id,
+            field: :value,
+            outcome: "rejected",
+            error_kind: "application"
+          )
+
+        try do
+          {:ok, Codec.encode_failure(logical, opts)}
+        rescue
+          exception -> {:error, exception}
+        end
+
+      reason == @no_value ->
+        {:ok, %{}}
+
+      true ->
+        {:ok, reason}
+    end
+  end
+
+  defp safe_encode(client, id, value, field, outcome) do
+    opts =
+      codec_opts(client,
+        promise_id: id,
+        field: field,
+        outcome: outcome
+      )
+
+    try do
+      {:ok, Codec.encode(value, opts)}
+    rescue
+      exception -> {:error, exception}
+    end
   end
 
   @doc "Return the NATS subject for the worker group, optionally versioned."
