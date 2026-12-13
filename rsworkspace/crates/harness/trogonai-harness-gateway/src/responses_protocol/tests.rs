@@ -346,3 +346,24 @@ fn a_selected_tool_already_advertised_is_not_written_twice() {
 
     assert_eq!(count, 1);
 }
+
+/// The harness sends a recovery note as its own user message after the tool
+/// result, so the note is never written into the tool's output.
+#[test]
+fn a_note_after_a_tool_result_is_its_own_message_not_part_of_the_output() {
+    let id = ToolCallId::new("call_list").expect("id");
+    let name = ToolName::new("list_files").expect("name");
+    let note = "<context-note kind=\"runtime-guidance\">\nContinue.\n</context-note>";
+    let messages = vec![
+        Message::user("go"),
+        Message::assistant(None, vec![ToolCall::local(id.clone(), name.clone(), "{}".to_owned())]),
+        Message::tool_result(id, name, "a.txt b.txt", ToolStatus::Success),
+        Message::user(note),
+    ];
+
+    let input = write_input(&messages, ReplayLimits::default()).expect("input");
+    assert_eq!(input[2]["type"], "function_call_output");
+    assert_eq!(input[2]["output"], "a.txt b.txt");
+    assert_eq!(input[3]["role"], "user");
+    assert_eq!(input[3]["content"][0]["text"], note);
+}

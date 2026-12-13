@@ -128,8 +128,13 @@ impl AttemptRequest {
                     .then_some(index)
                 })
                 .unwrap_or(current_user_message_index);
+            // Harness text rides beside a tool's output, never inside it: text
+            // in a tool result reads as the tool's own, at the tool's trust.
             match recovery_source_messages.get_mut(carrier) {
-                Some(Message::User { content, .. } | Message::ToolResult { content, .. }) => {
+                Some(Message::ToolResult { .. }) => {
+                    recovery_source_messages.insert(carrier + 1, Message::user(note.render()));
+                }
+                Some(Message::User { content, .. }) => {
                     content.push_str("\n\n");
                     content.push_str(&note.render());
                 }
