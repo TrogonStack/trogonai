@@ -8,10 +8,13 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
+  AuthenticationFailed,
   Client,
+  CompensationPlan,
   NatsNetwork,
   Never,
   PayloadProtection,
+  ProtectedFailureError,
   ProtectedCodec,
   Worker,
   base64UrlEncode,
@@ -36,6 +39,91 @@ function protection(
 }
 
 describe.skipIf(!E2E)("protected payload e2e", () => {
+  it("reads the original application failure from a compensated protected root", async (context) => {
+    await withLiveEngine(context, async (engine) => {
+      const group = `protected-comp-result-${randomUUID()}`;
+      const origin = group;
+      const protectedConfig = protection(origin, "k2", {
+        k1: { encryptionKey: key(1), fingerprintKey: key(2), readOnly: true },
+        k2: { encryptionKey: key(3), fingerprintKey: key(4) },
+      });
+      const protectedCodec = new ProtectedCodec(origin, protectedConfig);
+      const client = await Client.connect({
+        natsUrl: engine.natsUrl,
+        httpUrl: engine.httpUrl,
+        group,
+        origin,
+        payloadProtection: protectedConfig,
+      });
+      const worker = await Worker.connect({
+        url: engine.natsUrl,
+        group,
+        pid: "protected-comp-result-worker",
+        origin,
+        ttl: 1_000,
+        payloadProtection: protectedConfig,
+      });
+      const sentinel = `LIVE-COMP-RESULT-${randomUUID()}`;
+      const reserve = () => "seat";
+      const charge = () => {
+        throw new Error(sentinel);
+      };
+      const release = () => undefined;
+      const workflow = function* (ctx: Context): Generator<any, unknown, unknown> {
+        const reserveChildId = ctx.nextChildId();
+        yield* ctx.step(reserve);
+        const chargeChildId = ctx.nextChildId();
+        try {
+          yield* ctx.step(charge);
+        } catch (failure) {
+          const plan = CompensationPlan.empty().add({
+            actionKey: "release",
+            targetChildId: reserveChildId,
+            run: release,
+          });
+          return yield* ctx.compensate(plan, {
+            failure,
+            failureChildId: chargeChildId,
+          });
+        }
+        return "booked";
+      };
+      worker.register("reserve", reserve);
+      worker.register("charge", charge, { retry: new Never() });
+      worker.register("release", release);
+      worker.register("workflow", workflow, { retry: new Never() });
+      await worker.start();
+
+      try {
+        const runId = `protected-comp-result-${randomUUID()}`;
+        const handle = await client.workflows.start(runId, "workflow", []);
+        const error = await handle.result({ timeoutMs: 30_000 }).catch(
+          (caught: unknown) => caught,
+        );
+        expect(error).toBeInstanceOf(ProtectedFailureError);
+        const failure = error as ProtectedFailureError;
+        expect(failure.errorKind).toBe("application");
+        expect(failure.reason["message"]).toBe(sentinel);
+
+        const original = (await client.getCompensation(runId)).record.originalFailure;
+        const decoded = await protectedCodec.decodeAsync(original.value, {
+          promiseId: runId,
+          field: "value",
+          outcome: "rejected",
+        }) as { message: string };
+        expect(decoded.message).toBe(sentinel);
+        await expect(protectedCodec.decodeAsync(original.value, {
+          promiseId: original.childId!,
+          field: "value",
+          outcome: "rejected",
+        })).rejects.toBeInstanceOf(AuthenticationFailed);
+      } finally {
+        await worker.stop({ timeoutMs: 500 });
+        await client.close();
+      }
+    });
+  }, 120_000);
+
   it("protects workflows, child failures, signals, and key rotation", async (context) => {
     await withLiveEngine(context, async (engine) => {
       const group = `payload-protection-${randomUUID()}`;

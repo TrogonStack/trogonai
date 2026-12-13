@@ -5,21 +5,29 @@ import {
   Client,
   CompensationActionUnknownError,
   CompensationPlan,
+  Context,
   FunctionRegistry,
   LocalNetwork,
   Never,
   PayloadProtection,
+  ProtectedFailureError,
   ProtectedCodec,
+  UnsupportedEnvelope,
   base64UrlEncode,
   compensationActionId,
   redactedReplayPendingSummary,
   replay,
   replayPending,
-  type Context,
+  runCoroutine,
   type DurablePromise,
   type Network,
   type Value,
 } from "../src/index.js";
+import {
+  resolveOriginalFailure,
+  type CompensationEffect,
+  type CoroutineOptions,
+} from "../src/coroutine.js";
 
 const ORIGIN = "orders";
 const SENTINEL = "PROTECTED-COMPENSATION-SECRET";
@@ -123,7 +131,7 @@ describe("protected compensation", () => {
 
     const protectedCodec = codec();
     const decoded = await protectedCodec.decodeAsync(root.value, {
-      promiseId: compensation.record.originalFailure.childId ?? "run",
+      promiseId: "run",
       field: "value",
       outcome: "rejected",
     }) as { name: string; message: string };
@@ -701,5 +709,499 @@ describe("protected worker tag reads", () => {
       data: { id: "run" },
     })).data.promise.state).toBe("pending");
     await worker.stop();
+  });
+});
+
+describe("protected compensation root failure binding", () => {
+  const reserve = () => "seat";
+  const charge = () => {
+    throw new Error(SENTINEL);
+  };
+  const release = () => undefined;
+
+  function register(client: Client): void {
+    client.register("reserve", reserve);
+    client.register("charge", charge, { retry: new Never() });
+    client.register("release", release);
+    client.register("workflow", workflow, { retry: new Never() });
+  }
+
+  function* workflow(ctx: Context): Generator<any, unknown, unknown> {
+    const reserveChildId = ctx.nextChildId();
+    yield* ctx.step(reserve);
+    const chargeChildId = ctx.nextChildId();
+    try {
+      yield* ctx.step(charge);
+    } catch (failure) {
+      const plan = CompensationPlan.empty().add({
+        actionKey: "release",
+        targetChildId: reserveChildId,
+        run: release,
+      });
+      return yield* ctx.compensate(plan, {
+        failure,
+        failureChildId: chargeChildId,
+      });
+    }
+    return "booked";
+  }
+
+  function tamper(value: Value): Value {
+    const envelope = JSON.parse(
+      Buffer.from(value.data!, "base64url").toString("utf8"),
+    ) as { ciphertext: string };
+    envelope.ciphertext = `${envelope.ciphertext.startsWith("A") ? "B" : "A"}${envelope.ciphertext.slice(1)}`;
+    return {
+      ...value,
+      data: base64UrlEncode(Buffer.from(JSON.stringify(envelope), "utf8")),
+    };
+  }
+
+  async function seedRejectedChild(
+    client: Client,
+    runId: string,
+    childId: string,
+    value: Value,
+  ): Promise<void> {
+    const network = clientNetwork(client);
+    const protectedCodec = codec();
+    await network.send({
+      kind: "promise.create",
+      head: { corrId: "", version: "" },
+      data: {
+        id: childId,
+        timeoutAt: Date.now() + 60_000,
+        param: await protectedCodec.encodeAsync([], {
+          promiseId: childId,
+          field: "param",
+        }),
+        tags: {
+          "workflow:fn": "charge",
+          "workflow:parent": runId,
+          "workflow:branch": childId,
+        },
+      },
+    });
+    await network.send({
+      kind: "promise.settle",
+      head: { corrId: "", version: "" },
+      data: { id: childId, state: "rejected", value },
+    });
+  }
+
+  async function readCompensation(client: Client, runId: string) {
+    return (await client.getCompensation(runId)).record;
+  }
+
+  async function resolveSourceFailure(
+    client: Client,
+    runId: string,
+    sourceChildId: string,
+    sourceValue: Value,
+  ): Promise<unknown> {
+    await startProtectedRun(client, runId);
+    await seedRejectedChild(client, runId, sourceChildId, sourceValue);
+    const protectedCodec = codec();
+    const registry = new FunctionRegistry();
+    registry.register("reserve", reserve);
+    registry.register("charge", charge, { retry: new Never() });
+    registry.register("release", release);
+    const sourceWorkflow = function* (ctx: Context): Generator<any, unknown, unknown> {
+      const reserveChildId = ctx.nextChildId();
+      yield* ctx.step(reserve);
+      try {
+        throw new Error(SENTINEL);
+      } catch (failure) {
+        const plan = CompensationPlan.empty().add({
+          actionKey: "release",
+          targetChildId: reserveChildId,
+          run: release,
+        });
+        return yield* ctx.compensate(plan, {
+          failure,
+          failureChildId: sourceChildId,
+        });
+      }
+    };
+    registry.register("workflow", sourceWorkflow, { retry: new Never() });
+    const network = clientNetwork(client);
+    const ctx = new Context({
+      corrId: runId,
+      network,
+      codec: protectedCodec,
+      pid: "worker",
+      ttl: 30_000,
+      group: ORIGIN,
+      registry,
+    });
+    return runCoroutine(runId, sourceWorkflow(ctx), {
+      network,
+      codec: protectedCodec,
+      pid: "worker",
+      ttl: 30_000,
+      group: ORIGIN,
+      registry,
+    }).catch((caught: unknown) => caught);
+  }
+
+  function promiseNetwork(promise: DurablePromise): Network {
+    return {
+      send: async (env) => ({
+        kind: env.kind,
+        head: { corrId: "", status: 200, version: "" },
+        data: { promise },
+      }) as never,
+      subscribe: async () => () => undefined,
+      publish: async () => undefined,
+      close: async () => undefined,
+    };
+  }
+
+  it("returns the original application failure from a compensated protected result", async () => {
+    const client = Client.local({ group: ORIGIN, payloadProtection: config() });
+    register(client);
+    const handle = await client.workflows.start("run", "workflow", []);
+    const error = await handle.result({ timeoutMs: 2_000 }).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(ProtectedFailureError);
+    const failure = error as ProtectedFailureError;
+    expect(failure.errorKind).toBe("application");
+    expect(failure.reason["message"]).toContain(SENTINEL);
+    await client.close();
+  });
+
+  it("re-seals the failed child source for the root id", async () => {
+    const client = Client.local({ group: ORIGIN, payloadProtection: config() });
+    register(client);
+    const handle = await client.workflows.start("run", "workflow", []);
+    await handle.result({ timeoutMs: 2_000 }).catch(() => undefined);
+
+    const record = await readCompensation(client, "run");
+    const original = record.originalFailure;
+    expect(original.childId).toBe("run.1");
+    await expect(codec().decodeAsync(original.value, {
+      promiseId: "run",
+      field: "value",
+      outcome: "rejected",
+    })).resolves.toEqual(expect.objectContaining({
+      name: "Error",
+      message: expect.stringContaining(SENTINEL),
+    }));
+    await expect(codec().decodeAsync(original.value, {
+      promiseId: original.childId!,
+      field: "value",
+      outcome: "rejected",
+    })).rejects.toBeInstanceOf(AuthenticationFailed);
+    await client.close();
+  });
+
+  it("keeps the child workflow:error kind when re-sealing for the root", async () => {
+    const client = Client.local({ group: ORIGIN, payloadProtection: config() });
+    const runId = "run-interrupted-kind";
+    await startProtectedRun(client, runId);
+    const protectedCodec = codec();
+    const childId = `${runId}.1`;
+    const childValue = await protectedCodec.encodeFailure(
+      new Error("effect interrupted"),
+      { promiseId: childId, field: "value", errorKind: "interrupted" },
+    );
+    await seedRejectedChild(client, runId, childId, childValue);
+    register(client);
+    const handle = await client.workflows.start(runId, "workflow", []);
+    await handle.result({ timeoutMs: 2_000 }).catch(() => undefined);
+
+    const original = (await readCompensation(client, runId)).originalFailure;
+    expect(original.childId).toBe(childId);
+    expect(original.value.headers?.["workflow:error"]).toBe("interrupted");
+    await expect(protectedCodec.decodeAsync(original.value, {
+      promiseId: runId,
+      field: "value",
+      outcome: "rejected",
+    })).resolves.toEqual(expect.objectContaining({
+      message: "effect interrupted",
+    }));
+    await expect(protectedCodec.decodeAsync(original.value, {
+      promiseId: childId,
+      field: "value",
+      outcome: "rejected",
+    })).rejects.toBeInstanceOf(AuthenticationFailed);
+    await client.close();
+  });
+
+  it("propagates a tampered child failure instead of re-sealing it", async () => {
+    const runId = "run-tampered-source";
+    const protectedCodec = codec();
+    const sourceChildId = `${runId}.1`;
+    const sealed = await protectedCodec.encodeFailure(new Error(SENTINEL), {
+      promiseId: sourceChildId,
+      field: "value",
+      errorKind: "application",
+    });
+    const child = {
+      id: sourceChildId,
+      state: "rejected",
+      param: {},
+      value: tamper(sealed),
+      tags: {},
+      timeoutAt: Date.now() + 60_000,
+      createdAt: 0,
+    } as DurablePromise;
+    const effect = {
+      kind: "compensation",
+      runId,
+      actions: [],
+      options: { failure: new Error(SENTINEL), failureChildId: sourceChildId },
+      parentTimeout: child.timeoutAt,
+    } as CompensationEffect;
+    const opts = {
+      network: promiseNetwork(child),
+      codec: protectedCodec,
+      pid: "worker",
+      ttl: 30_000,
+      group: ORIGIN,
+      registry: new FunctionRegistry(),
+    } as CoroutineOptions;
+    await expect(resolveOriginalFailure(effect, opts)).rejects.toBeInstanceOf(
+      AuthenticationFailed,
+    );
+  });
+
+  it.each(["rejected_timedout", "rejected_canceled"])(
+    "seals the workflow failure for the root when the child is %s",
+    async (state) => {
+      const runId = `run-lifecycle-${state}`;
+      const protectedCodec = codec();
+      const sourceChildId = `${runId}.1`;
+      const child = {
+        id: sourceChildId,
+        state,
+        param: {},
+        value: {},
+        tags: {},
+        timeoutAt: Date.now() + 60_000,
+        createdAt: 0,
+      } as DurablePromise;
+      const effect = {
+        kind: "compensation",
+        runId,
+        actions: [],
+        options: { failure: new Error(SENTINEL), failureChildId: sourceChildId },
+        parentTimeout: child.timeoutAt,
+      } as CompensationEffect;
+      const opts = {
+        network: promiseNetwork(child),
+        codec: protectedCodec,
+        pid: "worker",
+        ttl: 30_000,
+        group: ORIGIN,
+        registry: new FunctionRegistry(),
+      } as CoroutineOptions;
+      const original = await resolveOriginalFailure(effect, opts);
+      expect(original.childId).toBe(sourceChildId);
+      expect(original.value.headers?.["workflow:error"]).toBe("application");
+      const decoded = await protectedCodec.decodeAsync(original.value, {
+        promiseId: runId,
+        field: "value",
+        outcome: "rejected",
+      });
+      expect(String((decoded as { message?: unknown }).message)).toContain(
+        SENTINEL,
+      );
+    },
+  );
+
+  it("does not re-seal a child value that cannot be authenticated", async () => {
+    const client = Client.local({ group: ORIGIN, payloadProtection: config() });
+    const runId = "run-unsealed-source";
+    const protectedCodec = codec();
+    const sourceChildId = `${runId}.1`;
+    const sealed = await protectedCodec.encodeFailure(new Error(SENTINEL), {
+      promiseId: sourceChildId,
+      field: "value",
+      errorKind: "application",
+    });
+    const headers = { ...(sealed.headers ?? {}) };
+    delete headers["durable-nats:key-alias"];
+    const error = await resolveSourceFailure(client, runId, sourceChildId, {
+      ...sealed,
+      headers,
+    });
+    expect(error).toBeInstanceOf(UnsupportedEnvelope);
+    await client.close();
+  });
+
+  it("rejects a child-sealed original failure at compensation begin", async () => {
+    const client = Client.local({ group: ORIGIN, payloadProtection: config() });
+    const runId = "run-child-sealed-begin";
+    await startProtectedRun(client, runId);
+    const protectedCodec = codec();
+    const childId = `${runId}.1`;
+    const childSealed = await protectedCodec.encodeFailure(new Error(SENTINEL), {
+      promiseId: childId,
+      field: "value",
+      errorKind: "application",
+    });
+    const network = clientNetwork(client);
+    const acquired = await network.send<unknown, { task: { version: number } }>({
+      kind: "task.acquire",
+      head: { corrId: "", version: "" },
+      data: { id: runId, version: 0, pid: "worker", ttl: 30_000 },
+    });
+    const actionId = compensationActionId(runId, `${runId}.0`, "release");
+    await expect(client.compensations.begin(runId, {
+      pid: "worker",
+      version: acquired.data.task.version,
+      originalFailure: { childId, value: childSealed },
+      actions: [{ actionId, targetChildId: `${runId}.0` }],
+    })).rejects.toBeInstanceOf(AuthenticationFailed);
+    await client.close();
+  });
+
+  it("uses the root id when originalFailure.childId is rewritten", async () => {
+    const client = Client.local({ group: ORIGIN, payloadProtection: config() });
+    register(client);
+    const handle = await client.workflows.start("run", "workflow", []);
+    await handle.result({ timeoutMs: 2_000 }).catch(() => undefined);
+
+    const network = clientNetwork(client);
+    const internals = network as unknown as {
+      compensations: Map<string, { originalFailure: { childId?: string } }>;
+    };
+    const record = internals.compensations.get("run");
+    expect(record).toBeDefined();
+    record!.originalFailure.childId = "run.0";
+
+    const root = await client.promises.get("run");
+    await expect(codec().decodeAsync(root.value, {
+      promiseId: "run",
+      field: "value",
+      outcome: "rejected",
+    })).resolves.toEqual(expect.objectContaining({
+      message: expect.stringContaining(SENTINEL),
+    }));
+
+    const registry = new FunctionRegistry();
+    registry.register("reserve", reserve);
+    registry.register("charge", charge, { retry: new Never() });
+    registry.register("release", release);
+    registry.register("workflow", workflow);
+    const report = await replay({
+      network,
+      registry,
+      rootId: "run",
+      payloadProtection: config(),
+      origin: ORIGIN,
+    });
+    expect(report.outcome.type).not.toBe("corrupt");
+    await client.close();
+  });
+
+  it("seals a raw failure with child metadata for the root id", async () => {
+    const client = Client.local({ group: ORIGIN, payloadProtection: config() });
+    const runId = "run-raw-source";
+    await startProtectedRun(client, runId);
+    const protectedCodec = codec();
+    const reserveChildId = `${runId}.0`;
+    const network = clientNetwork(client);
+    await network.send({
+      kind: "promise.create",
+      head: { corrId: "", version: "" },
+      data: {
+        id: reserveChildId,
+        timeoutAt: Date.now() + 60_000,
+        param: await protectedCodec.encodeAsync([], {
+          promiseId: reserveChildId,
+          field: "param",
+        }),
+        tags: {
+          "workflow:fn": "reserve",
+          "workflow:parent": runId,
+          "workflow:branch": reserveChildId,
+        },
+      },
+    });
+    await network.send({
+      kind: "promise.settle",
+      head: { corrId: "", version: "" },
+      data: {
+        id: reserveChildId,
+        state: "resolved",
+        value: await protectedCodec.encodeAsync("seat", {
+          promiseId: reserveChildId,
+          field: "value",
+          outcome: "resolved",
+        }),
+      },
+    });
+
+    const registry = new FunctionRegistry();
+    registry.register("reserve", reserve);
+    registry.register("release", release);
+    const rawWorkflow = function* (ctx: Context): Generator<any, unknown, unknown> {
+      const reserved = ctx.nextChildId();
+      yield* ctx.step(reserve);
+      try {
+        throw new Error(SENTINEL);
+      } catch (failure) {
+        const plan = CompensationPlan.empty().add({
+          actionKey: "release",
+          targetChildId: reserved,
+          run: release,
+        });
+        return yield* ctx.compensate(plan, {
+          failure,
+          failureChildId: reserved,
+        });
+      }
+    };
+    registry.register("workflow", rawWorkflow, { retry: new Never() });
+    const ctx = new Context({
+      corrId: runId,
+      network,
+      codec: protectedCodec,
+      pid: "worker",
+      ttl: 30_000,
+      group: ORIGIN,
+      registry,
+    });
+    await expect(runCoroutine(runId, rawWorkflow(ctx), {
+      network,
+      codec: protectedCodec,
+      pid: "worker",
+      ttl: 30_000,
+      group: ORIGIN,
+      registry,
+    })).resolves.toMatchObject({ type: "done" });
+
+    const original = (await readCompensation(client, runId)).originalFailure;
+    expect(original.childId).toBe(reserveChildId);
+    await expect(protectedCodec.decodeAsync(original.value, {
+      promiseId: runId,
+      field: "value",
+      outcome: "rejected",
+    })).resolves.toEqual(expect.objectContaining({
+      message: expect.stringContaining(SENTINEL),
+    }));
+    await expect(protectedCodec.decodeAsync(original.value, {
+      promiseId: reserveChildId,
+      field: "value",
+      outcome: "rejected",
+    })).rejects.toBeInstanceOf(AuthenticationFailed);
+    await client.close();
+  });
+
+  it("keeps clear-origin original failure bytes unchanged", async () => {
+    const client = Client.local({ group: ORIGIN });
+    register(client);
+    const handle = await client.workflows.start("run", "workflow", []);
+    await handle.result({ timeoutMs: 2_000 }).catch(() => undefined);
+
+    const record = await readCompensation(client, "run");
+    const child = await client.promises.get(record.originalFailure.childId!);
+    const root = await client.promises.get("run");
+    expect(record.originalFailure.value).toEqual(child.value);
+    expect(root.value).toEqual(child.value);
+    await client.close();
   });
 });

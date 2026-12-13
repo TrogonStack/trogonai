@@ -52,6 +52,7 @@ import {
 } from "./signals.js";
 import {
   ERROR_HEADER,
+  type ErrorKind,
   isEmptyValue,
   isLifecycleSettlement,
   protocolAllowsEmptyValue,
@@ -2089,7 +2090,7 @@ function isOpaqueValue(value: unknown): value is Value {
   return true;
 }
 
-async function resolveOriginalFailure(
+export async function resolveOriginalFailure(
   effect: CompensationEffect,
   opts: CoroutineOptions,
 ): Promise<CompensationFailureInput> {
@@ -2100,7 +2101,30 @@ async function resolveOriginalFailure(
   if (childId !== undefined) {
     const child = await fetchPromise(childId, opts.network);
     if (child !== undefined) {
-      return { childId, value: child.value };
+      if (isProtectedCodec(opts.codec)) {
+        if (
+          child.state.startsWith("rejected") &&
+          !isLifecycleSettlement(child.state, child.value)
+        ) {
+          const decoded = await opts.codec.decodeAsync(child.value, {
+            promiseId: childId,
+            field: "value",
+            outcome: "rejected",
+          });
+          const errorKind = (child.value.headers?.[ERROR_HEADER] ??
+            "application") as ErrorKind;
+          return {
+            childId,
+            value: await opts.codec.encodeFailure(decoded, {
+              promiseId: effect.runId,
+              field: "value",
+              errorKind,
+            }),
+          };
+        }
+      } else {
+        return { childId, value: child.value };
+      }
     }
   }
   const failure = effect.options.failure;

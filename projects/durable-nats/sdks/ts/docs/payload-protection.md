@@ -163,6 +163,13 @@ sealed as failure objects, and a caller-supplied raw Value is never written
 through. Clear origins keep the `workflow:compensation-outcome` and
 `workflow:compensation-evidence` header form.
 
+The original compensation failure is sealed for the root promise id, not the
+failed child's id. `childId` is operator metadata only and never selects the
+authentication id. The worker authenticates a child's stored failure under the
+child id before re-sealing it for the root with the same `workflow:error`
+kind. A timed-out or canceled child has no stored Value, so the workflow's own
+failure is sealed for the root instead.
+
 ## Replay and inspection
 
 `replay` and `replayPending` accept `payloadProtection` and `origin`. Typed

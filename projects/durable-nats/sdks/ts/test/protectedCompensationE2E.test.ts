@@ -13,6 +13,7 @@ import {
   CompensationPlan,
   Never,
   PayloadProtection,
+  ProtectedFailureError,
   ProtectedCodec,
   Worker,
   type Context,
@@ -127,10 +128,23 @@ describe.skipIf(!E2E)("protected compensation e2e", () => {
           "completedWorkflow",
           [],
         );
-        await completed.result({ timeoutMs: 30_000 }).catch(() => undefined);
+        const completedFailure = await completed
+          .result({ timeoutMs: 30_000 })
+          .catch((caught: unknown) => caught);
+        expect(completedFailure).toBeInstanceOf(ProtectedFailureError);
+        const failure = completedFailure as ProtectedFailureError;
+        expect(failure.errorKind).toBe("application");
+        expect(failure.reason["message"]).toBe(sentinel);
         const completedRecord = await client.getCompensation(completedRun);
         expect(completedRecord.record.outcome).toBe("completed");
         expect(completedRecord.record.actions[0]?.outcome).toBe("completed");
+        const original = completedRecord.record.originalFailure;
+        const decodedOriginal = await protectedCodec.decodeAsync(original.value, {
+          promiseId: completedRun,
+          field: "value",
+          outcome: "rejected",
+        }) as { message: string };
+        expect(decodedOriginal.message).toBe(sentinel);
         const root = await client.promises.get(completedRun);
         expect(root.value.headers?.["durable-nats:key-alias"]).toBe("k2");
         expect(JSON.stringify(root)).not.toContain(sentinel);
