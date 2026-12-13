@@ -8,7 +8,7 @@ things.
 ## Capability flags
 
 `LocalNetwork.capabilities` is a `frozenset` of `LocalCapability` flags. Most
-flags are operation names, and two are record metadata capabilities.
+flags are operation names, and three are record metadata capabilities.
 `LocalNetwork.unsupported_capabilities` holds the known flags that the local
 backend does not implement.
 `supports(operation)` answers a single check, and `missing_capability(operation)`
@@ -33,7 +33,8 @@ operation name outside the known protocol surface raises the same type with
 | `task.search` | Not supported. |
 | `task.fence`, `task.halt`, `task.continue` | Not supported. |
 | `task.timeout` | Not supported. |
-| `run.inspect` | Not supported. |
+| `run.inspect` | Supported for compensation phase, wait, intervention, and terminal reasons. |
+| `compensation.begin`, `compensation.action_report`, `compensation.intervention_open`, `compensation.resolve`, `compensation.get` | Supported. Compensation plans, action reports, intervention history, lease fencing, and root settlement are retained in memory. `run.compensation.v1` is advertised by `engine.info`. |
 | `schedule.create`, `schedule.get`, `schedule.delete` | Supported schedule records. Local schedules do not fire cron occurrences. |
 | `schedule.search`, `schedule.timeout` | Not supported. |
 | `signal.send`, `signal.receive`, `signal.bind`, `signal.receipt`, `signal.close` | Not supported. Each raises `UnsupportedLocalOperationError` with the matching signal capability. |

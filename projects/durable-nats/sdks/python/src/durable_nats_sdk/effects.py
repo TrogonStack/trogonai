@@ -7,8 +7,9 @@ feeds the result back into the generator via `gen.send(value)`.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 from durable_nats_sdk.waits import ExternalWaitId
 
@@ -132,6 +133,19 @@ RaceBranchEffect = LfiEffect | LfcEffect | SleepEffect | ExternalWaitEffect
 
 
 @dataclass(frozen=True)
+class CompensationEffect:
+    """Declare and execute a durable compensation plan for this run."""
+
+    run_id: str
+    actions: tuple[Any, ...] = ()
+    failure: Any = None
+    failure_child_id: str | None = None
+    original_failure: Any = None
+    allowed_resolutions: tuple[str, ...] | None = None
+    parent_timeout: int = 0
+
+
+@dataclass(frozen=True)
 class RaceEffect:
     """Wait for the first branch to settle in engine settlement order.
 
@@ -161,4 +175,5 @@ Effect = (
     | RaceEffect
     | SignalBindEffect
     | SignalReceiveEffect
+    | CompensationEffect
 )

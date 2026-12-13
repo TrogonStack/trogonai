@@ -616,7 +616,7 @@ async def test_guide_shows_the_tested_workflow_after_interrupted_effects() -> No
     assert documented == tested
 
 
-async def test_sdk_has_no_compensation_handoff_or_cleanup_cancellation_api() -> None:
+async def test_sdk_has_no_cancellation_handoff_api() -> None:
     public_names = (
         set(dir(Context)) | set(dir(Worker)) | set(dir(Handle)) | set(dir(Client))
     )
@@ -625,8 +625,10 @@ async def test_sdk_has_no_compensation_handoff_or_cleanup_cancellation_api() -> 
             "cancel",
             "cancel_run",
             "cancel_workflow",
-            "compensate",
             "escalate",
             "handoff",
         }
     )
+    # Engine-visible compensation is a separate API from the in-workflow
+    # saga above; both remain supported.
+    assert "compensate" in dir(Context)

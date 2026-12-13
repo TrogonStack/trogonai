@@ -55,6 +55,9 @@ suspend/resume cycles, abandoned result waits, worker stop, and client close.
 flags, controllable clock, payload limit, and recovery cases.
 [Durable run cancellation](docs/cancellation.md) covers caller operations,
 worker observation, cleanup hooks, reconciliation, and child ownership.
+[Durable run compensation](docs/compensation.md) covers engine-visible
+compensation plans, action outcomes, operator resolution, and the booking
+sample.
 [Payload protection](docs/payload-protection.md) covers the `protection`
 extra, keyrings, rotation, replay, and typed protection failures.
 

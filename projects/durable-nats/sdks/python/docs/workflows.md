@@ -483,6 +483,13 @@ def booking_workflow(ctx: Context, request: dict[str, str]) -> dict[str, object]
 The executable workflow and fake provider are in
 [`tests/test_booking_compensation.py`](../tests/test_booking_compensation.py).
 
+For engine-visible compensation, use `ctx.compensate(...)` with a
+`CompensationPlan` instead of hand-written cleanup steps. The engine persists
+the plan, action outcomes, and interventions, and the root keeps the original
+failure after the actions finish. See
+[Durable run compensation](compensation.md) and the
+[booking compensation sample](samples/booking-compensation.py).
+
 Required cleanup is a recorded step in an `except`. A `ctx.detached()` child is
 not a cleanup mechanism: the run does not wait for it or observe its failure,
 so the run can finish as cancelled while the seat is still reserved. On a local
@@ -507,15 +514,10 @@ the attempt fails. A later replay can still run that `finally` on the success
 path, so the release can happen for a paid booking. Required cleanup belongs in
 an `except`.
 
-The SDK does not provide:
-
-- a compensation-specific terminal result: the workflow returns whatever value
-  the application chooses, and the engine does not mark a run as compensated
-  or cancelled;
-- a structured hand-off to a person: reconciliation is an ordinary step, with
-  no built-in escalation queue;
-- cleanup-aware cancellation: there is no engine-level cancel that executes
-  compensating steps.
+The SDK does not provide a structured hand-off to a person: reconciliation is
+an ordinary step, with no built-in escalation queue. Cancellation does not
+execute compensating steps; it interrupts an open compensation record, which
+then needs effect reconciliation.
 
 ## Versioning code changes
 

@@ -106,3 +106,11 @@ Protection errors are typed as `KeyNotFound`, `AuthenticationFailed`, or
 ciphertext, or raw crypto parser errors. The typed-error fields and reader
 order are defined in
 [the contract](../../../docs/payload-protection.md#typed-errors-and-outcomes).
+
+## Compensation writes
+
+Compensation failure values and evidence are clear protocol fields outside
+the protected Value envelope. A protected origin therefore refuses
+compensation writes before anything is sent, with `UnsupportedEnvelope` and
+reason `forbidden_clear_metadata`. No compensation record is created and no
+application data is written in the clear.
