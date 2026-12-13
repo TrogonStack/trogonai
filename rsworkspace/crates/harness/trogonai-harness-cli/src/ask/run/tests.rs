@@ -2529,6 +2529,50 @@ fn a_resumed_session_counts_its_tokens_from_the_replies_it_persisted() {
     assert_eq!(ctx.tokens_spent().spent(), 2000);
 }
 
+#[test]
+fn a_resumed_session_counts_the_model_calls_its_tools_made_in_an_earlier_process() {
+    use trogonai_harness_agent::parallel_execution::InnerToolUsageSink as _;
+
+    let sessions: Arc<dyn trogonai_harness_host::PrivateDirHandle> =
+        trogonai_harness_host::private_state::memory::MemoryPrivateDir::with_mode(
+            trogonai_harness_host::Mode::PRIVATE_DIR,
+        );
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
+        crate::ask::test_fixtures::test_process_queued_prompt(),
+    );
+    deps.initialize_session_stores = test_session_stores_preparing(Arc::clone(&sessions), |_| {});
+    let open = Rc::clone(&deps.initialize_session_stores);
+    let mut earlier = AskContext::new(config_deps.config(&resolver), deps, PathBuf::from("/w"));
+    futures_executor::block_on(open(&mut earlier)).expect("the session opens");
+    earlier.record(
+        &trogonai_harness_types::ToolName::new("web_search").expect("a tool name"),
+        &trogonai_harness_types::ToolUsage {
+            input_tokens: 700,
+            output_tokens: 300,
+            web_search_requests: 0,
+        },
+    );
+    futures_executor::block_on(earlier.persist_tool_usage()).expect("the tool's spend is saved");
+    let saved = read_back_state(&sessions).reply_usage;
+
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
+        crate::ask::test_fixtures::test_process_queued_prompt(),
+    );
+    deps.initialize_session_stores = test_session_stores_preparing(
+        trogonai_harness_host::private_state::memory::MemoryPrivateDir::with_mode(
+            trogonai_harness_host::Mode::PRIVATE_DIR,
+        ),
+        move |state| state.reply_usage = saved.clone(),
+    );
+    let open = Rc::clone(&deps.initialize_session_stores);
+    let mut resumed = AskContext::new(config_deps.config(&resolver), deps, PathBuf::from("/w"));
+    futures_executor::block_on(open(&mut resumed)).expect("the session resumes");
+
+    assert_eq!(resumed.tokens_spent().spent(), 1000);
+}
+
 /// What the test is about survives the substitution, because it is about the classification rather than the cause: a fresh run reports the failure and keeps going without saving, a requested resume raises it and says nothing.
 #[test]
 fn a_store_that_will_not_open_warns_a_fresh_run_and_refuses_a_resume() {

@@ -25,6 +25,23 @@ impl ActiveSessionState {
         Ok(())
     }
 
+    /// Counts a model call a tool made on the session's behalf, and keeps it
+    /// to be saved by [`Self::persist_tool_usage`].
+    pub(crate) fn count_tool_usage(&self, usage: trogonai_harness_types::ProviderUsage) {
+        let usage = usage.without_charge();
+        if let Some(tokens) = self.tokens_spent.get() {
+            tokens.add(usage);
+        }
+        self.unsaved_tool_usage.borrow_mut().push(usage);
+    }
+
+    /// Saves the model calls tools made since the last save as replies of
+    /// their own, so a resumed session starts from them too.
+    pub(crate) async fn persist_tool_usage(&self, host: &ServerHost) -> Result<(), UsagePersistenceError> {
+        let replies = std::mem::take(&mut *self.unsaved_tool_usage.borrow_mut());
+        self.persist_provider_usage(host, replies).await
+    }
+
     /// The session's token tally, seeded on first use from the reply usage
     /// the session already persisted.
     ///

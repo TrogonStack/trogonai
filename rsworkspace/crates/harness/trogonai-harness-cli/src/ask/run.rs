@@ -1063,6 +1063,9 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     /// What the session has spent, seeded on first use from the reply usage a
     /// resumed session already persisted.
     pub(crate) tokens_spent: std::cell::OnceCell<trogonai_harness_agent::session_spend::SessionTokens>,
+    /// Model calls tools made in the current turn and not yet saved as reply
+    /// usage, so a resumed session counts them toward its token ceiling.
+    pub(crate) unsaved_tool_usage: RefCell<Vec<trogonai_harness_types::ProviderUsage>>,
     /// Whether a child may ask for a git worktree of its own.
     pub(crate) subagent_worktrees: bool,
     /// Whether the agent keeps notes for its later sessions in the project.
@@ -1318,6 +1321,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
             session_tokens: trogonai_harness_config::MaxSessionTokens::Unbounded,
             tokens_spent: std::cell::OnceCell::new(),
+            unsaved_tool_usage: RefCell::new(Vec::new()),
             subagent_worktrees: true,
             project_notes: false,
             session_history: false,
