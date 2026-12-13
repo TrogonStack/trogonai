@@ -16,7 +16,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+protection = [
+    "cryptography>=42",
+]
 dev = [
+    "cryptography>=42",
     "pytest>=8",
     "pytest-asyncio>=0.23",
     "testcontainers>=4",

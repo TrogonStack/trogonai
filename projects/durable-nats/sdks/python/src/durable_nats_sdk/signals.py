@@ -14,16 +14,24 @@ generation and consume from the inbox.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
-from durable_nats_sdk.codec import Codec, JsonCodec
+from durable_nats_sdk.codec import (
+    Codec,
+    JsonCodec,
+    decode_with_context,
+)
 from durable_nats_sdk.errors import (
     SIGNAL_ERROR_CODES,
     SIGNAL_ERROR_CODE_STATUS,
+    ProtectionError,
     SignalErrorCode,
+    UnsupportedEnvelope,
 )
 from durable_nats_sdk.network import MalformedReplyError, Network, ServerError
+from durable_nats_sdk.protection import make_signal_binding
 from durable_nats_sdk.wire import (
     SIGNAL_INBOX_CAPABILITY,
     Envelope,
@@ -346,8 +354,39 @@ def _make_envelope(kind: str, data: dict[str, Any]) -> Envelope:
     )
 
 
-def _encode_payload(codec: Codec, payload: Any) -> dict[str, Any]:
-    value = payload if isinstance(payload, Value) else codec.encode(payload)
+def _signal_error_identity(inbox: str, signal: str, message_id: str) -> str:
+    """Render a signal identity for error context, never for the AAD."""
+    identity = json.dumps(
+        [inbox, signal, message_id], ensure_ascii=False, separators=(",", ":")
+    )
+    return f"signal:{identity}"
+
+
+def _encode_payload(
+    codec: Codec,
+    payload: Any,
+    *,
+    inbox: str,
+    signal: str,
+    message_id: str,
+) -> dict[str, Any]:
+    identity = _signal_error_identity(inbox, signal, message_id)
+    if getattr(codec, "protected", False):
+        if isinstance(payload, Value):
+            raise UnsupportedEnvelope(
+                "invalid_value",
+                origin=getattr(codec, "origin", None),
+                field="signal",
+                promise_id=identity,
+            )
+        value = codec.encode(
+            payload,
+            promise_id=identity,
+            field="signal",
+            signal_binding=make_signal_binding(inbox, signal, message_id),
+        )
+    else:
+        value = payload if isinstance(payload, Value) else codec.encode(payload)
     if not isinstance(value, Value):
         value = Value.model_validate(value)
     return value.model_dump_wire()
@@ -437,7 +476,13 @@ class Signals:
             "inbox": opts.inbox,
             "signal": opts.signal,
             "messageId": opts.message_id,
-            "payload": _encode_payload(self._codec, opts.payload),
+            "payload": _encode_payload(
+                self._codec,
+                opts.payload,
+                inbox=opts.inbox,
+                signal=opts.signal,
+                message_id=opts.message_id,
+            ),
         }
         if opts.timeout_at is not None:
             data["timeoutAt"] = opts.timeout_at
@@ -534,9 +579,31 @@ class Signals:
         raw_message = normalized["message"]
         if raw_message is not None:
             try:
-                payload_value = Value.model_validate(raw_message["payload"])
-                payload = self._codec.decode(payload_value)
+                message_id = raw_message["messageId"]
+                identity = _signal_error_identity(
+                    opts.inbox, opts.signal, message_id
+                )
+                binding = make_signal_binding(
+                    opts.inbox, opts.signal, message_id
+                )
+                if getattr(self._codec, "protected", False):
+                    payload = self._codec.decode(
+                        raw_message["payload"],
+                        promise_id=identity,
+                        field="signal",
+                        signal_binding=binding,
+                    )
+                else:
+                    payload_value = Value.model_validate(raw_message["payload"])
+                    payload = decode_with_context(
+                        self._codec,
+                        payload_value,
+                        promise_id=identity,
+                        field="signal",
+                    )
             except Exception as exc:
+                if isinstance(exc, ProtectionError):
+                    raise
                 raise self._malformed(
                     "signal.receive", "message payload could not be decoded"
                 ) from exc

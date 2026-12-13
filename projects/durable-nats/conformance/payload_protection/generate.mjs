@@ -16,6 +16,7 @@ const FORMAT = "durable-nats-payload-protection-vectors";
 const FORMAT_VERSION = 1;
 const ENVELOPE_VERSION = 1;
 const ALGORITHM = "A256GCM";
+const SIGNAL_NONCE_DERIVATION = "synthetic-v1";
 const ALIAS_HEADER = "durable-nats:key-alias";
 const ALIAS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._~-]{0,63}$/;
 const ERROR_KINDS = new Set([
@@ -104,14 +105,48 @@ function field(value) {
   return Buffer.concat([u32(encoded.length), encoded]);
 }
 
-function makeAad({ alias, version, algorithm, origin, promiseId, field: fieldName }) {
+function signalBindingFrom(signal) {
+  if (
+    signal === null ||
+    typeof signal !== "object" ||
+    typeof signal.inbox !== "string" ||
+    typeof signal.signal !== "string" ||
+    typeof signal.messageId !== "string"
+  ) {
+    throw new ProtectionError("UnsupportedEnvelope", "invalid_field");
+  }
+  return Buffer.concat([
+    field(signal.inbox),
+    field(signal.signal),
+    field(signal.messageId),
+  ]);
+}
+
+function makeAad({
+  alias,
+  version,
+  algorithm,
+  origin,
+  promiseId,
+  signal,
+  field: fieldName,
+}) {
+  let binding;
+  if (fieldName === "signal") {
+    binding = field(signalBindingFrom(signal));
+  } else {
+    if (signal !== undefined) {
+      throw new ProtectionError("UnsupportedEnvelope", "invalid_field");
+    }
+    binding = field(promiseId);
+  }
   return Buffer.concat([
     Buffer.from("DNP1", "ascii"),
     u32(version),
     field(alias),
     field(algorithm),
     field(origin),
-    field(promiseId),
+    binding,
     field(fieldName),
   ]);
 }
@@ -177,7 +212,19 @@ function validateHeaders(headers) {
   }
 }
 
-function seal({ plaintext, origin, promiseId, field, alias, nonce, extraHeaders = {} }, keys = KEYS) {
+function seal(
+  {
+    plaintext,
+    origin,
+    promiseId,
+    signal,
+    field,
+    alias,
+    nonce,
+    extraHeaders = {},
+  },
+  keys = KEYS,
+) {
   if (!keys[alias]) {
     throw new ProtectionError("KeyNotFound", "key_not_found");
   }
@@ -187,6 +234,7 @@ function seal({ plaintext, origin, promiseId, field, alias, nonce, extraHeaders 
     algorithm: ALGORITHM,
     origin,
     promiseId,
+    signal,
     field,
   });
   const cipher = createCipheriv("aes-256-gcm", keys[alias].encryptionKey, nonce, {
@@ -225,7 +273,17 @@ function open(value, context, keys = KEYS) {
   if (typeof value.data !== "string" || value.data === "") {
     throw new ProtectionError("UnsupportedEnvelope", "missing_envelope");
   }
-  if (context.field !== "param" && context.field !== "value") {
+  if (
+    context.field !== "param" &&
+    context.field !== "value" &&
+    context.field !== "signal"
+  ) {
+    throw new ProtectionError("UnsupportedEnvelope", "invalid_field");
+  }
+  if (context.field === "signal" && context.signal === undefined) {
+    throw new ProtectionError("UnsupportedEnvelope", "invalid_field");
+  }
+  if (context.field !== "signal" && context.signal !== undefined) {
     throw new ProtectionError("UnsupportedEnvelope", "invalid_field");
   }
 
@@ -253,6 +311,7 @@ function open(value, context, keys = KEYS) {
     algorithm: envelope.alg,
     origin: context.origin,
     promiseId: context.promiseId,
+    signal: context.signal,
     field: context.field,
   });
   try {
@@ -286,14 +345,54 @@ function nonceFor(index) {
   );
 }
 
-function makePositive(spec, index) {
+function deriveSignalNonce(
+  { alias, origin, promiseId, signal, plaintext },
+  keys = KEYS,
+) {
+  const aad = makeAad({
+    alias,
+    version: ENVELOPE_VERSION,
+    algorithm: ALGORITHM,
+    origin,
+    promiseId,
+    signal,
+    field: "signal",
+  });
+  const message = Buffer.concat([
+    Buffer.from("DNS1", "ascii"),
+    u32(1),
+    field(aad),
+    field(plaintext),
+  ]);
+  return createHmac("sha256", keys[alias].fingerprintKey)
+    .update(message)
+    .digest()
+    .subarray(0, 12);
+}
+
+function makePositive(spec, index, nonceOverride) {
   const plaintext = canonicalEncode(spec.value);
-  const nonce = nonceFor(index);
+  const synthetic = nonceOverride === undefined && spec.field === "signal";
+  const nonce =
+    nonceOverride ??
+    (synthetic
+      ? deriveSignalNonce(
+          {
+            alias: spec.alias,
+            origin: spec.origin,
+            promiseId: spec.promiseId,
+            signal: spec.signal,
+            plaintext,
+          },
+          KEYS,
+        )
+      : nonceFor(index));
   const sealed = seal(
     {
       plaintext,
       origin: spec.origin,
       promiseId: spec.promiseId,
+      signal: spec.signal,
       field: spec.field,
       alias: spec.alias,
       nonce,
@@ -305,10 +404,13 @@ function makePositive(spec, index) {
     id: spec.id,
     kind: spec.kind,
     origin: spec.origin,
-    promiseId: spec.promiseId,
+    ...(spec.signal
+      ? { signal: spec.signal }
+      : { promiseId: spec.promiseId }),
     field: spec.field,
     alias: spec.alias,
     nonce: b64(nonce),
+    ...(synthetic ? { nonceDerivation: SIGNAL_NONCE_DERIVATION } : {}),
     value: spec.value,
     plaintextBase64: b64(plaintext),
     aad: b64(sealed.aad),
@@ -331,13 +433,18 @@ function mutateEnvelope(base, mutate) {
 }
 
 function makeNegative(base, spec) {
+  const fieldName = spec.field ?? base.field;
+  const signal =
+    spec.signal ?? (fieldName === "signal" ? base.signal : undefined);
   return {
     id: spec.id,
     expectedError: spec.expectedError,
     ...(spec.expectedReason ? { expectedReason: spec.expectedReason } : {}),
     origin: spec.origin ?? base.origin,
-    promiseId: spec.promiseId ?? base.promiseId,
-    field: spec.field ?? base.field,
+    ...(fieldName === "signal"
+      ? { signal }
+      : { promiseId: spec.promiseId ?? base.promiseId }),
+    field: fieldName,
     alias: spec.alias ?? base.alias,
     ...(spec.operation ? { operation: spec.operation } : {}),
     ...(spec.useKeyFromAlias ? { useKeyFromAlias: spec.useKeyFromAlias } : {}),
@@ -640,11 +747,38 @@ function buildVectors() {
         encoding: "repeat",
       },
     },
+    {
+      id: "signal-result",
+      kind: "signal",
+      origin,
+      signal: {
+        inbox: "order-inbox",
+        signal: "approval",
+        messageId: "m-1",
+      },
+      field: "signal",
+      alias: "pp-test-a",
+      value: {
+        orderId: "order-1042",
+        approved: true,
+        note: "signal payload",
+      },
+    },
   ];
 
+  const signalIndex = positiveSpecs.findIndex(
+    (spec) => spec.id === "signal-result",
+  );
+  const signalSpec = positiveSpecs[signalIndex];
+  const legacySignalResult = makePositive(
+    signalSpec,
+    signalIndex,
+    nonceFor(signalIndex),
+  );
   const positive = positiveSpecs.map((spec, index) => makePositive(spec, index));
   const byId = Object.fromEntries(positive.map((entry) => [entry.id, entry]));
   const result = byId["result-object"];
+  const signalResult = byId["signal-result"];
 
   const tamperedCiphertext = mutateEnvelope(result, (envelope) => {
     const ciphertext = fromB64(envelope.ciphertext, "ciphertext");
@@ -844,6 +978,47 @@ function buildVectors() {
       operation: "schedule.create",
       value: null,
     }),
+    makeNegative(legacySignalResult, {
+      id: "signal-message-id-swapped",
+      expectedError: "AuthenticationFailed",
+      expectedReason: "authentication_failed",
+      signal: { ...signalResult.signal, messageId: "m-2" },
+      value: legacySignalResult.wireValue,
+    }),
+    makeNegative(legacySignalResult, {
+      id: "signal-inbox-swapped",
+      expectedError: "AuthenticationFailed",
+      expectedReason: "authentication_failed",
+      signal: { ...signalResult.signal, inbox: "other-inbox" },
+      value: legacySignalResult.wireValue,
+    }),
+    makeNegative(legacySignalResult, {
+      id: "signal-name-swapped",
+      expectedError: "AuthenticationFailed",
+      expectedReason: "authentication_failed",
+      signal: { ...signalResult.signal, signal: "rejection" },
+      value: legacySignalResult.wireValue,
+    }),
+    makeNegative(legacySignalResult, {
+      id: "signal-opened-as-promise-value",
+      expectedError: "AuthenticationFailed",
+      expectedReason: "authentication_failed",
+      promiseId: "run-result",
+      field: "value",
+      value: legacySignalResult.wireValue,
+    }),
+    makeNegative(result, {
+      id: "promise-value-opened-as-signal",
+      expectedError: "AuthenticationFailed",
+      expectedReason: "authentication_failed",
+      field: "signal",
+      signal: {
+        inbox: "order-inbox",
+        signal: "approval",
+        messageId: "m-1",
+      },
+      value: result.wireValue,
+    }),
   ];
 
   const fingerprintSpecs = [
@@ -925,15 +1100,15 @@ function buildVectors() {
 }
 
 function validatePositive(entry) {
-  const opened = open(
-    entry.wireValue,
-    {
-      origin: entry.origin,
-      promiseId: entry.promiseId,
-      field: entry.field,
-    },
-    KEYS,
-  );
+  const context =
+    entry.field === "signal"
+      ? { origin: entry.origin, signal: entry.signal, field: entry.field }
+      : {
+          origin: entry.origin,
+          promiseId: entry.promiseId,
+          field: entry.field,
+        };
+  const opened = open(entry.wireValue, context, KEYS);
   const expectedPlaintext = fromB64(entry.plaintextBase64, "plaintext");
   if (!opened.plaintext.equals(expectedPlaintext)) {
     throw new Error(`${entry.id}: plaintext does not match`);
@@ -953,25 +1128,96 @@ function validatePositive(entry) {
   if (!isDeepStrictEqual(decoded, entry.value)) {
     throw new Error(`${entry.id}: logical value does not match`);
   }
+  if (entry.field === "signal") {
+    if (entry.nonceDerivation !== SIGNAL_NONCE_DERIVATION) {
+      throw new Error(`${entry.id}: signal nonce derivation is not marked`);
+    }
+  } else if (entry.nonceDerivation !== undefined) {
+    throw new Error(`${entry.id}: promise nonce must remain random`);
+  }
   const extraHeaders = Object.fromEntries(
     Object.entries(entry.wireValue.headers).filter(
       ([name]) => name !== ALIAS_HEADER,
     ),
   );
+  const nonce =
+    entry.field === "signal"
+      ? deriveSignalNonce(
+          {
+            alias: entry.alias,
+            origin: entry.origin,
+            promiseId: entry.promiseId,
+            signal: entry.signal,
+            plaintext: expectedPlaintext,
+          },
+          KEYS,
+        )
+      : fromB64(entry.nonce, "nonce");
   const resealed = seal(
     {
       plaintext: expectedPlaintext,
       origin: entry.origin,
       promiseId: entry.promiseId,
+      signal: entry.signal,
       field: entry.field,
       alias: entry.alias,
-      nonce: fromB64(entry.nonce, "nonce"),
+      nonce,
       extraHeaders,
     },
     KEYS,
   );
   if (!isDeepStrictEqual(resealed.wireValue, entry.wireValue)) {
     throw new Error(`${entry.id}: resealing changed the wire value`);
+  }
+}
+
+function validateSignalNonceDerivation(entry) {
+  const plaintext = canonicalEncode(entry.value);
+  const input = {
+    alias: entry.alias,
+    origin: entry.origin,
+    promiseId: entry.promiseId,
+    signal: entry.signal,
+    plaintext,
+  };
+  const firstNonce = deriveSignalNonce(input);
+  const retryNonce = deriveSignalNonce(input);
+  if (!firstNonce.equals(retryNonce)) {
+    throw new Error(`${entry.id}: identical signal retry changed its nonce`);
+  }
+  const first = seal(
+    {
+      plaintext,
+      origin: entry.origin,
+      promiseId: entry.promiseId,
+      signal: entry.signal,
+      field: "signal",
+      alias: entry.alias,
+      nonce: firstNonce,
+    },
+    KEYS,
+  );
+  const retry = seal(
+    {
+      plaintext,
+      origin: entry.origin,
+      promiseId: entry.promiseId,
+      signal: entry.signal,
+      field: "signal",
+      alias: entry.alias,
+      nonce: retryNonce,
+    },
+    KEYS,
+  );
+  if (!isDeepStrictEqual(first.wireValue, retry.wireValue)) {
+    throw new Error(`${entry.id}: identical signal retry changed its wire value`);
+  }
+  const otherMessageNonce = deriveSignalNonce({
+    ...input,
+    signal: { ...entry.signal, messageId: "m-2" },
+  });
+  if (firstNonce.equals(otherMessageNonce)) {
+    throw new Error(`${entry.id}: a different messageId reused the nonce`);
   }
 }
 
@@ -990,15 +1236,15 @@ function validateNegative(entry) {
         "schedule_binding_unsupported",
       );
     }
-    readProtected(
-      entry.value,
-      {
-        origin: entry.origin,
-        promiseId: entry.promiseId,
-        field: entry.field,
-      },
-      keys,
-    );
+    const context =
+      entry.field === "signal"
+        ? { origin: entry.origin, signal: entry.signal, field: entry.field }
+        : {
+            origin: entry.origin,
+            promiseId: entry.promiseId,
+            field: entry.field,
+          };
+    readProtected(entry.value, context, keys);
     actual = null;
   } catch (error) {
     if (!(error instanceof ProtectionError)) throw error;
@@ -1063,6 +1309,7 @@ function validateVectors(vectors) {
     "null-value",
     "unicode-value",
     "large-value",
+    "signal-result",
   ];
   for (const id of requiredPositive) {
     if (!vectors.positive.some((entry) => entry.id === id)) {
@@ -1079,6 +1326,11 @@ function validateVectors(vectors) {
     "clear-value-protected-origin",
     "invalid-key-alias",
     "non-canonical-plaintext",
+    "signal-message-id-swapped",
+    "signal-inbox-swapped",
+    "signal-name-swapped",
+    "signal-opened-as-promise-value",
+    "promise-value-opened-as-signal",
   ];
   for (const id of requiredNegative) {
     if (!vectors.negative.some((entry) => entry.id === id)) {
@@ -1092,6 +1344,9 @@ function validateVectors(vectors) {
   for (const entry of vectors.positive) validatePositive(entry);
   for (const entry of vectors.negative) validateNegative(entry);
   validateFingerprints(vectors.fingerprints, vectors.invalidFingerprints);
+  validateSignalNonceDerivation(
+    vectors.positive.find((entry) => entry.id === "signal-result"),
+  );
 }
 
 function main() {

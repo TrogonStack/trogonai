@@ -46,7 +46,10 @@ metadata.
 
 `Value` means the protocol object with optional `headers` and `data` string
 fields. `param` is the input stored on a promise. `value` is its settled result
-or failure. `field` is the Value's role, exactly `param` or `value`.
+or failure. `field` is the Value's role: `param` or `value` for a promise
+Value, and `signal` for a signal payload. A signal payload is an
+application-bearing Value carried by the signal inbox, identified by
+`(inbox, signal, messageId)` within an origin; it is not stored on a promise.
 
 An `origin` is the routing and storage partition. A `key alias` is an opaque,
 non-secret name for a key entry. A key entry contains two independent 32-byte
@@ -63,7 +66,8 @@ global fallback to clear encoding for a configured origin.
 
 For a protected origin, the SDK must:
 
-- encrypt every application-bearing `param` and `value` before writing;
+- encrypt every application-bearing `param`, `value`, and signal payload
+  before writing;
 - use the current key alias for new writes;
 - reject a missing envelope, unsupported envelope, unknown key alias, failed
   authentication, forbidden clear metadata, or unkeyed argument fingerprint;
@@ -73,10 +77,19 @@ For a protected origin, the SDK must:
   entry points.
 
 An empty Value with no application headers is allowed only where the protocol
-uses it to mean no value, such as a pending marker. A settled application
+uses it to mean no value, such as a pending marker, a timer or sleep outcome,
+or an engine-written `rejected_timedout` or `rejected_canceled` settlement. A
+reader handles those outcomes from the promise state and never decrypts or
+decodes the empty Value as application data. A settled application
 `null`, empty string, empty object, or empty array is encrypted like any other
 value. A protected reader must not treat clear empty data as an application
 value.
+
+The lifecycle-marker rule applies on every read path, including child calls,
+race branches, external waits, sleep, and replay recording. An omitted
+optional value that means application `null` is encrypted as `null`; it is not
+an empty Value. A rejected sleep is a failure, not a successful timer. Only a
+resolved timer with the empty marker completes a sleep.
 
 An SDK in an origin that is not configured as protected must refuse to return
 a protected Value as though it were a clear application value. It returns
@@ -207,14 +220,18 @@ The algorithm is AES-256-GCM with a 256-bit key, a 96-bit nonce, and a
 128-bit authentication tag. No additional authenticated data is passed to
 GCM except the AAD defined below.
 
-Production encryption generates a fresh nonce from a cryptographically secure
-random source for every Value and every rewrite. The nonce need not be secret,
-but a nonce must never be reused with the same key. The SDK must not use a
-counter unless a future envelope version specifies its persistence and
-collision rules.
+Promise Values use a fresh nonce from a cryptographically secure random source
+for every Value and every rewrite. The nonce need not be secret, but a promise
+nonce must not be reused with the same key. The SDK must not use a counter
+unless a future envelope version specifies its persistence and collision
+rules.
 
-The fixed nonces in the conformance vectors are test material only. They are
-not safe for production use.
+Signal payloads use the synthetic nonce defined in [Signal nonce](#signal-nonce).
+It is deterministic so the engine can dedupe a repeated protected send. The
+nonce need not be secret.
+
+The fixed promise nonces and deterministic signal nonces in the conformance
+vectors are test material only. They are not safe for production use.
 
 ### Associated data
 
@@ -249,16 +266,96 @@ opening, then authenticated by GCM. The reader independently supplies the
 expected origin, promise ID, and field from its local context. A caller must
 not accept those values from an untrusted envelope.
 
+The origin in the AAD is always the origin whose keyring is in use. An SDK
+refuses a seal or open request that names a different origin with
+`UnsupportedEnvelope` reason `invalid_value`, so one origin's key never
+authenticates a Value under another origin's AAD.
+
 Swapping a Value between promises, origins, or fields therefore fails
 authentication. Substituting a different known alias also fails because the
 alias is in the AAD. An unknown alias fails earlier with `KeyNotFound`.
+
+### Signal payloads
+
+A signal payload is an application-bearing Value carried by the signal inbox,
+not stored on a promise. Its identity is `(inbox, signal, messageId)` within
+an origin. Those strings have no charset restrictions, so they are encoded as
+length-prefixed fields rather than concatenated or JSON-encoded.
+
+For a signal payload in a protected origin, `field` is `signal` and the
+`promise_id` slot carries a signal binding:
+
+```text
+signal_binding = field(UTF8(inbox))
+                 || field(UTF8(signal))
+                 || field(UTF8(messageId))
+
+AAD = ASCII("DNP1")
+      || u32be(1)
+      || field(UTF8(key_alias))
+      || field(UTF8(algorithm))
+      || field(UTF8(origin))
+      || field(signal_binding)
+      || field(ASCII("signal"))
+```
+
+`field(signal_binding)` is a length-prefixed slot containing the three
+length-prefixed identity fields. The nested length prefixes keep the binding
+unambiguous without JSON canonicalization and separate it from the
+`field(UTF8(promise_id))` slot used by promise Values.
+
+`signal` is valid only for signal payloads. `param` and `value` remain the only
+promise fields. A signal reader supplies inbox, signal, and messageId from its
+local request or receipt context, never from the envelope.
+
+A signal payload cannot be opened as a promise `value`, and a promise Value
+cannot be opened as a signal. Swapping a signal payload between message IDs,
+signal names, inboxes, or origins fails authentication. Errors report the
+signal identity in place of the promise ID; that representation is error
+context only and is not part of the AAD.
+
+### Signal nonce
+
+A protected signal payload uses a synthetic nonce so that a repeat of the same
+logical send under the same alias is byte-identical and the engine dedupes it.
+The nonce is:
+
+```text
+nonce = first 12 bytes of HMAC-SHA256(
+          fingerprint_key_of_the_sealing_alias,
+          ASCII("DNS1")
+          || u32be(1)
+          || field(signal_AAD)
+          || field(canonical_plaintext))
+```
+
+`signal_AAD` is the complete AAD defined for signal payloads above.
+`canonical_plaintext` is the exact canonical value encoding that is encrypted.
+Both are length-prefixed with `field`, including the AAD even though its
+inner fields are already length-prefixed. The HMAC uses the fingerprint key of the sealing alias, never the
+encryption key. `DNS1` separates this use from the `DNP1` AAD and `DNF1`
+argument fingerprints.
+
+Distinct payloads collide on a synthetic nonce no more often than random
+96-bit nonces. The equality revealed by nonce reuse is visible only within one
+signal identity, which the engine's dedupe already reveals. Readers do not
+verify how a nonce was produced.
+
+A retry that crosses a key rotation uses the new current alias. Because the
+alias is part of the signal AAD and selects the fingerprint key, the nonce and
+ciphertext differ even for the same logical payload. The engine returns
+`409 conflict`, not `duplicate: true`, for that retry. There is no automatic
+cross-alias reconciliation.
 
 ## Key aliases and rotation
 
 An alias matches `[A-Za-z0-9][A-Za-z0-9._~-]{0,63}`. It is opaque and must not
 encode a customer, environment, key version meaning, or secret. Aliases are
 unique within an origin's keyring. An alias is permanently bound to its key
-pair; reusing it with different key bytes is a configuration error.
+pair; reusing it with different key bytes is a configuration error. Validated
+configuration exposes read-only `keys` and `origins` mappings. A caller must
+not replace a key entry under an existing alias. Rotation replaces the whole
+configuration.
 
 A keyring entry has this logical shape:
 
@@ -273,7 +370,9 @@ A keyring entry has this logical shape:
 Exactly one entry per protected origin is named by `current` and has
 `readOnly: false`. Retained old entries have `readOnly: true`. They remain
 available for decryption and fingerprint verification but are never selected
-for a new write.
+for a new write. A request to seal with a read-only or otherwise non-current
+alias is refused with `KeyNotFound`, even when the caller names that alias
+explicitly.
 
 Rotation has these steps:
 
@@ -318,7 +417,11 @@ formatting.
 
 Decoders reject unknown tags, truncated values, trailing bytes, duplicate
 keys, and non-canonical object-key order. This makes the encoding suitable for
-both exact ciphertext comparison and keyed equality checks.
+both exact ciphertext comparison and keyed equality checks. Canonical
+encoding is also the equality rule for protected replay results: `true` and
+`1` differ, while `1` and `1.0` are equal. Encoders and decoders translate
+recursion failures to `UnsupportedEnvelope` with reason `invalid_plaintext`.
+Acyclic values keep their normal behavior.
 
 Envelope version 1 and fingerprint version 1 both bind this encoding. A change
 to tag values, field order, number normalization, or key sorting requires a
@@ -360,6 +463,12 @@ unknown fingerprint key alias returns `KeyNotFound`. A valid fingerprint that
 does not match the current arguments is replay divergence, not
 `AuthenticationFailed` and not an application retry.
 
+Some fingerprinted values contain other fingerprints, such as a race choice
+that records each branch's argument fingerprint. A verifier recomputes those
+nested fingerprints with the alias recorded in the outer fingerprint, not the
+current alias, so a key rotation does not turn an unchanged race into replay
+divergence.
+
 ## Structured failures
 
 An application failure uses the same protected codec path and canonical value
@@ -382,8 +491,13 @@ encoding as a result. Its logical value has this shape:
 
 `name` and `message` are required strings. `cause` is optional and may be a
 nested failure object or another JSON value. `detail` is optional arbitrary
-JSON. The only clear failure classification is `workflow:error` from this
-allowlist:
+JSON. A rejected Value must decrypt to an object with string `name` and
+`message` fields. A writer refuses any other rejected value, and a reader
+checks the shape after authentication. Resolved values remain arbitrary. If
+extracting a failure's `name`, `message`, `cause`, or `stack` raises, the SDK
+reports `UnsupportedEnvelope` with reason `invalid_plaintext` instead of the
+raw exception. The only clear failure classification is `workflow:error` from
+this allowlist:
 
 ```text
 application
@@ -396,8 +510,14 @@ protection_failed
 ```
 
 Every protected rejection carries exactly one `workflow:error` header from
-this allowlist. A resolved Value must not carry it. A reader rejects an
-unknown value or a header on the wrong outcome as `UnsupportedEnvelope`.
+this allowlist. A resolved Value must not carry it. A `param` Value must not
+carry it either; an SDK refuses to seal one with `UnsupportedEnvelope` reason
+`forbidden_clear_metadata`. A reader rejects an unknown value or a header on
+the wrong outcome as `UnsupportedEnvelope`.
+
+A reader opens and authenticates a protected rejection before it acts on the
+`workflow:error` value. An `interrupted` header on a Value that fails to open
+is reported as that protection failure, not as an interruption.
 
 `application` means the encrypted failure object is authoritative. The other
 values preserve low-cardinality operational handling. `decode_failed` is a
@@ -407,8 +527,12 @@ follow the parking rules below.
 Stack traces are not persisted by default. If an SDK explicitly enables stack
 capture, it stores the stack in an encrypted-only `stack` field on the failure
 object. The field never appears in clear headers, logs, traces, inspection
-summaries, or error messages. Raw decoder, decryptor, and JSON parser
-exceptions are never encoded as failure values.
+summaries, or error messages. When stack capture is off, an SDK removes any
+`stack` field from a caller-supplied failure object and its nested causes
+before sealing. An error message built from a protected failure uses only its
+`name` and `message`. Race rejection messages follow the same rule, while
+the structured reason remains available separately. Raw decoder, decryptor,
+and JSON parser exceptions are never encoded as failure values.
 
 ## Protected-origin configuration
 
@@ -454,6 +578,12 @@ keys, an unknown current alias, a current entry marked read-only, or any
 other writable entry. Key bytes must never appear in debug formatting,
 errors, logs, traces, or serialized configuration.
 
+When a client is constructed with an existing transport that exposes a
+routing origin, protection uses that same origin. If the known transport
+origin differs from the configured protection origin, construction fails
+before any protected write. A transport with no exposed origin keeps the
+configured origin.
+
 The configuration is required on every reader. A worker with only the new key
 must return `KeyNotFound` for an old Value and park the run. Adding the old
 read-only entry lets the same run continue without re-executing completed
@@ -465,9 +595,13 @@ All protection errors are typed and redacted:
 
 | Type | Detection | Safe fields | Outcome |
 | --- | --- | --- | --- |
-| `KeyNotFound` | The envelope or fingerprint names an alias absent from the configured keyring, or a write has no current key. | Alias, origin, field, promise ID. | Existing durable run is parked. New write is refused. No application retry. |
-| `AuthenticationFailed` | AES-GCM tag verification fails, including wrong key bytes under a known alias, tampering, or AAD mismatch. | Alias, origin, field, promise ID. | Existing durable run is parked. New write is refused. No application retry. |
-| `UnsupportedEnvelope` | Envelope is missing or malformed, outer encoding is not canonical base64url, version or algorithm is unsupported, clear metadata is forbidden, a clear Value appears in a protected origin, a protected Value appears without protected configuration, or schedule binding is unsupported. | Stable reason code, alias when present, origin, field, promise ID. | Existing durable run is parked. New write is refused. No application retry. |
+| `KeyNotFound` | The envelope or fingerprint names an alias absent from the configured keyring, or a write has no current key. | Alias, origin, field, promise ID or signal identity. | Existing durable run is parked. New write is refused. No application retry. |
+| `AuthenticationFailed` | AES-GCM tag verification fails, including wrong key bytes under a known alias, tampering, or AAD mismatch. | Alias, origin, field, promise ID or signal identity. | Existing durable run is parked. New write is refused. No application retry. |
+| `UnsupportedEnvelope` | Envelope is missing or malformed, outer encoding is not canonical base64url, version or algorithm is unsupported, clear metadata is forbidden, a clear Value appears in a protected origin, a protected Value appears without protected configuration, or schedule binding is unsupported. | Stable reason code, alias when present, origin, field, promise ID or signal identity. | Existing durable run is parked. New write is refused. No application retry. |
+
+For a signal payload, the promise ID position in error context holds the
+signal identity. That representation is error context only and is not part of
+the AAD.
 
 ### Reader procedure and reason codes
 
@@ -484,7 +618,7 @@ follows this order produces the vector's `expectedError` and
 | 4 | `workflow:error` is in the error-kind allowlist, and no other header is present. | `UnsupportedEnvelope` | `forbidden_clear_metadata` |
 | 5 | The alias header is present. | `UnsupportedEnvelope` | `missing_key_alias` |
 | 6 | `data` is a non-empty string. | `UnsupportedEnvelope` | `missing_envelope` |
-| 7 | The field is `param` or `value`. | `UnsupportedEnvelope` | `invalid_field` |
+| 7 | The field is `param` or `value` for a promise Value, or `signal` for a signal payload with its local signal binding. | `UnsupportedEnvelope` | `invalid_field` |
 | 8 | `data` is canonical base64url without padding. | `UnsupportedEnvelope` | `invalid_envelope_encoding` |
 | 9 | The decoded bytes are UTF-8 in the exact version 1 serialization. | `UnsupportedEnvelope` | `malformed_envelope` |
 | 10 | `v` is `1`. | `UnsupportedEnvelope` | `unsupported_version` |
@@ -495,7 +629,8 @@ follows this order produces the vector's `expectedError` and
 | 15 | AES-GCM opens the ciphertext with the reconstructed AAD. | `AuthenticationFailed` | `authentication_failed` |
 | 16 | The plaintext is a canonical value encoding. | `UnsupportedEnvelope` | `invalid_plaintext` |
 
-Step 9 accepts a non-negative decimal `v` without leading zeros and an `alg`
+Step 9 accepts a non-negative decimal `v` without leading zeros and no greater
+than 2^53 - 1, and an `alg`
 of ASCII letters, digits, and hyphens, so that steps 10 and 11 can report an
 unsupported version or algorithm separately from a malformed envelope. Step 16
 runs only after authentication, so it reports a writer that sealed invalid
@@ -585,7 +720,12 @@ not decrypt it. They must not base64-decode it into a human-readable summary.
 In-process typed replay remains available to an authorized caller. It uses the
 configured keyring, compares typed values in memory, and returns typed results
 to that caller. Its serialized report is redacted unless the caller uses the
-reveal operation.
+reveal operation. A protected replay report keeps typed values available in
+process, but its default string and exported forms replace decrypted results,
+failure text, and child failure stacks with a redacted marker. Clear reports
+stay unchanged. Live execution and replay return the same logical value: a
+live inline child returns the decoded retained settlement, not the original
+in-memory object.
 
 Reveal is a separate, explicitly authorized and audited operation. It is not a
 formatting flag that silently enables decryption everywhere. An audit record
@@ -642,9 +782,10 @@ failure handling, and audit receipt. It is never an implicit restore step.
 
 ## Library choices
 
-The format uses primitives available in standard or common libraries:
+The format uses primitives available in standard or common libraries. Signal
+nonces use the HMAC-SHA256 primitive in the final column.
 
-| SDK | AES-256-GCM | Random nonce | HMAC-SHA256 and base64url |
+| SDK | AES-256-GCM | Random promise nonce | HMAC-SHA256 and base64url |
 | --- | --- | --- | --- |
 | TypeScript | Web Crypto `crypto.subtle` with `AES-GCM` | `crypto.getRandomValues` | Web Crypto HMAC and a base64url helper |
 | Python | `cryptography` AESGCM | `os.urandom` or the library nonce generator | `hmac`, `hashlib`, and `base64.urlsafe_b64encode` |
@@ -659,14 +800,22 @@ integer writes, so they need no third-party serialization package.
 ## Conformance
 
 The vectors in `conformance/payload_protection/vectors.json` are shared by all
-four SDKs. They contain fixed test-only keys and nonces, positive Values,
-negative Values with expected typed errors, and fingerprint cases.
+four SDKs. They contain fixed test-only keys, fixed promise nonces, synthetic
+signal nonces, positive Values, negative Values with expected typed errors,
+signal payload cases, and fingerprint cases.
 
 The generator also validates itself:
 
 ```sh
 mise exec -- node conformance/payload_protection/generate.mjs --check
 ```
+
+Signal cases use a `signal` object with `inbox`, `signal`, and `messageId`
+when the reader field is `signal`, and the reader reconstructs the AAD with
+the signal binding. Cross-domain cases carry the field and context stored on
+the entry. Negative signal cases cover a swapped message ID, inbox, and signal
+name, plus a signal payload opened as a promise `value` and a promise `value`
+opened as a signal.
 
 Each SDK must consume the same positive and negative cases. A high-level codec
 test may additionally verify logical value round trips, but it must not replace

@@ -55,6 +55,8 @@ suspend/resume cycles, abandoned result waits, worker stop, and client close.
 flags, controllable clock, payload limit, and recovery cases.
 [Durable run cancellation](docs/cancellation.md) covers caller operations,
 worker observation, cleanup hooks, reconciliation, and child ownership.
+[Payload protection](docs/payload-protection.md) covers the `protection`
+extra, keyrings, rotation, replay, and typed protection failures.
 
 ## Connecting to a server
 

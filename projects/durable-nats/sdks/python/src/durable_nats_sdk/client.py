@@ -15,10 +15,21 @@ import math
 import os
 import secrets
 import uuid
-from collections.abc import Iterable
+from contextlib import suppress
+from collections.abc import Iterable, Mapping
 from typing import Any
 
-from durable_nats_sdk.codec import JsonCodec
+from durable_nats_sdk.codec import (
+    NO_VALUE,
+    Codec,
+    JsonCodec,
+    ProtectedCodec,
+    decode_with_context,
+    encode_with_context,
+    failure_with_context,
+    is_lifecycle_settlement,
+    protected_failure_summary,
+)
 from durable_nats_sdk.cancellation import Cancellations
 from durable_nats_sdk.connect_network import DEFAULT_CONNECT_BODY_LIMIT
 from durable_nats_sdk.durable import is_interrupted
@@ -41,6 +52,7 @@ from durable_nats_sdk.network import (
     worker_address,
     worker_subject,
 )
+from durable_nats_sdk.protection import PayloadProtection
 from durable_nats_sdk.schedules import Schedules
 from durable_nats_sdk.signals import SignalClient, Signals
 from durable_nats_sdk.waits import Waits
@@ -80,6 +92,39 @@ _DEFAULT_TIMEOUT_MS = 24 * 60 * 60 * 1000
 # How often to re-send promise.register_listener to guard against dropped
 # subscriptions. Tests may inject a shorter interval via Handle constructor.
 _LISTENER_REREGISTER_INTERVAL = 60.0
+
+
+def _coerce_protection(
+    value: PayloadProtection | Mapping[str, Any] | None,
+) -> PayloadProtection | None:
+    if value is None:
+        return None
+    if isinstance(value, PayloadProtection):
+        return value
+    if isinstance(value, Mapping):
+        return PayloadProtection.from_mapping(value)
+    raise TypeError("payload_protection must be a PayloadProtection or mapping")
+
+
+def _codec_for(
+    origin: str, protection: PayloadProtection | None
+) -> Codec:
+    if protection is None:
+        return JsonCodec()
+    return ProtectedCodec(origin, protection)
+
+
+def _transport_origin(network: Network) -> str | None:
+    """Return the routing origin exposed by a known transport wrapper."""
+    current: Any = network
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        origin = getattr(current, "_origin", None)
+        if isinstance(origin, str):
+            return origin
+        current = getattr(current, "_inner", None)
+    return None
 
 
 def _make_envelope(kind: str, data: dict[str, Any]) -> Envelope:
@@ -404,19 +449,86 @@ class _InterruptedResultError(EffectInterruptedError, ValueError):
     """Preserve the result API's existing ValueError catch contract."""
 
 
-def _decode_promise_result(promise: DurablePromise, codec: JsonCodec) -> Any:
+def _decode_promise_result(promise: DurablePromise, codec: Codec) -> Any:
+    codec.validate_tags(promise.tags)
     if promise.is_resolved:
-        return codec.decode(promise.value)
+        return decode_with_context(
+            codec,
+            promise.value,
+            promise_id=promise.id,
+            field="value",
+            outcome="resolved",
+        )
+    if is_lifecycle_settlement(promise.state, promise.value):
+        raise ValueError("promise rejected: None")
+    if getattr(codec, "protected", False):
+        reason = decode_with_context(
+            codec,
+            promise.value,
+            promise_id=promise.id,
+            field="value",
+            outcome="rejected",
+        )
+        if promise.state == "rejected" and is_interrupted(promise):
+            raise _InterruptedResultError(promise.id)
+        raise ValueError(
+            f"promise rejected: {protected_failure_summary(reason)}"
+        )
     if promise.state == "rejected" and is_interrupted(promise):
         raise _InterruptedResultError(promise.id)
-    reason = codec.decode(promise.value)
+    reason = decode_with_context(
+        codec,
+        promise.value,
+        promise_id=promise.id,
+        field="value",
+        outcome="rejected",
+    )
     raise ValueError(f"promise rejected: {reason}")
+
+
+def _encode_optional(
+    codec: Codec,
+    value: Any,
+    *,
+    promise_id: str,
+    field: str,
+    outcome: str | None = None,
+) -> Value:
+    if value is NO_VALUE:
+        value = None
+    if value is None and not getattr(codec, "protected", False):
+        return Value()
+    return encode_with_context(
+        codec,
+        value,
+        promise_id=promise_id,
+        field=field,
+        outcome=outcome,
+    )
+
+
+def _reject_value(codec: Codec, reason: Any, promise_id: str) -> Value:
+    if reason is NO_VALUE:
+        if not getattr(codec, "protected", False):
+            return Value()
+        reason = None
+    if reason is None and not getattr(codec, "protected", False):
+        return Value()
+    if getattr(codec, "protected", False):
+        return failure_with_context(
+            codec,
+            reason,
+            error_kind="application",
+            promise_id=promise_id,
+            field="value",
+        )
+    return codec.encode(reason)
 
 
 class Promises:
     """Namespace for promise operations."""
 
-    def __init__(self, network: Network, codec: JsonCodec) -> None:
+    def __init__(self, network: Network, codec: Codec) -> None:
         self._network = network
         self._codec = codec
         self._listener_prefix = f"_INBOX.durable.{secrets.token_hex(8)}"
@@ -435,12 +547,15 @@ class Promises:
     async def create(
         self,
         id: str,
-        param: Any = None,
+        param: Any = NO_VALUE,
         tags: dict[str, str] | None = None,
         timeout_ms: int | None = None,
     ) -> DurablePromise:
         """Create a new durable promise."""
-        encoded_param = self._codec.encode(param) if param is not None else Value()
+        self._codec.validate_tags(tags)
+        encoded_param = _encode_optional(
+            self._codec, param, promise_id=id, field="param"
+        )
         timeout_at = network_now_ms(self._network) + (
             timeout_ms if timeout_ms is not None else _DEFAULT_TIMEOUT_MS
         )
@@ -456,6 +571,7 @@ class Promises:
 
     async def _create_data(self, create_data: PromiseCreateData) -> DurablePromise:
         """Create a promise from an already-built wire request."""
+        self._codec.validate_tags(create_data.tags)
         env = _make_envelope("promise.create", create_data.to_dict())
         resp = await self._network.send(env)
         return DurablePromise.model_validate(resp.data["promise"])
@@ -467,17 +583,19 @@ class Promises:
         resp = await self._network.send(env)
         return DurablePromise.model_validate(resp.data["promise"])
 
-    async def resolve(self, id: str, value: Any = None) -> DurablePromise:
+    async def resolve(self, id: str, value: Any = NO_VALUE) -> DurablePromise:
         """Resolve a promise with a value."""
-        encoded_value = self._codec.encode(value) if value is not None else Value()
+        encoded_value = _encode_optional(
+            self._codec, value, promise_id=id, field="value", outcome="resolved"
+        )
         settle = PromiseSettleData(id=id, state="resolved", value=encoded_value)
         env = _make_envelope("promise.settle", settle.to_dict())
         resp = await self._network.send(env)
         return DurablePromise.model_validate(resp.data["promise"])
 
-    async def reject(self, id: str, reason: Any = None) -> DurablePromise:
+    async def reject(self, id: str, reason: Any = NO_VALUE) -> DurablePromise:
         """Reject a promise with a reason."""
-        encoded_value = self._codec.encode(reason) if reason is not None else Value()
+        encoded_value = _reject_value(self._codec, reason, id)
         settle = PromiseSettleData(id=id, state="rejected", value=encoded_value)
         env = _make_envelope("promise.settle", settle.to_dict())
         resp = await self._network.send(env)
@@ -589,11 +707,27 @@ class Client:
             ...
     """
 
-    def __init__(self, network: Network, group: str, pid: str) -> None:
+    def __init__(
+        self,
+        network: Network,
+        group: str,
+        pid: str,
+        *,
+        payload_protection: PayloadProtection | Mapping[str, Any] | None = None,
+    ) -> None:
         self._network = network
         self._group = group
         self._pid = pid
-        self._codec = JsonCodec()
+        self._origin = group
+        self._payload_protection = _coerce_protection(payload_protection)
+        self._codec = _codec_for(self._origin, self._payload_protection)
+        if self._payload_protection is not None:
+            transport_origin = _transport_origin(network)
+            if transport_origin is not None and transport_origin != self._origin:
+                raise ValueError(
+                    f"payload protection origin {self._origin!r} does not "
+                    f"match transport origin {transport_origin!r}"
+                )
         self.promises = Promises(network, self._codec)
         self.schedules = Schedules(network, self._codec)
         self.signals = Signals(network, self._codec)
@@ -610,6 +744,7 @@ class Client:
         pid: str | None = None,
         request_timeout: float = 30.0,
         body_limit: int = DEFAULT_CONNECT_BODY_LIMIT,
+        payload_protection: PayloadProtection | Mapping[str, Any] | None = None,
     ) -> "Client":
         """Connect to a durable-nats server and return a `Client` instance.
 
@@ -625,7 +760,17 @@ class Client:
         network: Network = ConnectNetwork.wrap(
             nats_network, http_url, request_timeout, body_limit
         )
-        client = cls(network, group, resolved_pid)
+        try:
+            client = cls(
+                network,
+                group,
+                resolved_pid,
+                payload_protection=payload_protection,
+            )
+        except BaseException:
+            with suppress(Exception):
+                await network.close()
+            raise
         client._ownership = _ConnectionOwnership(network)
         return client
 
@@ -639,6 +784,7 @@ class Client:
         payload_limit: int | None = DEFAULT_PAYLOAD_LIMIT,
         max_pending_timers: int = DEFAULT_MAX_PENDING_TIMERS,
         retry_accounting: bool = False,
+        payload_protection: PayloadProtection | Mapping[str, Any] | None = None,
     ) -> "Client":
         """Create a Client instance backed by the in-process `LocalNetwork`.
 
@@ -663,7 +809,12 @@ class Client:
             max_pending_timers=max_pending_timers,
             retry_accounting=retry_accounting,
         )
-        return cls(network, group, resolved_pid)
+        return cls(
+            network,
+            group,
+            resolved_pid,
+            payload_protection=payload_protection,
+        )
 
     def with_dependency(self, key: str, value: Any) -> "Client":
         """Register a dependency available via `ctx.get_dependency(key)`.
@@ -708,6 +859,7 @@ class Client:
             optional_capabilities=optional_capabilities,
             event_observer=event_observer,
             cleanup_timeout=cleanup_timeout,
+            codec=self._codec,
         )
         if self._ownership is not None:
             self._ownership.retain_worker()

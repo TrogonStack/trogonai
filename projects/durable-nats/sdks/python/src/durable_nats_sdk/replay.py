@@ -13,11 +13,18 @@ from collections import Counter
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from durable_nats_sdk.codec import JsonCodec
+from durable_nats_sdk.codec import (
+    Codec,
+    JsonCodec,
+    ProtectedCodec,
+    decode_with_context,
+    is_lifecycle_settlement,
+)
 from durable_nats_sdk.durable import CoroutineEngine, _make_envelope, _promise_get
-from durable_nats_sdk.errors import NondeterminismError
+from durable_nats_sdk.errors import NondeterminismError, ProtectionError
 from durable_nats_sdk.journal import FN_TAG, TARGET_TAG
 from durable_nats_sdk.network import Network
+from durable_nats_sdk.protection import PayloadProtection, canonical_encode
 from durable_nats_sdk.report import (
     Completed,
     Corrupt,
@@ -77,6 +84,23 @@ _REPLAY_TRACKED_OPERATIONS = REPLAY_READ_KINDS | frozenset(
         "subscribe",
     }
 )
+
+
+def _replay_codec(
+    protection: PayloadProtection | Mapping[str, Any] | None,
+    origin: str | None,
+) -> Codec:
+    if protection is None:
+        return JsonCodec()
+    if isinstance(protection, Mapping):
+        protection = PayloadProtection.from_mapping(protection)
+    if not isinstance(protection, PayloadProtection):
+        raise TypeError("payload_protection must be a PayloadProtection or mapping")
+    if origin is None:
+        if len(protection.origins) != 1:
+            raise ValueError("origin is required when replaying a protected origin")
+        origin = next(iter(protection.origins))
+    return ProtectedCodec(origin, protection)
 
 
 class ReplayWriteError(RuntimeError):
@@ -161,10 +185,41 @@ def _resolve_root_fn(
     raise LookupError(f"no function registered for root {root.id}: tried {[c for c in candidates if c]}")
 
 
+def _without_stack_fields(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            key: _without_stack_fields(item)
+            for key, item in value.items()
+            if key != "stack"
+        }
+    if isinstance(value, list):
+        return [_without_stack_fields(item) for item in value]
+    return value
+
+
+def _matches_stored_result(codec: Codec, stored: Any, value: Any) -> bool:
+    if getattr(codec, "protected", False):
+        return canonical_encode(stored) == canonical_encode(value)
+    return stored == value
+
+
+def _matches_stored_failure(codec: Codec, error: BaseException, stored: Any) -> bool:
+    if not getattr(codec, "protected", False):
+        return str(error) == stored
+    if not isinstance(stored, Mapping):
+        return False
+    return _without_stack_fields(codec.failure_object(error)) == _without_stack_fields(
+        stored
+    )
+
+
 async def replay(
     network: Network,
     registry: Mapping[str, Callable[..., Any]],
     root_id: str,
+    *,
+    payload_protection: PayloadProtection | Mapping[str, Any] | None = None,
+    origin: str | None = None,
 ) -> ReplayReport:
     """Replay the execution rooted at ``root_id`` against ``registry``.
 
@@ -173,15 +228,23 @@ async def replay(
     and no worker is contacted.
     """
     guarded = ReadOnlyNetwork(network)
-    codec = JsonCodec()
+    codec = _replay_codec(payload_protection, origin)
     root = await _promise_get(guarded, root_id)
     if root is None:
         raise LookupError(f"promise not found: {root_id}")
 
     try:
-        param = codec.decode(root.param)
+        codec.validate_tags(root.tags)
+        param = decode_with_context(
+            codec, root.param, promise_id=root.id, field="param"
+        )
     except Exception as err:
-        return ReplayReport(root_id=root_id, calls=(), outcome=Corrupt(str(err)))
+        return ReplayReport(
+            root_id=root_id,
+            calls=(),
+            outcome=Corrupt(str(err)),
+            protected=codec.protected,
+        )
     fn, args, kwargs = _resolve_root_fn(root, param, registry)
 
     recorder = ReplayRecorder()
@@ -202,31 +265,60 @@ async def replay(
         raise
     except NondeterminismError as err:
         outcome = Diverged(err.child_id, err.expected, err.found, err.kind)
+    except ProtectionError as err:
+        outcome = Corrupt(str(err))
     except Exception as err:
-        if root.is_rejected:
+        if root.is_rejected and not is_lifecycle_settlement(
+            root.state, root.value
+        ):
             try:
-                stored = codec.decode(root.value)
-            except Exception as decode_err:
-                outcome = Corrupt(str(decode_err))
-                return ReplayReport(root_id=root_id, calls=tuple(recorder.calls), outcome=outcome)
-        else:
-            stored = None
-        outcome = Failed(str(err), (str(err) == stored) if root.is_rejected else None)
-    else:
-        if root.is_resolved:
-            try:
-                matches = codec.decode(root.value) == value
+                stored = decode_with_context(
+                    codec,
+                    root.value,
+                    promise_id=root.id,
+                    field="value",
+                    outcome="rejected",
+                )
             except Exception as decode_err:
                 return ReplayReport(
                     root_id=root_id,
                     calls=tuple(recorder.calls),
                     outcome=Corrupt(str(decode_err)),
+                    protected=codec.protected,
+                )
+            outcome = Failed(
+                str(err), _matches_stored_failure(codec, err, stored)
+            )
+        else:
+            outcome = Failed(str(err))
+    else:
+        if root.is_resolved:
+            try:
+                stored = decode_with_context(
+                    codec,
+                    root.value,
+                    promise_id=root.id,
+                    field="value",
+                    outcome="resolved",
+                )
+                matches = _matches_stored_result(codec, stored, value)
+            except Exception as decode_err:
+                return ReplayReport(
+                    root_id=root_id,
+                    calls=tuple(recorder.calls),
+                    outcome=Corrupt(str(decode_err)),
+                    protected=codec.protected,
                 )
         else:
             matches = None
         outcome = Completed(value, matches)
 
-    return ReplayReport(root_id=root_id, calls=tuple(recorder.calls), outcome=outcome)
+    return ReplayReport(
+        root_id=root_id,
+        calls=tuple(recorder.calls),
+        outcome=outcome,
+        protected=codec.protected,
+    )
 
 
 _CHILD_ID = re.compile(r".+/\d+$")
@@ -249,6 +341,9 @@ async def replay_pending(
     function: str,
     page_size: int = DEFAULT_PAGE_SIZE,
     limit: int | None = None,
+    *,
+    payload_protection: PayloadProtection | Mapping[str, Any] | None = None,
+    origin: str | None = None,
 ) -> PendingReplaySummary:
     """Replay every pending root run of ``function`` against ``registry``.
 
@@ -315,7 +410,13 @@ async def replay_pending(
             if limit is not None and len(reports) >= limit:
                 truncated = True
                 break
-            report = await replay(guarded, registry, promise.id)
+            report = await replay(
+                guarded,
+                registry,
+                promise.id,
+                payload_protection=payload_protection,
+                origin=origin,
+            )
             reports.append(report)
             name = type(report.outcome).__name__
             counts[name] = counts.get(name, 0) + 1
@@ -330,4 +431,5 @@ async def replay_pending(
         counts=counts,
         truncated=truncated,
         inventory_uncertain=inventory_uncertain,
+        protected=payload_protection is not None,
     )

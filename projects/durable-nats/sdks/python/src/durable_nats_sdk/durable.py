@@ -49,7 +49,17 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from durable_nats_sdk.codec import JsonCodec
+from durable_nats_sdk.codec import (
+    NO_VALUE,
+    Codec,
+    JsonCodec,
+    decode_with_context,
+    encode_with_context,
+    failure_with_context,
+    is_empty_value,
+    is_lifecycle_settlement,
+    protected_failure_summary,
+)
 from durable_nats_sdk.context import Context
 from durable_nats_sdk.effects import (
     DetachedEffect,
@@ -69,6 +79,8 @@ from durable_nats_sdk.effects import (
 )
 from durable_nats_sdk.errors import (
     ParentCanceledError,
+    ProtectionError,
+    UnsupportedEnvelope,
     AttemptAbortedError,
     AttemptSuspendedError,
     EffectInterruptedError,
@@ -105,6 +117,7 @@ from durable_nats_sdk.journal import (
     Journal,
     args_digest,
 )
+from durable_nats_sdk.protection import ERROR_HEADER
 from durable_nats_sdk.network import (
     Network,
     ServerError,
@@ -158,7 +171,13 @@ NEVER_EXPIRES = 2**63 - 1
 
 SHOULD_RESUME_STATUS = 300
 
-_ATTEMPT_ENDING = (AttemptSuspendedError, NondeterminismError, StoreUnavailableError, SuspendRefusedError)
+_ATTEMPT_ENDING = (
+    AttemptSuspendedError,
+    NondeterminismError,
+    StoreUnavailableError,
+    SuspendRefusedError,
+    ProtectionError,
+)
 
 
 @dataclass(frozen=True)
@@ -211,8 +230,18 @@ async def load_journal(network: Network, parent_id: str) -> Journal:
         seq += 1
 
 
-def interrupted_value(codec: JsonCodec) -> Value:
-    return codec.encode(INTERRUPTED).model_copy(update={"headers": {ERROR_HEADER: INTERRUPTED}})
+def interrupted_value(codec: Codec, promise_id: str | None = None) -> Value:
+    if getattr(codec, "protected", False):
+        return failure_with_context(
+            codec,
+            {"name": "Interrupted", "message": INTERRUPTED},
+            error_kind=INTERRUPTED,
+            promise_id=promise_id,
+            field="value",
+        )
+    return codec.encode(INTERRUPTED).model_copy(
+        update={"headers": {ERROR_HEADER: INTERRUPTED}}
+    )
 
 
 def is_interrupted(promise: DurablePromise) -> bool:
@@ -230,7 +259,18 @@ async def _promise_create(
 ) -> DurablePromise:
     """Create a promise, idempotent (returns existing on 200)."""
     now_ms = network_now_ms(network)
-    encoded_param = codec.encode(param) if param is not None else Value()
+    codec.validate_tags(tags)
+    if param is NO_VALUE:
+        encoded_param = Value()
+    elif param is None and not getattr(codec, "protected", False):
+        encoded_param = Value()
+    else:
+        encoded_param = encode_with_context(
+            codec,
+            param,
+            promise_id=promise_id,
+            field="param",
+        )
     timeout_at = (
         NEVER_EXPIRES
         if never_expires
@@ -264,9 +304,45 @@ async def _settle_promise(
     that loses to an earlier one gets the first settlement back, so the returned
     value can differ from ``value``.
     """
-    encoded_value = codec.encode(value) if value is not None else Value()
-    if headers:
-        encoded_value = encoded_value.model_copy(update={"headers": headers})
+    if value is NO_VALUE and not (
+        getattr(codec, "protected", False)
+        and state.startswith("rejected")
+    ):
+        encoded_value = Value()
+    elif getattr(codec, "protected", False):
+        outcome = "rejected" if state.startswith("rejected") else "resolved"
+        if outcome == "rejected":
+            error_kind = (headers or {}).get(ERROR_HEADER, "application")
+            unexpected = set(headers or {}) - {ERROR_HEADER}
+            if unexpected:
+                raise UnsupportedEnvelope(
+                    "forbidden_clear_metadata",
+                    origin=getattr(codec, "origin", None),
+                    field="value",
+                    promise_id=promise_id,
+                )
+            encoded_value = failure_with_context(
+                codec,
+                None if value is NO_VALUE else value,
+                error_kind=error_kind,
+                promise_id=promise_id,
+                field="value",
+            )
+        else:
+            encoded_value = encode_with_context(
+                codec,
+                value,
+                promise_id=promise_id,
+                field="value",
+                headers=headers,
+                outcome=outcome,
+            )
+    else:
+        if isinstance(value, BaseException):
+            value = str(value)
+        encoded_value = codec.encode(value) if value is not None else Value()
+        if headers:
+            encoded_value = encoded_value.model_copy(update={"headers": headers})
     settle = PromiseSettleData(id=promise_id, state=state, value=encoded_value)
     env = _make_envelope("promise.settle", settle.to_dict())
     try:
@@ -555,6 +631,7 @@ class CoroutineEngine:
         return kind, CallIdentity.function(fn_ref), fn_ref
 
     def _check_identity(self, stored: DurablePromise, found: CallIdentity) -> None:
+        self._codec.validate_tags(stored.tags)
         expected = CallIdentity.from_tags(stored.tags)
         expected_ref, expected_explicit = _stored_call_identity(stored)
         found_ref = _call_identity_ref(found)
@@ -587,32 +664,101 @@ class CoroutineEngine:
         )
 
     @staticmethod
-    def _effect_args_digest(effect: Effect) -> str | None:
+    def _effect_args_digest(
+        effect: Effect,
+        codec: Codec | None = None,
+        alias: str | None = None,
+    ) -> str | None:
         if isinstance(effect, (LfiEffect, LfcEffect, DetachedEffect)):
-            canonical = JsonCodec.canonical_bytes({"args": list(effect.args), "kwargs": effect.kwargs})
-            return args_digest(canonical)
+            arguments = {"args": list(effect.args), "kwargs": effect.kwargs}
+            if codec is None:
+                return args_digest(JsonCodec.canonical_bytes(arguments))
+            return codec.fingerprint(arguments, alias=alias)
         return None
 
     def _check_args(self, stored: DurablePromise, effect: Effect) -> None:
-        current = self._effect_args_digest(effect)
+        arguments = (
+            {"args": list(effect.args), "kwargs": effect.kwargs}
+            if isinstance(effect, (LfiEffect, LfcEffect, DetachedEffect))
+            else None
+        )
+        current = self._effect_args_digest(effect, self._codec)
         recorded = stored.tags.get(ARGS_TAG)
-        if current is not None and recorded and recorded != current:
-            self._mark_replay_diverged()
-            raise NondeterminismError(stored.id, recorded, current, DivergenceKind.ARGS)
+        if current is None:
+            return
+        if getattr(self._codec, "protected", False):
+            if not recorded:
+                raise UnsupportedEnvelope(
+                    "forbidden_clear_metadata",
+                    origin=self._codec.origin,
+                    field="param",
+                    promise_id=stored.id,
+                )
+            assert arguments is not None
+            if self._codec.verify_fingerprint(recorded, arguments):
+                return
+        elif not recorded or recorded == current:
+            return
+        elif recorded.startswith("v1."):
+            raise UnsupportedEnvelope(
+                "protection_not_configured",
+                field="param",
+                promise_id=stored.id,
+            )
+        self._mark_replay_diverged()
+        raise NondeterminismError(stored.id, recorded, current, DivergenceKind.ARGS)
+
+    def _decode_promise_value(
+        self,
+        promise: DurablePromise,
+        *,
+        field: str = "value",
+        outcome: str | None = None,
+    ) -> Any:
+        self._codec.validate_tags(promise.tags)
+        return decode_with_context(
+            self._codec,
+            promise.value if field == "value" else promise.param,
+            promise_id=promise.id,
+            field=field,
+            outcome=outcome,
+        )
 
     def _settled_value(self, promise: DurablePromise) -> Any:
         if promise.is_resolved:
-            return self._codec.decode(promise.value)
+            return self._decode_promise_value(promise, outcome="resolved")
+        if is_lifecycle_settlement(promise.state, promise.value):
+            raise ValueError("child promise rejected: None")
+        protected = getattr(self._codec, "protected", False)
+        if protected:
+            reason = self._decode_promise_value(promise, outcome="rejected")
+            if is_interrupted(promise):
+                raise EffectInterruptedError(promise.id)
+            raise ValueError(
+                f"child promise rejected: {protected_failure_summary(reason)}"
+            )
         if is_interrupted(promise):
             raise EffectInterruptedError(promise.id)
-        reason = self._codec.decode(promise.value)
+        reason = self._decode_promise_value(promise, outcome="rejected")
         raise ValueError(f"child promise rejected: {reason}")
 
-    def _stored_outcome(self, promise: DurablePromise) -> StoredOutcome:
+    def _stored_outcome(
+        self, promise: DurablePromise, *, decode_value: bool = True
+    ) -> StoredOutcome:
         if promise.is_pending:
             return StoredOutcome(OutcomeState.PENDING)
         state = OutcomeState.RESOLVED if promise.is_resolved else OutcomeState.REJECTED
-        return StoredOutcome(state, self._codec.decode(promise.value))
+        if not decode_value:
+            return StoredOutcome(state)
+        if is_lifecycle_settlement(promise.state, promise.value):
+            return StoredOutcome(state, None)
+        return StoredOutcome(
+            state,
+            self._decode_promise_value(
+                promise,
+                outcome="resolved" if promise.is_resolved else "rejected",
+            ),
+        )
 
     def _replay_call(
         self,
@@ -632,7 +778,9 @@ class CoroutineEngine:
                 child_id=child_id,
                 kind=kind,
                 fn=fn_name,
-                outcome=self._stored_outcome(stored),
+                outcome=self._stored_outcome(
+                    stored, decode_value=kind is not CallKind.SLEEP
+                ),
             )
         )
         if kind is CallKind.DETACHED:
@@ -652,10 +800,10 @@ class CoroutineEngine:
                 raise
             raise StoreUnavailableError(f"version marker read failed: {e}") from e
         if marker is not None and marker.is_resolved:
-            return int(self._codec.decode(marker.value))
+            return int(self._decode_promise_value(marker, outcome="resolved"))
 
         if marker is not None:
-            version = int(self._codec.decode(marker.param))
+            version = int(self._decode_promise_value(marker, field="param"))
         else:
             version = 0 if effect.position < len(self._journal) else effect.latest
         if self._recorder is not None:
@@ -675,6 +823,8 @@ class CoroutineEngine:
         except Exception as e:
             if isinstance(e, ParentCanceledError):
                 raise
+            if isinstance(e, ProtectionError):
+                raise
             if is_ambiguous_reply(e):
                 raise
             raise StoreUnavailableError(f"version marker write failed: {e}") from e
@@ -689,6 +839,7 @@ class CoroutineEngine:
         promise = await _promise_get(self._network, wait_id.value)
         if promise is None:
             create = external_wait_create_data(wait_id, effect.timeout_at)
+            self._codec.validate_tags(create.tags)
             env = _make_envelope("promise.create", create.to_dict())
             resp = await self._network.send(env)
             promise = DurablePromise.model_validate(resp.data["promise"])
@@ -753,14 +904,18 @@ class CoroutineEngine:
             return branch.wait_id.value
         return branch.child_id
 
-    def _race_branch_descriptor(self, branch: RaceBranchEffect) -> dict[str, Any]:
+    def _race_branch_descriptor(
+        self, branch: RaceBranchEffect, alias: str | None = None
+    ) -> dict[str, Any]:
         if isinstance(branch, LfiEffect):
             name, version = self._effect_name_version(branch)
             descriptor = {
                 "kind": "lfi",
                 "id": branch.child_id,
                 "fn": name,
-                "args": self._effect_args_digest(branch),
+                "args": self._effect_args_digest(
+                    branch, self._codec, alias=alias
+                ),
             }
             if version is not None:
                 descriptor["version"] = version
@@ -771,7 +926,9 @@ class CoroutineEngine:
                 "kind": "lfc",
                 "id": branch.child_id,
                 "fn": name,
-                "args": self._effect_args_digest(branch),
+                "args": self._effect_args_digest(
+                    branch, self._codec, alias=alias
+                ),
             }
             if version is not None:
                 descriptor["version"] = version
@@ -788,9 +945,14 @@ class CoroutineEngine:
             "timeoutAt": branch.timeout_at,
         }
 
-    def _race_args_digest(self, effect: RaceEffect) -> str:
-        descriptors = [self._race_branch_descriptor(branch) for branch in effect.branches]
-        return args_digest(JsonCodec.canonical_bytes(descriptors))
+    def _race_args_digest(
+        self, effect: RaceEffect, alias: str | None = None
+    ) -> str:
+        descriptors = [
+            self._race_branch_descriptor(branch, alias=alias)
+            for branch in effect.branches
+        ]
+        return self._codec.fingerprint(descriptors)
 
     def _check_race_choice(
         self, choice: DurablePromise, effect: RaceEffect
@@ -798,11 +960,33 @@ class CoroutineEngine:
         self._check_identity(choice, CallIdentity.function(RACE_FN))
         recorded = choice.tags.get(ARGS_TAG)
         current = self._race_args_digest(effect)
-        if recorded and recorded != current:
-            self._mark_replay_diverged()
-            raise NondeterminismError(
-                choice.id, recorded, current, DivergenceKind.ARGS
+        if getattr(self._codec, "protected", False):
+            if not recorded:
+                raise UnsupportedEnvelope(
+                    "forbidden_clear_metadata",
+                    origin=self._codec.origin,
+                    field="param",
+                    promise_id=choice.id,
+                )
+            alias = self._codec.fingerprint_alias(recorded)
+            descriptors = [
+                self._race_branch_descriptor(branch, alias=alias)
+                for branch in effect.branches
+            ]
+            if self._codec.verify_fingerprint(recorded, descriptors):
+                return
+        elif not recorded or recorded == current:
+            return
+        elif recorded.startswith("v1."):
+            raise UnsupportedEnvelope(
+                "protection_not_configured",
+                field="param",
+                promise_id=choice.id,
             )
+        self._mark_replay_diverged()
+        raise NondeterminismError(
+            choice.id, recorded, current, DivergenceKind.ARGS
+        )
 
     async def _read_race_choice(
         self, effect: RaceEffect
@@ -883,6 +1067,7 @@ class CoroutineEngine:
             create = external_wait_create_data(
                 branch.wait_id, branch.timeout_at
             )
+            self._codec.validate_tags(create.tags)
             env = _make_envelope("promise.create", create.to_dict())
             resp = await self._network.send(env)
             stored = DurablePromise.model_validate(resp.data["promise"])
@@ -910,7 +1095,7 @@ class CoroutineEngine:
         }
         tags = {
             FN_TAG: name,
-            ARGS_TAG: self._effect_args_digest(branch),
+            ARGS_TAG: self._effect_args_digest(branch, self._codec),
             PARENT_TAG: self._task_id,
         }
         if version is not None:
@@ -1009,7 +1194,9 @@ class CoroutineEngine:
 
     def _decode_race_choice(self, choice: DurablePromise) -> tuple[int, str]:
         try:
-            value = self._codec.decode(choice.value)
+            value = self._decode_promise_value(choice, outcome="resolved")
+        except ProtectionError:
+            raise
         except Exception as e:
             raise StoreUnavailableError(
                 f"race choice {choice.id} is unreadable: {e}"
@@ -1069,24 +1256,38 @@ class CoroutineEngine:
                     self._codec,
                     branch.child_id,
                     "resolved",
-                    None,
+                    NO_VALUE,
                 )
 
     def _race_branch_value(
         self, promise: DurablePromise, index: int
     ) -> Any:
         if promise.is_resolved:
-            return self._codec.decode(promise.value)
+            return self._decode_promise_value(promise, outcome="resolved")
+        if getattr(self._codec, "protected", False) and is_interrupted(promise):
+            self._decode_promise_value(promise, outcome="rejected")
+            raise EffectInterruptedError(promise.id)
         if is_interrupted(promise):
             raise EffectInterruptedError(promise.id)
         if promise.settlement_seq is None:
             raise RaceSettlementOrderError(promise.id)
+        if is_lifecycle_settlement(promise.state, promise.value):
+            reason = None
+            summary = None
+        else:
+            reason = self._decode_promise_value(promise, outcome="rejected")
+            summary = (
+                protected_failure_summary(reason)
+                if getattr(self._codec, "protected", False)
+                else None
+            )
         raise RaceRejectedError(
             index=index,
             promise_id=promise.id,
-            reason=self._codec.decode(promise.value),
+            reason=reason,
             state=promise.state,
             settlement_seq=promise.settlement_seq,
+            summary=summary,
         )
 
     def _race_outcome(
@@ -1097,6 +1298,14 @@ class CoroutineEngine:
     ) -> RaceResult | TimedWaitResult:
         if winner.settlement_seq is None:
             raise RaceSettlementOrderError(winner.id)
+        branch = effect.branches[winner_index]
+        branch_value = (
+            None
+            if isinstance(branch, SleepEffect)
+            and winner.is_resolved
+            and is_empty_value(winner.value)
+            else self._race_branch_value(winner, winner_index)
+        )
         if effect.timed_wait:
             if effect.timer_index is not None and winner_index == effect.timer_index:
                 return TimedWaitResult(
@@ -1108,7 +1317,7 @@ class CoroutineEngine:
                     state=winner.state,
                 )
             return TimedWaitResult(
-                value=self._race_branch_value(winner, winner_index),
+                value=branch_value,
                 timed_out=False,
                 index=winner_index,
                 promise_id=winner.id,
@@ -1118,7 +1327,7 @@ class CoroutineEngine:
         return RaceResult(
             index=winner_index,
             promise_id=winner.id,
-            value=self._race_branch_value(winner, winner_index),
+            value=branch_value,
             settlement_seq=winner.settlement_seq,
             state=winner.state,
         )
@@ -1272,7 +1481,10 @@ class CoroutineEngine:
                     child_id=self._race_branch_id(branch),
                     kind=kind,
                     fn=fn_name,
-                    outcome=self._stored_outcome(promise),
+                    outcome=self._stored_outcome(
+                        promise,
+                        decode_value=not isinstance(branch, SleepEffect),
+                    ),
                 )
             )
             branch_promises.append(promise)
@@ -1349,7 +1561,7 @@ class CoroutineEngine:
             # irrelevant.
             tags = {
                 FN_TAG: name,
-                ARGS_TAG: self._effect_args_digest(effect),
+                ARGS_TAG: self._effect_args_digest(effect, self._codec),
                 PARENT_TAG: self._task_id,
             }
             if version is not None:
@@ -1415,7 +1627,15 @@ class CoroutineEngine:
         try:
             result = await child_engine.run_unless_aborted(fn, effect.args, effect.kwargs)
             self._cancellation.raise_if_canceled(child_id)
-            await _settle_promise(self._network, self._codec, child_id, "resolved", result)
+            retained = await _settle_promise(
+                self._network, self._codec, child_id, "resolved", result
+            )
+            if (
+                getattr(self._codec, "protected", False)
+                and retained is not None
+                and retained.is_settled
+            ):
+                return self._settled_value(retained)
             return result
         except _ATTEMPT_ENDING:
             raise
@@ -1426,7 +1646,7 @@ class CoroutineEngine:
                 raise
             if self._cancellation.canceled:
                 raise
-            await _settle_promise(self._network, self._codec, child_id, "rejected", str(e))
+            await _settle_promise(self._network, self._codec, child_id, "rejected", e)
             raise
 
     async def _dispatch_recorded(
@@ -1448,7 +1668,7 @@ class CoroutineEngine:
                 self._network,
                 self._codec,
                 child_id,
-                None,
+                NO_VALUE,
                 tags={FN_TAG: fn_name, PARENT_TAG: self._task_id},
             )
             self._check_identity(stored, identity)
@@ -1488,8 +1708,10 @@ class CoroutineEngine:
             )
             self._check_identity(stored, identity)
 
-        await self._poll_until_settled(child_id)
-        return None
+        settled = await self._wait_for_settlement(child_id)
+        if settled.is_resolved and is_empty_value(settled.value):
+            return
+        self._settled_value(settled)
 
     async def _dispatch_detached(
         self,
@@ -1509,7 +1731,7 @@ class CoroutineEngine:
         param = {"func": fn_ref, "args": list(effect.args), "kwargs": effect.kwargs}
         tags = {
             FN_TAG: name,
-            ARGS_TAG: self._effect_args_digest(effect),
+            ARGS_TAG: self._effect_args_digest(effect, self._codec),
             SCOPE_TAG: GLOBAL_SCOPE,
         }
         if version is not None:
@@ -1619,12 +1841,16 @@ class CoroutineEngine:
 
     async def _poll_until_settled(self, promise_id: str) -> Any:
         """Poll until a promise is settled, then return its value."""
+        promise = await self._wait_for_settlement(promise_id)
+        return self._settled_value(promise)
+
+    async def _wait_for_settlement(self, promise_id: str) -> DurablePromise:
         delay = 0.1
         max_delay = 4.0
         while True:
             p = await _promise_get(self._network, promise_id)
             if p is not None and p.is_settled:
-                return self._settled_value(p)
+                return p
             await self._network.wait_for_promise(promise_id, delay)
             delay = min(delay * 2, max_delay)
 
@@ -1636,7 +1862,7 @@ async def _run_detached(
     kwargs: dict,
     child_id: str,
     network: Network,
-    codec: JsonCodec,
+    codec: Codec,
 ) -> None:
     """Run a detached function as a background task."""
     try:
@@ -1645,7 +1871,7 @@ async def _run_detached(
     except _ATTEMPT_ENDING:
         logger.error("detached child left unsettled child_id=%s", child_id)
     except Exception as e:
-        await _settle_promise(network, codec, child_id, "rejected", str(e))
+        await _settle_promise(network, codec, child_id, "rejected", e)
 
 
 def _fn_name(fn: Callable, registry: dict[str, Callable]) -> str:
