@@ -88,10 +88,10 @@ fn a_resumed_ask_executes_a_remembered_mcp_tool_without_another_selection() {
         .iter()
         .filter_map(|tool| tool["function"]["name"].as_str())
         .collect();
-    // The server is deferred, so the resumed turn offers selection and not the tool, yet the
-    // remembered tool runs without being selected again.
+    // The server is deferred, so the resumed turn offers selection, and offers the tool only
+    // because the session selected it before. It runs without being selected again.
     assert!(
-        resumed_tools.contains(&"mcp_select_tool") && !resumed_tools.contains(&"mcp_wire_echo_0"),
+        resumed_tools.contains(&"mcp_select_tool") && resumed_tools.contains(&"mcp_wire_echo_0"),
         "{resumed_tools:?}"
     );
     let output = pty_harness::tool_result(&requests[4], "remembered");
