@@ -1324,6 +1324,11 @@ const TIMEOUT_PAIR: &str = "sleep 300 & child=$!; printf '%s\\n' \"$$\" > timeou
 const SILENT_PAIR: &str = "sleep 300 & child=$!; printf '%s\\n' \"$$\" > silent-shell.pid; printf '%s\\n' \"$child\" > silent-child.pid; wait \"$child\"; printf 'continued' > after-stop";
 const CANCEL_PAIR: &str = "sleep 300 & child=$!; printf '%s\\n' \"$$\" > cancel-shell.pid; printf '%s\\n' \"$child\" > cancel-child.pid; wait \"$child\"; printf 'continued' > after-cancel";
 
+/// How long a whole turn that runs a real shell may take to reach the screen.
+/// These turns take up to four seconds on a slow disk, too close to the five
+/// that `until` allows.
+const SHELL_TURN_BUDGET: Duration = Duration::from_secs(20);
+
 fn registered_exit_and_timeout_matrix(test: &str, tty: bool) {
     let provider = terminal_acceptance::Provider::new(vec![
         shell_run_reply("outcome-nonzero", NONZERO_PAIR, tty, 5000, None),
@@ -1343,7 +1348,7 @@ fn registered_exit_and_timeout_matrix(test: &str, tty: bool) {
     );
     let workspace = profile.home().join("workspace");
     pty.submit("Run the command that exits with status 37.");
-    pty.until("TROGONAI_REGISTERED_NONZERO_COMPLETE");
+    until_within(&pty, "TROGONAI_REGISTERED_NONZERO_COMPLETE", SHELL_TURN_BUDGET);
     let exited = shell_result(&provider, 1, "outcome-nonzero");
     if tty {
         assert_eq!(exited["backend"], "tty");
@@ -1367,7 +1372,7 @@ fn registered_exit_and_timeout_matrix(test: &str, tty: bool) {
     wait_for_shell_pair_pids(&workspace, "timeout", &pty.master);
     let timeout_pair = recorded_shell_pair(&workspace, "timeout");
     timeout_pair.assert_running();
-    pty.until("TROGONAI_REGISTERED_TIMEOUT_COMPLETE");
+    until_within(&pty, "TROGONAI_REGISTERED_TIMEOUT_COMPLETE", SHELL_TURN_BUDGET);
     let timed_out = shell_result(&provider, 3, "outcome-timeout");
     assert_eq!(timed_out["backend"], exited["backend"]);
     assert_eq!(

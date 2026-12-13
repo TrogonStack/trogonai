@@ -118,10 +118,13 @@ const SKIP_ENV: &str = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS";
 /// value beyond "set."
 const CHILD_MARKER_VAR: &str = "TROGONAI_AGENT_RELEASE_PTY_TEST_CHILD";
 
-/// How long the outer side gives a whole re-exec'd dance before it kills the
-/// shepherd's process group outright, so a hang here fails the test loudly
-/// within a bounded time instead of blocking the suite forever.
+/// How long any one wait on the child may take.
 const CHILD_TIMEOUT: Duration = Duration::from_secs(12);
+/// How long the outer side gives a whole re-exec'd dance, shutdown included,
+/// before it kills the shepherd's process group outright, so a hang fails the
+/// test instead of blocking the suite forever. A slow disk needs far more room
+/// for the whole dance than any single wait does.
+const DEFAULT_WATCHDOG: Duration = Duration::from_secs(30);
 
 const DIAGNOSTICS_ENV: &str = "TROGONAI_AGENT_RELEASE_PTY_DIAGNOSTIC_LOG";
 
@@ -359,7 +362,7 @@ fn spawn_shepherd_with_fixture_socket(
         .iter()
         .find(|(name, _)| *name == "TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS")
         .map(|(_, seconds)| Duration::from_secs(seconds.parse().expect("fixture watchdog is seconds")))
-        .unwrap_or(CHILD_TIMEOUT);
+        .unwrap_or(DEFAULT_WATCHDOG);
     diagnostic("watchdog_armed", (child_pid, watchdog_timeout));
     let watchdog = std::thread::spawn(move || {
         std::thread::sleep(watchdog_timeout);
@@ -980,7 +983,6 @@ fn prompt_terminal(test: &str, profile: &terminal_acceptance::Profile) -> Accept
         &["tui"],
         &[
             ("TROGONAI_AGENT_RELEASE_PTY_ACCEPTANCE_SIZE", "[14,64]"),
-            ("TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS", "30"),
             (
                 "TROGONAI_AGENT_TRACE_LOG",
                 trace.to_str().expect("fixture path is UTF-8"),
@@ -3060,12 +3062,7 @@ fn assert_standalone_terminal_ask_abandonment(test: &str, fixture_mode: &str) {
     ]);
     let profile = terminal_acceptance::Profile::new("ask-abandon", Some(provider.url()), false);
     let wire = configure_mcp_question_fixture_with_mode(&profile, "abandon", fixture_mode);
-    let environment = if fixture_mode == "stdio-abandon-cold-initialize" {
-        &[("TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS", "30")][..]
-    } else {
-        &[]
-    };
-    let (master, mut shepherd) = start_terminal_ask_with_environment(test, &profile, environment);
+    let (master, mut shepherd) = start_terminal_ask(test, &profile);
     let question = read_terminal_ask_prompt(&master, &shepherd, &provider, &wire, |bytes| {
         contains(bytes, b"Pick the wire acceptance colour")
     });
@@ -3255,12 +3252,7 @@ fn assert_native_tui_mcp_form(test: &str, fixture_mode: &str) {
     let provider = mcp_form_provider();
     let profile = terminal_acceptance::Profile::new("tui-form", Some(provider.url()), false);
     let wire = configure_mcp_question_fixture_with_mode(&profile, "form", fixture_mode);
-    let environment = if fixture_mode.ends_with("-cold-initialize") {
-        &[("TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS", "30")][..]
-    } else {
-        &[]
-    };
-    let terminal = AcceptancePty::start_with_environment(test, &profile, &["tui"], environment);
+    let terminal = AcceptancePty::start(test, &profile, &["tui"]);
     terminal.submit("Run the controlled terminal acceptance request.");
     let question = read_terminal_ask_prompt(&terminal.master, &terminal.shepherd, &provider, &wire, |bytes| {
         contains(bytes, b"Pick the wire acceptance colour")
@@ -3326,12 +3318,7 @@ fn assert_native_tui_mcp_abandonment(test: &str, fixture_mode: &str) {
     let wire = profile.home().join("abandon-wire.internal.trogonai.md");
     let fixture = stale_tool_scenarios::fixture();
     std::fs::write(profile.home().join(".trogonai-agent/mcp.json"), serde_json::json!({"mcp":{"wire":{"command":"/usr/bin/python3","args":["-I","-S",fixture,fixture_mode,wire],"required":true}}}).to_string()).unwrap();
-    let environment = if fixture_mode.ends_with("-cold-initialize") {
-        &[("TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS", "30")][..]
-    } else {
-        &[]
-    };
-    let terminal = AcceptancePty::start_with_environment(test, &profile, &["tui"], environment);
+    let terminal = AcceptancePty::start(test, &profile, &["tui"]);
     terminal.submit("Run the controlled terminal acceptance request.");
     let question = read_terminal_ask_prompt(&terminal.master, &terminal.shepherd, &provider, &wire, |bytes| {
         contains(bytes, b"Pick the wire acceptance colour")
