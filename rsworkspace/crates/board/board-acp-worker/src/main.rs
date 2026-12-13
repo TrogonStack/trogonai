@@ -3,11 +3,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use acp_nats::{AcpPrefix, AgentHandler as _, Bridge, Config, NatsConfig};
+use acp_nats::{AcpPrefix, Bridge, Config, NatsConfig};
 use anyhow::{Context, Result, bail, ensure};
-use board_acp_worker::{
-    PermissionPolicy, SandboxRuntime, SandboxSettings, TaskClient, WorkerSettings, initialize_request, stdio_bridge,
-};
+use board_acp_worker::{PermissionPolicy, SandboxRuntime, SandboxSettings, TaskClient, WorkerSettings, stdio_bridge};
 use board_client::BoardClient;
 use clap::{Args as ClapArgs, Parser};
 use tokio_util::sync::CancellationToken;
@@ -51,6 +49,10 @@ struct Args {
     /// serves a prefix under this one.
     #[arg(long, env = acp_nats::ENV_ACP_PREFIX, default_value = acp_nats::DEFAULT_ACP_PREFIX)]
     acp_prefix: String,
+    /// How long to wait at startup for `acp-host` to serve the prefix before
+    /// giving up. Ignored with `--sandbox`.
+    #[arg(long, default_value = "2m", value_parser = humantime::parse_duration)]
+    host_wait: Duration,
     #[command(flatten)]
     sandbox: SandboxArgs,
 }
@@ -180,7 +182,7 @@ async fn main() -> Result<()> {
     let bridge = Arc::new(Bridge::new(nats.clone(), jetstream, SystemClock, &meter, config));
     let client = Arc::new(TaskClient::new(policy));
     let client_task = tokio::spawn(acp_nats::client::run(nats, client.clone(), bridge.clone()));
-    run_shared(&board, bridge, client, client_task, &settings, &stop).await
+    run_shared(&board, bridge, client, client_task, &settings, args.host_wait, &stop).await
 }
 
 /// Run tasks on the agent `acp-host` already serves under the prefix.
@@ -190,12 +192,13 @@ async fn run_shared(
     client: Arc<TaskClient>,
     mut client_task: tokio::task::JoinHandle<()>,
     settings: &WorkerSettings,
+    host_wait: Duration,
     stop: &CancellationToken,
 ) -> Result<()> {
-    let agent = bridge
-        .initialize(initialize_request())
-        .await
-        .context("initialize the agent; is acp-host serving this prefix?")?;
+    let Some(agent) = board_acp_worker::initialize_when_served(bridge.as_ref(), host_wait, stop).await? else {
+        client_task.abort();
+        return Ok(());
+    };
     info!(agent = ?agent.agent_info, "Connected to the agent");
     // Without the client task nobody receives the agent's updates or answers
     // its permission requests, so its end stops the worker: the current task

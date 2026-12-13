@@ -49,6 +49,13 @@ pub(crate) const PROBE_INTERVAL: Duration = Duration::from_millis(250);
 /// Pause between `initialize` attempts while a task's `acp-host` starts.
 pub(crate) const INITIALIZE_RETRY: Duration = Duration::from_secs(1);
 
+/// First pause between `initialize` attempts while the shared `acp-host`
+/// is not serving yet; it doubles up to [`HOST_WAIT_BACKOFF_MAX`].
+pub(crate) const HOST_WAIT_BACKOFF_START: Duration = Duration::from_millis(250);
+
+/// Longest pause between `initialize` attempts while waiting for `acp-host`.
+pub(crate) const HOST_WAIT_BACKOFF_MAX: Duration = Duration::from_secs(5);
+
 /// How long the stdio bridge keeps trying to connect to the agent's endpoint.
 pub(crate) const BRIDGE_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 

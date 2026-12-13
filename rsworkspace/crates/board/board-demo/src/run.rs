@@ -232,8 +232,8 @@ impl Run<'_> {
         )
     }
 
-    /// Start the worker and wait for the task to end, starting the worker
-    /// again while the agent is not serving yet.
+    /// Start the worker, which waits for `acp-host` to serve, and wait for
+    /// the task to end.
     async fn drive(
         &self,
         local: &LocalBoard,
@@ -248,6 +248,7 @@ impl Run<'_> {
         ]);
         seal::check_sealed(&env, &self.dirs.home, &["BOARD_TOKEN"])?;
         let workspace = self.dirs.workspace.display().to_string();
+        let host_wait = humantime::format_duration(self.settings.timeout).to_string();
         let args = [
             "--board",
             board_id,
@@ -259,30 +260,27 @@ impl Run<'_> {
             "30s",
             "--wait",
             "2s",
+            "--host-wait",
+            &host_wait,
         ];
         let program = self.settings.bin_dir.join("board-acp-worker");
         let logs = &self.dirs.logs;
         let deadline = Instant::now() + self.settings.timeout;
-        let mut worker: Option<Running> = None;
-        let mut starts = 0;
+        let mut worker = Running::spawn("worker", &program, &args, &env, logs)?;
         let mut announced = String::new();
         let ended = loop {
             if Instant::now() > deadline {
                 break Err(anyhow::anyhow!(
-                    "the task did not end within {:?} ({starts} worker start(s); see {})",
+                    "the task did not end within {:?} (see {})",
                     self.settings.timeout,
                     logs.join("worker.log").display()
                 ));
             }
-            let exited = match worker.as_mut() {
-                Some(running) => running.child.try_wait()?.is_some(),
-                None => true,
-            };
-            // The worker exits when the agent is not serving yet; start it
-            // again until the deadline, which alone bounds the run.
-            if exited {
-                starts += 1;
-                worker = Some(Running::spawn("worker", &program, &args, &env, logs)?);
+            if let Some(status) = worker.child.try_wait()? {
+                break Err(anyhow::anyhow!(
+                    "the worker exited before the task ended: {status} (see {})",
+                    logs.join("worker.log").display()
+                ));
             }
             // Bound the read by what is left of the budget, so a stalled
             // read still reaches the deadline check and the cleanup below.
@@ -314,12 +312,10 @@ impl Run<'_> {
             }
             tokio::time::sleep(POLL).await;
         };
-        if let Some(worker) = worker {
-            if ended.is_err() {
-                eprintln!("{} log: {}", worker.name, worker.log.display());
-            }
-            worker.stop().await;
+        if ended.is_err() {
+            eprintln!("{} log: {}", worker.name, worker.log.display());
         }
+        worker.stop().await;
         ended
     }
 }
