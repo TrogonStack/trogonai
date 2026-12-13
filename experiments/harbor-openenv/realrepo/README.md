@@ -84,6 +84,10 @@ proxy, so every arm's model traffic is recorded the same way and only the
 proxy holds the upstream key. It allowlists the proxy host for each trial and
 appends one row per trial to `<out>/results.jsonl`; a rerun with the same
 `--out` skips finished trials. See its docstring for the flags.
+`--suite` picks the tasks: this directory (the default) or a registry dataset
+such as `terminal-bench/terminal-bench@5`, with `--only` and `--limit` to pick
+a subset; see [../terminal-bench/README.md](../terminal-bench/README.md). The
+`oracle` and `nop` harnesses run through `bench.py` too and need no model.
 
 `summarize.py <out>/results.jsonl` prints each arm's pass rate and every
 pairwise difference with 95% intervals from a standard error clustered by
@@ -144,6 +148,10 @@ Each `results/<name>/` directory holds the exported `results.jsonl` and a
 `run.json` with the settings that produced it: commit, model, harness
 versions, bench flags, time, trials that were thrown away and why, and
 caveats.
+A `run.json` may also set `"kind": "wiring"` for a run that is not a
+measurement and `"superseded_by": "<run name>"` for one another run replaced;
+`benchdb.py` reads both (see the parent README). A run of another suite adds a
+`dataset` block with the suite's manifest.
 
 | Run | What it is |
 | --- | --- |
