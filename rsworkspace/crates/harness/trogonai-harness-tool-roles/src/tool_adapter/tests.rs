@@ -1175,13 +1175,16 @@ fn a_presented_edit_missing_an_argument_is_refused_in_the_offered_names() {
         arguments(&call),
         serde_json::json!({"path": "note.txt", "old_string": "before"})
     );
-    let refused = edit.validate(&arguments(&call)).expect_err("refused");
-    assert_eq!(refused, "missing required argument `new_text`");
+    assert_eq!(
+        edit.validate(&arguments(&call)),
+        Ok(()),
+        "`edits` can stand in for the pair, so the schema requires neither half"
+    );
 
     let refused = futures_executor::block_on(edit.stage_file_mutation(&call, &native_context(&root), admitted(&call)));
 
     assert!(
-        matches!(&refused, Err(ToolError::InvalidArguments(message)) if message == "missing required argument `new_text`"),
+        matches!(&refused, Err(ToolError::Failed(message)) if message == "edit requires string field \"new_text\""),
         "{refused:?}"
     );
     assert_eq!(
