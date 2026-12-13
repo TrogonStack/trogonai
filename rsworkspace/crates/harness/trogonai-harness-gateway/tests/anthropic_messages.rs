@@ -1311,3 +1311,165 @@ fn each_configured_protocol_reads_only_its_own_saved_turns() {
     );
     assert!(project_configured_replay(Some(&malformed), &[], true, true).is_err());
 }
+
+fn named_tool(name: &str) -> ToolSpec {
+    ToolSpec {
+        name: ToolName::new(name).expect("tool"),
+        description: format!("The {name} tool"),
+        input_schema: json!({"type": "object", "properties": {"command": {"type": "string"}}}),
+        risk: ToolRisk::Reversible,
+        permission_target: Default::default(),
+        permission_category: None,
+    }
+}
+
+fn shell_request(messages: Vec<Message>) -> ProviderRequest {
+    let mut request = request(messages);
+    request.tools = vec![named_tool("shell"), named_tool("shell_session"), read_tool()];
+    request.options.provider.prompt_caching = true;
+    request
+}
+
+fn tool_names(body: &Value) -> Vec<String> {
+    body["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .map(|tool| tool["name"].as_str().expect("name").to_owned())
+        .collect()
+}
+
+#[test]
+fn a_model_with_tool_search_loads_shell_session_only_when_it_searches_for_it() {
+    let script = Script::default().answering(200, text_turn_wire("done"));
+    run(&spec(), &script, shell_request(opening()))
+        .outcome
+        .expect("settles");
+
+    let body = &script.bodies()[0];
+    assert_eq!(
+        tool_names(body),
+        ["tool_search_tool_regex", "shell", "read_file", "shell_session"]
+    );
+    let tools = body["tools"].as_array().expect("tools");
+    assert_eq!(
+        tools[0],
+        json!({"type": "tool_search_tool_regex_20251119", "name": "tool_search_tool_regex"})
+    );
+    for loaded in &tools[..3] {
+        assert!(loaded.get("defer_loading").is_none(), "{loaded}");
+    }
+    assert_eq!(tools[3]["defer_loading"], true);
+    // The breakpoint closes the loaded tools; the API refuses one on a deferred tool.
+    assert_eq!(tools[2]["cache_control"], json!({"type": "ephemeral"}));
+    assert!(tools[3].get("cache_control").is_none());
+    assert_eq!(
+        header(&script.sent()[0], "anthropic-beta").map(|betas| betas.contains("tool")),
+        Some(false)
+    );
+}
+
+#[test]
+fn a_model_without_tool_search_or_a_request_naming_shell_session_sends_it_loaded() {
+    let mut legacy = spec();
+    legacy.model_metadata[0].thinking = ThinkingMode::Omitted;
+    let mut named = shell_request(opening());
+    named.tool_choice = ToolChoice::Named(ToolName::new("shell_session").expect("tool"));
+    for (spec, request) in [(legacy, shell_request(opening())), (spec(), named)] {
+        let script = Script::default().answering(200, text_turn_wire("done"));
+        // Only what was sent matters here: a named call answered with text is refused.
+        let _ = run(&spec, &script, request).outcome;
+
+        let body = &script.bodies()[0];
+        assert_eq!(tool_names(body), ["shell", "shell_session", "read_file"]);
+        assert!(!body["tools"].to_string().contains("defer_loading"));
+    }
+}
+
+/// A turn that searches for `shell_session`, then calls it.
+fn tool_search_turn_wire() -> String {
+    let mut events = vec![
+        message_start(),
+        json!({"type": "content_block_start", "index": 0,
+               "content_block": {"type": "server_tool_use", "id": "srvtoolu_01",
+                                 "name": "tool_search_tool_regex", "input": {}}}),
+        json!({"type": "content_block_delta", "index": 0,
+               "delta": {"type": "input_json_delta", "partial_json": "{\"pattern\":"}}),
+        json!({"type": "content_block_delta", "index": 0,
+               "delta": {"type": "input_json_delta", "partial_json": "\"tty\"}"}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "content_block_start", "index": 1,
+               "content_block": {"type": "tool_search_tool_result", "tool_use_id": "srvtoolu_01",
+                                 "content": {"type": "tool_search_tool_search_result",
+                                             "tool_references": [{"type": "tool_reference",
+                                                                  "tool_name": "shell_session"}]}}}),
+        json!({"type": "content_block_stop", "index": 1}),
+        json!({"type": "content_block_start", "index": 2,
+               "content_block": {"type": "tool_use", "id": "toolu_01", "name": "shell_session",
+                                 "input": {}}}),
+        json!({"type": "content_block_delta", "index": 2,
+               "delta": {"type": "input_json_delta",
+                         "partial_json": "{\"action\":\"run\",\"command\":\"python3\",\"tty\":true}"}}),
+        json!({"type": "content_block_stop", "index": 2}),
+    ];
+    events.extend(stop("tool_use"));
+    sse(&events)
+}
+
+#[test]
+fn a_tool_search_settles_on_the_call_it_found_and_goes_back_with_the_turn() {
+    let spec = spec();
+    let script = Script::default()
+        .answering(200, tool_search_turn_wire())
+        .answering(200, text_turn_wire("started"))
+        .answering(200, text_turn_wire("started"));
+    let first = run(&spec, &script, shell_request(opening()));
+    // The search ran on the API: nothing here streams or runs it.
+    assert_eq!(
+        first.events[0],
+        StreamEvent::ToolCallStarted {
+            id: ToolCallId::new("toolu_01").expect("id"),
+            name: ToolName::new("shell_session").expect("tool"),
+        }
+    );
+    let first = first.outcome.expect("first turn");
+    assert_eq!(first.tool_calls.len(), 1);
+    assert_eq!(first.tool_calls[0].name.as_str(), "shell_session");
+
+    let mut history = after_tool_turn(&spec, &first);
+    history[3] = Message::tool_result(
+        ToolCallId::new("toolu_01").expect("id"),
+        ToolName::new("shell_session").expect("tool"),
+        ">>>",
+        ToolStatus::Success,
+    );
+    run(&spec, &script, shell_request(history.clone()))
+        .outcome
+        .expect("second turn");
+    assert_eq!(
+        script.bodies()[1]["messages"][1],
+        json!({"role": "assistant", "content": [
+            {"type": "server_tool_use", "id": "srvtoolu_01", "name": "tool_search_tool_regex",
+             "input": {"pattern": "tty"}},
+            {"type": "tool_search_tool_result", "tool_use_id": "srvtoolu_01",
+             "content": {"type": "tool_search_tool_search_result",
+                         "tool_references": [{"type": "tool_reference", "tool_name": "shell_session"}]}},
+            {"type": "tool_use", "id": "toolu_01", "name": "shell_session",
+             "input": {"action": "run", "command": "python3", "tty": true}},
+        ]})
+    );
+
+    // A model that cannot search is not sent the search it never declared.
+    let mut legacy = spec.clone();
+    legacy.model_metadata[0].thinking = ThinkingMode::Omitted;
+    run(&legacy, &script, shell_request(history))
+        .outcome
+        .expect("third turn");
+    assert_eq!(
+        script.bodies()[2]["messages"][1],
+        json!({"role": "assistant", "content": [
+            {"type": "tool_use", "id": "toolu_01", "name": "shell_session",
+             "input": {"action": "run", "command": "python3", "tty": true}},
+        ]})
+    );
+}
