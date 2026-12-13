@@ -13,6 +13,10 @@ pub(crate) const STDIO_BRIDGE_FLAG: &str = "--stdio-to-tcp";
 /// The task label naming the commit a sandboxed task's checkout starts at.
 pub(crate) const SHA_LABEL: &str = "sha";
 
+/// Each task's sandbox lease is named this followed by the task's id, so the
+/// task's next claim finds a sandbox a lost claim left running.
+pub(crate) const LEASE_NAME_PREFIX: &str = "board-task-";
+
 /// Where a subprocess sandbox mounts the lease's workspace; the agent's
 /// session works there.
 pub(crate) const SANDBOX_WORKSPACE: &str = "/workspace";

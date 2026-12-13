@@ -78,3 +78,27 @@ async fn retry_initialize_returns_none_on_stop() {
 
     assert!(initialized.is_none());
 }
+
+fn replayed(user: &str, agent: &str) -> TurnText {
+    TurnText {
+        user: user.to_owned(),
+        agent: agent.to_owned(),
+    }
+}
+
+#[test]
+fn a_replayed_turn_for_the_same_prompt_is_the_tasks_answer() {
+    assert_eq!(
+        resumed_answer(replayed("Check the guide\n", "It has one."), "Check the guide"),
+        "It has one."
+    );
+}
+
+#[test]
+fn a_replayed_turn_for_another_prompt_is_not_the_tasks_answer() {
+    assert_eq!(
+        resumed_answer(replayed("An older prompt", "An older answer."), "Check the guide"),
+        ""
+    );
+    assert_eq!(resumed_answer(TurnText::default(), "Check the guide"), "");
+}

@@ -41,9 +41,21 @@ impl PermissionPolicy {
 /// in each open session, to post as the task's result, and answers
 /// permission requests by policy. Text for a session that is not open, such
 /// as one already taken after a cancel, is dropped.
+///
+/// A user message starts a new turn: the text kept is only the agent's since
+/// the last one, so the history a `session/load` replays leaves the last
+/// turn's prompt and answer (see [`TaskClient::take_turn`]).
 pub struct TaskClient {
     policy: PermissionPolicy,
-    texts: Mutex<HashMap<String, String>>,
+    texts: Mutex<HashMap<String, TurnText>>,
+}
+
+/// The text of a session's latest turn: the user's message and the agent's
+/// answer to it so far.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct TurnText {
+    pub(crate) user: String,
+    pub(crate) agent: String,
 }
 
 impl TaskClient {
@@ -59,11 +71,18 @@ impl TaskClient {
         self.texts
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(session.to_owned(), String::new());
+            .insert(session.to_owned(), TurnText::default());
     }
 
-    /// The text the agent wrote in `session`, which is then closed.
+    /// The text the agent wrote in `session` since the last user message,
+    /// which is then closed.
     pub fn take_text(&self, session: &str) -> String {
+        self.take_turn(session).agent
+    }
+
+    /// The last turn's user message and the agent's text since, after which
+    /// `session` is closed.
+    pub(crate) fn take_turn(&self, session: &str) -> TurnText {
         self.texts
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -84,13 +103,26 @@ impl ClientHandler for TaskClient {
     }
 
     async fn session_notification(&self, args: SessionNotification) -> agent_client_protocol::Result<()> {
-        if let SessionUpdate::AgentMessageChunk(chunk) = args.update
-            && let ContentBlock::Text(text) = chunk.content
-        {
-            let mut texts = self.texts.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(buffer) = texts.get_mut(&*args.session_id.0) {
-                buffer.push_str(&text.text);
+        let (from_user, chunk) = match args.update {
+            SessionUpdate::UserMessageChunk(chunk) => (true, chunk),
+            SessionUpdate::AgentMessageChunk(chunk) => (false, chunk),
+            _ => return Ok(()),
+        };
+        let ContentBlock::Text(text) = chunk.content else {
+            return Ok(());
+        };
+        let mut texts = self.texts.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(turn) = texts.get_mut(&*args.session_id.0) else {
+            return Ok(());
+        };
+        if from_user {
+            // The first user chunk after the agent spoke starts a new turn.
+            if !turn.agent.is_empty() {
+                *turn = TurnText::default();
             }
+            turn.user.push_str(&text.text);
+        } else {
+            turn.agent.push_str(&text.text);
         }
         Ok(())
     }
