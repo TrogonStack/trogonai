@@ -1897,7 +1897,27 @@ class CoroutineEngine:
         if child_id is not None:
             child = await _promise_get(self._network, child_id)
             if child is not None and child.is_rejected:
-                return CompensationFailureInput(childId=child_id, value=child.value)
+                if not getattr(self._codec, "protected", False):
+                    return CompensationFailureInput(childId=child_id, value=child.value)
+                if not is_lifecycle_settlement(child.state, child.value):
+                    decoded = self._codec.decode(
+                        child.value,
+                        promise_id=child_id,
+                        field="value",
+                        outcome="rejected",
+                    )
+                    return CompensationFailureInput(
+                        childId=child_id,
+                        value=failure_with_context(
+                            self._codec,
+                            decoded,
+                            error_kind=(child.value.headers or {}).get(
+                                ERROR_HEADER, "application"
+                            ),
+                            promise_id=effect.run_id,
+                            field="value",
+                        ),
+                    )
         failure = effect.failure
         if getattr(self._codec, "protected", False):
             if isinstance(failure, dict) and set(failure).issubset({"data", "headers"}):
@@ -1911,7 +1931,7 @@ class CoroutineEngine:
                 self._codec,
                 failure,
                 error_kind="application",
-                promise_id=child_id or effect.run_id,
+                promise_id=effect.run_id,
                 field="value",
             )
         elif isinstance(failure, BaseException):
@@ -2348,7 +2368,7 @@ class CoroutineEngine:
                 original = result.record.original_failure
                 self._codec.decode(
                     original.value,
-                    promise_id=original.child_id or effect.run_id,
+                    promise_id=effect.run_id,
                     field="value",
                     outcome="rejected",
                 )

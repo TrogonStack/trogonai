@@ -213,6 +213,15 @@ classify the action. It reports the read failure the way every protected read
 does, so a missing key never turns an unknown effect into a failed action that
 may run again.
 
+In a protected origin, `originalFailure.value` is sealed for the root promise
+id because the root stores it. `childId` is operator metadata and never selects
+the authentication id. When the source is the failed child's stored rejected
+Value, the worker authenticates and decodes it under the child id first, then
+re-seals it for the root id with the same `workflow:error` kind. A child Value
+that fails authentication is not re-sealed. A child that timed out or was
+canceled has no stored Value to decode, so the worker seals the root's own
+failure for the root id with `workflow:error` set to `application`.
+
 Compensation evidence that an SDK reports to the engine, and evidence that an
 operator records with a resolution, are clear operator metadata. The engine
 stores them in the compensation record and returns them from inspection in

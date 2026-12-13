@@ -21,13 +21,9 @@ from durable_nats_sdk.codec import (
     is_lifecycle_settlement,
 )
 from durable_nats_sdk.durable import CoroutineEngine, _make_envelope, _promise_get
-from durable_nats_sdk.errors import (
-    AuthenticationFailed,
-    NondeterminismError,
-    ProtectionError,
-)
+from durable_nats_sdk.errors import NondeterminismError, ProtectionError
 from durable_nats_sdk.journal import FN_TAG, TARGET_TAG
-from durable_nats_sdk.network import Network, ServerError
+from durable_nats_sdk.network import Network
 from durable_nats_sdk.protection import PayloadProtection, canonical_encode
 from durable_nats_sdk.report import (
     Completed,
@@ -262,48 +258,14 @@ async def replay(
     if root is None:
         raise LookupError(f"promise not found: {root_id}")
 
-    async def root_value_promise_id() -> str:
-        if not getattr(codec, "protected", False):
-            return root_id
-        try:
-            response = await guarded.send(
-                _make_envelope("compensation.get", {"id": root_id})
-            )
-        except ServerError as exc:
-            if exc.status == 404:
-                return root_id
-            raise
-        record = response.data.get("compensation")
-        if not isinstance(record, Mapping):
-            return root_id
-        original_failure = record.get("originalFailure")
-        if not isinstance(original_failure, Mapping):
-            return root_id
-        child_id = original_failure.get("childId")
-        return child_id if isinstance(child_id, str) and child_id else root_id
-
     async def decode_root_value(outcome: str) -> Any:
-        try:
-            return decode_with_context(
-                codec,
-                root.value,
-                promise_id=root.id,
-                field="value",
-                outcome=outcome,
-            )
-        except AuthenticationFailed:
-            if not getattr(codec, "protected", False):
-                raise
-            promise_id = await root_value_promise_id()
-            if promise_id == root.id:
-                raise
-            return decode_with_context(
-                codec,
-                root.value,
-                promise_id=promise_id,
-                field="value",
-                outcome=outcome,
-            )
+        return decode_with_context(
+            codec,
+            root.value,
+            promise_id=root.id,
+            field="value",
+            outcome=outcome,
+        )
 
     try:
         codec.validate_tags(root.tags)
