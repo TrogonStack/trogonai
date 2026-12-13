@@ -85,6 +85,12 @@ decodes the empty Value as application data. A settled application
 value. A protected reader must not treat clear empty data as an application
 value.
 
+The lifecycle-marker rule applies on every read path, including child calls,
+race branches, external waits, sleep, and replay recording. An omitted
+optional value that means application `null` is encrypted as `null`; it is not
+an empty Value. A rejected sleep is a failure, not a successful timer. Only a
+resolved timer with the empty marker completes a sleep.
+
 An SDK in an origin that is not configured as protected must refuse to return
 a protected Value as though it were a clear application value. It returns
 `UnsupportedEnvelope` and asks for protected-origin configuration.
@@ -346,7 +352,10 @@ cross-alias reconciliation.
 An alias matches `[A-Za-z0-9][A-Za-z0-9._~-]{0,63}`. It is opaque and must not
 encode a customer, environment, key version meaning, or secret. Aliases are
 unique within an origin's keyring. An alias is permanently bound to its key
-pair; reusing it with different key bytes is a configuration error.
+pair; reusing it with different key bytes is a configuration error. Validated
+configuration exposes read-only `keys` and `origins` mappings. A caller must
+not replace a key entry under an existing alias. Rotation replaces the whole
+configuration.
 
 A keyring entry has this logical shape:
 
@@ -408,7 +417,11 @@ formatting.
 
 Decoders reject unknown tags, truncated values, trailing bytes, duplicate
 keys, and non-canonical object-key order. This makes the encoding suitable for
-both exact ciphertext comparison and keyed equality checks.
+both exact ciphertext comparison and keyed equality checks. Canonical
+encoding is also the equality rule for protected replay results: `true` and
+`1` differ, while `1` and `1.0` are equal. Encoders and decoders translate
+recursion failures to `UnsupportedEnvelope` with reason `invalid_plaintext`.
+Acyclic values keep their normal behavior.
 
 Envelope version 1 and fingerprint version 1 both bind this encoding. A change
 to tag values, field order, number normalization, or key sorting requires a
@@ -478,8 +491,13 @@ encoding as a result. Its logical value has this shape:
 
 `name` and `message` are required strings. `cause` is optional and may be a
 nested failure object or another JSON value. `detail` is optional arbitrary
-JSON. The only clear failure classification is `workflow:error` from this
-allowlist:
+JSON. A rejected Value must decrypt to an object with string `name` and
+`message` fields. A writer refuses any other rejected value, and a reader
+checks the shape after authentication. Resolved values remain arbitrary. If
+extracting a failure's `name`, `message`, `cause`, or `stack` raises, the SDK
+reports `UnsupportedEnvelope` with reason `invalid_plaintext` instead of the
+raw exception. The only clear failure classification is `workflow:error` from
+this allowlist:
 
 ```text
 application
@@ -512,8 +530,9 @@ object. The field never appears in clear headers, logs, traces, inspection
 summaries, or error messages. When stack capture is off, an SDK removes any
 `stack` field from a caller-supplied failure object and its nested causes
 before sealing. An error message built from a protected failure uses only its
-`name` and `message`. Raw decoder, decryptor, and JSON parser
-exceptions are never encoded as failure values.
+`name` and `message`. Race rejection messages follow the same rule, while
+the structured reason remains available separately. Raw decoder, decryptor,
+and JSON parser exceptions are never encoded as failure values.
 
 ## Protected-origin configuration
 
@@ -558,6 +577,12 @@ alias with a missing or wrong-length key, equal encryption and fingerprint
 keys, an unknown current alias, a current entry marked read-only, or any
 other writable entry. Key bytes must never appear in debug formatting,
 errors, logs, traces, or serialized configuration.
+
+When a client is constructed with an existing transport that exposes a
+routing origin, protection uses that same origin. If the known transport
+origin differs from the configured protection origin, construction fails
+before any protected write. A transport with no exposed origin keeps the
+configured origin.
 
 The configuration is required on every reader. A worker with only the new key
 must return `KeyNotFound` for an old Value and park the run. Adding the old
@@ -695,7 +720,12 @@ not decrypt it. They must not base64-decode it into a human-readable summary.
 In-process typed replay remains available to an authorized caller. It uses the
 configured keyring, compares typed values in memory, and returns typed results
 to that caller. Its serialized report is redacted unless the caller uses the
-reveal operation.
+reveal operation. A protected replay report keeps typed values available in
+process, but its default string and exported forms replace decrypted results,
+failure text, and child failure stacks with a redacted marker. Clear reports
+stay unchanged. Live execution and replay return the same logical value: a
+live inline child returns the decoded retained settlement, not the original
+in-memory object.
 
 Reveal is a separate, explicitly authorized and audited operation. It is not a
 formatting flag that silently enables decryption everywhere. An audit record

@@ -16,7 +16,11 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from typing import Any
 
-from durable_nats_sdk.errors import KeyNotFound, UnsupportedEnvelope
+from durable_nats_sdk.errors import (
+    KeyNotFound,
+    ProtectionError,
+    UnsupportedEnvelope,
+)
 from durable_nats_sdk.protection import (
     _aesgcm_class,
     ERROR_KINDS,
@@ -42,6 +46,31 @@ from durable_nats_sdk.protection import (
 from durable_nats_sdk.wire import Value
 
 NO_VALUE = object()
+
+LIFECYCLE_STATES = frozenset({"rejected_timedout", "rejected_canceled"})
+
+
+def is_empty_value(value: Value | None) -> bool:
+    """Return whether a Value is the protocol's empty marker."""
+    return isinstance(value, Value) and value.data is None and not value.headers
+
+
+def is_lifecycle_settlement(state: str, value: Value | None) -> bool:
+    """Return whether a settlement is an engine lifecycle outcome.
+
+    Engine timeout and cancellation settlements carry an empty Value. They
+    are lifecycle outcomes, not application failures, and must never be
+    decoded as protected payloads.
+    """
+    return state in LIFECYCLE_STATES and is_empty_value(value)
+
+
+def _has_failure_shape(value: Any) -> bool:
+    return (
+        isinstance(value, Mapping)
+        and isinstance(value.get("name"), str)
+        and isinstance(value.get("message"), str)
+    )
 
 
 def _b64_encode(raw: bytes) -> str:
@@ -378,9 +407,17 @@ class ProtectedCodec(Codec):
         extra = self._write_headers(
             headers, field=field, outcome=outcome, alias=alias
         )
+        if outcome == "rejected" and not _has_failure_shape(value):
+            raise UnsupportedEnvelope(
+                "invalid_plaintext",
+                alias=alias,
+                origin=origin,
+                field=field,
+                promise_id=promise_id,
+            )
         try:
             plaintext = canonical_encode(value)
-        except (TypeError, ValueError, OverflowError):
+        except (TypeError, ValueError, OverflowError, RecursionError):
             raise UnsupportedEnvelope(
                 "invalid_plaintext",
                 alias=alias,
@@ -434,8 +471,14 @@ class ProtectedCodec(Codec):
             signal_binding=signal_binding,
         )
         try:
-            return canonical_decode(opened.plaintext)
-        except (TypeError, ValueError, UnicodeDecodeError, OverflowError):
+            decoded = canonical_decode(opened.plaintext)
+        except (
+            TypeError,
+            ValueError,
+            UnicodeDecodeError,
+            OverflowError,
+            RecursionError,
+        ):
             raise UnsupportedEnvelope(
                 "invalid_plaintext",
                 alias=opened.alias,
@@ -443,6 +486,15 @@ class ProtectedCodec(Codec):
                 field=field,
                 promise_id=promise_id,
             ) from None
+        if outcome == "rejected" and not _has_failure_shape(decoded):
+            raise UnsupportedEnvelope(
+                "invalid_plaintext",
+                alias=opened.alias,
+                origin=origin,
+                field=field,
+                promise_id=promise_id,
+            )
+        return decoded
 
     def encode_failure(
         self,
@@ -461,7 +513,17 @@ class ProtectedCodec(Codec):
                 field=field,
                 promise_id=promise_id,
             )
-        logical = self._failure_object(failure)
+        try:
+            logical = self._failure_object(failure)
+        except ProtectionError:
+            raise
+        except Exception:  # noqa: BLE001
+            raise UnsupportedEnvelope(
+                "invalid_plaintext",
+                origin=origin,
+                field=field,
+                promise_id=promise_id,
+            ) from None
         return self.encode(
             logical,
             promise_id=promise_id,
@@ -472,7 +534,14 @@ class ProtectedCodec(Codec):
         )
 
     def failure_object(self, failure: Any) -> dict[str, Any]:
-        return self._failure_object(failure)
+        try:
+            return self._failure_object(failure)
+        except ProtectionError:
+            raise
+        except Exception:  # noqa: BLE001
+            raise UnsupportedEnvelope(
+                "invalid_plaintext", origin=self._origin
+            ) from None
 
     def _failure_object(
         self, failure: Any, seen: set[int] | None = None

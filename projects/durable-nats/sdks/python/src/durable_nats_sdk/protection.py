@@ -11,6 +11,7 @@ import re
 import struct
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -402,7 +403,7 @@ class OriginProtection:
         writable = [alias for alias, entry in normalized.items() if not entry.read_only]
         if writable != [self.current]:
             raise ValueError("exactly one current writable key is required")
-        object.__setattr__(self, "keys", dict(normalized))
+        object.__setattr__(self, "keys", MappingProxyType(dict(normalized)))
 
     def __repr__(self) -> str:
         aliases = ", ".join(sorted(self.keys))
@@ -451,7 +452,7 @@ class PayloadProtection:
             normalized[origin] = protection
         if not isinstance(self.failure_stacks, bool):
             raise ValueError("failureStacks must be a boolean")
-        object.__setattr__(self, "origins", dict(normalized))
+        object.__setattr__(self, "origins", MappingProxyType(dict(normalized)))
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "PayloadProtection":
@@ -942,7 +943,7 @@ def fingerprint_value(
     """Compute the keyed fingerprint for a logical argument value."""
     try:
         canonical = canonical_encode(arguments)
-    except (TypeError, ValueError, OverflowError):
+    except (TypeError, ValueError, OverflowError, RecursionError):
         raise UnsupportedEnvelope(
             "invalid_plaintext", alias=alias, origin=origin
         ) from None

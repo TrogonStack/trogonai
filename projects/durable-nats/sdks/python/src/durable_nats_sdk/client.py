@@ -27,6 +27,7 @@ from durable_nats_sdk.codec import (
     decode_with_context,
     encode_with_context,
     failure_with_context,
+    is_lifecycle_settlement,
     protected_failure_summary,
 )
 from durable_nats_sdk.cancellation import Cancellations
@@ -111,6 +112,19 @@ def _codec_for(
     if protection is None:
         return JsonCodec()
     return ProtectedCodec(origin, protection)
+
+
+def _transport_origin(network: Network) -> str | None:
+    """Return the routing origin exposed by a known transport wrapper."""
+    current: Any = network
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        origin = getattr(current, "_origin", None)
+        if isinstance(origin, str):
+            return origin
+        current = getattr(current, "_inner", None)
+    return None
 
 
 def _make_envelope(kind: str, data: dict[str, Any]) -> Envelope:
@@ -445,11 +459,7 @@ def _decode_promise_result(promise: DurablePromise, codec: Codec) -> Any:
             field="value",
             outcome="resolved",
         )
-    if (
-        promise.state in ("rejected_timedout", "rejected_canceled")
-        and promise.value.data is None
-        and not promise.value.headers
-    ):
+    if is_lifecycle_settlement(promise.state, promise.value):
         raise ValueError("promise rejected: None")
     if getattr(codec, "protected", False):
         reason = decode_with_context(
@@ -485,14 +495,7 @@ def _encode_optional(
     outcome: str | None = None,
 ) -> Value:
     if value is NO_VALUE:
-        if (
-            getattr(codec, "protected", False)
-            and field == "value"
-            and outcome == "resolved"
-        ):
-            value = None
-        else:
-            return Value()
+        value = None
     if value is None and not getattr(codec, "protected", False):
         return Value()
     return encode_with_context(
@@ -718,6 +721,13 @@ class Client:
         self._origin = group
         self._payload_protection = _coerce_protection(payload_protection)
         self._codec = _codec_for(self._origin, self._payload_protection)
+        if self._payload_protection is not None:
+            transport_origin = _transport_origin(network)
+            if transport_origin is not None and transport_origin != self._origin:
+                raise ValueError(
+                    f"payload protection origin {self._origin!r} does not "
+                    f"match transport origin {transport_origin!r}"
+                )
         self.promises = Promises(network, self._codec)
         self.schedules = Schedules(network, self._codec)
         self.signals = Signals(network, self._codec)

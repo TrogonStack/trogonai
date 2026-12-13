@@ -578,9 +578,11 @@ class RaceRejectedError(Exception):
         reason: object,
         state: str,
         settlement_seq: int,
+        summary: str | None = None,
     ) -> None:
+        rendered = repr(reason) if summary is None else summary
         super().__init__(
-            f"race branch {index} ({promise_id}) settled {state}: {reason!r}"
+            f"race branch {index} ({promise_id}) settled {state}: {rendered}"
         )
         self.index = index
         self.promise_id = promise_id

@@ -18,12 +18,13 @@ from durable_nats_sdk.codec import (
     JsonCodec,
     ProtectedCodec,
     decode_with_context,
+    is_lifecycle_settlement,
 )
 from durable_nats_sdk.durable import CoroutineEngine, _make_envelope, _promise_get
 from durable_nats_sdk.errors import NondeterminismError, ProtectionError
 from durable_nats_sdk.journal import FN_TAG, TARGET_TAG
 from durable_nats_sdk.network import Network
-from durable_nats_sdk.protection import PayloadProtection
+from durable_nats_sdk.protection import PayloadProtection, canonical_encode
 from durable_nats_sdk.report import (
     Completed,
     Corrupt,
@@ -196,6 +197,12 @@ def _without_stack_fields(value: Any) -> Any:
     return value
 
 
+def _matches_stored_result(codec: Codec, stored: Any, value: Any) -> bool:
+    if getattr(codec, "protected", False):
+        return canonical_encode(stored) == canonical_encode(value)
+    return stored == value
+
+
 def _matches_stored_failure(codec: Codec, error: BaseException, stored: Any) -> bool:
     if not getattr(codec, "protected", False):
         return str(error) == stored
@@ -232,7 +239,12 @@ async def replay(
             codec, root.param, promise_id=root.id, field="param"
         )
     except Exception as err:
-        return ReplayReport(root_id=root_id, calls=(), outcome=Corrupt(str(err)))
+        return ReplayReport(
+            root_id=root_id,
+            calls=(),
+            outcome=Corrupt(str(err)),
+            protected=codec.protected,
+        )
     fn, args, kwargs = _resolve_root_fn(root, param, registry)
 
     recorder = ReplayRecorder()
@@ -256,7 +268,9 @@ async def replay(
     except ProtectionError as err:
         outcome = Corrupt(str(err))
     except Exception as err:
-        if root.is_rejected:
+        if root.is_rejected and not is_lifecycle_settlement(
+            root.state, root.value
+        ):
             try:
                 stored = decode_with_context(
                     codec,
@@ -266,37 +280,45 @@ async def replay(
                     outcome="rejected",
                 )
             except Exception as decode_err:
-                outcome = Corrupt(str(decode_err))
-                return ReplayReport(root_id=root_id, calls=tuple(recorder.calls), outcome=outcome)
+                return ReplayReport(
+                    root_id=root_id,
+                    calls=tuple(recorder.calls),
+                    outcome=Corrupt(str(decode_err)),
+                    protected=codec.protected,
+                )
+            outcome = Failed(
+                str(err), _matches_stored_failure(codec, err, stored)
+            )
         else:
-            stored = None
-        outcome = Failed(
-            str(err),
-            _matches_stored_failure(codec, err, stored)
-            if root.is_rejected
-            else None,
-        )
+            outcome = Failed(str(err))
     else:
         if root.is_resolved:
             try:
-                matches = decode_with_context(
+                stored = decode_with_context(
                     codec,
                     root.value,
                     promise_id=root.id,
                     field="value",
                     outcome="resolved",
-                ) == value
+                )
+                matches = _matches_stored_result(codec, stored, value)
             except Exception as decode_err:
                 return ReplayReport(
                     root_id=root_id,
                     calls=tuple(recorder.calls),
                     outcome=Corrupt(str(decode_err)),
+                    protected=codec.protected,
                 )
         else:
             matches = None
         outcome = Completed(value, matches)
 
-    return ReplayReport(root_id=root_id, calls=tuple(recorder.calls), outcome=outcome)
+    return ReplayReport(
+        root_id=root_id,
+        calls=tuple(recorder.calls),
+        outcome=outcome,
+        protected=codec.protected,
+    )
 
 
 _CHILD_ID = re.compile(r".+/\d+$")
@@ -409,4 +431,5 @@ async def replay_pending(
         counts=counts,
         truncated=truncated,
         inventory_uncertain=inventory_uncertain,
+        protected=payload_protection is not None,
     )

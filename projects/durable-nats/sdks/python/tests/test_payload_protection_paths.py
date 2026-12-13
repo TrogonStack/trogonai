@@ -672,8 +672,18 @@ async def test_client_created_param_opens_with_param_field() -> None:
         assert report.outcome.value == {"echo": SENTINEL}
 
 
+class _ScheduleRequestSpy(LocalNetwork):
+    def __init__(self) -> None:
+        super().__init__()
+        self.requests: list[str] = []
+
+    async def send(self, envelope: Any) -> Any:
+        self.requests.append(envelope.kind)
+        return await super().send(envelope)
+
+
 async def test_protected_schedule_create_is_refused_before_write() -> None:
-    network = LocalNetwork()
+    network = _ScheduleRequestSpy()
     codec = _codec()
     before = len(network._promises)
 
@@ -687,6 +697,7 @@ async def test_protected_schedule_create_is_refused_before_write() -> None:
 
     assert caught.value.reason == "schedule_binding_unsupported"
     assert len(network._promises) == before
+    assert "schedule.create" not in network.requests
 
 
 async def test_protected_tags_reject_unkeyed_argument_digests() -> None:

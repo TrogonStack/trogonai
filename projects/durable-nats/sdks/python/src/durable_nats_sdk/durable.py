@@ -56,6 +56,8 @@ from durable_nats_sdk.codec import (
     decode_with_context,
     encode_with_context,
     failure_with_context,
+    is_empty_value,
+    is_lifecycle_settlement,
     protected_failure_summary,
 )
 from durable_nats_sdk.context import Context
@@ -725,6 +727,8 @@ class CoroutineEngine:
     def _settled_value(self, promise: DurablePromise) -> Any:
         if promise.is_resolved:
             return self._decode_promise_value(promise, outcome="resolved")
+        if is_lifecycle_settlement(promise.state, promise.value):
+            raise ValueError("child promise rejected: None")
         protected = getattr(self._codec, "protected", False)
         if protected:
             reason = self._decode_promise_value(promise, outcome="rejected")
@@ -746,6 +750,8 @@ class CoroutineEngine:
         state = OutcomeState.RESOLVED if promise.is_resolved else OutcomeState.REJECTED
         if not decode_value:
             return StoredOutcome(state)
+        if is_lifecycle_settlement(promise.state, promise.value):
+            return StoredOutcome(state, None)
         return StoredOutcome(
             state,
             self._decode_promise_value(
@@ -1265,12 +1271,23 @@ class CoroutineEngine:
             raise EffectInterruptedError(promise.id)
         if promise.settlement_seq is None:
             raise RaceSettlementOrderError(promise.id)
+        if is_lifecycle_settlement(promise.state, promise.value):
+            reason = None
+            summary = None
+        else:
+            reason = self._decode_promise_value(promise, outcome="rejected")
+            summary = (
+                protected_failure_summary(reason)
+                if getattr(self._codec, "protected", False)
+                else None
+            )
         raise RaceRejectedError(
             index=index,
             promise_id=promise.id,
-            reason=self._decode_promise_value(promise, outcome="rejected"),
+            reason=reason,
             state=promise.state,
             settlement_seq=promise.settlement_seq,
+            summary=summary,
         )
 
     def _race_outcome(
@@ -1285,6 +1302,8 @@ class CoroutineEngine:
         branch_value = (
             None
             if isinstance(branch, SleepEffect)
+            and winner.is_resolved
+            and is_empty_value(winner.value)
             else self._race_branch_value(winner, winner_index)
         )
         if effect.timed_wait:
@@ -1608,7 +1627,15 @@ class CoroutineEngine:
         try:
             result = await child_engine.run_unless_aborted(fn, effect.args, effect.kwargs)
             self._cancellation.raise_if_canceled(child_id)
-            await _settle_promise(self._network, self._codec, child_id, "resolved", result)
+            retained = await _settle_promise(
+                self._network, self._codec, child_id, "resolved", result
+            )
+            if (
+                getattr(self._codec, "protected", False)
+                and retained is not None
+                and retained.is_settled
+            ):
+                return self._settled_value(retained)
             return result
         except _ATTEMPT_ENDING:
             raise
@@ -1681,8 +1708,10 @@ class CoroutineEngine:
             )
             self._check_identity(stored, identity)
 
-        await self._wait_for_settlement(child_id)
-        return None
+        settled = await self._wait_for_settlement(child_id)
+        if settled.is_resolved and is_empty_value(settled.value):
+            return
+        self._settled_value(settled)
 
     async def _dispatch_detached(
         self,
@@ -1812,21 +1841,16 @@ class CoroutineEngine:
 
     async def _poll_until_settled(self, promise_id: str) -> Any:
         """Poll until a promise is settled, then return its value."""
-        await self._wait_for_settlement(promise_id)
-        promise = await _promise_get(self._network, promise_id)
-        if promise is None:
-            raise StoreUnavailableError(
-                f"settled promise disappeared: {promise_id}"
-            )
+        promise = await self._wait_for_settlement(promise_id)
         return self._settled_value(promise)
 
-    async def _wait_for_settlement(self, promise_id: str) -> None:
+    async def _wait_for_settlement(self, promise_id: str) -> DurablePromise:
         delay = 0.1
         max_delay = 4.0
         while True:
             p = await _promise_get(self._network, promise_id)
             if p is not None and p.is_settled:
-                return
+                return p
             await self._network.wait_for_promise(promise_id, delay)
             delay = min(delay * 2, max_delay)
 
