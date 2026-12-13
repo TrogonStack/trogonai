@@ -17,8 +17,9 @@ use trogonai_harness_host::claim_guard::{ClaimWait, GuardError, retain_current};
 use trogonai_harness_host::handoff::{HandoffError, HandoffStore, WorkerClaim};
 
 use trogonai_harness_contracts::{
-    AdmittedToolInvocation, DenialReason, FileMutationTool, PermissionDecision, PermissionDenied, PermissionGate,
-    PermissionMode, ReadTracker, Tool, ToolContext, ToolError, ToolObservations, ToolOutcome, ToolSpec,
+    AdmittedToolInvocation, DenialReason, FileMutationTool, FileRead, PermissionDecision, PermissionDenied,
+    PermissionGate, PermissionMode, ReadCoverage, ReadRecord, ReadTracker, Tool, ToolContext, ToolError,
+    ToolObservations, ToolOutcome, ToolSpec,
 };
 use trogonai_harness_types::{
     DurableToolText, ToolCall, ToolCallId, ToolImage, ToolOutputFragment, ToolReadEvidence, ToolResultMemory,
@@ -32,8 +33,9 @@ use trogonai_harness_host::trace_event;
 use trogonai_harness_permissions::WEB_SEARCH_PERMISSION;
 use trogonai_harness_text::mask_secrets;
 
+use crate::clamp_policy::{OutputShape, narrowed_coverage};
 use crate::limits::OutputLimit;
-use crate::model_output::ModelOutput;
+use crate::model_output::{ModelOutput, shaped};
 use crate::registry::Registry;
 
 mod constants;
@@ -664,9 +666,6 @@ impl Dispatcher {
         };
         let result = match outcome {
             Ok(outcome) => {
-                if !outcome.is_error {
-                    self.remember_read(&outcome);
-                }
                 let ToolOutcome {
                     content,
                     durable_text,
@@ -674,16 +673,35 @@ impl Dispatcher {
                     output_fragments,
                     is_error,
                     touched_paths,
-                    coverage,
+                    mut coverage,
                     read,
                     observations,
                     artifacts,
                 } = outcome;
                 let durable_text = durable_text.or_else(|| truncated_text(&content, self.limit));
-                let (content, output_fragments) = retain_output_fragments(content, output_fragments, self.limit);
-                let mut output = ModelOutput::prepare(name, &content, self.limit);
+                // The tool's own shape sees the whole result, before the
+                // fragment budget trims its end and adds a notice of its own.
+                let raw_bytes = content.len();
+                let shaped = shaped(&content, self.registry.output_shape(name));
+                let was_shaped = shaped.is_some();
+                let (content, output_fragments) =
+                    retain_output_fragments(shaped.unwrap_or(content), output_fragments, self.limit);
+                let mut output = if was_shaped {
+                    ModelOutput::prepare_cut(name, &content, raw_bytes, self.limit)
+                } else {
+                    ModelOutput::prepare(name, &content, self.limit)
+                };
                 if is_error && output.as_str().trim().is_empty() {
                     output = ModelOutput::prepare(name, &empty_failure_message(name), self.limit);
+                }
+                // A read the tool showed whole is no longer whole once the tool's
+                // own shape cut it, and the freshness record must say so before
+                // a later overwrite trusts it.
+                if output.was_clamped() {
+                    coverage = coverage.map(narrowed_coverage);
+                }
+                if !is_error {
+                    self.remember_read(read.as_ref(), coverage);
                 }
                 let output_fragments = if output.as_str() == content {
                     output_fragments
@@ -743,14 +761,14 @@ impl Dispatcher {
                 // Read as a plain failure would be: reporting what the call
                 // cost does not change what it said went wrong.
                 let detail = tool.failure_detail(&message);
-                let mut outcome = self.failure(name, ToolStatus::Error, message);
+                let mut outcome = self.reported_failure(name, message);
                 outcome.status_detail = detail;
                 outcome.observations = Some(observations);
                 outcome
             }
             Err(ToolError::Failed(body)) => {
                 let detail = tool.failure_detail(&body);
-                let mut outcome = self.failure(name, ToolStatus::Error, body);
+                let mut outcome = self.reported_failure(name, body);
                 outcome.status_detail = detail;
                 outcome
             }
@@ -892,15 +910,20 @@ impl Dispatcher {
     /// A poisoned lock drops the record rather than propagating the panic: the
     /// call itself succeeded, and answering the model with a panic because
     /// another thread died mid-record loses the result as well as the record.
-    fn remember_read(&self, outcome: &ToolOutcome) {
+    fn remember_read(&self, read: Option<&FileRead>, coverage: Option<ReadCoverage>) {
         let Some(tracker) = self.reads.as_ref() else {
             return;
         };
-        let Some((path, record)) = outcome.read_record() else {
+        let (Some(read), Some(coverage)) = (read, coverage) else {
             return;
         };
+        let record = ReadRecord {
+            modified: read.modified,
+            content_hash: read.content_hash,
+            coverage,
+        };
         if let Ok(mut tracker) = tracker.lock() {
-            tracker.record(path, record);
+            tracker.record(read.path.as_path(), record);
         }
     }
 
@@ -910,8 +933,27 @@ impl Dispatcher {
     /// reports why, and the why is assembled from the same command lines and
     /// responses its output would have been, so an unmasked error is the same
     /// leak as an unmasked result.
+    ///
+    /// A message the dispatcher wrote, such as a structured permission refusal,
+    /// is not the tool's output, so the tool's shape never cuts it.
     fn failure(&self, tool: &ToolName, status: ToolStatus, message: String) -> DispatchOutcome {
-        let mut output = ModelOutput::prepare(tool, &message, self.limit);
+        self.failure_shaped(tool, status, message, None)
+    }
+
+    /// Reports a failure in the tool's own words, cut by the tool's own shape
+    /// as its output would have been.
+    fn reported_failure(&self, tool: &ToolName, message: String) -> DispatchOutcome {
+        self.failure_shaped(tool, ToolStatus::Error, message, self.registry.output_shape(tool))
+    }
+
+    fn failure_shaped(
+        &self,
+        tool: &ToolName,
+        status: ToolStatus,
+        message: String,
+        shape: Option<OutputShape>,
+    ) -> DispatchOutcome {
+        let mut output = ModelOutput::prepare_shaped(tool, &message, shape, self.limit);
         if output.as_str().trim().is_empty() {
             output = ModelOutput::prepare(tool, &empty_failure_message(tool), self.limit);
         }
