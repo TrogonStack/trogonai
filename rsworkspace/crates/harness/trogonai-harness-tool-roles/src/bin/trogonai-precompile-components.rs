@@ -11,6 +11,10 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use trogonai_harness_tool_roles::precompile_component;
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(debug_remnants, reason = "the written paths are the program's output")
+)]
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args_os().skip(1);
     let usage = "usage: trogonai-precompile-components <target> <out-dir> <component.wasm>...";
