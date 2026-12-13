@@ -1086,6 +1086,9 @@ async fn wire_reply(
 
 #[test]
 fn real_process_restart_preserves_lost_callback_receipt_and_applies_exactly_once() {
+    if crate::direct_environment::delegated_to_direct_child() {
+        return;
+    }
     for name in [
         "HTTP_PROXY",
         "HTTPS_PROXY",

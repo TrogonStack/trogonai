@@ -686,6 +686,9 @@ async fn drain(mut peer: JoinHandle<io::Result<()>>) -> (bool, io::Result<()>) {
 
 #[test]
 fn actual_native_https_claimed_dispatch_reaches_same_durable_callback_operation() {
+    if crate::direct_environment::delegated_to_direct_child() {
+        return;
+    }
     for name in [
         "HTTP_PROXY",
         "HTTPS_PROXY",
@@ -849,6 +852,9 @@ fn actual_native_https_claimed_dispatch_reaches_same_durable_callback_operation(
         assert_eq!(evidence.queries.load(Ordering::SeqCst), 1);
     });
 }
+
+#[path = "support/direct_environment.rs"]
+mod direct_environment;
 
 #[path = "support/restart_acceptance_tests.rs"]
 mod restart_acceptance_tests;
