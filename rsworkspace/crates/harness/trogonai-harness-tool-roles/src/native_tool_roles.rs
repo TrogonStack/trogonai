@@ -659,6 +659,7 @@ impl NativeToolRoles {
             name: request.name,
             input_json: request.input_json,
         };
+        let started = tokio::time::Instant::now();
         let run = role.pre.describe_and_call(state, call);
         let run = match context.deadline {
             Some(deadline) => tokio::time::timeout(deadline, run)
@@ -669,6 +670,10 @@ impl NativeToolRoles {
         .map_err(|_| {
             if context.cancel.is_cancelled() {
                 RoleCallError::Cancelled
+            } else if context.deadline.is_some_and(|deadline| started.elapsed() >= deadline) {
+                // The call's own pool wait shares this deadline and can end on
+                // the same tick, before the timeout above is checked.
+                RoleCallError::Deadline
             } else {
                 RoleCallError::Failed
             }
