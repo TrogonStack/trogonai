@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use anyhow::{Context, ensure};
 use bollard::Docker;
+use bollard::errors::Error::DockerResponseServerError;
 use bollard::models::{
     ContainerCreateBody, HostConfig, Mount, MountPointTypeEnum, MountTypeEnum, MountVolumeOptions, VolumeCreateRequest,
 };
@@ -179,6 +180,13 @@ impl CommandRuntime {
 
     async fn remove_seed_writer(&self, docker: &Docker) -> anyhow::Result<()> {
         let inspected = match docker.inspect_container(&self.seed_name, None).await {
+            // Podman names a container removed mid-request by its ID, so a lookup by name has to ask again.
+            Err(DockerResponseServerError { status_code: 500, .. }) => {
+                docker.inspect_container(&self.seed_name, None).await
+            }
+            inspected => inspected,
+        };
+        let inspected = match inspected {
             Ok(inspected) => inspected,
             Err(error) if is_missing_container(&error, &self.seed_name) => return Ok(()),
             Err(error) => return Err(error.into()),
@@ -278,7 +286,7 @@ impl CommandRuntime {
         ensure!(
             matches!(
                 docker.inspect_volume(&name).await,
-                Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. })
+                Err(DockerResponseServerError { status_code: 404, .. })
             ),
             "command runtime volume already exists or cannot be inspected"
         );
@@ -459,7 +467,7 @@ impl CommandRuntime {
         let docker = docker.clone().with_timeout(Duration::from_secs(15));
         self.remove_seed_writer(&docker).await?;
         match docker.inspect_volume(&self.volume_name).await {
-            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => return Ok(()),
+            Err(DockerResponseServerError { status_code: 404, .. }) => return Ok(()),
             Err(error) => return Err(error.into()),
             Ok(_) => {}
         }
@@ -472,7 +480,7 @@ impl CommandRuntime {
             ensure!(
                 matches!(
                     docker.inspect_volume(volume).await,
-                    Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. })
+                    Err(DockerResponseServerError { status_code: 404, .. })
                 ),
                 "runtime volume absence remains unconfirmed"
             );
