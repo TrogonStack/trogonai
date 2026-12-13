@@ -351,10 +351,13 @@ def main():
     args = parser.parse_args()
     if not args.control and not (args.endpoint and args.endpoint.startswith("https://") and args.model):
         parser.error("live runs require --endpoint https://... and --model")
+    # The seal may mask the key file, so its token crosses as a variable.
+    if args.key_file and not args.control and "HARNESS_SEALED" not in os.environ:
+        os.environ["FORMAT_TRIAL_API_KEY"] = args.key_file.read_text().strip()
     sealed.enter(["FORMAT_TRIAL_API_KEY", *sealed.rustup_env()])
     key = None
     if not args.control:
-        key = args.key_file.read_text().strip() if args.key_file else os.environ.get("FORMAT_TRIAL_API_KEY")
+        key = os.environ.get("FORMAT_TRIAL_API_KEY") or (args.key_file and args.key_file.read_text().strip())
     rng = random.Random(args.seed)
     pairs = [(name, fault) for name in ("cobalt", "indigo", "umber", "sienna")
              for fault in ("unrelated", "config", "missing_formatter")]

@@ -100,9 +100,9 @@ class Sealed(unittest.TestCase):
 
     def test_a_system_git_helper_the_seal_cannot_block_is_refused(self) -> None:
         git = self.dir / "git"
-        for helper, code in (("!token-printer", 2), ("store", 0), ("", 0)):
+        for helper, code in (("!token-printer", 2), ("\\n/tmp/helper", 2), ("store", 0), ("", 0)):
             with self.subTest(helper=helper):
-                git.write_text(f"#!/bin/sh\necho 'credential.helper {helper}'\n")
+                git.write_text(f"#!/bin/sh\nprintf 'credential.helper\\n{helper}\\0'\n")
                 git.chmod(0o755)
                 run = self.sealed("--", "true", PATH=f"{self.dir}{os.pathsep}{os.environ['PATH']}")
                 self.assertEqual(run.returncode, code, run.stderr)

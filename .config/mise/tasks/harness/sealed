@@ -191,7 +191,7 @@ def check_git_helpers(path: str) -> None:
     blocked = {"", "store", "cache"} | ({"osxkeychain"} if sys.platform == "darwin" else set())
     for git in {shutil.which("git", path=path), shutil.which("git", path=os.defpath)} - {None}:
         run = subprocess.run(
-            [git, "config", "--get-regexp", r"^credential\..*helper$"],
+            [git, "config", "-z", "--get-regexp", r"^credential\..*helper$"],
             env={"PATH": path},
             cwd="/",
             capture_output=True,
@@ -201,7 +201,8 @@ def check_git_helpers(path: str) -> None:
         # 1 means no match.
         if run.returncode not in (0, 1):
             raise SealError(f"the system git config cannot be read: {run.stderr.strip()}")
-        found = {line.partition(" ")[2] for line in run.stdout.splitlines()} - blocked
+        # -z keeps a value with a newline in it whole: "key\nvalue\0".
+        found = {entry.partition("\n")[2] for entry in run.stdout.split("\0") if entry} - blocked
         if found:
             helpers = ", ".join(sorted(found))
             raise SealError(f"a system git config names a credential helper the seal cannot block: {helpers}")
