@@ -13,6 +13,23 @@
 //! implementing this at all. A defaulted method falling back to a path lookup
 //! would keep every caller compiling while quietly giving up the one property
 //! the caller came for.
+//!
+//! # Blocking
+//!
+//! The methods are `async`, but an implementation may block the thread that
+//! polls them for as long as the filesystem takes: the native one makes each
+//! syscall inline. A future here may also finish on its first poll without
+//! ever yielding. So the traits promise nothing about the thread, and offloading
+//! is the caller's job, done once at its own boundary:
+//!
+//! - A caller on an async executor thread that other work shares runs the walk
+//!   on a blocking pool, such as `tokio::task::spawn_blocking`, rather than
+//!   awaiting these methods directly.
+//! - A caller already on a thread of its own, such as a blocking pool thread
+//!   or a plain synchronous test, may drive them where it is.
+//!
+//! An implementation whose futures really yield is welcome, but it is not
+//! required to, and a caller may not rely on it doing so.
 
 use std::any::Any;
 use std::fmt;
@@ -69,6 +86,8 @@ pub struct HandlePathUnavailableError;
 ///
 /// The handle, not the path used to open it, is the identity of the read. A
 /// rename or replacement after the open therefore cannot redirect the bytes.
+///
+/// Every method may block its thread; see [Blocking](self#blocking).
 #[async_trait]
 pub trait OpenedRegularFile: Send + Sync {
     /// Describes the held file itself.
@@ -125,6 +144,8 @@ pub trait OpenedRegularFile: Send + Sync {
 ///
 /// Every question is asked of the handle and answered about a name directly
 /// inside it, so nothing here re-resolves a path the caller already walked.
+///
+/// Every method may block its thread; see [Blocking](self#blocking).
 #[async_trait]
 pub trait Directory: Send + Sync + Any {
     /// Returns this implementation for same-tree descriptor operations.
@@ -328,6 +349,9 @@ pub trait Directory: Send + Sync + Any {
 }
 
 /// A host that can hand out directory handles.
+///
+/// Opening the root, like every [`Directory`] method, may block its thread;
+/// see [Blocking](self#blocking).
 #[async_trait]
 pub trait DirectoryTree: Send + Sync {
     /// Opens the filesystem root.

@@ -238,7 +238,7 @@ async fn host_file_tools_are_served_by_components_beside_a_running_core() -> any
         Err(ToolError::Denied)
     ));
     assert!(!root.join("nested").exists());
-    let staged = store.data_mut().stage_host_mutation(write).expect("stage");
+    let staged = store.data_mut().stage_host_mutation(write).await.expect("stage");
     let preview = host_mutations::HostStagedMutation::preview(store.data_mut(), Resource::new_borrow(staged.rep()))
         .expect("preview");
     assert_eq!(preview.after_bytes, 5);

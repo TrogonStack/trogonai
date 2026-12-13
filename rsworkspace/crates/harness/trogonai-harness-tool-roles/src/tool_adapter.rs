@@ -650,6 +650,7 @@ impl HostToolExecutor for ComponentToolExecutor {
                     deadline_after,
                 },
             )
+            .await
             .map_err(|error| {
                 self.presented
                     .offered_error(&invocation.name, stage_error(&invocation.name, error))

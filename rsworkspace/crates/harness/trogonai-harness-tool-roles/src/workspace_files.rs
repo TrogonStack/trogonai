@@ -668,6 +668,17 @@ enum PreparedChange {
 }
 
 /// Host resource adapter for admitted workspace files.
+///
+/// # Blocking
+///
+/// The workspace tree may block whatever thread drives it, as the
+/// [`Directory`] contract says. The `workspace-read` imports therefore walk it
+/// on the runtime's blocking pool, through `off_thread`, and never on the
+/// tool-roles thread that a read group shares. The synchronous methods here
+/// ([`Self::open`], [`Self::read`], [`Self::opened_metadata`], [`Self::stat`],
+/// [`Self::directory`], [`Self::entries`]) drive the tree in place instead: they
+/// are for a caller already on a thread of its own, such as a synchronous test,
+/// and no guest import reaches them.
 pub struct WorkspaceFiles {
     table: ResourceTable,
     roots: HashMap<String, Arc<dyn Directory>>,
@@ -1138,6 +1149,9 @@ impl WorkspaceFiles {
     }
 
     /// Opens a file and binds the resource to its current identity and content.
+    ///
+    /// Blocks the calling thread while the tree answers; see
+    /// [Blocking](Self#blocking).
     pub fn open(
         &mut self,
         workspace_id: &str,
@@ -1259,6 +1273,9 @@ impl WorkspaceFiles {
     }
 
     /// Returns metadata only if the opened name still identifies the same content.
+    ///
+    /// Blocks the calling thread while the tree answers; see
+    /// [Blocking](Self#blocking).
     pub fn opened_metadata(&self, file: &Resource<OpenedFile>) -> Result<WorkspaceMetadata, WorkspaceFileError> {
         let state = self.open_state(file)?;
         let metadata = metadata_for_opened(state.file.as_ref())?;
@@ -1269,6 +1286,9 @@ impl WorkspaceFiles {
     }
 
     /// Reads a bounded window after revalidating the resource revision.
+    ///
+    /// Blocks the calling thread while the tree answers; see
+    /// [Blocking](Self#blocking).
     pub fn read(
         &self,
         file: &Resource<OpenedFile>,
@@ -1296,11 +1316,17 @@ impl WorkspaceFiles {
     }
 
     /// Returns current metadata for an admitted path.
+    ///
+    /// Blocks the calling thread while the tree answers; see
+    /// [Blocking](Self#blocking).
     pub fn stat(&self, workspace_id: &str, relative_path: &str) -> Result<WorkspaceMetadata, WorkspaceFileError> {
         block_on(self.prepare_lookup(workspace_id, relative_path)?.stat())
     }
 
     /// Lists one bounded, revision-bound directory page.
+    ///
+    /// Blocks the calling thread while the tree answers; see
+    /// [Blocking](Self#blocking).
     pub fn directory(
         &self,
         workspace_id: &str,
@@ -1322,6 +1348,9 @@ impl WorkspaceFiles {
     /// parent holding a child it cannot read or take a complete snapshot of,
     /// this opens no child at all. At most `max_entries` names are read,
     /// within the host's page ceiling, and a directory holding more says so.
+    ///
+    /// Blocks the calling thread while the tree answers; see
+    /// [Blocking](Self#blocking).
     pub fn entries(
         &self,
         workspace_id: &str,
