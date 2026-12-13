@@ -1219,8 +1219,12 @@ struct FixedGrant;
 
 #[async_trait]
 impl WorkloadGrantSource for FixedGrant {
-    async fn grant(&self, audience: &str, _cancel: &CancelToken) -> Result<Credential, AuthorizationError> {
-        assert_eq!(audience, ISSUER, "the grant is aimed at the issuer");
+    async fn grant(
+        &self,
+        request: &WorkloadGrantRequest<'_>,
+        _cancel: &CancelToken,
+    ) -> Result<Credential, AuthorizationError> {
+        assert_eq!(request.audience, ISSUER, "the grant is aimed at the issuer");
         Ok(Credential::new("platform-signed-wag").expect("a grant"))
     }
 }
@@ -1251,7 +1255,7 @@ fn run_workload(http: &Arc<ScriptedTransport>) -> Result<AuthorizationResult, Au
     let challenge = Challenge::default();
     let config = config();
     let cancel = CancelToken::default();
-    block_on(authorizer(http).authorize_workload(&options(&challenge, &config), &FixedGrant, &cancel))
+    block_on(authorizer(http).authorize_workload_from(&options(&challenge, &config), &FixedGrant, &[], &cancel))
 }
 
 #[test]
@@ -1355,10 +1359,10 @@ fn run_workload_command(
     let cancel = CancelToken::default();
     let mut authorizer = authorizer(http);
     if let Some(program) = program {
-        authorizer = authorizer.with_process_spawn(program);
+        authorizer = authorizer.with_workload_grant_source(Arc::new(CommandGrantSource::new(program)));
     }
     let command = ["wag-print".to_owned(), "--agent".to_owned(), "ci".to_owned()];
-    block_on(authorizer.authorize_workload_command(&options(&challenge, &config), &command, &cancel))
+    block_on(authorizer.authorize_workload(&options(&challenge, &config), &command, &cancel))
 }
 
 #[test]
@@ -1490,7 +1494,7 @@ fn a_workload_token_keeps_held_scopes_and_adds_the_demanded_ones() {
     let cancel = CancelToken::default();
 
     let AuthorizationResult::Credentials(issued) =
-        block_on(authorizer(&http).authorize_workload(&options, &FixedGrant, &cancel)).expect("the exchange")
+        block_on(authorizer(&http).authorize_workload_from(&options, &FixedGrant, &[], &cancel)).expect("the exchange")
     else {
         panic!("the exchange produced a credential");
     };
@@ -1498,4 +1502,31 @@ fn a_workload_token_keeps_held_scopes_and_adds_the_demanded_ones() {
     let body = body_text(http.sent().last().expect("a token request"));
     assert!(body.contains("scope=read%20admin%20write"), "{body}");
     assert_eq!(issued.scope, "read admin write");
+}
+
+#[test]
+fn a_grant_command_that_could_not_run_is_an_unavailable_grant() {
+    assert!(matches!(
+        AuthorizationError::from(ProcessError::Cancelled),
+        AuthorizationError::Cancelled
+    ));
+    for (error, why) in [
+        (
+            ProcessError::Timeout(Duration::from_secs(1)),
+            "the grant command timed out",
+        ),
+        (
+            ProcessError::NotFound("wag".to_owned()),
+            "the grant command could not be run",
+        ),
+        (
+            ProcessError::SpawnFailed("denied".to_owned()),
+            "the grant command could not be run",
+        ),
+    ] {
+        let AuthorizationError::WorkloadGrantUnavailable(said) = AuthorizationError::from(error) else {
+            panic!("a grant command that could not run leaves no grant");
+        };
+        assert_eq!(said, why);
+    }
 }

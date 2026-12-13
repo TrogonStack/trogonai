@@ -28,7 +28,7 @@ use trogonai_harness_types::Credential;
 use crate::auth_challenge::Challenge;
 use crate::auth_effects::{AuthEffectAccess, automated_authorization_enabled};
 use crate::authorization::{AuthorizationError, AuthorizationOptions, Authorizer, RefreshControl};
-use crate::contract::McpTransport;
+use crate::contract::{McpTransport, ServerConfig};
 use crate::credential_store::{CredentialQuery, CredentialSnapshot, CredentialStore, RefreshPublication, StoreError};
 use crate::credentials::{AuthorizationResult, ClientConfig, Credentials};
 use crate::feature_cache::Digest;
@@ -515,7 +515,7 @@ pub async fn authorize_for_challenge(
         .as_ref()
         .map(|credentials| credentials.scope.clone());
 
-    let workload_grant = auth.uses_workload_grant();
+    let source = credential_source(&server.config, &endpoint, environment);
     let config = ClientConfig {
         resource: auth.resource,
         issuer: auth.issuer,
@@ -531,16 +531,19 @@ pub async fn authorize_for_challenge(
         config: &config,
         previous_scope: previous_scope.as_deref(),
     };
-    let granted = if !workload_grant {
-        lifecycle
-            .authorizer
-            .authorize_automated(&options, lifecycle.cancel)
-            .await?
-    } else {
-        lifecycle
-            .authorizer
-            .authorize_workload_command(&options, &auth.workload_grant_command, lifecycle.cancel)
-            .await?
+    let granted = match source {
+        CredentialSource::WorkloadGrant { command } => {
+            lifecycle
+                .authorizer
+                .authorize_workload(&options, command, lifecycle.cancel)
+                .await?
+        }
+        CredentialSource::Browser | CredentialSource::Automated => {
+            lifecycle
+                .authorizer
+                .authorize_automated(&options, lifecycle.cancel)
+                .await?
+        }
     };
     let credentials = match granted {
         AuthorizationResult::Credentials(credentials) => *credentials,
@@ -591,12 +594,46 @@ pub async fn authorize_pending_challenge_if_automated(
     Ok(true)
 }
 
-/// Whether a refusal from `server` may be answered without a person: an
-/// endpoint on this machine with the automation switch set, or any server
-/// answered with a workload authorization grant.
+/// How a server's refusal is answered with new credentials.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CredentialSource<'config> {
+    /// A person signs in through the browser, with `/mcp auth`.
+    Browser,
+    /// The runtime follows the browser flow itself, which only an endpoint on
+    /// this machine with the automation switch set allows.
+    Automated,
+    /// A workload authorization grant printed by `command`, which needs no
+    /// person.
+    WorkloadGrant {
+        /// The program, with its arguments, that prints the grant.
+        command: &'config [String],
+    },
+}
+
+/// How `config`'s refusals are answered, reaching it at `endpoint`.
+///
+/// A configured grant command wins over the automation switch: it says how
+/// the server is meant to be reached, while the switch only lets tests stand
+/// in for a person.
+#[must_use]
+pub fn credential_source<'config>(
+    config: &'config ServerConfig,
+    endpoint: &str,
+    environment: &dyn Environment,
+) -> CredentialSource<'config> {
+    match config.auth.as_ref() {
+        Some(auth) if auth.uses_workload_grant() => CredentialSource::WorkloadGrant {
+            command: &auth.workload_grant_command,
+        },
+        _ if automated_authorization_enabled(endpoint, environment) => CredentialSource::Automated,
+        _ => CredentialSource::Browser,
+    }
+}
+
+/// Whether a refusal from `server` may be answered without a person.
 #[must_use]
 pub fn authorizes_without_a_person(server: &McpServer, endpoint: &str, environment: &dyn Environment) -> bool {
-    server.config.uses_workload_grant() || automated_authorization_enabled(endpoint, environment)
+    credential_source(&server.config, endpoint, environment) != CredentialSource::Browser
 }
 
 /// Works out the headers a request to `server` goes out with, having first
