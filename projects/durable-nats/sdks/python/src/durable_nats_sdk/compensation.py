@@ -865,11 +865,13 @@ class Compensations:
         self,
         failure: CompensationFailureInput,
         run_id: str,
+        *,
+        bound_promise_id: str | None = None,
     ) -> CompensationFailureInput:
         codec = self._codec
         if codec is None or not getattr(codec, "protected", False):
             return failure
-        promise_id = failure.child_id or run_id
+        promise_id = bound_promise_id or failure.child_id or run_id
         headers = failure.value.headers or {}
         if (
             isinstance(headers.get(KEY_ALIAS_HEADER), str)
@@ -968,6 +970,7 @@ class Compensations:
         checked_failure = self._seal_failure(
             _validate_failure(original_failure, "originalFailure"),
             id,
+            bound_promise_id=id,
         )
         data = {
             "id": id,

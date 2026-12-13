@@ -343,6 +343,10 @@ async def test_protected_origin_runs_compensation_and_seals_unknown_action(
             assert root.state == "rejected"
             assert root.value.headers is not None
             assert root.value.headers["durable-nats:key-alias"] == "k2"
+            with pytest.raises(ValueError) as caught:
+                await protected.promises.handle(completed_run).result(timeout=10)
+            assert type(caught.value) is ValueError
+            assert str(caught.value) == f"promise rejected: ValueError: {sentinel}"
             assert action.value.headers is not None
             assert action.value.headers["durable-nats:key-alias"] == "k2"
             assert sentinel not in caplog.text

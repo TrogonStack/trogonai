@@ -19,6 +19,7 @@ from durable_nats_sdk.durable import (
     _make_envelope,
     interrupted_value,
 )
+from durable_nats_sdk.effects import CompensationEffect
 from durable_nats_sdk.errors import (
     AuthenticationFailed,
     KeyNotFound,
@@ -28,7 +29,7 @@ from durable_nats_sdk.local_network import LocalNetwork
 from durable_nats_sdk.network import Network
 from durable_nats_sdk.protection import KEY_ALIAS_HEADER, KeyEntry, PayloadProtection
 from durable_nats_sdk.replay import replay, replay_pending
-from durable_nats_sdk.report import Completed
+from durable_nats_sdk.report import Completed, Corrupt, Failed
 from durable_nats_sdk.retry import NeverRetry
 from durable_nats_sdk.wire import (
     VERSION,
@@ -259,6 +260,22 @@ def _tamper_ciphertext(value: Value) -> dict[str, Any]:
     return wire
 
 
+def _decode_rejected_or_none(
+    codec: ProtectedCodec,
+    value: Value,
+    promise_id: str,
+) -> Any:
+    try:
+        return codec.decode(
+            value,
+            promise_id=promise_id,
+            field="value",
+            outcome="rejected",
+        )
+    except AuthenticationFailed:
+        return None
+
+
 def _child(
     child_id: str,
     state: str,
@@ -322,6 +339,237 @@ async def test_protected_compensation_plan_completes_with_sealed_values() -> Non
         assert SENTINEL not in json.dumps(current.record.model_dump(by_alias=True))
         assert SENTINEL not in json.dumps(root.model_dump(by_alias=True))
         assert SENTINEL not in json.dumps(child.model_dump(by_alias=True))
+
+
+async def test_protected_compensation_child_failure_is_resealed_for_root() -> None:
+    async with Client.local(group=ORIGIN, payload_protection=_config()) as client:
+        run_id = "run-root-child-failure"
+        await _run_protected(client, run_id, _release)
+
+        current = await client.compensations.get(run_id)
+        original = current.record.original_failure
+        assert original.child_id == f"{run_id}/1"
+
+        codec = _codec()
+        decoded = codec.decode(
+            original.value,
+            promise_id=run_id,
+            field="value",
+            outcome="rejected",
+        )
+        assert decoded["name"] == "ValueError"
+        assert decoded["message"] == SENTINEL
+
+        with pytest.raises(AuthenticationFailed):
+            codec.decode(
+                original.value,
+                promise_id=original.child_id,
+                field="value",
+                outcome="rejected",
+            )
+
+
+async def test_resolve_reseals_child_failure_for_root() -> None:
+    async with Client.local(group=ORIGIN, payload_protection=_config()) as client:
+        run_id = "run-resolve-child-source"
+        child_id = f"{run_id}/1"
+        await client.promises.create(child_id)
+        await client.promises.reject(child_id, ValueError(SENTINEL))
+        engine = CoroutineEngine(
+            client._network,
+            client._codec,
+            {},
+            run_id,
+            "pid",
+        )
+        effect = CompensationEffect(
+            run_id=run_id,
+            failure=ValueError(SENTINEL),
+            failure_child_id=child_id,
+        )
+
+        resolved = await engine._resolve_compensation_original_failure(effect)
+
+        assert resolved.child_id == child_id
+        decoded = _decode_rejected_or_none(client._codec, resolved.value, run_id)
+        assert decoded is not None
+        assert decoded["name"] == "ValueError"
+        assert decoded["message"] == SENTINEL
+        with pytest.raises(AuthenticationFailed):
+            client._codec.decode(
+                resolved.value,
+                promise_id=child_id,
+                field="value",
+                outcome="rejected",
+            )
+
+
+async def test_resolve_keeps_child_error_kind_when_resealing() -> None:
+    async with Client.local(group=ORIGIN, payload_protection=_config()) as client:
+        run_id = "run-resolve-child-kind"
+        child_id = f"{run_id}/1"
+        await client.promises.create(child_id)
+        await client.promises.reject(child_id, ValueError(SENTINEL))
+        client._network._promises[child_id]["value"] = interrupted_value(
+            client._codec, child_id
+        ).model_dump_wire()
+        engine = CoroutineEngine(
+            client._network,
+            client._codec,
+            {},
+            run_id,
+            "pid",
+        )
+        effect = CompensationEffect(
+            run_id=run_id,
+            failure=ValueError(SENTINEL),
+            failure_child_id=child_id,
+        )
+
+        resolved = await engine._resolve_compensation_original_failure(effect)
+
+        assert resolved.value.headers is not None
+        assert resolved.value.headers["workflow:error"] == "interrupted"
+        decoded = _decode_rejected_or_none(client._codec, resolved.value, run_id)
+        assert decoded is not None
+        assert decoded["name"] == "Interrupted"
+
+
+@pytest.mark.parametrize("state", ["rejected_timedout", "rejected_canceled"])
+async def test_resolve_seals_workflow_failure_when_child_has_lifecycle_settlement(
+    state: str,
+) -> None:
+    async with Client.local(group=ORIGIN, payload_protection=_config()) as client:
+        run_id = f"run-resolve-lifecycle-{state}"
+        child_id = f"{run_id}/1"
+        await client.promises.create(child_id)
+        client._network._promises[child_id]["state"] = state
+        client._network._promises[child_id]["value"] = {}
+        engine = CoroutineEngine(
+            client._network,
+            client._codec,
+            {},
+            run_id,
+            "pid",
+        )
+        effect = CompensationEffect(
+            run_id=run_id,
+            failure=ValueError(SENTINEL),
+            failure_child_id=child_id,
+        )
+
+        resolved = await engine._resolve_compensation_original_failure(effect)
+
+        assert resolved.child_id == child_id
+        assert resolved.value.headers is not None
+        assert resolved.value.headers["workflow:error"] == "application"
+        decoded = _decode_rejected_or_none(client._codec, resolved.value, run_id)
+        assert decoded is not None
+        assert decoded["name"] == "ValueError"
+        assert decoded["message"] == SENTINEL
+
+
+async def test_protected_compensation_raw_failure_is_sealed_for_root() -> None:
+    async with Client.local(group=ORIGIN, payload_protection=_config()) as client:
+
+        def workflow(ctx: Context) -> Any:
+            reserve_child = ctx.next_child_id()
+            yield ctx.step(_reserve, "12A")
+            try:
+                raise ValueError(SENTINEL)
+            except ValueError as failure:
+                yield ctx.compensate(
+                    comp.CompensationPlan.empty().add(
+                        "release", reserve_child, _release
+                    ),
+                    failure=failure,
+                )
+                raise
+
+        worker = client.worker()
+        worker.register("reserve", _reserve, retry=NeverRetry())
+        worker.register("release", _release, retry=NeverRetry())
+        worker.register("workflow", workflow, retry=NeverRetry())
+        run_id = "run-root-raw-failure"
+        _seed_task(client, run_id, "workflow", [])
+        await worker._handle_message(_execute(run_id))
+
+        current = await client.compensations.get(run_id)
+        original = current.record.original_failure
+        assert original.child_id == f"{run_id}/0"
+        codec = _codec()
+        decoded = codec.decode(
+            original.value,
+            promise_id=run_id,
+            field="value",
+            outcome="rejected",
+        )
+        assert decoded["name"] == "ValueError"
+        assert decoded["message"] == SENTINEL
+        with pytest.raises(AuthenticationFailed):
+            codec.decode(
+                original.value,
+                promise_id=original.child_id,
+                field="value",
+                outcome="rejected",
+            )
+
+        report = await replay(
+            client._network,
+            {"workflow": workflow, "reserve": _reserve, "release": _release},
+            run_id,
+            payload_protection=_config(),
+            origin=ORIGIN,
+        )
+        assert isinstance(report.outcome, Failed)
+        assert report.outcome.matches_stored is True
+
+
+async def test_resolve_raw_failure_uses_root_id_with_child_metadata() -> None:
+    async with Client.local(group=ORIGIN, payload_protection=_config()) as client:
+        run_id = "run-resolve-raw-source"
+        child_id = f"{run_id}/0"
+        await client.promises.create(child_id)
+        await client.promises.resolve(child_id, "12A")
+        engine = CoroutineEngine(
+            client._network,
+            client._codec,
+            {},
+            run_id,
+            "pid",
+        )
+        effect = CompensationEffect(
+            run_id=run_id,
+            failure=ValueError(SENTINEL),
+            failure_child_id=child_id,
+        )
+
+        resolved = await engine._resolve_compensation_original_failure(effect)
+
+        assert resolved.child_id == child_id
+        decoded = _decode_rejected_or_none(client._codec, resolved.value, run_id)
+        assert decoded is not None
+        assert decoded["name"] == "ValueError"
+        assert decoded["message"] == SENTINEL
+        with pytest.raises(AuthenticationFailed):
+            client._codec.decode(
+                resolved.value,
+                promise_id=child_id,
+                field="value",
+                outcome="rejected",
+            )
+
+
+async def test_protected_compensated_root_handle_result_raises_failure() -> None:
+    async with Client.local(group=ORIGIN, payload_protection=_config()) as client:
+        run_id = "run-root-handle-result"
+        await _run_protected(client, run_id, _release)
+
+        with pytest.raises(ValueError) as caught:
+            await client.promises.handle(run_id).result(timeout=1)
+
+        assert type(caught.value) is ValueError
+        assert str(caught.value) == f"promise rejected: ValueError: {SENTINEL}"
 
 
 async def test_protected_unknown_action_without_evidence_uses_sealed_marker() -> None:
@@ -630,6 +878,24 @@ async def test_batch_replay_of_open_protected_compensation_is_not_corrupt() -> N
         assert summary.counts.get("Corrupt") is None
 
         current = await client.compensations.get("run-batch-replay")
+        client._network._compensations["run-batch-replay"]["originalFailure"][
+            "childId"
+        ] = "run-batch-replay/0"
+        rewritten = await replay_pending(
+            client._network,
+            {
+                "workflow": workflow,
+                "reserve": _reserve,
+                "charge": _charge,
+                "release": _unknown_with_evidence,
+            },
+            "workflow",
+            payload_protection=_config(),
+            origin=ORIGIN,
+        )
+        assert sum(rewritten.counts.values()) == 1
+        assert rewritten.counts.get("Corrupt") is None
+
         child_id = current.record.actions[0].compensation_child_id
         child = await client.promises.get(child_id)
         client._network._promises[child_id]["value"] = _tamper_ciphertext(child.value)
@@ -651,6 +917,91 @@ async def test_batch_replay_of_open_protected_compensation_is_not_corrupt() -> N
         assert tampered.safe_to_deploy is False
 
 
+async def test_replay_ignores_rewritten_original_failure_child_id() -> None:
+    async with Client.local(group=ORIGIN, payload_protection=_config()) as client:
+        run_id = "run-child-id-metadata"
+        workflow = _workflow_for(_release)
+        await _run_protected(client, run_id, _release)
+        client._network._compensations[run_id]["originalFailure"]["childId"] = (
+            f"{run_id}/0"
+        )
+
+        report = await replay(
+            client._network,
+            {
+                "workflow": workflow,
+                "reserve": _reserve,
+                "charge": _charge,
+                "release": _release,
+            },
+            run_id,
+            payload_protection=_config(),
+            origin=ORIGIN,
+        )
+
+        assert isinstance(report.outcome, Completed)
+
+
+async def test_replay_does_not_authenticate_root_with_child_id() -> None:
+    async with Client.local(group=ORIGIN, payload_protection=_config()) as client:
+        run_id = "run-child-id-swap"
+        workflow = _workflow_for(_release)
+        await _run_protected(client, run_id, _release)
+        other_child_id = f"{run_id}/0"
+        codec = _codec()
+        swapped = codec.encode_failure(
+            {"name": "ValueError", "message": SENTINEL},
+            error_kind="application",
+            promise_id=other_child_id,
+            field="value",
+        )
+        swapped_wire = swapped.model_dump_wire()
+        client._network._compensations[run_id]["originalFailure"] = {
+            "childId": other_child_id,
+            "value": swapped_wire,
+        }
+        client._network._promises[run_id]["value"] = swapped_wire
+
+        report = await replay(
+            client._network,
+            {
+                "workflow": workflow,
+                "reserve": _reserve,
+                "charge": _charge,
+                "release": _release,
+            },
+            run_id,
+            payload_protection=_config(),
+            origin=ORIGIN,
+        )
+
+        assert isinstance(report.outcome, Corrupt)
+
+
+async def test_tampered_child_failure_propagates_instead_of_resealing() -> None:
+    async with Client.local(group=ORIGIN, payload_protection=_config()) as client:
+        run_id = "run-tampered-source"
+        child_id = f"{run_id}/1"
+        await client.promises.create(child_id)
+        child = await client.promises.reject(child_id, ValueError(SENTINEL))
+        client._network._promises[child_id]["value"] = _tamper_ciphertext(child.value)
+        engine = CoroutineEngine(
+            client._network,
+            client._codec,
+            {},
+            run_id,
+            "pid",
+        )
+        effect = CompensationEffect(
+            run_id=run_id,
+            failure=ValueError(SENTINEL),
+            failure_child_id=child_id,
+        )
+
+        with pytest.raises(AuthenticationFailed):
+            await engine._resolve_compensation_original_failure(effect)
+
+
 async def test_batch_replay_authenticates_the_original_failure() -> None:
     async with Client.local(group=ORIGIN, payload_protection=_config()) as client:
         workflow = _workflow_for(_unknown_with_evidence)
@@ -658,6 +1009,14 @@ async def test_batch_replay_authenticates_the_original_failure() -> None:
         stored = client._network._compensations["run-batch-original"][
             "originalFailure"
         ]["value"]
+        decoded = _codec().decode(
+            Value.model_validate(stored),
+            promise_id="run-batch-original",
+            field="value",
+            outcome="rejected",
+        )
+        assert decoded["name"] == "ValueError"
+        assert decoded["message"] == SENTINEL
         client._network._compensations["run-batch-original"]["originalFailure"][
             "value"
         ] = _tamper_ciphertext(Value.model_validate(stored))

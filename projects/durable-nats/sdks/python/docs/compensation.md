@@ -134,11 +134,21 @@ Typed refusals include `CompensationOpenError`,
 ## Protected origins
 
 Compensation begin, action outcome reports, interventions, and operator
-resolutions run in a protected origin. Failure Values, including the original
-failure, are sealed with `workflow:error` set to `application`. The
+resolutions run in a protected origin. Failure Values, including an original
+failure built from the workflow's own error, are sealed with `workflow:error`
+set to `application`. The
 `workflow:compensation`, `workflow:compensation-action`,
 `workflow:compensation-idempotent`, and `workflow:compensation-retry` tags
 remain clear only in their contract-defined shapes.
+
+The original failure Value is sealed for the root run's promise id because the
+root stores it at settlement. `childId` remains operator metadata and is never
+an authentication input. When the failed child's stored rejected Value is the
+source, the worker authenticates and decodes it under the child id first, then
+re-seals the same failure, with the same `workflow:error` kind, for the root
+id. A child Value that fails authentication is not re-sealed. A child that
+timed out or was canceled has no stored Value to decode, so the worker seals
+the workflow's own failure instead.
 
 Evidence reported to the engine and evidence recorded with a resolution are
 clear operator metadata in every origin. Applications must not put
