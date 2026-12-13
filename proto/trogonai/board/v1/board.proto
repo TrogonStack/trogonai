@@ -718,6 +718,7 @@ message CompleteWithReply {
   uint64 epoch = 1;
   string markdown = 2;
 }
+
 // Record the session the held task's work runs in (see `Task.session`).
 message RecordSession {
   uint64 epoch = 1;
