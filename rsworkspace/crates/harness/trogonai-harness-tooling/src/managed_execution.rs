@@ -721,6 +721,26 @@ impl Runtime {
         self.prepare_snapshot_for_entry(&entry)
     }
 
+    /// Forgets a TTY execution that was registered but never published, as when the run that
+    /// registered it fails before returning.
+    pub async fn discard_unpublished_tty(&self, execution_id: &str) {
+        let entry = {
+            let mut data = self.lock();
+            let unpublished = data.entries.get(execution_id).is_some_and(|entry| {
+                let entry = entry.lock();
+                entry.backend == Backend::Tty && !entry.published_running
+            });
+            if !unpublished {
+                return;
+            }
+            data.entries.remove(execution_id)
+        };
+        let capture = entry.and_then(|entry| entry.lock().capture.take());
+        if let Some(mut capture) = capture {
+            capture.discard().await;
+        }
+    }
+
     /// Updates only the lifecycle observation of a TTY execution.
     pub fn observe_tty_state(&self, execution_id: &str, state: SnapshotState) {
         let Ok(entry) = self.entry(execution_id) else {
