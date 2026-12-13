@@ -140,7 +140,7 @@ pub async fn run(settings: &RunSettings) -> Result<Outcome> {
             settings.nats_url
         )
     })?;
-    let local = board::serve(nats, format!("demo-{}", ulid::Ulid::generate())).await?;
+    let local = Box::pin(board::serve(nats, format!("demo-{}", ulid::Ulid::generate()))).await?;
     let board_id = format!("brd-{id}");
     local.create_board(&board_id, "Demo").await?;
     step(&format!("Board gateway on {} with board {board_id}", local.endpoint));

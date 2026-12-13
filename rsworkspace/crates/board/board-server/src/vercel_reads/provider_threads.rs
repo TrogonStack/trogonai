@@ -67,8 +67,7 @@ async fn readable(
     id: &str,
 ) -> Result<(String, board_domain::thread::ThreadState, ChannelPath, Caller), ReadError> {
     let store = &reads.gateway.store;
-    let root = store
-        .resolve_thread_id(&reads.board, &parties.caller.access, id)
+    let root = Box::pin(store.resolve_thread_id(&reads.board, &parties.caller.access, id))
         .await
         .map_err(lookup_error)?;
     let state = Box::pin(store.read_thread(&reads.board, &parties.caller, &root))

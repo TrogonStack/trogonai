@@ -200,7 +200,7 @@ impl TaskQueue<'_> {
         if !matches!(self.claim_state(board, id).await?.0, TaskClaimState::Empty) {
             return Ok(Some(Opening::Existing));
         }
-        self.tick(board).await?;
+        Box::pin(self.tick(board)).await?;
         let Some(candidate) = self.choose_rows(board, req, manage, workload).await? else {
             return Ok(None);
         };

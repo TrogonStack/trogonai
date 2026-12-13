@@ -182,7 +182,7 @@ impl Store {
     }
 
     pub async fn reconcile_issue_transfers(&self) -> Result<()> {
-        reconcile::reconcile_issue_transfers(self).await
+        Box::pin(reconcile::reconcile_issue_transfers(self)).await
     }
 
     async fn routed_binding(&self, board: &str, id: &str) -> Result<Option<Transfer>> {

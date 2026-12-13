@@ -7,7 +7,7 @@ pub(super) async fn reconcile_issue_transfers(root: &Store) -> Result<()> {
     let now = clock_ms()?;
     let boards = root.tenant_board_ids().await?;
     for board in boards {
-        if let Err(error) = reconcile_board(root, &board, now).await {
+        if let Err(error) = Box::pin(reconcile_board(root, &board, now)).await {
             tracing::error!(board,%error,"transfer recovery failed for board");
         }
     }
@@ -25,7 +25,7 @@ async fn reconcile_board(root: &Store, board: &str, now: u64) -> Result<()> {
     let book = source.issue_book(board).await?;
     let locks: Vec<TransferLock> = book.transfers.saga.locks().cloned().collect();
     for lock in locks {
-        if let Err(error) = reconcile_lock(root, source, board, &lock, now).await {
+        if let Err(error) = Box::pin(reconcile_lock(root, source, board, &lock, now)).await {
             tracing::error!(board,transfer_id=%lock.id,%error,"transfer lock recovery failed");
         }
     }
@@ -36,7 +36,7 @@ async fn reconcile_board(root: &Store, board: &str, now: u64) -> Result<()> {
         .map(|(_, completion)| completion.clone())
         .collect();
     for completion in completions {
-        if let Err(error) = reconcile_completion(root, source, board, completion).await {
+        if let Err(error) = Box::pin(reconcile_completion(root, source, board, completion)).await {
             tracing::error!(board,%error,"transfer completion recovery failed");
         }
     }
@@ -66,7 +66,7 @@ async fn reconcile_completion(root: &Store, source: &Store, board: &str, complet
                 let decision = crate::issues::proto::transfer_decision_from_proto(&plan.decision)?;
                 if let TransferDecision::Accepted(arrival) = decision {
                     let target = root.for_board(&transfer.receipt.destination.board).await?;
-                    root.finish_accepted(source, target, &lock, &arrival).await?;
+                    Box::pin(root.finish_accepted(source, target, &lock, &arrival)).await?;
                 }
             }
         }
@@ -92,7 +92,9 @@ async fn reconcile_lock(root: &Store, source: &Store, board: &str, lock: &Transf
     let target = root.for_board(&lock.identity.destination_board).await?;
     let target_book = target.issue_book(&lock.identity.destination_board).await?;
     match target_book.transfers.saga.decision(&lock.id).cloned() {
-        Some(TransferDecision::Accepted(arrival)) => root.finish_accepted(source, target, lock, &arrival).await,
+        Some(TransferDecision::Accepted(arrival)) => {
+            Box::pin(root.finish_accepted(source, target, lock, &arrival)).await
+        }
         Some(TransferDecision::Rejected(rejection)) => root.finish_rejected(source, &rejection).await,
         None => {
             let key_claimed_by_other = target_book
@@ -104,7 +106,7 @@ async fn reconcile_lock(root: &Store, source: &Store, board: &str, lock: &Transf
                 let rejection = key_conflict_rejection(lock)?;
                 return match abandon_destination(target, &lock.identity.destination_board, lock, &rejection).await? {
                     Some(TransferDecision::Accepted(arrival)) => {
-                        root.finish_accepted(source, target, lock, &arrival).await
+                        Box::pin(root.finish_accepted(source, target, lock, &arrival)).await
                     }
                     Some(TransferDecision::Rejected(rejection)) => root.finish_rejected(source, &rejection).await,
                     None => Ok(()),
@@ -147,7 +149,9 @@ async fn reconcile_lock(root: &Store, source: &Store, board: &str, lock: &Transf
             }
             .map_err(IssueError::from)?;
             match abandon_destination(target, &lock.identity.destination_board, lock, &rejection).await? {
-                Some(TransferDecision::Accepted(arrival)) => root.finish_accepted(source, target, lock, &arrival).await,
+                Some(TransferDecision::Accepted(arrival)) => {
+                    Box::pin(root.finish_accepted(source, target, lock, &arrival)).await
+                }
                 Some(TransferDecision::Rejected(rejection)) => root.finish_rejected(source, &rejection).await,
                 None => Ok(()),
             }

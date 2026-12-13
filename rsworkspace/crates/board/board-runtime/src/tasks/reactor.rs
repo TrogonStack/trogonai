@@ -20,7 +20,7 @@ use crate::{Family, thread_revision::is_revision_conflict};
 impl TaskQueue<'_> {
     pub(super) async fn tick_rows(&self, board: &str) -> Result<()> {
         let high = self.project_rows(board).await?;
-        self.run_reactor(board, high).await?;
+        Box::pin(self.run_reactor(board, high)).await?;
         self.project_rows(board).await?;
         Ok(())
     }
@@ -149,7 +149,7 @@ impl TaskQueue<'_> {
             }
             if let Some(plan) = state.0.pending.as_option() {
                 for target in &plan.targets {
-                    self.run_target(board, position, plan, target).await?;
+                    Box::pin(self.run_target(board, position, plan, target)).await?;
                 }
                 #[cfg(feature = "test-support")]
                 ensure!(

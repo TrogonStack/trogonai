@@ -80,7 +80,7 @@ pub(super) async fn posted(
     let mut blocks = None;
     load_block_reader(&reads, &mut blocks, [message]).await?;
     let mut view = message_view(&reads, &history, root, message, blocks.as_ref());
-    refresh_message_authors(&reads, &caller, scope.as_ref(), [&mut view]).await?;
+    Box::pin(refresh_message_authors(&reads, &caller, scope.as_ref(), [&mut view])).await?;
     Ok(Json(crate::vercel_reads::wire::encode(
         crate::vercel_reads::wire::MessageResponse { message: view },
     )?))
@@ -157,7 +157,7 @@ async fn change(
 ) -> Result<Json<Value>, ReadError> {
     let store = &reads.gateway.store;
     for _ in 0..8 {
-        let (thread, history) = resolve(reads, caller, id).await?;
+        let (thread, history) = Box::pin(resolve(reads, caller, id)).await?;
         let limited = scope
             .map(|scope| scope.for_read(caller, &channel_of(&history.state)?))
             .transpose()?;

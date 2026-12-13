@@ -83,7 +83,7 @@ impl Store {
                     crate::valid_id(id, "thr-") || crate::valid_id(id, "msg-"),
                     crate::InvalidRequest("invalid connector message")
                 );
-                match self.resolve_thread_id(board, &caller.access, id).await {
+                match Box::pin(self.resolve_thread_id(board, &caller.access, id)).await {
                     Ok(thread) => thread,
                     Err(error) if matches!(error.downcast_ref::<ThreadError>(), Some(ThreadError::NoMessage)) => {
                         return Ok(None);
@@ -295,7 +295,7 @@ impl Store {
             if let Some(intake) = intake {
                 self.refresh_connector_intake(board, caller, intake).await?;
             }
-            let Some(located) = self.connector_change_target(board, caller, &input).await? else {
+            let Some(located) = Box::pin(self.connector_change_target(board, caller, &input)).await? else {
                 return Ok(None);
             };
             if let Some(intake) = intake {

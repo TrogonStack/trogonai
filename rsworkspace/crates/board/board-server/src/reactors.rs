@@ -11,7 +11,7 @@ pub struct Reactors {
 }
 impl Reactors {
     pub async fn open(store: &Store) -> Result<Self> {
-        Self::open_with_env(store, &SystemEnv).await
+        Box::pin(Self::open_with_env(store, &SystemEnv)).await
     }
 
     pub async fn open_with_env(store: &Store, env: &impl ReadEnv) -> Result<Self> {

@@ -210,7 +210,7 @@ pub(super) async fn threads(
                         .contains(&Permission::Read)
             })
             .collect();
-        for thread in visible_candidates(store, board, &channels).await? {
+        for thread in Box::pin(visible_candidates(store, board, &channels)).await? {
             let Some(history) = visible_history(store, board, &caller, &thread, head).await? else {
                 continue;
             };
@@ -249,12 +249,12 @@ pub(super) async fn threads(
     } else {
         head
     };
-    refresh_message_authors(
+    Box::pin(refresh_message_authors(
         &reads,
         &caller,
         scope.as_ref(),
         selected.iter_mut().flat_map(|(_, view)| summary_messages(view)),
-    )
+    ))
     .await?;
     Ok(Json(super::wire::encode(super::wire::ThreadListResponse {
         threads: selected.into_iter().map(|(_, value)| value).collect::<Vec<_>>(),
@@ -409,7 +409,7 @@ pub(super) async fn channel_messages(
             .permissions
             .contains(&Permission::Read)
     {
-        for thread in visible_candidates(store, board, &[&query.channel]).await? {
+        for thread in Box::pin(visible_candidates(store, board, &[&query.channel])).await? {
             let Some(history) = visible_history(store, board, &caller, &thread, head).await? else {
                 continue;
             };
@@ -439,12 +439,12 @@ pub(super) async fn channel_messages(
         messages.drain(..messages.len().saturating_sub(limit));
         head
     };
-    refresh_message_authors(
+    Box::pin(refresh_message_authors(
         &reads,
         &caller,
         scope.as_ref(),
         messages.iter_mut().map(|(_, message)| message),
-    )
+    ))
     .await?;
     Ok(Json(super::wire::encode(super::wire::MessageListResponse {
         messages: messages.into_iter().map(|(_, message)| message).collect::<Vec<_>>(),

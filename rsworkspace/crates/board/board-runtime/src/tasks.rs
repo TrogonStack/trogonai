@@ -126,7 +126,7 @@ impl<'a> TaskQueue<'a> {
     /// Refresh projections and dispatch due or dependency-driven transitions. Safe to retry.
     pub async fn tick_tenant(&self) -> Result<()> {
         for board in self.store.tenant_board_ids().await? {
-            self.tick(&board).await?;
+            Box::pin(self.tick(&board)).await?;
         }
         Ok(())
     }
@@ -135,20 +135,20 @@ impl<'a> TaskQueue<'a> {
         if let Err(error) = self.store.reconcile_issue_deletions(board).await {
             tracing::warn!(board, reason = %error, "issue deletion reconciliation will retry");
         }
-        if let Err(error) = self.store.recover_issue_roots(board).await {
+        if let Err(error) = Box::pin(self.store.recover_issue_roots(board)).await {
             if !error.is::<trogonai_proto::issues::IssueBookEventPayloadError>() {
                 return Err(error);
             }
             tracing::warn!(board, reason = %error, "issue root recovery could not replay the issue ledger");
         }
-        if let Err(error) = self.recover_vercel_batches(board).await {
+        if let Err(error) = Box::pin(self.recover_vercel_batches(board)).await {
             tracing::warn!(board, %error, "Batch recovery scan will retry");
         }
         self.recover_graph(board).await?;
         if let Err(error) = self.store.reconcile_recorded_work_links(board).await {
             tracing::warn!(board, reason = %error, "work-link reconciliation will retry");
         }
-        self.tick_rows(board).await
+        Box::pin(self.tick_rows(board)).await
     }
 
     pub async fn validate_needs(&self, board: &str, thread: &str, needs: &BTreeSet<String>) -> Result<()> {
@@ -168,7 +168,7 @@ impl<'a> TaskQueue<'a> {
 
     /// Caller authenticates the actor and authorizes read and post in the requested channel.
     pub async fn claim_next(&self, board: &str, req: &ClaimNext) -> Result<Option<(String, ThreadState)>> {
-        self.claim(board, req, || std::future::ready(Ok(None))).await
+        Box::pin(self.claim(board, req, || std::future::ready(Ok(None)))).await
     }
 
     pub async fn claim_next_checked<F, Fut>(
@@ -277,9 +277,8 @@ impl<'a> TaskQueue<'a> {
                 return Err(board_domain::task::TaskError::InvalidDuration.into());
             }
             if !opened
-                && let Some(mode) = self
-                    .opening_for_poll(board, &id, req, can_write_locked, actor_is_workload)
-                    .await?
+                && let Some(mode) =
+                    Box::pin(self.opening_for_poll(board, &id, req, can_write_locked, actor_is_workload)).await?
             {
                 #[cfg(feature = "test-support")]
                 let first_pin = matches!(mode, claims::Opening::FirstPin(_));
@@ -324,7 +323,7 @@ impl<'a> TaskQueue<'a> {
                         continue;
                     }
                     TaskClaimState::Idle { last_attempt, .. } => {
-                        self.tick(board).await?;
+                        Box::pin(self.tick(board)).await?;
                         if let Some(candidate) = self
                             .choose_rows(board, req, can_write_locked, actor_is_workload)
                             .await?

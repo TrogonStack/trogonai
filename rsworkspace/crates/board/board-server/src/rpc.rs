@@ -878,8 +878,7 @@ impl Gateway {
         ) {
             thread.to_owned()
         } else {
-            self.store
-                .resolve_thread_id(board, &caller.access, thread)
+            Box::pin(self.store.resolve_thread_id(board, &caller.access, thread))
                 .await
                 .map_err(service_error)?
         };
@@ -999,7 +998,7 @@ impl Gateway {
         let mut spec = p.spec.into_option().ok_or_else(|| invalid("schedule spec required"))?;
         let attachment_ids = take_attachment_ids(spec.content.as_option_mut());
         let spec = schedule_spec(spec)?;
-        let schedules = board_runtime::schedules::Schedules::open(&self.store)
+        let schedules = Box::pin(board_runtime::schedules::Schedules::open(&self.store))
             .await
             .map_err(service_error)?;
         let view = schedules
@@ -1015,7 +1014,7 @@ impl Gateway {
     ) -> ServiceResult<api::Schedule> {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
-        let schedules = board_runtime::schedules::Schedules::open(&self.store)
+        let schedules = Box::pin(board_runtime::schedules::Schedules::open(&self.store))
             .await
             .map_err(service_error)?;
         Response::ok(schedule_out(
@@ -1032,7 +1031,7 @@ impl Gateway {
     ) -> ServiceResult<api::Schedule> {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
-        let schedules = board_runtime::schedules::Schedules::open(&self.store)
+        let schedules = Box::pin(board_runtime::schedules::Schedules::open(&self.store))
             .await
             .map_err(service_error)?;
         Response::ok(schedule_out(
@@ -1049,7 +1048,7 @@ impl Gateway {
     ) -> ServiceResult<api::ListSchedulesResponse> {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
-        let service = board_runtime::schedules::Schedules::open(&self.store)
+        let service = Box::pin(board_runtime::schedules::Schedules::open(&self.store))
             .await
             .map_err(service_error)?;
         let results = service
@@ -1248,9 +1247,7 @@ impl Gateway {
     ) -> ServiceResult<api::Message> {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
-        let thread = self
-            .store
-            .resolve_thread_id(&p.board_id, &caller.access, &p.thread_id)
+        let thread = Box::pin(self.store.resolve_thread_id(&p.board_id, &caller.access, &p.thread_id))
             .await
             .map_err(service_error)?;
         let action = th::ThreadAction::React {
@@ -1328,9 +1325,7 @@ impl Gateway {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
         let mut p = p;
-        p.thread_id = self
-            .store
-            .resolve_thread_id(&p.board_id, &caller.access, &p.thread_id)
+        p.thread_id = Box::pin(self.store.resolve_thread_id(&p.board_id, &caller.access, &p.thread_id))
             .await
             .map_err(service_error)?;
         let (state, permissions) = self
@@ -1542,7 +1537,7 @@ impl Gateway {
             ))
             .await
         } else {
-            feed.read_scoped(
+            Box::pin(feed.read_scoped(
                 &p.board_id,
                 &caller.access,
                 board_runtime::feed::FeedPage {
@@ -1552,7 +1547,7 @@ impl Gateway {
                 &selector,
                 authenticate,
                 Some(&remote),
-            )
+            ))
             .await
         }
         .map_err(service_error)?;
@@ -1593,9 +1588,7 @@ impl Gateway {
                 .map_err(service_error)?
                 .ok_or_else(|| missing("message not found"))?;
             if let Some(id) = &selector.thread {
-                let requested = self
-                    .store
-                    .resolve_thread_id(&p.board_id, &caller.access, id)
+                let requested = Box::pin(self.store.resolve_thread_id(&p.board_id, &caller.access, id))
                     .await
                     .map_err(service_error)?;
                 if requested != anchor.thread {

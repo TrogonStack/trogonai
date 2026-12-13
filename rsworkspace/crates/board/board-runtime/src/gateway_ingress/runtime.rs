@@ -90,7 +90,7 @@ where
                 run_binding(store, binding, translator, executor, identity, shutdown).await;
             }));
             tasks.push(tokio::spawn(async move {
-                sweep_poison(sweep_store, sweep_integration, sweep_shutdown).await;
+                Box::pin(sweep_poison(sweep_store, sweep_integration, sweep_shutdown)).await;
             }));
         }
         Ok(GatewayIngressHandle {

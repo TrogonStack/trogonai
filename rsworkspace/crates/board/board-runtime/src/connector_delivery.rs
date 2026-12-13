@@ -458,7 +458,7 @@ impl Store {
             crate::valid_id(id, "thr-") || crate::valid_id(id, "msg-"),
             ConnectorDeliveryError::Invalid
         );
-        let root = self.resolve_thread_id(board, &caller.access, id).await?;
+        let root = Box::pin(self.resolve_thread_id(board, &caller.access, id)).await?;
         let state = self.read_thread(board, caller, &root).await?;
         ensure!(
             state.root().is_some() && state.message(id).is_some(),

@@ -118,7 +118,7 @@ impl Store {
         if let Err(error) = self.claim_issue_root(board, attempt, ClaimAction::Acquire).await {
             if matches!(error.downcast_ref::<RootError>(), Some(RootError::Taken)) {
                 self.record_root_attempt(board, attempt, Action::Cancel).await?;
-                self.recover_issue_root(board, attempt).await?;
+                Box::pin(self.recover_issue_root(board, attempt)).await?;
             }
             return Err(error);
         }
@@ -136,14 +136,13 @@ impl Store {
             .values()
             .filter(|entry| entry.phase != Phase::Finished)
         {
-            self.recover_issue_root(board, &entry.attempt).await?;
+            Box::pin(self.recover_issue_root(board, &entry.attempt)).await?;
         }
         Ok(())
     }
 
     pub(super) async fn recover_issue_root(&self, board: &str, attempt: &v1::IssueRootAttempt) -> Result<()> {
-        self.recover_issue_root_at(board, attempt, crate::clock::clock_ms()?)
-            .await
+        Box::pin(self.recover_issue_root_at(board, attempt, crate::clock::clock_ms()?)).await
     }
 
     pub(super) async fn recover_issue_root_at(
