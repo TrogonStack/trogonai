@@ -18,7 +18,7 @@ pub(super) use workspace_search::OutputMode;
 pub(super) use workspace_search::{Match, MatchCounts};
 
 use super::{Value, render, shown_under, string_field};
-use crate::constants::{DEFAULT_ENTRIES, DESCRIPTION, FOOTER_RESERVE_BYTES, NAME, SCHEMA};
+use crate::constants::{DEFAULT_ENTRIES, DESCRIPTION, FOOTER_RESERVE_BYTES, NAME, SCHEMA, SEARCH_GROUP_CAPACITY};
 #[cfg(not(feature = "glob"))]
 use crate::constants::{MAX_CONTEXT_LINES, MAX_ENTRIES};
 
@@ -39,7 +39,7 @@ impl Guest for Component {
             runs_in_parallel: false,
             execution_policy: Some(HostExecutionPolicy {
                 effect: HostEffect::ReadOnly,
-                concurrency: HostConcurrency::Serial,
+                concurrency: HostConcurrency::BoundedRead(SEARCH_GROUP_CAPACITY),
                 // Searching again changes nothing, so a recovered session
                 // may repeat a search it cannot account for.
                 replay: HostReplayPolicy::Idempotent,

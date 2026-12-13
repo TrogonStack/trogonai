@@ -2,6 +2,9 @@ use std::fs;
 use std::task::Poll;
 
 use super::*;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use trogonai_harness_host::FileDescriptorLimit as _;
+
 use crate::workspace_files::WorkspaceFileLimits;
 
 struct Temp(PathBuf);
@@ -628,4 +631,102 @@ async fn futures_lite_poll<F: Future + Unpin>(future: &mut F) -> Option<F::Outpu
         Poll::Pending => Poll::Ready(None),
     })
     .await
+}
+
+/// Set in the child process that runs a test under a lowered open-file limit.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const LOWERED_LIMIT_CHILD: &str = "TROGONAI_TEST_LOWERED_NOFILE_CHILD";
+
+/// Runs the test named `test` again in a child of this test binary, so what
+/// it does to the process (a lowered limit, a full search gate) cannot starve
+/// tests running beside it here. Returns `true` in the child, which lowers its
+/// soft limit to `soft` when given and runs the body; the parent waits for the
+/// child and fails with it.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        std_env_access,
+        reason = "The child marker is set on this process by its parent test, so it is read from the real environment."
+    )
+)]
+fn in_child_process(test: &str, soft: Option<u64>) -> bool {
+    if std::env::var_os(LOWERED_LIMIT_CHILD).is_some() {
+        if let Some(soft) = soft {
+            trogonai_harness_host_native::NativeFileDescriptorLimit::new()
+                .raise_to(soft)
+                .expect("lower the soft limit");
+        }
+        return true;
+    }
+    let test = format!("{}::{test}", module_path!().split_once("::").expect("crate path").1);
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args([test.as_str(), "--exact", "--nocapture", "--test-threads=1"])
+        .env(LOWERED_LIMIT_CHILD, "1")
+        .output()
+        .expect("run the child test");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test]
+async fn a_grep_without_context_finds_more_matching_files_than_the_descriptor_limit() {
+    const MATCHING: usize = 300;
+    if !in_child_process(
+        "a_grep_without_context_finds_more_matching_files_than_the_descriptor_limit",
+        Some(160),
+    ) {
+        return;
+    }
+    let temp = Temp::new("descriptors");
+    for index in 0..MATCHING {
+        temp.write(&format!("d{}/f{index}.txt", index % 10), "a hit here\n");
+    }
+    let files = temp.files();
+
+    let page = run(&files, shaped(grep("hit"), OutputMode::FilesWithMatches, 0, 0))
+        .await
+        .expect("searched");
+
+    assert_eq!(page.window.total as usize, MATCHING, "{page:?}");
+    assert!(!page.incomplete, "{page:?}");
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test]
+async fn a_search_waiting_for_the_gate_stops_when_dropped_or_cancelled() {
+    if !in_child_process("a_search_waiting_for_the_gate_stops_when_dropped_or_cancelled", None) {
+        return;
+    }
+    let temp = Temp::new("gate-wait");
+    temp.write("a.txt", "hit\n");
+    let mut files = temp.files();
+    let full = search_gate::fill().await;
+
+    let dropped = CancelToken::new();
+    files.set_search_cancellation(dropped.clone());
+    let mut future = Box::pin(files.prepare_search(input(grep("hit"))).unwrap().run());
+    assert!(futures_lite_poll(&mut future).await.is_none(), "waits for the gate");
+    drop(future);
+    assert!(
+        dropped.is_cancelled(),
+        "a search dropped while waiting cancels its token"
+    );
+
+    let cancelled = CancelToken::new();
+    files.set_search_cancellation(cancelled.clone());
+    let waiting = tokio::spawn(files.prepare_search(input(grep("hit"))).unwrap().run());
+    cancelled.cancel();
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), waiting)
+        .await
+        .expect("a cancelled search stops waiting for the gate")
+        .expect("the search task");
+    assert_eq!(outcome.unwrap_err(), WorkspaceSearchError::Cancelled);
+    drop(full);
 }

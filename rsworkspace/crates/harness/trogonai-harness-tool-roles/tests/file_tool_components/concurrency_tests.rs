@@ -12,7 +12,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures_executor::block_on;
 use futures_util::StreamExt;
-use serde_json::json;
+use serde_json::{Value, json};
 use trogonai_harness_contracts::{AllowAll, ToolRisk};
 use trogonai_harness_host::memory::MemoryFileSystem;
 use trogonai_harness_host::{FsError, OpenedRegularFile};
@@ -23,8 +23,8 @@ use trogonai_harness_types::{ToolCall, ToolCallId, ToolName, ToolStatus};
 use crate::support::{Fixture, ReadHook, tool};
 
 #[test]
-fn reads_and_listings_run_beside_each_other() {
-    let reading = ["read_file", "list_files"];
+fn reads_listings_and_searches_run_beside_each_other() {
+    let reading = ["read_file", "list_files", "grep_files", "glob_files"];
     let Some(registry) = Fixture::new(MemoryFileSystem::new()).registry_of(&reading) else {
         return;
     };
@@ -51,8 +51,9 @@ fn no_file_tool_that_changes_a_file_runs_beside_another_call() {
     assert!(changing.contains(&"write_file"), "checked {changing:?}");
 }
 
-/// Holds every read of a file for [`READ_DELAY`] on a thread of its own, the
-/// way a slow disk would, and records how many reads were held at once.
+/// Holds every read of a file, and every directory listing a search walks,
+/// for [`READ_DELAY`] on a thread of its own, the way a slow disk would, and
+/// records how many were held at once.
 #[derive(Default)]
 struct SlowRead {
     held: AtomicUsize,
@@ -77,6 +78,11 @@ impl SlowRead {
 
 #[async_trait]
 impl ReadHook for SlowRead {
+    async fn listing(&self, _path: &Path) -> Result<(), FsError> {
+        self.wait().await;
+        Ok(())
+    }
+
     async fn range(
         &self,
         file: &dyn OpenedRegularFile,
@@ -96,27 +102,64 @@ impl ReadHook for SlowRead {
 
 #[test]
 fn two_slow_reads_wait_on_the_disk_at_the_same_time() {
-    let paths = ["one.txt", "two.txt"];
-    let files = paths.iter().fold(MemoryFileSystem::new(), |files, path| {
-        files.with_file(format!("/w/{path}"), format!("text of {path}\n"))
-    });
+    let files = MemoryFileSystem::new()
+        .with_file("/w/one.txt", "text of one\n")
+        .with_file("/w/two.txt", "text of two\n");
+    // One after the other, each read would wait alone and the pair would take
+    // twice as long as one; together they wait on the disk side by side.
+    run_as_one_step(
+        files,
+        &[
+            ("read_file", json!({ "path": "one.txt" }), "text of one"),
+            ("read_file", json!({ "path": "two.txt" }), "text of two"),
+        ],
+    );
+}
+
+#[test]
+fn a_grep_a_glob_and_a_read_wait_on_the_disk_at_the_same_time() {
+    let files = MemoryFileSystem::new()
+        .with_file("/w/one.txt", "needle in one\n")
+        .with_file("/w/two.txt", "text of two\n");
+    run_as_one_step(
+        files,
+        &[
+            ("grep_files", json!({ "pattern": "needle" }), "one.txt"),
+            ("glob_files", json!({ "pattern": "*.txt" }), "two.txt"),
+            ("read_file", json!({ "path": "two.txt" }), "text of two"),
+        ],
+    );
+}
+
+/// Dispatches `batch` the way a step runs its leading read-only calls,
+/// together up to the smallest capacity among them, over `files` on a slow
+/// disk. Checks each call's output holds its expected text and that every
+/// call waited on the disk at once. Does nothing when the components are not
+/// built.
+fn run_as_one_step(files: MemoryFileSystem, batch: &[(&str, Value, &str)]) {
     let slow = Arc::new(SlowRead::default());
     let fixture = Fixture::new(files).observed(slow.clone());
-    let Some(registry) = fixture.registry("read_file") else {
+    let mut names: Vec<_> = batch.iter().map(|(name, _, _)| *name).collect();
+    names.sort_unstable();
+    names.dedup();
+    let Some(registry) = fixture.registry_of(&names) else {
         return;
     };
-    // A step runs its leading reads as many at once as the tool declares.
-    let capacity = tool(&registry, "read_file").parallel_capacity().get();
+    let capacity = names
+        .iter()
+        .map(|name| tool(&registry, name).parallel_capacity().get())
+        .min()
+        .expect("a batch");
     let dispatcher = Dispatcher::new(registry, Arc::new(AllowAll));
 
     let outcomes: Vec<_> = block_on(
-        futures_util::stream::iter(paths.iter().map(|path| {
+        futures_util::stream::iter(batch.iter().enumerate().map(|(index, (name, arguments, _))| {
             let mut context = fixture.context();
-            context.call_id = ToolCallId::new(format!("read-{path}")).expect("id");
+            context.call_id = ToolCallId::new(format!("call-{index}")).expect("id");
             let call = ToolCall::local(
                 context.call_id.clone(),
-                ToolName::new("read_file").expect("tool"),
-                json!({ "path": path }).to_string(),
+                ToolName::new(*name).expect("tool"),
+                arguments.to_string(),
             );
             let invocation = fixture.invocation(&call);
             let dispatcher = &dispatcher;
@@ -130,15 +173,9 @@ fn two_slow_reads_wait_on_the_disk_at_the_same_time() {
         .collect(),
     );
 
-    for (path, outcome) in paths.iter().zip(&outcomes) {
-        assert_eq!(outcome.status, ToolStatus::Success, "{path}: {}", outcome.content);
-        assert!(
-            outcome.content.contains(&format!("text of {path}")),
-            "{path}: {}",
-            outcome.content
-        );
+    for ((name, _, expected), outcome) in batch.iter().zip(&outcomes) {
+        assert_eq!(outcome.status, ToolStatus::Success, "{name}: {}", outcome.content);
+        assert!(outcome.content.contains(expected), "{name}: {}", outcome.content);
     }
-    // One after the other, each read would wait alone and the pair would take
-    // twice as long as one; together they wait on the disk side by side.
-    assert_eq!(slow.most_held.load(Ordering::SeqCst), paths.len(), "reads held at once");
+    assert_eq!(slow.most_held.load(Ordering::SeqCst), batch.len(), "calls held at once");
 }
