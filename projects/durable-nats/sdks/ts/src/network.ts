@@ -33,6 +33,15 @@ import {
   assertSuccessReplyData,
 } from "./reply.js";
 import { inspectRetained, summarizePromise, type RunInspection } from "./inspection.js";
+import {
+  COMPENSATION_RECORD_VERSION,
+  compensationChildId,
+  validateCompensationActions,
+  type CompensationAction,
+  type CompensationActionOutcome,
+  type CompensationIntervention,
+  type CompensationRecord,
+} from "./compensation.js";
 import type {
   RequestEnvelope,
   ResponseEnvelope,
@@ -617,6 +626,8 @@ export interface LocalNetworkCapabilities {
   readonly taskRetryAccounting: boolean;
   /** Stored schedules are dispatched when due. False: only schedule records are kept. */
   readonly scheduleExecution: boolean;
+  /** Durable run compensation records and action reports are retained. */
+  readonly compensation: boolean;
   /** engine.info discovery requests are answered. */
   readonly engineDiscovery: boolean;
   /** State writes are bounded by the configured payload limit. */
@@ -730,6 +741,10 @@ const MUTATING_KINDS = new Set([
   "task.create",
   "schedule.create",
   "schedule.delete",
+  "compensation.begin",
+  "compensation.action_report",
+  "compensation.intervention_open",
+  "compensation.resolve",
 ]);
 
 function clonePromise(sp: StoredPromise): StoredPromise {
@@ -753,6 +768,10 @@ function cloneSchedule(ss: StoredSchedule): StoredSchedule {
   };
 }
 
+function cloneCompensation(record: CompensationRecord): CompensationRecord {
+  return JSON.parse(JSON.stringify(record)) as CompensationRecord;
+}
+
 /**
  * In-process Network implementation that stores promises/tasks/schedules in
  * JavaScript Maps. Suitable for unit tests that do not require a live server.
@@ -761,6 +780,7 @@ export class LocalNetwork implements Network {
   private promises: Map<string, StoredPromise> = new Map();
   private tasks: Map<string, StoredTask> = new Map();
   private schedules: Map<string, StoredSchedule> = new Map();
+  private compensations: Map<string, CompensationRecord> = new Map();
   private lastSettlementSeq = 0;
   /** Listener subjects: promiseId -> address[] */
   private listeners: Map<string, string[]> = new Map();
@@ -793,6 +813,7 @@ export class LocalNetwork implements Network {
       taskAttempt: true,
       taskRetryAccounting: opts.retryAccounting === true,
       scheduleExecution: false,
+      compensation: true,
       engineDiscovery: false,
       payloadLimit: Number.isFinite(limit),
     });
@@ -853,9 +874,13 @@ export class LocalNetwork implements Network {
 
   /** Read-only run explanation backed by the same retained records as the engine. */
   inspect(id: string): RunInspection | undefined {
-    return inspectRetained({
+    const compensation = this.compensations.get(id);
+    const inspection = inspectRetained({
       rootId: id,
       observedAt: this.clockNow(),
+      ...(compensation !== undefined
+        ? { compensation: cloneCompensation(compensation) }
+        : {}),
       source: {
         get: (promiseId) => {
           const stored = this.promises.get(promiseId);
@@ -866,6 +891,61 @@ export class LocalNetwork implements Network {
       },
       summarize: summarizePromise,
     });
+    if (inspection === undefined || compensation === undefined) {
+      return inspection;
+    }
+    if (compensation.phase === "interrupted") {
+      inspection.reason = {
+        kind: "interrupted",
+        action: "reconcile_effect",
+        authority: "unknown",
+        detail: "Compensation was interrupted before every effect was known.",
+        state: compensation.phase,
+        ...(compensation.outcome !== undefined
+          ? { outcome: compensation.outcome }
+          : {}),
+      };
+    } else if (compensation.outcome !== undefined) {
+      inspection.reason =
+        compensation.phase === "compensation_failed" &&
+        compensation.intervention?.status === "open"
+          ? {
+              kind: "needs_intervention",
+              action: "resolve_intervention",
+              authority: "authoritative",
+              detail: "A compensation action failed and needs acknowledgement.",
+              state: compensation.phase,
+              outcome: compensation.outcome,
+            }
+          : {
+              kind: "terminal",
+              action: "none",
+              authority: "authoritative",
+              detail: "The compensation record is terminal.",
+              state: compensation.phase,
+              outcome: compensation.outcome,
+            };
+    } else if (compensation.phase === "needs_intervention") {
+      inspection.reason = {
+        kind: "needs_intervention",
+        action: "resolve_intervention",
+        authority: "authoritative",
+        detail: "A compensation action is waiting for an operator resolution.",
+        state: compensation.phase,
+      };
+    } else if (compensation.phase === "waiting") {
+      inspection.reason = {
+        kind: "approval",
+        action: "settle_approval",
+        authority: "authoritative",
+        detail: "A compensation action is waiting on an external wait.",
+        state: compensation.phase,
+        ...(compensation.externalWaitId !== undefined
+          ? { waitId: compensation.externalWaitId }
+          : {}),
+      };
+    }
+    return inspection;
   }
 
   async send<D, R>(env: RequestEnvelope<D>): Promise<ResponseEnvelope<R>> {
@@ -946,6 +1026,7 @@ export class LocalNetwork implements Network {
         if (!sp) {
           throw this.statusError(404, "not found");
         }
+        this.refuseOpenCompensation(req.id, "promise.settle");
         if (sp.state !== "pending") {
           // Idempotent: return current state.
           return this.ok<R>("promise.settle", { promise: toWirePromise(sp) } as unknown as R);
@@ -1073,6 +1154,17 @@ export class LocalNetwork implements Network {
         } as unknown as R);
       }
 
+      case "task.get": {
+        const req = data as { id: string };
+        const st = this.tasks.get(req.id);
+        if (!st) {
+          throw this.statusError(404, "not found");
+        }
+        return this.ok<R>("task.get", {
+          task: toWireTask(st),
+        } as unknown as R);
+      }
+
       case "task.release": {
         const req = data as TaskReleaseData;
         const st = this.tasks.get(req.id);
@@ -1132,6 +1224,7 @@ export class LocalNetwork implements Network {
         if (!st) {
           throw this.statusError(404, "not found");
         }
+        this.refuseOpenCompensation(req.id, "task.fulfill");
         if (!this.isTaskPromiseLive(req.id, now)) {
           throw this.statusError(409, "conflict");
         }
@@ -1322,6 +1415,59 @@ export class LocalNetwork implements Network {
         } as unknown as R);
       }
 
+      case "compensation.begin":
+        return this.compensationBegin(data, now) as unknown as ResponseEnvelope<R>;
+
+      case "compensation.action_report":
+        return this.compensationReportAction(
+          data,
+          now,
+        ) as unknown as ResponseEnvelope<R>;
+
+      case "compensation.intervention_open":
+        return this.compensationOpenIntervention(
+          data,
+          now,
+        ) as unknown as ResponseEnvelope<R>;
+
+      case "compensation.resolve":
+        return this.compensationResolve(data, now) as unknown as ResponseEnvelope<R>;
+
+      case "compensation.get": {
+        const req = data as { id: string };
+        const record = this.compensations.get(req.id);
+        if (!record) {
+          throw this.compensationError(
+            "compensation.get",
+            404,
+            "not_found",
+            "compensation not found",
+          );
+        }
+        if (record.version !== COMPENSATION_RECORD_VERSION) {
+          throw this.compensationError(
+            "compensation.get",
+            400,
+            "unsupported_compensation_version",
+            "unsupported compensation record version",
+            record,
+          );
+        }
+        const root = this.promises.get(req.id);
+        if (!root) {
+          throw this.compensationError(
+            "compensation.get",
+            404,
+            "not_found",
+            "run not found",
+          );
+        }
+        return this.ok<R>("compensation.get", {
+          compensation: cloneCompensation(record),
+          promise: toWirePromise(root),
+        } as unknown as R);
+      }
+
       case "schedule.create": {
         const req = data as ScheduleCreateData;
         if (this.tagsTimerTargeted(req.promiseTags ?? {})) {
@@ -1371,6 +1517,1140 @@ export class LocalNetwork implements Network {
     }
   }
 
+  private compensationError(
+    kind: string,
+    status: number,
+    code: string,
+    message: string,
+    record?: CompensationRecord,
+  ): Error {
+    const data: Record<string, unknown> = { code, message };
+    if (record !== undefined) {
+      data["compensation"] = cloneCompensation(record);
+    }
+    const err = new Error(`local backend error: status ${status}: ${message}`);
+    Object.assign(err, {
+      status,
+      response: {
+        kind,
+        head: { corrId: newCorrId(), status, version: VERSION },
+        data,
+      },
+    });
+    return err;
+  }
+
+  private openCompensation(id: string): CompensationRecord | undefined {
+    const record = this.compensations.get(id);
+    if (record === undefined) return undefined;
+    if (record.outcome !== undefined || record.phase === "interrupted") {
+      return undefined;
+    }
+    return record;
+  }
+
+  private refuseOpenCompensation(id: string, kind: string): void {
+    const record = this.openCompensation(id);
+    if (record === undefined) return;
+    throw this.compensationError(
+      kind,
+      409,
+      "compensation_open",
+      "root settlement is refused while compensation is open",
+      record,
+    );
+  }
+
+  private requireCompensationLease(
+    data: { id: string; pid: string; version: number },
+    kind: string,
+  ): void {
+    const task = this.tasks.get(data.id);
+    if (task === undefined || task.state !== "acquired") {
+      throw this.compensationError(
+        kind,
+        409,
+        "not_acquired",
+        "run has no acquired lease",
+      );
+    }
+    if (task.pid !== data.pid || task.version !== data.version) {
+      throw this.compensationError(
+        kind,
+        409,
+        "lease_holder_mismatch",
+        "only the current lease holder may write compensation",
+      );
+    }
+  }
+
+  private localFailure(value: unknown): {
+    childId?: string;
+    value: Value;
+  } {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      return { value: {} };
+    }
+    const raw = value as Record<string, unknown>;
+    const childId =
+      typeof raw["childId"] === "string" && raw["childId"] !== ""
+        ? raw["childId"]
+        : undefined;
+    const rawValue = raw["value"];
+    return {
+      ...(childId !== undefined ? { childId } : {}),
+      value:
+        typeof rawValue === "object" && rawValue !== null && !Array.isArray(rawValue)
+          ? (rawValue as Value)
+          : {},
+    };
+  }
+
+  private compensationIntent(
+    recordVersion: number,
+    originalFailure: { childId?: string; value: Value },
+    actions: readonly CompensationAction[],
+  ): string {
+    return createHash("sha256")
+      .update("local-compensation-intent-v1\0")
+      .update(
+        JSON.stringify({
+          recordVersion,
+          originalFailure,
+          actions: actions.map((action) => ({
+            actionId: action.actionId,
+            targetChildId: action.targetChildId,
+            compensationChildId: action.compensationChildId,
+            declarationIndex: action.declarationIndex,
+            order: action.order,
+            group: action.group ?? "",
+          })),
+        }),
+      )
+      .digest("hex");
+  }
+
+  private compensationInterventionDigest(
+    actionId: string,
+    failure: { childId?: string; value: Value },
+    evidence: string | undefined,
+    allowedResolutions: readonly string[],
+    externalWaitId: string | undefined,
+  ): string {
+    return createHash("sha256")
+      .update("local-compensation-intervention-v1\0")
+      .update(
+        JSON.stringify({
+          actionId,
+          failure,
+          evidence: evidence ?? "",
+          allowedResolutions,
+          externalWaitId: externalWaitId ?? "",
+        }),
+      )
+      .digest("hex");
+  }
+
+  private compensationResolutionDigest(
+    actionId: string,
+    resolution: string,
+    evidence: string | undefined,
+    actionOutcome: CompensationActionOutcome | undefined,
+  ): string {
+    return createHash("sha256")
+      .update("local-compensation-resolution-v1\0")
+      .update(
+        JSON.stringify({
+          actionId,
+          resolution,
+          evidence: evidence ?? "",
+          actionOutcome: actionOutcome ?? "",
+        }),
+      )
+      .digest("hex");
+  }
+
+  private defaultAllowedResolutions(): string[] {
+    return ["mark_completed", "mark_failed", "retry"];
+  }
+
+  private openIntervention(
+    record: CompensationRecord,
+    actionId: string,
+    failure: { childId?: string; value: Value },
+    evidence: string | undefined,
+    allowedResolutions: readonly string[],
+    externalWaitId: string | undefined,
+    now: number,
+  ): void {
+    if (record.intervention?.status === "open") return;
+    const resolutions = allowedResolutions.length === 0
+      ? this.defaultAllowedResolutions()
+      : [...allowedResolutions];
+    const intentDigest = this.compensationInterventionDigest(
+      actionId,
+      failure,
+      evidence,
+      resolutions,
+      externalWaitId,
+    );
+    const intervention: CompensationIntervention = {
+      actionId,
+      failure,
+      ...(evidence !== undefined && evidence !== "" ? { evidence } : {}),
+      allowedResolutions: resolutions,
+      ...(externalWaitId !== undefined && externalWaitId !== ""
+        ? { externalWaitId }
+        : {}),
+      status: "open",
+      openedAt: now,
+      intentDigest,
+    };
+    (record as { intervention?: CompensationIntervention }).intervention =
+      intervention;
+    (record as { interventions: readonly CompensationIntervention[] }).interventions = [
+      ...(record.interventions ?? []),
+      intervention,
+    ];
+    (record as { blockingActionId?: string }).blockingActionId = actionId;
+  }
+
+  private settleRootForCompensation(
+    record: CompensationRecord,
+    now: number,
+  ): void {
+    const terminal =
+      record.outcome === "completed" ||
+      record.outcome === "compensation_failed";
+    if (terminal) {
+      const root = this.promises.get(record.id);
+      if (root?.state === "pending") {
+        this.settlePromise(
+          record.id,
+          "rejected",
+          record.originalFailure.value,
+          now,
+        );
+      }
+    }
+    const root = this.promises.get(record.id);
+    if (root !== undefined) {
+      (record as { rootState: DurablePromise["state"] }).rootState = root.state;
+      (record as { settledAt: number | undefined }).settledAt = root.settledAt;
+    }
+  }
+
+  private recomputeCompensation(
+    record: CompensationRecord,
+    allowedResolutions: readonly string[],
+    now: number,
+  ): void {
+    if (record.phase === "interrupted") return;
+    const failed = record.actions.find((action) => action.state === "failed");
+    const authorizedUnknown = new Set(
+      (record.interventions ?? [])
+        .filter((intervention) => intervention.status === "resolved")
+        .map((intervention) => intervention.actionId),
+    );
+    const unknown = record.actions.find(
+      (action) =>
+        action.state === "unknown" && !authorizedUnknown.has(action.actionId),
+    );
+    const inProgress = record.actions.find(
+      (action) => action.state === "in_progress",
+    );
+    const anyReport = record.actions.some(
+      (action) => action.state !== "not_started",
+    );
+    const allCompleted =
+      record.actions.length > 0 &&
+      record.actions.every((action) => action.state === "completed");
+
+    if (failed !== undefined) {
+      const failure = failed.failure ?? {
+        childId: failed.targetChildId,
+        value: {},
+      };
+      this.openIntervention(
+        record,
+        failed.actionId,
+        failure,
+        failed.evidence,
+        failed.allowedResolutions ?? allowedResolutions,
+        undefined,
+        now,
+      );
+      (record as { phase: CompensationRecord["phase"] }).phase =
+        "compensation_failed";
+      (record as { outcome?: CompensationRecord["outcome"] }).outcome =
+        "compensation_failed";
+      (record as { terminalAt: number | undefined }).terminalAt ??= now;
+      (record as { blockingActionId: string | undefined }).blockingActionId =
+        record.intervention?.status === "open"
+          ? record.intervention.actionId
+          : failed.actionId;
+      (record as { externalWaitId: string | undefined }).externalWaitId = undefined;
+      (record as { waitReason: string | undefined }).waitReason = undefined;
+    } else if (unknown !== undefined) {
+      const failure = unknown.failure ?? {
+        childId: unknown.targetChildId,
+        value: {},
+      };
+      this.openIntervention(
+        record,
+        unknown.actionId,
+        failure,
+        unknown.evidence,
+        unknown.allowedResolutions ?? allowedResolutions,
+        undefined,
+        now,
+      );
+      (record as { phase: CompensationRecord["phase"] }).phase =
+        "needs_intervention";
+      (record as { outcome?: CompensationRecord["outcome"] }).outcome =
+        undefined;
+      (record as { terminalAt: number | undefined }).terminalAt = undefined;
+      (record as { blockingActionId?: string }).blockingActionId =
+        unknown.actionId;
+    } else if (allCompleted) {
+      (record as { phase: CompensationRecord["phase"] }).phase = "completed";
+      (record as { outcome?: CompensationRecord["outcome"] }).outcome =
+        "completed";
+      (record as { terminalAt: number | undefined }).terminalAt ??= now;
+      (record as { blockingActionId: string | undefined }).blockingActionId = undefined;
+      (record as { externalWaitId: string | undefined }).externalWaitId = undefined;
+      (record as { waitReason: string | undefined }).waitReason = undefined;
+    } else if (inProgress !== undefined) {
+      const inProgressActions = record.actions.filter(
+        (action) => action.state === "in_progress",
+      );
+      const waiting = inProgressActions.length > 0 &&
+        inProgressActions.every(
+          (action) => action.externalWaitId !== undefined,
+        );
+      const waitingAction = inProgressActions.find(
+        (action) => action.externalWaitId !== undefined,
+      );
+      (record as { outcome?: CompensationRecord["outcome"] }).outcome =
+        undefined;
+      (record as { terminalAt: number | undefined }).terminalAt = undefined;
+      (record as { phase: CompensationRecord["phase"] }).phase =
+        waiting ? "waiting" : "running";
+      (record as { externalWaitId: string | undefined }).externalWaitId =
+        waitingAction?.externalWaitId;
+      (record as { waitReason: string | undefined }).waitReason =
+        waitingAction?.waitReason;
+      if (record.blockingActionId === undefined) {
+        (record as { blockingActionId: string | undefined }).blockingActionId =
+          inProgress.actionId;
+      }
+    } else if (authorizedUnknown.size > 0) {
+      (record as { outcome?: CompensationRecord["outcome"] }).outcome =
+        undefined;
+      (record as { terminalAt: number | undefined }).terminalAt = undefined;
+      (record as { phase: CompensationRecord["phase"] }).phase = "running";
+      (record as { externalWaitId: string | undefined }).externalWaitId =
+        undefined;
+      (record as { waitReason: string | undefined }).waitReason = undefined;
+    } else {
+      (record as { outcome?: CompensationRecord["outcome"] }).outcome =
+        undefined;
+      (record as { terminalAt: number | undefined }).terminalAt = undefined;
+      (record as { phase: CompensationRecord["phase"] }).phase = anyReport
+        ? "running"
+        : "declared";
+    }
+    (record as { updatedAt: number }).updatedAt = now;
+    this.settleRootForCompensation(record, now);
+  }
+
+  private interruptCompensation(record: CompensationRecord, now: number): void {
+    if (record.outcome !== undefined) return;
+    for (const action of record.actions) {
+      if (action.state === "in_progress") {
+        (action as { state: CompensationAction["state"] }).state = "unknown";
+        (action as { outcome?: CompensationActionOutcome }).outcome = "unknown";
+        (action as { started: boolean }).started = true;
+      }
+    }
+    const blocking = record.actions.find(
+      (action) => action.state === "unknown" || action.state === "not_started",
+    );
+    (record as { phase: CompensationRecord["phase"] }).phase = "interrupted";
+    (record as { outcome?: CompensationRecord["outcome"] }).outcome =
+      "interrupted";
+    (record as { terminalAt: number | undefined }).terminalAt = now;
+    (record as { updatedAt: number }).updatedAt = now;
+    (record as { blockingActionId: string | undefined }).blockingActionId =
+      blocking?.actionId;
+    const root = this.promises.get(record.id);
+    if (root !== undefined) {
+      (record as { rootState: DurablePromise["state"] }).rootState = root.state;
+      (record as { settledAt: number | undefined }).settledAt = root.settledAt;
+    }
+    this.compensations.set(record.id, record);
+  }
+
+  private compensationBegin(
+    data: Record<string, unknown>,
+    now: number,
+  ): ResponseEnvelope<unknown> {
+    const kind = "compensation.begin";
+    const id = data["id"];
+    if (typeof id !== "string" || id === "") {
+      throw this.compensationError(kind, 400, "invalid_argument", "id is required");
+    }
+    const recordVersion = data["recordVersion"];
+    if (recordVersion !== COMPENSATION_RECORD_VERSION) {
+      throw this.compensationError(
+        kind,
+        400,
+        "unsupported_compensation_version",
+        "unsupported compensation record version",
+      );
+    }
+    if (data["originalFailure"] === undefined || data["originalFailure"] === null) {
+      throw this.compensationError(
+        kind,
+        400,
+        "invalid_argument",
+        "originalFailure is required",
+      );
+    }
+    const root = this.promises.get(id);
+    if (root === undefined) {
+      throw this.compensationError(kind, 404, "not_found", "run not found");
+    }
+    const rawActions = data["actions"];
+    if (!Array.isArray(rawActions)) {
+      throw this.compensationError(
+        kind,
+        400,
+        "invalid_argument",
+        "actions must be an array",
+      );
+    }
+    const originalFailure = this.localFailure(data["originalFailure"]);
+    const actions: CompensationAction[] = [];
+    const seen = new Set<string>();
+    for (let index = 0; index < rawActions.length; index++) {
+      const raw = rawActions[index] as Record<string, unknown>;
+      const actionId = raw?.["actionId"];
+      const targetChildId = raw?.["targetChildId"];
+      if (typeof actionId !== "string" || typeof targetChildId !== "string") {
+        throw this.compensationError(
+          kind,
+          400,
+          "invalid_argument",
+          "actionId and targetChildId are required",
+        );
+      }
+      if (seen.has(actionId)) {
+        throw this.compensationError(
+          kind,
+          400,
+          "invalid_compensation_plan",
+          "action ids must be unique within a run",
+        );
+      }
+      seen.add(actionId);
+      const order = raw["order"] === undefined
+        ? rawActions.length - index - 1
+        : raw["order"];
+      const group = raw["group"];
+      actions.push({
+        actionId,
+        targetChildId,
+        compensationChildId: compensationChildId(id, actionId),
+        declarationIndex: index,
+        order: typeof order === "number" ? order : 0,
+        ...(typeof group === "string" && group !== "" ? { group } : {}),
+        state: "not_started",
+        started: false,
+        reports: [],
+      });
+    }
+    try {
+      validateCompensationActions(
+        actions.map((action) => ({
+          actionId: action.actionId,
+          targetChildId: action.targetChildId,
+          order: action.order,
+          ...(action.group !== undefined ? { group: action.group } : {}),
+        })),
+      );
+    } catch (error) {
+      throw this.compensationError(
+        kind,
+        400,
+        "invalid_argument",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+
+    const intentDigest = this.compensationIntent(
+      recordVersion,
+      originalFailure,
+      actions,
+    );
+    const existing = this.compensations.get(id);
+    if (existing !== undefined) {
+      if (existing.version !== COMPENSATION_RECORD_VERSION) {
+        throw this.compensationError(
+          kind,
+          400,
+          "unsupported_compensation_version",
+          "unsupported compensation record version",
+          existing,
+        );
+      }
+      if (existing.intentDigest !== intentDigest) {
+        throw this.compensationError(
+          kind,
+          409,
+          "compensation_plan_conflict",
+          "a different compensation plan was already declared",
+          existing,
+        );
+      }
+      return this.ok(kind, {
+        compensation: cloneCompensation(existing),
+        promise: toWirePromise(this.promises.get(id)!),
+        created: false,
+      });
+    }
+    if (root.state !== "pending") {
+      throw this.compensationError(
+        kind,
+        409,
+        "run_not_pending",
+        "compensation requires a pending run",
+      );
+    }
+    this.requireCompensationLease(
+      {
+        id,
+        pid: typeof data["pid"] === "string" ? data["pid"] : "",
+        version: typeof data["version"] === "number" ? data["version"] : -1,
+      },
+      kind,
+    );
+    const record: CompensationRecord = {
+      version: COMPENSATION_RECORD_VERSION,
+      id,
+      phase: "declared",
+      originalFailure,
+      actions,
+      interventions: [],
+      intentDigest,
+      createdAt: now,
+      updatedAt: now,
+      rootState: root.state,
+    };
+    this.compensations.set(id, record);
+    return this.ok(kind, {
+      compensation: cloneCompensation(record),
+      promise: toWirePromise(root),
+      created: true,
+    });
+  }
+
+  private compensationReportAction(
+    data: Record<string, unknown>,
+    now: number,
+  ): ResponseEnvelope<unknown> {
+    const kind = "compensation.action_report";
+    const id = data["id"];
+    const actionId = data["actionId"];
+    if (typeof id !== "string" || typeof actionId !== "string") {
+      throw this.compensationError(
+        kind,
+        400,
+        "invalid_argument",
+        "id and actionId are required",
+      );
+    }
+    const stored = this.compensations.get(id);
+    if (stored === undefined) {
+      throw this.compensationError(
+        kind,
+        404,
+        "not_found",
+        "compensation not found",
+      );
+    }
+    if (stored.version !== COMPENSATION_RECORD_VERSION) {
+      throw this.compensationError(
+        kind,
+        400,
+        "unsupported_compensation_version",
+        "unsupported compensation record version",
+        stored,
+      );
+    }
+    const index = stored.actions.findIndex(
+      (action) => action.actionId === actionId,
+    );
+    if (index < 0) {
+      throw this.compensationError(
+        kind,
+        404,
+        "compensation_action_not_found",
+        "compensation action not found",
+        stored,
+      );
+    }
+    const incomingOutcome = data["outcome"];
+    if (
+      incomingOutcome !== undefined &&
+      incomingOutcome !== "completed" &&
+      incomingOutcome !== "failed" &&
+      incomingOutcome !== "unknown"
+    ) {
+      throw this.compensationError(
+        kind,
+        400,
+        "invalid_argument",
+        "unknown compensation action outcome",
+        stored,
+      );
+    }
+    const existingOutcome = stored.actions[index]!.outcome;
+    const authorizedUnknown =
+      stored.intervention?.status === "resolved" &&
+      stored.intervention.actionId === actionId &&
+      stored.outcome === undefined;
+    let reopenUnknown = false;
+    if (existingOutcome !== undefined) {
+      if (incomingOutcome === existingOutcome) {
+        if (incomingOutcome === "unknown" && authorizedUnknown) {
+          reopenUnknown = true;
+        } else {
+          return this.ok(kind, {
+            compensation: cloneCompensation(stored),
+            promise: toWirePromise(this.promises.get(id)!),
+          });
+        }
+      } else if (
+        existingOutcome === "unknown" &&
+        authorizedUnknown &&
+        (incomingOutcome === "completed" || incomingOutcome === "failed")
+      ) {
+        // The resolution authorized one definite worker report.
+      } else {
+        const closed =
+          stored.outcome !== undefined || stored.phase === "interrupted";
+        throw this.compensationError(
+          kind,
+          409,
+          closed ? "compensation_closed" : "compensation_action_outcome_conflict",
+          closed
+            ? "compensation is terminal"
+            : "action already has a different outcome",
+          stored,
+        );
+      }
+    }
+    if (stored.outcome !== undefined || stored.phase === "interrupted") {
+      throw this.compensationError(
+        kind,
+        409,
+        "compensation_closed",
+        "compensation is terminal",
+        stored,
+      );
+    }
+    this.requireCompensationLease(
+      {
+        id,
+        pid: typeof data["pid"] === "string" ? data["pid"] : "",
+        version: typeof data["version"] === "number" ? data["version"] : -1,
+      },
+      kind,
+    );
+
+    const record = cloneCompensation(stored);
+    const action = record.actions[index]!;
+    (action as { started: boolean }).started = true;
+    if (incomingOutcome === undefined) {
+      (action as { state: CompensationAction["state"] }).state = "in_progress";
+      (action as { reportedAt?: number }).reportedAt = now;
+      const externalWaitId =
+        typeof data["externalWaitId"] === "string" && data["externalWaitId"] !== ""
+          ? data["externalWaitId"]
+          : undefined;
+      const waitReason =
+        typeof data["waitReason"] === "string" && data["waitReason"] !== ""
+          ? data["waitReason"]
+          : undefined;
+      (action as { externalWaitId: string | undefined }).externalWaitId =
+        externalWaitId;
+      (action as { waitReason: string | undefined }).waitReason = waitReason;
+      (record as { blockingActionId: string | undefined }).blockingActionId =
+        actionId;
+      (record as { externalWaitId: string | undefined }).externalWaitId =
+        externalWaitId;
+      (record as { waitReason: string | undefined }).waitReason = waitReason;
+      (record as { phase: CompensationRecord["phase"] }).phase =
+        externalWaitId !== undefined ? "waiting" : "running";
+      (record as { updatedAt: number }).updatedAt = now;
+      this.compensations.set(id, record);
+      return this.ok(kind, {
+        compensation: cloneCompensation(record),
+        promise: toWirePromise(this.promises.get(id)!),
+      });
+    }
+
+    const outcome = incomingOutcome as CompensationActionOutcome;
+    const failure = this.localFailure(data["failure"]);
+    const evidence =
+      typeof data["evidence"] === "string" && data["evidence"] !== ""
+        ? data["evidence"]
+        : undefined;
+    (action as { state: CompensationAction["state"] }).state = outcome;
+    (action as { outcome?: CompensationActionOutcome }).outcome = outcome;
+    (action as { failure?: { childId?: string; value: Value } }).failure =
+      failure;
+    (action as { evidence: string | undefined }).evidence = evidence;
+    (action as { reportedAt?: number }).reportedAt = now;
+    (action as { reports: readonly unknown[] }).reports = [
+      ...action.reports,
+      {
+        outcome,
+        failure,
+        ...(evidence !== undefined ? { evidence } : {}),
+        pid: typeof data["pid"] === "string" ? data["pid"] : "",
+        version: typeof data["version"] === "number" ? data["version"] : 0,
+        reportedAt: now,
+      },
+    ];
+    if (record.blockingActionId === actionId) {
+      (record as { externalWaitId: string | undefined }).externalWaitId = undefined;
+      (record as { waitReason: string | undefined }).waitReason = undefined;
+    }
+    (record as { blockingActionId?: string }).blockingActionId = actionId;
+    const allowed = Array.isArray(data["allowedResolutions"])
+      ? data["allowedResolutions"].filter(
+          (entry): entry is string => typeof entry === "string",
+        )
+      : [];
+    if (allowed.length > 0) {
+      (action as { allowedResolutions?: readonly string[] }).allowedResolutions =
+        allowed;
+    }
+    this.recomputeCompensation(record, allowed, now);
+    if (reopenUnknown) {
+      this.openIntervention(
+        record,
+        actionId,
+        failure,
+        evidence,
+        allowed,
+        undefined,
+        now,
+      );
+      (record as { phase: CompensationRecord["phase"] }).phase =
+        "needs_intervention";
+      (record as { outcome?: CompensationRecord["outcome"] }).outcome =
+        undefined;
+      (record as { terminalAt: number | undefined }).terminalAt = undefined;
+      (record as { blockingActionId: string | undefined }).blockingActionId =
+        actionId;
+    }
+    this.compensations.set(id, record);
+    return this.ok(kind, {
+      compensation: cloneCompensation(record),
+      promise: toWirePromise(this.promises.get(id)!),
+    });
+  }
+
+  private compensationOpenIntervention(
+    data: Record<string, unknown>,
+    now: number,
+  ): ResponseEnvelope<unknown> {
+    const kind = "compensation.intervention_open";
+    const id = data["id"];
+    const actionId = data["actionId"];
+    if (typeof id !== "string" || typeof actionId !== "string") {
+      throw this.compensationError(
+        kind,
+        400,
+        "invalid_argument",
+        "id and actionId are required",
+      );
+    }
+    const stored = this.compensations.get(id);
+    if (stored === undefined) {
+      throw this.compensationError(
+        kind,
+        404,
+        "not_found",
+        "compensation not found",
+      );
+    }
+    if (stored.version !== COMPENSATION_RECORD_VERSION) {
+      throw this.compensationError(
+        kind,
+        400,
+        "unsupported_compensation_version",
+        "unsupported compensation record version",
+        stored,
+      );
+    }
+    const action = stored.actions.find((entry) => entry.actionId === actionId);
+    if (action === undefined) {
+      throw this.compensationError(
+        kind,
+        404,
+        "compensation_action_not_found",
+        "compensation action not found",
+        stored,
+      );
+    }
+    const failure = this.localFailure(data["failure"]);
+    const evidence =
+      typeof data["evidence"] === "string" && data["evidence"] !== ""
+        ? data["evidence"]
+        : undefined;
+    const externalWaitId =
+      typeof data["externalWaitId"] === "string" && data["externalWaitId"] !== ""
+        ? data["externalWaitId"]
+        : undefined;
+    const allowed = Array.isArray(data["allowedResolutions"])
+      ? data["allowedResolutions"].filter(
+          (entry): entry is string => typeof entry === "string",
+        )
+      : [];
+    const digest = this.compensationInterventionDigest(
+      actionId,
+      failure,
+      evidence,
+      allowed.length === 0 ? this.defaultAllowedResolutions() : allowed,
+      externalWaitId,
+    );
+    if (stored.intervention !== undefined) {
+      if (stored.intervention.intentDigest === digest) {
+        return this.ok(kind, {
+          compensation: cloneCompensation(stored),
+          promise: toWirePromise(this.promises.get(id)!),
+        });
+      }
+      throw this.compensationError(
+        kind,
+        409,
+        "intervention_conflict",
+        "compensation already has a different intervention",
+        stored,
+      );
+    }
+    if (stored.outcome !== undefined || stored.phase === "interrupted") {
+      throw this.compensationError(
+        kind,
+        409,
+        "compensation_closed",
+        "compensation is terminal",
+        stored,
+      );
+    }
+    this.requireCompensationLease(
+      {
+        id,
+        pid: typeof data["pid"] === "string" ? data["pid"] : "",
+        version: typeof data["version"] === "number" ? data["version"] : -1,
+      },
+      kind,
+    );
+    const record = cloneCompensation(stored);
+    const target = record.actions.find((entry) => entry.actionId === actionId)!;
+    if (target.state === "not_started") {
+      (target as { state: CompensationAction["state"] }).state = "in_progress";
+      (target as { started: boolean }).started = true;
+    }
+    (record as { phase: CompensationRecord["phase"] }).phase =
+      "needs_intervention";
+    (record as { blockingActionId?: string }).blockingActionId = actionId;
+    if (externalWaitId !== undefined) {
+      (record as { externalWaitId?: string }).externalWaitId = externalWaitId;
+    }
+    this.openIntervention(
+      record,
+      actionId,
+      failure,
+      evidence,
+      allowed,
+      externalWaitId,
+      now,
+    );
+    (record as { updatedAt: number }).updatedAt = now;
+    this.compensations.set(id, record);
+    return this.ok(kind, {
+      compensation: cloneCompensation(record),
+      promise: toWirePromise(this.promises.get(id)!),
+    });
+  }
+
+  private compensationResolve(
+    data: Record<string, unknown>,
+    now: number,
+  ): ResponseEnvelope<unknown> {
+    const kind = "compensation.resolve";
+    const id = data["id"];
+    const actionId = data["actionId"];
+    const resolution = data["resolution"];
+    if (
+      typeof id !== "string" ||
+      typeof actionId !== "string" ||
+      typeof resolution !== "string"
+    ) {
+      throw this.compensationError(
+        kind,
+        400,
+        "invalid_argument",
+        "id, actionId, and resolution are required",
+      );
+    }
+    const stored = this.compensations.get(id);
+    if (stored === undefined) {
+      throw this.compensationError(
+        kind,
+        404,
+        "not_found",
+        "compensation not found",
+      );
+    }
+    if (stored.version !== COMPENSATION_RECORD_VERSION) {
+      throw this.compensationError(
+        kind,
+        400,
+        "unsupported_compensation_version",
+        "unsupported compensation record version",
+        stored,
+      );
+    }
+    const rawOutcome = data["actionOutcome"];
+    if (
+      rawOutcome !== undefined &&
+      rawOutcome !== "completed" &&
+      rawOutcome !== "failed"
+    ) {
+      throw this.compensationError(
+        kind,
+        400,
+        "invalid_resolution",
+        "actionOutcome must be completed or failed",
+        stored,
+      );
+    }
+    const actionOutcome = rawOutcome as "completed" | "failed" | undefined;
+    const evidence =
+      typeof data["evidence"] === "string" && data["evidence"] !== ""
+        ? data["evidence"]
+        : undefined;
+    const digest = this.compensationResolutionDigest(
+      actionId,
+      resolution,
+      evidence,
+      actionOutcome,
+    );
+    const retained = [
+      ...(stored.interventions ?? []),
+      ...(stored.intervention !== undefined ? [stored.intervention] : []),
+    ];
+    if (
+      retained.some(
+        (entry) =>
+          entry.status === "resolved" && entry.resolutionDigest === digest,
+      )
+    ) {
+      return this.ok(kind, {
+        compensation: cloneCompensation(stored),
+        promise: toWirePromise(this.promises.get(id)!),
+      });
+    }
+    const terminalFailed =
+      stored.outcome === "compensation_failed" &&
+      stored.phase !== "interrupted";
+    if (
+      (stored.outcome !== undefined && !terminalFailed) ||
+      stored.phase === "interrupted" ||
+      (terminalFailed && resolution === "retry")
+    ) {
+      throw this.compensationError(
+        kind,
+        409,
+        "compensation_closed",
+        "compensation is terminal",
+        stored,
+      );
+    }
+    const intervention = stored.intervention;
+    if (intervention === undefined) {
+      throw this.compensationError(
+        kind,
+        409,
+        "intervention_conflict",
+        "compensation has no intervention",
+        stored,
+      );
+    }
+    if (intervention.actionId !== actionId) {
+      throw this.compensationError(
+        kind,
+        409,
+        "intervention_conflict",
+        "intervention belongs to a different action",
+        stored,
+      );
+    }
+    if (intervention.status === "resolved") {
+      throw this.compensationError(
+        kind,
+        409,
+        "resolution_conflict",
+        "intervention was already resolved differently",
+        stored,
+      );
+    }
+    const labelOutcome =
+      resolution === "mark_completed"
+        ? "completed"
+        : resolution === "mark_failed"
+          ? "failed"
+          : undefined;
+    if (
+      !intervention.allowedResolutions.includes(resolution) &&
+      !(terminalFailed && labelOutcome !== undefined)
+    ) {
+      throw this.compensationError(
+        kind,
+        400,
+        "invalid_resolution",
+        "resolution is not allowed for this intervention",
+        stored,
+      );
+    }
+    const index = stored.actions.findIndex(
+      (action) => action.actionId === actionId,
+    );
+    if (index < 0) {
+      throw this.compensationError(
+        kind,
+        404,
+        "compensation_action_not_found",
+        "compensation action not found",
+        stored,
+      );
+    }
+    const action = stored.actions[index]!;
+    const settled = action.state === "completed" || action.state === "failed";
+    if (terminalFailed) {
+      const effectiveOutcome = settled ? action.state : actionOutcome;
+      if (effectiveOutcome === undefined) {
+        throw this.compensationError(
+          kind,
+          409,
+          "compensation_closed",
+          "compensation is terminal",
+          stored,
+        );
+      }
+      if (
+        (labelOutcome !== undefined && labelOutcome !== effectiveOutcome) ||
+        (actionOutcome !== undefined && actionOutcome !== effectiveOutcome)
+      ) {
+        throw this.compensationError(
+          kind,
+          409,
+          "resolution_conflict",
+          "a settled action outcome cannot be changed by resolution",
+          stored,
+        );
+      }
+    } else if (
+      actionOutcome !== undefined &&
+      action.state !== "unknown" &&
+      action.outcome !== actionOutcome
+    ) {
+      throw this.compensationError(
+        kind,
+        409,
+        "resolution_conflict",
+        "a settled action outcome cannot be changed by resolution",
+        stored,
+      );
+    }
+
+    const record = cloneCompensation(stored);
+    const nextIntervention = record.intervention!;
+    (nextIntervention as { status: "open" | "resolved" }).status = "resolved";
+    (nextIntervention as { resolution?: string }).resolution = resolution;
+    (nextIntervention as { resolutionEvidence: string | undefined }).resolutionEvidence =
+      evidence;
+    (nextIntervention as { resolvedAt?: number }).resolvedAt = now;
+    (nextIntervention as { resolutionDigest?: string }).resolutionDigest = digest;
+    this.syncInterventionHistory(record, nextIntervention);
+    const recordAction = record.actions[index]!;
+    if (actionOutcome !== undefined && !settled) {
+      (recordAction as { started: boolean }).started = true;
+      (recordAction as { state: CompensationAction["state"] }).state =
+        actionOutcome;
+      (recordAction as { outcome?: CompensationActionOutcome }).outcome =
+        actionOutcome;
+      (recordAction as { reportedAt?: number }).reportedAt = now;
+      (recordAction as { reports: readonly unknown[] }).reports = [
+        ...recordAction.reports,
+        {
+          outcome: actionOutcome,
+          failure: action.failure,
+          ...(evidence !== undefined ? { evidence } : {}),
+          pid: "",
+          version: 0,
+          reportedAt: now,
+        },
+      ];
+    }
+    if (terminalFailed) {
+      const failed = record.actions.find((entry) => entry.state === "failed");
+      (record as { blockingActionId: string | undefined }).blockingActionId =
+        failed?.actionId ?? record.blockingActionId;
+      (record as { updatedAt: number }).updatedAt = now;
+      this.settleRootForCompensation(record, now);
+    } else {
+      this.recomputeCompensation(record, [], now);
+    }
+    this.compensations.set(id, record);
+    return this.ok(kind, {
+      compensation: cloneCompensation(record),
+      promise: toWirePromise(this.promises.get(id)!),
+    });
+  }
+
+  private syncInterventionHistory(
+    record: CompensationRecord,
+    current: CompensationIntervention,
+  ): void {
+    const history = [...(record.interventions ?? [])];
+    let at = -1;
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      const entry = history[i]!;
+      if (
+        entry.actionId === current.actionId &&
+        entry.openedAt === current.openedAt &&
+        entry.intentDigest === current.intentDigest
+      ) {
+        at = i;
+        break;
+      }
+    }
+    if (at >= 0) {
+      history[at] = current;
+    } else {
+      history.push(current);
+    }
+    (record as { interventions: readonly CompensationIntervention[] }).interventions =
+      history;
+  }
+
   async subscribe(
     subject: string,
     cb: (raw: Uint8Array) => void,
@@ -1406,6 +2686,7 @@ export class LocalNetwork implements Network {
     this.promises.clear();
     this.tasks.clear();
     this.schedules.clear();
+    this.compensations.clear();
     this.listeners.clear();
     this.callbacks.clear();
     this.subscriptions.clear();
@@ -1433,6 +2714,9 @@ export class LocalNetwork implements Network {
     probe.schedules = new Map(
       [...this.schedules].map(([id, ss]) => [id, cloneSchedule(ss)]),
     );
+    probe.compensations = new Map(
+      [...this.compensations].map(([id, record]) => [id, cloneCompensation(record)]),
+    );
     probe.lastSettlementSeq = this.lastSettlementSeq;
     probe.listeners = new Map(
       [...this.listeners].map(([id, addrs]) => [id, [...addrs]]),
@@ -1448,6 +2732,7 @@ export class LocalNetwork implements Network {
       promises: [...this.promises.values()],
       tasks: [...this.tasks.values()],
       schedules: [...this.schedules.values()],
+      compensations: [...this.compensations.values()],
       lastSettlementSeq: this.lastSettlementSeq,
       listeners: [...this.listeners.entries()],
       callbacks: [...this.callbacks.entries()],
@@ -1470,6 +2755,10 @@ export class LocalNetwork implements Network {
     for (const { id } of due) {
       const sp = this.promises.get(id);
       if (!sp || sp.state !== "pending" || sp.timeoutAt > now) continue;
+      const open = this.openCompensation(id);
+      if (open !== undefined) {
+        this.interruptCompensation(open, now);
+      }
       const state = this.isTimer(sp) ? "resolved" : "rejected_timedout";
       this.settlePromise(id, state, {}, sp.timeoutAt);
       await new Promise<void>((resolve) => setImmediate(resolve));

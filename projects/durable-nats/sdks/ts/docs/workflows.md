@@ -569,15 +569,12 @@ yielded from `finally` and replays it without running it again, but `finally`
 also runs when the charge succeeds, so it would release a paid seat. Put
 required cleanup in `catch`, where it runs only for the failure it undoes.
 
-The SDK does not provide:
-
-- a compensation-specific terminal result: the workflow returns whatever value
-  the application chooses, and the engine does not mark a run as compensated
-  or cancelled;
-- a structured hand-off to a person: reconciliation is an ordinary step, with
-  no built-in escalation queue;
-- cleanup-aware cancellation: there is no engine-level cancel that executes
-  compensating steps.
+For engine-visible compensation, use `ctx.compensate(...)` with a
+`CompensationPlan`. It declares stable action ids, runs each action as a
+reserved recorded child, preserves the original failure, and exposes
+`needs_intervention` plus operator resolution. See
+[Durable run compensation](compensation.md) and the
+[booking compensation sample](samples/booking-compensation.ts).
 
 ### Versioning code changes
 

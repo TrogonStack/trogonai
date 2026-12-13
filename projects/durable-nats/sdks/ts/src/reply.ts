@@ -46,6 +46,11 @@ export const KNOWN_OPERATION_KINDS: ReadonlySet<string> = new Set([
   "cancel.get",
   "cancel.ack",
   "cancel.reconcile",
+  "compensation.begin",
+  "compensation.action_report",
+  "compensation.intervention_open",
+  "compensation.resolve",
+  "compensation.get",
 ]);
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -333,6 +338,17 @@ export function assertSuccessReplyData(
     case "cancel.ack":
     case "cancel.reconcile":
       if (!isCancellationRecord(data["cancellation"])) {
+        reject({ transport, requestKind, status, reason: "malformed_body", data });
+      }
+      requirePromise(requestKind, status, data, transport);
+      return;
+
+    case "compensation.begin":
+    case "compensation.action_report":
+    case "compensation.intervention_open":
+    case "compensation.resolve":
+    case "compensation.get":
+      if (!isRecord(data["compensation"])) {
         reject({ transport, requestKind, status, reason: "malformed_body", data });
       }
       requirePromise(requestKind, status, data, transport);

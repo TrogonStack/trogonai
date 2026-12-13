@@ -64,7 +64,21 @@ import {
   type ReconcileCancellationOptions,
   type ReconcileOutcome,
 } from "./cancellation.js";
-import { mapCancellationError, ParentCanceledError } from "./errors.js";
+import {
+  mapCancellationError,
+  mapCompensationError,
+  ParentCanceledError,
+} from "./errors.js";
+import {
+  CompensationNamespace,
+  type BeginCompensationOptions,
+  type CompensationBeginResult,
+  type CompensationReadResult,
+  type CompensationResolutionResult,
+  type OpenCompensationInterventionOptions,
+  type ReportCompensationActionOptions,
+  type ResolveCompensationOptions,
+} from "./compensation.js";
 import { parseRunInspection, type RunInspection } from "./inspection.js";
 import { discoverEngine, type EngineDiscoveryOptions } from "./engineDiscovery.js";
 import { ScheduleNamespace } from "./schedules.js";
@@ -528,7 +542,15 @@ export class PromiseNamespace {
       data,
     };
 
-    const resp = await this.network.send<PromiseSettleData, { promise: DurablePromise }>(env);
+    let resp;
+    try {
+      resp = await this.network.send<
+        PromiseSettleData,
+        { promise: DurablePromise }
+      >(env);
+    } catch (error) {
+      throw mapCompensationError(error, "promise.settle") ?? error;
+    }
     return resp.data.promise;
   }
 
@@ -549,7 +571,15 @@ export class PromiseNamespace {
       data,
     };
 
-    const resp = await this.network.send<PromiseSettleData, { promise: DurablePromise }>(env);
+    let resp;
+    try {
+      resp = await this.network.send<
+        PromiseSettleData,
+        { promise: DurablePromise }
+      >(env);
+    } catch (error) {
+      throw mapCompensationError(error, "promise.settle") ?? error;
+    }
     return resp.data.promise;
   }
 }
@@ -632,6 +662,19 @@ export class WorkflowNamespace {
     return this.client.cancellations.get(id);
   }
 
+  /** Read the durable compensation record and root promise. */
+  async getCompensation(id: string): Promise<CompensationReadResult> {
+    return this.client.compensations.get(id);
+  }
+
+  /** Resolve an open compensation intervention as the operator. */
+  async resolveCompensation(
+    id: string,
+    options: ResolveCompensationOptions,
+  ): Promise<CompensationResolutionResult> {
+    return this.client.compensations.resolve(id, options);
+  }
+
   /** Record the caller's external-effect reconciliation. */
   async reconcileCancellation(
     id: string,
@@ -658,6 +701,7 @@ export class WorkflowNamespace {
 export class Client {
   readonly promises: PromiseNamespace;
   readonly cancellations: CancellationNamespace;
+  readonly compensations: CompensationNamespace;
   readonly schedules: ScheduleNamespace;
   readonly workflows: WorkflowNamespace;
   readonly waits: WaitNamespace;
@@ -688,6 +732,7 @@ export class Client {
     this.trace = trace;
     this.promises = new PromiseNamespace(network, codec);
     this.cancellations = new CancellationNamespace(network);
+    this.compensations = new CompensationNamespace(network, codec);
     this.schedules = new ScheduleNamespace(network);
     this.workflows = new WorkflowNamespace(this);
     this.waits = new WaitNamespace(this.promises);
@@ -794,6 +839,43 @@ export class Client {
     return typeof optionsOrOutcome === "string"
       ? this.cancellations.reconcile(id, optionsOrOutcome, evidence)
       : this.cancellations.reconcile(id, optionsOrOutcome);
+  }
+
+  /** Declare a compensation plan for an acquired run. */
+  async beginCompensation(
+    id: string,
+    options: BeginCompensationOptions,
+  ): Promise<CompensationBeginResult> {
+    return this.compensations.begin(id, options);
+  }
+
+  /** Report a compensation action start, outcome, or wait. */
+  async reportCompensationAction(
+    id: string,
+    options: ReportCompensationActionOptions,
+  ): Promise<CompensationReadResult> {
+    return this.compensations.reportAction(id, options);
+  }
+
+  /** Open a structured intervention for a compensation action. */
+  async openCompensationIntervention(
+    id: string,
+    options: OpenCompensationInterventionOptions,
+  ): Promise<CompensationReadResult> {
+    return this.compensations.openIntervention(id, options);
+  }
+
+  /** Read the durable compensation record and root promise. */
+  async getCompensation(id: string): Promise<CompensationReadResult> {
+    return this.compensations.get(id);
+  }
+
+  /** Resolve an open compensation intervention as the operator. */
+  async resolveCompensation(
+    id: string,
+    options: ResolveCompensationOptions,
+  ): Promise<CompensationResolutionResult> {
+    return this.compensations.resolve(id, options);
   }
 
   /**
@@ -993,6 +1075,7 @@ export class Client {
       // replays settled child promises automatically via EffectsCache).
       const retryPolicy = retry ?? new Never();
       let retryAttempt = 0;
+      let settledByCompensation = false;
       while (true) {
         const delay = retryPolicy.nextDelayMs(retryAttempt);
         if (delay === null) {
@@ -1039,12 +1122,21 @@ export class Client {
 
         if (result.type === "done") {
           value = result.value;
+          settledByCompensation = result.settledByCompensation === true;
           break;
         }
         if (result.type === "suspended") {
           // Suspended (likely rpc); LocalNetwork doesn't drive remote workers,
           // so leave the promise pending and return.
           return;
+        }
+        if (result.settledByCompensation === true) {
+          settledByCompensation = true;
+          state = "rejected";
+          value = result.error instanceof Error
+            ? { message: result.error.message }
+            : result.error;
+          break;
         }
         // error; try next attempt.
         retryAttempt++;
@@ -1058,6 +1150,7 @@ export class Client {
           break;
         }
       }
+      if (settledByCompensation) return;
     } else {
       this.trace.run(promiseId);
       const retryPolicy = retry ?? new Never();

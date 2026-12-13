@@ -1222,6 +1222,7 @@ class LocalClock {
 interface LocalNetworkCapabilities {
   durableTimers: boolean;
   taskHeartbeat: boolean;
+  compensation: boolean;
   scheduleExecution: boolean;
   engineDiscovery: boolean;
   payloadLimit: boolean;

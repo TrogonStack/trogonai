@@ -42,6 +42,7 @@ import {
   parseCancellationNotices,
   parseCancellationRecord,
 } from "./cancellation.js";
+import { parseCompensationRecord } from "./compensation.js";
 
 interface NatsLifecycle {
   get(): Promise<NatsNetwork>;
@@ -114,6 +115,11 @@ const KNOWN_KINDS = new Set([
   "cancel.get",
   "cancel.ack",
   "cancel.reconcile",
+  "compensation.begin",
+  "compensation.action_report",
+  "compensation.intervention_open",
+  "compensation.resolve",
+  "compensation.get",
 ]);
 
 function normalizeValue(v: unknown): { headers?: Record<string, string>; data?: string } {
@@ -492,12 +498,85 @@ export function buildHttpBody(origin: string, kind: string, data: unknown): unkn
         evidence: d["evidence"],
       };
 
+    case "compensation.begin":
+      return {
+        origin,
+        id: d["id"],
+        pid: d["pid"],
+        version: d["version"],
+        recordVersion: d["recordVersion"],
+        originalFailure: d["originalFailure"],
+        actions: d["actions"],
+      };
+
+    case "compensation.action_report":
+      return {
+        origin,
+        id: d["id"],
+        pid: d["pid"],
+        version: d["version"],
+        actionId: d["actionId"],
+        ...(d["outcome"] !== undefined ? { outcome: d["outcome"] } : {}),
+        ...(d["failure"] !== undefined ? { failure: d["failure"] } : {}),
+        ...(d["evidence"] !== undefined ? { evidence: d["evidence"] } : {}),
+        ...(d["externalWaitId"] !== undefined
+          ? { externalWaitId: d["externalWaitId"] }
+          : {}),
+        ...(d["waitReason"] !== undefined ? { waitReason: d["waitReason"] } : {}),
+        ...(d["allowedResolutions"] !== undefined
+          ? { allowedResolutions: d["allowedResolutions"] }
+          : {}),
+      };
+
+    case "compensation.intervention_open":
+      return {
+        origin,
+        id: d["id"],
+        pid: d["pid"],
+        version: d["version"],
+        actionId: d["actionId"],
+        failure: d["failure"],
+        ...(d["evidence"] !== undefined ? { evidence: d["evidence"] } : {}),
+        ...(d["allowedResolutions"] !== undefined
+          ? { allowedResolutions: d["allowedResolutions"] }
+          : {}),
+        ...(d["externalWaitId"] !== undefined
+          ? { externalWaitId: d["externalWaitId"] }
+          : {}),
+      };
+
+    case "compensation.resolve":
+      return {
+        origin,
+        id: d["id"],
+        actionId: d["actionId"],
+        resolution: d["resolution"],
+        ...(d["evidence"] !== undefined ? { evidence: d["evidence"] } : {}),
+        ...(d["actionOutcome"] !== undefined
+          ? { actionOutcome: d["actionOutcome"] }
+          : {}),
+      };
+
+    case "compensation.get":
+      return { origin, id: d["id"] };
+
     default:
       return { origin, ...d };
   }
 }
 
 export function kindToEndpoint(kind: string): string {
+  const compensationMethods: Record<string, string> = {
+    "compensation.begin": "Begin",
+    "compensation.action_report": "ReportAction",
+    "compensation.intervention_open": "OpenIntervention",
+    "compensation.resolve": "Resolve",
+    "compensation.get": "Get",
+  };
+  const compensationMethod = compensationMethods[kind];
+  if (compensationMethod !== undefined) {
+    return `CompensationService/${compensationMethod}`;
+  }
   const parts = kind.split(".");
   const service = parts[0]!;
   const method = parts
@@ -517,6 +596,7 @@ export function kindToEndpoint(kind: string): string {
     worker: "WorkerService",
     signal: "SignalService",
     cancel: "CancelService",
+    compensation: "CompensationService",
   };
   return `${serviceMap[service] ?? service}/${method}`;
 }
@@ -609,6 +689,30 @@ export function buildResponseData(
       return {
         cancellation: parseCancellationRecord(body["cancellation"]),
         promise: normalizePromise(body["promise"]),
+      };
+
+    case "compensation.begin":
+      return {
+        compensation: parseCompensationRecord(body["compensation"]),
+        promise: normalizePromise(body["promise"]),
+        created: body["created"] === true,
+      };
+
+    case "compensation.action_report":
+    case "compensation.intervention_open":
+    case "compensation.resolve":
+    case "compensation.get":
+      return {
+        compensation: parseCompensationRecord(body["compensation"]),
+        promise: normalizePromise(body["promise"]),
+      };
+
+    case "run.inspect":
+      return {
+        ...body,
+        ...(isRecord(body["compensation"])
+          ? { compensation: parseCompensationRecord(body["compensation"]) }
+          : {}),
       };
 
     case "schedule.get":

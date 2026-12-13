@@ -1,9 +1,11 @@
 import type { DurablePromise } from "./wire.js";
+import type { CompensationRecord } from "./compensation.js";
 
 export type InspectionReasonKind =
   | "terminal"
   | "timer"
   | "approval"
+  | "needs_intervention"
   | "interrupted"
   | "child"
   | "unknown";
@@ -12,6 +14,7 @@ export type InspectionReasonAction =
   | "none"
   | "wait_for_timer"
   | "settle_approval"
+  | "resolve_intervention"
   | "reconcile_effect"
   | "inspect_child"
   | "check_workers"
@@ -91,6 +94,8 @@ export interface RunInspection {
   observedAt: number;
   reason: InspectionReason;
   observations: InspectionObservations;
+  /** Present when the run has a durable compensation record. */
+  compensation?: CompensationRecord;
   missingEvidence: string[];
   truncated: boolean;
 }
@@ -106,6 +111,8 @@ export interface InspectionBuildOptions {
   observedAt: number;
   source: InspectionSource;
   summarize?: (promise: DurablePromise) => string;
+  /** Durable compensation record for the same run, when one exists. */
+  compensation?: CompensationRecord;
 }
 
 const MAX_ENTRIES = 1000;
@@ -417,6 +424,9 @@ export function inspectRetained(opts: InspectionBuildOptions): RunInspection | u
     observedAt,
     reason,
     observations,
+    ...(opts.compensation !== undefined
+      ? { compensation: opts.compensation }
+      : {}),
     missingEvidence,
     truncated,
   };
