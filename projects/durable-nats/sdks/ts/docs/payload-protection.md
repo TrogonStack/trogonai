@@ -109,7 +109,11 @@ plaintext, ciphertext, key bytes, parser text, or stack data.
 When a worker parks a run, it leaves the run non-terminal, does not invoke the
 handler, does not increment application retry counters, and does not settle or
 release the item as an application failure. Adding the missing read-only key
-lets a replacement worker resume the same run.
+lets a replacement worker resume the same run. If the parked attempt left an
+in-flight marker pending for a non-idempotent function, the replacement worker
+does not execute the effect again. It records a protected `interrupted`
+rejection and settles the marker. Reconcile the external effect before deciding
+whether any further action is safe.
 
 ## Metadata and failure values
 
@@ -152,6 +156,7 @@ promise ids.
 Cancellation code, requester, reason, evidence, acknowledgement, and
 reconciliation evidence are clear operator metadata in every origin, so
 cancellation and reconciliation are allowed in a protected origin.
+Applications must not put application data in evidence.
 Compensation action ids, evidence reported to the engine, and resolution
 evidence are also clear operator metadata. Compensation failure values are
 sealed as failure objects, and a caller-supplied raw Value is never written

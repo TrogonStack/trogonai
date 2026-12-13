@@ -54,6 +54,7 @@ import {
   ERROR_HEADER,
   isEmptyValue,
   isLifecycleSettlement,
+  protocolAllowsEmptyValue,
 } from "./protection.js";
 import { EXTERNAL_WAIT_TAG, EXTERNAL_WAIT_TIMEOUT_AT } from "./waits.js";
 import type { RetryPolicy } from "./retry.js";
@@ -574,6 +575,7 @@ export async function runCoroutine(
       if (
         isUnrecognizedReply(err) ||
         isReleasable(err) ||
+        isProtectionError(err) ||
         err instanceof ReplayHalt ||
         err instanceof ValueDecodeError
       ) {
@@ -631,7 +633,13 @@ export async function runCoroutine(
     if (!registered || registered.idempotent || isGeneratorFunction(registered.fn)) {
       return undefined;
     }
-    await settleChildPromise(effect.id, "rejected", undefined, opts, cache, interruptedValue());
+    const interrupted = await encodeFailureWithCodec(
+      opts.codec,
+      new InterruptedError(effect.id),
+      { promiseId: effect.id, field: "value", errorKind: "interrupted" },
+      () => interruptedValue(),
+    );
+    await settleChildPromise(effect.id, "rejected", undefined, opts, cache, interrupted);
     return new InterruptedError(effect.id);
   }
 
@@ -1480,14 +1488,13 @@ async function executeLocalChild(
     childArgs = validateWorkflowInput(effect.fnName, registered?.validate, childArgs);
   } catch (error) {
     if (!(error instanceof WorkflowInputValidationError)) throw error;
-    await settleChildPromise(
-      childId,
-      "rejected",
+    const failure = await encodeFailureWithCodec(
+      opts.codec,
       error,
-      opts,
-      cache,
-      invalidInputFailureValue(error),
+      { promiseId: childId, field: "value", errorKind: "invalid_input" },
+      () => invalidInputFailureValue(error),
     );
+    await settleChildPromise(childId, "rejected", error, opts, cache, failure);
     return { type: "error", error };
   }
 
@@ -1555,6 +1562,7 @@ async function executeLocalChild(
       return { type: "done", value: result };
     } catch (err) {
       if (isUnrecognizedReply(err)) throw err;
+      if (isProtectionError(err)) throw err;
       if (
         isReleasable(err) ||
         err instanceof ValueDecodeError ||
@@ -1595,9 +1603,14 @@ async function flushLocalWork(
   const entries = [...localWork.entries()];
   localWork.clear();
 
-  const results = await Promise.all(
+  const settled = await Promise.allSettled(
     entries.map(async ([id, { exec }]) => ({ id, result: await exec })),
   );
+  const rejected = settled.find((entry) => entry.status === "rejected");
+  if (rejected !== undefined) throw rejected.reason;
+  const results = settled.map((entry) => (
+    entry as PromiseFulfilledResult<{ id: string; result: CoroutineResult }>
+  ).value);
 
   const suspended: string[] = [];
   let firstError: unknown;
@@ -1884,7 +1897,16 @@ async function decodePromiseValue(
   opts: CoroutineOptions,
 ): Promise<unknown> {
   if (opts.preloaded?.has(p.id)) return opts.preloaded.get(p.id);
-  if (isEmptyValue(p.value) && p.state === "resolved") return undefined;
+  if (isEmptyValue(p.value)) {
+    if (opts.codec.protected !== true) {
+      if (p.state === "resolved") return undefined;
+    } else if (
+      isLifecycleSettlement(p.state, p.value) ||
+      protocolAllowsEmptyValue(p.state, p.tags)
+    ) {
+      return undefined;
+    }
+  }
   opts.codec.validateTags?.(p.tags);
   return decodeStoredValueAsync(opts.codec, p.value, p.id, "value", {
     outcome: p.state === "resolved" ? "resolved" : "rejected",
@@ -2291,10 +2313,16 @@ async function executeCompensationAction(
   const registered = opts.registry.get(fnName);
   const idempotent = definition.idempotent ?? registered?.idempotent ?? true;
   if (existed && !idempotent) {
+    const interrupted = await encodeFailureWithCodec(
+      opts.codec,
+      new InterruptedError(child.id),
+      { promiseId: child.id, field: "value", errorKind: "interrupted" },
+      () => interruptedValue(),
+    );
     const settled = await settleCompensationChild(
       child.id,
       "rejected",
-      interruptedValue(),
+      interrupted,
       opts,
     );
     return await settledActionOutcome(settled, action, definition, opts);

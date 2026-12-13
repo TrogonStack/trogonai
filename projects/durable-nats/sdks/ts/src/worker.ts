@@ -75,6 +75,8 @@ import {
   ERROR_HEADER,
   isEmptyValue,
   isLifecycleSettlement,
+  protocolAllowsEmptyParam,
+  protocolAllowsEmptyValue,
   type PayloadProtectionOptions,
 } from "./protection.js";
 import {
@@ -211,6 +213,8 @@ const OWNED_RECONNECT_BASE_MS = 250;
 const OWNED_RECONNECT_MAX_MS = 5_000;
 const MAX_SUSPENSION_TRACKERS = 1024;
 const MAX_VERSION_MISMATCH_LOGS = 1024;
+const MAX_PARKED_TASKS = 1024;
+const MAX_PARKED_DELIVERIES = 1024;
 
 const REQUEST_FAILURE_OPERATIONS = [
   "engine.info",
@@ -387,13 +391,21 @@ async function decodePreloadedChildren(
   const values = new Map<string, unknown>();
   for (const child of preload) {
     codec.validateTags?.(child.tags);
-    if (!isEmptyValue(child.param)) {
+    const protocolEmptyParam = isEmptyValue(child.param) &&
+      protocolAllowsEmptyParam(child.state, child.tags);
+    const mustDecodeParam = codec.protected === true
+      ? !protocolEmptyParam
+      : !isEmptyValue(child.param);
+    if (mustDecodeParam) {
       await decodeStoredValueAsync(codec, child.param, child.id, "param");
     }
     const mustDecodeValue = codec.protected === true
       ? child.state !== "pending" &&
         !isLifecycleSettlement(child.state, child.value) &&
-        !isEmptyValue(child.value)
+        !(
+          isEmptyValue(child.value) &&
+          protocolAllowsEmptyValue(child.state, child.tags)
+        )
       : child.state === "resolved" ||
         (child.state !== "pending" && !isInterruptedValue(child.value));
     if (mustDecodeValue) {
@@ -1912,7 +1924,18 @@ export class Worker {
     version: number,
     error: ProtectionError,
   ): WorkerHandlerOutcome {
-    this.parkedDeliveries.add(deliveryKey(taskId, version));
+    const delivery = deliveryKey(taskId, version);
+    if (!this.parkedDeliveries.has(delivery)) {
+      if (this.parkedDeliveries.size >= MAX_PARKED_DELIVERIES) {
+        const oldest = this.parkedDeliveries.values().next().value;
+        if (oldest !== undefined) this.parkedDeliveries.delete(oldest);
+      }
+      this.parkedDeliveries.add(delivery);
+    }
+    if (!this.parkedTasks.has(taskId) && this.parkedTasks.size >= MAX_PARKED_TASKS) {
+      const oldest = this.parkedTasks.keys().next().value;
+      if (oldest !== undefined) this.parkedTasks.delete(oldest);
+    }
     this.parkedTasks.set(taskId, error);
     this.attemptCounts.delete(taskId);
     console.error(`[worker] ${error.message} for task ${taskId}; parking without retry`);

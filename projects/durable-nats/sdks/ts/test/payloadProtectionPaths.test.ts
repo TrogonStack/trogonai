@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   Client,
   Context,
+  defineWorkflow,
   FunctionRegistry,
   inspectRetained,
   KeyEntry,
@@ -13,6 +14,7 @@ import {
   Worker,
   base64UrlEncode,
   canonicalEncode,
+  makeSignalBinding,
   redactedReplayPendingSummary,
   replay,
   restoreReceipt,
@@ -137,6 +139,17 @@ function noClearSentinel(value: unknown): void {
   const rendered = JSON.stringify(value);
   expect(rendered).not.toContain(SENTINEL);
   expect(rendered).not.toContain(base64UrlEncode(encoder.encode(SENTINEL)));
+}
+
+function tamper(value: Value): Value {
+  const envelope = JSON.parse(
+    Buffer.from(value.data!, "base64url").toString("utf8"),
+  ) as { ciphertext: string };
+  envelope.ciphertext = `${envelope.ciphertext.startsWith("A") ? "B" : "A"}${envelope.ciphertext.slice(1)}`;
+  return {
+    ...value,
+    data: base64UrlEncode(Buffer.from(JSON.stringify(envelope), "utf8")),
+  };
 }
 
 describe("protected payload paths", () => {
@@ -328,27 +341,18 @@ describe("protected payload paths", () => {
   });
 
   it("refuses protected schedule creation before writing", async () => {
-    class SpyNetwork extends LocalNetwork {
-      readonly kinds: string[] = [];
-      override async send<D, R>(env: RequestEnvelope<D>): Promise<ResponseEnvelope<R>> {
-        this.kinds.push(env.kind);
-        return super.send(env);
-      }
-    }
-    const network = new SpyNetwork();
     const client = Client.local({ group: ORIGIN, payloadProtection: config() });
     const scheduleClient = (client as unknown as {
       schedules: { create(options: unknown): Promise<unknown> };
     }).schedules;
-    const networkForClient = clientNetwork(client);
-    void networkForClient;
+    const send = vi.spyOn(clientNetwork(client), "send");
     await expect(scheduleClient.create({
       id: "schedule",
       cron: "* * * * *",
       promiseTimeout: 1000,
       promiseParam: { data: "clear" },
     })).rejects.toMatchObject({ reason: "schedule_binding_unsupported" });
-    expect(network.kinds).not.toContain("schedule.create");
+    expect(send.mock.calls.some(([env]) => env.kind === "schedule.create")).toBe(false);
     await client.close();
   });
 
@@ -394,8 +398,14 @@ describe("protected payload paths", () => {
     expect(payloads).toHaveLength(2);
     expect(payloads[0]).toEqual(payloads[1]);
     noClearSentinel(payloads[0]);
-    await expect(signals.send({ ...options, payload: { data: "clear" } }))
-      .rejects.toBeInstanceOf(UnsupportedEnvelope);
+    const response = await signals.send({ ...options, payload: { data: "clear" } });
+    expect(response.receipt.messageId).toBe(options.messageId);
+    expect(JSON.stringify(payloads[2])).not.toContain("clear");
+    await expect(codec().decodeAsync(payloads[2]!, {
+      promiseId: `signal:${JSON.stringify([options.inbox, options.signal, options.messageId])}`,
+      field: "signal",
+      signalBinding: makeSignalBinding(options.inbox, options.signal, options.messageId),
+    })).resolves.toEqual({ data: "clear" });
   });
 
   it("parks a run when the old read key is missing", async () => {
@@ -1112,12 +1122,20 @@ describe("protected payload paths", () => {
       },
     });
     const oldCodec = codec(oldProtection);
-    const interrupted = await oldCodec.encodeFailure(
-      { name: "Interrupted", message: "effect interrupted" },
-      { promiseId: "run.0", field: "value", errorKind: "interrupted" },
-    );
-    const network = new LocalNetwork();
     const rootId = "interrupted-run";
+    const interrupted = tamper(await oldCodec.encodeFailure(
+      { name: "Interrupted", message: "effect interrupted" },
+      { promiseId: `${rootId}.0`, field: "value", errorKind: "interrupted" },
+    ));
+    const verifyingProtection = new PayloadProtection({
+      origins: {
+        [ORIGIN]: {
+          current: "k1",
+          keys: { k1: { encryptionKey: key(1), fingerprintKey: key(2) } },
+        },
+      },
+    });
+    const network = new LocalNetwork();
     await network.send({
       kind: "promise.create",
       head: { corrId: "", version: "" },
@@ -1159,14 +1177,7 @@ describe("protected payload paths", () => {
     const context = new Context({
       corrId: rootId,
       network,
-      codec: codec(new PayloadProtection({
-        origins: {
-          [ORIGIN]: {
-            current: "k2",
-            keys: { k2: { encryptionKey: key(3), fingerprintKey: key(4) } },
-          },
-        },
-      })),
+      codec: codec(verifyingProtection),
       pid: "pid",
       ttl: 1_000,
       group: ORIGIN,
@@ -1174,19 +1185,12 @@ describe("protected payload paths", () => {
     });
     await expect(runCoroutine(rootId, workflow(context), {
       network,
-      codec: codec(new PayloadProtection({
-        origins: {
-          [ORIGIN]: {
-            current: "k2",
-            keys: { k2: { encryptionKey: key(3), fingerprintKey: key(4) } },
-          },
-        },
-      })),
+      codec: codec(verifyingProtection),
       pid: "pid",
       ttl: 1_000,
       group: ORIGIN,
       registry,
-    })).rejects.toBeInstanceOf(KeyNotFound);
+    })).rejects.toBeInstanceOf(AuthenticationFailed);
   });
 
   it("redacts inspection values and does not trust an unauthenticated error kind", () => {
@@ -1237,6 +1241,670 @@ describe("protected payload paths", () => {
       payloadProtection: config(),
       origin: ORIGIN,
     });
+    expect(report.outcome).toMatchObject({ type: "failed", matchesStored: true });
+    await client.close();
+  });
+
+  it("seals a locally detected interrupted child before replay decodes it", async () => {
+    const network = new LocalNetwork();
+    const protectedCodec = codec();
+    const child = async (): Promise<string> => "child";
+    const workflow = function* (ctx: Context): Generator<Effect, unknown, unknown> {
+      return yield* ctx.step(child);
+    };
+    const registry = new FunctionRegistry();
+    registry.register("child", child, { idempotent: false });
+    registry.register("workflow", workflow);
+    const rootParam = await protectedCodec.encodeAsync([], {
+      promiseId: "run",
+      field: "param",
+    });
+    const childParam = await protectedCodec.encodeAsync([], {
+      promiseId: "run.0",
+      field: "param",
+    });
+    await network.send({
+      kind: "promise.create",
+      head: { corrId: "", version: "" },
+      data: {
+        id: "run",
+        timeoutAt: Date.now() + 60_000,
+        param: rootParam,
+        tags: { "workflow:fn": "workflow" },
+      },
+    });
+    await network.send({
+      kind: "promise.create",
+      head: { corrId: "", version: "" },
+      data: {
+        id: "run.0",
+        timeoutAt: Date.now() + 60_000,
+        param: childParam,
+        tags: {
+          "workflow:fn": "child",
+          "workflow:parent": "run",
+          "workflow:branch": "run.0",
+        },
+      },
+    });
+    const context = new Context({
+      corrId: "run",
+      network,
+      codec: protectedCodec,
+      pid: "pid",
+      ttl: 1_000,
+      group: ORIGIN,
+      registry,
+    });
+
+    const result = await runCoroutine("run", workflow(context), {
+      network,
+      codec: protectedCodec,
+      pid: "pid",
+      ttl: 1_000,
+      group: ORIGIN,
+      registry,
+    });
+
+    expect(result.type).toBe("error");
+    const stored = await getPromise(network, "run.0");
+    expect(stored.state).toBe("rejected");
+    expect(stored.value.headers?.["durable-nats:key-alias"]).toBe("k2");
+    expect(stored.value.headers?.["workflow:error"]).toBe("interrupted");
+    await expect(protectedCodec.decodeAsync(stored.value, {
+      promiseId: "run.0",
+      field: "value",
+      outcome: "rejected",
+    })).resolves.toMatchObject({
+      name: expect.any(String),
+      message: expect.any(String),
+    });
+  });
+
+  it("seals local input validation failures with the child binding", async () => {
+    const network = new LocalNetwork();
+    const validationSecret = "validation-application-data";
+    const child = defineWorkflow({
+      name: "validatedChild",
+      validate: () => {
+        throw new Error(validationSecret);
+      },
+      handler: async () => "child",
+    });
+    const workflow = function* (ctx: Context): Generator<Effect, unknown, unknown> {
+      return yield* ctx.step(child, "value");
+    };
+    const worker = await startProtectedWorker(network, config(), (current) => {
+      current.register(child);
+      current.register("workflow", workflow);
+    });
+    const version = await seedTask(network, "run", "workflow", []);
+
+    network.publish(workerSubject(ORIGIN), executeMessage("run", version));
+
+    await vi.waitFor(async () => {
+      const child = await getPromise(network, "run.0").catch(() => undefined);
+      expect(child?.state).toBe("rejected");
+    });
+    const stored = await getPromise(network, "run.0");
+    expect(stored.value.headers?.["durable-nats:key-alias"]).toBe("k2");
+    expect(stored.value.headers?.["workflow:error"]).toBe("invalid_input");
+    expect(JSON.stringify(stored.value)).not.toContain(validationSecret);
+    const decoded = await codec().decodeAsync(stored.value, {
+      promiseId: "run.0",
+      field: "value",
+      outcome: "rejected",
+    });
+    expect(JSON.stringify(decoded)).toContain(validationSecret);
+    await worker.stop();
+  });
+
+  it("rethrows nested protection failures instead of settling the child", async () => {
+    const network = new LocalNetwork();
+    const protectedCodec = codec();
+    const child = function* (ctx: Context): Generator<Effect, unknown, unknown> {
+      return yield* ctx.step(grandchild);
+    };
+    const grandchild = (): string => "grandchild";
+    const workflow = function* (ctx: Context): Generator<Effect, unknown, unknown> {
+      return yield* ctx.step(child);
+    };
+    const worker = await startProtectedWorker(network, config(), (current) => {
+      current.register("grandchild", grandchild);
+      current.register("child", child, { retry: new Never() });
+      current.register("workflow", workflow);
+    });
+    const childParam = await protectedCodec.encodeAsync([], {
+      promiseId: "run.0",
+      field: "param",
+    });
+    const grandchildParam = await protectedCodec.encodeAsync([], {
+      promiseId: "run.0.0",
+      field: "param",
+    });
+    const grandchildValue = tamper(await protectedCodec.encodeAsync("grandchild", {
+      promiseId: "run.0.0",
+      field: "value",
+      outcome: "resolved",
+    }));
+    await network.send({
+      kind: "promise.create",
+      head: { corrId: "", version: "" },
+      data: {
+        id: "run.0",
+        timeoutAt: Date.now() + 60_000,
+        param: childParam,
+        tags: {
+          "workflow:fn": "child",
+          "workflow:parent": "run",
+          "workflow:branch": "run.0",
+        },
+      },
+    });
+    await network.send({
+      kind: "promise.create",
+      head: { corrId: "", version: "" },
+      data: {
+        id: "run.0.0",
+        timeoutAt: Date.now() + 60_000,
+        param: grandchildParam,
+        tags: {
+          "workflow:fn": "grandchild",
+          "workflow:parent": "run.0",
+          "workflow:branch": "run.0.0",
+        },
+      },
+    });
+    await network.send({
+      kind: "promise.settle",
+      head: { corrId: "", version: "" },
+      data: { id: "run.0.0", state: "resolved", value: grandchildValue },
+    });
+    const version = await seedTask(network, "run", "workflow", []);
+
+    network.publish(workerSubject(ORIGIN), executeMessage("run", version));
+
+    await vi.waitFor(() => {
+      expect(worker.parkedTaskReason("run")).toBe("authentication_failed");
+    }, { timeout: 2_000 });
+    expect((await getPromise(network, "run.0")).state).toBe("pending");
+    expect((await getPromise(network, "run")).state).toBe("pending");
+    await worker.stop();
+  });
+
+  it("joins started local work before rethrowing a protection failure", async () => {
+    const network = new LocalNetwork();
+    const protectedCodec = codec();
+    let markStarted: (() => void) | undefined;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let finished = false;
+    const slow = async (): Promise<string> => {
+      markStarted?.();
+      await gate;
+      finished = true;
+      return "slow";
+    };
+    const corruptChild = (): string => "corrupt";
+    const workflow = function* (ctx: Context): Generator<Effect, unknown, unknown> {
+      yield* ctx.beginStep(slow);
+      return yield* ctx.step(corruptChild);
+    };
+    const registry = new FunctionRegistry();
+    registry.register("slow", slow);
+    registry.register("corruptChild", corruptChild);
+    registry.register("workflow", workflow);
+    const rootParam = await protectedCodec.encodeAsync([], {
+      promiseId: "run",
+      field: "param",
+    });
+    const slowParam = await protectedCodec.encodeAsync([], {
+      promiseId: "run.0",
+      field: "param",
+    });
+    const corruptParam = await protectedCodec.encodeAsync([], {
+      promiseId: "run.1",
+      field: "param",
+    });
+    const corruptValue = tamper(await protectedCodec.encodeAsync("corrupt", {
+      promiseId: "run.1",
+      field: "value",
+      outcome: "resolved",
+    }));
+    await network.send({
+      kind: "promise.create",
+      head: { corrId: "", version: "" },
+      data: {
+        id: "run",
+        timeoutAt: Date.now() + 60_000,
+        param: rootParam,
+        tags: { "workflow:fn": "workflow" },
+      },
+    });
+    for (const [id, fnName, param] of [
+      ["run.0", "slow", slowParam],
+      ["run.1", "corruptChild", corruptParam],
+    ] as const) {
+      await network.send({
+        kind: "promise.create",
+        head: { corrId: "", version: "" },
+        data: {
+          id,
+          timeoutAt: Date.now() + 60_000,
+          param,
+          tags: {
+            "workflow:fn": fnName,
+            "workflow:parent": "run",
+            "workflow:branch": id,
+          },
+        },
+      });
+    }
+    await network.send({
+      kind: "promise.settle",
+      head: { corrId: "", version: "" },
+      data: { id: "run.1", state: "resolved", value: corruptValue },
+    });
+    const context = new Context({
+      corrId: "run",
+      network,
+      codec: protectedCodec,
+      pid: "pid",
+      ttl: 1_000,
+      group: ORIGIN,
+      registry,
+    });
+    let rejected = false;
+    const running = runCoroutine("run", workflow(context), {
+      network,
+      codec: protectedCodec,
+      pid: "pid",
+      ttl: 1_000,
+      group: ORIGIN,
+      registry,
+    }).then(
+      () => undefined,
+      (error: unknown) => {
+        rejected = true;
+        return error;
+      },
+    );
+
+    await started;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const rejectedBeforeRelease = rejected;
+    release?.();
+    const error = await running;
+
+    expect(error).toBeInstanceOf(AuthenticationFailed);
+    expect(finished).toBe(true);
+    expect(rejectedBeforeRelease).toBe(false);
+  });
+
+  it("does not leave an unhandled rejection when local protected execution fails", async () => {
+    const client = Client.local({ group: ORIGIN, payloadProtection: config() });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    client.register("bad", () => {
+      const cyclic: unknown[] = [];
+      cyclic.push(cyclic);
+      return cyclic;
+    });
+
+    try {
+      await client.workflows.start("run", "bad", []);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(unhandled).toEqual([]);
+      expect((await client.promises.get("run")).state).toBe("pending");
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      errors.mockRestore();
+      await client.close();
+    }
+  });
+
+  it("parks before invoking a handler when a preloaded application value is empty", async () => {
+    class PreloadNetwork extends LocalNetwork {
+      preload: DurablePromise[] = [];
+
+      override async send<D, R>(
+        env: RequestEnvelope<D>,
+      ): Promise<ResponseEnvelope<R>> {
+        const response = await super.send(env);
+        if (env.kind !== "task.acquire" || this.preload.length === 0) return response;
+        return {
+          ...response,
+          data: { ...(response.data as object), preload: this.preload },
+        } as ResponseEnvelope<R>;
+      }
+    }
+    const network = new PreloadNetwork();
+    const protectedCodec = codec();
+    const childParam = await protectedCodec.encodeAsync([], {
+      promiseId: "run.0",
+      field: "param",
+    });
+    await network.send({
+      kind: "promise.create",
+      head: { corrId: "", version: "" },
+      data: {
+        id: "run.0",
+        timeoutAt: Date.now() + 60_000,
+        param: childParam,
+        tags: {
+          "workflow:fn": "child",
+          "workflow:parent": "run",
+          "workflow:branch": "run.0",
+        },
+      },
+    });
+    await network.send({
+      kind: "promise.settle",
+      head: { corrId: "", version: "" },
+      data: { id: "run.0", state: "resolved", value: {} },
+    });
+    network.preload = [await getPromise(network, "run.0")];
+    let rootCalls = 0;
+    const child = (): string => "child";
+    const workflow = function* (ctx: Context): Generator<Effect, unknown, unknown> {
+      rootCalls++;
+      return yield* ctx.step(child);
+    };
+    const worker = await startProtectedWorker(network, config(), (current) => {
+      current.register("child", child);
+      current.register("workflow", workflow);
+    });
+    const version = await seedTask(network, "run", "workflow", []);
+
+    network.publish(workerSubject(ORIGIN), executeMessage("run", version));
+
+    await vi.waitFor(() => {
+      expect(worker.parkedTaskReason("run")).toBeDefined();
+    });
+    expect(rootCalls).toBe(0);
+    expect((await getPromise(network, "run")).state).toBe("pending");
+    await worker.stop();
+  });
+
+  it("parks before invoking a handler when a preloaded application param is empty", async () => {
+    class PreloadNetwork extends LocalNetwork {
+      preload: DurablePromise[] = [];
+
+      override async send<D, R>(
+        env: RequestEnvelope<D>,
+      ): Promise<ResponseEnvelope<R>> {
+        const response = await super.send(env);
+        if (env.kind !== "task.acquire" || this.preload.length === 0) return response;
+        return {
+          ...response,
+          data: { ...(response.data as object), preload: this.preload },
+        } as ResponseEnvelope<R>;
+      }
+    }
+    const network = new PreloadNetwork();
+    const protectedCodec = codec();
+    const childValue = await protectedCodec.encodeAsync("child", {
+      promiseId: "run.0",
+      field: "value",
+      outcome: "resolved",
+    });
+    await network.send({
+      kind: "promise.create",
+      head: { corrId: "", version: "" },
+      data: {
+        id: "run.0",
+        timeoutAt: Date.now() + 60_000,
+        param: {},
+        tags: {
+          "workflow:fn": "child",
+          "workflow:parent": "run",
+          "workflow:branch": "run.0",
+        },
+      },
+    });
+    await network.send({
+      kind: "promise.settle",
+      head: { corrId: "", version: "" },
+      data: { id: "run.0", state: "resolved", value: childValue },
+    });
+    network.preload = [await getPromise(network, "run.0")];
+    let rootCalls = 0;
+    const child = (): string => "child";
+    const workflow = function* (ctx: Context): Generator<Effect, unknown, unknown> {
+      rootCalls++;
+      return yield* ctx.step(child);
+    };
+    const worker = await startProtectedWorker(network, config(), (current) => {
+      current.register("child", child);
+      current.register("workflow", workflow);
+    });
+    const version = await seedTask(network, "run", "workflow", []);
+
+    network.publish(workerSubject(ORIGIN), executeMessage("run", version));
+
+    await vi.waitFor(() => {
+      expect(worker.parkedTaskReason("run")).toBeDefined();
+    });
+    expect(rootCalls).toBe(0);
+    expect((await getPromise(network, "run")).state).toBe("pending");
+    await worker.stop();
+  });
+
+  it("bounds parked task and delivery tracking", () => {
+    const worker = Worker.createLocal(new LocalNetwork(), ORIGIN, "worker", {
+      payloadProtection: config(),
+    });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const internal = worker as unknown as {
+      parkProtection: (taskId: string, version: number, error: KeyNotFound) => void;
+      parkedTasks: Map<string, KeyNotFound>;
+      parkedDeliveries: Set<string>;
+    };
+    const error = new KeyNotFound({ reason: "key_not_found", origin: ORIGIN });
+
+    try {
+      for (let index = 0; index < 1_100; index++) {
+        internal.parkProtection(`run-${index}`, index, error);
+      }
+      expect(internal.parkedTasks.size).toBeLessThanOrEqual(1_024);
+      expect(internal.parkedDeliveries.size).toBeLessThanOrEqual(1_024);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it("authenticates a header-only rejected root during replay", async () => {
+    const client = Client.local({ group: ORIGIN, payloadProtection: config() });
+    const protectedCodec = codec();
+    const param = await protectedCodec.encodeAsync([], {
+      promiseId: "run",
+      field: "param",
+    });
+    const network = clientNetwork(client);
+    await network.send({
+      kind: "promise.create",
+      head: { corrId: "", version: "" },
+      data: {
+        id: "run",
+        timeoutAt: Date.now() + 60_000,
+        param,
+        tags: { "workflow:fn": "workflow" },
+      },
+    });
+    await network.send({
+      kind: "promise.settle",
+      head: { corrId: "", version: "" },
+      data: {
+        id: "run",
+        state: "rejected",
+        value: {
+          headers: {
+            "workflow:error": "application",
+            error: JSON.stringify({ name: "Error", message: "boom" }),
+          },
+        },
+      },
+    });
+    const workflow = function* (): Generator<Effect, unknown, unknown> {
+      throw new Error("boom");
+    };
+    const registry = new FunctionRegistry();
+    registry.register("workflow", workflow);
+
+    const report = await replay({
+      network,
+      registry,
+      rootId: "run",
+      payloadProtection: config(),
+      origin: ORIGIN,
+    });
+
+    expect(report.outcome.type).toBe("corrupt");
+    await client.close();
+  });
+
+  it("authenticates empty protected terminal roots during replay", async () => {
+    const client = Client.local({ group: ORIGIN, payloadProtection: config() });
+    const protectedCodec = codec();
+    const network = clientNetwork(client);
+    const workflow = function* (
+      _ctx: Context,
+      mode: string,
+    ): Generator<Effect, unknown, unknown> {
+      if (mode === "throw") throw new Error("boom");
+      return "done";
+    };
+    const registry = new FunctionRegistry();
+    registry.register("workflow", workflow);
+
+    for (const state of ["resolved", "rejected"] as const) {
+      const rootId = `run-${state}`;
+      const param = await protectedCodec.encodeAsync([state === "resolved" ? "return" : "throw"], {
+        promiseId: rootId,
+        field: "param",
+      });
+      await network.send({
+        kind: "promise.create",
+        head: { corrId: "", version: "" },
+        data: {
+          id: rootId,
+          timeoutAt: Date.now() + 60_000,
+          param,
+          tags: { "workflow:fn": "workflow" },
+        },
+      });
+      await network.send({
+        kind: "promise.settle",
+        head: { corrId: "", version: "" },
+        data: { id: rootId, state, value: {} },
+      });
+      const report = await replay({
+        network,
+        registry,
+        rootId,
+        payloadProtection: config(),
+        origin: ORIGIN,
+      });
+      expect(report.outcome.type).toBe("corrupt");
+    }
+    await client.close();
+  });
+
+  it("rejects an empty protected child result on a direct read", async () => {
+    const network = new LocalNetwork();
+    const protectedCodec = codec();
+    const child = (): string => "child";
+    const workflow = function* (ctx: Context): Generator<Effect, unknown, unknown> {
+      return yield* ctx.step(child);
+    };
+    const registry = new FunctionRegistry();
+    registry.register("child", child);
+    registry.register("workflow", workflow);
+    const rootParam = await protectedCodec.encodeAsync([], {
+      promiseId: "run",
+      field: "param",
+    });
+    const childParam = await protectedCodec.encodeAsync([], {
+      promiseId: "run.0",
+      field: "param",
+    });
+    await network.send({
+      kind: "promise.create",
+      head: { corrId: "", version: "" },
+      data: {
+        id: "run",
+        timeoutAt: Date.now() + 60_000,
+        param: rootParam,
+        tags: { "workflow:fn": "workflow" },
+      },
+    });
+    await network.send({
+      kind: "promise.create",
+      head: { corrId: "", version: "" },
+      data: {
+        id: "run.0",
+        timeoutAt: Date.now() + 60_000,
+        param: childParam,
+        tags: {
+          "workflow:fn": "child",
+          "workflow:parent": "run",
+          "workflow:branch": "run.0",
+        },
+      },
+    });
+    await network.send({
+      kind: "promise.settle",
+      head: { corrId: "", version: "" },
+      data: { id: "run.0", state: "resolved", value: {} },
+    });
+    const context = new Context({
+      corrId: "run",
+      network,
+      codec: protectedCodec,
+      pid: "pid",
+      ttl: 1_000,
+      group: ORIGIN,
+      registry,
+    });
+
+    await expect(runCoroutine("run", workflow(context), {
+      network,
+      codec: protectedCodec,
+      pid: "pid",
+      ttl: 1_000,
+      group: ORIGIN,
+      registry,
+    })).rejects.toBeInstanceOf(UnsupportedEnvelope);
+  });
+
+  it("normalizes replayed error causes like stored failures", async () => {
+    const client = Client.local({ group: ORIGIN, payloadProtection: config() });
+    const registry = new FunctionRegistry();
+    const workflow = function* (): Generator<Effect, unknown, unknown> {
+      throw new Error("boom", { cause: new Error("root cause") });
+    };
+    registry.register("workflow", workflow);
+    client.register("workflow", workflow, { retry: new Never() });
+
+    const handle = await client.workflows.start("run", "workflow", []);
+    await expect(handle.result({ timeoutMs: 2_000 })).rejects.toThrow();
+    const report = await replay({
+      network: clientNetwork(client),
+      registry,
+      rootId: "run",
+      payloadProtection: config(),
+      origin: ORIGIN,
+    });
+
     expect(report.outcome).toMatchObject({ type: "failed", matchesStored: true });
     await client.close();
   });

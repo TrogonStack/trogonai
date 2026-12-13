@@ -7,7 +7,6 @@
  */
 
 import { isProtectedCodec, type Codec } from "./codec.js";
-import { UnsupportedEnvelope } from "./errors.js";
 import { makeSignalBinding } from "./protection.js";
 import type { Network } from "./network.js";
 import type {
@@ -248,20 +247,6 @@ export function decodeSignalReceiveResult<T>(
   };
 }
 
-function isPrebuiltValue(value: unknown): boolean {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record);
-  if (keys.some((key) => key !== "headers" && key !== "data")) return false;
-  if (keys.length === 0) return false;
-  if (record["data"] !== undefined && typeof record["data"] !== "string") return false;
-  if (record["headers"] !== undefined) {
-    if (typeof record["headers"] !== "object" || record["headers"] === null) return false;
-    if (!Object.values(record["headers"]).every((entry) => typeof entry === "string")) return false;
-  }
-  return true;
-}
-
 function signalIdentity(inbox: string, signal: string, messageId: string): string {
   return `signal:${JSON.stringify([inbox, signal, messageId])}`;
 }
@@ -302,34 +287,35 @@ export class SignalNamespace {
    * original receipt with `duplicate: true` and never consumes a sequence.
    */
   async send(opts: SignalSendOptions): Promise<SignalSendResult> {
-    if (isProtectedCodec(this.codec) && isPrebuiltValue(opts.payload)) {
-      throw new UnsupportedEnvelope({
-        reason: "invalid_value",
-        origin: this.codec.origin,
-        field: "signal",
-      });
-    }
+    const inbox = opts.inbox;
+    const signal = opts.signal;
+    const messageId = opts.messageId;
+    const payloadValue = opts.payload;
+    const timeoutAt = opts.timeoutAt;
+    const generation = opts.generation;
+    const inboxCapacity = opts.inboxCapacity;
+    const signalCapacity = opts.signalCapacity;
     const payload = isProtectedCodec(this.codec)
       ? await this.codec.encodeAsync(
-          opts.payload === undefined ? {} : opts.payload,
+          payloadValue === undefined ? {} : payloadValue,
           {
-            promiseId: signalIdentity(opts.inbox, opts.signal, opts.messageId),
+            promiseId: signalIdentity(inbox, signal, messageId),
             field: "signal",
-            signalBinding: makeSignalBinding(opts.inbox, opts.signal, opts.messageId),
+            signalBinding: makeSignalBinding(inbox, signal, messageId),
           },
         )
-      : opts.payload !== undefined
-        ? this.codec.encode(opts.payload)
+      : payloadValue !== undefined
+        ? this.codec.encode(payloadValue)
         : undefined;
     const data: SignalSendData = {
-      inbox: opts.inbox,
-      signal: opts.signal,
-      messageId: opts.messageId,
+      inbox,
+      signal,
+      messageId,
       ...(payload !== undefined ? { payload } : {}),
-      ...(opts.timeoutAt !== undefined ? { timeoutAt: opts.timeoutAt } : {}),
-      ...(opts.generation !== undefined ? { generation: opts.generation } : {}),
-      ...(opts.inboxCapacity !== undefined ? { inboxCapacity: opts.inboxCapacity } : {}),
-      ...(opts.signalCapacity !== undefined ? { signalCapacity: opts.signalCapacity } : {}),
+      ...(timeoutAt !== undefined ? { timeoutAt } : {}),
+      ...(generation !== undefined ? { generation } : {}),
+      ...(inboxCapacity !== undefined ? { inboxCapacity } : {}),
+      ...(signalCapacity !== undefined ? { signalCapacity } : {}),
     };
     const env: RequestEnvelope<SignalSendData> = {
       kind: "signal.send",

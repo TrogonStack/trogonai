@@ -327,7 +327,7 @@ class CanonicalReader {
   private string(): string {
     const raw = this.take(this.length());
     try {
-      return new TextDecoder("utf-8", { fatal: true }).decode(raw);
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(raw);
     } catch {
       throw new TypeError("invalid UTF-8");
     }
@@ -370,7 +370,7 @@ class CanonicalReader {
         previous = keyRaw;
         let key: string;
         try {
-          key = new TextDecoder("utf-8", { fatal: true }).decode(keyRaw);
+          key = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(keyRaw);
         } catch {
           throw new TypeError("invalid UTF-8");
         }
@@ -644,7 +644,7 @@ function parseEnvelope(
   const raw = strictBase64UrlDecode(data, "invalid_envelope_encoding", context);
   let text: string;
   try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(raw);
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(raw);
   } catch {
     throw invalid("malformed_envelope", context);
   }
@@ -1120,6 +1120,36 @@ export function isLifecycleSettlement(
   return (state === "rejected_timedout" || state === "rejected_canceled") && isEmptyValue(value);
 }
 
+const PROTOCOL_EMPTY_PARAM_FUNCTIONS = new Set([
+  "durable-nats:race",
+  "durable-nats:now",
+  "durable-nats:random",
+  "durable-nats:uuid",
+  "durable-nats:flush",
+]);
+
+/** Protocol records that carry no application param may use an empty Value. */
+export function protocolAllowsEmptyParam(
+  state: string,
+  tags: Record<string, string>,
+): boolean {
+  if (tags["workflow:version"] !== undefined) return state === "pending";
+  return tags["workflow:timer"] === "true" ||
+    tags["workflow:external"] === "true" ||
+    tags["workflow:marker"] === "inflight" ||
+    PROTOCOL_EMPTY_PARAM_FUNCTIONS.has(tags["workflow:fn"] ?? "");
+}
+
+/** Protocol records that carry no application result may use an empty Value. */
+export function protocolAllowsEmptyValue(
+  state: string,
+  tags: Record<string, string>,
+): boolean {
+  if (state === "pending") return true;
+  if (state === "resolved" && tags["workflow:timer"] === "true") return true;
+  return state === "resolved" && tags["workflow:marker"] === "inflight";
+}
+
 export function redactValue(
   value: unknown,
   field?: ValueField,
@@ -1139,6 +1169,7 @@ export function redactValue(
       ...(field !== undefined ? { field } : {}),
       promiseId: "",
     });
+    if (envelope.v !== 1 || envelope.alg !== "A256GCM") return generic;
     return {
       redacted: true,
       keyAlias: alias,

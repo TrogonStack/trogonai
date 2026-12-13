@@ -259,7 +259,15 @@ export async function decodeStoredValueAsync(
   options: DecodeStoredValueOptions = {},
 ): Promise<unknown> {
   try {
-    if (codec.protected === true && codec.decodeAsync !== undefined) {
+    if (codec.protected === true) {
+      if (codec.decodeAsync === undefined) {
+        throw new UnsupportedEnvelope({
+          reason: "invalid_value",
+          ...(codec.origin !== undefined ? { origin: codec.origin } : {}),
+          field,
+          promiseId,
+        });
+      }
       return await codec.decodeAsync(value, {
         promiseId,
         field,
