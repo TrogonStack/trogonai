@@ -194,6 +194,26 @@ pub struct Client {
     payload_protection: Option<PayloadProtection>,
 }
 
+#[cfg(feature = "payload-protection")]
+fn validate_transport_origin(config: &ClientConfig, network: &Arc<dyn Network>) -> Result<()> {
+    if config.payload_protection.is_none() {
+        return Ok(());
+    }
+    let Some(transport_origin) = network.routing_origin() else {
+        return Ok(());
+    };
+    if transport_origin == config.group {
+        return Ok(());
+    }
+    Err(crate::error::ClientError::UnsupportedEnvelope {
+        reason: "invalid_value".to_owned(),
+        alias: None,
+        origin: config.group.clone(),
+        field: None,
+        promise_id: None,
+    })
+}
+
 impl Client {
     /// Return a ready-to-use `Client` instance.
     ///
@@ -219,6 +239,8 @@ impl Client {
             )
             .with_body_limit(config.http_body_limit),
         );
+        #[cfg(feature = "payload-protection")]
+        validate_transport_origin(&config, &network)?;
         #[cfg(feature = "payload-protection")]
         let transport = Arc::new(Transport::with_codec(
             network.clone(),
@@ -260,6 +282,8 @@ impl Client {
 
     /// Fallible form of [`Client::with_network`].
     pub fn try_with_network(config: ClientConfig, network: Arc<dyn Network>) -> Result<Self> {
+        #[cfg(feature = "payload-protection")]
+        validate_transport_origin(&config, &network)?;
         #[cfg(feature = "payload-protection")]
         let codec = PayloadCodec::for_origin(&config.group, config.payload_protection.as_ref())?;
         #[cfg(feature = "payload-protection")]

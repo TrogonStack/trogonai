@@ -102,3 +102,83 @@ Protection errors are typed as `ClientError::KeyNotFound`,
 Their messages never include plaintext, keys, ciphertext, or raw crypto parser
 errors. The typed-error fields and reader order are defined in
 [the contract](../../../docs/payload-protection.md#typed-errors-and-outcomes).
+
+## Envelope and origin binding
+
+Every seal and open is bound to the origin whose keyring is in use. A caller
+that names another origin receives `UnsupportedEnvelope` with reason
+`invalid_value`. A client built over a transport that exposes a routing origin
+uses that origin for protection; if it differs from the configured protection
+origin, construction fails before any protected write. A transport with no
+exposed origin keeps the configured origin.
+
+Envelope version 1 uses the `A256GCM` algorithm. A version greater than
+`2^53 - 1` is rejected as malformed. Sealing requires the current writable
+alias. Naming a retained read-only alias, including explicitly, returns
+`KeyNotFound` with reason `key_not_found`.
+
+## Failure values
+
+A rejected Value must decrypt to an object with string `name` and `message`
+fields. Writers refuse any other rejected shape, and readers check the shape
+after authentication. A `param` Value never carries `workflow:error`; sealing
+one is refused with `forbidden_clear_metadata`. Resolved Values never carry
+that header, and rejected Values always carry exactly one allowed value.
+
+When failure stack capture is off, the SDK removes `stack` from a
+caller-supplied failure and its nested causes before sealing. A message built
+from a protected failure uses only `name` and `message`, including race
+rejection messages. A detached child whose failure cannot be encoded is
+settled with a redacted `ProtectionError` failure and the
+`protection_failed` classification instead of being left pending.
+
+## Lifecycle markers
+
+Pending markers, timer and sleep outcomes, and engine-written
+`rejected_timedout` or `rejected_canceled` settlements carry an empty Value.
+The SDK handles those outcomes from the promise state and never decrypts or
+decodes the empty Value as application data. This applies to child calls,
+race branches, external waits, sleep, handles, and replay recording.
+
+An omitted application `null` is encrypted as `null`; it is not an empty
+Value. A rejected sleep is a failure. Only a resolved timer with the empty
+marker completes a sleep. A timer that resolves with an application value is
+rejected.
+
+## Worker subject tokens
+
+Generated worker targets and worker subscriptions use the same subject token.
+The token percent-encodes `%`, `#`, `/`, `:`, `<`, `>`, `?`, `@`, `[`, `\`,
+`]`, `^`, `|`, `*`, control characters, and whitespace as uppercase UTF-8
+octets. Every other character stays literal, so a group that already produced
+a valid subject keeps it. Caller-supplied targets with user info remain
+forbidden.
+
+## Replay and local execution
+
+Protected replay compares results with canonical encoding: `true` and `1`
+differ, while `1` and `1.0` are equal. Replay authenticates a settled
+non-lifecycle root whether the code returns or raises. A replay report keeps
+typed values available in process, but its `Debug`, `Display`, and serialized
+forms replace decrypted results, failure text, and child failure stacks with a
+redacted marker. Clear reports keep their values.
+
+Protected local execution passes inline and detached children the same
+canonical logical arguments a remote worker decodes. A live inline child
+returns the decoded retained settlement, not the original in-memory object.
+
+Race choice fingerprints are verified with the alias recorded in the outer
+`workflow:args` fingerprint, so rotation does not turn an unchanged race into
+divergence.
+
+## Restore receipts and parking
+
+Restore receipts include aliases referenced only by retained `workflow:args`
+fingerprints with the `fingerprint` purpose and no envelope versions or
+algorithms. An alias used by a Value envelope keeps the `decrypt` and
+`fingerprint` purposes.
+
+Validated `keys` and `origins` mappings are read-only. Rotation replaces the
+whole configuration. A task parked for a missing key is not settled or
+charged a retry. If the attempt has not started a new effect, its in-flight
+marker is closed so a later worker with the restored key can resume the run.

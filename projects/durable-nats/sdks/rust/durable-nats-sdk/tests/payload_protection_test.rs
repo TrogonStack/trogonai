@@ -112,7 +112,8 @@ fn positive_promise_vectors_open_seal_and_decode() {
         .iter()
         .filter(|vector| vector["field"] != "signal")
     {
-        let codec = codec("protected-conformance", "pp-test-a");
+        let alias_text = vector["alias"].as_str().expect("alias");
+        let codec = codec("protected-conformance", alias_text);
         let promise_id = vector["promiseId"].as_str().expect("promise id");
         let field = field(vector["field"].as_str().expect("field"));
         let wire: durable_nats_sdk::wire::Value =

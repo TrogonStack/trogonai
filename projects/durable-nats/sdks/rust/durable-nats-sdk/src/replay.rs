@@ -7,6 +7,7 @@
 //! child stops the replay and becomes the report's outcome.
 
 use std::collections::HashSet;
+use std::fmt;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -22,7 +23,7 @@ use crate::error::{ClientError, Result};
 use crate::network::{Network, NetworkConnectionState, Transport};
 use crate::promises::PromiseClient;
 #[cfg(feature = "payload-protection")]
-use crate::protection::{Field, Outcome};
+use crate::protection::{is_lifecycle_settlement, Field, Outcome};
 use crate::wire::Value;
 use crate::worker::Registry;
 
@@ -71,10 +72,12 @@ pub enum ReplayOutcome {
     NewEffect { child_id: String },
     /// The code reached a child that is still pending.
     Frontier { child_id: String },
+    /// A protected Value could not be authenticated or decoded.
+    Corrupt { error: String },
 }
 
 /// The result of a replay.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ReplayReport {
     pub root_id: String,
     pub function: String,
@@ -82,6 +85,137 @@ pub struct ReplayReport {
     pub outcome: ReplayOutcome,
     /// Network calls attempted by the replay, including rejected writes.
     pub provider_calls: usize,
+    /// Whether the replay used a protected codec. Rendering and export redact
+    /// protected values while the typed fields remain available in process.
+    pub protected: bool,
+}
+
+fn redacted_marker() -> JsonValue {
+    serde_json::json!({"redacted": true, "reason": "protected"})
+}
+
+fn stored_json(stored: &StoredOutcome, redact: bool) -> JsonValue {
+    match stored {
+        StoredOutcome::Resolved(value) => serde_json::json!({
+            "state": "resolved",
+            "value": if redact {
+                redacted_marker()
+            } else {
+                serde_json::to_value(value).unwrap_or(JsonValue::Null)
+            },
+        }),
+        StoredOutcome::Rejected(value) => serde_json::json!({
+            "state": "rejected",
+            "value": if redact {
+                redacted_marker()
+            } else {
+                serde_json::to_value(value).unwrap_or(JsonValue::Null)
+            },
+        }),
+        StoredOutcome::Pending => serde_json::json!({"state": "pending"}),
+        StoredOutcome::Absent => serde_json::json!({"state": "absent"}),
+    }
+}
+
+fn outcome_json(outcome: &ReplayOutcome, redact: bool) -> JsonValue {
+    match outcome {
+        ReplayOutcome::Completed {
+            value,
+            matches_stored,
+        } => serde_json::json!({
+            "type": "Completed",
+            "value": if redact {
+                redacted_marker()
+            } else {
+                serde_json::to_value(value).unwrap_or(JsonValue::Null)
+            },
+            "matches_stored": matches_stored,
+        }),
+        ReplayOutcome::Failed {
+            error,
+            matches_stored,
+        } => serde_json::json!({
+            "type": "Failed",
+            "error": if redact { redacted_marker() } else { JsonValue::String(error.clone()) },
+            "matches_stored": matches_stored,
+        }),
+        ReplayOutcome::Diverged {
+            child_id,
+            expected,
+            found,
+        } => serde_json::json!({
+            "type": "Diverged",
+            "child_id": child_id,
+            "expected": format!("{expected:?}"),
+            "found": format!("{found:?}"),
+        }),
+        ReplayOutcome::NewEffect { child_id } => serde_json::json!({
+            "type": "NewEffect",
+            "child_id": child_id,
+        }),
+        ReplayOutcome::Frontier { child_id } => serde_json::json!({
+            "type": "Frontier",
+            "child_id": child_id,
+        }),
+        ReplayOutcome::Corrupt { error } => serde_json::json!({
+            "type": "Corrupt",
+            "error": if redact { redacted_marker() } else { JsonValue::String(error.clone()) },
+        }),
+    }
+}
+
+fn call_json(call: &ReplayCall, redact: bool) -> JsonValue {
+    serde_json::json!({
+        "seq": call.seq,
+        "child_id": call.child_id,
+        "kind": format!("{:?}", call.kind),
+        "function": call.function,
+        "stored": stored_json(&call.stored, redact),
+    })
+}
+
+impl ReplayReport {
+    /// Export the report, redacting protected values.
+    pub fn to_json(&self) -> JsonValue {
+        self.to_json_redacted(false)
+    }
+
+    fn to_json_redacted(&self, force_redaction: bool) -> JsonValue {
+        let redact = self.protected || force_redaction;
+        serde_json::json!({
+            "root_id": self.root_id,
+            "function": self.function,
+            "calls": self
+                .calls
+                .iter()
+                .map(|call| call_json(call, redact))
+                .collect::<Vec<_>>(),
+            "outcome": outcome_json(&self.outcome, redact),
+            "provider_calls": self.provider_calls,
+            "protected": redact,
+        })
+    }
+}
+
+impl fmt::Debug for ReplayReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.to_json())
+    }
+}
+
+impl fmt::Display for ReplayReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.to_json())
+    }
+}
+
+impl serde::Serialize for ReplayReport {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        self.to_json().serialize(serializer)
+    }
 }
 
 /// Read-only network boundary for replay.
@@ -243,12 +377,63 @@ pub async fn replay(
     );
 
     #[cfg(feature = "payload-protection")]
+    let protected = transport.codec().is_protected();
+    #[cfg(not(feature = "payload-protection"))]
+    let protected = false;
+    #[cfg(feature = "payload-protection")]
+    let lifecycle = protected && is_lifecycle_settlement(&root.state, &root.value);
+    #[cfg(not(feature = "payload-protection"))]
+    let _lifecycle = false;
+
+    #[cfg(feature = "payload-protection")]
     let root_param =
-        transport
+        match transport
             .codec()
-            .decode_to_clear(&root.param, root_id, Field::Param, None, None)?;
+            .decode_to_clear(&root.param, root_id, Field::Param, None, None)
+        {
+            Ok(value) => value,
+            Err(error) => {
+                return Ok(ReplayReport {
+                    root_id: root_id.to_owned(),
+                    function,
+                    calls: sink.take_calls(),
+                    outcome: ReplayOutcome::Corrupt {
+                        error: error.to_string(),
+                    },
+                    provider_calls: provider_calls.load(Ordering::SeqCst),
+                    protected,
+                })
+            }
+        };
     #[cfg(not(feature = "payload-protection"))]
     let root_param = root.param.clone();
+
+    #[cfg(feature = "payload-protection")]
+    if protected && root.is_settled() && !lifecycle {
+        let outcome = if root.is_resolved() {
+            Outcome::Resolved
+        } else {
+            Outcome::Rejected
+        };
+        if let Err(error) = transport.codec().decode_to_clear(
+            &root.value,
+            root_id,
+            Field::Value,
+            Some(outcome),
+            None,
+        ) {
+            return Ok(ReplayReport {
+                root_id: root_id.to_owned(),
+                function,
+                calls: sink.take_calls(),
+                outcome: ReplayOutcome::Corrupt {
+                    error: error.to_string(),
+                },
+                provider_calls: provider_calls.load(Ordering::SeqCst),
+                protected,
+            });
+        }
+    }
 
     let result = f(ctx, vec![root_param]).await;
 
@@ -270,10 +455,13 @@ pub async fn replay(
         None => match result {
             Ok(value) => {
                 #[cfg(feature = "payload-protection")]
-                let matches_stored = root.is_settled().then(|| {
-                    root.is_resolved()
-                        && protected_value_matches(&transport, &root, &value).unwrap_or(false)
-                });
+                let matches_stored = if protected {
+                    root.is_resolved().then(|| {
+                        protected_value_matches(&transport, &root, &value).unwrap_or(false)
+                    })
+                } else {
+                    root.is_settled().then(|| root.value.data == value.data)
+                };
                 #[cfg(not(feature = "payload-protection"))]
                 let matches_stored = root
                     .is_settled()
@@ -286,13 +474,19 @@ pub async fn replay(
             Err(e) => {
                 let error = e.to_string();
                 #[cfg(feature = "payload-protection")]
-                let matches_stored = root.is_settled().then(|| {
-                    root.is_rejected()
-                        && transport
+                let matches_stored = if protected {
+                    (root.is_rejected() && !lifecycle).then(|| {
+                        transport
                             .codec()
                             .decode_rejection_message(&root.value, root_id)
-                            .is_ok_and(|message| message == error)
-                });
+                            .map(|message| message == error)
+                            .unwrap_or(false)
+                    })
+                } else {
+                    root.is_settled().then(|| {
+                        root.is_rejected() && root.value.data.as_deref() == Some(error.as_str())
+                    })
+                };
                 #[cfg(not(feature = "payload-protection"))]
                 let matches_stored = root.is_settled().then(|| {
                     root.is_rejected() && root.value.data.as_deref() == Some(error.as_str())
@@ -311,6 +505,7 @@ pub async fn replay(
         calls: sink.take_calls(),
         outcome,
         provider_calls: provider_calls.load(Ordering::SeqCst),
+        protected,
     })
 }
 
@@ -330,9 +525,15 @@ fn protected_value_matches(
         Some(Outcome::Resolved),
         None,
     )?;
-    let stored = crate::codec::decode::<JsonValue>(&stored)?;
-    let produced = crate::codec::decode::<JsonValue>(value)?;
-    Ok(stored == produced)
+    let stored = crate::codec::decode::<JsonValue>(&stored)?.unwrap_or(JsonValue::Null);
+    let produced = crate::codec::decode::<JsonValue>(value)?.unwrap_or(JsonValue::Null);
+    match (
+        crate::protection::canonical_encode(&stored),
+        crate::protection::canonical_encode(&produced),
+    ) {
+        (Ok(stored), Ok(produced)) => Ok(stored == produced),
+        _ => Ok(false),
+    }
 }
 
 // ─── Pending runs ─────────────────────────────────────────────────────────────
@@ -354,6 +555,7 @@ pub struct OutcomeCounts {
     pub diverged: usize,
     pub new_effect: usize,
     pub frontier: usize,
+    pub corrupt: usize,
 }
 
 impl OutcomeCounts {
@@ -364,12 +566,13 @@ impl OutcomeCounts {
             ReplayOutcome::Diverged { .. } => self.diverged += 1,
             ReplayOutcome::NewEffect { .. } => self.new_effect += 1,
             ReplayOutcome::Frontier { .. } => self.frontier += 1,
+            ReplayOutcome::Corrupt { .. } => self.corrupt += 1,
         }
     }
 }
 
 /// The result of replaying every pending root run of one function.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PendingReport {
     pub function: String,
     pub runs: Vec<ReplayReport>,
@@ -378,16 +581,64 @@ pub struct PendingReport {
     pub truncated: bool,
     /// True when pagination returned an internally inconsistent inventory.
     pub inventory_uncertain: bool,
+    /// Whether the pending scan used a protected codec.
+    pub protected: bool,
 }
 
 impl PendingReport {
-    /// True only when the complete inventory was scanned without divergence
-    /// or a new effect.
+    /// True only when the complete inventory was scanned without divergence,
+    /// a new effect, or a corrupt protected Value.
     pub fn safe_to_deploy(&self) -> bool {
         !self.truncated
             && !self.inventory_uncertain
             && self.counts.diverged == 0
             && self.counts.new_effect == 0
+            && self.counts.corrupt == 0
+    }
+
+    /// Export the summary, redacting protected values.
+    pub fn to_json(&self) -> JsonValue {
+        serde_json::json!({
+            "function": self.function,
+            "runs": self
+                .runs
+                .iter()
+                .map(|run| run.to_json_redacted(self.protected))
+                .collect::<Vec<_>>(),
+            "counts": {
+                "completed": self.counts.completed,
+                "failed": self.counts.failed,
+                "diverged": self.counts.diverged,
+                "new_effect": self.counts.new_effect,
+                "frontier": self.counts.frontier,
+                "corrupt": self.counts.corrupt,
+            },
+            "truncated": self.truncated,
+            "inventory_uncertain": self.inventory_uncertain,
+            "safe_to_deploy": self.safe_to_deploy(),
+            "protected": self.protected,
+        })
+    }
+}
+
+impl fmt::Debug for PendingReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.to_json())
+    }
+}
+
+impl fmt::Display for PendingReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.to_json())
+    }
+}
+
+impl serde::Serialize for PendingReport {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        self.to_json().serialize(serializer)
     }
 }
 
@@ -493,11 +744,16 @@ pub async fn replay_pending(
         }
     }
 
+    #[cfg(feature = "payload-protection")]
+    let protected = transport.codec().is_protected();
+    #[cfg(not(feature = "payload-protection"))]
+    let protected = false;
     Ok(PendingReport {
         function: function.to_owned(),
         runs,
         counts,
         truncated,
         inventory_uncertain,
+        protected,
     })
 }

@@ -194,7 +194,34 @@ pub fn worker_subject(group: &str) -> String {
             URL_SAFE_NO_PAD.encode(Sha256::digest(group.as_bytes()))
         )
     };
-    format!("workers.{token}")
+    format!("workers.{}", worker_subject_token(&token))
+}
+
+/// Percent-encode one worker subject token.
+///
+/// Generated targets and subscriptions must use the same token. Only
+/// characters that would break the subject or a `nats://` authority are
+/// escaped, as uppercase UTF-8 octets. Every other character stays literal so
+/// groups that already routed keep their subject.
+fn worker_subject_token(token: &str) -> String {
+    let mut encoded = String::with_capacity(token.len());
+    for character in token.chars() {
+        let code = character as u32;
+        let escape = matches!(
+            character,
+            '%' | '#' | '/' | ':' | '<' | '>' | '?' | '@' | '[' | '\\' | ']' | '^' | '|' | '*'
+        ) || character.is_whitespace()
+            || code < 0x20
+            || code == 0x7f;
+        if escape {
+            for byte in character.to_string().as_bytes() {
+                encoded.push_str(&format!("%{byte:02X}"));
+            }
+        } else {
+            encoded.push(character);
+        }
+    }
+    encoded
 }
 
 /// Worker subject for one function deployment version.
@@ -271,6 +298,15 @@ pub trait Network: Send + Sync {
     /// this synchronous and non-blocking because readiness reads it directly.
     fn connection_state(&self) -> NetworkConnectionState {
         NetworkConnectionState::Connected
+    }
+
+    /// Routing origin exposed by a transport, when it has one.
+    ///
+    /// A protected client uses the same origin for routing and protection.
+    /// Transports that do not expose an origin leave the configured one in
+    /// place.
+    fn routing_origin(&self) -> Option<&str> {
+        None
     }
 
     /// Whether this network can report run-wide retry accounting directly.
@@ -410,6 +446,10 @@ impl Network for NatsNetwork {
 
     fn connection_state(&self) -> NetworkConnectionState {
         nats_connection_state(self.client.connection_state())
+    }
+
+    fn routing_origin(&self) -> Option<&str> {
+        Some(&self.origin)
     }
 }
 

@@ -17,6 +17,7 @@
 
 use std::any::TypeId;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -32,7 +33,9 @@ use crate::events::{with_attempt, AttemptEvents};
 use crate::network::Transport;
 use crate::promises::{CreateOptions, PromiseClient, TaskLease};
 #[cfg(feature = "payload-protection")]
-use crate::protection::{Field, Outcome, PayloadCodec};
+use crate::protection::{
+    is_empty_value, is_lifecycle_settlement, Field, KeyAlias, Outcome, PayloadCodec,
+};
 use crate::provider::ProviderKey;
 use crate::recorded::{
     EpochMillis, UnitInterval, Uuid, FLUSH_FUNCTION, NOW_FUNCTION, RANDOM_FUNCTION, UUID_FUNCTION,
@@ -131,6 +134,25 @@ impl std::fmt::Display for ContextSuspended {
 
 // ─── Context ──────────────────────────────────────────────────────────────────
 
+/// Tracks whether an attempt performed a new effect.
+///
+/// A missing key discovered while only replaying completed children leaves
+/// the attempt without new effects, so its in-flight marker can be closed.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct EffectTracker {
+    started: Arc<AtomicBool>,
+}
+
+impl EffectTracker {
+    pub(crate) fn mark(&self) {
+        self.started.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn started(&self) -> bool {
+        self.started.load(Ordering::SeqCst)
+    }
+}
+
 /// Execution context for durable worker functions.
 ///
 /// Clone-cheap: all heavy state is behind `Arc`.
@@ -162,6 +184,8 @@ pub struct Context {
     deps: Arc<DependencyMap>,
     /// Present when the context replays a stored execution read-only.
     replay: Option<Arc<ReplaySink>>,
+    /// Whether this attempt has started a new effect.
+    effect_tracker: EffectTracker,
     /// Address of the worker group running this task. Children that must be
     /// delivered to a worker are addressed to it.
     worker_target: Option<String>,
@@ -407,6 +431,8 @@ struct PreparedRaceBranch {
     id: String,
     kind: PreparedRaceBranchKind,
     promise: Option<DurablePromise>,
+    #[cfg_attr(not(feature = "payload-protection"), allow(dead_code))]
+    arguments: Option<Vec<Value>>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -423,6 +449,8 @@ struct RaceChoiceBranch {
     id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     function: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    args: Option<String>,
 }
 
 impl PreparedRaceBranch {
@@ -436,6 +464,7 @@ impl PreparedRaceBranch {
             kind: kind.to_owned(),
             id: self.id.clone(),
             function,
+            args: None,
         }
     }
 }
@@ -472,6 +501,7 @@ impl Context {
             transport,
             deps,
             replay: None,
+            effect_tracker: EffectTracker::default(),
             worker_target: None,
             heartbeat: None,
             operational: None,
@@ -503,6 +533,11 @@ impl Context {
 
     pub(crate) fn with_cancellation(mut self, cancellation: RunCancellation) -> Self {
         self.cancellation = cancellation;
+        self
+    }
+
+    pub(crate) fn with_effect_tracker(mut self, effect_tracker: EffectTracker) -> Self {
+        self.effect_tracker = effect_tracker;
         self
     }
 
@@ -574,8 +609,31 @@ impl Context {
 
     fn outcome_of(&self, promise: &DurablePromise) -> Result<Value> {
         if promise.is_resolved() {
-            self.decode_stored_value(&promise.value, &promise.id, "value", false)
-        } else if is_interrupted(&promise.value) {
+            #[cfg(feature = "payload-protection")]
+            if self.codec().is_protected()
+                && promise.tags.get("workflow:timer").map(String::as_str) == Some("true")
+            {
+                if is_empty_value(&promise.value) {
+                    return Ok(Value::default());
+                }
+                return Err(ClientError::Terminal(
+                    "timer promise resolved with an application value".to_owned(),
+                ));
+            }
+            return self.decode_stored_value(&promise.value, &promise.id, "value", false);
+        }
+        #[cfg(feature = "payload-protection")]
+        if self.codec().is_protected() {
+            if is_lifecycle_settlement(&promise.state, &promise.value) {
+                return Err(ClientError::Rejected(
+                    "child promise rejected: None".to_owned(),
+                ));
+            }
+            return Err(self
+                .codec()
+                .decode_rejection_error(&promise.value, &promise.id)?);
+        }
+        if is_interrupted(&promise.value) {
             Err(ClientError::Interrupted {
                 child_id: promise.id.clone(),
             })
@@ -584,6 +642,36 @@ impl Context {
                 self.rejection_message(&promise.value, &promise.id)?,
             ))
         }
+    }
+
+    fn child_arguments(&self, _promise: &DurablePromise, fallback: &[Value]) -> Result<Vec<Value>> {
+        #[cfg(feature = "payload-protection")]
+        if self.codec().is_protected() {
+            let clear = self.codec().decode_to_clear(
+                &_promise.param,
+                &_promise.id,
+                Field::Param,
+                None,
+                None,
+            )?;
+            let values = codec::decode::<Vec<Value>>(&clear)?.unwrap_or_default();
+            return self.codec().normalize_argument_values(values, &_promise.id);
+        }
+        Ok(fallback.to_vec())
+    }
+
+    fn retained_result(&self, promise: &DurablePromise) -> Result<Value> {
+        #[cfg(feature = "payload-protection")]
+        if self.codec().is_protected() {
+            return self.codec().decode_to_clear(
+                &promise.value,
+                &promise.id,
+                Field::Value,
+                Some(Outcome::Resolved),
+                None,
+            );
+        }
+        Ok(promise.value.clone())
     }
 
     fn child_args_digest(&self, args: &[Value]) -> Result<ArgsDigest> {
@@ -946,6 +1034,7 @@ impl Context {
             }
         }
 
+        self.effect_tracker.mark();
         let promises = PromiseClient::new(self.transport.clone());
         let was_open = stored.is_some();
         if was_open
@@ -1015,14 +1104,16 @@ impl Context {
             .with_heartbeat(self.heartbeat.clone())
             .with_run_id(self.run_id.clone())
             .with_operational_events(self.operational.clone());
-            let result = f(child_ctx, args).await;
+            let child_args = self.child_arguments(&child_promise, &args)?;
+            let result = f(child_ctx, child_args).await;
             let result =
                 ensure_journal_consumed(result, &child_id, &child_cache, &child_sequencer).await;
 
             // Settle the child promise.
             match result {
                 Ok(val) => {
-                    let settled = promises.resolve(&child_id, val.clone()).await?;
+                    let settled = promises.resolve(&child_id, val).await?;
+                    let result_value = self.retained_result(&settled)?;
                     self.cache
                         .insert(DurablePromise {
                             id: child_id,
@@ -1036,7 +1127,7 @@ impl Context {
                             settlement_seq: None,
                         })
                         .await;
-                    return Ok(val);
+                    return Ok(result_value);
                 }
                 Err(e) => {
                     if e.settles_child() {
@@ -1178,6 +1269,7 @@ impl Context {
             }
         }
 
+        self.effect_tracker.mark();
         // Create a timer promise.
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1199,7 +1291,7 @@ impl Context {
         headers.verify(&child_promise)?;
 
         if child_promise.is_settled() {
-            return Ok(());
+            return self.outcome_of(&child_promise).map(|_| ());
         }
 
         // Suspend waiting for the timer.
@@ -1210,7 +1302,8 @@ impl Context {
                 "task suspended waiting for sleep timer"
             )))
         } else {
-            Ok(())
+            let promise = promises.get(&child_id).await?;
+            self.outcome_of(&promise).map(|_| ())
         }
     }
 
@@ -1256,6 +1349,7 @@ impl Context {
             }
         }
 
+        self.effect_tracker.mark();
         let promises = PromiseClient::new(self.transport.clone());
         let mut tags = HashMap::new();
         tags.insert("workflow:fn".to_owned(), FLUSH_FUNCTION.to_owned());
@@ -1367,6 +1461,7 @@ impl Context {
             return Ok(child_id);
         }
 
+        self.effect_tracker.mark();
         let param = headers.apply(if args.is_empty() {
             Value::default()
         } else {
@@ -1442,6 +1537,7 @@ impl Context {
             };
         }
 
+        self.effect_tracker.mark();
         let promise = if create {
             let (promise, _handle) = promises
                 .create(CreateOptions::new(id, i64::MAX).tag("workflow:external", "true"))
@@ -1581,6 +1677,7 @@ impl Context {
             return self.race_replay(race, allow_unbounded_external).await;
         }
 
+        self.effect_tracker.mark();
         let info = discover_engine(&self.transport).await?;
         require_capability(&info, SETTLEMENT_SEQUENCE_CAPABILITY)?;
         let branches = self.resolve_race_branches(&race, allow_unbounded_external)?;
@@ -1596,13 +1693,16 @@ impl Context {
         }
 
         let promises = PromiseClient::new(self.transport.clone());
-        if stored_choice.is_none() {
-            self.create_race_choice(&choice_id).await?;
-        }
-
         let prepared = self.prepare_race_branches(&branches).await?;
+        if stored_choice.is_none() {
+            self.create_race_choice(&choice_id, &prepared).await?;
+        }
         if let Some(choice) = &existing_choice {
-            self.verify_race_choice(choice, &prepared)?;
+            self.verify_race_choice(
+                stored_choice.as_ref().expect("existing choice"),
+                choice,
+                &prepared,
+            )?;
         }
 
         let winner = match existing_choice {
@@ -1637,19 +1737,31 @@ impl Context {
                     }
                 }
                 let (winner_index, winner_promise) = select_race_winner(&settled)?;
+                #[cfg(feature = "payload-protection")]
+                let descriptors = if self.codec().is_protected() {
+                    let alias = self.race_choice_alias(stored_choice.as_ref())?;
+                    self.race_descriptors(&prepared, alias.as_ref())?
+                } else {
+                    prepared
+                        .iter()
+                        .map(PreparedRaceBranch::choice_branch)
+                        .collect()
+                };
+                #[cfg(not(feature = "payload-protection"))]
+                let descriptors: Vec<RaceChoiceBranch> = prepared
+                    .iter()
+                    .map(PreparedRaceBranch::choice_branch)
+                    .collect();
                 let choice = RaceChoice {
                     version: RACE_CHOICE_VERSION,
                     winner: winner_index,
                     promise_id: winner_promise.id.clone(),
-                    branches: prepared
-                        .iter()
-                        .map(PreparedRaceBranch::choice_branch)
-                        .collect(),
+                    branches: descriptors,
                 };
                 let encoded = codec::encode(&choice)?;
                 let stored = promises.resolve(&choice_id, encoded).await?;
                 let recorded = self.decode_race_choice(&stored)?;
-                self.verify_race_choice(&recorded, &prepared)?;
+                self.verify_race_choice(&stored, &recorded, &prepared)?;
 
                 let promise = self.race_branch_promise(&prepared[recorded.winner]).await?;
                 if !promise.is_settled() {
@@ -1749,12 +1861,25 @@ impl Context {
         Ok(resolved)
     }
 
-    async fn create_race_choice(&self, child_id: &str) -> Result<DurablePromise> {
+    async fn create_race_choice(
+        &self,
+        child_id: &str,
+        _prepared: &[PreparedRaceBranch],
+    ) -> Result<DurablePromise> {
         let mut tags = HashMap::new();
         tags.insert("workflow:fn".to_owned(), RACE_FUNCTION.to_owned());
         tags.insert("workflow:branch".to_owned(), self.task_id.clone());
         tags.insert("workflow:parent".to_owned(), self.task_id.clone());
         tags.insert(RUN_TAG.to_owned(), self.run_id.clone());
+        #[cfg(feature = "payload-protection")]
+        if let Some(codec) = self.codec().protected() {
+            let descriptors = self.race_descriptors(_prepared, None)?;
+            let logical = serde_json::to_value(&descriptors)?;
+            tags.insert(
+                crate::durable::ARGS_TAG.to_owned(),
+                codec.fingerprint(&logical, None)?,
+            );
+        }
         let promises = PromiseClient::new(self.transport.clone());
         let (promise, _handle) = promises
             .create(CreateOptions::new(child_id, i64::MAX).tags(tags))
@@ -1824,6 +1949,7 @@ impl Context {
                             fn_name: fn_name.clone(),
                         },
                         promise: Some(promise),
+                        arguments: Some(args.clone()),
                     });
                 }
                 ResolvedRaceBranchKind::Timer => {
@@ -1845,6 +1971,7 @@ impl Context {
                         id: child_id,
                         kind: PreparedRaceBranchKind::Timer,
                         promise: Some(promise),
+                        arguments: None,
                     });
                 }
                 ResolvedRaceBranchKind::External { id } => {
@@ -1853,6 +1980,7 @@ impl Context {
                         id: id.clone(),
                         kind: PreparedRaceBranchKind::External,
                         promise: Some(promise),
+                        arguments: None,
                     });
                 }
             }
@@ -1867,20 +1995,92 @@ impl Context {
         })
     }
 
+    #[cfg_attr(not(feature = "payload-protection"), allow(dead_code))]
+    fn race_descriptors(
+        &self,
+        prepared: &[PreparedRaceBranch],
+        #[cfg(feature = "payload-protection")] alias: Option<&KeyAlias>,
+    ) -> Result<Vec<RaceChoiceBranch>> {
+        #[cfg(not(feature = "payload-protection"))]
+        let _ = prepared;
+        prepared
+            .iter()
+            .map(|branch| {
+                #[allow(unused_mut)]
+                let mut descriptor = branch.choice_branch();
+                #[cfg(feature = "payload-protection")]
+                if let (Some(codec), Some(arguments)) =
+                    (self.codec().protected(), branch.arguments.as_ref())
+                {
+                    let logical = serde_json::to_value(arguments)?;
+                    descriptor.args = Some(codec.fingerprint(&logical, alias)?);
+                }
+                Ok(descriptor)
+            })
+            .collect()
+    }
+
+    #[cfg(feature = "payload-protection")]
+    fn race_choice_alias(
+        &self,
+        choice_promise: Option<&DurablePromise>,
+    ) -> Result<Option<KeyAlias>> {
+        #[cfg(feature = "payload-protection")]
+        if let Some(codec) = self.codec().protected() {
+            if let Some(recorded) =
+                choice_promise.and_then(|promise| promise.tags.get(crate::durable::ARGS_TAG))
+            {
+                return codec.fingerprint_alias(recorded).map(Some);
+            }
+            return Ok(Some(codec.current_alias().clone()));
+        }
+        Ok(None)
+    }
+
     fn verify_race_choice(
         &self,
+        _choice_promise: &DurablePromise,
         choice: &RaceChoice,
         prepared: &[PreparedRaceBranch],
     ) -> Result<()> {
+        #[cfg(feature = "payload-protection")]
+        let descriptors = if let Some(codec) = self.codec().protected() {
+            let Some(recorded) = _choice_promise.tags.get(crate::durable::ARGS_TAG) else {
+                return Err(ClientError::UnsupportedEnvelope {
+                    reason: "forbidden_clear_metadata".to_owned(),
+                    alias: None,
+                    origin: self.transport.origin().to_owned(),
+                    field: Some("param".to_owned()),
+                    promise_id: Some(Box::new(_choice_promise.id.clone())),
+                });
+            };
+            let alias = codec.fingerprint_alias(recorded)?;
+            let descriptors = self.race_descriptors(prepared, Some(&alias))?;
+            let logical = serde_json::to_value(&descriptors)?;
+            if !codec.verify_fingerprint(recorded, &logical)? {
+                return Err(ClientError::Terminal(
+                    "nondeterminism: recorded race choice does not match the current branches"
+                        .to_owned(),
+                ));
+            }
+            descriptors
+        } else {
+            prepared
+                .iter()
+                .map(PreparedRaceBranch::choice_branch)
+                .collect()
+        };
+        #[cfg(not(feature = "payload-protection"))]
+        let descriptors: Vec<RaceChoiceBranch> = prepared
+            .iter()
+            .map(PreparedRaceBranch::choice_branch)
+            .collect();
+
         let matches = choice.version == RACE_CHOICE_VERSION
             && choice.winner < prepared.len()
             && choice.branches.len() == prepared.len()
             && choice.promise_id == prepared[choice.winner].id
-            && choice
-                .branches
-                .iter()
-                .zip(prepared)
-                .all(|(recorded, branch)| recorded == &branch.choice_branch());
+            && choice.branches == descriptors;
         if matches {
             Ok(())
         } else {
@@ -1960,6 +2160,7 @@ impl Context {
                             fn_name: fn_name.clone(),
                         },
                         promise: Some(promise),
+                        arguments: Some(args.clone()),
                     });
                 }
                 ResolvedRaceBranchKind::Timer => {
@@ -1980,6 +2181,7 @@ impl Context {
                         id: child_id,
                         kind: PreparedRaceBranchKind::Timer,
                         promise: Some(promise),
+                        arguments: None,
                     });
                 }
                 ResolvedRaceBranchKind::External { id } => {
@@ -1999,12 +2201,13 @@ impl Context {
                         id: id.clone(),
                         kind: PreparedRaceBranchKind::External,
                         promise,
+                        arguments: None,
                     });
                 }
             }
         }
 
-        self.verify_race_choice(&choice, &prepared)?;
+        self.verify_race_choice(&choice_promise, &choice, &prepared)?;
         let promise = self.race_branch_promise(&prepared[choice.winner]).await?;
         if !promise.is_settled() {
             return Err(ClientError::Transient(format!(
@@ -2073,6 +2276,7 @@ impl Context {
             return Ok(decided);
         }
 
+        self.effect_tracker.mark();
         let encoded = codec::encode(&decided)?;
         if existing.is_none() {
             let opts = CreateOptions::new(&marker_id, i64::MAX)
@@ -2171,6 +2375,7 @@ impl Context {
             }
         }
 
+        self.effect_tracker.mark();
         let value = produce();
         let encoded = codec::encode(&value)?;
         let promises = PromiseClient::new(self.transport.clone());
