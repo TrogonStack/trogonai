@@ -2,15 +2,18 @@ use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use async_nats::connection::State;
+use async_nats::jetstream::kv::Store;
 use buffa::{EnumValue, Message, MessageField};
 use buffa_types::google::protobuf::Timestamp;
 use futures::StreamExt;
+use serde_json::json;
 use trogon_audit::{AuditName, WriterId, WriterIdentity};
-use trogon_nats::test_support::TlsTestServer;
-use trogon_nats::{NatsConfig, NatsToken};
-use trogon_std::env::InMemoryEnv;
+use trogon_nats::NatsToken;
+use trogon_nats::test_support::TlsJetStreamCluster;
 use trogon_workload_identity::test_support::{TestCa, WorkloadApiFixture};
 use trogon_workload_identity::{ActivationAudit, ActivationAuditError, ActivationFact};
+use trogon_workload_registration::{MAX_SNAPSHOT_BYTES, RegistrationProjectionError};
 use trogonai_proto::platform::workload_identity::v1alpha1::{RegistrationBinding, RegistrationSnapshot, WorkloadRole};
 
 use super::*;
@@ -19,6 +22,8 @@ use crate::constants::LIVE_POLICY_TEST_WAIT as WAIT;
 use crate::trust_domain::TrustDomain;
 
 mod readiness_tests;
+
+const RELAY: &str = "registration_api";
 
 struct Acknowledged;
 
@@ -29,8 +34,10 @@ impl ActivationAudit for Acknowledged {
     }
 }
 
+/// A scoped reader on a three-node cluster, holding the registration stream the producer provisions. The driver reads
+/// through a relay that can rewrite each JetStream API reply.
 struct Fixture {
-    _broker: Option<TlsTestServer>,
+    _broker: Option<TlsJetStreamCluster>,
     context: async_nats::jetstream::Context,
     client: async_nats::Client,
     config: WorkloadIdentityConfig,
@@ -38,6 +45,7 @@ struct Fixture {
     store: Store,
     wire: RegistrationSnapshot,
     driver: RegistrationDriver,
+    relay: Relay,
     api: WorkloadApiFixture,
     shutdown: CancellationToken,
     task: tokio::task::JoinHandle<()>,
@@ -45,13 +53,9 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
-        let broker = TlsTestServer::start_jetstream_verifying_clients().await;
-        let env = InMemoryEnv::new();
-        env.set("NATS_URL", format!("nats://{}", broker.address()));
-        env.set("NATS_CA", broker.ca().to_string_lossy());
-        env.set("NATS_CERT", broker.client_cert().to_string_lossy());
-        env.set("NATS_KEY", broker.client_key().to_string_lossy());
-        let nats = NatsConfig::from_env(&env);
+        let user = NatsToken::new("registration-reader").unwrap();
+        let broker = TlsJetStreamCluster::start(&[(user.clone(), json!({"publish": [">"], "subscribe": [">"]}))]).await;
+        let nats = broker.config(&user).unwrap();
         let admin = trogon_nats::connect_once(&nats, nats.auth.clone(), WAIT).await.unwrap();
         let client = trogon_nats::connect(&nats, WAIT).await.unwrap();
         client.flush().await.unwrap();
@@ -71,27 +75,13 @@ impl Fixture {
         let config = WorkloadIdentityConfig::new(
             &api.endpoint().as_uri(),
             local,
-            "REGISTRATIONS",
             NonZeroU64::MIN,
             &TrustDomain::new("trogon.example").unwrap(),
             &audit,
         )
         .unwrap();
-        let store = context
-            .create_key_value(async_nats::jetstream::kv::Config {
-                bucket: config.registration_bucket().into(),
-                max_value_size: REGISTRATION_MAX_BYTES as i32,
-                max_bytes: LIVE_POLICY_MAX_STORE_BYTES,
-                max_age: Duration::from_secs(330),
-                ..Default::default()
-            })
-            .await
-            .unwrap();
-        let mut profile = store.stream.get_info().await.unwrap().config;
-        profile.subjects = vec![format!("$KV.{}.{}", store.name, config.registration_key())];
-        profile.max_messages = 1;
-        profile.discard = async_nats::jetstream::stream::DiscardPolicy::Old;
-        context.update_stream(profile).await.unwrap();
+        context.create_stream(config.live().stream_config()).await.unwrap();
+        let store = context.get_key_value(config.registration_bucket()).await.unwrap();
         let now = SystemTime::now();
         let wire = RegistrationSnapshot {
             tenant: "acme".into(),
@@ -114,10 +104,15 @@ impl Fixture {
             .put(config.registration_key(), wire.encode_to_vec().into())
             .await
             .unwrap();
+        let relay = Relay::start(&context, &client, &config).await;
         let (identity, source) = IdentityStore::new(config.identity().clone(), Arc::new(Acknowledged));
-        let driver = RegistrationDriver::open(client.clone(), config.clone(), identity.clone())
-            .await
-            .unwrap();
+        let driver = RegistrationDriver::open_with(
+            async_nats::jetstream::with_prefix(client.clone(), RELAY),
+            config.clone(),
+            identity.clone(),
+        )
+        .await
+        .unwrap();
         let shutdown = CancellationToken::new();
         let task = tokio::spawn(source.run(shutdown.clone()));
         let fixture = Self {
@@ -129,6 +124,7 @@ impl Fixture {
             store,
             wire,
             driver,
+            relay,
             api,
             shutdown,
             task,
@@ -147,12 +143,16 @@ impl Fixture {
         .expect("current authenticated material");
     }
 
-    async fn renew(&mut self) {
+    async fn publish(&mut self) {
         self.wire.registration_revision += 1;
         self.store
             .put(self.config.registration_key(), self.wire.encode_to_vec().into())
             .await
             .unwrap();
+    }
+
+    async fn renew(&mut self) {
+        self.publish().await;
         self.driver
             .refresh()
             .await
@@ -165,74 +165,29 @@ impl Fixture {
         self.task.await.unwrap();
         self.api.stop().await;
     }
-
-    async fn relay(&mut self) -> Relay {
-        let admin = self.context.client();
-        let mut requests = admin.subscribe("registration_api.>").await.unwrap();
-        admin.flush().await.unwrap();
-        let fault = Arc::new(Mutex::new(Fault::Pass));
-        let selected = Arc::clone(&fault);
-        let reader = self.client.clone();
-        let task = tokio::spawn(async move {
-            while let Some(request) = requests.next().await {
-                let current = *selected.lock().unwrap();
-                let get = request.subject.as_str().contains("STREAM.MSG.GET");
-                if current == Fault::Silent && get {
-                    continue;
-                }
-                let suffix = request.subject.as_str().strip_prefix("registration_api.").unwrap();
-                let reply = admin
-                    .request(format!("$JS.API.{suffix}"), request.payload)
-                    .await
-                    .unwrap();
-                let mut body: serde_json::Value = serde_json::from_slice(&reply.payload).unwrap();
-                match current {
-                    Fault::Incarnation if !get => body["created"] = serde_json::json!("2000-01-01T00:00:00Z"),
-                    Fault::Regression if get => body["message"]["seq"] = serde_json::json!(0),
-                    Fault::Equivocation if get => body["message"]["data"] = serde_json::json!("AA=="),
-                    Fault::Oversized if get => {
-                        body["message"]["seq"] = serde_json::json!(body["message"]["seq"].as_u64().unwrap() + 1);
-                        body["message"]["data"] = serde_json::json!("A".repeat((REGISTRATION_MAX_BYTES / 3 + 1) * 4));
-                    }
-                    Fault::WrongSubject if get => {
-                        body["message"]["subject"] = serde_json::json!("$KV.REGISTRATIONS.other")
-                    }
-                    Fault::MissingInfo if !get => body = missing(),
-                    Fault::MissingEntry if get => body = missing(),
-                    Fault::DisconnectDuringRead if get => {
-                        let before = RegistrationConnection::current(&reader).unwrap();
-                        reader.force_reconnect().await.unwrap();
-                        changed_connection(&reader, &before).await;
-                        async_nats::jetstream::new(reader.clone())
-                            .get_stream("KV_REGISTRATIONS")
-                            .await
-                            .unwrap();
-                    }
-                    _ => {}
-                }
-                admin
-                    .publish(request.reply.unwrap(), serde_json::to_vec(&body).unwrap().into())
-                    .await
-                    .unwrap();
-            }
-        });
-        self.context.query_account().await.unwrap();
-        let store = async_nats::jetstream::with_prefix(self.client.clone(), "registration_api")
-            .get_key_value(self.config.registration_bucket())
-            .await
-            .unwrap();
-        self.driver.stream = store;
-        Relay { fault, task }
-    }
 }
 
 fn missing() -> serde_json::Value {
     serde_json::json!({"error":{"code":404,"err_code":10059,"description":"fixture entry unavailable"}})
 }
 
-async fn changed_connection(client: &async_nats::Client, before: &RegistrationConnection) {
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Connection {
+    server: String,
+    client: u64,
+}
+
+fn connection(client: &async_nats::Client) -> Connection {
+    let info = client.server_info();
+    Connection {
+        server: info.server_id,
+        client: info.client_id,
+    }
+}
+
+async fn changed_connection(client: &async_nats::Client, before: &Connection) {
     tokio::time::timeout(WAIT, async {
-        while !RegistrationConnection::current(client).is_ok_and(|current| &current != before) {
+        while client.connection_state() != State::Connected || &connection(client) == before {
             tokio::task::yield_now().await;
         }
     })
@@ -260,6 +215,64 @@ struct Relay {
 }
 
 impl Relay {
+    async fn start(
+        context: &async_nats::jetstream::Context,
+        reader: &async_nats::Client,
+        config: &WorkloadIdentityConfig,
+    ) -> Self {
+        let admin = context.client();
+        let mut requests = admin.subscribe(format!("{RELAY}.>")).await.unwrap();
+        admin.flush().await.unwrap();
+        let fault = Arc::new(Mutex::new(Fault::Pass));
+        let selected = Arc::clone(&fault);
+        let reader = reader.clone();
+        let stream = format!("KV_{}", config.registration_bucket());
+        let task = tokio::spawn(async move {
+            while let Some(request) = requests.next().await {
+                let current = *selected.lock().unwrap();
+                let get = request.subject.as_str().contains("STREAM.MSG.GET");
+                if current == Fault::Silent && get {
+                    continue;
+                }
+                let suffix = request.subject.as_str().strip_prefix("registration_api.").unwrap();
+                let reply = admin
+                    .request(format!("$JS.API.{suffix}"), request.payload)
+                    .await
+                    .unwrap();
+                let mut body: serde_json::Value = serde_json::from_slice(&reply.payload).unwrap();
+                match current {
+                    Fault::Incarnation if !get => body["created"] = serde_json::json!("2000-01-01T00:00:00Z"),
+                    Fault::Regression if get => body["message"]["seq"] = serde_json::json!(0),
+                    Fault::Equivocation if get => body["message"]["data"] = serde_json::json!("AA=="),
+                    Fault::Oversized if get => {
+                        body["message"]["seq"] = serde_json::json!(body["message"]["seq"].as_u64().unwrap() + 1);
+                        body["message"]["data"] = serde_json::json!("A".repeat((MAX_SNAPSHOT_BYTES / 3 + 1) * 4));
+                    }
+                    Fault::WrongSubject if get => {
+                        body["message"]["subject"] = serde_json::json!("$KV.REGISTRATIONS.other")
+                    }
+                    Fault::MissingInfo if !get => body = missing(),
+                    Fault::MissingEntry if get => body = missing(),
+                    Fault::DisconnectDuringRead if get => {
+                        let before = connection(&reader);
+                        reader.force_reconnect().await.unwrap();
+                        changed_connection(&reader, &before).await;
+                        async_nats::jetstream::new(reader.clone())
+                            .get_stream(&stream)
+                            .await
+                            .unwrap();
+                    }
+                    _ => {}
+                }
+                admin
+                    .publish(request.reply.unwrap(), serde_json::to_vec(&body).unwrap().into())
+                    .await
+                    .unwrap();
+            }
+        });
+        Self { fault, task }
+    }
+
     fn select(&self, fault: Fault) {
         *self.fault.lock().unwrap() = fault;
     }
@@ -274,17 +287,20 @@ impl Drop for Relay {
 #[tokio::test]
 async fn authenticated_registration_replies_cannot_regress_equivocate_or_cross_a_stream_incarnation() {
     let mut fixture = Fixture::new().await;
-    let relay = fixture.relay().await;
-    for (fault, reason) in [
-        (Fault::Incarnation, "incarnation"),
-        (Fault::Regression, "revision"),
-        (Fault::Equivocation, "revision"),
-        (Fault::WrongSubject, "removed"),
-        (Fault::MissingInfo, "transport"),
-        (Fault::MissingEntry, "transport"),
-        (Fault::Silent, "timeout"),
+    // A fault in stream metadata shows only when the stream is re-checked, which a new entry triggers.
+    for (fault, reason, new_entry) in [
+        (Fault::Incarnation, "incarnation", true),
+        (Fault::Regression, "revision", false),
+        (Fault::Equivocation, "revision", false),
+        (Fault::WrongSubject, "removed", false),
+        (Fault::MissingInfo, "transport", true),
+        (Fault::MissingEntry, "transport", false),
+        (Fault::Silent, "timeout", false),
     ] {
-        relay.select(fault);
+        fixture.relay.select(fault);
+        if new_entry {
+            fixture.publish().await;
+        }
         let error = fixture
             .driver
             .refresh()
@@ -292,31 +308,25 @@ async fn authenticated_registration_replies_cannot_regress_equivocate_or_cross_a
             .expect_err("invalid authority must fail closed");
         assert_eq!(error.reason(), reason);
         assert!(fixture.identity.material().is_none());
-        relay.select(Fault::Pass);
+        fixture.relay.select(Fault::Pass);
         fixture.renew().await;
     }
-    relay.select(Fault::Oversized);
+    fixture.relay.select(Fault::Oversized);
     let error = fixture.driver.refresh().await.expect_err("oversized broker response");
     assert!(matches!(
         error,
-        RegistrationSourceError::Projection(RegistrationProjectionError::TooLarge)
+        RegistrationSourceError::Read(LiveReadError::Projection(RegistrationProjectionError::TooLarge))
     ));
     assert_eq!(error.reason(), "invalid_projection");
     assert!(fixture.identity.material().is_none());
-    relay.select(Fault::Pass);
-    fixture.wire.registration_revision += 1;
-    fixture
-        .store
-        .put(fixture.config.registration_key(), fixture.wire.encode_to_vec().into())
-        .await
-        .unwrap();
+    fixture.relay.select(Fault::Pass);
+    fixture.publish().await;
     assert!(matches!(
         fixture.driver.refresh().await,
-        Err(RegistrationSourceError::Revision)
+        Err(RegistrationSourceError::Read(LiveReadError::Revision))
     ));
     assert!(fixture.identity.material().is_none());
     fixture.renew().await;
-    drop(relay);
     drop(fixture._broker.take().unwrap());
     tokio::time::timeout(WAIT, async {
         while fixture.client.connection_state() == State::Connected {
@@ -327,14 +337,14 @@ async fn authenticated_registration_replies_cannot_regress_equivocate_or_cross_a
     .unwrap();
     assert!(matches!(
         fixture.driver.refresh().await,
-        Err(RegistrationSourceError::Disconnected)
+        Err(RegistrationSourceError::Read(LiveReadError::Disconnected))
     ));
     assert!(fixture.identity.material().is_none());
     fixture.stop().await;
 }
 
 #[tokio::test]
-async fn registration_sources_reject_another_host_identity_and_unbounded_streams() {
+async fn registration_sources_reject_another_host_identity_and_streams_off_the_producer_profile() {
     let fixture = Fixture::new().await;
     let other = trogon_workload_identity::IdentityConfig::new(
         fixture.api.endpoint(),
@@ -365,9 +375,16 @@ async fn registration_sources_reject_another_host_identity_and_unbounded_streams
 #[tokio::test]
 async fn reconnect_between_or_during_reads_requires_a_new_governed_revision() {
     let mut fixture = Fixture::new().await;
-    let before = RegistrationConnection::current(&fixture.client).unwrap();
+    let before = connection(&fixture.client);
     fixture.client.force_reconnect().await.unwrap();
     changed_connection(&fixture.client, &before).await;
+    let error = fixture
+        .driver
+        .refresh()
+        .await
+        .expect_err("a reconnect withdraws the registration and re-checks the stream");
+    assert_eq!(error.reason(), "reconnected");
+    assert!(fixture.identity.material().is_none());
     let error = fixture
         .driver
         .refresh()
@@ -376,22 +393,19 @@ async fn reconnect_between_or_during_reads_requires_a_new_governed_revision() {
     assert_eq!(error.reason(), "authority");
     assert!(fixture.identity.material().is_none());
     fixture.renew().await;
-    let relay = fixture.relay().await;
-    relay.select(Fault::DisconnectDuringRead);
+    fixture.relay.select(Fault::DisconnectDuringRead);
     let error = fixture
         .driver
         .refresh()
         .await
         .expect_err("a response from a changed connection is not authority");
     assert!(
-        matches!(error, RegistrationSourceError::Disconnected),
+        matches!(error, RegistrationSourceError::Read(LiveReadError::Disconnected)),
         "unexpected rejection: {}",
         error.reason()
     );
-    assert_eq!(error.reason(), "disconnected");
     assert!(fixture.identity.material().is_none());
-    relay.select(Fault::Pass);
+    fixture.relay.select(Fault::Pass);
     fixture.renew().await;
-    drop(relay);
     fixture.stop().await;
 }

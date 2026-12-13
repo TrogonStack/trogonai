@@ -523,8 +523,10 @@ For the egress consumer, configure the explicit workload profile:
 
 - `TROGON_EGRESS_WORKLOAD_API_ENDPOINT`: the absolute Unix Workload API endpoint.
 - `TROGON_EGRESS_WORKLOAD_SPIFFE_ID`: the exact governed local SPIFFE ID.
-- `TROGON_EGRESS_REGISTRATION_BUCKET` and `TROGON_EGRESS_REGISTRATION_FENCE`:
-  the independently provisioned live registration source and recovery fence.
+- `TROGON_EGRESS_REGISTRATION_FENCE`: the independently provisioned recovery
+  fence. With the tenant, project and trust domain it names the live
+  registration bucket the registration producer provisions, the same bucket the
+  credential broker reads for that scope.
 - `TROGON_EGRESS_POLICY_BUCKET` and `TROGON_EGRESS_POLICY_INCARNATION`:
   the live tenant/project policy source and its independent incarnation.
 - `TROGON_EGRESS_ENFORCEMENT_MODE` (flag `--enforcement-mode`): `enforce`, the

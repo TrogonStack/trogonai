@@ -65,8 +65,8 @@ async fn ready(fixture: &Fixture, audit: Arc<HealthSink>) -> Ready {
         .context
         .create_key_value(async_nats::jetstream::kv::Config {
             bucket: policy.bucket().into(),
-            max_value_size: REGISTRATION_MAX_BYTES as i32,
-            max_bytes: LIVE_POLICY_MAX_STORE_BYTES,
+            max_value_size: crate::constants::LIVE_POLICY_MAX_BYTES as i32,
+            max_bytes: crate::constants::LIVE_POLICY_MAX_STORE_BYTES,
             max_age: Duration::from_secs(325),
             ..Default::default()
         })

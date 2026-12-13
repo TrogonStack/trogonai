@@ -259,7 +259,7 @@ fn malformed_or_ambiguous_projection_values_are_refused() {
 fn projection_bytes_are_bounded_before_protobuf_decoding() {
     assert!(matches!(
         decode_registration(
-            &vec![0; crate::constants::REGISTRATION_MAX_BYTES + 1],
+            &vec![0; trogon_workload_registration::MAX_SNAPSHOT_BYTES + 1],
             &config(),
             SystemTime::now()
         ),

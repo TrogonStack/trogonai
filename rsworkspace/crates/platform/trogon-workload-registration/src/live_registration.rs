@@ -66,6 +66,11 @@ impl LiveRegistration {
         self.profile.live_subject()
     }
 
+    /// The stream configuration the producer provisions for [`bucket`](Self::bucket); a reader accepts no other.
+    pub fn stream_config(&self) -> Config {
+        self.profile.live_config()
+    }
+
     /// Refuses a bucket whose stream is not exactly the protected profile the producer provisions.
     pub fn check_stream(&self, actual: &Config) -> Result<(), RegistrationError> {
         self.profile.validate(actual, RegistrationPlane::Live)

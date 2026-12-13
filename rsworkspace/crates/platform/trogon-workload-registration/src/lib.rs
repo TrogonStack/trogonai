@@ -8,7 +8,11 @@ mod canonical_agent_id;
 mod constants;
 mod error;
 mod expected_registration_append;
+mod live_read_backoff;
+mod live_read_error;
 mod live_registration;
+mod live_registration_cursor;
+mod live_registration_reader;
 mod producer_config;
 mod producer_status;
 mod publication_kind;
@@ -44,9 +48,15 @@ pub use approval_signing_bytes::approval_signing_bytes;
 pub use approved_registration::ApprovedRegistration;
 pub use authority_version::AuthorityVersion;
 pub use canonical_agent_id::CanonicalAgentId;
-pub use constants::{MAX_SNAPSHOT_BYTES, SIGNING_CONTEXT};
+pub use constants::{
+    LIVE_READ_INTERVAL, LIVE_READ_MAX_BACKOFF, LIVE_READ_TIMEOUT, LIVE_STREAM_RECHECK_INTERVAL, MAX_SNAPSHOT_BYTES,
+    SIGNING_CONTEXT,
+};
 pub use error::RegistrationError;
+pub use live_read_backoff::LiveReadBackoff;
+pub use live_read_error::LiveReadError;
 pub use live_registration::{LiveRegistration, RegistrationProjectionError, decode_registration_snapshot};
+pub use live_registration_reader::LiveRegistrationReader;
 pub use producer_config::ProducerConfig;
 pub use producer_status::ProducerStatus;
 pub use publication_receipt::PublicationReceipt;

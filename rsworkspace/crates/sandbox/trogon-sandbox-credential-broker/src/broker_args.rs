@@ -13,7 +13,7 @@ use trogon_workload_registration::LiveRegistration;
 use crate::registration_poller::RegistrationPoller;
 use crate::{
     BrokerRunError, BrokerService, CredentialBroker, FenceMode, GrantRegistration, InProcessKey, ServiceSubscriptions,
-    WorkloadAttestation, WorkloadGrants, WorkloadRegistrations,
+    TlsRequiredClient, WorkloadAttestation, WorkloadGrants, WorkloadRegistrations,
 };
 
 /// Command line and environment configuration of the credential broker.
@@ -67,15 +67,20 @@ pub struct BrokerArgs {
 
 impl BrokerArgs {
     /// Connects to NATS, builds the broker and subscribes to the request subjects. When workload grants are
-    /// configured, every NATS connection requires TLS (ADR#0081), and the SPIRE bundle stream and the registration
+    /// configured, the one NATS connection requires TLS (ADR#0081), and the SPIRE bundle stream and the registration
     /// readers run until `drivers` is cancelled.
     pub async fn connect(&self, drivers: &CancellationToken) -> Result<ServiceSubscriptions, BrokerRunError> {
         self.check_grant_registrations()?;
         let signs_grants = self.spiffe_id.is_some();
-        let client = ConnectOptions::new()
-            .require_tls(signs_grants)
-            .connect(&self.nats_url)
-            .await?;
+        let tls = if signs_grants {
+            Some(TlsRequiredClient::connect(ConnectOptions::new(), &self.nats_url).await?)
+        } else {
+            None
+        };
+        let client = match &tls {
+            Some(tls) => tls.client().clone(),
+            None => ConnectOptions::new().connect(&self.nats_url).await?,
+        };
         let jetstream = jetstream::new(client.clone());
         let mut broker =
             CredentialBroker::jetstream(jetstream.clone(), Arc::new(self.kms_key.clone()), self.fence_mode).await?;
@@ -83,12 +88,9 @@ impl BrokerArgs {
             broker = broker.with_grants(grants);
         }
         let service = Arc::new(BrokerService::new(Arc::new(broker)));
-        let subscriptions = if signs_grants {
-            service
-                .subscribe_requiring_tls(ConnectOptions::new(), &self.nats_url)
-                .await?
-        } else {
-            service.subscribe(client.clone()).await?
+        let subscriptions = match tls {
+            Some(tls) => service.subscribe_over_tls(tls).await?,
+            None => service.subscribe(client.clone()).await?,
         };
         self.observability.health().started_with_nats(&client);
         info!(nats_url = %self.nats_url, signs_grants, "credential broker subscribed");

@@ -11,6 +11,7 @@ use trogon_egress_proxy::workload_activation_audit::WorkloadActivationAudit;
 use trogon_egress_proxy::workload_identity_config::WorkloadIdentityConfig;
 use trogon_egress_proxy::workload_registration::decode_registration;
 use trogon_nats::NatsToken;
+use trogon_nats::test_support::TlsJetStreamCluster;
 use trogon_std::SystemClock;
 use trogon_std::uuid::UuidV7Generator;
 use trogon_workload_identity::test_support::{TestCa, WorkloadApiFixture};
@@ -37,7 +38,7 @@ async fn exclusive_snapshot(context: &async_nats::jetstream::Context, store: &kv
 
 struct WorkloadHarness {
     readiness: trogon_egress_proxy::Readiness,
-    _broker: TlsTestServer,
+    _broker: TlsJetStreamCluster,
     context: async_nats::jetstream::Context,
     audit_stream: async_nats::jetstream::stream::Stream,
     registry: kv::Store,
@@ -62,13 +63,14 @@ impl WorkloadHarness {
     }
 
     async fn start_with_application(policy_text: &str, application: &str) -> TestResult<Self> {
-        let broker = TlsTestServer::start_jetstream_verifying_clients().await;
-        let env = InMemoryEnv::new();
-        env.set("NATS_URL", format!("nats://{}", broker.address()));
-        env.set("NATS_CA", broker.ca().to_string_lossy());
-        env.set("NATS_CERT", broker.client_cert().to_string_lossy());
-        env.set("NATS_KEY", broker.client_key().to_string_lossy());
-        let nats = NatsConfig::from_env(&env);
+        // The registration stream is the producer's three-replica profile, so it needs a cluster.
+        let user = NatsToken::new("egress-fixture")?;
+        let broker =
+            TlsJetStreamCluster::start(&[(user.clone(), serde_json::json!({"publish": [">"], "subscribe": [">"]}))])
+                .await;
+        let nats = broker
+            .config(&user)
+            .ok_or_else(|| io::Error::other("fixture identity"))?;
         let writer = trogon_nats::connect(&nats, WAIT).await?;
         tokio::time::timeout(WAIT, writer.flush()).await??;
         let context = async_nats::jetstream::new(writer);
@@ -91,21 +93,12 @@ impl WorkloadHarness {
         let workload = WorkloadIdentityConfig::new(
             &workload_api.endpoint().as_uri(),
             LOCAL_WORKLOAD,
-            "WORKLOAD_REGISTRATIONS",
             NonZeroU64::MIN,
             &trust_domain,
             &audit,
         )?;
-        let registry = context
-            .create_key_value(kv::Config {
-                bucket: workload.registration_bucket().into(),
-                max_value_size: 256 * 1024,
-                max_bytes: 1024 * 1024,
-                max_age: Duration::from_secs(325),
-                ..Default::default()
-            })
-            .await?;
-        exclusive_snapshot(&context, &registry, workload.registration_key()).await?;
+        context.create_stream(workload.live().stream_config()).await?;
+        let registry = context.get_key_value(workload.registration_bucket()).await?;
         let now = SystemTime::now();
         registry
             .put(
@@ -231,7 +224,7 @@ impl WorkloadHarness {
             audit_stream,
             registry,
             policies,
-            registration_key: workload.registration_key().into(),
+            registration_key: workload.registration_key(),
             policy_key: policy.key().into(),
             workload_api,
             client_api,
