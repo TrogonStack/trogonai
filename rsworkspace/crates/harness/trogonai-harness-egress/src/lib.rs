@@ -190,7 +190,7 @@ impl EgressProxy {
         socket.set_nonblocking(true)?;
         let address = socket.local_addr()?;
         let mut connection_token = [0; 32];
-        rustls::crypto::ring::default_provider()
+        rustls::crypto::aws_lc_rs::default_provider()
             .secure_random
             .fill(&mut connection_token)
             .map_err(|_| EgressError::Tls)?;

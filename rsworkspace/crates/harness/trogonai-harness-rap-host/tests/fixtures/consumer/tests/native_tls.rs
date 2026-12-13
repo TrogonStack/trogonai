@@ -51,7 +51,7 @@ fn tls_material(include_ip_san: bool, issuer_name: &str) -> (Arc<ServerConfig>, 
     let leaf_key = KeyPair::generate().unwrap();
     let leaf = leaf_params.signed_by(&leaf_key, &ca).unwrap();
     let private = SecretBytes::new(leaf_key.serialize_der());
-    let config = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let config = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()
@@ -183,7 +183,7 @@ fn fixture_verification(leaf: &CertificateDer<'_>, root: &[u8], name: &str) -> F
         .expect("fixture root encoding");
     let verifier = WebPkiServerVerifier::builder_with_provider(
         Arc::new(roots),
-        Arc::new(rustls::crypto::ring::default_provider()),
+        Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
     )
     .build()
     .expect("normal fixture certificate verifier");

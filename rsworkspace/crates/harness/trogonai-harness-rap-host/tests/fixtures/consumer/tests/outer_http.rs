@@ -326,7 +326,7 @@ fn tls_material() -> (Arc<ServerConfig>, Arc<ClientConfig>) {
         .signed_by(&leaf_key, &ca)
         .expect("signed server certificate");
     let private = SecretBytes::new(leaf_key.serialize_der());
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let server = ServerConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .expect("TLS protocols")
