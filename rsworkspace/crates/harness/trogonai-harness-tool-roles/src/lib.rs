@@ -30,7 +30,7 @@ use http_body_util::BodyExt;
 use http_body_util::combinators::UnsyncBoxBody;
 use tokio::sync::Notify;
 use wasmtime::component::Component;
-use wasmtime::{Config, Engine, StoreLimits, StoreLimitsBuilder};
+use wasmtime::{Config, Engine, InstanceAllocationStrategy, PoolingAllocationConfig, StoreLimits, StoreLimitsBuilder};
 use wasmtime_wasi_http::{Error as HttpError, RequestOptions, WasiHttpHooks, default_send_request};
 
 mod boundary;
@@ -72,6 +72,7 @@ pub use native_tool_roles::{CompiledToolRoles, EmptyToolComponentPathError, Nati
 
 mod constants;
 pub use constants::{EPOCH_TICK, FORBIDDEN_IMPORTS, INTERRUPTED, MAX_CAPTURE_BYTES};
+use constants::{POOL_SLOTS, STACKS_PER_POOL_SLOT};
 
 /// Generated bindings for the tool package's shared value types.
 ///
@@ -89,6 +90,10 @@ pub mod tool_types;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResourceBudget {
     /// The most bytes any one linear memory may reach.
+    ///
+    /// The engine's memory pool is sized from the default, so a budget can
+    /// lower this but not raise it: a grow past the default fails in the guest
+    /// as a grow past the budget does.
     pub memory_bytes: usize,
     /// The most elements any one table may reach.
     pub table_elements: usize,
@@ -340,7 +345,7 @@ impl WasiHttpHooks for NetworkGrant {
 /// stores set one, and a host that builds its own stores must too; a bare
 /// `Store::new` on this engine traps at once.
 pub fn engine() -> anyhow::Result<Engine> {
-    Ok(Engine::new(&engine_config())?)
+    pooled_engine(engine_config())
 }
 
 /// [`engine`], keeping compiled code in the `cache` directory, so a component
@@ -357,7 +362,7 @@ pub fn engine_with_cache(cache: &Path) -> anyhow::Result<Engine> {
     settings.with_directory(cache);
     let mut config = engine_config();
     config.cache(Some(wasmtime::Cache::new(settings)?));
-    Ok(Engine::new(&config)?)
+    pooled_engine(config)
 }
 
 fn engine_config() -> Config {
@@ -365,6 +370,49 @@ fn engine_config() -> Config {
     config.wasm_component_model_async(true);
     config.epoch_interruption(true);
     config
+}
+
+/// Builds `config`'s engine on the instance pool, or on the on-demand
+/// allocator where the pool's address space cannot be reserved, such as under
+/// a small `ulimit -v` or a 39-bit address space.
+fn pooled_engine(config: Config) -> anyhow::Result<Engine> {
+    let mut pooled = config.clone();
+    pooled.allocation_strategy(InstanceAllocationStrategy::Pooling(pooling_config()));
+    Engine::new(&pooled)
+        .or_else(|_| Engine::new(&config))
+        .map_err(Into::into)
+}
+
+/// Sizes the instance pool every tool-role call allocates from.
+///
+/// The default on-demand allocator maps and unmaps each call's linear memory
+/// and fiber stack, and those calls serialize on the process's address-space
+/// lock, so concurrent calls stop scaling with cores. The pool reserves its
+/// slots once and reuses them.
+///
+/// A component may use up to what the default [`ResourceBudget`] lets one
+/// store hold, and a larger one is refused when it is loaded. The pool holds
+/// [`POOL_SLOTS`] memories, tables, and component instances; a call holds
+/// [`tool_role::ToolRolePre::pool_slots`] of them, so
+/// [`CompiledToolRoles`] waits for slots to free rather than failing when the
+/// pool is full. Each slot reserves address space, not memory: about 4 GiB
+/// per memory, so about 1 TiB per engine.
+fn pooling_config() -> PoolingAllocationConfig {
+    let budget = ResourceBudget::default();
+    let count = |value: usize| u32::try_from(value).unwrap_or(u32::MAX);
+    let mut pooling = PoolingAllocationConfig::new();
+    pooling
+        .total_component_instances(POOL_SLOTS)
+        .total_memories(POOL_SLOTS)
+        .total_tables(POOL_SLOTS)
+        .total_core_instances(POOL_SLOTS.saturating_mul(count(budget.instances)))
+        .total_stacks(POOL_SLOTS.saturating_mul(STACKS_PER_POOL_SLOT))
+        .max_core_instances_per_component(count(budget.instances))
+        .max_memories_per_component(count(budget.memories))
+        .max_tables_per_component(count(budget.tables))
+        .max_memory_size(budget.memory_bytes)
+        .table_elements(budget.table_elements);
+    pooling
 }
 
 /// Loads the component at `path` and refuses one that needs a forbidden import.

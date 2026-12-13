@@ -17,3 +17,12 @@ pub const INTERRUPTED: &str = "the host interrupted the guest";
 /// `workspace` interface, which admits every path. A component that imports
 /// `wasi:filesystem` would bypass that admission, so the host refuses it.
 pub const FORBIDDEN_IMPORTS: [&str; 1] = ["wasi:filesystem/"];
+
+/// How many memories, tables, and component instances each tool-role engine
+/// pools, and so how many single-memory calls one compiled set runs at once;
+/// calls past this wait for a slot to free.
+pub(crate) const POOL_SLOTS: u32 = 256;
+
+/// Fiber stacks pooled per slot. A guest's concurrent tasks each run on their
+/// own stack, so a call can hold more than one.
+pub(crate) const STACKS_PER_POOL_SLOT: u32 = 4;
