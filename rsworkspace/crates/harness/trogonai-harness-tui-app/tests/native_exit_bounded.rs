@@ -89,17 +89,55 @@ impl FixtureProcess {
             == trogonai_harness_types::process_token::TokenMatch::Matched
     }
 
+    /// A zombie still matches its birth token, so a dead process counts as
+    /// gone too while it waits for a reaper other than this test. The host
+    /// and its shell are orphans by then, and some container inits reap
+    /// orphans only seconds later; nothing this test owns could reap them.
     fn is_gone(&self) -> bool {
         matches!(
             fixture_processes().match_token(&self.pid, &self.token),
             trogonai_harness_types::process_token::TokenMatch::Missing
                 | trogonai_harness_types::process_token::TokenMatch::Mismatched
-        )
+        ) || awaiting_another_reaper(&self.pid)
     }
 
     fn end(&self) {
         let _ = fixture_processes().signal_process(&self.pid, &self.token);
     }
+}
+
+/// Whether `pid` is a zombie whose parent is not this test process.
+#[cfg(target_os = "linux")]
+fn awaiting_another_reaper(pid: &str) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    let mut fields = stat
+        .rfind(')')
+        .map(|paren| stat[paren + 1..].split_whitespace())
+        .into_iter()
+        .flatten();
+    fields.next() == Some("Z")
+        && fields
+            .next()
+            .is_some_and(|parent| parent != std::process::id().to_string())
+}
+
+/// Whether `pid` is a zombie whose parent is not this test process.
+#[cfg(not(target_os = "linux"))]
+fn awaiting_another_reaper(pid: &str) -> bool {
+    std::process::Command::new("/bin/ps")
+        .args(["-o", "state=,ppid=", "-p", pid])
+        .output()
+        .is_ok_and(|output| {
+            let text = String::from_utf8_lossy(&output.stdout);
+            let mut fields = text.split_whitespace();
+            output.status.success()
+                && fields.next().is_some_and(|state| state.starts_with('Z'))
+                && fields
+                    .next()
+                    .is_some_and(|parent| parent != std::process::id().to_string())
+        })
 }
 
 fn fixture_processes() -> trogonai_harness_host_native::background_process::NativeBackgroundProcesses {
