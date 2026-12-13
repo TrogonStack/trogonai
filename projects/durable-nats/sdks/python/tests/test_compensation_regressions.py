@@ -14,6 +14,7 @@ from durable_nats_sdk.context import Context
 from durable_nats_sdk.errors import (
     CompensationOpenError,
     CompensationPlanConflictError,
+    PayloadTooLargeError,
 )
 from durable_nats_sdk.events import HandlerFinished, HandlerOutcome
 from durable_nats_sdk.journal import ARGS_TAG, FN_TAG
@@ -274,6 +275,75 @@ class _StaleCreateNetwork(LocalNetwork):
             self._created = True
             return _response("promise.create", 200, {"promise": self._stale})
         return await super().send(envelope)
+
+
+class _ResumeStatusNetwork(LocalNetwork):
+    def __init__(self, wait_id: str, value: Value) -> None:
+        super().__init__()
+        self._wait_id = wait_id
+        self._resume_value = value
+        self.suspend_statuses: list[int] = []
+
+    async def send(self, envelope: Envelope) -> ResponseEnvelope:
+        if envelope.kind != "task.suspend":
+            return await super().send(envelope)
+        await super().send(
+            _envelope(
+                "promise.settle",
+                {
+                    "id": self._wait_id,
+                    "state": "resolved",
+                    "value": self._resume_value.model_dump(
+                        by_alias=True, exclude_none=True
+                    ),
+                },
+            )
+        )
+        task_id = envelope.data["id"]
+        acquired = dict(self._tasks[task_id])
+        response = await super().send(envelope)
+        self._tasks[task_id] = acquired
+        response.head.status = 300
+        self.suspend_statuses.append(response.head.status)
+        return response
+
+
+async def _run_external_wait_compensation(
+    network: LocalNetwork, run_id: str, *, idempotent: bool | None = None
+) -> tuple[list[str], comp.CompensationResult]:
+    calls: list[str] = []
+
+    def wait_for_approval(ctx: Context) -> Any:
+        calls.append("called")
+        value = yield ctx.external("approval-7")
+        return value
+
+    def workflow(ctx: Context) -> Any:
+        plan = comp.CompensationPlan.empty().add(
+            "approval",
+            "run/0",
+            wait_for_approval,
+            idempotent=idempotent,
+        )
+        return (yield ctx.compensate(plan, failure="boom"))
+
+    await _seed_run(network, run_id)
+    await network.send(
+        _envelope(
+            "promise.create",
+            {
+                "id": "approval-7",
+                "timeoutAt": 10_000_000_000_000,
+                "param": Value().model_dump(by_alias=True, exclude_none=True),
+                "tags": {"workflow:external": "true"},
+            },
+        )
+    )
+    worker = Worker(network, "group", "worker-a")
+    worker.register("workflow", workflow, retry=NeverRetry())
+    worker.register("wait_for_approval", wait_for_approval, retry=NeverRetry())
+    await _run_to_terminal(network, worker, run_id)
+    return calls, await comp.Compensations(network).get(run_id)
 
 
 async def test_idempotent_create_reuse_rejects_different_arguments() -> None:
@@ -543,6 +613,38 @@ async def test_compensation_waits_are_recorded_before_suspending_root() -> None:
     assert task.data["task"]["state"] == "suspended"
 
 
+async def test_compensation_continues_same_attempt_when_suspend_reports_resume() -> (
+    None
+):
+    network = _ResumeStatusNetwork("approval-7", CODEC.encode("approved"))
+    run_id = "compensation-resume-300"
+
+    calls, record = await _run_external_wait_compensation(network, run_id)
+
+    assert network.suspend_statuses == [300]
+    assert calls == ["called", "called"]
+    assert record.record.outcome == "completed"
+    assert [action.outcome for action in record.record.actions] == ["completed"]
+    task = await network.send(_envelope("task.get", {"id": run_id}))
+    assert task.data["task"]["state"] == "fulfilled"
+
+
+async def test_non_idempotent_compensation_action_resumes_external_wait() -> None:
+    network = _ResumeStatusNetwork("approval-7", CODEC.encode("approved"))
+    run_id = "compensation-resume-non-idempotent"
+
+    calls, record = await _run_external_wait_compensation(
+        network, run_id, idempotent=False
+    )
+
+    assert network.suspend_statuses == [300]
+    assert calls == ["called", "called"]
+    assert record.record.outcome == "completed"
+    assert [action.outcome for action in record.record.actions] == ["completed"]
+    task = await network.send(_envelope("task.get", {"id": run_id}))
+    assert task.data["task"]["state"] == "fulfilled"
+
+
 async def test_open_intervention_blocks_completion_until_resolved() -> None:
     network = LocalNetwork()
     await _seed_run(network, "run")
@@ -663,6 +765,74 @@ async def test_local_root_timeout_interrupts_compensation() -> None:
     assert record.record.root_state == "rejected_timedout"
     states = {action.action_id: action.state for action in record.record.actions}
     assert states == {"done": "completed", "waiting": "unknown"}
+
+
+@pytest.mark.parametrize("kind", ["compensation.get", "run.inspect"])
+async def test_compensation_reads_commit_timeout_expiry_at_payload_limit(
+    kind: str,
+) -> None:
+    clock = ManualClock(0)
+    network = LocalNetwork(clock=clock)
+    run_id = f"compensation-timeout-{kind}"
+    await _seed_run(network, run_id, timeout_at=5_000)
+    version = await _acquire(network, run_id)
+    namespace = comp.Compensations(network)
+    await namespace.begin(
+        run_id,
+        pid="worker-a",
+        version=version,
+        original_failure=comp.CompensationFailureInput(value=Value()),
+        actions=[
+            comp.CompensationActionInput(action_id="done", target_child_id="run/0"),
+            comp.CompensationActionInput(action_id="waiting", target_child_id="run/1"),
+        ],
+    )
+    await namespace.report_action(
+        run_id,
+        pid="worker-a",
+        version=version,
+        action_id="done",
+        outcome="completed",
+    )
+    await namespace.report_action(
+        run_id,
+        pid="worker-a",
+        version=version,
+        action_id="waiting",
+        external_wait_id="approval-7",
+        wait_reason="waiting",
+    )
+    network._payload_limit = network._state_size()
+    limit = network.payload_limit
+    assert limit is not None
+    clock.advance_to_ms(5_001)
+
+    try:
+        response = await network.send(_envelope(kind, {"id": run_id}))
+    except PayloadTooLargeError as exc:
+        pytest.fail(f"{kind} refused the expiry it triggered: {exc}")
+
+    assert response.head.status == 200
+    assert response.data["compensation"]["phase"] == "interrupted"
+    assert response.data["compensation"]["outcome"] == "interrupted"
+    assert network._state_size() > limit
+
+    with pytest.raises(PayloadTooLargeError) as caught:
+        await network.send(
+            _envelope(
+                "promise.create",
+                {
+                    "id": "oversized-write",
+                    "timeoutAt": 10_000_000_000_000,
+                    "param": CODEC.encode({"blob": "x" * 2_000}).model_dump(
+                        by_alias=True, exclude_none=True
+                    ),
+                    "tags": {},
+                },
+            )
+        )
+    assert caught.value.operation == "promise.create"
+    assert "oversized-write" not in network._promises
 
 
 async def test_resolution_view_uses_recorded_action_outcome() -> None:

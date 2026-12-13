@@ -2180,7 +2180,10 @@ class CoroutineEngine:
             or definition.action_key
         )
         idempotent = self._compensation_action_idempotent(definition, fn_name)
-        if existed and not idempotent:
+        resumed_external_wait = (
+            action.state == "in_progress" and action.external_wait_id is not None
+        )
+        if existed and not idempotent and not resumed_external_wait:
             interrupted = interrupted_value(self._codec, child.id)
             settled = await self._settle_compensation_child(
                 child.id, "rejected", interrupted
@@ -2331,123 +2334,148 @@ class CoroutineEngine:
             self._settled_by_compensation = True
             return compensation_run_result(begun)
 
-        for batch in self._compensation_batches(record.actions):
-            if record.outcome is not None:
-                break
-            if record.intervention is not None and record.intervention.status == "open":
-                break
-            executable = [
-                action
-                for action in batch
-                if self._compensation_action_can_execute(action)
-            ]
-            if not executable:
-                continue
-            for action in executable:
-                if action.state != "not_started":
+        while True:
+            restart = False
+            for batch in self._compensation_batches(record.actions):
+                if record.outcome is not None:
+                    break
+                if (
+                    record.intervention is not None
+                    and record.intervention.status == "open"
+                ):
+                    break
+                executable = [
+                    action
+                    for action in batch
+                    if self._compensation_action_can_execute(action)
+                ]
+                if not executable:
                     continue
-                started = await namespace.report_action(
-                    effect.run_id,
-                    pid=self._pid,
-                    version=lease.version,
-                    action_id=action.action_id,
-                )
-                record = started.record
-                promise = started.promise
-                self._compensation_record = record
-
-            execution_tasks = [
-                asyncio.ensure_future(
-                    self._execute_compensation_action(
-                        action,
-                        definitions[action.action_id],
-                        effect,
+                for action in executable:
+                    if action.state != "not_started":
+                        continue
+                    started = await namespace.report_action(
+                        effect.run_id,
+                        pid=self._pid,
+                        version=lease.version,
+                        action_id=action.action_id,
                     )
-                )
-                for action in executable
-            ]
-            try:
-                executions = await asyncio.gather(*execution_tasks)
-            except BaseException:
-                for task in execution_tasks:
-                    if not task.done():
-                        task.cancel()
-                await asyncio.gather(*execution_tasks, return_exceptions=True)
-                raise
-            suspended = [
-                execution
-                for execution in executions
-                if execution["type"] == "suspended"
-            ]
-            outcomes = [
-                execution for execution in executions if execution["type"] == "outcome"
-            ]
-            for suspension in suspended:
-                waiting = await namespace.report_action(
-                    effect.run_id,
-                    pid=self._pid,
-                    version=lease.version,
-                    action_id=suspension["action_id"],
-                    external_wait_id=(
-                        suspension["awaiting"][0] if suspension["awaiting"] else None
-                    ),
-                    wait_reason="compensation action suspended",
-                )
-                record = waiting.record
-                promise = waiting.promise
-                self._compensation_record = record
-            ordered = [
-                *[e for e in outcomes if e["outcome"] == "completed"],
-                *[e for e in outcomes if e["outcome"] == "unknown"],
-                *[e for e in outcomes if e["outcome"] == "failed"],
-            ]
-            for outcome in ordered:
-                report: dict[str, Any] = {
-                    "outcome": outcome["outcome"],
-                }
-                if outcome.get("evidence") is not None:
-                    report["evidence"] = outcome["evidence"]
-                if outcome["outcome"] != "completed":
-                    report["failure"] = {
-                        "childId": outcome["child_id"],
-                        "value": outcome["value"],
+                    record = started.record
+                    promise = started.promise
+                    self._compensation_record = record
+
+                execution_tasks = [
+                    asyncio.ensure_future(
+                        self._execute_compensation_action(
+                            action,
+                            definitions[action.action_id],
+                            effect,
+                        )
+                    )
+                    for action in executable
+                ]
+                try:
+                    executions = await asyncio.gather(*execution_tasks)
+                except BaseException:
+                    for task in execution_tasks:
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(*execution_tasks, return_exceptions=True)
+                    raise
+                suspended = [
+                    execution
+                    for execution in executions
+                    if execution["type"] == "suspended"
+                ]
+                outcomes = [
+                    execution
+                    for execution in executions
+                    if execution["type"] == "outcome"
+                ]
+                for suspension in suspended:
+                    waiting = await namespace.report_action(
+                        effect.run_id,
+                        pid=self._pid,
+                        version=lease.version,
+                        action_id=suspension["action_id"],
+                        external_wait_id=(
+                            suspension["awaiting"][0]
+                            if suspension["awaiting"]
+                            else None
+                        ),
+                        wait_reason="compensation action suspended",
+                    )
+                    record = waiting.record
+                    promise = waiting.promise
+                    self._compensation_record = record
+                ordered = [
+                    *[e for e in outcomes if e["outcome"] == "completed"],
+                    *[e for e in outcomes if e["outcome"] == "unknown"],
+                    *[e for e in outcomes if e["outcome"] == "failed"],
+                ]
+                for outcome in ordered:
+                    report: dict[str, Any] = {
+                        "outcome": outcome["outcome"],
                     }
-                if outcome.get("allowed_resolutions") is not None:
-                    report["allowed_resolutions"] = list(outcome["allowed_resolutions"])
-                reported = await namespace.report_action(
-                    effect.run_id,
-                    pid=self._pid,
-                    version=lease.version,
-                    action_id=outcome["action_id"],
-                    outcome=report["outcome"],
-                    evidence=report.get("evidence"),
-                    failure=report.get("failure"),
-                    allowed_resolutions=report.get("allowed_resolutions"),
-                )
-                record = reported.record
-                promise = reported.promise
-                self._compensation_record = record
-
-            if record.outcome is not None or record.phase == "interrupted":
-                break
-            if record.intervention is not None and record.intervention.status == "open":
-                break
-            if suspended:
-                awaited_ids = list(
-                    dict.fromkeys(
-                        item
-                        for execution in suspended
-                        for item in execution["awaiting"]
-                        if item
+                    if outcome.get("evidence") is not None:
+                        report["evidence"] = outcome["evidence"]
+                    if outcome["outcome"] != "completed":
+                        report["failure"] = {
+                            "childId": outcome["child_id"],
+                            "value": outcome["value"],
+                        }
+                    if outcome.get("allowed_resolutions") is not None:
+                        report["allowed_resolutions"] = list(
+                            outcome["allowed_resolutions"]
+                        )
+                    reported = await namespace.report_action(
+                        effect.run_id,
+                        pid=self._pid,
+                        version=lease.version,
+                        action_id=outcome["action_id"],
+                        outcome=report["outcome"],
+                        evidence=report.get("evidence"),
+                        failure=report.get("failure"),
+                        allowed_resolutions=report.get("allowed_resolutions"),
                     )
-                )
-                if awaited_ids and self._lease is not None:
-                    await self._suspend_on_many(awaited_ids)
-                awaited = awaited_ids[0] if awaited_ids else effect.run_id
-                raise AttemptSuspendedError(
-                    self._lease.task_id if self._lease is not None else effect.run_id,
-                    awaited,
-                )
+                    record = reported.record
+                    promise = reported.promise
+                    self._compensation_record = record
+
+                if record.outcome is not None or record.phase == "interrupted":
+                    break
+                if (
+                    record.intervention is not None
+                    and record.intervention.status == "open"
+                ):
+                    break
+                if suspended:
+                    awaited_ids = list(
+                        dict.fromkeys(
+                            item
+                            for execution in suspended
+                            for item in execution["awaiting"]
+                            if item
+                        )
+                    )
+                    if awaited_ids and self._lease is not None:
+                        should_resume = await self._suspend_on_many(awaited_ids)
+                        if should_resume:
+                            refreshed = await namespace.get(effect.run_id)
+                            record = refreshed.record
+                            promise = refreshed.promise
+                            self._compensation_record = record
+                            restart = True
+                            break
+                    awaited = awaited_ids[0] if awaited_ids else effect.run_id
+                    raise AttemptSuspendedError(
+                        self._lease.task_id
+                        if self._lease is not None
+                        else effect.run_id,
+                        awaited,
+                    )
+            if not restart:
+                break
 
         result = compensation_run_result(
             CompensationResult(compensation=record, promise=promise)

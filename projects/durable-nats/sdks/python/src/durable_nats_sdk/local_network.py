@@ -170,8 +170,10 @@ LOCAL_UNSUPPORTED_CAPABILITIES = (
 _READ_ONLY_KINDS = frozenset(
     {
         "engine.info",
+        "compensation.get",
         "promise.get",
         "promise.search",
+        "run.inspect",
         "task.get",
         "schedule.get",
     }
