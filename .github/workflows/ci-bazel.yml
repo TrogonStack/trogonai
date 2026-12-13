@@ -16,10 +16,10 @@ on:
 
 concurrency:
   group: ci-bazel-${{ github.ref }}
-  # A newer push supersedes the running verify, on main too: each full run
-  # holds a runner for about an hour, and the actions a cancelled run already
-  # finished stay in the sunny-go remote cache for the next one.
-  cancel-in-progress: true
+  # A newer push supersedes a pull request's verify, but main runs finish:
+  # merges land faster than a full run, so cancelling there left main with no
+  # completed verification. Pushes waiting behind it still collapse into one.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
