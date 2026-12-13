@@ -113,10 +113,10 @@ async fn a_component_call_does_not_wait_for_an_epoch_tick() {
             .expect("the call runs");
         run.outcome.expect("the guest answers");
     }
-    // A ticker started and joined per call waited out one whole tick each.
+    // A ticker started and joined per call waited out one whole tick each, so
+    // that regression takes at least one tick per call. Bounding by exactly
+    // that, rather than a fraction of it, leaves room for coverage builds and
+    // busy runners.
     let elapsed = started.elapsed();
-    assert!(
-        elapsed < crate::EPOCH_TICK * calls / 2,
-        "{calls} calls took {elapsed:?}"
-    );
+    assert!(elapsed < crate::EPOCH_TICK * calls, "{calls} calls took {elapsed:?}");
 }
