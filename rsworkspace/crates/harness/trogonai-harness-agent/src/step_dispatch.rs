@@ -293,6 +293,12 @@ pub enum StepDispatch {
     Finished(String),
 }
 
+/// Whether `name` is an MCP tool no registered tool answers to: one the model must have
+/// selected, or that dispatch resolves against the catalog on the spot.
+pub(crate) fn names_an_unregistered_mcp_tool(registry: &Registry, name: &ToolName) -> bool {
+    name.as_str().starts_with("mcp_") && registry.get(name).is_none()
+}
+
 /// The calls with each read of saved output named after the call that saved it.
 ///
 /// The newest result still in the conversation wins, and a source that was
@@ -330,8 +336,7 @@ pub async fn dispatch_step_calls(
             break;
         }
         if !matches!(call.provenance, trogonai_harness_types::Provenance::Local)
-            || !call.name.as_str().starts_with("mcp_")
-            || seams.registry.get(&call.name).is_some()
+            || !names_an_unregistered_mcp_tool(seams.registry, &call.name)
             || advertised_names.iter().any(|name| name == call.name.as_str())
         {
             continue;

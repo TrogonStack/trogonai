@@ -735,6 +735,10 @@ impl Dispatcher {
                         content_hash: read.content_hash,
                     }),
                     usage: observations.as_ref().and_then(|value| value.usage),
+                    selected_dynamic_tool: observations
+                        .as_ref()
+                        .and_then(|value| value.selected_dynamic_tool.as_ref())
+                        .map(|selected| selected.name.as_str().to_owned()),
                 };
                 if result_observations != ToolResultObservations::default() {
                     memory = memory.observing(result_observations);

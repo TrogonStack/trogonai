@@ -865,11 +865,13 @@ fn a_turn_whose_model_answers_ends_on_what_it_said() {
 }
 
 fn bank_iban() -> crate::tool_contracts::SelectedDynamicTool {
+    bank_tool("mcp_bank_get_iban", "The account's IBAN.")
+}
+
+fn bank_tool(name: &str, description: &str) -> crate::tool_contracts::SelectedDynamicTool {
     crate::tool_contracts::SelectedDynamicTool {
-        name: "mcp_bank_get_iban".to_owned(),
-        schema_json:
-            r#"{"name":"mcp_bank_get_iban","description":"The account's IBAN.","inputSchema":{"type":"object"}}"#
-                .to_owned(),
+        name: name.to_owned(),
+        schema_json: format!(r#"{{"name":"{name}","description":"{description}","inputSchema":{{"type":"object"}}}}"#),
         mcp_binding: None,
     }
 }
@@ -885,6 +887,17 @@ fn first_request_offering_with(
     upfront: crate::tool_contracts::UpfrontMcpTools,
     skills_omitted: bool,
 ) -> ProviderRequest {
+    first_request_serving(upfront, skills_omitted, Vec::new(), a_named_job())
+}
+
+/// The first request of `job`, on a host that offers `upfront`, serves `catalog` and registers
+/// both MCP search tools.
+fn first_request_serving(
+    upfront: crate::tool_contracts::UpfrontMcpTools,
+    skills_omitted: bool,
+    catalog: Vec<crate::tool_contracts::SelectedDynamicTool>,
+    job: QueuedPrompt,
+) -> ProviderRequest {
     let mut rig = Rig::new();
     for name in ["capability_search", "mcp_select_tool"] {
         rig.registry
@@ -896,11 +909,10 @@ fn first_request_offering_with(
     }
     let mut config = a_config();
     config.preamble.skills_omitted = skills_omitted;
-    let job = a_named_job();
     let provider = Answering::with(vec![answering(Some("done"), FinishReason::Stop)]);
     let serving = Serving(provider.clone());
 
-    crate::step_dispatch::tests::with_permissive_tools_offering(&config.cancel, upfront, |tools| {
+    crate::step_dispatch::tests::with_permissive_tools_serving(&config.cancel, upfront, catalog, |tools| {
         rig.run_with_tools(&config, &job, &serving, &VerifiedAttachments::none(), Some(tools))
     })
     .expect("the turn answered");
@@ -978,6 +990,76 @@ fn a_turn_with_an_mcp_tool_left_behind_search_keeps_search() {
         offered.contains(&"capability_search") && offered.contains(&"mcp_select_tool"),
         "a deferred tool is only reachable through search; offered={offered:?}"
     );
+}
+
+fn bank_balance() -> crate::tool_contracts::SelectedDynamicTool {
+    bank_tool("mcp_bank_get_balance", "The account's balance.")
+}
+
+/// An earlier turn, saved and read back, in which the model selected `mcp_bank_get_balance`
+/// through `mcp_select_tool` and then called `mcp_bank_get_iban` without selecting it.
+fn a_saved_turn_that_used_dynamic_tools() -> HistoryTurn {
+    use trogonai_harness_types::execution::ToolExecutionStep;
+    use trogonai_harness_types::memory::ToolResultMemory;
+    use trogonai_harness_types::{PersistedToolResult, PersistedToolStatus, ToolCall, ToolCallId};
+
+    let call = |id: &str, name: &str| {
+        ToolCall::local(
+            ToolCallId::new(id).unwrap(),
+            ToolName::new(name).unwrap(),
+            "{}".to_owned(),
+        )
+    };
+    let select = call("call-select", "mcp_select_tool");
+    let mut selected = PersistedToolResult::new(
+        select.id.clone(),
+        select.name.clone(),
+        PersistedToolStatus::Success,
+        "selected",
+    );
+    selected.memory = ToolResultMemory::inline(8, 8, false).observing(trogonai_harness_types::ToolResultObservations {
+        selected_dynamic_tool: Some("mcp_bank_get_balance".to_owned()),
+        ..trogonai_harness_types::ToolResultObservations::default()
+    });
+    let direct = call("call-iban", "mcp_bank_get_iban");
+    let answered = PersistedToolResult::new(
+        direct.id.clone(),
+        direct.name.clone(),
+        PersistedToolStatus::Success,
+        "DE00",
+    );
+    let mut turn = trogonai_harness_types::AssistantHistoryTurn::new(UserTurn::new("check the account"), "done");
+    turn.execution
+        .tool_steps
+        .push(ToolExecutionStep::new(vec![select], vec![selected]));
+    turn.execution
+        .tool_steps
+        .push(ToolExecutionStep::new(vec![direct], vec![answered]));
+    parse_durable_turn(&durable_turn_json(&HistoryTurn::Assistant(Box::new(turn)))).unwrap()
+}
+
+fn first_request_after_dynamic_tools(catalog: Vec<crate::tool_contracts::SelectedDynamicTool>) -> ProviderRequest {
+    let mut job = a_named_job();
+    job.history.push(a_saved_turn_that_used_dynamic_tools());
+    first_request_serving(crate::tool_contracts::UpfrontMcpTools::default(), false, catalog, job)
+}
+
+fn dynamic_names(request: &ProviderRequest) -> Vec<&str> {
+    request.selected_dynamic.iter().map(|tool| tool.name.as_str()).collect()
+}
+
+#[test]
+fn a_new_prompt_offers_the_dynamic_tools_earlier_turns_selected_in_the_same_order() {
+    let first = first_request_after_dynamic_tools(vec![bank_iban(), bank_balance()]);
+
+    assert_eq!(dynamic_names(&first), ["mcp_bank_get_balance", "mcp_bank_get_iban"]);
+}
+
+#[test]
+fn a_dynamic_tool_the_catalog_no_longer_serves_is_not_offered_again() {
+    let first = first_request_after_dynamic_tools(vec![bank_iban()]);
+
+    assert_eq!(dynamic_names(&first), ["mcp_bank_get_iban"]);
 }
 
 #[test]

@@ -647,6 +647,65 @@ async fn review_notes(seams: &TurnRunSeams<'_, '_>, turn: &TurnRun<'_>) {
     .await;
 }
 
+/// The dynamic tools earlier turns put in front of the model, in the order they did.
+///
+/// A call that selected one says so in its remembered observations; a call to an MCP tool
+/// nothing had selected resolved it on the spot (`step_dispatch`), so its own name counts.
+/// Read from history rather than held in memory, so a resumed session and every caller of
+/// [`run_prompt`] see the same list.
+pub(crate) fn earlier_dynamic_selection(registry: &Registry, history: &[Message]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for message in history {
+        let Message::ToolResult { tool_name, memory, .. } = message else {
+            continue;
+        };
+        let selected = memory
+            .as_ref()
+            .and_then(|memory| memory.observations())
+            .and_then(|observations| observations.selected_dynamic_tool.clone());
+        let name = selected.or_else(|| {
+            crate::step_dispatch::names_an_unregistered_mcp_tool(registry, tool_name)
+                .then(|| tool_name.as_str().to_owned())
+        });
+        if let Some(name) = name
+            && !names.contains(&name)
+        {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// Offers again the dynamic tools earlier turns selected, after the ones the host offers
+/// up front, so a new prompt's first request sends the tool list the last one ended on.
+///
+/// Each is resolved against the catalog as it is now: a tool the catalog no longer serves is
+/// left out, and one whose schema changed is offered as it reads now. Either changes the
+/// tool list, which is the honest answer when the server itself changed.
+async fn carry_earlier_selection(
+    executor: &dyn crate::runtime_deps::ToolExecutor,
+    registry: &Registry,
+    history: &[Message],
+    selected: &mut crate::gateway_step::SelectedDynamicTools,
+) {
+    for name in earlier_dynamic_selection(registry, history) {
+        if selected.as_slice().iter().any(|held| held.name == name) {
+            continue;
+        }
+        let Ok(tool_name) = ToolName::new(name.as_str()) else {
+            continue;
+        };
+        let Ok(Some(resolved)) = executor.resolve_unselected_mcp_tool(&tool_name).await else {
+            continue;
+        };
+        if resolved.name != name {
+            continue;
+        }
+        // A schema the catalog renders wrong now stays behind search, as it would on a first turn.
+        let _ = crate::gateway_step::record_selected_dynamic_tool(selected, &resolved);
+    }
+}
+
 /// Drops the MCP search tools from `offered`, for a turn that already offers every MCP tool.
 ///
 /// Their schemas are sent on every request, and with nothing left to find they buy nothing.
@@ -742,6 +801,13 @@ pub async fn run_prompt(mut seams: TurnRunSeams<'_, '_>, turn: TurnRun<'_>) -> R
     if upfront.complete_with(recorded) {
         drop_idle_search(&mut turn.offered_tools, turn.config.preamble.skills_omitted);
     }
+    carry_earlier_selection(
+        seams.tools.executor,
+        seams.registry,
+        &opening.history_messages,
+        &mut state.selected_dynamic_tools,
+    )
+    .await;
 
     let user = turn.job.user_turn();
     let mut suffix = TurnSuffix::resuming(opening.within_turn_suffix.clone())

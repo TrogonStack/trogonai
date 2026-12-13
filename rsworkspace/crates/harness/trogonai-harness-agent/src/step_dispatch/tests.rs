@@ -261,6 +261,8 @@ impl CallPermission for Allows {
 pub(crate) struct Ran {
     calls: Mutex<Vec<String>>,
     upfront: crate::tool_contracts::UpfrontMcpTools,
+    /// What the catalog serves now, for a name asked about outside search.
+    catalog: Vec<SelectedDynamicTool>,
 }
 
 impl Ran {
@@ -273,6 +275,13 @@ impl Ran {
 impl ToolExecutor for Ran {
     async fn upfront_mcp_tools(&self) -> crate::tool_contracts::UpfrontMcpTools {
         self.upfront.clone()
+    }
+
+    async fn resolve_unselected_mcp_tool(
+        &self,
+        name: &ToolName,
+    ) -> Result<Option<SelectedDynamicTool>, crate::runtime_deps::ToolInquiryFailedError> {
+        Ok(self.catalog.iter().find(|tool| tool.name == name.as_str()).cloned())
     }
 
     async fn execute(&self, request: ToolExecutionRequest<'_>) -> Result<ToolExecutionResult, ToolRunError> {
@@ -366,6 +375,16 @@ pub(crate) fn with_permissive_tools_offering<T>(
     upfront: crate::tool_contracts::UpfrontMcpTools,
     body: impl FnOnce(&ToolDispatchSeams<'_>) -> T,
 ) -> T {
+    with_permissive_tools_serving(cancel, upfront, Vec::new(), body)
+}
+
+/// [`with_permissive_tools_offering`], over a catalog that resolves the tools in `catalog`.
+pub(crate) fn with_permissive_tools_serving<T>(
+    cancel: &CancelToken,
+    upfront: crate::tool_contracts::UpfrontMcpTools,
+    catalog: Vec<SelectedDynamicTool>,
+    body: impl FnOnce(&ToolDispatchSeams<'_>) -> T,
+) -> T {
     let files = workspace();
     let context = ContextRegistry::new(Arc::new(Silent));
     let limits = ContextLimits::default();
@@ -373,6 +392,7 @@ pub(crate) fn with_permissive_tools_offering<T>(
     let permission = Allows::default();
     let executor = Ran {
         upfront,
+        catalog,
         ..Ran::default()
     };
     let shown = Surfaces::default();

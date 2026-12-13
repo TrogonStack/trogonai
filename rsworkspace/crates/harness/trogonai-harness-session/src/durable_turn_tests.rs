@@ -74,6 +74,7 @@ fn result() -> PersistedToolResult {
                     output_tokens: 3,
                     web_search_requests: 0,
                 }),
+                selected_dynamic_tool: None,
             }),
         provider_native: false,
         review_feedback: false,

@@ -151,6 +151,9 @@ impl ProjectedRequest {
 ///
 /// A last-word step may call no tool, Vision included, so it neither requires
 /// nor suggests a look: asking would demand a call the model may not make.
+/// That choice only sets the returned [`VisionMode`]; the projected messages
+/// do not depend on it, so a last-word step does not change the request bytes
+/// the provider's prompt cache keys on.
 ///
 /// # Errors
 ///
