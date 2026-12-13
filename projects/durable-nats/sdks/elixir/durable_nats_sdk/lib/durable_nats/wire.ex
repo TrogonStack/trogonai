@@ -616,6 +616,34 @@ defmodule DurableNats.Wire do
   def settled?(%{state: "pending"}), do: false
   def settled?(%{state: _}), do: true
 
+  @lifecycle_settlement_states ["rejected_timedout", "rejected_canceled"]
+
+  @doc """
+  Return true when a settlement is an engine lifecycle outcome.
+
+  Timeout and cancellation settlements carry an empty Value. They are
+  lifecycle outcomes, not application failures, and must never be decoded as
+  protected payloads.
+  """
+  @spec lifecycle_settlement?(term(), term()) :: boolean()
+  def lifecycle_settlement?(state, value) when state in @lifecycle_settlement_states do
+    empty_value?(value)
+  end
+
+  def lifecycle_settlement?(_state, _value), do: false
+
+  @doc "Return true when `value` is the protocol's empty Value marker."
+  @spec empty_value?(term()) :: boolean()
+  def empty_value?(nil), do: true
+
+  def empty_value?(value) when is_map(value) do
+    headers = Map.get(value, :headers) || Map.get(value, "headers")
+    data = Map.get(value, :data) || Map.get(value, "data")
+    (is_nil(headers) or headers == %{}) and (is_nil(data) or data == "")
+  end
+
+  def empty_value?(_value), do: false
+
   @doc "Return true if the promise state is resolved."
   @spec resolved?(durable_promise()) :: boolean()
   def resolved?(%{state: "resolved"}), do: true

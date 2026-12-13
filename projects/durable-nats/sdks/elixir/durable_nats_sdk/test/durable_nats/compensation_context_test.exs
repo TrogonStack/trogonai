@@ -476,13 +476,24 @@ defmodule DurableNats.CompensationContextTest do
       Codec.decode(
         failure_value,
         Codec.context_opts(client,
-          promise_id: "#{id}/1",
+          promise_id: id,
           field: :value,
           outcome: "rejected"
         )
       )
 
     assert decoded["message"] == "billing failed"
+
+    assert_raise DurableNats.AuthenticationFailed, fn ->
+      Codec.decode(
+        failure_value,
+        Codec.context_opts(client,
+          promise_id: "#{id}/1",
+          field: :value,
+          outcome: "rejected"
+        )
+      )
+    end
   end
 
   test "protected unknown action evidence stays inside the encrypted failure value" do

@@ -608,20 +608,65 @@ defmodule DurableNats.Context do
         child_id = Map.get(opts, :failure_child_id) || state.last_child_id
         failure = Map.get(opts, :failure)
 
-        case fetch_compensation_failure_child(state, child_id) do
-          {:ok, value} ->
-            {:ok, %{child_id: child_id, value: value}}
-
-          :missing ->
-            {:ok,
-             %{
-               child_id: child_id,
-               value: encode_compensation_failure(state, failure)
-             }}
+        case existing_compensation_failure(state, opts) do
+          {:ok, original_failure} ->
+            {:ok, original_failure}
 
           {:error, _reason} = error ->
             error
+
+          :none ->
+            case fetch_compensation_failure_child(state, child_id) do
+              {:ok, promise} ->
+                {:ok,
+                 %{
+                   child_id: child_id,
+                   value: compensation_failure_value(state, child_id, promise, failure)
+                 }}
+
+              :missing ->
+                {:ok,
+                 %{
+                   child_id: child_id,
+                   value: encode_compensation_failure(state, failure)
+                 }}
+
+              {:error, _reason} = error ->
+                error
+            end
         end
+    end
+  end
+
+  defp existing_compensation_failure(state, opts) do
+    # A resumed attempt reuses the stored Value instead of re-sealing with a
+    # fresh nonce, which would change the compensation intent.
+    if protected?(state) and state.mode == :live and state.task_version > 1 do
+      request_opts =
+        case Map.fetch(opts, :transport) do
+          {:ok, transport} -> [transport: transport, retry: false]
+          :error -> [retry: false]
+        end
+
+      case Compensation.get(state.client, state.task_id, request_opts) do
+        {:ok,
+         %DurableNats.Compensation.Result{record: %DurableNats.Compensation.Record{} = record}} ->
+          {:ok,
+           %{
+             child_id: record.original_failure.child_id,
+             value: record.original_failure.value
+           }}
+
+        {:error, %DurableNats.CompensationNotFoundError{}} ->
+          :none
+
+        # Re-sealing after a failed lookup would send a different Value and
+        # conflict with a plan that may already exist.
+        {:error, _reason} = error ->
+          error
+      end
+    else
+      :none
     end
   end
 
@@ -629,16 +674,68 @@ defmodule DurableNats.Context do
 
   defp fetch_compensation_failure_child(state, child_id) do
     case Client.get_promise(state.client, child_id) do
-      {:ok, promise} -> {:ok, promise.value}
+      {:ok, promise} -> {:ok, promise}
       {:error, {404, _, _}} -> :missing
       {:error, reason} -> {:error, reason}
     end
   end
 
+  defp compensation_failure_value(state, child_id, promise, failure) do
+    cond do
+      not protected?(state) ->
+        promise.value
+
+      not rejected_state?(promise.state) ->
+        encode_compensation_failure(state, failure)
+
+      Wire.lifecycle_settlement?(promise.state, promise.value) ->
+        encode_compensation_failure(state, failure)
+
+      true ->
+        decoded =
+          Codec.decode(
+            promise.value,
+            Codec.context_opts(state.client,
+              promise_id: child_id,
+              field: :value,
+              outcome: "rejected"
+            )
+          )
+
+        Codec.encode_failure(
+          decoded,
+          Codec.context_opts(state.client,
+            promise_id: state.task_id,
+            field: :value,
+            outcome: "rejected",
+            error_kind: compensation_error_kind(promise.value)
+          )
+        )
+    end
+  end
+
+  defp rejected_state?(state) when is_binary(state), do: String.starts_with?(state, "rejected")
+  defp rejected_state?(_state), do: false
+
+  defp compensation_error_kind(value) when is_map(value) do
+    headers = Map.get(value, :headers) || Map.get(value, "headers") || %{}
+
+    Map.get(headers, "workflow:error") || Map.get(headers, :"workflow:error") ||
+      "application"
+  end
+
+  defp compensation_error_kind(_value), do: "application"
+
   defp encode_compensation_failure(state, failure) do
     cond do
       not is_nil(state.client.payload_protection) ->
-        if valid_failure_object?(failure) do
+        if is_nil(failure) or opaque_failure_value?(failure) do
+          raise DurableNats.UnsupportedEnvelope,
+            reason: :forbidden_clear_metadata,
+            origin: state.client.origin,
+            field: "value",
+            promise_id: state.task_id
+        else
           Codec.encode_failure(
             failure,
             Codec.context_opts(state.client,
@@ -648,12 +745,6 @@ defmodule DurableNats.Context do
               error_kind: "application"
             )
           )
-        else
-          raise DurableNats.UnsupportedEnvelope,
-            reason: :forbidden_clear_metadata,
-            origin: state.client.origin,
-            field: "value",
-            promise_id: state.task_id
         end
 
       is_map(failure) and
@@ -666,13 +757,11 @@ defmodule DurableNats.Context do
     end
   end
 
-  defp valid_failure_object?(failure) when is_map(failure) do
-    name = Map.get(failure, "name", Map.get(failure, :name))
-    message = Map.get(failure, "message", Map.get(failure, :message))
-    is_binary(name) and is_binary(message)
+  defp opaque_failure_value?(failure) when is_map(failure) and not is_struct(failure) do
+    Enum.all?(Map.keys(failure), &(&1 in ["data", "headers", :data, :headers]))
   end
 
-  defp valid_failure_object?(_failure), do: false
+  defp opaque_failure_value?(_failure), do: false
 
   defp run_compensation_batches(ctx, state, begun, actions, opts) do
     definitions = Map.new(actions, &{&1.action_id, &1})
@@ -919,9 +1008,7 @@ defmodule DurableNats.Context do
   defp empty_compensation_value?(nil), do: true
 
   defp empty_compensation_value?(value) when is_map(value) do
-    headers = Map.get(value, :headers) || Map.get(value, "headers")
-    data = Map.get(value, :data) || Map.get(value, "data")
-    (is_nil(headers) or headers == %{}) and (is_nil(data) or data == "")
+    Wire.empty_value?(value)
   end
 
   defp empty_compensation_value?(_value), do: false
@@ -2332,14 +2419,19 @@ defmodule DurableNats.Context do
   end
 
   defp decode_value(state, promise_id, field, value, outcome) do
-    Codec.decode(
-      value,
-      Codec.context_opts(state.client,
-        promise_id: promise_id,
-        field: field,
-        outcome: outcome
+    if protected?(state) and field in [:value, "value"] and
+         Wire.lifecycle_settlement?(outcome, value) do
+      nil
+    else
+      Codec.decode(
+        value,
+        Codec.context_opts(state.client,
+          promise_id: promise_id,
+          field: field,
+          outcome: outcome
+        )
       )
-    )
+    end
   end
 
   defp protected?(state), do: not is_nil(state.client.payload_protection)

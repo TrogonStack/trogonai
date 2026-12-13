@@ -174,6 +174,13 @@ plaintext map, a missing envelope, or a forbidden header raises
 `DurableNats.UnsupportedEnvelope` with the same reason the envelope reader
 uses. Clear origins keep their existing behavior.
 
+The root compensation failure is sealed for the root promise id, not the
+failed child's id. `child_id` is operator metadata only and never selects the
+authentication id. The worker authenticates a child's stored failure under
+the child id before re-sealing it for the root with the same error kind. A
+timed-out or canceled child has no stored Value, so the workflow's own
+failure is sealed for the root instead.
+
 ## Signal payloads and errors
 
 Signal payloads use the `signal` field and the signal binding defined in
