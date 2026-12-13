@@ -81,6 +81,7 @@ rsworkspace/crates/sandbox/trogon-sandbox-client/tests/proxmox_stack_smoke.rs	br
 rsworkspace/crates/sandbox/trogon-sandbox-client/tests/stack_leak_sweep.rs	no_live_leases_remain_for_the_smoke_tenant	requires a running stack; run it after the other stack lanes
 rsworkspace/crates/sandbox/trogon-sandbox-client/tests/substrate_stack_smoke.rs	lease_lifecycle_via_broker_and_substrate_worker	requires a live Agent Substrate deployment with the substrate worker and SANDBOX_SMOKE_SUBSTRATE_IMAGE
 rsworkspace/crates/sandbox/trogon-sandbox-compute/src/tests.rs	native_adapter_computes_known_answers_and_preserves_read_only_bindings	requires a hardware Metal, Vulkan or DX12 compute adapter
+rsworkspace/crates/sandbox/trogon-sandbox-compute/src/tests.rs	native_adapter_delivers_every_mapping_callback_before_any_result_is_consumed	requires a hardware Metal, Vulkan or DX12 compute adapter
 rsworkspace/crates/sandbox/trogon-sandbox-compute/src/tests.rs	native_adapter_executes_exact_tiled_firmware_shader	requires exact translated tiled firmware WGSL and a native hardware compute adapter
 rsworkspace/crates/sandbox/trogon-sandbox-conformance/tests/conformance.rs	local_docker_worker_conforms	needs a running local docker worker and SANDBOX_CONFORMANCE_NATS_URL, see the module docs
 rsworkspace/crates/sandbox/trogon-sandbox-conformance/tests/conformance.rs	subprocess_worker_conforms	needs a running subprocess worker on Linux or macOS and SANDBOX_CONFORMANCE_NATS_URL, see the module docs
@@ -189,6 +190,7 @@ rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/src/fixture_tests.rs	firs
 rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/src/fixture_tests.rs	restored_guest_uses_one_time_bootstrap_and_reverse_stream	requires SANDBOX_WASM_FIXTURES with a shell-ready ARM64 boot snapshot
 rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/src/machine/boot_observation_tests.rs	boot_observation_actual_core_synthetic_state_and_fuel_are_unchanged	requires the pinned compiled first-party module and root synthetic fixture
 rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/src/machine/boot_observation_tests.rs	boot_observation_v2_actual_core_synthetic_state_and_fuel_are_unchanged	requires the pinned compiled first-party module and root synthetic fixture
+rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/src/machine/exception_retirement_tests.rs	exception_retirement_actual_pinned_core_compatibility	requires root review, the pinned optional core, and an exclusive synthetic record destination
 rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/tests/console.rs	native_console_cold_boot_and_checked_restore	requires the compiled Rust ARM64 core and assembled console firmware
 rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/tests/console.rs	native_console_metal_tiled_dispatch_and_checkpoint	requires the compiled ARM64 core, tiled GPU firmware and a native Metal device
 rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/tests/machine.rs	actual_wasm_cold_disk_restore_preserves_writes_and_fork_isolation	requires a freshly compiled core and virtio-block.S built with COLD_DISK_RESTORE; synthetic firmware only
