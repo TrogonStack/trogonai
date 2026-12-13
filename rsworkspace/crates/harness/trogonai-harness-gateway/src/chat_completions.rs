@@ -103,6 +103,12 @@ impl ConfiguredProviderBundle {
         project_configured_replay(replay, calls, text, reasoning)
     }
 
+    /// Only the Anthropic Messages encoder places cache breakpoints, and it
+    /// places them for any model, described or not.
+    fn places_cache_breakpoints(&self) -> bool {
+        matches!(self.spec.protocol, ConfiguredProtocol::AnthropicMessages(_))
+    }
+
     /// One model's catalog entry. What the protocol can do is stated here,
     /// once, so the catalog and the capability lookup cannot disagree.
     fn catalog_entry(&self, metadata: &ConfiguredModelMetadata) -> Result<CatalogEntry, CatalogFailureError> {
@@ -111,8 +117,7 @@ impl ConfiguredProviderBundle {
             .display_name
             .as_deref()
             .and_then(crate::model_catalog::ModelDisplayName::new);
-        // Only the Anthropic Messages encoder places cache breakpoints.
-        entry.has_explicit_caching = matches!(self.spec.protocol, ConfiguredProtocol::AnthropicMessages(_));
+        entry.has_explicit_caching = self.places_cache_breakpoints();
         // The Responses encoder writes no image a person attaches, so no
         // model on it is offered as seeing one, whatever a listing says.
         if matches!(self.spec.protocol, ConfiguredProtocol::OpenaiResponses { .. }) {
@@ -436,11 +441,12 @@ impl ConfiguredProviderBundle {
         }
     }
 
-    /// Looks up capabilities for one model id declared on this provider.
+    /// What `model` can do on this provider. A model the definition does not
+    /// describe gets only what the protocol itself provides.
     #[must_use]
     pub fn lookup_capabilities(&self, model: &str) -> Capabilities {
         let Some(metadata) = self.spec.model(model) else {
-            return Capabilities::default();
+            return Capabilities::default().with_explicit_caching(self.places_cache_breakpoints());
         };
         #[expect(
             clippy::expect_used,
