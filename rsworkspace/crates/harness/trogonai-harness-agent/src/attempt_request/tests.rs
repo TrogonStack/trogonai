@@ -1548,6 +1548,7 @@ fn a_recovery_note_stays_out_of_the_tool_result_on_every_route() {
             refusal_fallback: trogonai_harness_gateway::RefusalFallback::default(),
             cache_ttl: trogonai_harness_gateway::CacheTtl::default(),
             model_max_tokens: None,
+            tool_search: false,
             replay_thinking: true,
         },
     )

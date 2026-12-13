@@ -22,6 +22,7 @@ use trogonai_harness_host::memory::FixedClock;
 use trogonai_harness_host::private_state::PrivateStore;
 use trogonai_harness_host_native::durable_journal::{DurableJournalLimits, DurableJournalStore};
 use trogonai_harness_host_native::{BlockingTimer, open_private_dir};
+use trogonai_harness_types::chat::Message;
 use trogonai_harness_types::{ContentHash, PersistedToolStatus, ToolCall, ToolCallId, ToolName};
 const FRAME_BYTES: usize = 16 * 1024;
 const WAIT: Duration = Duration::from_secs(10);
@@ -529,8 +530,7 @@ pub fn callback_helper() {
 
 /// Asserts the recovery note rides beside the tool result as its own user
 /// message (#2650), not inside the result.
-pub fn assert_note_follows_result(messages: &[trogonai_harness_types::chat::Message], note: &str) {
-    use trogonai_harness_types::chat::Message;
+pub fn assert_note_follows_result(messages: &[Message], note: &str) {
     let result_at = messages
         .iter()
         .position(|message| matches!(message, Message::ToolResult { .. }))

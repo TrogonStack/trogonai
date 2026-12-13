@@ -121,6 +121,7 @@ impl<S: WasmSessionStore> TurnWriter for WasmTurnWriter<'_, S> {
             SessionUpdate::HistoryTurnCommitted(value) => Event::HistoryTurnCommitted(value),
             SessionUpdate::ReplyUsageRecorded(value) => Event::ReplyUsageRecorded(value),
             SessionUpdate::TaskContractRecorded(value) => Event::TaskContractRecorded(value),
+            SessionUpdate::TranscriptAdopted(value) => Event::TranscriptAdopted(value),
             SessionUpdate::PreferencesChanged(value) => Event::PreferencesChanged(value),
             SessionUpdate::WorkspaceRebound(value) => Event::WorkspaceRebound(value),
             SessionUpdate::RecoveryCheckpointSet(value) => Event::RecoveryCheckpointSet(Box::new(value)),

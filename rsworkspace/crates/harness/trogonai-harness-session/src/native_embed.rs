@@ -283,7 +283,10 @@ async fn commit_loaded(
     } else if crate::logical_read::validate_state(&state).map_err(|_| NativeEmbedSessionStoreError::Malformed)?
         || retained_projection
     {
-        if !state.reply_usage.retains(&current.reply_usage) || !state.task_contract.retains(&current.task_contract) {
+        if !state.reply_usage.retains(&current.reply_usage)
+            || !state.task_contract.retains(&current.task_contract)
+            || !state.adopted_transcript.retains(&current.adopted_transcript)
+        {
             return Err(NativeEmbedSessionStoreError::Malformed);
         }
         crate::conversation_storage::admit_raw_result_bodies(

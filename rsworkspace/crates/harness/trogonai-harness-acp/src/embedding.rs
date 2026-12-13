@@ -1214,6 +1214,33 @@ impl<T: HttpTransport + Clone + 'static> SessionRuntime<T> {
         *self.observed.listener.borrow_mut() = Some(observer);
     }
 
+    /// The directory this session keeps its files in, on a host that stores
+    /// sessions on disk. It does not change for the life of the session.
+    #[must_use]
+    pub fn directory(&self) -> Option<std::path::PathBuf> {
+        self.active.store.as_ref().map(|store| {
+            trogonai_harness_session::layout::session_dir(store.root().display_root(), &self.active.session_id)
+        })
+    }
+
+    /// Builds this session's turns from `policy` in place of the launch's
+    /// prompt. Set it before the first prompt so every request carries it.
+    pub fn use_prompt_policy(&self, policy: trogonai_harness_config::PromptPolicy) {
+        *self.active.prompt_policy.borrow_mut() = Some(policy);
+    }
+
+    /// Lets `hook` see, and replace, every request this session's turns send
+    /// to the model, in place of the launch's hook.
+    pub fn use_model_call_hook(&self, hook: Arc<dyn trogonai_harness_agent::model_call_hook::ModelCallHook>) {
+        *self.active.model_call_hook.borrow_mut() = Some(hook);
+    }
+
+    /// Makes no call to name this session, whatever the `session_titles`
+    /// setting says. The session keeps the title taken from its first prompt.
+    pub fn skip_title_call(&self) {
+        self.active.title_call_off.set(true);
+    }
+
     /// Returns cancellation capabilities without retaining the session runtime.
     #[must_use]
     pub fn cancellation_handle(&self) -> CancellationHandle {
