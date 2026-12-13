@@ -35,6 +35,12 @@
 //! one fails to build), or else from the workspace's `target/components`, where
 //! `mise run harness:components` builds them. A build that finds none there still
 //! compiles, and has no file tools: it says so when a session asks for them.
+//!
+//! A release also carries their code precompiled for its target, from the
+//! directory `TROGONAI_AGENT_EMBED_PRECOMPILED_TOOL_COMPONENTS` names (one
+//! `<name>.cwasm` per component, which `trogonai-precompile-components` writes),
+//! so it loads them without compiling. Code a host cannot run, such as code
+//! compiled for CPU features it lacks, is compiled from the component instead.
 
 #![expect(
     clippy::expect_used,
@@ -47,8 +53,8 @@ use std::io::{self, Write};
 mod constants;
 
 use constants::{
-    CHECK_TOOL_COMPONENT, EMBED_APPROVER_VARIABLE, EMBED_CHECKER_VARIABLE, EMBED_TOOLS_VARIABLE, EMBED_VARIABLE,
-    OTLP_EXPORTER_VARIABLE, TOOL_COMPONENTS,
+    CHECK_TOOL_COMPONENT, EMBED_APPROVER_VARIABLE, EMBED_CHECKER_VARIABLE, EMBED_PRECOMPILED_TOOLS_VARIABLE,
+    EMBED_TOOLS_VARIABLE, EMBED_VARIABLE, OTLP_EXPORTER_VARIABLE, TOOL_COMPONENTS,
 };
 
 #[cfg_attr(
@@ -121,6 +127,45 @@ fn main() -> io::Result<()> {
             "{EMBED_TOOLS_VARIABLE} names {} but it has no {CHECK_TOOL_COMPONENT}; run mise run harness:components",
             directory.display()
         );
+    }
+
+    // Their precompiled code, from the directory a release names. Only a
+    // release names it, having just compiled it from these same components:
+    // a binary trusts embedded precompiled code as its own machine code, so a
+    // stale copy left in a shared directory must never be picked up.
+    writeln!(
+        directives,
+        "cargo:rerun-if-env-changed={EMBED_PRECOMPILED_TOOLS_VARIABLE}"
+    )?;
+    writeln!(
+        directives,
+        "cargo:rustc-check-cfg=cfg(trogonai_embedded_precompiled_tool_components)"
+    )?;
+    if let Some(precompiled) = std::env::var_os(EMBED_PRECOMPILED_TOOLS_VARIABLE).filter(|path| !path.is_empty()) {
+        assert!(
+            required,
+            "{EMBED_PRECOMPILED_TOOLS_VARIABLE} is set without {EMBED_TOOLS_VARIABLE}, the components it was compiled from"
+        );
+        let precompiled = std::path::absolute(precompiled).expect("the precompiled path resolves");
+        for name in TOOL_COMPONENTS.iter().chain([&CHECK_TOOL_COMPONENT]) {
+            let path = precompiled.join(name).with_extension("cwasm");
+            writeln!(directives, "cargo:rerun-if-changed={}", path.display())?;
+            assert!(
+                path.is_file(),
+                "{EMBED_PRECOMPILED_TOOLS_VARIABLE} names {} but it has no {}",
+                precompiled.display(),
+                path.display()
+            );
+        }
+        writeln!(
+            directives,
+            "cargo:rustc-env=TROGONAI_EMBEDDED_PRECOMPILED_TOOL_COMPONENTS={}",
+            precompiled.display()
+        )?;
+        writeln!(
+            directives,
+            "cargo:rustc-cfg=trogonai_embedded_precompiled_tool_components"
+        )?;
     }
 
     writeln!(directives, "cargo:rerun-if-env-changed={EMBED_APPROVER_VARIABLE}")?;

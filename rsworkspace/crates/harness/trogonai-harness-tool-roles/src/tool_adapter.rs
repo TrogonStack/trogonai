@@ -202,7 +202,7 @@ pub fn compile_tool_components(paths: &[ToolComponentPath]) -> anyhow::Result<Ar
 /// Returns why a component was refused or describes a tool another component
 /// already provides.
 pub fn compile_embedded_tool_components(
-    components: &[(&str, &[u8])],
+    components: &[crate::EmbeddedComponent<'_>],
     cache: Option<&Path>,
 ) -> anyhow::Result<Arc<CompiledToolRoles>> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;

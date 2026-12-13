@@ -437,12 +437,16 @@ pub fn load_tool_component(engine: &Engine, path: impl AsRef<Path>) -> Result<Co
     load_component(engine, path).map_err(RoleLoadError::Component)
 }
 
-/// Loads a tool-role component from `bytes`, named `name` in messages, after
-/// the same package activation checks as [`load_tool_component`].
-pub fn load_tool_component_bytes(engine: &Engine, name: &str, bytes: &[u8]) -> Result<Component, RoleLoadError> {
+/// Loads a tool-role component a binary carries, from its precompiled code
+/// when Wasmtime accepts it, after the same package activation checks as
+/// [`load_tool_component`].
+pub(crate) fn load_tool_component_embedded(
+    engine: &Engine,
+    component: &crate::EmbeddedComponent<'_>,
+) -> Result<Component, RoleLoadError> {
     validate_role_registration(ComponentRole::Tool, ContractPackage::Tool, ContractVersion::V0_1_0)
         .map_err(RoleLoadError::Registration)?;
-    crate::load_component_bytes(engine, name, bytes).map_err(RoleLoadError::Component)
+    crate::precompiled::load_embedded_component(engine, component).map_err(RoleLoadError::Component)
 }
 
 /// Links invocation-context and the imports `world` declares for a tool-role
