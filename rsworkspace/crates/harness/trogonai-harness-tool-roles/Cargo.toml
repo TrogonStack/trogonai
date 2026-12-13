@@ -63,10 +63,13 @@ test-components = ["trogonai-harness-host/memory"]
 [dev-dependencies]
 criterion = { workspace = true }
 # The store tests write their guests as text.
-wasmtime = { workspace = true, features = ["wat"] }
+wasmtime = { workspace = true, features = ["wat", "pooling-allocator"] }
 tempfile = { workspace = true }
 trogonai-harness-host = { workspace = true, features = ["memory"] }
 rustix = { workspace = true }
+# #2471 throughput driver (experiment only).
+tikv-jemallocator = { workspace = true }
+pprof = { version = "0.15", features = ["flamegraph"] }
 wat = { workspace = true }
 
 [lints.rust]
