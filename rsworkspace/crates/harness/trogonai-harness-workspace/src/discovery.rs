@@ -745,7 +745,9 @@ async fn acquire_directory(
     check_cancelled(cancel)?;
     let batch = match result {
         Ok(batch) => batch,
-        Err(error) if root => return Err(DiscoveryError::Fs(error)),
+        // Out of descriptors, the rest of the tree is unknown rather than
+        // unreadable, so the walk fails instead of passing for complete (#2561).
+        Err(error) if root || matches!(error, FsError::OutOfDescriptors(_)) => return Err(DiscoveryError::Fs(error)),
         Err(_) => {
             coverage.record(DiscoveryGap::UnreadableDirectory);
             return Ok(None);

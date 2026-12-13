@@ -732,6 +732,7 @@ fn translate(path: &Path, error: Errno) -> FsError {
         Errno::NOTDIR | Errno::ISDIR => FsError::WrongKind(path.to_path_buf()),
         Errno::EXIST => FsError::AlreadyExists(path.to_path_buf()),
         Errno::NOTEMPTY => FsError::NotEmpty(path.to_path_buf()),
+        Errno::MFILE | Errno::NFILE => FsError::OutOfDescriptors(path.to_path_buf()),
         other => FsError::Other {
             path: path.to_path_buf(),
             message: other.to_string(),

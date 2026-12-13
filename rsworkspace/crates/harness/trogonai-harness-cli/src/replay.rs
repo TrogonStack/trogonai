@@ -518,6 +518,7 @@ fn fs_error_code(error: &FsError) -> &'static str {
         FsError::NotUtf8(_) => "NotUtf8",
         FsError::AlreadyExists(_) => "AlreadyExists",
         FsError::NotEmpty(_) => "NotEmpty",
+        FsError::OutOfDescriptors(_) => "OutOfDescriptors",
         FsError::Other { .. } => "Other",
     }
 }

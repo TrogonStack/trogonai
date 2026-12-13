@@ -2320,6 +2320,8 @@ pub(crate) fn map_fs(error: trogonai_harness_host::FsError) -> WorkspaceFileErro
         }
         trogonai_harness_host::FsError::AlreadyExists(_) => WorkspaceFileError::AlreadyExists,
         trogonai_harness_host::FsError::NotEmpty(_) => WorkspaceFileError::NotEmpty,
+        // Out of descriptors is a host ceiling, not a broken file (#2561).
+        trogonai_harness_host::FsError::OutOfDescriptors(_) => WorkspaceFileError::LimitExceeded,
         trogonai_harness_host::FsError::Unsupported | trogonai_harness_host::FsError::Other { .. } => {
             WorkspaceFileError::Failed
         }

@@ -20,3 +20,8 @@ pub(super) const DESCRIPTORS_PER_KEEPING_GREP: u32 = DESCRIPTORS_PER_WALK + COLL
 /// The most descriptors the gate hands out however high the ceiling: enough
 /// for the largest read group a tool may declare, 64 walks.
 pub(super) const MOST_DESCRIPTORS: u64 = 64 * DESCRIPTORS_PER_KEEPING_GREP as u64;
+
+/// The soft limit the gate raises the process to when the hard limit allows:
+/// room for several greps that keep their files open side by side. macOS
+/// refuses a soft limit above `OPEN_MAX`, which is this.
+pub(super) const WANTED_SOFT_LIMIT: u64 = 10_240;
