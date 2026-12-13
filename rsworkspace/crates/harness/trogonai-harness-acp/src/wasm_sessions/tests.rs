@@ -1457,6 +1457,29 @@ fn a_reloaded_session_counts_its_tokens_from_the_replies_it_persisted() {
 }
 
 #[test]
+fn a_reloaded_session_counts_the_model_calls_its_tools_made_in_an_earlier_process() {
+    let sink = Collected::default();
+    let mut state = initialized_state(sink.clone());
+    let backend = WasmSessionBackend::new(MemoryStore::default());
+    let id = new_session(&backend, &mut state, &sink);
+    let active = state.active_session.clone().unwrap();
+    assert_eq!(block_on(active.tokens_spent()).spent(), 0);
+    active.count_tool_usage(trogonai_harness_types::ProviderUsage {
+        input_tokens: Some(700),
+        output_tokens: Some(300),
+        ..Default::default()
+    });
+    assert_eq!(block_on(active.tokens_spent()).spent(), 1000);
+    block_on(active.persist_tool_usage(&state.host)).unwrap();
+
+    let mut reopened = initialized_state(Collected::default());
+    block_on(backend.load_session(&mut reopened, &request(2, "session/load", json!({"sessionId":id})))).unwrap();
+    let reopened = reopened.active_session.unwrap();
+
+    assert_eq!(block_on(reopened.tokens_spent()).spent(), 1000);
+}
+
+#[test]
 fn reply_receipts_reach_the_portable_store_before_history_and_failed_writes_do_not_acknowledge() {
     let sink = Collected::default();
     let mut state = initialized_state(sink.clone());

@@ -1527,7 +1527,9 @@ impl<T: HttpTransport + Clone + 'static> trogonai_harness_agent::parallel_execut
         let mut total = self.turn_usage.get();
         total.observe((*usage).into());
         self.turn_usage.set(total);
-        self.tokens_spent().add((*usage).into());
+        let usage = trogonai_harness_types::ProviderUsage::from(*usage).without_charge();
+        self.tokens_spent().add(usage);
+        self.unsaved_tool_usage.borrow_mut().push(usage);
     }
 }
 
@@ -1563,37 +1565,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> UsageTally for AskContext<'ctx, T
         if fresh {
             self.report_provider_usage(usage).await;
         }
-        let saving = self
-            .writable
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_some();
-        if !saving {
-            return Ok(());
-        }
-        let timestamp = UnixMillis::from_system_time(self.clock.now()).unwrap_or(UnixMillis::new(0));
-        let cancel = trogonai_harness_host::CancelToken::new();
-        let host = SessionHost {
-            clock: &self.clock,
-            timer: self.timer.as_ref(),
-            entropy: self.entropy.as_ref(),
-            cancel: &cancel,
-            tracer: &self.tracer,
-        };
-        self.with_writable_session(|mut writable| async move {
-            let result = writable
-                .append_event(
-                    trogonai_harness_session::event_log::Event::ReplyUsageRecorded(receipt),
-                    timestamp,
-                    FailedTailDisposition::RetryExpectedTail,
-                    &self.log_options,
-                    &host,
-                )
-                .await;
-            (writable, result)
-        })
-        .await?;
-        Ok(())
+        self.persist_reply_receipt(receipt).await
     }
 
     async fn report_provider_usage(&self, usage: trogonai_harness_types::ProviderUsage) {
@@ -1654,6 +1626,60 @@ impl<T: HttpTransport + Clone + 'static> AskContext<'_, T> {
             &self.tracer,
             &self.deps.cancel,
         )
+    }
+
+    /// Saves the model calls tools made since the last save as replies of
+    /// their own, so a resumed session starts from them too.
+    pub(crate) async fn persist_tool_usage(
+        &self,
+    ) -> Result<(), trogonai_harness_agent::runtime_deps::UsagePersistenceError> {
+        let unsaved = std::mem::take(&mut *self.unsaved_tool_usage.borrow_mut());
+        for usage in unsaved {
+            let receipt = trogonai_harness_session::reply_usage::ReplyUsage {
+                id: trogonai_harness_session::event_log::EventIdentifier::generate(self.entropy.as_ref()),
+                usage,
+            };
+            self.persist_reply_receipt(receipt).await?;
+        }
+        Ok(())
+    }
+
+    /// Appends one reply receipt to the session being saved, if any.
+    async fn persist_reply_receipt(
+        &self,
+        receipt: trogonai_harness_session::reply_usage::ReplyUsage,
+    ) -> Result<(), trogonai_harness_agent::runtime_deps::UsagePersistenceError> {
+        let saving = self
+            .writable
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some();
+        if !saving {
+            return Ok(());
+        }
+        let timestamp = UnixMillis::from_system_time(self.clock.now()).unwrap_or(UnixMillis::new(0));
+        let cancel = trogonai_harness_host::CancelToken::new();
+        let host = SessionHost {
+            clock: &self.clock,
+            timer: self.timer.as_ref(),
+            entropy: self.entropy.as_ref(),
+            cancel: &cancel,
+            tracer: &self.tracer,
+        };
+        self.with_writable_session(|mut writable| async move {
+            let result = writable
+                .append_event(
+                    trogonai_harness_session::event_log::Event::ReplyUsageRecorded(receipt),
+                    timestamp,
+                    FailedTailDisposition::RetryExpectedTail,
+                    &self.log_options,
+                    &host,
+                )
+                .await;
+            (writable, result)
+        })
+        .await?;
+        Ok(())
     }
 
     /// What the session has spent, seeded on first use from the reply usage
@@ -2228,11 +2254,13 @@ pub(crate) async fn process_queued_prompt_default<T: HttpTransport + Clone + 'st
         offered_tools,
     };
 
-    run_prompt(seams, turn_run)
-        .await
-        .map_err(|error| ProcessQueuedPromptError {
-            message: error.to_string(),
-        })
+    let result = run_prompt(seams, turn_run).await;
+    if let Err(error) = ctx.persist_tool_usage().await {
+        trogonai_harness_host::trace_log!(ctx.tracer, "agent", "tool model usage not recorded: {error}");
+    }
+    result.map_err(|error| ProcessQueuedPromptError {
+        message: error.to_string(),
+    })
 }
 
 #[cfg(test)]

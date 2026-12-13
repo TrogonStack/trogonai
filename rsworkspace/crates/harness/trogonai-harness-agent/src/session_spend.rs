@@ -36,8 +36,8 @@ impl SessionTokens {
 
     /// A tally starting from every reply a reloaded or resumed session persisted.
     ///
-    /// Tool spend is not persisted per reply, so a tool's own model calls from
-    /// an earlier process are not part of the starting total.
+    /// The surfaces save a tool's own model calls as replies too, so those
+    /// from an earlier process are part of the starting total.
     #[must_use]
     pub fn from_persisted(replies: &ReplyUsageState) -> Self {
         Self::starting_at(counted_tokens(replies.total()))

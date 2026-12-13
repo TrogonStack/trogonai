@@ -166,9 +166,7 @@ impl<Transport> InnerToolUsageSink for SharedTurn<Transport> {
         let turn = self.turn.borrow();
         let session = &turn.handles().session;
         session.kernel_turn_usage.borrow_mut().observe((*usage).into());
-        if let Some(tokens) = session.tokens_spent.get() {
-            tokens.add((*usage).into());
-        }
+        session.count_tool_usage((*usage).into());
     }
 }
 
@@ -1472,6 +1470,9 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         );
 
         let prompt_result = run_prompt(seams, turn_run).await;
+        if let Err(error) = handles.session.persist_tool_usage(&handles.host).await {
+            trace_log!(handles.host.tracer, "acp", "tool model usage not recorded: {error}");
+        }
         if let Some(active) = handles.session.contract.current()
             && let Err(error) = handles
                 .session
