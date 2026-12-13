@@ -705,6 +705,18 @@ pub fn handle_compensation_begin(
         return record_response(kind, &head.corr_id, existing, &promise, Some(false));
     }
 
+    // An empty plan can never complete. Matching retries of records written
+    // by an older engine still replay above, but no new empty record is written.
+    if actions.is_empty() {
+        return error(
+            kind,
+            &head.corr_id,
+            400,
+            COMPENSATION_INVALID_PLAN_CODE,
+            "a compensation plan requires at least one action",
+        );
+    }
+
     if !root.state.eq("pending") {
         return error(
             kind,
@@ -1395,4 +1407,96 @@ pub fn root_settlement_refusal_data(record: &CompensationRecord) -> serde_json::
         "message": "root settlement is refused while compensation is open",
         "compensation": record,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::{RawRequest, RequestHead, VERSION};
+    use serde_json::json;
+
+    fn call(state: &mut OriginState, kind: &str, data: serde_json::Value) -> serde_json::Value {
+        let req = RawRequest {
+            kind: kind.to_owned(),
+            head: RequestHead {
+                corr_id: "test".to_owned(),
+                version: VERSION.to_owned(),
+                origin: "origin".to_owned(),
+                debug_time: None,
+            },
+            data: serde_json::value::RawValue::from_string(data.to_string()).unwrap(),
+        };
+        serde_json::from_slice(
+            &crate::handler::dispatch(state, &req, None, None, 1_700_000_000_000, false).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn empty_begin_replays_a_record_written_by_an_older_engine() {
+        let mut state = OriginState::new("origin");
+        let created = call(
+            &mut state,
+            "promise.create",
+            json!({
+                "id": "run-1",
+                "timeoutAt": 1_700_003_600_000i64,
+                "param": {},
+                "tags": {"workflow:target": "nats://workers"}
+            }),
+        );
+        assert_eq!(created["head"]["status"], 200, "{created}");
+
+        let original_failure = failure_from_input(&CompensationFailureInput {
+            child_id: String::new(),
+            value: Value {
+                headers: None,
+                data: Some("YmlsbGluZw==".to_owned()),
+            },
+        });
+        let record = CompensationRecord {
+            version: COMPENSATION_RECORD_VERSION,
+            id: "run-1".to_owned(),
+            phase: PHASE_DECLARED.to_owned(),
+            outcome: None,
+            original_failure: original_failure.clone(),
+            actions: Vec::new(),
+            intervention: None,
+            interventions: Vec::new(),
+            blocking_action_id: None,
+            external_wait_id: None,
+            wait_reason: None,
+            intent_digest: begin_intent_digest(
+                "run-1",
+                COMPENSATION_RECORD_VERSION,
+                &original_failure,
+                &[],
+            ),
+            created_at: 1_700_000_000_000,
+            updated_at: 1_700_000_000_000,
+            terminal_at: None,
+            root_state: "pending".to_owned(),
+            settled_at: None,
+        };
+        state.compensations.insert("run-1".to_owned(), record);
+
+        let response = call(
+            &mut state,
+            "compensation.begin",
+            json!({
+                "id": "run-1",
+                "pid": "worker-a",
+                "version": 0,
+                "recordVersion": 1,
+                "originalFailure": {"value": {"data": "YmlsbGluZw=="}},
+                "actions": [],
+            }),
+        );
+        assert_eq!(response["head"]["status"], 200, "{response}");
+        assert_eq!(response["data"]["created"], false, "{response}");
+        assert!(response["data"]["compensation"]["actions"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
 }

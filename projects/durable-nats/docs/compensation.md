@@ -60,6 +60,12 @@ supplied. Duplicate ids within one plan are invalid input and return 400
 `invalid_compensation_plan`. A different plan for a run that already has a
 record returns 409 `compensation_plan_conflict`.
 
+A plan must declare at least one action. The engine refuses a
+`compensation.begin` with an empty `actions` list with 400
+`invalid_compensation_plan` and writes no compensation record. SDKs refuse an
+empty plan before any network write and tell the caller to raise the original
+failure instead. An empty record could never reach a terminal outcome.
+
 For each action the engine derives a reserved compensation child id from the
 run id and action id:
 

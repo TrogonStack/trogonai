@@ -19,6 +19,7 @@ import {
   runCoroutine,
   type CompensationRunResult,
   type Network,
+  type NetworkForCompensation,
 } from "../src/index.js";
 
 const RUN_TIMEOUT = 60_000;
@@ -28,6 +29,18 @@ function targetTags(runId: string): Record<string, string> {
     "workflow:fn": "workflow",
     "workflow:target": "workers.test",
     "workflow:branch": runId,
+  };
+}
+
+function networkRecording(sent: string[]): Network {
+  return {
+    send: async (env) => {
+      sent.push(env.kind);
+      throw new Error("unexpected network request");
+    },
+    subscribe: async () => () => undefined,
+    publish: async () => undefined,
+    close: async () => undefined,
   };
 }
 
@@ -157,6 +170,58 @@ describe("compensation capability", () => {
 });
 
 describe("compensation execution", () => {
+  it("refuses an empty plan in ctx.compensate before any network request", () => {
+    const sent: string[] = [];
+    const ctx = new Context({
+      corrId: "run-empty-ctx",
+      network: networkRecording(sent),
+      codec: defaultCodec,
+      pid: "test-worker",
+      ttl: 30_000,
+      group: "test",
+      registry: new FunctionRegistry(),
+    });
+    const attempt = () =>
+      ctx
+        .compensate(CompensationPlan.empty(), { failure: new Error("boom") })
+        .next();
+
+    expect(attempt).toThrow(TypeError);
+    expect(attempt).toThrow(
+      "ctx.compensate() requires at least one action; with nothing to undo, raise the original failure instead",
+    );
+    expect(sent).toEqual([]);
+  });
+
+  it("refuses an empty plan in compensation begin before any network request", async () => {
+    const sent: string[] = [];
+    const network: NetworkForCompensation = {
+      send: async (env) => {
+        sent.push(env.kind);
+        throw new Error("unexpected network request");
+      },
+    };
+    const compensations = new CompensationNamespace(network);
+
+    const error = await compensations
+      .begin("run-empty-begin", {
+        pid: "worker-a",
+        version: 1,
+        originalFailure: { value: {} },
+        actions: [],
+      })
+      .then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+
+    expect(error).toBeInstanceOf(TypeError);
+    expect((error as Error).message).toBe(
+      "compensation begin requires at least one action; with nothing to undo, raise the original failure instead",
+    );
+    expect(sent).toEqual([]);
+  });
+
   it("uses reverse declaration order by default", async () => {
     const network = new LocalNetwork();
     const runId = "compensation-order";
@@ -482,6 +547,47 @@ describe("compensation leases", () => {
     const error = await namespace.get("missing").catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(Error);
     expect((error as { code?: string }).code).toBe("not_found");
+  });
+
+  it("reports a plan conflict for an empty begin on a run that already has a plan", async () => {
+    const network = new LocalNetwork();
+    const runId = "compensation-empty-after-plan";
+    await createRun(network, runId);
+    const acquired = await network.send<unknown, { task: { version: number } }>({
+      kind: "task.acquire",
+      head: { corrId: "", version: "" },
+      data: { id: runId, version: 0, pid: "worker-a", ttl: 30_000 },
+    });
+    const version = acquired.data.task.version;
+    const actionId = compensationActionId(runId, `${runId}.0`, "release");
+    await new CompensationNamespace(network).begin(runId, {
+      pid: "worker-a",
+      version,
+      originalFailure: { value: {} },
+      actions: [{ actionId, targetChildId: `${runId}.0` }],
+    });
+
+    const error = await network
+      .send({
+        kind: "compensation.begin",
+        head: { corrId: "", version: "" },
+        data: {
+          id: runId,
+          recordVersion: 1,
+          pid: "worker-a",
+          version,
+          originalFailure: { value: {} },
+          actions: [],
+        },
+      })
+      .catch((caught: unknown) => caught);
+    const response = (error as {
+      status?: number;
+      response?: { data?: { code?: string; compensation?: { actions?: unknown[] } } };
+    });
+    expect(response.status).toBe(409);
+    expect(response.response?.data?.code).toBe("compensation_plan_conflict");
+    expect(response.response?.data?.compensation?.actions).toHaveLength(1);
   });
 
   it("rejects a stale lease holder", async () => {

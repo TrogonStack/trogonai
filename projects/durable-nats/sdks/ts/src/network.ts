@@ -2050,6 +2050,16 @@ export class LocalNetwork implements Network {
         created: false,
       });
     }
+    // Like the engine, a retry of an existing plan is answered above before an
+    // empty plan is refused.
+    if (rawActions.length === 0) {
+      throw this.compensationError(
+        kind,
+        400,
+        "invalid_compensation_plan",
+        "a compensation plan requires at least one action",
+      );
+    }
     if (root.state !== "pending") {
       throw this.compensationError(
         kind,

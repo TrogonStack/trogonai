@@ -281,6 +281,12 @@ class CompensationVectorNetwork implements Network {
         created: false,
       });
     }
+    if (rawActions.length === 0) {
+      this.fail(kind, 400, {
+        code: "invalid_compensation_plan",
+        message: "empty plan",
+      });
+    }
     if (this.promises.get(id)?.state !== "pending") {
       this.fail(kind, 409, {
         code: "run_not_pending",

@@ -254,15 +254,6 @@ class CompensationVectorNetwork(Network):
         raw_actions = data.get("actions")
         if not isinstance(raw_actions, list):
             self._fail(kind, 400, {"code": "invalid_argument", "message": "actions"})
-        if not raw_actions:
-            self._fail(
-                kind,
-                400,
-                {
-                    "code": "invalid_compensation_plan",
-                    "message": "empty plan",
-                },
-            )
         seen: set[str] = set()
         actions: list[dict[str, Any]] = []
         for index, raw in enumerate(raw_actions):
@@ -340,6 +331,15 @@ class CompensationVectorNetwork(Network):
                     "compensation": copy.deepcopy(existing),
                     "promise": self.promises.get(run_id),
                     "created": False,
+                },
+            )
+        if not raw_actions:
+            self._fail(
+                kind,
+                400,
+                {
+                    "code": "invalid_compensation_plan",
+                    "message": "empty plan",
                 },
             )
         if self.promises.get(run_id, {}).get("state") != "pending":

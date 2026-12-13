@@ -993,6 +993,12 @@ export class Context {
       plan instanceof CompensationPlan
         ? plan.resolve(this.corrId)
         : CompensationPlan.from(plan).resolve(this.corrId);
+    if (actions.length === 0) {
+      throw new TypeError(
+        "ctx.compensate() requires at least one action; with nothing " +
+          "to undo, raise the original failure instead",
+      );
+    }
     const failureChildId = options.failureChildId ?? this.lastChildIdValue;
     const effect: CompensationEffect = {
       kind: "compensation",

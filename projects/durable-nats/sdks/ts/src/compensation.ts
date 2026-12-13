@@ -744,6 +744,12 @@ export class CompensationNamespace {
     if (!Number.isSafeInteger(recordVersion) || recordVersion < 1) {
       throw new RangeError("recordVersion must be a positive safe integer");
     }
+    if (options.actions.length === 0) {
+      throw new TypeError(
+        "compensation begin requires at least one action; with nothing " +
+          "to undo, raise the original failure instead",
+      );
+    }
     validateCompensationActions(options.actions);
     const originalFailure = await this.sealFailure(
       validateFailure(options.originalFailure, "originalFailure"),
