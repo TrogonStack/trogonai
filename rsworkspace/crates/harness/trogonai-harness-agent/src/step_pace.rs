@@ -26,7 +26,9 @@ impl StepBudget {
         let phase = RunPhase::of(left as u128, limit as u128);
         let entered = RunPhase::tell(told, phase);
         // A wrapping-up turn spends its last step on the report, without tool
-        // calls, unless that is its only step: the first step may always call.
+        // calls (its tools stay advertised so the cached prompt holds, but
+        // `tool_choice` is none), unless that is its only step: the first step
+        // may always call.
         let wraps_up = self.on_limit == StepLimitPolicy::WrapUp && limit > 1;
         if !entered && phase != RunPhase::WindingDown {
             return None;
