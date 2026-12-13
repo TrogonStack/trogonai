@@ -209,7 +209,12 @@ fn only_the_live_claim_records_the_session_and_it_outlives_only_a_lost_claim() {
 
     assert_eq!(apply(&mut task, record(1, "s1"), "ada", 101).len(), 1);
     assert_eq!(task.session(), Some("s1"));
-    assert!(task.decide(&record(1, "s1"), "ada", 102).unwrap().is_empty());
+    assert_eq!(
+        apply(&mut task, record(1, "s1"), "ada", 102).len(),
+        1,
+        "recording the same session again succeeds rather than failing as no change"
+    );
+    assert_eq!(task.session(), Some("s1"));
 
     apply(&mut task, TaskCommand::Expire { epoch: 1 }, "board", 110);
     assert_eq!(task.decide(&record(1, "s2"), "ada", 111), Err(TaskError::StaleLease));

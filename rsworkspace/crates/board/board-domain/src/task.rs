@@ -672,8 +672,11 @@ impl TaskExt for Task {
             | Some(TaskEventCase::Reopened(_)) => {
                 self.result = None;
                 self.cancel_reason = None;
-                // Only a lost claim leaves a turn to resume: after a release,
-                // reopen or unblock the old session's turn is settled.
+                // Only a lost claim leaves a turn to resume. A worker
+                // cancels its turn before it releases the claim, and the agent
+                // keeps that cancel as the turn's end, so resuming the session
+                // after a release would only replay the cancel; after a reopen
+                // or unblock the old turn is settled too.
                 if !matches!(event.event.as_ref(), Some(TaskEventCase::Expired(_))) {
                     self.session = None;
                 }
@@ -788,11 +791,9 @@ impl TaskExt for Task {
             }
             TaskCommand::RecordSession { epoch, session } => {
                 require_lease(self, actor, *epoch, now_ms, token_hash)?;
-                let session = checked_session(session)?;
-                if self.session() == Some(session) {
-                    return Ok(vec![]);
-                }
-                session_recorded_event(session.to_owned())
+                // Recording the session again is recorded again, not
+                // skipped: a write that decides no events fails as no change.
+                session_recorded_event(checked_session(session)?.to_owned())
             }
             TaskCommand::Block { epoch, reason: text }
                 if matches!(
