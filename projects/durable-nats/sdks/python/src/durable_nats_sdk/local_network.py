@@ -162,7 +162,9 @@ LOCAL_SUPPORTED_CAPABILITIES = frozenset(
         LocalCapability.SCHEDULE_DELETE,
     }
 )
-LOCAL_UNSUPPORTED_CAPABILITIES = frozenset(LocalCapability) - LOCAL_SUPPORTED_CAPABILITIES
+LOCAL_UNSUPPORTED_CAPABILITIES = (
+    frozenset(LocalCapability) - LOCAL_SUPPORTED_CAPABILITIES
+)
 
 _READ_ONLY_KINDS = frozenset(
     {
@@ -394,8 +396,7 @@ class LocalNetwork(Network):
         self.capabilities = (
             LOCAL_SUPPORTED_CAPABILITIES
             if retry_accounting
-            else LOCAL_SUPPORTED_CAPABILITIES
-            - {LocalCapability.TASK_RETRY_ACCOUNTING}
+            else LOCAL_SUPPORTED_CAPABILITIES - {LocalCapability.TASK_RETRY_ACCOUNTING}
         )
         self._timer_tasks: dict[str, asyncio.Task[None]] = {}
         self._retry_timers: dict[str, asyncio.Task[None]] = {}
@@ -493,7 +494,9 @@ class LocalNetwork(Network):
             effect()
         return resp
 
-    async def subscribe(self, subject: str, queue_group: str | None = None) -> _LocalSub:
+    async def subscribe(
+        self, subject: str, queue_group: str | None = None
+    ) -> _LocalSub:
         sub = _LocalSub()
         sub._attach(self, subject)
         async with self._lock:
@@ -533,9 +536,7 @@ class LocalNetwork(Network):
             task.cancel()
         for task in retry_timer_tasks:
             task.cancel()
-        await asyncio.gather(
-            *timer_tasks, *retry_timer_tasks, return_exceptions=True
-        )
+        await asyncio.gather(*timer_tasks, *retry_timer_tasks, return_exceptions=True)
         if not already_closed:
             for callback in tuple(self._connection_listeners):
                 try:
@@ -544,9 +545,7 @@ class LocalNetwork(Network):
                     logger.debug("connection listener failed", exc_info=True)
         self._connection_listeners.clear()
 
-    async def wait_for_promise(
-        self, promise_id: str, delay: float = 0.0
-    ) -> None:
+    async def wait_for_promise(self, promise_id: str, delay: float = 0.0) -> None:
         """Wait until ``promise_id`` leaves the pending state.
 
         Waiters share one state event, so no waiter list grows with traffic.
@@ -640,8 +639,7 @@ class LocalNetwork(Network):
         due = [
             promise
             for promise in self._promises.values()
-            if promise["state"] == "pending"
-            and promise.get("timeoutAt", 0) <= now
+            if promise["state"] == "pending" and promise.get("timeoutAt", 0) <= now
         ]
         due.sort(key=lambda promise: (promise.get("timeoutAt", 0), promise["id"]))
         for promise in due:
@@ -921,7 +919,9 @@ class LocalNetwork(Network):
             self._cancel_retry_timer(promise_id)
 
         wire = self._promise_to_wire(p)
-        msg = json.dumps({"kind": "unblock", "head": {"serverUrl": ""}, "data": {"promise": wire}}).encode()
+        msg = json.dumps(
+            {"kind": "unblock", "head": {"serverUrl": ""}, "data": {"promise": wire}}
+        ).encode()
 
         # Notify push-based listeners (register_listener)
         for addr in self._listeners.pop(promise_id, []):
@@ -961,28 +961,29 @@ class LocalNetwork(Network):
                 t["lease_expires_at"] = None
                 t["attempt_ended"] = False
             next_retry_at = t.get("next_retry_at")
-            if (
-                next_retry_at is not None
-                and next_retry_at > self._clock.now_ms()
-            ):
+            if next_retry_at is not None and next_retry_at > self._clock.now_ms():
                 return
             version = t.get("version", 0)
             subject = self._execute_subject_nolock(
                 t, p.get("tags", {}), addr, self._clock.now_ms()
             )
 
-        raw = json.dumps({
-            "kind": "execute",
-            "head": {"serverUrl": ""},
-            "data": {"task": {"id": task_id, "version": version}},
-        }).encode()
+        raw = json.dumps(
+            {
+                "kind": "execute",
+                "head": {"serverUrl": ""},
+                "data": {"task": {"id": task_id, "version": version}},
+            }
+        ).encode()
         self._schedule_push(subject, raw)
 
     # ------------------------------------------------------------------
     # Request handlers (called with self._lock held)
     # ------------------------------------------------------------------
 
-    async def _handle_engine_info(self, corr_id: str, data: dict[str, Any]) -> ResponseEnvelope:
+    async def _handle_engine_info(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
         capabilities = [
             ENGINE_INFO_CAPABILITY,
             COMPENSATION_CAPABILITY,
@@ -1006,7 +1007,9 @@ class LocalNetwork(Network):
             },
         )
 
-    async def _handle_task_get(self, corr_id: str, data: dict[str, Any]) -> ResponseEnvelope:
+    async def _handle_task_get(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
         tid = data.get("id", "")
         task = self._tasks.get(tid)
         if task is None:
@@ -1015,14 +1018,20 @@ class LocalNetwork(Network):
             "task.get", corr_id, 200, {"task": self._task_to_wire(task)}
         )
 
-    async def _handle_promise_get(self, corr_id: str, data: dict[str, Any]) -> ResponseEnvelope:
+    async def _handle_promise_get(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
         pid = data.get("id", "")
         p = self._promise_raw(pid)
         if p is None:
             return _error("promise.get", corr_id, 404, f"promise not found: {pid}")
-        return _make_response("promise.get", corr_id, 200, {"promise": self._promise_to_wire(p)})
+        return _make_response(
+            "promise.get", corr_id, 200, {"promise": self._promise_to_wire(p)}
+        )
 
-    async def _handle_promise_search(self, corr_id: str, data: dict[str, Any]) -> ResponseEnvelope:
+    async def _handle_promise_search(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
         state = data.get("state")
         tags = data.get("tags") or {}
         limit = min(data.get("limit") or 100, 1000)
@@ -1035,7 +1044,9 @@ class LocalNetwork(Network):
         )
         ids = [pid for pid in all_ids if cursor is None or pid > cursor]
         page = ids[:limit]
-        body: dict[str, Any] = {"promises": [self._promise_to_wire(self._promises[pid]) for pid in page]}
+        body: dict[str, Any] = {
+            "promises": [self._promise_to_wire(self._promises[pid]) for pid in page]
+        }
         if len(page) < len(ids):
             body["cursor"] = page[-1]
         body.update(
@@ -1048,7 +1059,9 @@ class LocalNetwork(Network):
         )
         return _make_response("promise.search", corr_id, 200, body)
 
-    async def _handle_promise_create(self, corr_id: str, data: dict[str, Any]) -> ResponseEnvelope:
+    async def _handle_promise_create(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
         pid = data.get("id", "")
         if not pid:
             return _error("promise.create", corr_id, 400, "id is required")
@@ -1072,7 +1085,12 @@ class LocalNetwork(Network):
 
         existing = self._promise_raw(pid)
         if existing is not None:
-            return _make_response("promise.create", corr_id, 200, {"promise": self._promise_to_wire(existing)})
+            return _make_response(
+                "promise.create",
+                corr_id,
+                200,
+                {"promise": self._promise_to_wire(existing)},
+            )
 
         now = self._clock.now_ms()
         timeout_at = data.get("timeoutAt", now + 24 * 3600 * 1000)
@@ -1087,7 +1105,9 @@ class LocalNetwork(Network):
 
         p: dict[str, Any] = {
             "id": pid,
-            "state": "pending" if pending else ("resolved" if is_timer else "rejected_timedout"),
+            "state": "pending"
+            if pending
+            else ("resolved" if is_timer else "rejected_timedout"),
             "param": data.get("param", {}),
             "value": {},
             "tags": tags,
@@ -1122,17 +1142,23 @@ class LocalNetwork(Network):
                 subject = self._execute_subject_nolock(
                     self._tasks[pid], tags, target, now
                 )
-                raw = json.dumps({
-                    "kind": "execute",
-                    "head": {"serverUrl": ""},
-                    "data": {"task": {"id": pid, "version": 0}},
-                }).encode()
+                raw = json.dumps(
+                    {
+                        "kind": "execute",
+                        "head": {"serverUrl": ""},
+                        "data": {"task": {"id": pid, "version": 0}},
+                    }
+                ).encode()
                 self._schedule_push(subject, raw)
 
         self._notify_state_changed()
-        return _make_response("promise.create", corr_id, 200, {"promise": self._promise_to_wire(p)})
+        return _make_response(
+            "promise.create", corr_id, 200, {"promise": self._promise_to_wire(p)}
+        )
 
-    async def _handle_promise_settle(self, corr_id: str, data: dict[str, Any]) -> ResponseEnvelope:
+    async def _handle_promise_settle(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
         pid = data.get("id", "")
         state = data.get("state", "")
         value = data.get("value", {})
@@ -1146,28 +1172,48 @@ class LocalNetwork(Network):
             return refusal
 
         if p["state"] != "pending":
-            return _make_response("promise.settle", corr_id, 200, {"promise": self._promise_to_wire(p)})
+            return _make_response(
+                "promise.settle", corr_id, 200, {"promise": self._promise_to_wire(p)}
+            )
 
         self._settle_promise_nolock(pid, state, value)
         self._schedule_unblock(pid)
-        return _make_response("promise.settle", corr_id, 200, {"promise": self._promise_to_wire(p)})
+        return _make_response(
+            "promise.settle", corr_id, 200, {"promise": self._promise_to_wire(p)}
+        )
 
-    async def _handle_promise_register_listener(self, corr_id: str, data: dict[str, Any]) -> ResponseEnvelope:
+    async def _handle_promise_register_listener(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
         awaited = data.get("awaited", "")
         address = data.get("address", "")
         p = self._promise_raw(awaited)
         if p is None:
-            return _error("promise.register_listener", corr_id, 404, f"promise not found: {awaited}")
+            return _error(
+                "promise.register_listener",
+                corr_id,
+                404,
+                f"promise not found: {awaited}",
+            )
 
         if not self._is_external(p):
             return _error(
-                "promise.register_listener", corr_id, 422, "awaited promise is not external"
+                "promise.register_listener",
+                corr_id,
+                422,
+                "awaited promise is not external",
             )
 
         if p["state"] != "pending":
             # Already settled - push immediately
             wire = self._promise_to_wire(p)
-            msg = json.dumps({"kind": "unblock", "head": {"serverUrl": ""}, "data": {"promise": wire}}).encode()
+            msg = json.dumps(
+                {
+                    "kind": "unblock",
+                    "head": {"serverUrl": ""},
+                    "data": {"promise": wire},
+                }
+            ).encode()
             self._schedule_push(address, msg)
         else:
             listeners = self._listeners.setdefault(awaited, [])
@@ -1175,7 +1221,9 @@ class LocalNetwork(Network):
                 listeners.append(address)
         return _make_response("promise.register_listener", corr_id, 200, {})
 
-    async def _handle_task_acquire(self, corr_id: str, data: dict[str, Any]) -> ResponseEnvelope:
+    async def _handle_task_acquire(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
         tid = data.get("id", "")
         version = data.get("version", 0)
         pid = data.get("pid", "")
@@ -1186,11 +1234,20 @@ class LocalNetwork(Network):
             p = self._promise_raw(tid)
             if p is None:
                 return _error("task.acquire", corr_id, 404, f"task not found: {tid}")
-            t = {"id": tid, "state": "pending", "version": 0, "resumes": [], "ttl": ttl, "pid": None}
+            t = {
+                "id": tid,
+                "state": "pending",
+                "version": 0,
+                "resumes": [],
+                "ttl": ttl,
+                "pid": None,
+            }
             self._tasks[tid] = t
 
         if not self._backing_promise_ok(tid):
-            return _error("task.acquire", corr_id, 409, f"backing promise unavailable: {tid}")
+            return _error(
+                "task.acquire", corr_id, 409, f"backing promise unavailable: {tid}"
+            )
 
         if t["state"] != "pending":
             return _error("task.acquire", corr_id, 409, "task acquisition conflict")
@@ -1201,9 +1258,7 @@ class LocalNetwork(Network):
             return _error("task.acquire", corr_id, 409, "retry is not due")
         p = self._promise_raw(tid)
         required_version = (
-            self._function_version_tag(p.get("tags", {}))
-            if p is not None
-            else None
+            self._function_version_tag(p.get("tags", {})) if p is not None else None
         )
         if required_version is not None:
             try:
@@ -1221,13 +1276,10 @@ class LocalNetwork(Network):
                     },
                 )
             required_function = (
-                p.get("tags", {}).get("workflow:fn", "")
-                if p is not None
-                else ""
+                p.get("tags", {}).get("workflow:fn", "") if p is not None else ""
             )
             if not any(
-                pair.function == required_function
-                and pair.version == required_version
+                pair.function == required_function and pair.version == required_version
                 for pair in declaration
             ):
                 return _make_response(
@@ -1254,14 +1306,18 @@ class LocalNetwork(Network):
             resp_data["promise"] = self._promise_to_wire(p)
         return _make_response("task.acquire", corr_id, 200, resp_data)
 
-    async def _handle_task_release(self, corr_id: str, data: dict[str, Any]) -> ResponseEnvelope:
+    async def _handle_task_release(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
         tid = data.get("id", "")
         t = self._tasks.get(tid)
         if t is None:
             return _error("task.release", corr_id, 404, f"task not found: {tid}")
 
         if not self._backing_promise_ok(tid):
-            return _error("task.release", corr_id, 409, f"backing promise unavailable: {tid}")
+            return _error(
+                "task.release", corr_id, 409, f"backing promise unavailable: {tid}"
+            )
         if t.get("state") != "acquired" or t.get("version") != data.get("version"):
             return _error("task.release", corr_id, 409, "conflict")
 
@@ -1289,9 +1345,7 @@ class LocalNetwork(Network):
             t["attempt_count"] = t.get("attempt_count", 0) + 1
             t["policy_id"] = decision.policy_id
             t["failure_class"] = decision.failure_class
-            t["next_retry_at"] = (
-                self._clock.now_ms() + decision.retry_after
-            )
+            t["next_retry_at"] = self._clock.now_ms() + decision.retry_after
 
         t["state"] = "pending"
         t["pid"] = None
@@ -1304,7 +1358,9 @@ class LocalNetwork(Network):
             "task.release", corr_id, 200, {"task": self._task_to_wire(t)}
         )
 
-    async def _handle_task_fulfill(self, corr_id: str, data: dict[str, Any]) -> ResponseEnvelope:
+    async def _handle_task_fulfill(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
         tid = data.get("id", "")
         action = data.get("action", {})
 
@@ -1329,7 +1385,12 @@ class LocalNetwork(Network):
             return _error("task.fulfill", corr_id, 400, "action.id is required")
 
         if not self._backing_promise_ok(promise_id):
-            return _error("task.fulfill", corr_id, 409, f"settle-target promise unavailable: {promise_id}")
+            return _error(
+                "task.fulfill",
+                corr_id,
+                409,
+                f"settle-target promise unavailable: {promise_id}",
+            )
 
         refusal = self._refuse_open_compensation(promise_id, "task.fulfill", corr_id)
         if refusal is not None:
@@ -1351,7 +1412,9 @@ class LocalNetwork(Network):
             "task.fulfill", corr_id, 200, {"task": self._task_to_wire(t)}
         )
 
-    async def _handle_task_suspend(self, corr_id: str, data: dict[str, Any]) -> ResponseEnvelope:
+    async def _handle_task_suspend(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
         tid = data.get("id", "")
         actions = data.get("actions", [])
 
@@ -1360,7 +1423,9 @@ class LocalNetwork(Network):
             return _error("task.suspend", corr_id, 404, f"task not found: {tid}")
 
         if not self._backing_promise_ok(tid):
-            return _error("task.suspend", corr_id, 409, f"backing promise unavailable: {tid}")
+            return _error(
+                "task.suspend", corr_id, 409, f"backing promise unavailable: {tid}"
+            )
 
         if t.get("state") != "acquired" or t.get("version") != data.get("version"):
             return _error("task.suspend", corr_id, 409, "conflict")
@@ -1373,20 +1438,35 @@ class LocalNetwork(Network):
         normalized_actions = []
         seen_awaited: set[str] = set()
         for action in actions:
-            if isinstance(action, dict) and action.get("kind") == "promise.register_callback":
+            if (
+                isinstance(action, dict)
+                and action.get("kind") == "promise.register_callback"
+            ):
                 action = action.get("data", {})
             normalized_actions.append(action)
             awaited = action.get("awaited", "") if isinstance(action, dict) else ""
             if not awaited:
                 continue
             if awaited in seen_awaited:
-                return _error("task.suspend", corr_id, 400, "awaited promise ids must be distinct")
+                return _error(
+                    "task.suspend", corr_id, 400, "awaited promise ids must be distinct"
+                )
             seen_awaited.add(awaited)
             awaited_p = self._promise_raw(awaited)
             if awaited_p is None:
-                return _error("task.suspend", corr_id, 422, f"awaited promise not found: {awaited}")
+                return _error(
+                    "task.suspend",
+                    corr_id,
+                    422,
+                    f"awaited promise not found: {awaited}",
+                )
             if not self._is_external(awaited_p):
-                return _error("task.suspend", corr_id, 422, f"awaited promise is not external: {awaited}")
+                return _error(
+                    "task.suspend",
+                    corr_id,
+                    422,
+                    f"awaited promise is not external: {awaited}",
+                )
 
         t["state"] = "suspended"
         t["pid"] = None
@@ -1416,7 +1496,9 @@ class LocalNetwork(Network):
             "task.suspend", corr_id, 200, {"task": self._task_to_wire(t)}
         )
 
-    async def _handle_task_heartbeat(self, corr_id: str, data: dict[str, Any]) -> ResponseEnvelope:
+    async def _handle_task_heartbeat(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
         now = self._clock.now_ms()
         pid = data.get("pid", "")
         for item in data.get("tasks", []):
@@ -1428,7 +1510,9 @@ class LocalNetwork(Network):
             task["lease_expires_at"] = now + task.get("ttl", 0)
         return _make_response("task.heartbeat", corr_id, 200, {})
 
-    async def _handle_task_create(self, corr_id: str, data: dict[str, Any]) -> ResponseEnvelope:
+    async def _handle_task_create(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
         action = data.get("action", {})
         if isinstance(action, dict) and action.get("kind") == "promise.create":
             action = action.get("data", {})
@@ -1455,25 +1539,22 @@ class LocalNetwork(Network):
 
             existing_t = self._tasks.get(promise_id)
             if existing_t is None:
-                return _error("task.create", corr_id, 409, "task missing for targeted promise")
+                return _error(
+                    "task.create", corr_id, 409, "task missing for targeted promise"
+                )
 
             if existing_t["state"] == "pending":
                 next_retry_at = existing_t.get("next_retry_at")
-                if (
-                    next_retry_at is not None
-                    and next_retry_at > self._clock.now_ms()
-                ):
+                if next_retry_at is not None and next_retry_at > self._clock.now_ms():
                     return _error("task.create", corr_id, 409, "retry is not due")
                 required_version = self._function_version_tag(
                     existing_p.get("tags", {})
                 )
                 if required_version is not None:
                     action_version = self._function_version_tag(action_tags)
-                    if (
-                        action_version != required_version
-                        or action_tags.get("workflow:fn", "")
-                        != existing_p.get("tags", {}).get("workflow:fn", "")
-                    ):
+                    if action_version != required_version or action_tags.get(
+                        "workflow:fn", ""
+                    ) != existing_p.get("tags", {}).get("workflow:fn", ""):
                         return _make_response(
                             "task.create",
                             corr_id,
@@ -1550,7 +1631,9 @@ class LocalNetwork(Network):
             {"task": self._task_to_wire(t), "promise": self._promise_to_wire(p)},
         )
 
-    async def _handle_schedule_create(self, corr_id: str, data: dict[str, Any]) -> ResponseEnvelope:
+    async def _handle_schedule_create(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
         sid = data.get("id", "")
         if not sid:
             return _error("schedule.create", corr_id, 400, "id is required")
@@ -1561,7 +1644,9 @@ class LocalNetwork(Network):
 
         existing = self._schedules.get(sid)
         if existing is not None:
-            return _make_response("schedule.create", corr_id, 200, {"schedule": dict(existing)})
+            return _make_response(
+                "schedule.create", corr_id, 200, {"schedule": dict(existing)}
+            )
 
         cron_expr = data.get("cron", "")
         now = self._clock.now_ms()
@@ -1573,7 +1658,12 @@ class LocalNetwork(Network):
             return _error("schedule.create", corr_id, 400, "invalid cron expression")
 
         if next_ts_sec <= now_sec:
-            return _error("schedule.create", corr_id, 400, "cron expression has no future occurrence")
+            return _error(
+                "schedule.create",
+                corr_id,
+                400,
+                "cron expression has no future occurrence",
+            )
 
         next_run_at = int(next_ts_sec * 1000)
         s: dict[str, Any] = {
@@ -1589,21 +1679,27 @@ class LocalNetwork(Network):
         self._schedules[sid] = s
         return _make_response("schedule.create", corr_id, 200, {"schedule": dict(s)})
 
-    async def _handle_schedule_get(self, corr_id: str, data: dict[str, Any]) -> ResponseEnvelope:
+    async def _handle_schedule_get(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
         sid = data.get("id", "")
         s = self._schedules.get(sid)
         if s is None:
             return _error("schedule.get", corr_id, 404, f"schedule not found: {sid}")
         return _make_response("schedule.get", corr_id, 200, {"schedule": dict(s)})
 
-    async def _handle_schedule_delete(self, corr_id: str, data: dict[str, Any]) -> ResponseEnvelope:
+    async def _handle_schedule_delete(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
         sid = data.get("id", "")
         if sid not in self._schedules:
             return _error("schedule.delete", corr_id, 404, f"schedule not found: {sid}")
         del self._schedules[sid]
         return _make_response("schedule.delete", corr_id, 200, {})
 
-    async def _handle_promise_register_callback(self, corr_id: str, data: dict[str, Any]) -> ResponseEnvelope:
+    async def _handle_promise_register_callback(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
         """Register a callback: when awaited_id settles, resume awaiter_id.
 
         This is a direct API for callers that want to register a callback
@@ -1614,15 +1710,28 @@ class LocalNetwork(Network):
         awaited = data.get("awaited", "")
         awaiter = data.get("awaiter", "")
         if not awaited or not awaiter:
-            return _error("promise.register_callback", corr_id, 400, "awaited and awaiter are required")
+            return _error(
+                "promise.register_callback",
+                corr_id,
+                400,
+                "awaited and awaiter are required",
+            )
 
         awaited_p = self._promise_raw(awaited)
         if awaited_p is None:
-            return _error("promise.register_callback", corr_id, 404, f"promise not found: {awaited}")
+            return _error(
+                "promise.register_callback",
+                corr_id,
+                404,
+                f"promise not found: {awaited}",
+            )
 
         if not self._is_external(awaited_p):
             return _error(
-                "promise.register_callback", corr_id, 422, "awaited promise is not external"
+                "promise.register_callback",
+                corr_id,
+                422,
+                "awaited promise is not external",
             )
 
         if awaited_p["state"] != "pending":
@@ -1668,14 +1777,11 @@ class LocalNetwork(Network):
             for pair in declaration:
                 if pair.version is None:
                     continue
-                if (
-                    pair.function != parked.get("function")
-                    or pair.version != parked.get("version")
-                ):
+                if pair.function != parked.get(
+                    "function"
+                ) or pair.version != parked.get("version"):
                     continue
-                expected = (
-                    f"nats://{versioned_worker_subject(group, pair.version)}"
-                )
+                expected = f"nats://{versioned_worker_subject(group, pair.version)}"
                 if parked.get("subject") != expected:
                     continue
                 if len(matched) >= MAX_WORKER_DECLARATION_PAIRS:
@@ -1883,9 +1989,7 @@ class LocalNetwork(Network):
         if external_wait_id:
             intervention["externalWaitId"] = external_wait_id
         record["intervention"] = intervention
-        record["interventions"] = [
-            *(record.get("interventions") or []), intervention
-        ]
+        record["interventions"] = [*(record.get("interventions") or []), intervention]
         record["blockingActionId"] = action_id
 
     def _sync_intervention_history(
@@ -1908,9 +2012,7 @@ class LocalNetwork(Network):
             history.append(current)
         record["interventions"] = history
 
-    def _settle_root_for_compensation(
-        self, record: dict[str, Any], now: int
-    ) -> None:
+    def _settle_root_for_compensation(self, record: dict[str, Any], now: int) -> None:
         if record.get("outcome") in ("completed", "compensation_failed"):
             root = self._promises.get(record["id"])
             if root is not None and root["state"] == "pending":
@@ -1962,16 +2064,10 @@ class LocalNetwork(Network):
             None,
         )
         in_progress = next(
-            (
-                action
-                for action in actions
-                if action.get("state") == "in_progress"
-            ),
+            (action for action in actions if action.get("state") == "in_progress"),
             None,
         )
-        any_report = any(
-            action.get("state") != "not_started" for action in actions
-        )
+        any_report = any(action.get("state") != "not_started" for action in actions)
         all_completed = bool(actions) and all(
             action.get("state") == "completed" for action in actions
         )
@@ -2328,9 +2424,7 @@ class LocalNetwork(Network):
                         200,
                         {
                             "compensation": self._compensation_clone(stored),
-                            "promise": self._promise_to_wire(
-                                self._promises[run_id]
-                            ),
+                            "promise": self._promise_to_wire(self._promises[run_id]),
                         },
                     )
             elif (
@@ -2382,9 +2476,7 @@ class LocalNetwork(Network):
                 wait_id if isinstance(wait_id, str) and wait_id else None
             )
             action["waitReason"] = (
-                wait_reason
-                if isinstance(wait_reason, str) and wait_reason
-                else None
+                wait_reason if isinstance(wait_reason, str) and wait_reason else None
             )
             record["blockingActionId"] = action_id
             record["externalWaitId"] = action["externalWaitId"]
@@ -2528,9 +2620,7 @@ class LocalNetwork(Network):
                     200,
                     {
                         "compensation": self._compensation_clone(stored),
-                        "promise": self._promise_to_wire(
-                            self._promises[run_id]
-                        ),
+                        "promise": self._promise_to_wire(self._promises[run_id]),
                     },
                 )
             return self._compensation_error_response(
@@ -2556,9 +2646,7 @@ class LocalNetwork(Network):
         now = self._clock.now_ms()
         record = self._compensation_clone(stored)
         target = next(
-            entry
-            for entry in record["actions"]
-            if entry.get("actionId") == action_id
+            entry for entry in record["actions"] if entry.get("actionId") == action_id
         )
         if target.get("state") == "not_started":
             target["state"] = "in_progress"
@@ -2746,10 +2834,7 @@ class LocalNetwork(Network):
                     "compensation is terminal",
                     stored,
                 )
-            if (
-                label_outcome is not None
-                and label_outcome != effective_outcome
-            ) or (
+            if (label_outcome is not None and label_outcome != effective_outcome) or (
                 raw_outcome is not None and raw_outcome != effective_outcome
             ):
                 return self._compensation_error_response(
@@ -2937,9 +3022,7 @@ class LocalNetwork(Network):
                 }
         else:
             reason = {
-                "kind": "terminal"
-                if root["state"] != "pending"
-                else "unknown",
+                "kind": "terminal" if root["state"] != "pending" else "unknown",
                 "action": "none" if root["state"] != "pending" else "inspect_run",
                 "authority": "authoritative"
                 if root["state"] != "pending"
@@ -2958,9 +3041,7 @@ class LocalNetwork(Network):
             )
             if blocking_action is not None:
                 reason["childId"] = blocking_action.get("targetChildId")
-                reason["function"] = blocking_action.get(
-                    "compensationChildId"
-                )
+                reason["function"] = blocking_action.get("compensationChildId")
         response_data: dict[str, Any] = {
             "root": {
                 "id": run_id,
@@ -2985,7 +3066,6 @@ class LocalNetwork(Network):
         if record is not None:
             response_data["compensation"] = self._compensation_clone(record)
         return _make_response(kind, corr_id, 200, response_data)
-
 
     _dispatch: dict[str, Any] = {
         "engine.info": _handle_engine_info,

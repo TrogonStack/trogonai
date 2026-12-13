@@ -118,9 +118,7 @@ def _coerce_protection(
     raise TypeError("payload_protection must be a PayloadProtection or mapping")
 
 
-def _codec_for(
-    origin: str, protection: PayloadProtection | None
-) -> Codec:
+def _codec_for(origin: str, protection: PayloadProtection | None) -> Codec:
     if protection is None:
         return JsonCodec()
     return ProtectedCodec(origin, protection)
@@ -155,9 +153,7 @@ def _resolve_start_reference(
     if reference_version is not None:
         reference_version = normalize_function_version(reference_version)
         if requested is not None and requested != reference_version:
-            raise ValueError(
-                "version option conflicts with the name@version reference"
-            )
+            raise ValueError("version option conflicts with the name@version reference")
         requested = reference_version
     return name, requested
 
@@ -261,9 +257,7 @@ class Handle:
                 or not math.isfinite(timeout)
                 or timeout < 0
             ):
-                raise ValueError(
-                    "result timeout must be a finite non-negative number"
-                )
+                raise ValueError("result timeout must be a finite non-negative number")
             return await self._result_wait_deadline(float(timeout))
         return await self._result_wait()
 
@@ -332,9 +326,7 @@ class Handle:
                     raise exc
                 if not tasks:
                     break
-            raise ResultWaitTimeoutError(
-                self._promise_id, timeout, errors.first
-            )
+            raise ResultWaitTimeoutError(self._promise_id, timeout, errors.first)
         finally:
             for task in (listener_task, poll_task):
                 if not task.done():
@@ -360,8 +352,10 @@ class Handle:
         from durable_nats_sdk.connect_network import ConnectNetwork as _Connect
         from durable_nats_sdk.network import LazyNatsNetwork as _LazyNats
         from durable_nats_sdk.network import NatsNetwork as _Nats
+
         _nats_backed = isinstance(network, (_Nats, _LazyNats)) or (
-            isinstance(network, _Connect) and isinstance(network._inner, (_Nats, _LazyNats))
+            isinstance(network, _Connect)
+            and isinstance(network._inner, (_Nats, _LazyNats))
         )
         address = f"nats://{inbox}" if _nats_backed else inbox
 
@@ -484,9 +478,7 @@ def _decode_promise_result(promise: DurablePromise, codec: Codec) -> Any:
         )
         if promise.state == "rejected" and is_interrupted(promise):
             raise _InterruptedResultError(promise.id)
-        raise ValueError(
-            f"promise rejected: {protected_failure_summary(reason)}"
-        )
+        raise ValueError(f"promise rejected: {protected_failure_summary(reason)}")
     if promise.state == "rejected" and is_interrupted(promise):
         raise _InterruptedResultError(promise.id)
     reason = decode_with_context(
@@ -644,7 +636,11 @@ class Promises:
         )
         await self._network.send(env)
 
-    def handle(self, promise_id: str, reregister_interval: float = _LISTENER_REREGISTER_INTERVAL) -> Handle:
+    def handle(
+        self,
+        promise_id: str,
+        reregister_interval: float = _LISTENER_REREGISTER_INTERVAL,
+    ) -> Handle:
         """Return a `Handle` for polling/pushing an existing promise.
 
         Parameters

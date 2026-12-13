@@ -224,9 +224,7 @@ def _payload_too_large_failure(
     """Build the small terminal failure a worker settles instead of a value."""
     payload = {
         "code": PAYLOAD_TOO_LARGE_CODE,
-        "message": (
-            f"{error.operation} exceeded the {error.limit_kind} payload limit"
-        ),
+        "message": (f"{error.operation} exceeded the {error.limit_kind} payload limit"),
         "operation": error.operation,
         "size": error.size,
         "limit": error.limit,
@@ -358,6 +356,7 @@ class _TransportOutage:
             f"{name}:{self.failures[name]}" for name in sorted(self.failures)
         )
         return f"duration_ms={duration_ms} failures={counts or 'none'}"
+
 
 PYTHON_WORKER_VERSION = PYTHON_SDK_VERSION
 PYTHON_WORKER_REQUIRED_CAPABILITIES: frozenset[str] = frozenset()
@@ -591,7 +590,9 @@ class Worker:
         ):
             raise ValueError("cleanup_timeout must be a finite non-negative number")
         self._cleanup_timeout = float(cleanup_timeout)
-        self._admission = asyncio.Semaphore(max_concurrency) if max_concurrency else None
+        self._admission = (
+            asyncio.Semaphore(max_concurrency) if max_concurrency else None
+        )
         self._failed_attempts = FailedAttempts()
         self._dependencies: dict[str, Any] = dependencies or {}
         self._required_capabilities = frozenset(required_capabilities or ())
@@ -789,9 +790,7 @@ class Worker:
     def _note_delivery_down(self, reason: str) -> None:
         if self._delivery_outage is not None:
             return
-        self._delivery_outage = _TransportOutage(
-            self._clock(), "subscribe", reason
-        )
+        self._delivery_outage = _TransportOutage(self._clock(), "subscribe", reason)
         logger.warning(
             "worker: delivery transport unavailable operation=subscribe "
             "reason=%s next=resubscribe with bounded backoff",
@@ -920,12 +919,12 @@ class Worker:
                 self._record_request_success()
             else:
                 self._record_request_failure(
-                    error if error is not None else EngineUnavailableError("probe failed"),
+                    error
+                    if error is not None
+                    else EngineUnavailableError("probe failed"),
                     operation="engine.info",
                 )
-            self._next_probe_at = now + _probe_delay(
-                _READINESS_PROBE_INTERVAL_SECS
-            )
+            self._next_probe_at = now + _probe_delay(_READINESS_PROBE_INTERVAL_SECS)
 
     def retry_attempt(self, task_id: str) -> int:
         """Return application failures charged to `task_id`.
@@ -943,9 +942,7 @@ class Worker:
         """Return where the task's application retry count is accounted."""
         return self._retry_scopes.get(task_id, "worker-local")
 
-    def _remember_retry_scope(
-        self, task_id: str, scope: RetryAttemptScope
-    ) -> None:
+    def _remember_retry_scope(self, task_id: str, scope: RetryAttemptScope) -> None:
         self._retry_scopes.pop(task_id, None)
         self._retry_scopes[task_id] = scope
         if len(self._retry_scopes) > _RETRY_SCOPE_CAPACITY:
@@ -969,9 +966,7 @@ class Worker:
         info = self._engine_info
         if info is None:
             try:
-                discovery_network = getattr(
-                    self._network, "unobserved", self._network
-                )
+                discovery_network = getattr(self._network, "unobserved", self._network)
                 info = await discover_engine(discovery_network)
             except Exception:
                 self._retry_accounting_available = False
@@ -986,8 +981,7 @@ class Worker:
     ) -> tuple[int, RetryAttemptScope]:
         """Read the retry count and scope for one acquired task."""
         envelope_present = (
-            task.get("attemptCount") is not None
-            or task.get("policyId") is not None
+            task.get("attemptCount") is not None or task.get("policyId") is not None
         )
         if envelope_present:
             self._retry_accounting_available = True
@@ -1041,7 +1035,9 @@ class Worker:
         if self._registration_closed:
             raise RuntimeError("functions must be registered before worker start")
         if name.startswith(RESERVED_PREFIX):
-            raise ValueError(f"function name must not start with {RESERVED_PREFIX!r}: {name!r}")
+            raise ValueError(
+                f"function name must not start with {RESERVED_PREFIX!r}: {name!r}"
+            )
         version_key = normalize_function_version(version)
         ref = (name, version_key)
         if idempotent:
@@ -1075,11 +1071,7 @@ class Worker:
             (spec.subject, spec.queue_group): spec
             for spec in self._subscription_specs()
         }
-        return tuple(
-            specs[key]
-            for key in self._subscriptions
-            if key in specs
-        )
+        return tuple(specs[key] for key in self._subscriptions if key in specs)
 
     def _has_legacy_registration(self) -> bool:
         return any(None in versions for versions in self._registry.values())
@@ -1141,9 +1133,7 @@ class Worker:
             return fn, (name, "1")
         return None, (name, None)
 
-    def _lookup_versioned(
-        self, name: str, version: str
-    ) -> Callable[..., Any] | None:
+    def _lookup_versioned(self, name: str, version: str) -> Callable[..., Any] | None:
         versions = self._registry.get(name)
         if versions is None:
             return None
@@ -1253,10 +1243,10 @@ class Worker:
                             spec.queue_group,
                             self._pid,
                         )
-                        subscriptions[(spec.subject, spec.queue_group)] = (
-                            await self._network.subscribe(
-                                spec.subject, queue_group=spec.queue_group
-                            )
+                        subscriptions[
+                            (spec.subject, spec.queue_group)
+                        ] = await self._network.subscribe(
+                            spec.subject, queue_group=spec.queue_group
                         )
                 except Exception as exc:
                     for subscription in subscriptions.values():
@@ -1374,14 +1364,10 @@ class Worker:
                     self._closed_reason = WorkerClosedReason.STOPPED
                 self._close_event_dispatcher()
 
-    async def _consume_subscription(
-        self, subscription: Any, generation: int
-    ) -> None:
+    async def _consume_subscription(self, subscription: Any, generation: int) -> None:
         try:
             async for msg in subscription.messages:
-                task = asyncio.create_task(
-                    self._run_admitted(msg.data, generation)
-                )
+                task = asyncio.create_task(self._run_admitted(msg.data, generation))
                 self._active_tasks.add(task)
                 task.add_done_callback(self._on_active_task_done)
         except asyncio.CancelledError:
@@ -1402,9 +1388,7 @@ class Worker:
             {"group": self._group, "declaration": declaration},
         )
         try:
-            announce_network = getattr(
-                self._network, "unobserved", self._network
-            )
+            announce_network = getattr(self._network, "unobserved", self._network)
             await announce_network.send(env)
             logger.debug("worker: announced group=%s", self._group)
         except Exception as exc:
@@ -1424,8 +1408,7 @@ class Worker:
             oldest = next(iter(self._version_mismatch_logged))
             self._version_mismatch_logged.pop(oldest, None)
         logger.debug(
-            "worker: task is not for this worker's declaration "
-            "task_id=%s version=%d",
+            "worker: task is not for this worker's declaration task_id=%s version=%d",
             delivery.task_id,
             delivery.version,
         )
@@ -1654,7 +1637,9 @@ class Worker:
         finally:
             self._queued_tasks.discard(current)
 
-    async def _run_admitted_handler(self, raw: bytes, stop_event: asyncio.Event) -> None:
+    async def _run_admitted_handler(
+        self, raw: bytes, stop_event: asyncio.Event
+    ) -> None:
         if not self._running:
             return
         self._running_handlers += 1
@@ -1692,12 +1677,16 @@ class Worker:
         delivery = TaskDelivery(task_id, task_version)
         if delivery in self._held_deliveries:
             logger.debug(
-                "worker: duplicate delivery dropped task_id=%s version=%d", task_id, task_version
+                "worker: duplicate delivery dropped task_id=%s version=%d",
+                task_id,
+                task_version,
             )
             return
         self._held_deliveries.add(delivery)
 
-        logger.info("worker: received execute task_id=%s version=%d", task_id, task_version)
+        logger.info(
+            "worker: received execute task_id=%s version=%d", task_id, task_version
+        )
 
         try:
             await self._execute_task(task_id, task_version, stop_event=stop_event)
@@ -1773,9 +1762,7 @@ class Worker:
     async def _await_cleanup_hook(self, hook: Any) -> Any:
         task = asyncio.create_task(self._invoke_cleanup_hook(hook))
         try:
-            done, _ = await asyncio.wait(
-                {task}, timeout=self._cleanup_timeout
-            )
+            done, _ = await asyncio.wait({task}, timeout=self._cleanup_timeout)
         except BaseException:
             task.cancel()
             raise
@@ -1958,15 +1945,15 @@ class Worker:
             if e.status == 409:
                 logger.info("worker: task already acquired, task_id=%s", task_id)
             else:
-                logger.error("worker: acquire failed task_id=%s status=%d", task_id, e.status)
+                logger.error(
+                    "worker: acquire failed task_id=%s status=%d", task_id, e.status
+                )
             if e.status in (404, 409):
                 self._failed_attempts.forget(task_id)
             return
         except Exception as exc:
             if is_infrastructure_error(exc):
-                logger.debug(
-                    "worker: acquire failed task_id=%s: %s", task_id, exc
-                )
+                logger.debug("worker: acquire failed task_id=%s: %s", task_id, exc)
                 return
             raise
 
@@ -2014,12 +2001,17 @@ class Worker:
                         e,
                     )
                     await self._release_task(
-                        task_id, acquired_version, ownership_lost=ownership_lost, run=run
+                        task_id,
+                        acquired_version,
+                        ownership_lost=ownership_lost,
+                        run=run,
                     )
                     return
                 if not isinstance(e, ServerError):
                     raise
-                logger.error("worker: promise.get failed task_id=%s status=%d", task_id, e.status)
+                logger.error(
+                    "worker: promise.get failed task_id=%s status=%d", task_id, e.status
+                )
                 return
 
             promise_data = promise_resp.data.get("promise", promise_resp.data)
@@ -2054,7 +2046,9 @@ class Worker:
                 )
                 return
             except Exception:
-                logger.exception("worker: failed to decode param for task_id=%s", task_id)
+                logger.exception(
+                    "worker: failed to decode param for task_id=%s", task_id
+                )
                 await self._fulfill_reject(
                     task_id,
                     acquired_version,
@@ -2138,7 +2132,10 @@ class Worker:
                         error=exc,
                     )
                     await self._release_task(
-                        task_id, acquired_version, ownership_lost=ownership_lost, run=run
+                        task_id,
+                        acquired_version,
+                        ownership_lost=ownership_lost,
+                        run=run,
                     )
                     return
                 if pending_marker is not None:
@@ -2151,7 +2148,11 @@ class Worker:
                         run=run,
                     ):
                         await self._close_marker(pending_marker)
-                    logger.error("worker: effect interrupted task_id=%s marker=%s", task_id, pending_marker)
+                    logger.error(
+                        "worker: effect interrupted task_id=%s marker=%s",
+                        task_id,
+                        pending_marker,
+                    )
                     return
             await self._execute_attempt(
                 task_id,
@@ -2193,7 +2194,9 @@ class Worker:
             except Exception as e:
                 if is_ambiguous_reply(e):
                     raise
-                raise StoreUnavailableError(f"in-flight probe failed at {marker_id}: {e}") from e
+                raise StoreUnavailableError(
+                    f"in-flight probe failed at {marker_id}: {e}"
+                ) from e
             if marker is None:
                 return n, last_pending
             last_pending = marker_id if marker.is_pending else None
@@ -2206,7 +2209,7 @@ class Worker:
                 self._network,
                 self._codec,
                 marker_id,
-            NO_VALUE,
+                NO_VALUE,
                 tags={MARKER_TAG: INFLIGHT_MARKER},
                 never_expires=True,
             )
@@ -2215,7 +2218,9 @@ class Worker:
                 raise
             if is_ambiguous_reply(e):
                 raise
-            raise StoreUnavailableError(f"in-flight marker write failed at {marker_id}: {e}") from e
+            raise StoreUnavailableError(
+                f"in-flight marker write failed at {marker_id}: {e}"
+            ) from e
         return marker_id
 
     async def _close_marker(self, marker_id: str | None) -> None:
@@ -2387,8 +2392,7 @@ class Worker:
             await self._close_marker(marker_id)
             return
         if engine.compensation_open or (
-            isinstance(result, CompensationRunResult)
-            and result.record.outcome is None
+            isinstance(result, CompensationRunResult) and result.record.outcome is None
         ):
             await self._end_open_compensation_attempt(task_id, marker_id, run)
             return
@@ -2539,8 +2543,7 @@ class Worker:
             return
         if getattr(self._codec, "protected", False):
             logger.warning(
-                "worker: function raised, retrying in %.2fs "
-                "task_id=%s attempt=%d",
+                "worker: function raised, retrying in %.2fs task_id=%s attempt=%d",
                 delay,
                 task_id,
                 attempt,
@@ -2592,9 +2595,7 @@ class Worker:
                 promise_id=task_id,
                 field="value",
             )
-            logger.error(
-                "worker: retry policy mismatch, rejecting task_id=%s", task_id
-            )
+            logger.error("worker: retry policy mismatch, rejecting task_id=%s", task_id)
         else:
             encoded = self._codec.encode(payload)
             value = encoded.model_copy(
@@ -2802,7 +2803,10 @@ class Worker:
             if not isinstance(e, ServerError):
                 raise
             logger.error(
-                "worker: task.fulfill refused task_id=%s state=%s status=%d", task_id, settle.state, e.status
+                "worker: task.fulfill refused task_id=%s state=%s status=%d",
+                task_id,
+                settle.state,
+                e.status,
             )
             self._failed_attempts.forget(task_id)
             return False
@@ -2902,7 +2906,9 @@ async def _heartbeat_loop(
                 except TimeoutError:
                     pass
                 if ownership_lost.is_set():
-                    logger.debug("heartbeat stopped, ownership lost task_id=%s", task_id)
+                    logger.debug(
+                        "heartbeat stopped, ownership lost task_id=%s", task_id
+                    )
                     break
             env = _make_envelope(
                 "task.heartbeat",
