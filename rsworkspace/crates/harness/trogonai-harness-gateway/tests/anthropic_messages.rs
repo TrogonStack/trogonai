@@ -431,6 +431,68 @@ fn saved_thinking_goes_back_with_its_signature_and_the_result_in_one_user_messag
     );
 }
 
+/// A tool turn from a model that writes its note before a call as a
+/// progress-update `thinking` block rather than text (Claude Opus 5.5, Claude
+/// Fable 5.1): a reasoning block left empty, then the note in a block of its
+/// own with its own signature, then the call, and no text block at all.
+fn progress_update_turn_wire() -> String {
+    let mut events = vec![
+        message_start(),
+        json!({"type": "content_block_start", "index": 0,
+               "content_block": {"type": "thinking", "thinking": "", "signature": ""}}),
+        json!({"type": "content_block_delta", "index": 0,
+               "delta": {"type": "signature_delta", "signature": "sig-reasoning"}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "content_block_start", "index": 1,
+               "content_block": {"type": "thinking", "thinking": "", "signature": ""}}),
+        json!({"type": "content_block_delta", "index": 1,
+               "delta": {"type": "thinking_delta", "thinking": "The config is in the root; reading it next."}}),
+        json!({"type": "content_block_delta", "index": 1,
+               "delta": {"type": "signature_delta", "signature": "sig-update"}}),
+        json!({"type": "content_block_stop", "index": 1}),
+        json!({"type": "content_block_start", "index": 2,
+               "content_block": {"type": "tool_use", "id": "toolu_01", "name": "read_file",
+                                 "input": {}}}),
+        json!({"type": "content_block_delta", "index": 2,
+               "delta": {"type": "input_json_delta", "partial_json": "{\"path\":\"app.toml\"}"}}),
+        json!({"type": "content_block_stop", "index": 2}),
+    ];
+    events.extend(stop("tool_use"));
+    sse(&events)
+}
+
+#[test]
+fn a_progress_update_written_as_thinking_streams_as_reasoning_and_goes_back_unchanged() {
+    let spec = spec();
+    let script = Script::default()
+        .answering(200, progress_update_turn_wire())
+        .answering(200, text_turn_wire("debug is on"));
+    let first = run(&spec, &script, request(opening()));
+    let completion = first.outcome.expect("first turn");
+
+    assert_eq!(
+        first.events[0],
+        StreamEvent::Reasoning("The config is in the root; reading it next.".to_owned()),
+        "the note shows wherever reasoning shows, and the empty block shows nothing"
+    );
+    assert_eq!(completion.content, None, "the note is not the answer");
+    assert_eq!(completion.tool_calls.len(), 1);
+
+    let mut history = after_tool_turn(&spec, &completion);
+    history.push(Message::user("and then summarise it"));
+    run(&spec, &script, request(history)).outcome.expect("second turn");
+    assert_eq!(
+        script.bodies()[1]["messages"][1]["content"],
+        json!([
+            {"type": "thinking", "thinking": "", "signature": "sig-reasoning"},
+            {"type": "thinking", "thinking": "The config is in the root; reading it next.",
+             "signature": "sig-update"},
+            {"type": "tool_use", "id": "toolu_01", "name": "read_file",
+             "input": {"path": "app.toml"}},
+        ])
+    );
+}
+
 #[test]
 fn a_refused_thinking_block_is_retried_once_with_no_thinking_at_all() {
     let spec = spec();
