@@ -119,6 +119,23 @@ Typed refusals include `CompensationOpenError`,
 `CompensationLeaseHolderMismatchError`, and
 `InvalidCompensationPlanError`.
 
+## Protected origins
+
+Compensation runs in a protected origin. Action children carry only the
+allowlisted compensation tags, and the original failure is sealed as a
+failure object. A caller-supplied raw Value is never written through. Action
+ids, evidence reported to the engine, and resolution evidence remain clear
+operator metadata in every origin.
+
+An action that cannot classify its effect is written as a rejected Value with
+`workflow:error` set to `application`. Its authenticated failure object has
+`detail.compensationOutcome` equal to `unknown` and optional
+`detail.evidence`. The `workflow:compensation-outcome` and
+`workflow:compensation-evidence` Value headers are not used in a protected
+origin. A reader decides `unknown` only after authenticating and decoding the
+failure; a marker with invalid evidence is still unknown without evidence.
+Every other rejected Value is a failed action.
+
 The local backend implements the same record and lease rules for tests. See
 [samples/booking-compensation.ts](samples/booking-compensation.ts) for a
 runnable booking example.

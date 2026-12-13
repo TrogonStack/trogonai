@@ -103,6 +103,8 @@ import {
   CompensationActionUnknownError,
   CompensationNamespace,
   compensationChildId,
+  compensationUnknownFailure,
+  compensationUnknownFromFailure,
   compensationUnknownEvidence,
   compensationUnknownValue,
   compensationRunResult,
@@ -1453,8 +1455,29 @@ async function executeLocalChild(
   const retryPolicy: RetryPolicy = registered?.retry ?? new Never();
 
   let childArgs = effect.args;
+  if (opts.codec.protected === true) {
+    if (effect.createReq.param === undefined) {
+      throw new UnsupportedEnvelope({
+        reason: "invalid_value",
+        origin: opts.codec.origin,
+        field: "param",
+        promiseId: childId,
+      });
+    }
+    const decoded = await decodeStoredValueAsync(
+      opts.codec,
+      effect.createReq.param,
+      childId,
+      "param",
+    );
+    childArgs = Array.isArray(decoded)
+      ? decoded
+      : decoded === undefined
+        ? []
+        : [decoded];
+  }
   try {
-    childArgs = validateWorkflowInput(effect.fnName, registered?.validate, effect.args);
+    childArgs = validateWorkflowInput(effect.fnName, registered?.validate, childArgs);
   } catch (error) {
     if (!(error instanceof WorkflowInputValidationError)) throw error;
     await settleChildPromise(
@@ -1512,7 +1535,23 @@ async function executeLocalChild(
         result = await Promise.resolve((fn as RegularFn)(childCtx, ...childArgs));
       }
 
-      await settleChildPromise(childId, "resolved", result, opts, cache);
+      const settled = await settleChildPromise(
+        childId,
+        "resolved",
+        result,
+        opts,
+        cache,
+      );
+      if (opts.codec.protected === true && settled !== undefined) {
+        const decoded = await decodeStoredValueAsync(
+          opts.codec,
+          settled.value,
+          settled.id,
+          "value",
+          { outcome: "resolved" },
+        );
+        return { type: "done", value: decoded };
+      }
       return { type: "done", value: result };
     } catch (err) {
       if (isUnrecognizedReply(err)) throw err;
@@ -1601,6 +1640,7 @@ function assertSameCall(
   createReq: PromiseCreateData,
   codec?: Codec,
 ): void {
+  codec?.validateTags?.(stored.tags);
   const expected = identityOf(stored.tags);
   const found = identityOf(createReq.tags);
   if (identitiesConflict(expected, found)) {
@@ -1729,7 +1769,7 @@ async function settleChildPromise(
   opts: CoroutineOptions,
   cache: Map<string, DurablePromise>,
   encodedOverride?: Value,
-): Promise<void> {
+): Promise<DurablePromise | undefined> {
   const encoded: Value = encodedOverride ?? (state === "resolved"
     ? await encodeWithCodec(opts.codec, value, {
         promiseId: id,
@@ -1760,11 +1800,14 @@ async function settleChildPromise(
     const settled = resp.data?.promise;
     if (settled) {
       const previous = cache.get(id);
-      cache.set(id, { ...settled, tags: { ...previous?.tags, ...settled.tags } });
+      const merged = { ...settled, tags: { ...previous?.tags, ...settled.tags } };
+      cache.set(id, merged);
+      return merged;
     }
+    return undefined;
   } catch (err) {
     // A conflict can mean another attempt already settled this child.
-    if (isLeaseConflict(err)) return;
+    if (isLeaseConflict(err)) return cache.get(id);
     throw err;
   }
 }
@@ -1842,6 +1885,7 @@ async function decodePromiseValue(
 ): Promise<unknown> {
   if (opts.preloaded?.has(p.id)) return opts.preloaded.get(p.id);
   if (isEmptyValue(p.value) && p.state === "resolved") return undefined;
+  opts.codec.validateTags?.(p.tags);
   return decodeStoredValueAsync(opts.codec, p.value, p.id, "value", {
     outcome: p.state === "resolved" ? "resolved" : "rejected",
   });
@@ -2133,21 +2177,42 @@ interface ActionExecutionSuspended {
 
 type ActionExecution = ActionExecutionOutcome | ActionExecutionSuspended;
 
-function settledActionOutcome(
+async function settledActionOutcome(
   child: DurablePromise,
   action: CompensationAction,
   definition: CompensationActionDefinition,
-): ActionExecutionOutcome {
-  const unknown = isInterruptedValue(child.value) ||
-    isCompensationUnknownValue(child.value);
+  opts: CoroutineOptions,
+): Promise<ActionExecutionOutcome> {
+  let unknown = false;
+  let markerEvidence: string | undefined;
+  if (child.state !== "resolved") {
+    if (opts.codec.protected === true) {
+      if (
+        !isEmptyValue(child.value) &&
+        !isLifecycleSettlement(child.state, child.value)
+      ) {
+        opts.codec.validateTags?.(child.tags);
+        const decoded = await decodeStoredValueAsync(
+          opts.codec,
+          child.value,
+          child.id,
+          "value",
+          { outcome: "rejected" },
+        );
+        const marker = compensationUnknownFromFailure(decoded);
+        unknown = marker.unknown;
+        markerEvidence = marker.evidence;
+      }
+    } else {
+      unknown = isCompensationUnknownValue(child.value);
+      markerEvidence = compensationUnknownEvidence(child.value);
+    }
+  }
   const outcome: CompensationActionOutcome =
     child.state === "resolved" ? "completed" : unknown ? "unknown" : "failed";
-  const evidence =
-    outcome === "unknown"
-      ? compensationUnknownEvidence(child.value) ??
-        evidenceFor(definition, outcome, undefined, undefined) ??
-        "effect outcome is unknown"
-      : evidenceFor(definition, outcome, undefined, undefined);
+  const evidence = outcome === "unknown"
+    ? markerEvidence
+    : evidenceFor(definition, outcome, undefined, undefined);
   return {
     type: "outcome",
     actionId: action.actionId,
@@ -2220,7 +2285,7 @@ async function executeCompensationAction(
     child = await sendPromiseCreate(createReq, opts);
   }
   if (child.state !== "pending") {
-    return settledActionOutcome(child, action, definition);
+    return await settledActionOutcome(child, action, definition, opts);
   }
 
   const registered = opts.registry.get(fnName);
@@ -2232,13 +2297,27 @@ async function executeCompensationAction(
       interruptedValue(),
       opts,
     );
-    return settledActionOutcome(settled, action, definition);
+    return await settledActionOutcome(settled, action, definition, opts);
   }
 
   const retry = definition.retry ?? registered?.retry ?? new Never();
   const fn = (registered?.fn ?? definition.run) as (
     ...args: unknown[]
   ) => unknown;
+  let invocationArgs = args;
+  if (opts.codec.protected === true) {
+    const decoded = await decodeStoredValueAsync(
+      opts.codec,
+      child.param,
+      child.id,
+      "param",
+    );
+    invocationArgs = Array.isArray(decoded)
+      ? decoded
+      : decoded === undefined
+        ? []
+        : [decoded];
+  }
 
   let attempt = 0;
   while (true) {
@@ -2259,13 +2338,13 @@ async function executeCompensationAction(
         failureValue,
         opts,
       );
-      return settledActionOutcome(settled, action, definition);
+      return await settledActionOutcome(settled, action, definition, opts);
     }
     if (delay > 0) await sleep(delay);
 
-    let inputArgs = args;
+    let inputArgs = invocationArgs;
     try {
-      inputArgs = validateWorkflowInput(fnName, registered?.validate, args);
+      inputArgs = validateWorkflowInput(fnName, registered?.validate, invocationArgs);
     } catch (error) {
       if (!(error instanceof WorkflowInputValidationError)) throw error;
       const failureValue = await encodeFailureWithCodec(
@@ -2280,7 +2359,7 @@ async function executeCompensationAction(
         failureValue,
         opts,
       );
-      return settledActionOutcome(settled, action, definition);
+      return await settledActionOutcome(settled, action, definition, opts);
     }
 
     try {
@@ -2340,26 +2419,30 @@ async function executeCompensationAction(
         encodedValue,
         opts,
       );
-      return settledActionOutcome(settled, action, definition);
+      return await settledActionOutcome(settled, action, definition, opts);
     } catch (error) {
       if (error instanceof CompensationActionUnknownError) {
         const evidence = error.evidence ??
           (typeof definition.evidence === "string"
             ? definition.evidence
             : undefined);
-        const failureValue = await encodeFailureWithCodec(
-          opts.codec,
-          error,
-          { promiseId: child.id, field: "value", errorKind: "application" },
-          () => compensationUnknownValue(evidence),
-        );
+        const failureValue = isProtectedCodec(opts.codec)
+          ? await opts.codec.encodeFailure(
+              compensationUnknownFailure(error.message, evidence),
+              {
+                promiseId: child.id,
+                field: "value",
+                errorKind: "application",
+              },
+            )
+          : compensationUnknownValue(evidence);
         const settled = await settleCompensationChild(
           child.id,
           "rejected",
           failureValue,
           opts,
         );
-        return settledActionOutcome(settled, action, definition);
+        return await settledActionOutcome(settled, action, definition, opts);
       }
       if (
         isUnrecognizedReply(error) ||
@@ -2386,7 +2469,7 @@ async function executeCompensationAction(
           failureValue,
           opts,
         );
-        return settledActionOutcome(settled, action, definition);
+        return await settledActionOutcome(settled, action, definition, opts);
       }
       attempt = nextAttempt;
     }

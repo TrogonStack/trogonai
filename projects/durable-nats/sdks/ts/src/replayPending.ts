@@ -19,6 +19,7 @@ import {
   type ReplayReport,
 } from "./replay.js";
 import type { PayloadProtection, PayloadProtectionOptions } from "./protection.js";
+import { ValueDecodeError, isProtectionError } from "./errors.js";
 
 export interface ReplayPendingOptions {
   network: Network;
@@ -108,16 +109,35 @@ export async function replayPending(opts: ReplayPendingOptions): Promise<ReplayP
         truncated = true;
         break scan;
       }
-      const report = await replay({
-        network: opts.network,
-        registry: opts.registry,
-        rootId: promise.id,
-        ...(opts.codec ? { codec: opts.codec } : {}),
-        ...(opts.payloadProtection !== undefined
-          ? { payloadProtection: opts.payloadProtection }
-          : {}),
-        ...(opts.origin !== undefined ? { origin: opts.origin } : {}),
-      });
+      let report: ReplayReport;
+      try {
+        report = await replay({
+          network: opts.network,
+          registry: opts.registry,
+          rootId: promise.id,
+          ...(opts.codec ? { codec: opts.codec } : {}),
+          ...(opts.payloadProtection !== undefined
+            ? { payloadProtection: opts.payloadProtection }
+            : {}),
+          ...(opts.origin !== undefined ? { origin: opts.origin } : {}),
+        });
+      } catch (error) {
+        if (
+          !protectedRun ||
+          !(error instanceof ValueDecodeError || isProtectionError(error))
+        ) {
+          throw error;
+        }
+        report = {
+          rootId: promise.id,
+          fnName: promise.tags["workflow:fn"] ??
+            promise.tags["workflow:invoke"] ??
+            opts.fnName,
+          calls: [],
+          outcome: { type: "corrupt", error },
+          providerCalls: 0,
+        };
+      }
       runs.push(report);
       if (report.outcome.type === "corrupt") counts.corrupt = (counts.corrupt ?? 0) + 1;
       else counts[report.outcome.type]++;

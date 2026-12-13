@@ -169,7 +169,25 @@ export async function replay(opts: ReplayOptions): Promise<ReplayReport> {
   }
 
   const calls: ReplayCall[] = [];
-  const decoded = await decodeStoredValueAsync(codec, root.param, root.id, "param");
+  let decoded: unknown;
+  try {
+    codec.validateTags?.(root.tags);
+    decoded = await decodeStoredValueAsync(codec, root.param, root.id, "param");
+  } catch (err) {
+    if (
+      isProtectedCodec(codec) &&
+      (err instanceof ValueDecodeError || isProtectionError(err))
+    ) {
+      return redactedReplayReport({
+        rootId: opts.rootId,
+        fnName,
+        calls,
+        outcome: { type: "corrupt", error: err },
+        providerCalls,
+      });
+    }
+    throw err;
+  }
   const args = Array.isArray(decoded) ? decoded : decoded === undefined ? [] : [decoded];
 
   const ctx = new Context({
@@ -241,7 +259,16 @@ export async function replay(opts: ReplayOptions): Promise<ReplayReport> {
   }
 
   async function matchesStoredValue(value: unknown): Promise<boolean | undefined> {
-    if (root.state !== "resolved") return undefined;
+    if (root.state === "pending") return undefined;
+    if (isLifecycleSettlement(root.state, root.value)) return undefined;
+    if (root.state !== "resolved") {
+      if (isProtectedCodec(codec) && !isEmptyValue(root.value)) {
+        await decodeStoredValueAsync(codec, root.value, root.id, "value", {
+          outcome: "rejected",
+        });
+      }
+      return undefined;
+    }
     if (isProtectedCodec(codec) && isEmptyValue(root.value)) return undefined;
     const stored = await decodeStoredValueAsync(codec, root.value, root.id, "value", {
       outcome: "resolved",
@@ -250,8 +277,17 @@ export async function replay(opts: ReplayOptions): Promise<ReplayReport> {
   }
 
   async function matchesStoredError(error: unknown): Promise<boolean | undefined> {
-    if (root.state === "pending" || root.state === "resolved") return undefined;
+    if (root.state === "pending") return undefined;
     if (isLifecycleSettlement(root.state, root.value)) return undefined;
+    if (root.state === "resolved") {
+      if (isProtectedCodec(codec) && !isEmptyValue(root.value)) {
+        await decodeStoredValueAsync(codec, root.value, root.id, "value", {
+          outcome: "resolved",
+        });
+      }
+      return undefined;
+    }
+    if (isProtectedCodec(codec) && isEmptyValue(root.value)) return undefined;
     const stored = await storedRejection(codec, root.value, root.id);
     const found = isProtectedCodec(codec)
       ? error instanceof ProtectedFailureError
@@ -338,10 +374,21 @@ function redactedReplayOutcome(outcome: ReplayOutcome): ReplayOutcome {
         matchesStored: outcome.matchesStored,
       };
     case "corrupt":
-      return { type: "corrupt", error: REDACTED_REPLAY_VALUE };
+      return { type: "corrupt", error: redactedCorrupt(outcome.error) };
     default:
       return outcome;
   }
+}
+
+function redactedCorrupt(error: unknown): Record<string, unknown> {
+  if (isProtectionError(error)) {
+    return { type: error.name, reason: error.reason };
+  }
+  if (error instanceof ValueDecodeError) {
+    return { type: error.name, reason: "decode_failed" };
+  }
+  const type = error instanceof Error ? error.name : "Error";
+  return { type, reason: "corrupt" };
 }
 
 /** Keeps typed values in memory while redacting string and JSON output. */

@@ -385,7 +385,10 @@ export class ProtectedCodec implements Codec {
     const resolved = this.context(context, false);
     const { alias, entry } = this.currentKey();
     const extra = this.writeHeaders(context?.headers, resolved, context?.outcome, alias);
-    if (context?.outcome === "rejected" && !hasFailureShape(value)) {
+    // Protected plaintext is canonical JSON, which has no undefined; an absent
+    // result seals as null, matching Client.resolve() and the other SDKs.
+    const logical = value === undefined ? null : value;
+    if (context?.outcome === "rejected" && !hasFailureShape(logical)) {
       throw new UnsupportedEnvelope({
         reason: "invalid_plaintext",
         alias,
@@ -396,7 +399,7 @@ export class ProtectedCodec implements Codec {
     }
     let plaintext: Uint8Array;
     try {
-      plaintext = canonicalEncode(value);
+      plaintext = canonicalEncode(logical);
     } catch {
       throw new UnsupportedEnvelope({
         reason: "invalid_plaintext",
@@ -748,9 +751,7 @@ export async function encodeWithCodec(
   context?: CodecContext,
 ): Promise<Value> {
   if (isProtectedCodec(codec)) {
-    // Protected plaintext is canonical JSON, which has no undefined; an absent
-    // result seals as null, matching Client.resolve() and the other SDKs.
-    return codec.encodeAsync(value === undefined ? null : value, context);
+    return codec.encodeAsync(value, context);
   }
   const encoded = codec.encode(value);
   if (context?.headers !== undefined) {

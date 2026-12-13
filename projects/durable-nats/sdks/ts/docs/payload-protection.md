@@ -87,6 +87,11 @@ envelope version into AES-256-GCM associated data. Signal payloads bind their
 origin, inbox, signal name, message id, and field instead. A repeated signal
 send derives the same synthetic nonce, so the engine can deduplicate it.
 
+Protected local inline and detached children receive the same canonical
+argument values that a remote worker decodes. An inline child result is read
+back from its retained settlement, so live execution and replay return the
+same logical value.
+
 ## Errors and parking
 
 Protection failures are typed:
@@ -112,6 +117,22 @@ Only the contract's routing and lifecycle tags are allowed in a protected
 origin. `workflow:args` must be a keyed fingerprint. Application search tags,
 `workflow:journal`, and arbitrary Value headers are rejected before a write.
 
+Compensation action children may also carry `workflow:compensation` exactly
+`true`, `workflow:compensation-action` as a 1 to 256 byte action id without
+control characters, `workflow:compensation-idempotent` as `true` or `false`,
+and `workflow:compensation-retry` as a JSON object of at most 256 bytes with
+exactly `maxAttempts`, `baseDelayMs`, `maxDelayMs`, `multiplier`, and `jitter`.
+Any other shape or value is rejected with `forbidden_clear_metadata`.
+
+The Value headers `workflow:compensation-outcome` and
+`workflow:compensation-evidence` are forbidden in a protected origin. An
+unknown action outcome is instead a rejected Value with `workflow:error`
+`application` whose authenticated failure object has
+`detail.compensationOutcome` equal to `unknown` and optional
+`detail.evidence`. A reader uses that marker only after authenticating and
+decoding the Value. Evidence is at most 2048 UTF-8 bytes and contains no null
+byte.
+
 Application rejections are encrypted as structured failures with string
 `name` and `message` fields. Resolved values may have any JSON-compatible
 shape. `workflow:error` is the only clear failure classification. A param or
@@ -126,17 +147,30 @@ failure object only. Error messages created from protected failures use only
 
 Protected `schedule.create` fails with `schedule_binding_unsupported` before
 writing because the engine copies one param to occurrences with different
-promise ids. Cancellation reason text and compensation records use clear
-protocol fields outside the protected Value envelope, so those writes are
-refused in a protected origin rather than leaking application data.
+promise ids.
+
+Cancellation code, requester, reason, evidence, acknowledgement, and
+reconciliation evidence are clear operator metadata in every origin, so
+cancellation and reconciliation are allowed in a protected origin.
+Compensation action ids, evidence reported to the engine, and resolution
+evidence are also clear operator metadata. Compensation failure values are
+sealed as failure objects, and a caller-supplied raw Value is never written
+through. Clear origins keep the `workflow:compensation-outcome` and
+`workflow:compensation-evidence` header form.
 
 ## Replay and inspection
 
 `replay` and `replayPending` accept `payloadProtection` and `origin`. Typed
 replay results remain available in process. `JSON.stringify`, `String`, and
 exported reports replace application values, failure text, and child failure
-stacks with a redacted marker. Inspection summaries also redact protected
-Values without decoding them.
+stacks with a redacted marker. A corrupt outcome keeps only the stable error
+type and reason in those forms. Batch replay continues past corrupt runs,
+counts them, and is not safe to deploy when any run is corrupt. Inspection
+summaries also redact protected Values without decoding them.
+
+Restore receipts list aliases used only by `workflow:args` fingerprints with
+the `fingerprint` purpose and no envelope versions or algorithms. Aliases
+used by a Value envelope also carry the `decrypt` purpose.
 
 ## Conformance
 
