@@ -151,18 +151,20 @@ pub async fn start_sources(
     for (source, bindings) in sources {
         let config = GatewayIngressConfig { bindings };
         match source.as_str() {
-            "github" => handles.push(github::start(gateway.clone(), config).await?),
+            "github" => handles.push(Box::pin(github::start(gateway.clone(), config)).await?),
             "slack" => {
                 let identity = AuthorityGatewayIdentity::new(gateway.as_ref().clone());
                 handles.push(
-                    GatewayIngress::new(
-                        gateway.store.clone(),
-                        config,
-                        SlackTranslator::new(slack.clone()),
-                        SlackExecutor,
-                        identity,
+                    Box::pin(
+                        GatewayIngress::new(
+                            gateway.store.clone(),
+                            config,
+                            SlackTranslator::new(slack.clone()),
+                            SlackExecutor,
+                            identity,
+                        )
+                        .start(),
                     )
-                    .start()
                     .await?,
                 );
             }

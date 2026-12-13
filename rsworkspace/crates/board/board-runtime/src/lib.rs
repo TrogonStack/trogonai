@@ -1,3 +1,5 @@
+// Deep futures overflow 2 MiB tokio worker stacks in debug builds (#2541): box them.
+#![cfg_attr(not(test), deny(clippy::large_futures))]
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! Board persistence on a JetStream connection scoped to one tenant account.
 //! Callers authenticate and authorize principals before executing commands.
@@ -544,10 +546,7 @@ impl Store {
         }
         execution = execution.with_headers(trogon_decider_runtime::Headers::from_entries(headers)?);
         let result = Box::pin(execution.execute()).await?;
-        if let Err(error) = self
-            .observe_attachment_imports(board, cmd, result.events.as_slice())
-            .await
-        {
+        if let Err(error) = Box::pin(self.observe_attachment_imports(board, cmd, result.events.as_slice())).await {
             tracing::warn!(%error, "attachment import observation will be retried");
         }
         Ok(result)

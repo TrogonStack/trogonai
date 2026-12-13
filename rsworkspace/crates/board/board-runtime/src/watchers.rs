@@ -80,7 +80,7 @@ struct Registrations {
 
 impl Watchers {
     pub async fn open(store: &Store) -> Result<Self> {
-        Self::with_egress(store, Egress::from_environment()?).await
+        Box::pin(Self::with_egress(store, Egress::from_environment()?)).await
     }
     pub async fn with_egress(store: &Store, egress: Egress) -> Result<Self> {
         let dead_letters = ensure_stream(

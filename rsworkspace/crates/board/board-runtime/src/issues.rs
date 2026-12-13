@@ -1210,7 +1210,7 @@ impl Store {
             !key.is_some_and(|k| k.starts_with("board.form.")),
             IssueError::Invalid("reserved issue idempotency key")
         );
-        self.mutate_issue(board, caller, Request::Create(data), key).await
+        Box::pin(self.mutate_issue(board, caller, Request::Create(data), key)).await
     }
     pub async fn create_assigned_issue(
         &self,
@@ -1224,8 +1224,7 @@ impl Store {
             !key.is_some_and(|k| k.starts_with("board.form.")),
             IssueError::Invalid("reserved issue idempotency key")
         );
-        self.mutate_issue(board, caller, Request::CreateAssigned { data, has_workload }, key)
-            .await
+        Box::pin(self.mutate_issue(board, caller, Request::CreateAssigned { data, has_workload }, key)).await
     }
 
     pub async fn update_issue(
@@ -1290,8 +1289,7 @@ impl Store {
         .await
     }
     async fn mutate_issue(&self, board: &str, caller: &Caller, request: Request, key: Option<&str>) -> Result<Issue> {
-        self.mutate_issue_scoped(board, caller, &OneBoard { board, caller }, request, key)
-            .await
+        Box::pin(self.mutate_issue_scoped(board, caller, &OneBoard { board, caller }, request, key)).await
     }
 
     async fn mutate_issue_scoped(
@@ -1333,7 +1331,7 @@ impl Store {
                         root: cmd.create_id.clone(),
                         deadline_ms: cmd.now.saturating_add(admission::constants::ADMISSION_TIMEOUT_MS),
                     };
-                    self.start_issue_root(board, &attempt).await?;
+                    Box::pin(self.start_issue_root(board, &attempt)).await?;
                     #[cfg(all(test, feature = "test-support"))]
                     if admission::TEST_STOP_AFTER_ROOT.try_with(|_| ()).is_ok() {
                         anyhow::bail!("stopped after root reservation");
@@ -1375,7 +1373,7 @@ impl Store {
             if result.is_err() {
                 self.cancel_issue_root(board, attempt).await?;
             }
-            self.recover_issue_root(board, attempt).await?;
+            Box::pin(self.recover_issue_root(board, attempt)).await?;
         }
         let issue = match result {
             Ok(issue) => issue,
@@ -1431,7 +1429,7 @@ impl Store {
             .values()
             .find(|entry| entry.attempt.root == issue.id && entry.phase == admission::Phase::Created)
         {
-            return self.recover_issue_root(board, &entry.attempt).await;
+            return Box::pin(self.recover_issue_root(board, &entry.attempt)).await;
         }
         self.materialize_issue_conversation(board, issue, false).await
     }

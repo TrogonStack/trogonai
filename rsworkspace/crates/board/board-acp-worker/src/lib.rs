@@ -1,3 +1,5 @@
+// Deep futures overflow 2 MiB tokio worker stacks in debug builds (#2541): box them.
+#![cfg_attr(not(test), deny(clippy::large_futures))]
 //! A Board worker that hands each ready task to an agent over ACP on NATS.
 //!
 //! It claims one task at a time with `ClaimNext`, opens an agent session for

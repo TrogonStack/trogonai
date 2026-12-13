@@ -157,7 +157,7 @@ async fn post(
     let store = &reads.gateway.store;
     let (thread, channel) = match input.re.as_deref() {
         Some(reference) => {
-            let (thread, history) = writes::resolve(reads, caller, reference).await?;
+            let (thread, history) = Box::pin(writes::resolve(reads, caller, reference)).await?;
             let channel = history
                 .state
                 .channel

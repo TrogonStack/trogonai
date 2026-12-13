@@ -1,4 +1,9 @@
+// Deep futures overflow 2 MiB tokio worker stacks in debug builds (#2541): box them.
+#![cfg_attr(not(test), deny(clippy::large_futures))]
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+// The Store futures are boxed (#2541); proving the boxed handler futures `Send`
+// nests deeper than the default limit.
+#![recursion_limit = "256"]
 use axum::response::IntoResponse;
 use board_client::trogonai::board::v1::BoardServiceExt;
 use board_runtime::handles::{MAX_TTL_SECONDS, now};

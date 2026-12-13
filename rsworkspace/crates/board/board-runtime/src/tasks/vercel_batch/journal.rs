@@ -374,7 +374,7 @@ impl TaskQueue<'_> {
                 Err(error) if error.kind() == RawMessageErrorKind::NoMessageFound => break,
                 Err(error) => return Err(error.into()),
             };
-            let advance = match self.recover_batch_record(board, &record).await {
+            let advance = match Box::pin(self.recover_batch_record(board, &record)).await {
                 Ok(advance) => advance,
                 Err(error) if is_permanent_batch_failure(&error) => {
                     tracing::error!(board, subject = %record.subject, sequence = record.sequence, %error, "Skipping invalid batch recovery record");
@@ -410,7 +410,7 @@ impl TaskQueue<'_> {
             .context(InvalidBatchJournalError("missing batch event type"))?
             .as_str();
         if kind == ACCEPTED {
-            self.store.finish_batch(board, record.subject.as_str()).await?;
+            Box::pin(self.store.finish_batch(board, record.subject.as_str())).await?;
         }
         if matches!(kind, RESERVATIONS_STARTED | RESERVATIONS_CANCELLED) {
             let attempt = TaskBatchReservationAttempt::decode_from_slice(&record.payload)

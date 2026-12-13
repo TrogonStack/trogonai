@@ -114,7 +114,7 @@ pub(in crate::vercel_reads) async fn claim(
     let mut revisits = 0;
     loop {
         let (caller, scope) = authenticate_write(&reads, headers.clone()).await?;
-        match queue.scan(&reads, &caller, scope.as_ref()).await? {
+        match Box::pin(queue.scan(&reads, &caller, scope.as_ref())).await? {
             Scan::Claimed(claimed) => return Ok(claimed),
             Scan::Changed if revisits < 4 => {
                 revisits += 1;
@@ -180,7 +180,7 @@ impl Queue {
         let actor = caller.actor();
         let (principal, _) = author_parts(&actor);
         let mut candidates = Vec::new();
-        for thread in visible_candidates(store, board, &channels).await? {
+        for thread in Box::pin(visible_candidates(store, board, &channels)).await? {
             let Some(history) = visible_history(store, board, caller, &thread, head).await? else {
                 continue;
             };
@@ -286,7 +286,7 @@ impl Queue {
                 .read_thread_history_through(board, &writer, &candidate.thread, position)
                 .await
                 .map_err(lookup_error)?;
-            return reply(
+            return Box::pin(reply(
                 reads,
                 (caller, scope),
                 &candidate.thread,
@@ -294,7 +294,7 @@ impl Queue {
                 receipt.lease.as_ref(),
                 Some(self.token.clone()),
                 false,
-            )
+            ))
             .await
             .map(Scan::Claimed);
         }

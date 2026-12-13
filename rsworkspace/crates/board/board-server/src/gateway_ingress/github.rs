@@ -9,13 +9,15 @@ use board_runtime::gateway_ingress::{
 use super::AuthorityGatewayIdentity;
 
 pub(super) async fn start(gateway: Arc<crate::Gateway>, config: GatewayIngressConfig) -> Result<GatewayIngressHandle> {
-    GatewayIngress::new(
-        gateway.store.clone(),
-        config,
-        GitHubTranslator,
-        GitHubCommandExecutor,
-        AuthorityGatewayIdentity::new(gateway.as_ref().clone()),
+    Box::pin(
+        GatewayIngress::new(
+            gateway.store.clone(),
+            config,
+            GitHubTranslator,
+            GitHubCommandExecutor,
+            AuthorityGatewayIdentity::new(gateway.as_ref().clone()),
+        )
+        .start(),
     )
-    .start()
     .await
 }

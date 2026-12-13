@@ -154,7 +154,7 @@ struct BoardFixture {
 }
 
 async fn board() -> BoardFixture {
-    board_with_router(std::convert::identity).await
+    Box::pin(board_with_router(std::convert::identity)).await
 }
 
 async fn board_with_router(wrap: impl FnOnce(axum::Router) -> axum::Router) -> BoardFixture {
@@ -217,17 +217,21 @@ where
     F: FnOnce(Arc<Bridge<async_nats::Client, SystemClock, NatsJetStreamClient>>, Arc<TaskClient>) -> Fut,
     Fut: Future<Output = ()>,
 {
-    let server = JetStreamTestServer::start().await;
+    let server = Box::pin(JetStreamTestServer::start()).await;
     let prefix = AcpPrefix::new(format!("w{}", Ulid::generate().to_string().to_lowercase())).unwrap();
     let js = server.jetstream().await;
     // The streams acp-host provisions; the global methods stay request/reply.
     let streams = [AcpStream::Commands, AcpStream::Responses, AcpStream::ClientOps];
-    provision_selected_streams(&NatsJetStreamClient::new(js.clone()), &prefix, streams)
-        .await
-        .unwrap();
+    Box::pin(provision_selected_streams(
+        &NatsJetStreamClient::new(js.clone()),
+        &prefix,
+        streams,
+    ))
+    .await
+    .unwrap();
     let local = tokio::task::LocalSet::new();
     local
-        .run_until(async {
+        .run_until(Box::pin(async {
             let agent = FakeAgent {
                 nats: server.client().await,
                 prefix: prefix.clone(),
@@ -250,10 +254,10 @@ where
             let client_task =
                 tokio::task::spawn_local(acp_nats::client::run(nats.clone(), client.clone(), bridge.clone()));
             initialize(&bridge).await;
-            body(bridge, client).await;
+            Box::pin(body(bridge, client)).await;
             client_task.abort();
             serving.abort();
-        })
+        }))
         .await;
 }
 
@@ -346,7 +350,7 @@ async fn worker_loss_after_first_result_write_leaves_one_answer_after_expiry() {
     // here kills the worker before it can send any follow-up command.
     let (signal, committed) = tokio::sync::oneshot::channel();
     let signal = Arc::new(Mutex::new(Some(signal)));
-    let fixture = board_with_router(|router| {
+    let fixture = Box::pin(board_with_router(|router| {
         router.layer(axum::middleware::from_fn(
             move |request: axum::extract::Request, next: axum::middleware::Next| {
                 let signal = signal.clone();
@@ -365,7 +369,7 @@ async fn worker_loss_after_first_result_write_leaves_one_answer_after_expiry() {
                 }
             },
         ))
-    })
+    }))
     .await;
     let id = ready_task(&fixture, "Check the guide").await;
     with_agent(Arc::new(Seen::default()), PermissionPolicy::Deny, |bridge, client| async move {

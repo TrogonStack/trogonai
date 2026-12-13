@@ -361,7 +361,15 @@ async fn pull(reads: &Arc<Reads>, caller: &Caller, limit: usize) -> Result<Vec<V
         let mut visibility = Vec::new();
         let mut rendered = BTreeMap::new();
         for head in snapshot.claimable(now) {
-            let view = visible_match(reads, caller, registration, &renderer, &filter, &head.source).await?;
+            let view = Box::pin(visible_match(
+                reads,
+                caller,
+                registration,
+                &renderer,
+                &filter,
+                &head.source,
+            ))
+            .await?;
             visibility.push(ClaimCheck {
                 id: head.id.clone(),
                 visible: view.is_some(),
@@ -374,12 +382,12 @@ async fn pull(reads: &Arc<Reads>, caller: &Caller, limit: usize) -> Result<Vec<V
             }
         }
         if !visibility.is_empty() {
-            refresh_message_authors(
+            Box::pin(refresh_message_authors(
                 reads,
                 caller,
                 None,
                 rendered.values_mut().filter_map(|event| event.message.as_mut()),
-            )
+            ))
             .await?;
             match queue
                 .claim(&snapshot, now, limit, visibility)
@@ -409,7 +417,7 @@ async fn pull(reads: &Arc<Reads>, caller: &Caller, limit: usize) -> Result<Vec<V
         if snapshot.after() >= head {
             return Ok(Vec::new());
         }
-        let (through, candidates) = scan(reads, caller, &snapshot, head, &filter).await?;
+        let (through, candidates) = Box::pin(scan(reads, caller, &snapshot, head, &filter)).await?;
         queue
             .advance(&snapshot, through, candidates)
             .await
@@ -429,8 +437,7 @@ async fn visible_match(
     let store = &reads.gateway.store;
     let board = &reads.board;
     let after = (source.position > 1).then(|| Store::thread_read_cursor(board, source.position - 1));
-    let record = Feed::new(store)
-        .scan_page(board, &caller.access, after.as_ref(), filter, 1)
+    let record = Box::pin(Feed::new(store).scan_page(board, &caller.access, after.as_ref(), filter, 1))
         .await
         .map_err(queue_error)?
         .into_iter()
@@ -456,7 +463,7 @@ pub(super) async fn wake(reads: &Arc<Reads>, delivery: &dyn VercelWakeDelivery) 
     for registration in queue.list(&reads.board).await? {
         if let Some(target) = registration.wake()
             && delivery.supports(target)
-            && let Err(failure) = wake_project(reads, delivery, &registration, target).await
+            && let Err(failure) = Box::pin(wake_project(reads, delivery, &registration, target)).await
         {
             error.get_or_insert(failure);
         }
@@ -486,7 +493,7 @@ async fn wake_project(
     }
     let head = store.thread_read_head().await?;
     if snapshot.after() < head {
-        let (through, candidates) = scan(reads, &caller, &snapshot, head, &filter)
+        let (through, candidates) = Box::pin(scan(reads, &caller, &snapshot, head, &filter))
             .await
             .map_err(|error| anyhow::Error::msg(error.2))?;
         if !queue.advance(&snapshot, through, candidates).await? {
@@ -504,10 +511,17 @@ async fn wake_project(
 
     let renderer = EventRequest::watcher(reads.clone(), "all=true").map_err(|error| anyhow::Error::msg(error.2))?;
     for head in snapshot.claimable(now) {
-        if visible_match(reads, &caller, registration, &renderer, &filter, &head.source)
-            .await
-            .map_err(|error| anyhow::Error::msg(error.2))?
-            .is_none()
+        if Box::pin(visible_match(
+            reads,
+            &caller,
+            registration,
+            &renderer,
+            &filter,
+            &head.source,
+        ))
+        .await
+        .map_err(|error| anyhow::Error::msg(error.2))?
+        .is_none()
         {
             continue;
         }
@@ -521,10 +535,17 @@ async fn wake_project(
         let Some(current) = recall_project(reads, registration, target).await? else {
             return Ok(());
         };
-        if visible_match(reads, &current, registration, &renderer, &filter, &head.source)
-            .await
-            .map_err(|error| anyhow::Error::msg(error.2))?
-            .is_some()
+        if Box::pin(visible_match(
+            reads,
+            &current,
+            registration,
+            &renderer,
+            &filter,
+            &head.source,
+        ))
+        .await
+        .map_err(|error| anyhow::Error::msg(error.2))?
+        .is_some()
         {
             delivery.wake(target, &registration.hash).await?;
         }
@@ -582,10 +603,10 @@ async fn scan(
     let mut through = head;
     let mut candidates = Vec::new();
     let mut compiled: BTreeMap<&str, Vec<(&str, EventRequest)>> = BTreeMap::new();
-    let records = Feed::new(&reads.gateway.store)
-        .scan_page(board, &caller.access, after.as_ref(), filter, SCAN_PAGE)
-        .await
-        .map_err(queue_error)?;
+    let records =
+        Box::pin(Feed::new(&reads.gateway.store).scan_page(board, &caller.access, after.as_ref(), filter, SCAN_PAGE))
+            .await
+            .map_err(queue_error)?;
     for record in records {
         if record.position > head {
             break;

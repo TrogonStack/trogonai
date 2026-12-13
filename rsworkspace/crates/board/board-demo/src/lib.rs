@@ -1,3 +1,5 @@
+// Deep futures overflow 2 MiB tokio worker stacks in debug builds (#2541): box them.
+#![cfg_attr(not(test), deny(clippy::large_futures))]
 //! A one-command, end-to-end demo of an autonomous Board task.
 //!
 //! The demo serves a Board gateway in-process, queues one task, and lets

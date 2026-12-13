@@ -1,3 +1,5 @@
+// Deep futures overflow 2 MiB tokio worker stacks in debug builds (#2541): box them.
+#![cfg_attr(not(test), deny(clippy::large_futures))]
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 use std::env;
 use std::sync::Arc;
@@ -98,7 +100,7 @@ async fn main() -> Result<()> {
     let store = Store::open(async_nats::jetstream::new(nc.clone())).await?;
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let local_worker = tokio::spawn(transfer_worker::run(store.clone(), stopped));
-    let result = serve(store, nc, env).await;
+    let result = Box::pin(serve(store, nc, env)).await;
     let _ = stop.send(());
     local_worker.await?;
     if let Some(metrics) = metrics {
@@ -124,9 +126,11 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
         Err(error) => return Err(error.into()),
     };
     store.provision_starter_definitions().await?;
-    let store = store_routes::configure(store, &env).await.inspect_err(|error| {
-        tracing::error!(%error, "Board peer configuration failed during gateway startup");
-    })?;
+    let store = Box::pin(store_routes::configure(store, &env))
+        .await
+        .inspect_err(|error| {
+            tracing::error!(%error, "Board peer configuration failed during gateway startup");
+        })?;
     let gateway_ingress = board_server::gateway_ingress::config_from_env(&env)?;
     let slack_config = board_server::gateway_ingress::slack_config_from_env(&env)?;
     board_server::gateway_ingress::validate_slack_config(&gateway_ingress, &slack_config)?;
@@ -139,14 +143,18 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
     }
     let queue = TaskQueue::open(&store).await?;
     let claim_retention = claim_retention::window(env.var(TASK_CLAIM_RETENTION_SECS))?;
-    let reactors = board_server::reactors::Reactors::open_with_env(&store, &env).await?;
+    let reactors = Box::pin(board_server::reactors::Reactors::open_with_env(&store, &env)).await?;
     let gateway = Arc::new(Gateway {
         store: store.clone(),
         auth: Arc::new(authority),
     });
     let _micro = gateway.micro(&nc).await?;
-    let gateway_ingress_handles =
-        board_server::gateway_ingress::start_sources(gateway.clone(), gateway_ingress, slack_config).await?;
+    let gateway_ingress_handles = Box::pin(board_server::gateway_ingress::start_sources(
+        gateway.clone(),
+        gateway_ingress,
+        slack_config,
+    ))
+    .await?;
     if !gateway_ingress_handles.is_empty() {
         tracing::info!(
             sources = gateway_ingress_handles.len(),
@@ -250,7 +258,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
         clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             clock.tick().await;
-            if let Err(error) = wakes.tick().await {
+            if let Err(error) = Box::pin(wakes.tick()).await {
                 tracing::warn!(%error, "Vercel watcher wake delivery will retry");
             }
         }

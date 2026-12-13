@@ -301,7 +301,7 @@ impl Schedules {
     }
 
     pub async fn create(&self, board: &str, id: &str, caller: &Caller, spec: ScheduleSpec) -> Result<ScheduleView> {
-        self.create_with_attachments(board, id, caller, spec, Vec::new()).await
+        Box::pin(self.create_with_attachments(board, id, caller, spec, Vec::new())).await
     }
 
     pub async fn create_with_attachments(
@@ -312,8 +312,7 @@ impl Schedules {
         spec: ScheduleSpec,
         attachment_ids: Vec<String>,
     ) -> Result<ScheduleView> {
-        self.create_with_metadata(board, id, caller, spec, None, attachment_ids)
-            .await
+        Box::pin(self.create_with_metadata(board, id, caller, spec, None, attachment_ids)).await
     }
 
     pub async fn create_vercel(
@@ -329,8 +328,7 @@ impl Schedules {
             author_profile: caller.profile_details.clone(),
             scope: options.scope,
         };
-        self.create_with_metadata(board, id, caller, spec, Some(metadata), options.attachment_ids)
-            .await
+        Box::pin(self.create_with_metadata(board, id, caller, spec, Some(metadata), options.attachment_ids)).await
     }
 
     async fn create_with_metadata(
@@ -345,7 +343,7 @@ impl Schedules {
         ensure!(valid_id(id, "sch-"), "invalid schedule id");
         spec.validate()?;
         if let ScheduleTarget::Reply { thread } = &mut spec.target {
-            *thread = self.store.resolve_thread_id(board, &caller.access, thread).await?;
+            *thread = Box::pin(self.store.resolve_thread_id(board, &caller.access, thread)).await?;
         }
         let channel = match &spec.target {
             ScheduleTarget::Post { channel } => channel.clone(),
