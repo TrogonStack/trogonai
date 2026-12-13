@@ -214,11 +214,15 @@ impl Runtime {
     /// A starting notice moves the pending entry past its starting phase; a final notice
     /// removes it.
     pub fn acknowledge_notice(&mut self, correlation_id: CorrelationId, phase: NoticePhase) {
-        let index = self
+        let Some(index) = self
             .pending
             .iter()
             .position(|pending| pending.correlation_id == correlation_id)
-            .expect("acknowledge_notice is only called for a pending correlation id");
+        else {
+            // Only a pending correlation id is ever acknowledged; any other has
+            // nothing left to mark.
+            return;
+        };
         match phase {
             NoticePhase::Starting => {
                 debug_assert!(self.pending[index].starting_pending);
@@ -261,8 +265,7 @@ impl Runtime {
         if self.pending.len() == MAX_PENDING {
             return Err(AdmitError::TooManyPending);
         }
-        let workspace_root_text =
-            AuthorityText::new(input.workspace_root.as_str()).expect("an absolute path is already bounded text");
+        let workspace_root_text = input.workspace_root.to_authority_text();
         let principal = Principal {
             profile_user: input.profile_user,
             durable_session_id: input.durable_session_id,

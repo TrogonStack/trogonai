@@ -1,5 +1,6 @@
 //! Public native captured-process and pipeline acceptance for stopped process state.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 use std::sync::mpsc;

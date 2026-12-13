@@ -1,5 +1,7 @@
 //! Large and rejected work cannot prevent a later native turn or fresh resume.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};

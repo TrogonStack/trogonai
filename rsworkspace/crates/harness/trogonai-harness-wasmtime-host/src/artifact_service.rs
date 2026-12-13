@@ -482,12 +482,12 @@ fn line_at(text: &str, offset: usize) -> &str {
 fn image_dimensions(media_type: &str, bytes: &[u8]) -> Result<(u32, u32), ArtifactError> {
     match media_type {
         "image/png" if bytes.len() >= 24 => Ok((
-            u32::from_be_bytes(bytes[16..20].try_into().expect("four bytes")),
-            u32::from_be_bytes(bytes[20..24].try_into().expect("four bytes")),
+            u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]),
+            u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]),
         )),
         "image/gif" if bytes.len() >= 10 => Ok((
-            u32::from(u16::from_le_bytes(bytes[6..8].try_into().expect("two bytes"))),
-            u32::from(u16::from_le_bytes(bytes[8..10].try_into().expect("two bytes"))),
+            u32::from(u16::from_le_bytes([bytes[6], bytes[7]])),
+            u32::from(u16::from_le_bytes([bytes[8], bytes[9]])),
         )),
         "image/jpeg" => jpeg_dimensions(bytes),
         "image/webp" => webp_dimensions(bytes),
@@ -506,13 +506,13 @@ fn jpeg_dimensions(bytes: &[u8]) -> Result<(u32, u32), ArtifactError> {
         if matches!(marker, 0xd8 | 0xd9) {
             continue;
         }
-        let length = usize::from(u16::from_be_bytes(bytes[at..at + 2].try_into().expect("two bytes")));
+        let length = usize::from(u16::from_be_bytes([bytes[at], bytes[at + 1]]));
         if length < 2 || at + length > bytes.len() {
             return Err(ArtifactError::InvalidFormat);
         }
         if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) && length >= 7 {
-            let height = u16::from_be_bytes(bytes[at + 3..at + 5].try_into().expect("two bytes"));
-            let width = u16::from_be_bytes(bytes[at + 5..at + 7].try_into().expect("two bytes"));
+            let height = u16::from_be_bytes([bytes[at + 3], bytes[at + 4]]);
+            let width = u16::from_be_bytes([bytes[at + 5], bytes[at + 6]]);
             return Ok((u32::from(width), u32::from(height)));
         }
         at += length;

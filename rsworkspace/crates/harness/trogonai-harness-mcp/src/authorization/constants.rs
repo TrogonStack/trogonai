@@ -31,9 +31,6 @@ pub(super) const DEAD_GRANT_ERRORS: [&str; 4] = [
     "invalid_refresh_token",
 ];
 
-/// Why writing the client registration request cannot fail.
-pub(super) const SERIALIZE_CANNOT_FAIL: &str = "serializing a client registration request cannot fail";
-
 /// The RFC 7523 grant type a workload authorization grant is sent with.
 pub(super) const JWT_BEARER_GRANT: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 

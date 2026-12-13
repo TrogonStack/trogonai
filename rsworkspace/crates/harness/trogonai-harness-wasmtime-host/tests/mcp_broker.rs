@@ -1,5 +1,7 @@
 //! Send-safe MCP owner boundary and lifecycle regression tests.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::num::NonZeroUsize;
 
 use trogonai_harness_wasmtime_host::mcp_broker::{

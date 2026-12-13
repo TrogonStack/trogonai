@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! Front-end composition every trogonai surface shares.
 //!
 //! Startup order, per-turn agent snapshots, session transitions, MCP and

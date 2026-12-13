@@ -52,6 +52,7 @@ pub(crate) async fn save_record(
     record: &Record,
 ) -> Result<(), SaveRecordError> {
     record.validate()?;
+    #[expect(clippy::expect_used, reason = "a record wire writes down")]
     let bytes = serde_json::to_vec(&record_wire(record)).expect("a record wire writes down");
     if bytes.len() > MAX_RECORD_BYTES {
         return Err(SaveRecordError::TooLarge);

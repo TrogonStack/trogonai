@@ -1,4 +1,7 @@
 //! Generated writer ownership and revision contracts.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 use std::sync::Arc;
 use trogonai_harness_agent::subagent_execution::tool_host_runtime::managed::ManagedChildRequest;

@@ -1,5 +1,6 @@
 //! Public acceptance for executable optional component roles.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     allow(

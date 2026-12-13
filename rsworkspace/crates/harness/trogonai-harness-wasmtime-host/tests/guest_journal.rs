@@ -1,5 +1,7 @@
 //! Public disk and built-component acceptance for host-authorized durable queues.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 #[path = "support/native_image_disk.rs"]
 mod native_image_disk;
 mod support;

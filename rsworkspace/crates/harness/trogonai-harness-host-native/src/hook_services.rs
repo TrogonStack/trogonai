@@ -225,6 +225,7 @@ impl HookComponent {
 ///
 /// The name has to be known when the handler is registered, before the
 /// component has been compiled and could describe itself.
+#[expect(clippy::expect_used, reason = "the fixed fallback name is always valid")]
 fn handler_name(stem: &str) -> native::HandlerName {
     let stem: String = stem
         .chars()

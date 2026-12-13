@@ -1,5 +1,6 @@
 //! Fresh review authority is required before retained evidence can mutate a parent.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 #[path = "support/child_output_durable.rs"]

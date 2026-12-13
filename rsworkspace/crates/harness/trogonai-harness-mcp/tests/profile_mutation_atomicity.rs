@@ -1,5 +1,7 @@
 //! Profile persistence retains private-store publication failure semantics.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use async_trait::async_trait;
 use futures_executor::block_on;
 use std::path::{Path, PathBuf};

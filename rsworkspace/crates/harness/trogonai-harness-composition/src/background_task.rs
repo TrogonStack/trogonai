@@ -1,7 +1,7 @@
 //! A cancellable-by-join background computation.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
 struct Shared<T> {
@@ -17,27 +17,41 @@ pub struct BackgroundTask<T> {
 
 impl<T: Send + 'static> BackgroundTask<T> {
     /// Spawns `work` on a new OS thread.
+    ///
+    /// When the OS refuses a new thread, `work` runs here instead and the task
+    /// comes back already finished, so the caller still gets its value.
     #[must_use]
     pub fn spawn(work: impl FnOnce() -> T + Send + 'static) -> Self {
         let shared = Arc::new(Shared {
             done: AtomicBool::new(false),
             result: Mutex::new(None),
         });
+        let pending = Arc::new(Mutex::new(Some(work)));
         let shared_for_thread = Arc::clone(&shared);
-        let thread = std::thread::Builder::new()
+        let pending_for_thread = Arc::clone(&pending);
+        let spawned = std::thread::Builder::new()
             .name("trogonai-background-task".to_owned())
             .spawn(move || {
+                let Some(work) = lock(&pending_for_thread).take() else {
+                    return;
+                };
                 let value = work();
-                *shared_for_thread
-                    .result
-                    .lock()
-                    .expect("background task result poisoned") = Some(value);
+                *lock(&shared_for_thread.result) = Some(value);
                 shared_for_thread.done.store(true, Ordering::Release);
-            })
-            .expect("spawning a background task thread");
-        Self {
-            shared,
-            thread: Some(thread),
+            });
+        match spawned {
+            Ok(thread) => Self {
+                shared,
+                thread: Some(thread),
+            },
+            Err(_) => {
+                let work = lock(&pending).take();
+                if let Some(work) = work {
+                    *lock(&shared.result) = Some(work());
+                }
+                shared.done.store(true, Ordering::Release);
+                Self { shared, thread: None }
+            }
         }
     }
 
@@ -72,12 +86,7 @@ impl<T: Send + 'static> BackgroundTask<T> {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
-        let value = self
-            .shared
-            .result
-            .lock()
-            .expect("background task result poisoned")
-            .take();
+        let value = lock(&self.shared.result).take();
         match value {
             Some(value) => Ok(value),
             None => Err(self),
@@ -85,17 +94,26 @@ impl<T: Send + 'static> BackgroundTask<T> {
     }
 
     /// Blocks until the task finishes, then returns its result.
+    ///
+    /// A panic in `work` is carried on into the caller, as it would have been
+    /// had `work` run here.
     pub fn join(mut self) -> T {
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+        let finished = self.thread.take().map_or(Ok(()), JoinHandle::join);
+        let value = lock(&self.shared.result).take();
+        match (value, finished) {
+            (Some(value), _) => value,
+            (None, Err(payload)) => std::panic::resume_unwind(payload),
+            (None, Ok(())) => {
+                std::panic::resume_unwind(Box::new("background task thread completed without publishing a result"))
+            }
         }
-        self.shared
-            .result
-            .lock()
-            .expect("background task result poisoned")
-            .take()
-            .expect("background task thread completed without publishing a result")
     }
+}
+
+/// The guarded value, even when a thread panicked while holding the lock:
+/// every write here is a single assignment, so the value is never half-made.
+fn lock<V>(mutex: &Mutex<V>) -> MutexGuard<'_, V> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl<T> Drop for BackgroundTask<T> {

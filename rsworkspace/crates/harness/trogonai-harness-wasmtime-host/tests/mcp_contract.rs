@@ -1,5 +1,7 @@
 //! MCP component boundary regression tests.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 const TYPES: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../../wit/deps/trogonstack-trogonai-mcp-0.2.0/types.wit"

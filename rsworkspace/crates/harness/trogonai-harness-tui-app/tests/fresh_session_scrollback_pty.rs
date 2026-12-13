@@ -4,6 +4,8 @@
 //! must not go on to route its reply, or a queued prompt behind it, into
 //! the session that replaced it. Skips when tmux is not installed, mirroring
 //! `tmux_reset_pty.rs`.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};

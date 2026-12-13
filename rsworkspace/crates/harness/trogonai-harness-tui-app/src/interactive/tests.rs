@@ -983,7 +983,8 @@ fn ask_user_question_registered_the_way_run_native_interactive_registers_it_answ
     let cancel = CancelToken::new();
 
     let mut registry = builtin_registry("/managed/skills");
-    register_ask_user_question_interactive(&mut registry, &worker, &transcript, &timer, &tracer, &cancel);
+    register_ask_user_question_interactive(&mut registry, &worker, &transcript, &timer, &tracer, &cancel)
+        .expect("ask_user_question has a distinct shipped name");
     let ask_user_question = registry
         .get(&ToolName::new("ask_user_question").expect("a shipped tool name"))
         .expect(
@@ -1064,7 +1065,8 @@ fn ask_user_question_registered_the_way_run_native_interactive_registers_it_is_c
     let cancel = CancelToken::new();
 
     let mut registry = builtin_registry("/managed/skills");
-    register_ask_user_question_interactive(&mut registry, &worker, &transcript, &timer, &tracer, &cancel);
+    register_ask_user_question_interactive(&mut registry, &worker, &transcript, &timer, &tracer, &cancel)
+        .expect("ask_user_question has a distinct shipped name");
     let ask_user_question = registry
         .get(&ToolName::new("ask_user_question").expect("a shipped tool name"))
         .expect(

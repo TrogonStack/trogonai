@@ -1,5 +1,7 @@
 //! Built core/embed content and host credential boundary acceptance.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 #[path = "support/wasm_content_fixture.rs"]
 mod content;
 mod support;

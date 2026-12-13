@@ -70,11 +70,12 @@ impl<'run> ModernHttpListener<'run> {
     }
 
     /// Hands the server back once nothing is listening on it any more.
+    ///
+    /// `None` when a listen was dropped before it finished, since that listen
+    /// still held the server and never put it back.
     #[must_use]
-    pub fn into_server(self) -> &'run mut McpServer {
-        self.server
-            .into_inner()
-            .expect("no listen is in flight once the listener is given up")
+    pub fn into_server(self) -> Option<&'run mut McpServer> {
+        self.server.into_inner()
     }
 }
 

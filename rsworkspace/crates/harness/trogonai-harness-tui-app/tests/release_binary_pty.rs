@@ -51,6 +51,8 @@
 //! between): that path still returns early and still counts as passed, but
 //! it prints why, and is not the mechanism this suite's gate relies on.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;

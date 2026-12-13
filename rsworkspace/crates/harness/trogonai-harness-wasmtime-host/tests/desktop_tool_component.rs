@@ -2,6 +2,8 @@
 //! admission, an approved call reaching the injected launcher, and
 //! cancellation. No test opens a browser.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::path::PathBuf;

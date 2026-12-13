@@ -1,5 +1,7 @@
 //! Model context compaction through the production guest and canonical disk stores.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 #[path = "support/wasm_compaction.rs"]
 mod compaction;
 #[path = "support/native_image_disk.rs"]

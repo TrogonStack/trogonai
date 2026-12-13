@@ -165,9 +165,9 @@ impl<T: Transport> Transport for PollingTransport<T> {
         loop {
             let deadline = read_deadline(local);
             let remaining = deadline.map(|deadline| deadline.at.saturating_duration_since(Instant::now()));
-            if remaining == Some(Duration::ZERO) {
+            if let Some(expired) = deadline.filter(|_| remaining == Some(Duration::ZERO)) {
                 self.failed = true;
-                return Err(deadline.expect("an expired deadline").error());
+                return Err(expired.error());
             }
             let poll = remaining.map_or(CANCELLATION_POLL, |after| after.min(CANCELLATION_POLL));
             let result = self.inner.await_input(NextTimeout {

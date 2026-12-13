@@ -1,5 +1,6 @@
 //! Output at the native terminal command boundary.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 use std::collections::BTreeMap;

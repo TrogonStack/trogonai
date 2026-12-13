@@ -139,10 +139,11 @@ pub struct StoredCredentialsSlot {
 
 impl StoredCredentialsSlot {
     async fn get(&mut self, lifecycle: &CredentialLifecycle<'_>) -> Result<&CredentialSnapshot, StoreError> {
-        if self.snapshot.is_none() {
-            self.snapshot = Some(lifecycle.store.snapshot(lifecycle.cancel).await?);
-        }
-        Ok(self.snapshot.as_ref().expect("a snapshot was just kept"))
+        let snapshot = match self.snapshot.take() {
+            Some(snapshot) => snapshot,
+            None => lifecycle.store.snapshot(lifecycle.cancel).await?,
+        };
+        Ok(self.snapshot.insert(snapshot))
     }
 }
 

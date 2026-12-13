@@ -14,9 +14,10 @@ use acp_nats_agent::AgentSideNatsConnection;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
     AuthenticateRequest, AuthenticateResponse, CancelNotification, ContentBlock, ContentChunk, InitializeRequest,
-    InitializeResponse, NewSessionRequest, NewSessionResponse, PermissionOption, PermissionOptionKind, PromptRequest,
-    PromptResponse, RequestPermissionOutcome, RequestPermissionRequest, SessionNotification, SessionUpdate, StopReason,
-    TextContent, ToolCallUpdate, ToolCallUpdateFields,
+    InitializeResponse, LoadSessionRequest, LoadSessionResponse, NewSessionRequest, NewSessionResponse,
+    PermissionOption, PermissionOptionKind, PromptRequest, PromptResponse, RequestPermissionOutcome,
+    RequestPermissionRequest, SessionNotification, SessionUpdate, StopReason, TextContent, ToolCallUpdate,
+    ToolCallUpdateFields,
 };
 use board_acp_worker::{PermissionPolicy, TaskClient, Turn, WorkerSettings, run_one};
 use board_client::tasks::{self, RunTarget, create_plan};
@@ -76,12 +77,19 @@ impl Authority for Operator {
 #[derive(Default)]
 struct Seen {
     prompts: Mutex<Vec<String>>,
+    /// The session each prompt arrived in, in order.
+    sessions: Mutex<Vec<String>>,
+    /// The operation id each prompt carried, in order.
+    operations: Mutex<Vec<String>>,
+    /// The sessions the agent opened, which it can load again.
+    opened: Mutex<Vec<String>>,
     permission: Mutex<Option<RequestPermissionOutcome>>,
     cancelled: Mutex<Vec<String>>,
 }
 
 /// An agent that asks one permission and answers from the prompt: a task
-/// saying "silent" gets no text, one saying "hang" never ends its turn.
+/// saying "silent" gets no text, one saying "hang" never ends its turn, and
+/// one saying "busy" is first refused as another turn still running.
 struct FakeAgent {
     nats: async_nats::Client,
     prefix: AcpPrefix,
@@ -97,16 +105,41 @@ impl AgentHandler for FakeAgent {
         Ok(AuthenticateResponse::new())
     }
     async fn new_session(&self, _: NewSessionRequest) -> agent_client_protocol::Result<NewSessionResponse> {
-        Ok(NewSessionResponse::new(format!(
-            "s{}",
-            Ulid::generate().to_string().to_lowercase()
-        )))
+        let session = format!("s{}", Ulid::generate().to_string().to_lowercase());
+        self.seen.opened.lock().unwrap().push(session.clone());
+        Ok(NewSessionResponse::new(session))
+    }
+    async fn load_session(&self, args: LoadSessionRequest) -> agent_client_protocol::Result<LoadSessionResponse> {
+        if self
+            .seen
+            .opened
+            .lock()
+            .unwrap()
+            .contains(&args.session_id.0.to_string())
+        {
+            Ok(LoadSessionResponse::new())
+        } else {
+            Err(agent_client_protocol::Error::invalid_params())
+        }
     }
     async fn prompt(&self, args: PromptRequest) -> agent_client_protocol::Result<PromptResponse> {
         let ContentBlock::Text(text) = &args.prompt[0] else {
             panic!("the worker sends text")
         };
         self.seen.prompts.lock().unwrap().push(text.text.clone());
+        self.seen.sessions.lock().unwrap().push(args.session_id.0.to_string());
+        let operation = args
+            .meta
+            .as_ref()
+            .and_then(|meta| meta["trogonai"]["operationId"].as_str());
+        self.seen
+            .operations
+            .lock()
+            .unwrap()
+            .push(operation.unwrap_or_default().to_owned());
+        if text.text.contains("busy") && self.seen.prompts.lock().unwrap().len() == 1 {
+            return Err(agent_client_protocol::Error::new(-32020, "Operation is active"));
+        }
         let session = AcpSessionId::new(&*args.session_id.0).unwrap();
         let client = NatsClientProxy::new(self.nats.clone(), session, self.prefix.clone(), WAIT);
         if text.text.contains("hang") {
@@ -324,7 +357,12 @@ async fn a_ready_task_is_answered_by_the_agent_and_completed() {
 
 /// Advance the reactor to the end of the lost worker's lease without sleeping.
 async fn expire_claim(fixture: &BoardFixture, id: &str, lease: &api::Lease) {
-    let store = Store::open(fixture.nats.jetstream().await).await.unwrap();
+    try_expire_claim(fixture, id, lease).await.unwrap();
+}
+
+/// [`expire_claim`], failing when the lease was renewed after it was read.
+async fn try_expire_claim(fixture: &BoardFixture, id: &str, lease: &api::Lease) -> anyhow::Result<()> {
+    let store = Store::open(fixture.nats.jetstream().await).await?;
     Box::pin(store.thread(
         &fixture.board,
         &ThreadCommand {
@@ -340,25 +378,30 @@ async fn expire_claim(fixture: &BoardFixture, id: &str, lease: &api::Lease) {
             },
         },
     ))
-    .await
-    .unwrap();
+    .await?;
+    Ok(())
 }
 
 #[tokio::test]
 async fn worker_loss_after_first_result_write_leaves_one_answer_after_expiry() {
     // Hold the first successful result response at the gateway. Dropping run_one
-    // here kills the worker before it can send any follow-up command.
+    // here kills the worker before it can send any follow-up command. The
+    // worker's first write is the agent session it records, which passes.
     let (signal, committed) = tokio::sync::oneshot::channel();
     let signal = Arc::new(Mutex::new(Some(signal)));
+    let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let fixture = Box::pin(board_with_router(|router| {
         router.layer(axum::middleware::from_fn(
             move |request: axum::extract::Request, next: axum::middleware::Next| {
-                let signal = signal.clone();
+                let (signal, writes) = (signal.clone(), writes.clone());
                 async move {
                     let path = request.uri().path();
-                    let result = path.ends_with("/WriteMessage") || path.ends_with("/ChangeTask");
+                    let write = path.ends_with("/WriteMessage") || path.ends_with("/ChangeTask");
                     let response = next.run(request).await;
-                    if result && response.status().is_success() {
+                    let result = write
+                        && response.status().is_success()
+                        && writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0;
+                    if result {
                         let first = signal.lock().unwrap().take();
                         if let Some(signal) = first {
                             signal.send(()).unwrap();
@@ -518,6 +561,123 @@ async fn a_task_cancelled_mid_turn_stops_the_worker_and_the_agent() {
         })
         .await
         .expect("the worker cancels the agent's turn after losing the claim");
+    })
+    .await;
+}
+
+/// Issue #2509. The harness gives each MCP tool call the idempotency key
+/// digest(session id, call id), so a tool server can dedupe a rerun of the
+/// same action. A worker that dies mid-turn leaves the action's outcome
+/// unknown; the replacement that takes the task over must reach the agent
+/// under the same session, or even a call the model repeats word for word
+/// gets a new key and the external effect happens twice.
+#[tokio::test]
+async fn a_replacement_worker_reaches_the_agent_under_the_lost_workers_session() {
+    let fixture = board().await;
+    let id = ready_task(&fixture, "hang mid tool call").await;
+    let seen = Arc::new(Seen::default());
+    let watched = seen.clone();
+    with_agent(seen.clone(), PermissionPolicy::Deny, |bridge, client| Box::pin(async move {
+        let stop = CancellationToken::new();
+        let settings = settings(&fixture, Duration::from_secs(60));
+        let prompted = async |count: usize| {
+            while watched.prompts.lock().unwrap().len() < count {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        // The first worker is killed while its agent is mid tool call.
+        tokio::select! {
+            result = Box::pin(run_one(&fixture.client, bridge.as_ref(), &client, &settings, &stop)) => panic!("the hanging turn ended: {result:?}"),
+            () = prompted(1) => {}
+        }
+        let state = thread(&fixture, &id).await;
+        let lease = state.task.as_option().unwrap().lease.as_option().unwrap().clone();
+        Box::pin(expire_claim(&fixture, &id, &lease)).await;
+        tokio::select! {
+            result = Box::pin(run_one(&fixture.client, bridge.as_ref(), &client, &settings, &stop)) => panic!("the hanging turn ended: {result:?}"),
+            result = tokio::time::timeout(WAIT, prompted(2)) => result.expect("the replacement prompts the agent"),
+        }
+    }))
+    .await;
+    let sessions = seen.sessions.lock().unwrap();
+    assert_eq!(sessions.len(), 2, "{sessions:?}");
+    assert_eq!(
+        sessions[0], sessions[1],
+        "the replacement's tool calls would get new idempotency keys"
+    );
+    let operations = seen.operations.lock().unwrap();
+    assert!(operations[0].starts_with("board-task-"), "{operations:?}");
+    assert_eq!(
+        operations[0], operations[1],
+        "the agent continues the cut-off turn only under the same operation id"
+    );
+}
+
+#[tokio::test]
+async fn a_prompt_refused_while_another_turn_runs_is_sent_again() {
+    let fixture = board().await;
+    let id = ready_task(&fixture, "busy: check the upgrade guide.").await;
+    let seen = Arc::new(Seen::default());
+    with_agent(seen.clone(), PermissionPolicy::Deny, |bridge, client| async move {
+        let stop = CancellationToken::new();
+        let settings = settings(&fixture, Duration::from_secs(10));
+        let turn = run_one(&fixture.client, bridge.as_ref(), &client, &settings, &stop)
+            .await
+            .unwrap();
+        assert_eq!(turn, Turn::Completed { task: id.clone() });
+    })
+    .await;
+    let operations = seen.operations.lock().unwrap();
+    assert_eq!(operations.len(), 2, "{operations:?}");
+    assert_eq!(operations[0], operations[1], "the retry names the same operation");
+}
+
+#[tokio::test]
+async fn a_worker_that_loses_its_claim_leaves_the_turn_for_the_next_claim() {
+    let fixture = board().await;
+    let id = ready_task(&fixture, "hang until taken over").await;
+    let seen = Arc::new(Seen::default());
+    let watched = seen.clone();
+    with_agent(seen.clone(), PermissionPolicy::Deny, |bridge, client| async move {
+        let seen = watched;
+        let stop = CancellationToken::new();
+        let settings = settings(&fixture, Duration::from_secs(3));
+        let worker = run_one(&fixture.client, bridge.as_ref(), &client, &settings, &stop);
+        let expire = async {
+            while seen.prompts.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            // The worker may renew between the read and the expiry; read
+            // the renewed lease and expire that one instead.
+            loop {
+                let state = thread(&fixture, &id).await;
+                let lease = state.task.as_option().unwrap().lease.as_option().unwrap().clone();
+                if Box::pin(try_expire_claim(&fixture, &id, &lease)).await.is_ok() {
+                    break;
+                }
+            }
+        };
+        let (result, ()) = tokio::time::timeout(WAIT, async { tokio::join!(worker, expire) })
+            .await
+            .expect("the worker notices the lost claim within a renewal");
+        assert!(result.is_err());
+        assert_eq!(thread(&fixture, &id).await.task.as_option().unwrap().state, "ready");
+        // The next claim's prompt goes down the session's command stream
+        // after any cancel the lost claim sent, so once it arrives a cancel
+        // would have too.
+        tokio::select! {
+            result = Box::pin(run_one(&fixture.client, bridge.as_ref(), &client, &settings, &stop)) => panic!("the hanging turn ended: {result:?}"),
+            () = async {
+                while seen.prompts.lock().unwrap().len() < 2 {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            } => {}
+            () = tokio::time::sleep(WAIT) => panic!("the next claim never prompted the agent"),
+        }
+        assert!(
+            seen.cancelled.lock().unwrap().is_empty(),
+            "a cancel from the lost claim would stop the turn the next claim resumes"
+        );
     })
     .await;
 }

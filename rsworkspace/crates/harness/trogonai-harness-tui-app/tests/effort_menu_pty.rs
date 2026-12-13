@@ -1,4 +1,6 @@
 //! Production native effort selection, persistence, and outgoing gateway requests.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 use std::cell::Cell;

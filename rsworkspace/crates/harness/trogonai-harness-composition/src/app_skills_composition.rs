@@ -89,10 +89,14 @@ impl Runtime {
         if !app.skills_refresh_enabled() {
             return Ok(PendingSkillRefresh::Current);
         }
-        if pending.skill_refresh_generation.is_none() {
-            pending.skill_refresh_generation = Some(app.request_skills_refresh(workspace_root, home, policy)?);
-        }
-        let generation = pending.skill_refresh_generation.expect("generation was just set");
+        let generation = match pending.skill_refresh_generation {
+            Some(generation) => generation,
+            None => {
+                let generation = app.request_skills_refresh(workspace_root, home, policy)?;
+                pending.skill_refresh_generation = Some(generation);
+                generation
+            }
+        };
         match app.skills_generation_status(generation) {
             GenerationStatus::Pending => Ok(PendingSkillRefresh::Pending),
             GenerationStatus::Current => Ok(PendingSkillRefresh::Current),

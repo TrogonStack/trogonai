@@ -1,5 +1,7 @@
 //! Guest-driven coverage for the active `pty-tool` role.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::collections::BTreeMap;

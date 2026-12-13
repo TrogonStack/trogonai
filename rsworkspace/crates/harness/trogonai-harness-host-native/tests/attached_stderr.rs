@@ -1,5 +1,6 @@
 //! Native stderr stays complete, bounded, and owned by its attached process.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 use std::time::{Duration, Instant};

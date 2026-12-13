@@ -1,5 +1,7 @@
 //! Lifecycle tests against built `trogonai-harness-core` / `trogonai-harness-term` component artifacts.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::path::Path;

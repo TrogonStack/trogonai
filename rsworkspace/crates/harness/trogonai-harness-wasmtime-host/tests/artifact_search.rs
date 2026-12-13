@@ -1,5 +1,7 @@
 //! Preserve complete artifact search results across the component host boundary.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use trogonai_harness_wasmtime_host::terminal::trogonstack::trogonai::artifacts::{
     self, Content, ContentValue, Lifetime, Payload,
 };

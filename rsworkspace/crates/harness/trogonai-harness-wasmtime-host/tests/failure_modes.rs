@@ -5,6 +5,8 @@
 //! each have one right answer here: no stuck turn, no duplicate completion,
 //! and an honest disposition.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::pin::Pin;

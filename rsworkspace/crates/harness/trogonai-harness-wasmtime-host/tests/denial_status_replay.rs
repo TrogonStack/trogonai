@@ -1,5 +1,7 @@
 //! Actual guest denials persist through the canonical disk adapter and ACP reopen.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 #[path = "support/native_image_disk.rs"]
 mod native_image_disk;
 #[allow(dead_code)]

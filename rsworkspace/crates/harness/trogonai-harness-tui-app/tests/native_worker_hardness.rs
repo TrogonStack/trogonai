@@ -1,5 +1,7 @@
 //! Native resume and delegated failures reach their public runtime boundaries.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};

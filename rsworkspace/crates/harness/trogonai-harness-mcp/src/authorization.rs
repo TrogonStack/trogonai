@@ -40,7 +40,7 @@ use crate::uri;
 
 mod constants;
 mod workload;
-use constants::{ACKNOWLEDGEMENT, CALLBACK_PATH, CANCEL_POLL, DEAD_GRANT_ERRORS, SERIALIZE_CANNOT_FAIL};
+use constants::{ACKNOWLEDGEMENT, CALLBACK_PATH, CANCEL_POLL, DEAD_GRANT_ERRORS};
 pub use constants::{AUTOMATED_REDIRECT_URI, INTERACTIVE_CALLBACK_TIMEOUT, REQUEST_TIMEOUT};
 pub use workload::WorkloadGrantSource;
 
@@ -1002,7 +1002,7 @@ async fn resolve_client_registration(
         grant_types,
         token_endpoint_auth_method: method,
     })
-    .expect(SERIALIZE_CANNOT_FAIL);
+    .map_err(|_| AuthorizationError::ClientRegistrationFailed)?;
 
     let response = wire
         .send(

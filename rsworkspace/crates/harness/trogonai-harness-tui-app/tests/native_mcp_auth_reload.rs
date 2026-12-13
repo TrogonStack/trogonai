@@ -1,5 +1,7 @@
 //! Native OAuth completion must retain the authority selected by reload.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;

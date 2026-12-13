@@ -223,6 +223,10 @@ fn permission_settings(permission: Value) -> Value {
 /// # Errors
 /// Returns [`UsageError`] when the document is not a JSON object, or when it
 /// already carries `permissionRules` and rules were also given as flags.
+#[expect(
+    clippy::expect_used,
+    reason = "a JSON value built from strings and maps always serializes"
+)]
 pub fn session_configuration(
     configuration: Option<&[u8]>,
     rules: &[PermissionRule],
@@ -261,6 +265,10 @@ pub fn session_configuration(
 /// A document that already names a mode keeps it: what the caller wrote in
 /// `--configuration` is more specific than what the profile saved.
 #[must_use]
+#[expect(
+    clippy::expect_used,
+    reason = "a JSON value built from strings and maps always serializes"
+)]
 pub fn with_permission_mode(configuration: Option<Vec<u8>>, mode: PermissionMode) -> Vec<u8> {
     let mut document = configuration
         .as_deref()

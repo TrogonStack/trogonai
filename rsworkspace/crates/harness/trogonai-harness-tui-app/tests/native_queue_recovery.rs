@@ -1,5 +1,7 @@
 //! Saved inputs retain manual review without blocking valid native work.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 #[path = "../../trogonai-harness-cli/tests/support/pty_harness.rs"]

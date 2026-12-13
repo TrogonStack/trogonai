@@ -1,6 +1,8 @@
 //! Guest-driven coverage for the active `search-tool` role, built as
 //! `grep_files` and `glob_files`.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::fs;

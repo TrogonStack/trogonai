@@ -1,5 +1,7 @@
 //! Export an HTTP capture after structural and deployment-specific redaction.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufReader};
 

@@ -21,9 +21,9 @@ impl ShutdownReportStore {
         self.home
             .child(&self.home.profile_directory())
             .await?
-            .child(&leaf(Profile::DIAGNOSTICS_DIR))
+            .child(&leaf(Profile::DIAGNOSTICS_DIR)?)
             .await?
-            .replace(&leaf(Profile::LAST_SHUTDOWN_FILE), report.as_bytes())
+            .replace(&leaf(Profile::LAST_SHUTDOWN_FILE)?, report.as_bytes())
             .await
     }
 
@@ -31,10 +31,13 @@ impl ShutdownReportStore {
     /// without a link. Reading creates nothing.
     pub(crate) async fn previous(&self) -> Option<PersistedShutdownReport> {
         let profile = self.home.existing_child(&self.home.profile_directory()).await.ok()??;
-        let diagnostics = profile.existing_child(&leaf(Profile::DIAGNOSTICS_DIR)).await.ok()??;
+        let diagnostics = profile
+            .existing_child(&leaf(Profile::DIAGNOSTICS_DIR).ok()?)
+            .await
+            .ok()??;
         let file = diagnostics
             .handle()
-            .open_child_file(&leaf(Profile::LAST_SHUTDOWN_FILE))
+            .open_child_file(&leaf(Profile::LAST_SHUTDOWN_FILE).ok()?)
             .await
             .ok()??;
         let bytes = file.read_all(LAST_SHUTDOWN_REPORT_MAX_BYTES).await.ok()?;
@@ -42,8 +45,10 @@ impl ShutdownReportStore {
     }
 }
 
-fn leaf(name: &'static str) -> LeafName {
-    LeafName::new(name).expect("profile names are single path components")
+/// A profile name as one path component; a name that is not one is a path
+/// this store cannot safely write.
+fn leaf(name: &'static str) -> Result<LeafName, DurableError> {
+    LeafName::new(name).map_err(|_| DurableError::PathUnsafe)
 }
 
 #[cfg(test)]

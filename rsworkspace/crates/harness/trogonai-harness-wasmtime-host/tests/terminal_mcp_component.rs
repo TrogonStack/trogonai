@@ -4,6 +4,8 @@
 //! terminal capability stand in for the PTY, so the test can type `/mcp`,
 //! read what the guest painted, and see which broker requests it made.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 #[path = "support/native_image_disk.rs"]
 mod native_image_disk;
 mod support;
