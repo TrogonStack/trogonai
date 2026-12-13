@@ -242,6 +242,7 @@ async def test_protected_origin_refuses_compensation_before_write(
     engine: Any, caplog: pytest.LogCaptureFixture
 ) -> None:
     sentinel = "PROTECTED-COMPENSATION-SENTINEL"
+    reached_compensation: list[bool] = []
 
     def reserve(ctx: Context, seat: str) -> str:
         return seat
@@ -259,6 +260,7 @@ async def test_protected_origin_refuses_compensation_before_write(
         try:
             yield ctx.step(charge)
         except ValueError as failure:
+            reached_compensation.append(True)
             return (
                 yield ctx.compensate(
                     CompensationPlan.empty().add("release", reserve_child, release),
@@ -290,6 +292,8 @@ async def test_protected_origin_refuses_compensation_before_write(
                 },
             )
             await _wait_for(lambda: run_id in worker._parked_tasks, timeout=30)
+            assert reached_compensation == [True]
+            assert worker._parked_tasks.get(run_id) == "forbidden_clear_metadata"
 
             with pytest.raises(CompensationNotFoundError):
                 await protected.compensations.get(run_id)

@@ -56,7 +56,16 @@ there.
 Actions run in reverse declaration order by default. `parallel(group, actions)`
 labels independent actions as one batch. A completed action is read from the
 engine record on replay and is not executed again. Each action can set its own
-retry policy, idempotency, evidence, and allowed resolutions.
+retry policy, idempotency, evidence, and allowed resolutions. `order` is a
+non-negative integer up to 4294967295, the engine's `u32` wire bound.
+Plan builders snapshot each definition's top-level keyword bindings when the
+definition is accepted, so later changes to the caller's mapping do not change
+the declared arguments.
+
+The `allowed_resolutions` argument to `ctx.compensate` is the fallback for
+every action that does not set its own list. Explicit action-level lists are
+preserved. The workflow list is validated before the plan is declared, so an
+invalid entry fails before any compensation record is written.
 
 The result has a `status` of `completed`, `failed`, `needs_intervention`,
 `waiting`, `interrupted`, or `open`. `needs_intervention` contains the
@@ -85,10 +94,19 @@ if intervention is not None and intervention.status == "open":
 `action_outcome` is `completed` or `failed`. A resolution settles
 uncertainty, so the client refuses `unknown` before sending it.
 
+The `resolution` view reports the action's recorded outcome, not an outcome
+inferred from the resolution label. `mark_completed` without `action_outcome`
+therefore leaves `action_outcome` unset while it authorizes a later worker
+report. A caller-defined label with an explicit outcome reports that outcome.
+
 Resending a resolution that the engine already recorded returns the current
 record and changes nothing, even after the record became terminal. A later
 intervention for the same action therefore needs a different resolution,
 usually different evidence.
+
+Opening an intervention without an explicit list sends the default
+`mark_completed`, `mark_failed`, and `retry` resolutions. An explicitly
+supplied list is sent unchanged.
 
 A terminal `compensation_failed` record still accepts an acknowledgment of
 its open intervention. `mark_completed` and `mark_failed` are accepted there
@@ -127,4 +145,6 @@ application data is written in the clear.
 settlement rules for tests. `run.inspect` reports the compensation phase,
 wait, intervention, and terminal reason. See
 [samples/booking-compensation.py](samples/booking-compensation.py) for a
-runnable booking example.
+runnable booking example. When the root deadline expires, open or waiting
+compensation becomes `interrupted`, completed and failed action outcomes are
+preserved, and started actions without a known outcome become `unknown`.

@@ -28,12 +28,14 @@ import inspect
 import math
 import warnings
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from durable_nats_sdk.cancellation import CancellationState, CleanupHook
 from durable_nats_sdk.compensation import (
     CompensationActionDefinition,
     CompensationPlan,
+    validate_allowed_resolutions,
 )
 from durable_nats_sdk.effects import (
     CompensationEffect,
@@ -642,12 +644,24 @@ class Context:
         self._check_canceled()
         if original_failure is None and failure is None:
             raise TypeError("ctx.compensate() requires failure or original_failure")
+        workflow_allowed = (
+            tuple(allowed_resolutions) if allowed_resolutions is not None else None
+        )
+        if workflow_allowed is not None:
+            validate_allowed_resolutions(workflow_allowed)
         resolved_plan = (
             plan
             if isinstance(plan, CompensationPlan)
             else CompensationPlan.from_actions(list(plan))
         )
         actions = resolved_plan.resolve(self._corr_id)
+        if workflow_allowed is not None:
+            actions = tuple(
+                action
+                if action.allowed_resolutions is not None
+                else replace(action, allowed_resolutions=workflow_allowed)
+                for action in actions
+            )
         if not actions:
             # An empty record could never reach a terminal outcome, so the root
             # would stay pending forever.
@@ -664,9 +678,7 @@ class Context:
             failure=failure,
             failure_child_id=child_id,
             original_failure=original_failure,
-            allowed_resolutions=(
-                tuple(allowed_resolutions) if allowed_resolutions is not None else None
-            ),
+            allowed_resolutions=workflow_allowed,
         )
 
     def compensation(

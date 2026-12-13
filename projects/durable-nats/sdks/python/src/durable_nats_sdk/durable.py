@@ -47,7 +47,7 @@ import math
 import random
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from durable_nats_sdk.cancellation import CancellationState
@@ -67,9 +67,11 @@ from durable_nats_sdk.compensation import (
     CompensationActionObservation,
     CompensationActionUnknownError,
     CompensationFailureInput,
+    CompensationRecord,
     CompensationResult,
     Compensations,
     ResolvedCompensationAction,
+    compensation_child_id,
     compensation_run_result,
     compensation_unknown_evidence,
     compensation_unknown_value,
@@ -433,6 +435,7 @@ class CoroutineEngine:
         retry_attempt_scope: str = "worker-local",
         replay_tracker: ReplayTracker | None = None,
         cancellation: CancellationState | None = None,
+        defer_external_wait: bool = False,
     ) -> None:
         self._network = network
         self._codec = codec
@@ -448,6 +451,7 @@ class CoroutineEngine:
         self._retry_attempt_scope = retry_attempt_scope
         self._replay_tracker = replay_tracker
         self._cancellation = cancellation or CancellationState(task_id)
+        self._defer_external_wait = defer_external_wait
         self._journal = Journal()
         self._effect_failed = False
         self._new_effect_started = False
@@ -456,6 +460,7 @@ class CoroutineEngine:
         self._settled_by_compensation = False
         self._compensation_open = False
         self._compensation_lease: TaskLease | None = None
+        self._compensation_record: CompensationRecord | None = None
 
     @property
     def effect_failed(self) -> bool:
@@ -476,6 +481,11 @@ class CoroutineEngine:
     def compensation_open(self) -> bool:
         """Whether the run's compensation record is open, so the root cannot settle."""
         return self._compensation_open
+
+    @property
+    def compensation_record(self) -> CompensationRecord | None:
+        """The most recent compensation record observed by this engine."""
+        return self._compensation_record
 
     async def run_unless_aborted(
         self, fn: Callable[..., Any], args: tuple, kwargs: dict
@@ -931,6 +941,9 @@ class CoroutineEngine:
         if promise.is_settled:
             return self._settled_value(promise)
 
+        if self._defer_external_wait:
+            task_id = self._lease.task_id if self._lease is not None else self._task_id
+            raise AttemptSuspendedError(task_id, wait_id.value)
         await self._suspend_on(wait_id.value)
         return await self._poll_until_settled(wait_id.value)
 
@@ -1881,7 +1894,7 @@ class CoroutineEngine:
         child_id = effect.failure_child_id
         if child_id is not None:
             child = await _promise_get(self._network, child_id)
-            if child is not None:
+            if child is not None and child.is_rejected:
                 return CompensationFailureInput(childId=child_id, value=child.value)
         failure = effect.failure
         if getattr(self._codec, "protected", False):
@@ -1939,6 +1952,39 @@ class CoroutineEngine:
         return action.state in ("not_started", "in_progress")
 
     @staticmethod
+    def _proposed_compensation_intent(
+        effect: CompensationEffect,
+    ) -> tuple[tuple[Any, ...], ...]:
+        actions = effect.actions
+        return tuple(
+            (
+                action.action_id,
+                action.target_child_id,
+                compensation_child_id(effect.run_id, action.action_id),
+                index,
+                action.order if action.order is not None else len(actions) - index - 1,
+                action.group or "",
+            )
+            for index, action in enumerate(actions)
+        )
+
+    @staticmethod
+    def _stored_compensation_intent(
+        record: CompensationRecord,
+    ) -> tuple[tuple[Any, ...], ...]:
+        return tuple(
+            (
+                action.action_id,
+                action.target_child_id,
+                action.compensation_child_id,
+                action.declaration_index,
+                action.order,
+                action.group or "",
+            )
+            for action in record.actions
+        )
+
+    @staticmethod
     def _compensation_evidence(
         definition: ResolvedCompensationAction,
         outcome: str,
@@ -1983,6 +2029,8 @@ class CoroutineEngine:
         )
         args = tuple(definition.args)
         kwargs = dict(definition.kwargs)
+        arguments = {"args": list(args), "kwargs": kwargs}
+        current_arguments = self._codec.fingerprint(arguments)
         child_id = action.compensation_child_id
         existing = await _promise_get(self._network, child_id)
         if existing is not None:
@@ -1991,11 +2039,13 @@ class CoroutineEngine:
                 raise NondeterminismError(
                     child_id, recorded_fn, fn_name, DivergenceKind.IDENTITY
                 )
+            self._check_compensation_child_arguments(
+                child_id, existing, arguments, current_arguments
+            )
             return existing, True
-        arguments = {"args": list(args), "kwargs": kwargs}
         tags = {
             FN_TAG: fn_name,
-            ARGS_TAG: self._codec.fingerprint(arguments),
+            ARGS_TAG: current_arguments,
             PARENT_TAG: effect.run_id,
             SCOPE_TAG: "local",
             "workflow:branch": effect.run_id,
@@ -2015,7 +2065,33 @@ class CoroutineEngine:
             tags=tags,
             timeout_ms=timeout_ms,
         )
+        self._check_compensation_child_arguments(
+            child_id, created, arguments, current_arguments
+        )
         return created, False
+
+    def _check_compensation_child_arguments(
+        self,
+        child_id: str,
+        child: DurablePromise,
+        arguments: dict[str, Any],
+        current: str,
+    ) -> None:
+        recorded = child.tags.get(ARGS_TAG)
+        if not recorded:
+            return
+        if getattr(self._codec, "protected", False):
+            if self._codec.verify_fingerprint(recorded, arguments):
+                return
+        elif recorded == current:
+            return
+        elif recorded.startswith("v1."):
+            raise UnsupportedEnvelope(
+                "protection_not_configured",
+                field="param",
+                promise_id=child_id,
+            )
+        raise NondeterminismError(child_id, recorded, current, DivergenceKind.ARGS)
 
     def _settled_compensation_outcome(
         self,
@@ -2027,9 +2103,14 @@ class CoroutineEngine:
         outcome = (
             "completed" if child.is_resolved else "unknown" if unknown else "failed"
         )
+        observed_value = (
+            self._decode_promise_value(child, outcome="resolved")
+            if child.is_resolved
+            else None
+        )
         evidence = (
             compensation_unknown_evidence(child.value)
-            or self._compensation_evidence(definition, outcome)
+            or self._compensation_evidence(definition, outcome, value=observed_value)
             or ("effect outcome is unknown" if outcome == "unknown" else None)
         )
         return {
@@ -2061,10 +2142,25 @@ class CoroutineEngine:
             retry_attempt_scope=self._retry_attempt_scope,
             replay_tracker=self._replay_tracker,
             cancellation=self._cancellation,
+            defer_external_wait=True,
         )
         return await child_engine.run_unless_aborted(
             definition.run, tuple(definition.args), dict(definition.kwargs)
         )
+
+    def _compensation_action_idempotent(
+        self,
+        definition: ResolvedCompensationAction,
+        fn_name: str,
+    ) -> bool:
+        if definition.idempotent is not None:
+            return definition.idempotent
+        if definition.fn_name is not None:
+            return fn_name not in self._non_idempotent
+        if fn_name in self._non_idempotent:
+            return False
+        registered = [ref for ref, fn in self._registry.items() if fn is definition.run]
+        return not any(ref in self._non_idempotent for ref in registered)
 
     async def _execute_compensation_action(
         self,
@@ -2083,11 +2179,7 @@ class CoroutineEngine:
             or getattr(definition.run, "__name__", "")
             or definition.action_key
         )
-        idempotent = (
-            definition.idempotent
-            if definition.idempotent is not None
-            else fn_name not in self._non_idempotent
-        )
+        idempotent = self._compensation_action_idempotent(definition, fn_name)
         if existed and not idempotent:
             interrupted = interrupted_value(self._codec, child.id)
             settled = await self._settle_compensation_child(
@@ -2114,7 +2206,6 @@ class CoroutineEngine:
                 settled = await self._settle_compensation_child(
                     child.id, "resolved", encoded
                 )
-                return self._settled_compensation_outcome(settled, action, definition)
             except AttemptSuspendedError as exc:
                 return {
                     "type": "suspended",
@@ -2178,6 +2269,8 @@ class CoroutineEngine:
                     )
                 if delay > 0:
                     await asyncio.sleep(delay)
+            else:
+                return self._settled_compensation_outcome(settled, action, definition)
 
     async def _dispatch_compensation(self, effect: CompensationEffect) -> Any:
         await require_compensation_capability(self._network)
@@ -2197,6 +2290,17 @@ class CoroutineEngine:
                         )
                     ) from None
                 raise
+            self._compensation_record = result.record
+            proposed = self._proposed_compensation_intent(effect)
+            stored = self._stored_compensation_intent(result.record)
+            if proposed != stored:
+                self._mark_replay_diverged()
+                raise NondeterminismError(
+                    effect.run_id,
+                    repr(stored),
+                    repr(proposed),
+                    DivergenceKind.IDENTITY,
+                )
             return compensation_run_result(result)
 
         lease = await self._resolve_compensation_lease()
@@ -2218,6 +2322,9 @@ class CoroutineEngine:
         )
         record = begun.record
         promise = begun.promise
+        self._compensation_record = record
+        if effect.parent_timeout <= 0 < promise.timeout_at:
+            effect = replace(effect, parent_timeout=promise.timeout_at)
         definitions = {action.action_id: action for action in effect.actions}
 
         if record.outcome is not None or record.phase == "interrupted":
@@ -2247,17 +2354,26 @@ class CoroutineEngine:
                 )
                 record = started.record
                 promise = started.promise
+                self._compensation_record = record
 
-            executions = await asyncio.gather(
-                *(
+            execution_tasks = [
+                asyncio.ensure_future(
                     self._execute_compensation_action(
                         action,
                         definitions[action.action_id],
                         effect,
                     )
-                    for action in executable
                 )
-            )
+                for action in executable
+            ]
+            try:
+                executions = await asyncio.gather(*execution_tasks)
+            except BaseException:
+                for task in execution_tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*execution_tasks, return_exceptions=True)
+                raise
             suspended = [
                 execution
                 for execution in executions
@@ -2279,6 +2395,7 @@ class CoroutineEngine:
                 )
                 record = waiting.record
                 promise = waiting.promise
+                self._compensation_record = record
             ordered = [
                 *[e for e in outcomes if e["outcome"] == "completed"],
                 *[e for e in outcomes if e["outcome"] == "unknown"],
@@ -2309,21 +2426,24 @@ class CoroutineEngine:
                 )
                 record = reported.record
                 promise = reported.promise
+                self._compensation_record = record
 
             if record.outcome is not None or record.phase == "interrupted":
                 break
             if record.intervention is not None and record.intervention.status == "open":
                 break
             if suspended:
-                awaited = next(
-                    (
+                awaited_ids = list(
+                    dict.fromkeys(
                         item
                         for execution in suspended
                         for item in execution["awaiting"]
                         if item
-                    ),
-                    effect.run_id,
+                    )
                 )
+                if awaited_ids and self._lease is not None:
+                    await self._suspend_on_many(awaited_ids)
+                awaited = awaited_ids[0] if awaited_ids else effect.run_id
                 raise AttemptSuspendedError(
                     self._lease.task_id if self._lease is not None else effect.run_id,
                     awaited,
@@ -2332,6 +2452,7 @@ class CoroutineEngine:
         result = compensation_run_result(
             CompensationResult(compensation=record, promise=promise)
         )
+        self._compensation_record = record
         if record.outcome is not None:
             self._settled_by_compensation = True
         else:

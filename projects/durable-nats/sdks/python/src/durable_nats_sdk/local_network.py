@@ -38,6 +38,7 @@ from durable_nats_sdk.compensation import (
     COMPENSATION_CAPABILITY,
     COMPENSATION_GROUP_MAX_BYTES,
     COMPENSATION_MAX_ACTIONS,
+    COMPENSATION_MAX_ORDER,
     COMPENSATION_RECORD_VERSION,
     COMPENSATION_TARGET_CHILD_ID_MAX_BYTES,
     compensation_child_id,
@@ -455,11 +456,15 @@ class LocalNetwork(Network):
             snapshot = None
             if mutating:
                 snapshot = self._snapshot()
+            committed_effects: list[Callable[[], None]] = []
+            restored = False
             self._pending_effects = []
             try:
                 now = self._clock.now_ms()
                 self._expire_due_promises_nolock(now)
                 self._expire_due_leases_nolock(now)
+                committed_effects = self._pending_effects
+                self._pending_effects = []
                 resp = await handler(self, corr_id, data)
                 if snapshot is not None:
                     if resp.head.status < 400:
@@ -468,6 +473,7 @@ class LocalNetwork(Network):
                         if limit is not None:
                             if size > limit:
                                 self._restore(snapshot)
+                                restored = True
                                 resp = _make_response(
                                     kind,
                                     corr_id,
@@ -480,17 +486,20 @@ class LocalNetwork(Network):
                     self._restore(snapshot)
                 raise
             finally:
-                effects = self._pending_effects
+                effects = self._pending_effects or []
                 self._pending_effects = None
 
         if resp.head.status >= 400:
+            if not restored:
+                for effect in committed_effects:
+                    effect()
             too_large = payload_too_large_from_state_reply(
                 kind, resp.head.status, resp.data
             )
             if too_large is not None:
                 raise too_large
             raise ServerError(resp.head.status, resp.kind, resp.data)
-        for effect in effects:
+        for effect in [*committed_effects, *effects]:
             effect()
         return resp
 
@@ -661,7 +670,51 @@ class LocalNetwork(Network):
                 {},
                 settled_at_ms=current.get("timeoutAt", 0),
             ):
+                self._interrupt_compensation_for_timeout(
+                    current["id"], current.get("timeoutAt", 0), now
+                )
                 self._schedule_unblock(current["id"])
+
+    def _interrupt_compensation_for_timeout(
+        self, run_id: str, timeout_at: int, now: int
+    ) -> None:
+        record = self._compensations.get(run_id)
+        if record is None:
+            return
+        if record.get("version") != COMPENSATION_RECORD_VERSION:
+            return
+        if record.get("outcome") is not None:
+            return
+        actions = record.get("actions") or []
+        for action in actions:
+            state = action.get("state")
+            if state in ("completed", "failed", "unknown"):
+                continue
+            if state == "in_progress":
+                action["state"] = "unknown"
+                action["outcome"] = "unknown"
+                action["started"] = True
+            else:
+                action["state"] = "not_started"
+                action["outcome"] = None
+        blocking = next(
+            (
+                action
+                for action in actions
+                if action.get("state") in ("unknown", "not_started")
+            ),
+            None,
+        )
+        if blocking is not None:
+            record["blockingActionId"] = blocking.get("actionId")
+        record["phase"] = "interrupted"
+        record["outcome"] = "interrupted"
+        record["terminalAt"] = timeout_at
+        record["updatedAt"] = now
+        root = self._promises.get(run_id)
+        if root is not None:
+            record["rootState"] = root["state"]
+            record["settledAt"] = root.get("settledAt")
 
     def _expire_due_leases_nolock(self, now: int) -> None:
         for task in self._tasks.values():
@@ -2054,41 +2107,36 @@ class LocalNetwork(Network):
             for entry in (record.get("interventions") or [])
             if entry.get("status") == "resolved"
         }
-        unknown = next(
-            (
-                action
-                for action in actions
-                if action.get("state") == "unknown"
-                and action.get("actionId") not in authorized_unknown
-            ),
-            None,
-        )
-        in_progress = next(
-            (action for action in actions if action.get("state") == "in_progress"),
-            None,
-        )
         any_report = any(action.get("state") != "not_started" for action in actions)
         all_completed = bool(actions) and all(
             action.get("state") == "completed" for action in actions
         )
+        current = record.get("intervention")
+        current_open = (
+            current
+            if isinstance(current, dict) and current.get("status") == "open"
+            else None
+        )
 
         if failed is not None:
-            failure = failed.get("failure") or {
-                "childId": failed.get("targetChildId"),
-                "value": {},
-            }
-            self._open_intervention(
-                record,
-                failed["actionId"],
-                failure,
-                failed.get("evidence"),
-                failed.get("allowedResolutions") or allowed_resolutions,
-                None,
-                now,
-            )
+            if current_open is None:
+                failure = failed.get("failure") or {
+                    "childId": failed.get("targetChildId"),
+                    "value": {},
+                }
+                self._open_intervention(
+                    record,
+                    failed["actionId"],
+                    failure,
+                    failed.get("evidence"),
+                    failed.get("allowedResolutions") or allowed_resolutions,
+                    None,
+                    now,
+                )
             record["phase"] = "compensation_failed"
             record["outcome"] = "compensation_failed"
-            record.setdefault("terminalAt", now)
+            if record.get("terminalAt") is None:
+                record["terminalAt"] = now
             intervention = record.get("intervention")
             record["blockingActionId"] = (
                 intervention.get("actionId")
@@ -2098,68 +2146,113 @@ class LocalNetwork(Network):
             )
             record.pop("externalWaitId", None)
             record.pop("waitReason", None)
-        elif unknown is not None:
-            failure = unknown.get("failure") or {
-                "childId": unknown.get("targetChildId"),
-                "value": {},
-            }
-            self._open_intervention(
-                record,
-                unknown["actionId"],
-                failure,
-                unknown.get("evidence"),
-                unknown.get("allowedResolutions") or allowed_resolutions,
-                None,
-                now,
-            )
-            record["phase"] = "needs_intervention"
-            record["outcome"] = None
-            record["terminalAt"] = None
-            record["blockingActionId"] = unknown["actionId"]
-        elif all_completed:
-            record["phase"] = "completed"
-            record["outcome"] = "completed"
-            record.setdefault("terminalAt", now)
-            record["blockingActionId"] = None
-            record.pop("externalWaitId", None)
-            record.pop("waitReason", None)
-        elif in_progress is not None:
-            in_progress_actions = [
-                action for action in actions if action.get("state") == "in_progress"
-            ]
-            waiting = bool(in_progress_actions) and all(
-                action.get("externalWaitId") is not None
-                for action in in_progress_actions
-            )
-            waiting_action = next(
-                (
-                    action
-                    for action in in_progress_actions
-                    if action.get("externalWaitId") is not None
-                ),
-                None,
-            )
-            record["outcome"] = None
-            record["terminalAt"] = None
-            record["phase"] = "waiting" if waiting else "running"
-            if waiting_action is not None:
-                record["externalWaitId"] = waiting_action.get("externalWaitId")
-                record["waitReason"] = waiting_action.get("waitReason")
-            else:
+        else:
+            open_after = current_open
+            if open_after is None:
+                unknown = next(
+                    (
+                        action
+                        for action in actions
+                        if action.get("state") == "unknown"
+                        and action.get("actionId") not in authorized_unknown
+                    ),
+                    None,
+                )
+                if unknown is not None:
+                    failure = unknown.get("failure") or {
+                        "childId": unknown.get("targetChildId"),
+                        "value": {},
+                    }
+                    self._open_intervention(
+                        record,
+                        unknown["actionId"],
+                        failure,
+                        unknown.get("evidence"),
+                        unknown.get("allowedResolutions") or allowed_resolutions,
+                        None,
+                        now,
+                    )
+                    open_after = record.get("intervention")
+            if open_after is not None:
+                record["phase"] = "needs_intervention"
+                record["outcome"] = None
+                record["terminalAt"] = None
+                record["blockingActionId"] = open_after.get("actionId")
+                action = next(
+                    (
+                        candidate
+                        for candidate in actions
+                        if candidate.get("actionId") == open_after.get("actionId")
+                    ),
+                    None,
+                )
+                if action is not None and action.get("externalWaitId") is not None:
+                    record["externalWaitId"] = action.get("externalWaitId")
+                    record["waitReason"] = action.get("waitReason")
+                elif open_after.get("externalWaitId") is not None:
+                    record["externalWaitId"] = open_after.get("externalWaitId")
+                    record.pop("waitReason", None)
+                else:
+                    record.pop("externalWaitId", None)
+                    record.pop("waitReason", None)
+            elif all_completed:
+                record["phase"] = "completed"
+                record["outcome"] = "completed"
+                if record.get("terminalAt") is None:
+                    record["terminalAt"] = now
+                record["blockingActionId"] = None
                 record.pop("externalWaitId", None)
                 record.pop("waitReason", None)
-            if record.get("blockingActionId") is None:
-                record["blockingActionId"] = in_progress["actionId"]
-        elif authorized_unknown:
-            record["outcome"] = None
-            record["terminalAt"] = None
-            record["phase"] = "running"
-            record.pop("externalWaitId", None)
-            record.pop("waitReason", None)
-        else:
-            record["outcome"] = None
-            record["terminalAt"] = None
-            record["phase"] = "running" if any_report else "declared"
+            else:
+                in_progress = next(
+                    (
+                        action
+                        for action in actions
+                        if action.get("state") == "in_progress"
+                    ),
+                    None,
+                )
+                unknown_action = next(
+                    (action for action in actions if action.get("state") == "unknown"),
+                    None,
+                )
+                record["outcome"] = None
+                record["terminalAt"] = None
+                if in_progress is not None:
+                    in_progress_actions = [
+                        action
+                        for action in actions
+                        if action.get("state") == "in_progress"
+                    ]
+                    waiting = bool(in_progress_actions) and all(
+                        action.get("externalWaitId") is not None
+                        for action in in_progress_actions
+                    )
+                    waiting_action = next(
+                        (
+                            action
+                            for action in in_progress_actions
+                            if action.get("externalWaitId") is not None
+                        ),
+                        None,
+                    )
+                    record["phase"] = "waiting" if waiting else "running"
+                    if waiting_action is not None:
+                        record["externalWaitId"] = waiting_action.get("externalWaitId")
+                        record["waitReason"] = waiting_action.get("waitReason")
+                    else:
+                        record.pop("externalWaitId", None)
+                        record.pop("waitReason", None)
+                    if record.get("blockingActionId") is None:
+                        record["blockingActionId"] = in_progress["actionId"]
+                elif unknown_action is not None:
+                    record["phase"] = "running"
+                    record.pop("externalWaitId", None)
+                    record.pop("waitReason", None)
+                else:
+                    record["phase"] = "running" if any_report else "declared"
+                    record.pop("externalWaitId", None)
+                    record.pop("waitReason", None)
         record["updatedAt"] = now
         self._settle_root_for_compensation(record, now)
 
@@ -2250,6 +2343,7 @@ class LocalNetwork(Network):
                 or isinstance(order, bool)
                 or not isinstance(order, int)
                 or order < 0
+                or order > COMPENSATION_MAX_ORDER
                 or (
                     group is not None
                     and (
@@ -2308,6 +2402,14 @@ class LocalNetwork(Network):
                     "promise": self._promise_to_wire(self._promises[run_id]),
                     "created": False,
                 },
+            )
+        if not actions:
+            return self._compensation_error_response(
+                kind,
+                corr_id,
+                400,
+                "invalid_compensation_plan",
+                "a compensation plan requires at least one action",
             )
         if root["state"] != "pending":
             return self._compensation_error_response(
@@ -2612,7 +2714,7 @@ class LocalNetwork(Network):
             wait_id,
         )
         existing = stored.get("intervention")
-        if isinstance(existing, dict):
+        if isinstance(existing, dict) and existing.get("status") == "open":
             if existing.get("intentDigest") == digest:
                 return _make_response(
                     kind,
