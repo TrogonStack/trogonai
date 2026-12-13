@@ -244,8 +244,10 @@ class _CanonicalReader:
                 raise ValueError("non-finite number")
             if value == 0.0 and raw[0] & 0x80:
                 raise ValueError("non-canonical negative zero")
-            if value.is_integer() and abs(value) > _MAX_SAFE_INTEGER:
-                raise ValueError("unsafe integer")
+            if value.is_integer():
+                if abs(value) > _MAX_SAFE_INTEGER:
+                    raise ValueError("unsafe integer")
+                return int(value)
             return value
         if tag == 0x04:
             return self.string()
@@ -353,6 +355,12 @@ class KeyEntry:
     read_only: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(
+            self.encryption_key, (bytes, bytearray, memoryview)
+        ) or not isinstance(
+            self.fingerprint_key, (bytes, bytearray, memoryview)
+        ):
+            raise ValueError("protection keys must be bytes")  # noqa: TRY004
         encryption_key = bytes(self.encryption_key)
         fingerprint_key = bytes(self.fingerprint_key)
         if len(encryption_key) != 32 or len(fingerprint_key) != 32:
@@ -533,7 +541,10 @@ def _parse_envelope(
     match = _ENVELOPE.fullmatch(text)
     if match is None:
         raise malformed()
-    version = int(match.group(1))
+    raw_version = match.group(1)
+    if len(raw_version) > len(str(_MAX_SAFE_INTEGER)):
+        raise malformed()
+    version = int(raw_version)
     if version > _MAX_SAFE_INTEGER:
         raise malformed()
     return {
@@ -889,6 +900,14 @@ def seal_protected_value(
                     )
                 continue
             if name == ERROR_HEADER and value in ERROR_KINDS:
+                if field_name == "param":
+                    raise UnsupportedEnvelope(
+                        "forbidden_clear_metadata",
+                        alias=alias,
+                        origin=origin,
+                        field=field_name,
+                        promise_id=promise_id,
+                    )
                 continue
             raise UnsupportedEnvelope(
                 "forbidden_clear_metadata",

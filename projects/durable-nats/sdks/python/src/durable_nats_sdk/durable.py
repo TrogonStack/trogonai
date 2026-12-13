@@ -56,6 +56,7 @@ from durable_nats_sdk.codec import (
     decode_with_context,
     encode_with_context,
     failure_with_context,
+    protected_failure_summary,
 )
 from durable_nats_sdk.context import Context
 from durable_nats_sdk.effects import (
@@ -662,13 +663,15 @@ class CoroutineEngine:
 
     @staticmethod
     def _effect_args_digest(
-        effect: Effect, codec: Codec | None = None
+        effect: Effect,
+        codec: Codec | None = None,
+        alias: str | None = None,
     ) -> str | None:
         if isinstance(effect, (LfiEffect, LfcEffect, DetachedEffect)):
             arguments = {"args": list(effect.args), "kwargs": effect.kwargs}
             if codec is None:
                 return args_digest(JsonCodec.canonical_bytes(arguments))
-            return codec.fingerprint(arguments)
+            return codec.fingerprint(arguments, alias=alias)
         return None
 
     def _check_args(self, stored: DurablePromise, effect: Effect) -> None:
@@ -722,15 +725,27 @@ class CoroutineEngine:
     def _settled_value(self, promise: DurablePromise) -> Any:
         if promise.is_resolved:
             return self._decode_promise_value(promise, outcome="resolved")
+        protected = getattr(self._codec, "protected", False)
+        if protected:
+            reason = self._decode_promise_value(promise, outcome="rejected")
+            if is_interrupted(promise):
+                raise EffectInterruptedError(promise.id)
+            raise ValueError(
+                f"child promise rejected: {protected_failure_summary(reason)}"
+            )
         if is_interrupted(promise):
             raise EffectInterruptedError(promise.id)
         reason = self._decode_promise_value(promise, outcome="rejected")
         raise ValueError(f"child promise rejected: {reason}")
 
-    def _stored_outcome(self, promise: DurablePromise) -> StoredOutcome:
+    def _stored_outcome(
+        self, promise: DurablePromise, *, decode_value: bool = True
+    ) -> StoredOutcome:
         if promise.is_pending:
             return StoredOutcome(OutcomeState.PENDING)
         state = OutcomeState.RESOLVED if promise.is_resolved else OutcomeState.REJECTED
+        if not decode_value:
+            return StoredOutcome(state)
         return StoredOutcome(
             state,
             self._decode_promise_value(
@@ -757,7 +772,9 @@ class CoroutineEngine:
                 child_id=child_id,
                 kind=kind,
                 fn=fn_name,
-                outcome=self._stored_outcome(stored),
+                outcome=self._stored_outcome(
+                    stored, decode_value=kind is not CallKind.SLEEP
+                ),
             )
         )
         if kind is CallKind.DETACHED:
@@ -799,6 +816,8 @@ class CoroutineEngine:
             await _settle_promise(self._network, self._codec, effect.marker_id, "resolved", version)
         except Exception as e:
             if isinstance(e, ParentCanceledError):
+                raise
+            if isinstance(e, ProtectionError):
                 raise
             if is_ambiguous_reply(e):
                 raise
@@ -879,14 +898,18 @@ class CoroutineEngine:
             return branch.wait_id.value
         return branch.child_id
 
-    def _race_branch_descriptor(self, branch: RaceBranchEffect) -> dict[str, Any]:
+    def _race_branch_descriptor(
+        self, branch: RaceBranchEffect, alias: str | None = None
+    ) -> dict[str, Any]:
         if isinstance(branch, LfiEffect):
             name, version = self._effect_name_version(branch)
             descriptor = {
                 "kind": "lfi",
                 "id": branch.child_id,
                 "fn": name,
-                "args": self._effect_args_digest(branch, self._codec),
+                "args": self._effect_args_digest(
+                    branch, self._codec, alias=alias
+                ),
             }
             if version is not None:
                 descriptor["version"] = version
@@ -897,7 +920,9 @@ class CoroutineEngine:
                 "kind": "lfc",
                 "id": branch.child_id,
                 "fn": name,
-                "args": self._effect_args_digest(branch, self._codec),
+                "args": self._effect_args_digest(
+                    branch, self._codec, alias=alias
+                ),
             }
             if version is not None:
                 descriptor["version"] = version
@@ -914,8 +939,13 @@ class CoroutineEngine:
             "timeoutAt": branch.timeout_at,
         }
 
-    def _race_args_digest(self, effect: RaceEffect) -> str:
-        descriptors = [self._race_branch_descriptor(branch) for branch in effect.branches]
+    def _race_args_digest(
+        self, effect: RaceEffect, alias: str | None = None
+    ) -> str:
+        descriptors = [
+            self._race_branch_descriptor(branch, alias=alias)
+            for branch in effect.branches
+        ]
         return self._codec.fingerprint(descriptors)
 
     def _check_race_choice(
@@ -932,8 +962,10 @@ class CoroutineEngine:
                     field="param",
                     promise_id=choice.id,
                 )
+            alias = self._codec.fingerprint_alias(recorded)
             descriptors = [
-                self._race_branch_descriptor(branch) for branch in effect.branches
+                self._race_branch_descriptor(branch, alias=alias)
+                for branch in effect.branches
             ]
             if self._codec.verify_fingerprint(recorded, descriptors):
                 return
@@ -1226,6 +1258,9 @@ class CoroutineEngine:
     ) -> Any:
         if promise.is_resolved:
             return self._decode_promise_value(promise, outcome="resolved")
+        if getattr(self._codec, "protected", False) and is_interrupted(promise):
+            self._decode_promise_value(promise, outcome="rejected")
+            raise EffectInterruptedError(promise.id)
         if is_interrupted(promise):
             raise EffectInterruptedError(promise.id)
         if promise.settlement_seq is None:
@@ -1427,7 +1462,10 @@ class CoroutineEngine:
                     child_id=self._race_branch_id(branch),
                     kind=kind,
                     fn=fn_name,
-                    outcome=self._stored_outcome(promise),
+                    outcome=self._stored_outcome(
+                        promise,
+                        decode_value=not isinstance(branch, SleepEffect),
+                    ),
                 )
             )
             branch_promises.append(promise)

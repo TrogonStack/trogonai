@@ -28,7 +28,7 @@ import os
 
 from durable_nats_sdk import Client, PayloadProtection
 
-protection = PayloadProtection(
+protection = PayloadProtection.from_mapping(
     {
         "origins": {
             "orders": {
@@ -63,6 +63,9 @@ worker = client.worker()
 `Client.local(..., payload_protection=protection)` and the direct `Worker`
 constructor accept the same configuration. `client.worker()` inherits the
 client's configured codec.
+
+For separate processes or restarts, provision the keyring once and load the
+same key values in each process instead of generating them independently.
 
 ## Rotation and replay
 

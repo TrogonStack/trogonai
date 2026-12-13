@@ -15,6 +15,7 @@ import math
 import os
 import secrets
 import uuid
+from contextlib import suppress
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -26,6 +27,7 @@ from durable_nats_sdk.codec import (
     decode_with_context,
     encode_with_context,
     failure_with_context,
+    protected_failure_summary,
 )
 from durable_nats_sdk.cancellation import Cancellations
 from durable_nats_sdk.connect_network import DEFAULT_CONNECT_BODY_LIMIT
@@ -443,6 +445,25 @@ def _decode_promise_result(promise: DurablePromise, codec: Codec) -> Any:
             field="value",
             outcome="resolved",
         )
+    if (
+        promise.state in ("rejected_timedout", "rejected_canceled")
+        and promise.value.data is None
+        and not promise.value.headers
+    ):
+        raise ValueError("promise rejected: None")
+    if getattr(codec, "protected", False):
+        reason = decode_with_context(
+            codec,
+            promise.value,
+            promise_id=promise.id,
+            field="value",
+            outcome="rejected",
+        )
+        if promise.state == "rejected" and is_interrupted(promise):
+            raise _InterruptedResultError(promise.id)
+        raise ValueError(
+            f"promise rejected: {protected_failure_summary(reason)}"
+        )
     if promise.state == "rejected" and is_interrupted(promise):
         raise _InterruptedResultError(promise.id)
     reason = decode_with_context(
@@ -729,12 +750,17 @@ class Client:
         network: Network = ConnectNetwork.wrap(
             nats_network, http_url, request_timeout, body_limit
         )
-        client = cls(
-            network,
-            group,
-            resolved_pid,
-            payload_protection=payload_protection,
-        )
+        try:
+            client = cls(
+                network,
+                group,
+                resolved_pid,
+                payload_protection=payload_protection,
+            )
+        except BaseException:
+            with suppress(Exception):
+                await network.close()
+            raise
         client._ownership = _ConnectionOwnership(network)
         return client
 

@@ -10,11 +10,28 @@ from typing import Any
 import pytest
 
 from durable_nats_sdk.client import Client
-from durable_nats_sdk.codec import ProtectedCodec
+from durable_nats_sdk.codec import NO_VALUE, ProtectedCodec
+from durable_nats_sdk.context import Context
+from durable_nats_sdk.durable import (
+    CoroutineEngine,
+    _promise_create,
+    _promise_get,
+    _settle_promise,
+)
+from durable_nats_sdk.effects import VersionEffect
 from durable_nats_sdk.errors import (
     AuthenticationFailed,
+    EffectInterruptedError,
     KeyNotFound,
+    StoreUnavailableError,
     UnsupportedEnvelope,
+)
+from durable_nats_sdk.journal import (
+    ARGS_TAG,
+    FN_TAG,
+    PARENT_TAG,
+    RACE_FN,
+    TIMER_TAG,
 )
 from durable_nats_sdk.local_network import LocalNetwork
 from durable_nats_sdk.protection import (
@@ -23,14 +40,26 @@ from durable_nats_sdk.protection import (
     make_signal_binding,
     restore_receipt,
 )
-from durable_nats_sdk.replay import replay
-from durable_nats_sdk.report import Completed
+from durable_nats_sdk.race import RaceResult
+from durable_nats_sdk.replay import replay, replay_pending
+from durable_nats_sdk.report import (
+    CallKind,
+    Completed,
+    Failed,
+    OutcomeState,
+    ReplayRecorder,
+)
 from durable_nats_sdk.retry import NeverRetry
 from durable_nats_sdk.schedules import Schedules
 from durable_nats_sdk.signals import Signals
+from durable_nats_sdk.wire import (
+    VERSION,
+    DurablePromise,
+    ResponseEnvelope,
+    ResponseHead,
+    Value,
+)
 from durable_nats_sdk.worker import Worker
-from durable_nats_sdk.wire import ResponseEnvelope, ResponseHead, Value, VERSION
-
 from tests.test_payload_protection import protection_config
 
 pytestmark = pytest.mark.asyncio
@@ -47,12 +76,16 @@ def _config(
     *,
     current: str = "k2",
     keys: dict[str, KeyEntry] | None = None,
+    failure_stacks: bool = False,
 ) -> PayloadProtection:
     entries = keys or {
         "k1": KeyEntry(_key(1), _key(2), read_only=True),
         "k2": KeyEntry(_key(3), _key(4), read_only=False),
     }
-    return PayloadProtection({ORIGIN: {"current": current, "keys": entries}})
+    return PayloadProtection(
+        {ORIGIN: {"current": current, "keys": entries}},
+        failure_stacks=failure_stacks,
+    )
 
 
 def _codec(config: PayloadProtection | None = None) -> ProtectedCodec:
@@ -717,3 +750,502 @@ async def test_default_resolve_and_reject_are_valid_protected_values() -> None:
         assert failure["message"] == "None"
         assert rejected.value.headers is not None
         assert rejected.value.headers["workflow:error"] == "application"
+
+
+async def test_interrupted_result_authenticates_before_interruption() -> None:
+    old_codec = _codec(
+        _config(current="k1", keys={"k1": KeyEntry(_key(1), _key(2))})
+    )
+    interrupted = old_codec.encode_failure(
+        {"name": "Interrupted", "message": "effect interrupted"},
+        error_kind="interrupted",
+        promise_id="run",
+        field="value",
+    )
+
+    async with Client.local(
+        group=ORIGIN,
+        payload_protection=_config(
+            current="k2", keys={"k2": KeyEntry(_key(3), _key(4))}
+        ),
+    ) as client:
+        await client.promises.create("run")
+        client._network._promises["run"]["state"] = "rejected"
+        client._network._promises["run"]["value"] = interrupted.model_dump_wire()
+
+        with pytest.raises(KeyNotFound):
+            await client.promises.handle("run").result(timeout=1)
+
+    async with Client.local(
+        group=ORIGIN,
+        payload_protection=_config(
+            current="k2",
+            keys={
+                "k1": KeyEntry(_key(1), _key(2), read_only=True),
+                "k2": KeyEntry(_key(3), _key(4)),
+            },
+        ),
+    ) as client:
+        await client.promises.create("run")
+        client._network._promises["run"]["state"] = "rejected"
+        client._network._promises["run"]["value"] = interrupted.model_dump_wire()
+
+        with pytest.raises(EffectInterruptedError):
+            await client.promises.handle("run").result(timeout=1)
+
+
+@pytest.mark.parametrize("state", ["rejected_timedout", "rejected_canceled"])
+async def test_protocol_timeout_and_cancel_keep_value_error(state: str) -> None:
+    async with Client.local(group=ORIGIN, payload_protection=_config()) as client:
+        await client.promises.create("run")
+        client._network._promises["run"]["state"] = state
+        client._network._promises["run"]["value"] = {}
+
+        with pytest.raises(ValueError) as caught:
+            await client.promises.handle("run").result(timeout=1)
+
+        assert str(caught.value) == "promise rejected: None"
+        assert not isinstance(caught.value, UnsupportedEnvelope)
+
+
+async def test_protected_rejection_message_omits_stack() -> None:
+    async with Client.local(
+        group=ORIGIN, payload_protection=_config(failure_stacks=True)
+    ) as client:
+        await client.promises.create("run")
+        try:
+            raise RuntimeError("secret-message")
+        except RuntimeError as exc:
+            failure = exc
+        await _settle_promise(
+            client._network, client._codec, "run", "rejected", failure
+        )
+
+        with pytest.raises(ValueError) as caught:
+            await client.promises.handle("run").result(timeout=1)
+
+        message = str(caught.value)
+        assert "RuntimeError" in message
+        assert "secret-message" in message
+        assert "Traceback" not in message
+        assert "stack" not in message
+
+
+class _CloseTrackingNetwork(LocalNetwork):
+    def __init__(self) -> None:
+        super().__init__()
+        self.closed = False
+
+    async def close(self) -> None:
+        self.closed = True
+        await super().close()
+
+
+async def test_connect_closes_the_network_when_protection_is_invalid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from durable_nats_sdk.connect_network import ConnectNetwork
+
+    network = _CloseTrackingNetwork()
+    monkeypatch.setattr(
+        ConnectNetwork,
+        "wrap",
+        classmethod(lambda cls, *args, **kwargs: network),
+    )
+
+    with pytest.raises(ValueError):
+        await Client.connect(
+            "nats://127.0.0.1:4222",
+            "http://127.0.0.1:8080",
+            group=ORIGIN,
+            payload_protection={"origins": {}},
+        )
+
+    assert network.closed is True
+
+
+async def test_protected_interrupted_child_authenticates_before_classification() -> None:
+    old_codec = _codec(
+        _config(current="k1", keys={"k1": KeyEntry(_key(1), _key(2))})
+    )
+    interrupted = old_codec.encode_failure(
+        {"name": "Interrupted", "message": "effect interrupted"},
+        error_kind="interrupted",
+        promise_id="run/0",
+        field="value",
+    )
+    now = int(time.time() * 1000)
+    promise = DurablePromise(
+        id="run/0",
+        state="rejected",
+        param=Value(),
+        value=interrupted,
+        tags={},
+        timeout_at=now + 3_600_000,
+        created_at=now,
+    )
+    missing_key_engine = CoroutineEngine(
+        LocalNetwork(),
+        _codec(_config(current="k2", keys={"k2": KeyEntry(_key(3), _key(4))})),
+        {},
+        "run",
+        "worker",
+    )
+
+    with pytest.raises(KeyNotFound):
+        missing_key_engine._settled_value(promise)
+    with pytest.raises(KeyNotFound):
+        missing_key_engine._race_branch_value(promise, 0)
+
+    retained_key_engine = CoroutineEngine(
+        LocalNetwork(),
+        _codec(
+            _config(
+                current="k2",
+                keys={
+                    "k1": KeyEntry(_key(1), _key(2), read_only=True),
+                    "k2": KeyEntry(_key(3), _key(4)),
+                },
+            )
+        ),
+        {},
+        "run",
+        "worker",
+    )
+    with pytest.raises(EffectInterruptedError):
+        retained_key_engine._settled_value(promise)
+    with pytest.raises(EffectInterruptedError):
+        retained_key_engine._race_branch_value(promise, 0)
+
+
+def _child_fn(ctx: Any) -> str:
+    return "child"
+
+
+def _race_effect() -> Any:
+    ctx = Context("run")
+    child_effect = ctx.step(_child_fn)
+    return ctx.race(ctx.sleep(0.01), child_effect)
+
+
+async def test_replay_records_protocol_timers_without_decoding_values() -> None:
+    config = _config()
+    codec = _codec(config)
+    network = LocalNetwork()
+    race = _race_effect()
+    engine = CoroutineEngine(
+        network,
+        codec,
+        {"child": _child_fn},
+        "run",
+        "worker",
+        recorder=ReplayRecorder(),
+    )
+    choice_param = {
+        "race": [engine._race_branch_descriptor(branch) for branch in race.branches]
+    }
+    await _promise_create(
+        network,
+        codec,
+        race.choice_id,
+        choice_param,
+        tags={
+            FN_TAG: RACE_FN,
+            ARGS_TAG: engine._race_args_digest(race),
+        },
+    )
+    await _settle_promise(
+        network,
+        codec,
+        race.choice_id,
+        "resolved",
+        {"index": 0, "promiseId": race.branches[0].child_id},
+    )
+    await _promise_create(
+        network,
+        codec,
+        race.branches[0].child_id,
+        {"sleep": race.branches[0].duration},
+        tags={TIMER_TAG: "true", PARENT_TAG: "run"},
+    )
+    await _settle_promise(
+        network, codec, race.branches[0].child_id, "resolved", NO_VALUE
+    )
+    await _promise_create(
+        network,
+        codec,
+        race.branches[1].child_id,
+        {"func": "child", "args": [], "kwargs": {}},
+        tags={
+            FN_TAG: "child",
+            PARENT_TAG: "run",
+            ARGS_TAG: engine._effect_args_digest(race.branches[1], codec),
+        },
+    )
+    await _settle_promise(
+        network, codec, race.branches[1].child_id, "resolved", "child"
+    )
+
+    result = await engine._replay_race(race)
+
+    assert isinstance(result, RaceResult)
+    assert result.index == 0
+    assert result.value is None
+
+
+async def test_replay_records_a_sleep_without_decoding_its_value() -> None:
+    codec = _codec(_config())
+    network = LocalNetwork()
+    sleep = Context("run").sleep(0.01)
+    recorder = ReplayRecorder()
+    engine = CoroutineEngine(
+        network, codec, {}, "run", "worker", recorder=recorder
+    )
+    await _promise_create(
+        network,
+        codec,
+        sleep.child_id,
+        {"sleep": sleep.duration},
+        tags={TIMER_TAG: "true", PARENT_TAG: "run"},
+    )
+    await _settle_promise(network, codec, sleep.child_id, "resolved", NO_VALUE)
+    stored = await _promise_get(network, sleep.child_id)
+
+    assert engine._replay_call(sleep, CallKind.SLEEP, None, stored) is None
+    assert recorder.calls[-1].kind is CallKind.SLEEP
+    assert recorder.calls[-1].outcome.state is OutcomeState.RESOLVED
+
+
+async def test_race_fingerprint_uses_the_recorded_alias_after_rotation() -> None:
+    old_codec = _codec(
+        _config(
+            current="k1",
+            keys={
+                "k1": KeyEntry(_key(1), _key(2)),
+                "k2": KeyEntry(_key(3), _key(4), read_only=True),
+            },
+        )
+    )
+    network = LocalNetwork()
+    race = _race_effect()
+    old_engine = CoroutineEngine(
+        network, old_codec, {"child": _child_fn}, "run", "worker"
+    )
+    choice_param = {
+        "race": [
+            old_engine._race_branch_descriptor(branch)
+            for branch in race.branches
+        ]
+    }
+    await _promise_create(
+        network,
+        old_codec,
+        race.choice_id,
+        choice_param,
+        tags={
+            FN_TAG: RACE_FN,
+            ARGS_TAG: old_engine._race_args_digest(race),
+        },
+    )
+    choice = await _promise_get(network, race.choice_id)
+    assert choice is not None
+
+    rotated_engine = CoroutineEngine(
+        network,
+        _codec(
+            _config(
+                current="k2",
+                keys={
+                    "k1": KeyEntry(_key(1), _key(2), read_only=True),
+                    "k2": KeyEntry(_key(3), _key(4)),
+                },
+            )
+        ),
+        {"child": _child_fn},
+        "run",
+        "worker",
+    )
+
+    rotated_engine._check_race_choice(choice, race)
+
+
+def _tamper_ciphertext(value: Value) -> dict[str, Any]:
+    wire = value.model_dump_wire()
+    padding = "=" * ((4 - len(wire["data"]) % 4) % 4)
+    envelope = json.loads(base64.urlsafe_b64decode(wire["data"] + padding))
+    ciphertext = envelope["ciphertext"]
+    envelope["ciphertext"] = (
+        "A" if ciphertext[:1] != "A" else "B"
+    ) + ciphertext[1:]
+    wire["data"] = (
+        base64.urlsafe_b64encode(
+            json.dumps(envelope, separators=(",", ":")).encode()
+        )
+        .rstrip(b"=")
+        .decode()
+    )
+    return wire
+
+
+async def test_replay_pending_marks_a_damaged_child_as_corrupt() -> None:
+    config = _config()
+    async with Client.local(group=ORIGIN, payload_protection=config) as client:
+        codec = client._codec
+
+        def child(ctx: Any) -> str:
+            return "child"
+
+        def workflow(ctx: Any) -> Any:
+            return (yield ctx.step(child))
+
+        _seed_task(client, "run", "workflow", [])
+        child_value = codec.encode(
+            "child", promise_id="run/0", field="value", outcome="resolved"
+        )
+        now = int(time.time() * 1000)
+        client._network._promises["run/0"] = {
+            "id": "run/0",
+            "state": "resolved",
+            "param": codec.encode(
+                {"func": "child", "args": [], "kwargs": {}},
+                promise_id="run/0",
+                field="param",
+            ).model_dump_wire(),
+            "value": _tamper_ciphertext(child_value),
+            "tags": {
+                FN_TAG: "child",
+                PARENT_TAG: "run",
+                ARGS_TAG: codec.fingerprint({"args": [], "kwargs": {}}),
+            },
+            "timeoutAt": now + 3_600_000,
+            "createdAt": now,
+            "settledAt": now,
+        }
+
+        summary = await replay_pending(
+            client._network,
+            {"workflow": workflow, "child": child},
+            "workflow",
+            payload_protection=config,
+            origin=ORIGIN,
+        )
+
+        assert summary.counts.get("Corrupt") == 1
+        assert summary.counts.get("Failed") is None
+        assert summary.safe_to_deploy is False
+
+
+async def test_protection_failure_leaves_the_inflight_marker_pending() -> None:
+    async with Client.local(group=ORIGIN, payload_protection=_config()) as client:
+
+        def charge(ctx: Any) -> bytes:
+            return b"not-json"
+
+        worker = client.worker()
+        worker.register("charge", charge, idempotent=False)
+        _seed_task(client, "run", "charge", [])
+
+        await worker._handle_message(_execute("run"))
+
+        marker = await client.promises.get("run/inflight/0")
+        assert marker.is_pending
+        assert (await client.promises.get("run")).is_pending
+        assert worker._parked_tasks == {"run": "invalid_plaintext"}
+
+
+async def test_cyclic_exception_cause_does_not_escape_failure_encoding(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async with Client.local(group=ORIGIN, payload_protection=_config()) as client:
+
+        def bad(ctx: Any) -> None:
+            exc = RuntimeError("cycle-secret")
+            exc.__cause__ = exc
+            raise exc
+
+        worker = client.worker()
+        worker.register("bad", bad, retry=NeverRetry())
+        _seed_task(client, "run", "bad", [])
+
+        await worker._handle_message(_execute("run"))
+
+        root = await client.promises.get("run")
+        assert root.is_rejected
+        failure = client._codec.decode(
+            root.value,
+            promise_id="run",
+            field="value",
+            outcome="rejected",
+        )
+        assert failure["name"] == "RuntimeError"
+        assert failure["message"] == "cycle-secret"
+        assert failure["cause"]["name"] == "RuntimeError"
+        assert "cycle-secret" not in caplog.text
+
+
+async def test_version_marker_protection_errors_are_not_store_outages() -> None:
+    engine = CoroutineEngine(
+        LocalNetwork(), _codec(_config()), {}, "run", "worker"
+    )
+    effect = VersionEffect(
+        marker_id="run/version/bad\nchange",
+        change_id="bad\nchange",
+        latest=1,
+        position=0,
+    )
+
+    with pytest.raises(UnsupportedEnvelope) as caught:
+        await engine._dispatch_version(effect)
+
+    assert caught.value.reason == "forbidden_clear_metadata"
+    assert not isinstance(caught.value, StoreUnavailableError)
+
+
+class _UnstringifiableError(Exception):
+    def __str__(self) -> str:
+        raise RuntimeError("stringify-secret")
+
+
+async def test_failure_serialization_errors_park_without_a_traceback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async with Client.local(group=ORIGIN, payload_protection=_config()) as client:
+
+        def bad(ctx: Any) -> None:
+            raise _UnstringifiableError()
+
+        worker = client.worker()
+        worker.register("bad", bad, retry=NeverRetry())
+        _seed_task(client, "run", "bad", [])
+
+        await worker._handle_message(_execute("run"))
+
+        assert (await client.promises.get("run")).is_pending
+        assert worker._parked_tasks == {"run": "invalid_plaintext"}
+        assert "stringify-secret" not in caplog.text
+
+
+async def test_replay_compares_protected_failures_structurally() -> None:
+    config = _config()
+    async with Client.local(group=ORIGIN, payload_protection=config) as client:
+
+        def workflow(ctx: Any) -> None:
+            raise ValueError("oops")
+
+        worker = client.worker()
+        worker.register("workflow", workflow, retry=NeverRetry())
+        _seed_task(client, "run", "workflow", [])
+        await worker._handle_message(_execute("run"))
+        assert (await client.promises.get("run")).is_rejected
+
+        report = await replay(
+            client._network,
+            {"workflow": workflow},
+            "run",
+            payload_protection=config,
+            origin=ORIGIN,
+        )
+
+        assert isinstance(report.outcome, Failed)
+        assert report.outcome.error == "oops"
+        assert report.outcome.matches_stored is True

@@ -77,7 +77,10 @@ For a protected origin, the SDK must:
   entry points.
 
 An empty Value with no application headers is allowed only where the protocol
-uses it to mean no value, such as a pending marker. A settled application
+uses it to mean no value, such as a pending marker, a timer or sleep outcome,
+or an engine-written `rejected_timedout` or `rejected_canceled` settlement. A
+reader handles those outcomes from the promise state and never decrypts or
+decodes the empty Value as application data. A settled application
 `null`, empty string, empty object, or empty array is encrypted like any other
 value. A protected reader must not treat clear empty data as an application
 value.
@@ -257,6 +260,11 @@ opening, then authenticated by GCM. The reader independently supplies the
 expected origin, promise ID, and field from its local context. A caller must
 not accept those values from an untrusted envelope.
 
+The origin in the AAD is always the origin whose keyring is in use. An SDK
+refuses a seal or open request that names a different origin with
+`UnsupportedEnvelope` reason `invalid_value`, so one origin's key never
+authenticates a Value under another origin's AAD.
+
 Swapping a Value between promises, origins, or fields therefore fails
 authentication. Substituting a different known alias also fails because the
 alias is in the AAD. An unknown alias fails earlier with `KeyNotFound`.
@@ -353,7 +361,9 @@ A keyring entry has this logical shape:
 Exactly one entry per protected origin is named by `current` and has
 `readOnly: false`. Retained old entries have `readOnly: true`. They remain
 available for decryption and fingerprint verification but are never selected
-for a new write.
+for a new write. A request to seal with a read-only or otherwise non-current
+alias is refused with `KeyNotFound`, even when the caller names that alias
+explicitly.
 
 Rotation has these steps:
 
@@ -440,6 +450,12 @@ unknown fingerprint key alias returns `KeyNotFound`. A valid fingerprint that
 does not match the current arguments is replay divergence, not
 `AuthenticationFailed` and not an application retry.
 
+Some fingerprinted values contain other fingerprints, such as a race choice
+that records each branch's argument fingerprint. A verifier recomputes those
+nested fingerprints with the alias recorded in the outer fingerprint, not the
+current alias, so a key rotation does not turn an unchanged race into replay
+divergence.
+
 ## Structured failures
 
 An application failure uses the same protected codec path and canonical value
@@ -476,8 +492,14 @@ protection_failed
 ```
 
 Every protected rejection carries exactly one `workflow:error` header from
-this allowlist. A resolved Value must not carry it. A reader rejects an
-unknown value or a header on the wrong outcome as `UnsupportedEnvelope`.
+this allowlist. A resolved Value must not carry it. A `param` Value must not
+carry it either; an SDK refuses to seal one with `UnsupportedEnvelope` reason
+`forbidden_clear_metadata`. A reader rejects an unknown value or a header on
+the wrong outcome as `UnsupportedEnvelope`.
+
+A reader opens and authenticates a protected rejection before it acts on the
+`workflow:error` value. An `interrupted` header on a Value that fails to open
+is reported as that protection failure, not as an interruption.
 
 `application` means the encrypted failure object is authoritative. The other
 values preserve low-cardinality operational handling. `decode_failed` is a
@@ -487,7 +509,10 @@ follow the parking rules below.
 Stack traces are not persisted by default. If an SDK explicitly enables stack
 capture, it stores the stack in an encrypted-only `stack` field on the failure
 object. The field never appears in clear headers, logs, traces, inspection
-summaries, or error messages. Raw decoder, decryptor, and JSON parser
+summaries, or error messages. When stack capture is off, an SDK removes any
+`stack` field from a caller-supplied failure object and its nested causes
+before sealing. An error message built from a protected failure uses only its
+`name` and `message`. Raw decoder, decryptor, and JSON parser
 exceptions are never encoded as failure values.
 
 ## Protected-origin configuration
@@ -579,7 +604,8 @@ follows this order produces the vector's `expectedError` and
 | 15 | AES-GCM opens the ciphertext with the reconstructed AAD. | `AuthenticationFailed` | `authentication_failed` |
 | 16 | The plaintext is a canonical value encoding. | `UnsupportedEnvelope` | `invalid_plaintext` |
 
-Step 9 accepts a non-negative decimal `v` without leading zeros and an `alg`
+Step 9 accepts a non-negative decimal `v` without leading zeros and no greater
+than 2^53 - 1, and an `alg`
 of ASCII letters, digits, and hyphens, so that steps 10 and 11 can report an
 unsupported version or algorithm separately from a malformed envelope. Step 16
 runs only after authentication, so it reports a writer that sealed invalid

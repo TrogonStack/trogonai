@@ -74,6 +74,7 @@ from durable_nats_sdk.errors import (
     RunCanceledError,
     StoreUnavailableError,
     SuspendRefusedError,
+    UnsupportedEnvelope,
 )
 from durable_nats_sdk.protection import PayloadProtection
 from durable_nats_sdk.events import (
@@ -1721,11 +1722,6 @@ class Worker:
     async def _park_after_protection_error(
         self, task_id: str, error: ProtectionError, marker_id: str | None
     ) -> None:
-        if marker_id is not None:
-            try:
-                await self._close_marker(marker_id)
-            except Exception:
-                pass
         self._park_task(task_id, error)
 
     async def _observe_heartbeat_notices(
@@ -2448,7 +2444,11 @@ class Worker:
             if await self._fulfill_reject(
                 task_id,
                 version,
-                str(exc),
+                (
+                    type(exc).__name__
+                    if getattr(self._codec, "protected", False)
+                    else str(exc)
+                ),
                 failure=exc,
                 ownership_lost=ownership_lost,
                 run=run,
@@ -2612,13 +2612,23 @@ class Worker:
         if value is not None:
             encoded = value
         elif getattr(self._codec, "protected", False):
-            encoded = failure_with_context(
-                self._codec,
-                reason if failure is NO_VALUE else failure,
-                error_kind="application",
-                promise_id=task_id,
-                field="value",
-            )
+            try:
+                encoded = failure_with_context(
+                    self._codec,
+                    reason if failure is NO_VALUE else failure,
+                    error_kind="application",
+                    promise_id=task_id,
+                    field="value",
+                )
+            except ProtectionError:
+                raise
+            except Exception:
+                raise UnsupportedEnvelope(
+                    "invalid_plaintext",
+                    origin=getattr(self._codec, "origin", None),
+                    field="value",
+                    promise_id=task_id,
+                ) from None
         else:
             encoded = self._codec.encode(reason)
         settle = PromiseSettleData(id=task_id, state="rejected", value=encoded)

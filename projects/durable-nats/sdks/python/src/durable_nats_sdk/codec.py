@@ -33,6 +33,7 @@ from durable_nats_sdk.protection import (
     derive_signal_nonce,
     fingerprint_value,
     open_protected_value,
+    parse_fingerprint,
     redact_value,
     seal_protected_value,
     validate_tags,
@@ -116,6 +117,12 @@ class Codec(ABC):
 
     def verify_fingerprint(self, recorded: str, arguments: Any) -> bool:
         return recorded == self.fingerprint(arguments)
+
+    def fingerprint_alias(self, value: object) -> str:
+        raise NotImplementedError
+
+    def failure_object(self, failure: Any) -> dict[str, Any]:
+        return {"name": type(failure).__name__, "message": str(failure)}
 
     def validate_tags(self, tags: Mapping[str, str] | None) -> None:
         return None
@@ -223,10 +230,13 @@ class ProtectedCodec(Codec):
         origin: str | None,
         signal_binding: bytes | None = None,
     ) -> tuple[str, str, str]:
+        resolved_origin = self._resolve_origin(
+            origin, field=field, promise_id=promise_id
+        )
         if not isinstance(promise_id, str) or not promise_id:
             raise UnsupportedEnvelope(
                 "invalid_value",
-                origin=origin or self._origin,
+                origin=resolved_origin,
                 field=field,
                 promise_id=promise_id,
             )
@@ -234,7 +244,7 @@ class ProtectedCodec(Codec):
             if signal_binding is None:
                 raise UnsupportedEnvelope(
                     "invalid_field",
-                    origin=origin or self._origin,
+                    origin=resolved_origin,
                     field=field,
                     promise_id=promise_id,
                 )
@@ -242,18 +252,18 @@ class ProtectedCodec(Codec):
             if signal_binding is not None:
                 raise UnsupportedEnvelope(
                     "invalid_field",
-                    origin=origin or self._origin,
+                    origin=resolved_origin,
                     field=field,
                     promise_id=promise_id,
                 )
         else:
             raise UnsupportedEnvelope(
                 "invalid_field",
-                origin=origin or self._origin,
+                origin=resolved_origin,
                 field=field,
                 promise_id=promise_id,
             )
-        return origin or self._origin, promise_id, field
+        return resolved_origin, promise_id, field
 
     def _decode_context(
         self,
@@ -261,14 +271,33 @@ class ProtectedCodec(Codec):
         field: str | None,
         origin: str | None,
     ) -> tuple[str, str, str | None]:
+        resolved_origin = self._resolve_origin(
+            origin, field=field, promise_id=promise_id
+        )
         if not isinstance(promise_id, str) or not promise_id:
             raise UnsupportedEnvelope(
                 "invalid_value",
-                origin=origin or self._origin,
+                origin=resolved_origin,
                 field=field,
                 promise_id=promise_id,
             )
-        return origin or self._origin, promise_id, field
+        return resolved_origin, promise_id, field
+
+    def _resolve_origin(
+        self,
+        origin: str | None,
+        *,
+        field: str | None,
+        promise_id: str | None,
+    ) -> str:
+        if origin is not None and origin != self._origin:
+            raise UnsupportedEnvelope(
+                "invalid_value",
+                origin=self._origin,
+                field=field,
+                promise_id=promise_id,
+            )
+        return self._origin
 
     def _current_key(self) -> tuple[str, Any]:
         alias = self._origin_protection.current
@@ -442,14 +471,29 @@ class ProtectedCodec(Codec):
             outcome="rejected",
         )
 
-    def _failure_object(self, failure: Any) -> dict[str, Any]:
+    def failure_object(self, failure: Any) -> dict[str, Any]:
+        return self._failure_object(failure)
+
+    def _failure_object(
+        self, failure: Any, seen: set[int] | None = None
+    ) -> dict[str, Any]:
         if isinstance(failure, BaseException):
+            if seen is None:
+                seen = set()
+            if id(failure) in seen:
+                return {
+                    "name": type(failure).__name__,
+                    "message": str(failure),
+                }
+            seen.add(id(failure))
             result: dict[str, Any] = {
                 "name": type(failure).__name__,
                 "message": str(failure),
             }
             if failure.__cause__ is not None:
-                result["cause"] = self._failure_object(failure.__cause__)
+                result["cause"] = self._failure_object(
+                    failure.__cause__, seen
+                )
             if self.failure_stacks:
                 result["stack"] = "".join(
                     traceback.format_exception(
@@ -461,9 +505,18 @@ class ProtectedCodec(Codec):
             name = failure.get("name")
             message = failure.get("message")
             if isinstance(name, str) and isinstance(message, str):
+                if seen is None:
+                    seen = set()
+                if id(failure) in seen:
+                    return {"name": name, "message": message}
+                seen.add(id(failure))
                 result = dict(failure)
                 if "cause" in result:
-                    result["cause"] = self._failure_cause(result["cause"])
+                    result["cause"] = self._failure_cause(
+                        result["cause"], seen
+                    )
+                if not self.failure_stacks:
+                    result.pop("stack", None)
                 return result
             return {
                 "name": type(failure).__name__,
@@ -481,9 +534,27 @@ class ProtectedCodec(Codec):
             result["detail"] = failure
         return result
 
-    def _failure_cause(self, cause: Any) -> Any:
+    def _failure_cause(
+        self, cause: Any, seen: set[int] | None = None
+    ) -> Any:
         if isinstance(cause, BaseException):
-            return self._failure_object(cause)
+            return self._failure_object(cause, seen)
+        if isinstance(cause, Mapping):
+            if seen is None:
+                seen = set()
+            if id(cause) in seen:
+                name = cause.get("name")
+                message = cause.get("message")
+                if isinstance(name, str) and isinstance(message, str):
+                    return {"name": name, "message": message}
+                return {}
+            seen.add(id(cause))
+            result = dict(cause)
+            if "cause" in result:
+                result["cause"] = self._failure_cause(result["cause"], seen)
+            if not self.failure_stacks:
+                result.pop("stack", None)
+            return result
         return cause
 
     def fingerprint(self, arguments: Any, *, alias: str | None = None) -> str:
@@ -498,6 +569,14 @@ class ProtectedCodec(Codec):
             origin=self._origin,
             fingerprint_key=entry.fingerprint_key,
         )
+
+    def fingerprint_alias(self, value: object) -> str:
+        alias, _ = parse_fingerprint(
+            value,
+            origin=self._origin,
+            keyring=self._origin_protection.keys,
+        )
+        return alias
 
     def verify_fingerprint(self, recorded: str, arguments: Any) -> bool:
         return verify_fingerprint(
@@ -524,9 +603,12 @@ class ProtectedCodec(Codec):
         outcome: str | None = None,
         signal_binding: bytes | None = None,
     ) -> OpenedValue:
+        resolved_origin = self._resolve_origin(
+            origin, field=field, promise_id=promise_id
+        )
         return open_protected_value(
             value,
-            origin=origin or self._origin,
+            origin=resolved_origin,
             promise_id=promise_id,
             field_name=field,
             keyring=self._origin_protection.keys,
@@ -546,13 +628,20 @@ class ProtectedCodec(Codec):
         extra_headers: Mapping[str, str] | None = None,
         signal_binding: bytes | None = None,
     ) -> SealedValue:
+        resolved_origin = self._resolve_origin(
+            origin, field=field, promise_id=promise_id
+        )
         selected = alias or self._origin_protection.current
+        if selected != self._origin_protection.current:
+            raise KeyNotFound(
+                "key_not_found", alias=selected, origin=self._origin
+            )
         entry = self._origin_protection.keys.get(selected)
-        if entry is None:
+        if entry is None or entry.read_only:
             raise KeyNotFound("key_not_found", alias=selected, origin=self._origin)
         return seal_protected_value(
             plaintext=plaintext,
-            origin=origin or self._origin,
+            origin=resolved_origin,
             promise_id=promise_id,
             field_name=field,
             alias=selected,
@@ -637,3 +726,13 @@ def failure_with_context(
     if isinstance(failure, BaseException):
         failure = str(failure)
     return codec.encode(failure)
+
+
+def protected_failure_summary(failure: Any) -> str:
+    """Render a protected failure without stacks or secondary fields."""
+    if isinstance(failure, Mapping):
+        name = failure.get("name")
+        message = failure.get("message")
+        if isinstance(name, str) and isinstance(message, str):
+            return f"{name}: {message}"
+    return "protected failure"
