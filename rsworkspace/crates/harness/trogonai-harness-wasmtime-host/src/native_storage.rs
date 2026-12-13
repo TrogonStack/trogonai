@@ -2550,7 +2550,7 @@ impl crate::WriterBackend for ComponentWriter {
 
 struct ComponentStartup {
     sessions: trogonai_harness_session::native_embed::NativeEmbedSessionStore,
-    writable: trogonai_harness_session::writable::WritableSession,
+    writable: trogonai_harness_session::loaded_writable::LoadedWritableSession,
 }
 impl crate::session_writers::StartupBackend for ComponentStartup {
     fn park(mut self: Box<Self>) {
@@ -2559,11 +2559,10 @@ impl crate::session_writers::StartupBackend for ComponentStartup {
     fn discard(self: Box<Self>) -> StorageFuture<'static, Result<(), session_store::SessionError>> {
         Box::pin(async move {
             tokio::task::spawn_blocking(move || {
-                futures_executor::block_on(
-                    self.sessions
-                        .session_store()
-                        .discard_pristine_started_session(self.writable, self.sessions.host().tracer),
-                );
+                futures_executor::block_on(self.sessions.session_store().discard_pristine_native_session(
+                    trogonai_harness_session::native_writable::NativeWritableSession::from_conversation(self.writable),
+                    self.sessions.host().tracer,
+                ));
             })
             .await
             .map_err(|_| session_store::SessionError::Unavailable)

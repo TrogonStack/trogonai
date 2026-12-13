@@ -65,22 +65,25 @@ fn adapter_with_home() -> (NativeEmbedSessionStore, Arc<MemoryPrivateDir>) {
     let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
     home.put_dir(Profile::DIR_NAME, Mode::PRIVATE_DIR)
         .put_dir(Profile::SESSIONS_DIR, Mode::PRIVATE_DIR);
-    let root = block_on(SessionsRoot::from_home(home.as_ref(), "/home/ada", OpenMode::Writable))
-        .expect("a writable sessions root");
+    (adapter_over(home.as_ref()), home)
+}
+
+fn adapter_over(home: &dyn trogonai_harness_host::PrivateDirHandle) -> NativeEmbedSessionStore {
+    let root =
+        block_on(SessionsRoot::from_home(home, "/home/ada", OpenMode::Writable)).expect("a writable sessions root");
     let store = SessionStore::new(
         root,
         WorkspaceRoot::new("/projects/trogonai").expect("an absolute root"),
         Arc::new(Settings),
     );
     let clock = FixedClock::new();
-    let adapter = NativeEmbedSessionStore::new(
+    NativeEmbedSessionStore::new(
         store,
         Arc::new(clock.clone()),
         Arc::new(FixedTimer::on(clock)),
         CancelToken::new(),
         Arc::new(Tracer::disabled()),
-    );
-    (adapter, home)
+    )
 }
 
 #[test]
@@ -704,4 +707,46 @@ fn commit_target_is_the_id_encoded_in_state() {
                 .is_some()
         );
     });
+}
+
+/// A child is opened again right after it is made. When it was written in an
+/// older format, that first open imports it, writing the import intent and the
+/// staged log many times over; a child made in the current format opens as it is.
+#[test]
+fn new_child_opens_without_a_conversation_import() {
+    use trogonai_harness_host::private_state::counting::CountingPrivateDir;
+    let (_, home) = adapter_with_home();
+    let counted = CountingPrivateDir::wrap(home);
+    let opened = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let sink = opened.clone();
+    counted.on_open(move |path| sink.lock().unwrap().push(path.as_str().to_owned()));
+    let adapter = adapter_over(counted.as_ref());
+    let child = state("child-2690", 200, &[]);
+
+    drop(block_on(adapter.start_component_child(child.clone())).unwrap());
+    opened.lock().unwrap().clear();
+    drop(
+        block_on(adapter.store.resume_for_write(
+            &child.id,
+            &ResumeOptions::default(),
+            &NoImageRepair,
+            &adapter.wait(),
+            &adapter.host(),
+        ))
+        .unwrap(),
+    );
+
+    let opened = opened.lock().unwrap();
+    let intent_opens = opened
+        .iter()
+        .filter(|path| path.ends_with(crate::constants::INTENT))
+        .count();
+    assert!(
+        intent_opens <= 1,
+        "only the recovery check may look for an import intent, got {intent_opens} opens"
+    );
+    assert!(
+        !opened.iter().any(|path| path.ends_with("events.v4.tmp")),
+        "opening a new child staged an imported log"
+    );
 }

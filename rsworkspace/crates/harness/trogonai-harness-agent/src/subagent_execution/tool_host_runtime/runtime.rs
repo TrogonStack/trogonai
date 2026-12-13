@@ -11,7 +11,7 @@ use trogonai_harness_session::child_store::ChildStoreError;
 use trogonai_harness_session::latest_publish::HeldCommitWait;
 use trogonai_harness_session::layout::generate_session_id;
 use trogonai_harness_session::log::Options as SessionLogOptions;
-use trogonai_harness_session::start::{StartError, start_writable_session};
+use trogonai_harness_session::start::{StartError, start_child_session};
 use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_session::subagent_control::SubagentControlError;
 use trogonai_harness_session::writable::SessionHost;
@@ -107,14 +107,17 @@ impl<'a> NativeChildStartup<'a> {
 
 struct NativeChildResource<'a> {
     sessions: &'a SessionStore,
-    writable: trogonai_harness_session::writable::WritableSession,
+    writable: trogonai_harness_session::loaded_writable::LoadedWritableSession,
 }
 
 #[async_trait::async_trait(?Send)]
 impl ChildStartupResource for NativeChildResource<'_> {
     async fn discard_determinate(self: Box<Self>, host: &SessionHost<'_>) {
         self.sessions
-            .discard_pristine_started_session(self.writable, host.tracer)
+            .discard_pristine_native_session(
+                trogonai_harness_session::native_writable::NativeWritableSession::from_conversation(self.writable),
+                host.tracer,
+            )
             .await;
     }
 
@@ -141,7 +144,7 @@ impl ChildStartup for NativeChildStartup<'_> {
             defaults,
             timestamp,
         );
-        match start_writable_session(self.sessions, state, &self.start.options, self.start.wait.clone(), host).await {
+        match start_child_session(self.sessions, state, &self.start.options, host).await {
             Ok(writable) => Ok(ChildStartupOutcome::Created(Box::new(NativeChildResource {
                 sessions: self.sessions,
                 writable,

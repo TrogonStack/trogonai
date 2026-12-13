@@ -44,6 +44,30 @@ pub async fn start_writable_session(
     )
 }
 
+/// Starts a child session, written in the conversation format from the start.
+///
+/// A child is opened again right after it is made, and a session written in the
+/// older event-log format would be imported into the conversation format on
+/// that first open. A child never names the project's latest session, so it
+/// needs none of the latest-pointer upkeep that format carries along.
+///
+/// # Errors
+///
+/// See [`StartError`].
+pub async fn start_child_session(
+    store: &SessionStore,
+    initial_state: crate::durable_state::DurableSessionState,
+    options: &Options,
+    host: &SessionHost<'_>,
+) -> Result<LoadedWritableSession, StartError> {
+    let mut session = store
+        .root()
+        .start_conversation_session(initial_state, options, host)
+        .await?;
+    attach_loaded_writable_child_capability(store.root().display_root(), &mut session).await?;
+    Ok(session)
+}
+
 /// A fresh session and the workspace pointer it replaced.
 pub struct StartedSession {
     /// The newly created writable session.
