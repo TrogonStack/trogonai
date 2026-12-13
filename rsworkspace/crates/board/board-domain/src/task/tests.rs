@@ -226,3 +226,68 @@ fn only_the_live_claim_records_the_session_and_it_outlives_only_a_lost_claim() {
     apply(&mut task, TaskCommand::Release { epoch: 2 }, "bea", 113);
     assert_eq!(task.session(), None, "a released claim's turn is settled");
 }
+
+#[test]
+fn lease_epoch_names_exactly_the_commands_decide_fences_on_the_live_claim() {
+    let mut task = Task::create(BTreeSet::new());
+    apply(&mut task, TaskCommand::Claim { lease_ms: 10 }, "ada", 100);
+    let commands = [
+        TaskCommand::Claim { lease_ms: 10 },
+        TaskCommand::Renew { epoch: 1, lease_ms: 20 },
+        TaskCommand::Release { epoch: 1 },
+        TaskCommand::Complete { epoch: 1 },
+        TaskCommand::CompleteWithReply {
+            epoch: 1,
+            id: "reply".into(),
+            markdown: "done".into(),
+        },
+        TaskCommand::FinishReview {
+            epoch: 1,
+            accepted: true,
+        },
+        TaskCommand::Fail {
+            epoch: 1,
+            reason: "broken".into(),
+        },
+        TaskCommand::RecordSession {
+            epoch: 1,
+            session: "s1".into(),
+        },
+        TaskCommand::Block {
+            epoch: Some(1),
+            reason: "waiting".into(),
+        },
+        TaskCommand::Block {
+            epoch: None,
+            reason: "waiting".into(),
+        },
+        TaskCommand::Unblock,
+        TaskCommand::Cancel,
+        TaskCommand::Reopen,
+        TaskCommand::Assign {
+            assignee: Some("bea".into()),
+        },
+        TaskCommand::SetNeeds {
+            needs: BTreeSet::from(["need".to_owned()]),
+            completed: BTreeSet::new(),
+        },
+        TaskCommand::DependencyChanged {
+            dependency: "need".into(),
+            completed: true,
+            observed_position: 1,
+        },
+        TaskCommand::Expire { epoch: 1 },
+    ];
+    for command in commands {
+        let fenced = task.decide(&command, "ada", 101).is_ok()
+            && task.decide(&command, "bea", 101) == Err(TaskError::StaleLease);
+        assert_eq!(
+            command.lease_epoch().is_some(),
+            fenced,
+            "{command:?}: lease_epoch must agree with whether decide requires the live claim"
+        );
+        if fenced {
+            assert_eq!(command.lease_epoch(), Some(1), "{command:?}");
+        }
+    }
+}
