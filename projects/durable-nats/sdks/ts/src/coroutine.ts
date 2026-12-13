@@ -2090,6 +2090,35 @@ function isOpaqueValue(value: unknown): value is Value {
   return true;
 }
 
+async function resolveOriginalFailureForAttempt(
+  effect: CompensationEffect,
+  opts: CoroutineOptions,
+  namespace: CompensationNamespace,
+): Promise<CompensationFailureInput> {
+  if (!isProtectedCodec(opts.codec)) {
+    return resolveOriginalFailure(effect, opts);
+  }
+
+  // A protected Value is sealed with a fresh nonce, so re-sealing an existing
+  // run's failure changes the compensation intent. Read the stored Value on
+  // every protected attempt: a worker can re-enter this effect within one
+  // acquired lease after a should-resume response, so the task version is not
+  // a reliable first-attempt signal. begin authenticates the stored Value
+  // under the run id before it sends it.
+  let current: CompensationReadResult;
+  try {
+    current = await namespace.get(effect.runId);
+  } catch (error) {
+    if (!isNotFound(error)) throw error;
+    return resolveOriginalFailure(effect, opts);
+  }
+  const stored = current.record.originalFailure;
+  return {
+    ...(stored.childId !== undefined ? { childId: stored.childId } : {}),
+    value: stored.value,
+  };
+}
+
 export async function resolveOriginalFailure(
   effect: CompensationEffect,
   opts: CoroutineOptions,
@@ -2583,7 +2612,11 @@ async function executeCompensationEffect(
   }
 
   const lease = await resolveCompensationLease(opts, effect.runId);
-  const originalFailure = await resolveOriginalFailure(effect, opts);
+  const originalFailure = await resolveOriginalFailureForAttempt(
+    effect,
+    opts,
+    namespace,
+  );
   const begun = await namespace.begin(effect.runId, {
     pid: lease.pid,
     version: lease.version,

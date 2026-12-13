@@ -101,6 +101,7 @@ from durable_nats_sdk.effects import (
 from durable_nats_sdk.errors import (
     AttemptAbortedError,
     AttemptSuspendedError,
+    CompensationNotFoundError,
     EffectInterruptedError,
     EngineDiscoveryError,
     EngineIncompatibleError,
@@ -1886,9 +1887,45 @@ class CoroutineEngine:
         )
         return self._compensation_lease
 
+    async def _stored_compensation_original_failure(
+        self, run_id: str
+    ) -> CompensationFailureInput | None:
+        try:
+            current = await Compensations(self._network, self._codec).get(run_id)
+        except CompensationNotFoundError:
+            return None
+        original = current.record.original_failure
+        return CompensationFailureInput(
+            childId=original.child_id,
+            value=original.value,
+        )
+
     async def _resolve_compensation_original_failure(
-        self, effect: CompensationEffect
+        self,
+        effect: CompensationEffect,
+        *,
+        lease: TaskLease | None = None,
     ) -> CompensationFailureInput:
+        # begin runs once per acquired task lease, and a suspend/resume inside
+        # one dispatch reuses the record rather than calling begin again. A
+        # lease version above one therefore means an earlier attempt may have
+        # declared the plan. Reuse its Value: sealing again would use a fresh
+        # nonce and change the compensation intent.
+        attempt_version = (
+            lease.version
+            if lease is not None
+            else self._lease.version
+            if self._lease is not None
+            else None
+        )
+        if (
+            getattr(self._codec, "protected", False)
+            and attempt_version is not None
+            and attempt_version > 1
+        ):
+            stored = await self._stored_compensation_original_failure(effect.run_id)
+            if stored is not None:
+                return stored
         if effect.original_failure is not None:
             if isinstance(effect.original_failure, CompensationFailureInput):
                 return effect.original_failure
@@ -2401,7 +2438,9 @@ class CoroutineEngine:
             return compensation_run_result(result)
 
         lease = await self._resolve_compensation_lease()
-        original_failure = await self._resolve_compensation_original_failure(effect)
+        original_failure = await self._resolve_compensation_original_failure(
+            effect, lease=lease
+        )
         begun = await namespace.begin(
             effect.run_id,
             pid=self._pid,
