@@ -2,7 +2,9 @@
 //! once the failed one is removed, which every start does.
 
 use testcontainers_modules::nats::Nats;
-use testcontainers_modules::testcontainers::{ContainerRequest, TestcontainersError};
+use testcontainers_modules::testcontainers::{
+    ContainerRequest, TestcontainersError, bollard::errors::Error as BollardError, core::client::ClientError,
+};
 
 use super::super::{START_ATTEMPTS, TestServer};
 use crate::telemetry::fixture_diagnostics::is_transient_docker_failure;
@@ -20,8 +22,12 @@ pub(super) async fn start_node(build: impl Fn() -> ContainerRequest<Nats>) -> Te
 }
 
 fn is_port_collision(error: &TestcontainersError) -> bool {
-    is_transient_docker_failure(error) && {
-        let message = error.to_string();
-        PORT_COLLISIONS.iter().any(|collision| message.contains(collision))
-    }
+    is_transient_docker_failure(error)
+        && matches!(
+            error,
+            TestcontainersError::Client(
+                ClientError::CreateContainer(BollardError::DockerResponseServerError { message, .. })
+                    | ClientError::StartContainer(BollardError::DockerResponseServerError { message, .. })
+            ) if PORT_COLLISIONS.iter().any(|collision| message.contains(collision))
+        )
 }
