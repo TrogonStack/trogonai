@@ -1133,10 +1133,10 @@ pub(crate) fn test_process_queued_prompt_checks_timeout() -> ProcessQueuedPrompt
     })
 }
 
-/// So `terminal` is absent rather than advertised, the provider-form `gateway.perplexity_search` declaration is absent because the `web_search` that carries it is, and `custom_tool_guidance` is empty rather than `web_search`'s description because `web_search` and `web_fetch` are the only two tools that contribute any and neither is in the shipped registry. Asserting that is what keeps the difference visible: the day `ask` assembles its runtime tools, these three assertions fail and say so.
+/// Asserts that an unattended run tells the model which tools it holds back.
 ///
-/// `run_command` is absent in both, for the same reason in both: no tool
-/// answers to that name.
+/// Which tools the turn's first provider request carries is asserted against
+/// that request itself, in `run/tests.rs`.
 #[must_use]
 pub(crate) fn test_process_queued_prompt_checks_real_tools() -> ProcessQueuedPromptFn<OfflineTransport> {
     Rc::new(|ctx, sink, _lifecycle, cfg, _job| {
@@ -1146,17 +1146,7 @@ pub(crate) fn test_process_queued_prompt_checks_real_tools() -> ProcessQueuedPro
                 "a headless ask has no semantic presentation to publish to"
             );
             assert_eq!(ctx.mode_id, "inspect");
-            assert_ne!(cfg.advertised_tools_json, "[]");
-            assert!(cfg.advertised_tools_json.contains("\"name\":\"read_file\""));
-            assert!(!cfg.advertised_tools_json.contains("\"name\":\"run_command\""));
-            assert!(!cfg.advertised_tools_json.contains("\"name\":\"terminal\""));
-            assert!(!cfg.advertised_tools_json.contains("\"name\":\"web_search\""));
-            assert!(!cfg.advertised_tools_json.contains("gateway.perplexity_search"));
             for held_back in ["memory", "semantic_search", "open_file"] {
-                assert!(
-                    !cfg.advertised_tools_json.contains(&format!("\"name\":\"{held_back}\"")),
-                    "an unattended run does not offer {held_back}"
-                );
                 assert!(
                     cfg.preamble.custom_tool_guidance.contains(&format!("`{held_back}`")),
                     "the model is told {held_back} is not offered"
@@ -1168,17 +1158,11 @@ pub(crate) fn test_process_queued_prompt_checks_real_tools() -> ProcessQueuedPro
     })
 }
 
-/// Asserts that `--tools all` offers the tools an unattended run holds back, and says nothing about them.
+/// Asserts that `--tools all` says nothing about held-back tools, since it holds none back.
 #[must_use]
 pub(crate) fn test_process_queued_prompt_checks_every_tool_is_offered() -> ProcessQueuedPromptFn<OfflineTransport> {
     Rc::new(|ctx, _sink, _lifecycle, cfg, _job| {
         Box::pin(async move {
-            for name in ["memory", "semantic_search", "open_file", "read_file"] {
-                assert!(
-                    cfg.advertised_tools_json.contains(&format!("\"name\":\"{name}\"")),
-                    "--tools all offers {name}"
-                );
-            }
             assert_eq!(cfg.preamble.custom_tool_guidance, "");
             test_push_assistant_text(ctx, "assistant text").await;
             Ok(())
@@ -1194,8 +1178,6 @@ pub(crate) fn test_process_queued_prompt_checks_injected_tool_set() -> ProcessQu
                 sink.is_none(),
                 "a headless ask has no semantic presentation to publish to"
             );
-            assert!(cfg.advertised_tools_json.contains("\"name\":\"read_file\""));
-            assert!(!cfg.advertised_tools_json.contains("\"name\":\"run_command\""));
             assert_eq!(cfg.preamble.custom_tool_guidance, "");
             let registry = ctx.tool_registry();
             assert!(

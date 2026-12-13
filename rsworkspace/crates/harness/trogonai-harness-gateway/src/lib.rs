@@ -149,7 +149,7 @@ pub use provider_versions::{
 pub use replay_projection::{discard_completion_prose, project_empty_history_replay, project_replay_for_route};
 pub use request_body::{
     MalformedRequest, MalformedRequestError, NotAnObjectBody, NotAnObjectBodyError, provider_tool_request_body,
-    request_body, tool_declarations_json, with_request_user_agent,
+    request_body, with_request_user_agent,
 };
 pub use request_shape::{MAX_PROMPT_SHAPE_ENTRIES, request_shape_summary};
 pub use retry::{

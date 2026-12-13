@@ -212,8 +212,6 @@ pub struct Config<'call> {
     pub turn_guidance: String,
     /// The digest of the definition the prompt and guidance came from.
     pub definition: Option<trogonai_harness_types::ContentHash>,
-    /// The tools the gateway is told about, already rendered.
-    pub gateway_tools_json: String,
     /// What the model is told about tools the runtime did not write.
     pub custom_tool_guidance: String,
     /// Who is asked what this project's context is.

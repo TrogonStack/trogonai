@@ -241,8 +241,6 @@ pub struct RuntimeConfig {
     pub preamble: SystemPreamble,
     /// Where its requests go and what they may spend.
     pub gateway: GatewayTarget,
-    /// The tool schemas the model is shown, already serialized.
-    pub advertised_tools_json: String,
     /// How far the turn may go on its own.
     pub steps: StepBudget,
     /// How many tokens the turn's accepted replies may use before it stops.
@@ -300,7 +298,6 @@ impl RuntimeConfig {
         Self {
             preamble: SystemPreamble::default(),
             gateway,
-            advertised_tools_json: String::new(),
             steps: StepBudget::default(),
             turn_tokens: trogonai_harness_config::MaxTurnTokens::Unbounded,
             session_tokens: trogonai_harness_config::MaxSessionTokens::Unbounded,

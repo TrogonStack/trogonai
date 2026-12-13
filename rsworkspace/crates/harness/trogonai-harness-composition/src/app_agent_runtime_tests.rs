@@ -217,7 +217,6 @@ fn queued_settings_and_prompt_policy_replace_stale_live_config() {
             ..PromptSection::default()
         },
         "explicit",
-        "[]",
         "guidance",
     );
 
