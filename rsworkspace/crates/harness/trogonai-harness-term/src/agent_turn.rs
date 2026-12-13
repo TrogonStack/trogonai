@@ -371,6 +371,7 @@ impl ActiveAgent {
                 semantic: None,
                 usage: Some(&turn),
                 session_spent: None,
+                parent_budget: None,
                 rejected: None,
                 failed: None,
                 full_detail: None,

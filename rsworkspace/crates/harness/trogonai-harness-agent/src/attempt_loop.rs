@@ -311,6 +311,9 @@ pub struct AttemptLoopSeams<'a, 'guard, 'trace, 'rows, 'surface, 'acct, 'clock> 
     pub usage: Option<&'a dyn crate::runtime_deps::UsageTally>,
     /// The session's tally, which each accepted reply is added to as well.
     pub session_spent: Option<&'a crate::session_spend::SessionTokens>,
+    /// The budget of the session that started this one, when it is a child,
+    /// which each accepted reply is charged to as well.
+    pub parent_budget: Option<&'a crate::session_spend::SessionBudget<'a>>,
     /// Numbers each actual reply independently of tool-step retries.
     pub completed_reply_count: &'a mut u64,
     /// Binds each reply receipt to its tool step.
@@ -570,12 +573,9 @@ pub async fn run_attempt_loop(
         if std::mem::take(&mut reopen_stream) {
             // A reply earlier in this step may have used the rest of the
             // budget; another request would spend past it.
-            let session_spent = seams
-                .session_spent
-                .map_or(0, crate::session_spend::SessionTokens::spent);
-            if !turn.config.turn_tokens.allows_more(seams.state.reply_tokens_spent)
-                || !turn.config.session_tokens.allows_more(session_spent)
-            {
+            let session_allows_more = session_budget(seams.session_spent, seams.parent_budget, turn.config)
+                .is_none_or(|budget| budget.allows_more());
+            if !turn.config.turn_tokens.allows_more(seams.state.reply_tokens_spent) || !session_allows_more {
                 return Ok(AttemptLoopEnd::TokenBudgetSpent);
             }
             seams.stream.begin_recovery_attempt();
@@ -931,8 +931,8 @@ pub async fn run_attempt_loop(
                 .reply_tokens_spent
                 .saturating_add(usage.input_tokens.unwrap_or(0))
                 .saturating_add(usage.output_tokens.unwrap_or(0));
-            if let Some(session) = seams.session_spent {
-                session.add(usage);
+            if let Some(session) = session_budget(seams.session_spent, seams.parent_budget, turn.config) {
+                session.charge(usage);
             }
             if let Some(tally) = seams.usage {
                 tally
@@ -1320,6 +1320,16 @@ pub async fn run_attempt_loop(
 }
 
 /// Settles an attempt that left the turn with no answer to use.
+/// The session's budget under its ceiling and the budgets above it, when
+/// anything keeps count of what it spent.
+fn session_budget<'s>(
+    tokens: Option<&'s crate::session_spend::SessionTokens>,
+    parent: Option<&'s crate::session_spend::SessionBudget<'s>>,
+    config: &RuntimeConfig,
+) -> Option<crate::session_spend::SessionBudget<'s>> {
+    tokens.map(|tokens| crate::session_spend::SessionBudget::new(tokens, config.session_tokens, parent))
+}
+
 async fn settle_unanswered(
     seams: &mut AttemptLoopSeams<'_, '_, '_, '_, '_, '_, '_>,
     turn: &AttemptLoopTurn<'_>,

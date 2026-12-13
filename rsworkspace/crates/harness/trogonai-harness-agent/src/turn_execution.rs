@@ -465,6 +465,11 @@ pub struct TurnRunSeams<'a, 'acct> {
     /// ceiling is checked against it before each step, so a session may
     /// overshoot its ceiling by at most one reply.
     pub session_spent: Option<&'a crate::session_spend::SessionTokens>,
+    /// The budget of the session that started this one, when it is a child:
+    /// each reply is charged to it and every session above it as well, and
+    /// the turn stops before its next model call once any of them reaches
+    /// its ceiling.
+    pub parent_budget: Option<&'a crate::session_spend::SessionBudget<'a>>,
     /// What notes a call the turn threw out, when anything notes one.
     pub rejected: Option<&'a dyn RejectedCallRecorder>,
     /// What notes a call that failed its own checks, when anything notes one.
@@ -867,16 +872,22 @@ fn live_checkpoint(
 }
 
 /// Whether step `step` may start: it is within the step limit, the turn's
-/// replies (`reply_tokens_spent`) have not used up its token budget, and the
-/// session (`session_spent`) has not reached its token ceiling.
+/// replies (`reply_tokens_spent`) have not used up its token budget, and
+/// neither the session nor any session above it (`session`) has reached its
+/// token ceiling.
 ///
 /// Every check of whether another step follows asks this, so nothing prepared
 /// for a next step (a resend, a nudge, queued steering) is spent on one that the
 /// loop will not start.
-fn may_start_step(config: &RuntimeConfig, step: usize, reply_tokens_spent: u64, session_spent: u64) -> bool {
+fn may_start_step(
+    config: &RuntimeConfig,
+    step: usize,
+    reply_tokens_spent: u64,
+    session: Option<crate::session_spend::SessionBudget<'_>>,
+) -> bool {
     config.steps.limit.allows_step(step)
         && config.turn_tokens.allows_more(reply_tokens_spent)
-        && config.session_tokens.allows_more(session_spent)
+        && session.is_none_or(|budget| budget.allows_more())
 }
 
 /// Takes steps until one of them ends the turn or the turn runs out of them.
@@ -895,7 +906,7 @@ async fn run_step_loop(
     // against; the child's own turn number means nothing in the parent's trace.
     seams.accounting.origin.turn = seams.accounting.origin.turn.or(Some(turn_id));
     let mut step = 0usize;
-    while may_start_step(config, step, state.reply_tokens_spent, session_spent(seams)) {
+    while may_start_step(config, step, state.reply_tokens_spent, session_budget(seams, config)) {
         state.length_resend.begin_step();
         let step_id = StepId::new(step as u64 + 1);
         // Every call this step makes, the loop's own, a review's or a tool's,
@@ -1213,6 +1224,7 @@ async fn run_step_loop(
                 AttemptLoopSeams {
                     usage: seams.usage,
                     session_spent: seams.session_spent,
+                    parent_budget: seams.parent_budget,
                     completed_reply_count: &mut completed_reply_count,
                     step_id,
                     providers: seams.providers,
@@ -1544,7 +1556,12 @@ async fn run_step_loop(
                         trogonai_harness_types::chat::Provenance::ProviderExecuted { .. }
                     )
                 })
-                && may_start_step(config, step + 1, state.reply_tokens_spent, session_spent(seams));
+                && may_start_step(
+                    config,
+                    step + 1,
+                    state.reply_tokens_spent,
+                    session_budget(seams, config),
+                );
             let step_effort = state.length_resend.effort(&config.settings.effort);
             let lowered_effort = may_resend
                 .then(|| crate::request_shape::length_resend_effort(&opening.capabilities, step_effort))
@@ -1917,7 +1934,12 @@ async fn run_step_loop(
                 &said,
                 disposition,
                 opened.opening.last_word,
-                may_start_step(config, step + 1, state.reply_tokens_spent, session_spent(seams)),
+                may_start_step(
+                    config,
+                    step + 1,
+                    state.reply_tokens_spent,
+                    session_budget(seams, config),
+                ),
                 suffix.ran_tools(),
             ) {
                 SilentStepEnding::LastWordFellThrough(last_word) => {
@@ -1994,7 +2016,12 @@ async fn run_step_loop(
                     content: &said,
                     provider_replay: final_replay.as_ref(),
                     disposition,
-                    can_continue: may_start_step(config, step + 1, state.reply_tokens_spent, session_spent(seams)),
+                    can_continue: may_start_step(
+                        config,
+                        step + 1,
+                        state.reply_tokens_spent,
+                        session_budget(seams, config),
+                    ),
                     stands_in_for_silence: true,
                     step: step_id,
                 },
@@ -2073,7 +2100,12 @@ async fn run_step_loop(
                     StepFlow::Over
                 }
                 StepEnding::Finish(mut finished) => {
-                    let may_continue = may_start_step(config, step + 1, state.reply_tokens_spent, session_spent(seams));
+                    let may_continue = may_start_step(
+                        config,
+                        step + 1,
+                        state.reply_tokens_spent,
+                        session_budget(seams, config),
+                    );
                     if may_continue && let Some(steering) = seams.steering.as_mut() {
                         steering
                             .prepare_steering_boundary(open.turn_id.get(), SteeringBoundaryKind::Finalizing)
@@ -2196,12 +2228,12 @@ async fn run_step_loop(
     }
 
     let token_notice;
-    let spent_by_session = session_spent(seams);
+    let ceiling_reached = session_budget(seams, config).and_then(|budget| budget.reached());
     let exhausted = if !config.turn_tokens.allows_more(state.reply_tokens_spent) {
         token_notice = crate::constants::token_limit_notice(config.turn_tokens.count());
         ExhaustedTurn::token_limit(&token_notice)
-    } else if !config.session_tokens.allows_more(spent_by_session) {
-        token_notice = crate::constants::session_token_limit_notice(spent_by_session, config.session_tokens.count());
+    } else if let Some(reached) = ceiling_reached {
+        token_notice = crate::constants::session_ceiling_notice(reached);
         ExhaustedTurn::token_limit(&token_notice)
     } else {
         trace_step_limit_reached(
@@ -2230,11 +2262,15 @@ async fn run_step_loop(
     Ok(())
 }
 
-/// What the session had spent when this was asked, zero when nothing keeps count.
-fn session_spent(seams: &TurnRunSeams<'_, '_>) -> u64 {
+/// The session's budget under its ceiling and the budgets above it, when
+/// anything keeps count of what it spent.
+fn session_budget<'s>(
+    seams: &TurnRunSeams<'s, '_>,
+    config: &RuntimeConfig,
+) -> Option<crate::session_spend::SessionBudget<'s>> {
     seams
         .session_spent
-        .map_or(0, crate::session_spend::SessionTokens::spent)
+        .map(|tokens| crate::session_spend::SessionBudget::new(tokens, config.session_tokens, seams.parent_budget))
 }
 
 #[cfg(test)]

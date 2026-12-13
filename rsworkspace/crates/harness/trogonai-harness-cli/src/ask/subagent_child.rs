@@ -340,6 +340,13 @@ where
             // tighter: delegating must not be a way around either.
             agent_step_limit: self.ctx.agent_step_limit.tighter(self.ctx.subagent_step_limit),
             turn_tokens: self.ctx.turn_tokens,
+            // A child has no ceiling of its own here; it draws on the run's.
+            session_tokens: trogonai_harness_config::MaxSessionTokens::Unbounded,
+            parent_budget: Some(trogonai_harness_agent::session_spend::SessionBudget::new(
+                self.ctx.tokens_spent(),
+                self.ctx.session_tokens,
+                None,
+            )),
             access_scope: Some(self.ctx.workspace_access.scope(project_root.clone())),
             context_limits: self.ctx.context_limits,
             agent_stream_provider: trogonai_harness_agent::attempt_loop::TurnProviders::serving(self.ctx),

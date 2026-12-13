@@ -91,8 +91,12 @@ ceiling and gives what the session spent and the ceiling.
 The setting is a whole number, may be stated in a workspace settings file, and
 `0` or unset means no ceiling. `TROGONAI_AGENT_MAX_SESSION_TOKENS` overrides it
 for one process. A resumed session starts from the reply usage it already
-saved; tool spend from earlier processes is not saved. Child sessions are not
-counted against their parent's ceiling.
+saved; tool spend from earlier processes is not saved.
+
+Each reply a child session accepts counts against its parent's ceiling too. A
+child stops before its next model call once its parent reaches the ceiling, and
+its turn ends with `token_limit`. The parent then ends at its next step with a
+notice saying the ceiling was reached inside a child session.
 
 ## Tools offered
 

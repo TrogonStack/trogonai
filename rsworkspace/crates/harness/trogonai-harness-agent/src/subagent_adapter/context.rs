@@ -249,6 +249,15 @@ pub struct Config<'call> {
     /// How many tokens this child's own replies may use: the parent's cap as
     /// it is, counted against this child's replies only.
     pub turn_tokens: trogonai_harness_config::MaxTurnTokens,
+    /// A ceiling of this child's own, counted over the replies of this turn.
+    /// It can only tighten what `parent_budget` leaves; unbounded when the
+    /// child was given none.
+    pub session_tokens: trogonai_harness_config::MaxSessionTokens,
+    /// The budget of the session that started this child: every reply the
+    /// child accepts is charged to it and to the sessions above it, and the
+    /// child stops before its next model call once any of them reaches its
+    /// ceiling. `None` when nothing keeps count of the parent's spend.
+    pub parent_budget: Option<crate::session_spend::SessionBudget<'call>>,
     /// What this child's tools may reach outside the workspace, when anything.
     pub access_scope: Option<AccessScope>,
     /// The ceilings this child's own context gathering is held to.
