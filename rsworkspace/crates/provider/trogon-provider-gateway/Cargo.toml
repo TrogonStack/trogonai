@@ -19,20 +19,26 @@ workspace = true
 
 [dependencies]
 axum = { workspace = true, features = ["http2"] }
+buffa = { workspace = true }
 clap = { workspace = true }
 http-body = { workspace = true }
 opentelemetry = { workspace = true }
 opentelemetry_sdk = { workspace = true }
 pin-project-lite = "=0.2.19"
 serde = { workspace = true }
+sha2 = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync", "rt-multi-thread", "macros", "net", "signal"] }
 toml = { workspace = true }
 tracing = { workspace = true }
 tracing-opentelemetry = { workspace = true }
+trogon-decider = { workspace = true }
+trogon-proto-preflight = { path = "../../platform/trogon-proto-preflight" }
 trogon-semconv = { workspace = true }
 trogon-std = { workspace = true, features = ["signal", "tls"] }
 trogon-telemetry = { workspace = true }
+trogonai-proto = { workspace = true, features = ["model-access"] }
+url = { workspace = true }
 
 [dev-dependencies]
 futures-util = { workspace = true }
@@ -43,4 +49,5 @@ tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "sync", "time", "process"] }
 tower = { workspace = true, features = ["util"] }
 tracing-subscriber = { workspace = true }
+trogon-decider = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }
