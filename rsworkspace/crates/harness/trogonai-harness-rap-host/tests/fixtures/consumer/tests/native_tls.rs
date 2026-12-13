@@ -293,6 +293,9 @@ async fn attempt(config: Arc<ServerConfig>, transport: NativeHttpTransport, serv
     }
 }
 
+#[path = "support/direct_environment.rs"]
+mod direct_environment;
+
 fn require_direct_fixture_environment() {
     for name in [
         "HTTP_PROXY",
@@ -359,6 +362,9 @@ fn valid_admitted_roots_construct_an_unpooled_native_transport() {
 
 #[test]
 fn admitted_roots_accept_the_same_peer_that_default_and_wrong_roots_refuse() {
+    if crate::direct_environment::delegated_to_direct_child() {
+        return;
+    }
     require_direct_fixture_environment();
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -394,6 +400,9 @@ fn admitted_roots_accept_the_same_peer_that_default_and_wrong_roots_refuse() {
 
 #[test]
 fn admitted_root_preserves_hostname_verification_for_the_same_leaf_and_key() {
+    if crate::direct_environment::delegated_to_direct_child() {
+        return;
+    }
     require_direct_fixture_environment();
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
