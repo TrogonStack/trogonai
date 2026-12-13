@@ -509,7 +509,7 @@ crate.spec(
     features = ["std", "tz-system", "tzdb-zoneinfo"],
     package = "jiff",
     repositories = ["crates_wasm"],
-    version = "=1.0.3",
+    version = "=1.1.1",
 )
 crate.spec(
     package = "regex",
@@ -530,7 +530,7 @@ crate.spec(
     features = ["derive"],
     package = "serde",
     repositories = ["crates_wasm"],
-    version = "=1.0.229",
+    version = "=1.0.230",
 )
 crate.spec(
     features = ["preserve_order"],
@@ -541,7 +541,7 @@ crate.spec(
 crate.spec(
     package = "sha2",
     repositories = ["crates_wasm"],
-    version = "=0.11.1",
+    version = "=0.11.3",
 )
 crate.spec(
     package = "thiserror",
@@ -563,12 +563,12 @@ crate.spec(
     features = ["async-spawn", "inter-task-wakeup"],
     package = "wit-bindgen",
     repositories = ["crates_wasm"],
-    version = "=0.63.0",
+    version = "=0.64.0",
 )
 crate.spec(
     package = "zeroize",
     repositories = ["crates_wasm"],
-    version = "=1.8.2",
+    version = "=1.9.2",
 )
 use_repo(crate, "crates", "crates_wasm", "dylint_crates")
 
