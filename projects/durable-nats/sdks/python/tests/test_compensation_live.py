@@ -7,6 +7,7 @@ DURABLE_NATS_E2E_BINARY=/path/to/durable-nats.
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
@@ -238,29 +239,41 @@ def _protection(origin: str) -> PayloadProtection:
     )
 
 
-async def test_protected_origin_refuses_compensation_before_write(
-    engine: Any, caplog: pytest.LogCaptureFixture
-) -> None:
-    sentinel = "PROTECTED-COMPENSATION-SENTINEL"
-    reached_compensation: list[bool] = []
+async def _start_protected_run(client: Client, run_id: str, fn_name: str) -> None:
+    await client.promises.create(
+        run_id,
+        param={"func": fn_name, "args": [], "kwargs": {}},
+        tags={
+            "workflow:fn": fn_name,
+            "workflow:target": client.worker_address,
+        },
+    )
 
+
+def _protected_workflows(
+    sentinel: str,
+) -> tuple[Any, Any, dict[str, Any]]:
     def reserve(ctx: Context, seat: str) -> str:
         return seat
 
-    def charge(ctx: Context) -> str:
+    def charge(ctx: Context) -> None:
         raise ValueError(sentinel)
 
     def release(ctx: Context) -> None:
         return None
 
-    def booking(ctx: Context) -> Any:
+    def audit(ctx: Context) -> None:
+        raise CompensationActionUnknownError(
+            "provider timed out", "provider request timed out"
+        )
+
+    def completed_booking(ctx: Context) -> Any:
         reserve_child = ctx.next_child_id()
         yield ctx.step(reserve, "12A")
         charge_child = ctx.next_child_id()
         try:
             yield ctx.step(charge)
         except ValueError as failure:
-            reached_compensation.append(True)
             return (
                 yield ctx.compensate(
                     CompensationPlan.empty().add("release", reserve_child, release),
@@ -269,36 +282,114 @@ async def test_protected_origin_refuses_compensation_before_write(
                 )
             )
 
-    async with _client(engine, ORIGIN) as client:
-        protected = Client(
-            client._network,
-            ORIGIN,
-            "protected-pid",
-            payload_protection=_protection(ORIGIN),
-        )
-        worker = protected.worker()
-        worker.register("reserve", reserve, retry=NeverRetry())
-        worker.register("charge", charge, retry=NeverRetry())
-        worker.register("release", release, retry=NeverRetry())
-        worker.register("booking", booking, retry=NeverRetry())
-        run_id = _run_id("protected")
-        async with _running(worker):
-            await protected.promises.create(
-                run_id,
-                param={"func": "booking", "args": [], "kwargs": {}},
-                tags={
-                    "workflow:fn": "booking",
-                    "workflow:target": protected.worker_address,
-                },
+    def unknown_booking(ctx: Context) -> Any:
+        reserve_child = ctx.next_child_id()
+        yield ctx.step(reserve, "12A")
+        charge_child = ctx.next_child_id()
+        try:
+            yield ctx.step(charge)
+        except ValueError as failure:
+            return (
+                yield ctx.compensate(
+                    CompensationPlan.empty().add("audit", reserve_child, audit),
+                    failure=failure,
+                    failure_child_id=charge_child,
+                )
             )
-            await _wait_for(lambda: run_id in worker._parked_tasks, timeout=30)
-            assert reached_compensation == [True]
-            assert worker._parked_tasks.get(run_id) == "forbidden_clear_metadata"
 
-            with pytest.raises(CompensationNotFoundError):
-                await protected.compensations.get(run_id)
-            root = await protected.promises.get(run_id)
-            assert root.state == "pending"
+    registrations = {
+        "reserve": reserve,
+        "charge": charge,
+        "release": release,
+        "audit": audit,
+    }
+    return completed_booking, unknown_booking, registrations
+
+
+async def test_protected_origin_runs_compensation_and_seals_unknown_action(
+    engine: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    sentinel = "PROTECTED-COMPENSATION-SENTINEL"
+    completed_booking, unknown_booking, registrations = _protected_workflows(sentinel)
+    protection = _protection(ORIGIN)
+
+    async with await Client.connect(
+        engine.nats_url,
+        engine.http_url,
+        group=ORIGIN,
+        payload_protection=protection,
+    ) as protected:
+        worker = protected.worker(
+            required_capabilities=["run.compensation.v1"],
+        )
+        for name, fn in registrations.items():
+            worker.register(name, fn, retry=NeverRetry())
+        worker.register("completed-booking", completed_booking, retry=NeverRetry())
+        worker.register("unknown-booking", unknown_booking, retry=NeverRetry())
+
+        async with _running(worker):
+            completed_run = _run_id("protected-completed")
+            await _start_protected_run(protected, completed_run, "completed-booking")
+            completed = await _compensation_when(
+                protected,
+                completed_run,
+                lambda result: result.record.outcome == "completed",
+            )
+            assert completed.record.actions[0].outcome == "completed"
+            root = await protected.promises.get(completed_run)
+            action = await protected.promises.get(
+                completed.record.actions[0].compensation_child_id
+            )
+            assert root.state == "rejected"
+            assert root.value.headers is not None
+            assert root.value.headers["durable-nats:key-alias"] == "k2"
+            assert action.value.headers is not None
+            assert action.value.headers["durable-nats:key-alias"] == "k2"
             assert sentinel not in caplog.text
-            assert sentinel not in repr(root)
-            assert sentinel not in str(root.value)
+            assert sentinel not in json.dumps(root.model_dump(by_alias=True))
+            assert sentinel not in json.dumps(action.model_dump(by_alias=True))
+
+            unknown_run = _run_id("protected-unknown")
+            await _start_protected_run(protected, unknown_run, "unknown-booking")
+            unknown = await _compensation_when(
+                protected,
+                unknown_run,
+                lambda result: (
+                    result.record.actions
+                    and result.record.actions[0].outcome == "unknown"
+                ),
+            )
+            unknown_action = unknown.record.actions[0]
+            assert unknown_action.evidence == "provider request timed out"
+            unknown_child = await protected.promises.get(
+                unknown_action.compensation_child_id
+            )
+            assert unknown_child.value.headers is not None
+            assert unknown_child.value.headers["workflow:error"] == "application"
+            assert "workflow:compensation-outcome" not in unknown_child.value.headers
+            assert "workflow:compensation-evidence" not in unknown_child.value.headers
+            decoded = protected._codec.decode(
+                unknown_child.value,
+                promise_id=unknown_child.id,
+                field="value",
+                outcome="rejected",
+            )
+            assert decoded["name"] == "CompensationActionUnknownError"
+            assert decoded["detail"] == {
+                "compensationOutcome": "unknown",
+                "evidence": "provider request timed out",
+            }
+            assert sentinel not in caplog.text
+            assert sentinel not in json.dumps(unknown_child.model_dump(by_alias=True))
+
+            resolved = await protected.compensations.resolve(
+                unknown_run,
+                action_id=unknown_action.action_id,
+                resolution="mark_completed",
+                action_outcome="completed",
+                evidence="operator confirmed the release",
+            )
+            assert resolved.record.outcome == "completed"
+            assert resolved.intervention.resolution_evidence == (
+                "operator confirmed the release"
+            )

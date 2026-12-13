@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
 
 import pytest
@@ -62,7 +63,9 @@ def _envelope(kind: str, data: dict[str, Any]) -> Envelope:
     return Envelope(kind=kind, head=_head(), data=data)
 
 
-def _promise(run_id: str, state: str = "pending", value: Value | None = None) -> DurablePromise:
+def _promise(
+    run_id: str, state: str = "pending", value: Value | None = None
+) -> DurablePromise:
     return DurablePromise(
         id=run_id,
         state=state,
@@ -129,17 +132,24 @@ class RecordingNetwork(Network):
         return None
 
 
-async def _seed_run(network: LocalNetwork, run_id: str, *, timeout_at: int | None = None) -> None:
+async def _seed_run(
+    network: LocalNetwork, run_id: str, *, timeout_at: int | None = None
+) -> None:
     response = await network.send(
         _envelope(
             "promise.create",
             {
                 "id": run_id,
-                "timeoutAt": timeout_at if timeout_at is not None else 10_000_000_000_000,
+                "timeoutAt": timeout_at
+                if timeout_at is not None
+                else 10_000_000_000_000,
                 "param": JsonCodec()
                 .encode({"func": "workflow", "args": [], "kwargs": {}})
                 .model_dump(by_alias=True, exclude_none=True),
-                "tags": {"workflow:fn": "workflow", "workflow:target": "nats://workers"},
+                "tags": {
+                    "workflow:fn": "workflow",
+                    "workflow:target": "nats://workers",
+                },
             },
         )
     )
@@ -233,9 +243,7 @@ def test_plan_resolves_reverse_order_groups_and_limits() -> None:
         )
     with pytest.raises(ValueError):
         comp.validate_compensation_action_input(
-            comp.CompensationActionInput(
-                action_id="bad\x00id", target_child_id="run/0"
-            )
+            comp.CompensationActionInput(action_id="bad\x00id", target_child_id="run/0")
         )
     with pytest.raises(ValueError):
         comp.validate_compensation_actions(
@@ -297,7 +305,10 @@ def test_compensation_error_mapping_nats_and_connect() -> None:
         comp.compensation_error_from_reply(404, "promise.get", {"code": "not_found"})
         is None
     )
-    assert comp.compensation_error_from_reply(400, "promise.create", {"code": "other"}) is None
+    assert (
+        comp.compensation_error_from_reply(400, "promise.create", {"code": "other"})
+        is None
+    )
 
 
 def test_compensation_error_classes_have_codes() -> None:
@@ -437,41 +448,117 @@ async def test_namespace_report_and_resolve_validation() -> None:
         )
 
 
-async def test_protected_namespace_refuses_writes_before_network() -> None:
+async def test_protected_namespace_seals_failures_and_allows_operator_metadata() -> (
+    None
+):
+    secret = "CLEAR-FAILURE-SECRET"
+
     async def handler(envelope: Envelope) -> ResponseEnvelope:
-        return _response(envelope)
+        record = _record(envelope.data["id"])
+        if envelope.kind == "compensation.resolve":
+            record["intervention"] = {
+                "actionId": "release",
+                "failure": {"value": {}},
+                "allowedResolutions": ["mark_failed"],
+                "status": "open",
+                "openedAt": 1,
+                "intentDigest": "intent",
+            }
+        return _response(envelope, record=record)
 
     network = RecordingNetwork(handler)
     codec = ProtectedCodec("orders", _protection())
     namespace = comp.Compensations(network, codec)
-    with pytest.raises(UnsupportedEnvelope):
-        await namespace.begin(
-            "run",
-            pid="worker-a",
-            version=1,
-            original_failure=comp.CompensationFailureInput(value=Value()),
-            actions=[],
-        )
-    with pytest.raises(UnsupportedEnvelope):
-        await namespace.report_action(
-            "run", pid="worker-a", version=1, action_id="release", outcome="completed"
-        )
-    with pytest.raises(UnsupportedEnvelope):
-        await namespace.open_intervention(
-            "run",
-            pid="worker-a",
-            version=1,
-            action_id="release",
-            failure=comp.CompensationFailureInput(value=Value()),
-        )
-    with pytest.raises(UnsupportedEnvelope):
-        await namespace.resolve(
-            "run", action_id="release", resolution="mark_completed"
-        )
-    assert network.sent == []
+    raw = Value(data=CODEC.encode(secret).data)
 
+    await namespace.begin(
+        "run",
+        pid="worker-a",
+        version=1,
+        original_failure=comp.CompensationFailureInput(value=raw),
+        actions=[
+            comp.CompensationActionInput(action_id="release", target_child_id="run/0")
+        ],
+    )
+    await namespace.report_action(
+        "run",
+        pid="worker-a",
+        version=1,
+        action_id="release",
+        outcome="failed",
+        failure=comp.CompensationFailureInput(child_id="run/0", value=raw),
+        evidence="provider failure observed",
+    )
+    await namespace.open_intervention(
+        "run",
+        pid="worker-a",
+        version=1,
+        action_id="release",
+        failure=comp.CompensationFailureInput(value=raw),
+        evidence="operator intervention",
+    )
+    resolved = await namespace.resolve(
+        "run",
+        action_id="release",
+        resolution="mark_failed",
+        evidence="operator resolution",
+        action_outcome="failed",
+    )
     await namespace.get("run")
-    assert network.sent[-1].kind == "compensation.get"
+
+    assert [envelope.kind for envelope in network.sent] == [
+        "compensation.begin",
+        "compensation.action_report",
+        "compensation.intervention_open",
+        "compensation.resolve",
+        "compensation.get",
+    ]
+    assert resolved.intervention.resolution_evidence is None
+
+    sealed_begin = network.sent[0].data["originalFailure"]["value"]
+    assert sealed_begin["headers"] == {
+        "durable-nats:key-alias": "k2",
+        "workflow:error": "application",
+    }
+    assert secret not in json.dumps(network.sent[0].data)
+    assert (
+        codec.decode(
+            Value.model_validate(sealed_begin),
+            promise_id="run",
+            field="value",
+            outcome="rejected",
+        )["message"]
+        == secret
+    )
+
+    sealed_report = network.sent[1].data["failure"]["value"]
+    assert secret not in json.dumps(network.sent[1].data)
+    assert (
+        codec.decode(
+            Value.model_validate(sealed_report),
+            promise_id="run/0",
+            field="value",
+            outcome="rejected",
+        )["message"]
+        == secret
+    )
+    assert network.sent[1].data["evidence"] == "provider failure observed"
+
+    sealed_intervention = network.sent[2].data["failure"]["value"]
+    assert secret not in json.dumps(network.sent[2].data)
+    assert (
+        codec.decode(
+            Value.model_validate(sealed_intervention),
+            promise_id="run",
+            field="value",
+            outcome="rejected",
+        )["message"]
+        == secret
+    )
+    assert network.sent[2].data["evidence"] == "operator intervention"
+
+    assert network.sent[3].data["evidence"] == "operator resolution"
+    assert network.sent[3].data["actionOutcome"] == "failed"
 
 
 async def test_local_begin_retry_and_plan_conflict() -> None:
@@ -479,13 +566,17 @@ async def test_local_begin_retry_and_plan_conflict() -> None:
     await _seed_run(network, "run")
     version = await _acquire(network, "run")
     namespace = comp.Compensations(network)
-    actions = [comp.CompensationActionInput(action_id="release", target_child_id="run/0")]
+    actions = [
+        comp.CompensationActionInput(action_id="release", target_child_id="run/0")
+    ]
 
     first = await namespace.begin(
         "run",
         pid="worker-a",
         version=version,
-        original_failure=comp.CompensationFailureInput(value=Value(data="YmlsbGluZw==")),
+        original_failure=comp.CompensationFailureInput(
+            value=Value(data="YmlsbGluZw==")
+        ),
         actions=actions,
     )
     assert first.created is True
@@ -497,7 +588,9 @@ async def test_local_begin_retry_and_plan_conflict() -> None:
         "run",
         pid="worker-a",
         version=version,
-        original_failure=comp.CompensationFailureInput(value=Value(data="YmlsbGluZw==")),
+        original_failure=comp.CompensationFailureInput(
+            value=Value(data="YmlsbGluZw==")
+        ),
         actions=actions,
     )
     assert retry.created is False
@@ -507,7 +600,9 @@ async def test_local_begin_retry_and_plan_conflict() -> None:
             "run",
             pid="worker-a",
             version=version,
-            original_failure=comp.CompensationFailureInput(value=Value(data="YmlsbGluZw==")),
+            original_failure=comp.CompensationFailureInput(
+                value=Value(data="YmlsbGluZw==")
+            ),
             actions=[
                 comp.CompensationActionInput(
                     action_id="refund", target_child_id="run/1"
@@ -551,7 +646,9 @@ async def test_local_action_completion_settles_root_once() -> None:
         original_failure=comp.CompensationFailureInput(
             child_id="run/charge", value=Value(data="YmlsbGluZw==")
         ),
-        actions=[comp.CompensationActionInput(action_id="release", target_child_id="run/0")],
+        actions=[
+            comp.CompensationActionInput(action_id="release", target_child_id="run/0")
+        ],
     )
     action_id = begun.record.actions[0].action_id
 
@@ -626,13 +723,21 @@ async def test_local_action_conflicts_and_lease_versions() -> None:
     new_version = int(response.data["task"]["version"])
 
     replay = await namespace.report_action(
-        "run", pid="worker-b", version=new_version, action_id="refund", outcome="completed"
+        "run",
+        pid="worker-b",
+        version=new_version,
+        action_id="refund",
+        outcome="completed",
     )
     assert len(replay.record.actions[0].reports) == 1
 
     status, data = await _error(
         namespace.report_action(
-            "run", pid="worker-b", version=new_version, action_id="refund", outcome="failed"
+            "run",
+            pid="worker-b",
+            version=new_version,
+            action_id="refund",
+            outcome="failed",
         )
     )
     assert status == 409
@@ -640,7 +745,11 @@ async def test_local_action_conflicts_and_lease_versions() -> None:
 
     status, data = await _error(
         namespace.report_action(
-            "run", pid="worker-a", version=version, action_id="release", outcome="completed"
+            "run",
+            pid="worker-a",
+            version=version,
+            action_id="release",
+            outcome="completed",
         )
     )
     assert status == 409
@@ -657,7 +766,9 @@ async def test_local_unknown_outcome_resolution_and_replay() -> None:
         pid="worker-a",
         version=version,
         original_failure=comp.CompensationFailureInput(value=Value()),
-        actions=[comp.CompensationActionInput(action_id="release", target_child_id="run/0")],
+        actions=[
+            comp.CompensationActionInput(action_id="release", target_child_id="run/0")
+        ],
     )
     unknown = await namespace.report_action(
         "run",
@@ -713,7 +824,9 @@ async def test_local_terminal_acknowledgment_and_allowed_list_bypass() -> None:
         pid="worker-a",
         version=version,
         original_failure=comp.CompensationFailureInput(value=Value()),
-        actions=[comp.CompensationActionInput(action_id="release", target_child_id="run/0")],
+        actions=[
+            comp.CompensationActionInput(action_id="release", target_child_id="run/0")
+        ],
     )
     failed = await namespace.report_action(
         "run",
@@ -815,7 +928,9 @@ async def test_local_wait_and_inspection_reason() -> None:
         pid="worker-a",
         version=version,
         original_failure=comp.CompensationFailureInput(value=Value()),
-        actions=[comp.CompensationActionInput(action_id="release", target_child_id="run/0")],
+        actions=[
+            comp.CompensationActionInput(action_id="release", target_child_id="run/0")
+        ],
     )
     waiting = await namespace.report_action(
         "run",
@@ -855,7 +970,9 @@ async def test_local_intervention_open_is_idempotent_by_intent() -> None:
         pid="worker-a",
         version=version,
         original_failure=comp.CompensationFailureInput(value=Value()),
-        actions=[comp.CompensationActionInput(action_id="release", target_child_id="run/0")],
+        actions=[
+            comp.CompensationActionInput(action_id="release", target_child_id="run/0")
+        ],
     )
     options = {
         "pid": "worker-a",
@@ -1141,7 +1258,10 @@ async def test_worker_replays_completed_action_after_crash() -> None:
     assert calls == ["first", "second"]
     root = await network.send(_envelope("promise.get", {"id": run_id}))
     assert root.data["promise"]["state"] == "rejected"
-    assert CODEC.decode(Value.model_validate(root.data["promise"]["value"])) == "billing failed"
+    assert (
+        CODEC.decode(Value.model_validate(root.data["promise"]["value"]))
+        == "billing failed"
+    )
 
 
 async def test_worker_failed_action_opens_intervention_and_ack() -> None:
@@ -1367,9 +1487,7 @@ async def test_worker_does_not_fulfill_root_after_compensation_terminal() -> Non
         except ValueError as failure:
             return (
                 yield ctx.compensate(
-                    comp.CompensationPlan.empty().add(
-                        "release", "run/0", release
-                    ),
+                    comp.CompensationPlan.empty().add("release", "run/0", release),
                     failure=failure,
                     failure_child_id=charge_child,
                 )
@@ -1412,9 +1530,9 @@ def test_compensation_run_result_status_and_resolution_view() -> None:
 
     assert result({**base, "phase": "declared"}).status == "open"
     assert result({**base, "phase": "waiting"}).status == "waiting"
-    assert result({**base, "phase": "interrupted", "outcome": "interrupted"}).status == (
-        "interrupted"
-    )
+    assert result(
+        {**base, "phase": "interrupted", "outcome": "interrupted"}
+    ).status == ("interrupted")
     assert result({**base, "phase": "completed", "outcome": "completed"}).status == (
         "completed"
     )
@@ -1662,8 +1780,7 @@ async def test_worker_leaves_open_compensation_pending_when_patched_code_skips_i
     await _recover_lease(network, run_id)
     kinds = _record_kinds(network)
     assert (
-        await _attempt(network, "worker-b", patched, run_id)
-        is HandlerOutcome.SUSPENDED
+        await _attempt(network, "worker-b", patched, run_id) is HandlerOutcome.SUSPENDED
     )
     assert "task.fulfill" in kinds
     await _assert_open_compensation_stays_pending(

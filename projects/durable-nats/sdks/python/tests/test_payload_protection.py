@@ -68,9 +68,7 @@ def protection_config(
             "fingerprintKey": entry["fingerprintKey"],
             "readOnly": entry["alias"] != current,
         }
-    return PayloadProtection(
-        {origin: {"current": current, "keys": keys}}
-    )
+    return PayloadProtection({origin: {"current": current, "keys": keys}})
 
 
 def _codec(
@@ -103,7 +101,9 @@ def _promise_vectors(name: str) -> list[dict[str, Any]]:
     return [row for row in _load_vectors()[name] if row["field"] != "signal"]
 
 
-@pytest.mark.parametrize("vector", _promise_vectors("positive"), ids=lambda row: row["id"])
+@pytest.mark.parametrize(
+    "vector", _promise_vectors("positive"), ids=lambda row: row["id"]
+)
 def test_positive_vectors_open_seal_and_decode(vector: dict[str, Any]) -> None:
     codec = _codec(protection_config())
 
@@ -113,9 +113,10 @@ def test_positive_vectors_open_seal_and_decode(vector: dict[str, Any]) -> None:
         field=vector["field"],
     )
 
-    assert base64.urlsafe_b64encode(opened.plaintext).rstrip(b"=").decode() == vector[
-        "plaintextBase64"
-    ]
+    assert (
+        base64.urlsafe_b64encode(opened.plaintext).rstrip(b"=").decode()
+        == vector["plaintextBase64"]
+    )
     assert base64.urlsafe_b64encode(opened.aad).rstrip(b"=").decode() == vector["aad"]
     assert canonical_decode(opened.plaintext) == vector["value"]
 
@@ -129,9 +130,7 @@ def test_positive_vectors_open_seal_and_decode(vector: dict[str, Any]) -> None:
             extra_headers=vector["wireValue"].get("headers"),
         )
     else:
-        entry = protection_config().origins[vector["origin"]].keys[
-            vector["alias"]
-        ]
+        entry = protection_config().origins[vector["origin"]].keys[vector["alias"]]
         sealed = seal_protected_value(
             plaintext=opened.plaintext,
             origin=vector["origin"],
@@ -154,7 +153,9 @@ def test_positive_vectors_open_seal_and_decode(vector: dict[str, Any]) -> None:
     )
 
 
-@pytest.mark.parametrize("vector", _promise_vectors("negative"), ids=lambda row: row["id"])
+@pytest.mark.parametrize(
+    "vector", _promise_vectors("negative"), ids=lambda row: row["id"]
+)
 async def test_negative_vectors_are_typed(vector: dict[str, Any]) -> None:
     if vector.get("operation") == "schedule.create":
         codec = _codec(protection_config())
@@ -201,7 +202,9 @@ async def test_negative_vectors_are_typed(vector: dict[str, Any]) -> None:
     assert "expectedError" not in str(caught.value)
 
 
-@pytest.mark.parametrize("vector", _signal_vectors("positive"), ids=lambda row: row["id"])
+@pytest.mark.parametrize(
+    "vector", _signal_vectors("positive"), ids=lambda row: row["id"]
+)
 def test_signal_positive_vectors_open_seal_and_decode(
     vector: dict[str, Any],
 ) -> None:
@@ -210,9 +213,10 @@ def test_signal_positive_vectors_open_seal_and_decode(
 
     opened = codec.open(vector["wireValue"], **context)
 
-    assert base64.urlsafe_b64encode(opened.plaintext).rstrip(b"=").decode() == vector[
-        "plaintextBase64"
-    ]
+    assert (
+        base64.urlsafe_b64encode(opened.plaintext).rstrip(b"=").decode()
+        == vector["plaintextBase64"]
+    )
     assert base64.urlsafe_b64encode(opened.aad).rstrip(b"=").decode() == vector["aad"]
     assert canonical_decode(opened.plaintext) == vector["value"]
 
@@ -251,7 +255,9 @@ def test_promise_nonces_remain_random_for_identical_values() -> None:
     assert _wire_nonce(first) != _wire_nonce(second)
 
 
-@pytest.mark.parametrize("vector", _signal_vectors("negative"), ids=lambda row: row["id"])
+@pytest.mark.parametrize(
+    "vector", _signal_vectors("negative"), ids=lambda row: row["id"]
+)
 def test_signal_negative_vectors_are_typed(vector: dict[str, Any]) -> None:
     codec = _codec(protection_config())
     context = _signal_context(vector)
@@ -282,9 +288,7 @@ def test_signal_field_requires_a_signal_binding() -> None:
     codec = _codec(protection_config())
 
     with pytest.raises(UnsupportedEnvelope) as caught:
-        codec.encode(
-            {"secret": "value"}, promise_id="signal-context", field="signal"
-        )
+        codec.encode({"secret": "value"}, promise_id="signal-context", field="signal")
 
     assert caught.value.reason == "invalid_field"
 
@@ -316,12 +320,11 @@ def test_fingerprint_vectors(vector: dict[str, Any]) -> None:
         .decode()
         == vector["canonicalArgumentEncoding"]
     )
-    assert codec.fingerprint(vector["arguments"], alias=vector["alias"]) == vector[
-        "expectedFingerprint"
-    ]
-    assert codec.verify_fingerprint(
-        vector["expectedFingerprint"], vector["arguments"]
+    assert (
+        codec.fingerprint(vector["arguments"], alias=vector["alias"])
+        == vector["expectedFingerprint"]
     )
+    assert codec.verify_fingerprint(vector["expectedFingerprint"], vector["arguments"])
 
 
 @pytest.mark.parametrize(
@@ -339,9 +342,7 @@ def test_invalid_fingerprint_vectors(vector: dict[str, Any]) -> None:
 def test_clear_codec_refuses_protected_values() -> None:
     config = protection_config()
     codec = _codec(config)
-    protected = codec.encode(
-        {"secret": "value"}, promise_id="run", field="value"
-    )
+    protected = codec.encode({"secret": "value"}, promise_id="run", field="value")
 
     with pytest.raises(UnsupportedEnvelope) as caught:
         JsonCodec().decode(protected)
@@ -411,7 +412,9 @@ def test_missing_cryptography_names_the_extra(
     assert "cryptography" in str(caught.value)
 
 
-def _entry(encryption: int, fingerprint: int, read_only: bool = False) -> dict[str, Any]:
+def _entry(
+    encryption: int, fingerprint: int, read_only: bool = False
+) -> dict[str, Any]:
     return {
         "encryptionKey": bytes([encryption]) * 32,
         "fingerprintKey": bytes([fingerprint]) * 32,
@@ -467,6 +470,81 @@ def test_key_entry_rejects_non_byte_key_material() -> None:
     assert entry.fingerprint_key == bytes(range(32, 64))
 
 
+def test_text_keys_are_length_checked_after_base64url_decoding() -> None:
+    def encoded(raw: bytes) -> str:
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+    encryption = encoded(bytes(range(32)))
+    fingerprint = encoded(bytes(range(32, 64)))
+    config = PayloadProtection.from_mapping(
+        {
+            "origins": {
+                "orders": {
+                    "current": "k1",
+                    "keys": {
+                        "k1": {
+                            "encryptionKey": encryption,
+                            "fingerprintKey": fingerprint,
+                        }
+                    },
+                }
+            }
+        }
+    )
+    entry = config.origins["orders"].keys["k1"]
+    assert entry.encryption_key == bytes(range(32))
+    assert entry.fingerprint_key == bytes(range(32, 64))
+
+    short = encoded(bytes(24))
+    assert len(short) == 32
+    with pytest.raises(ValueError, match="exactly 32 bytes"):
+        PayloadProtection.from_mapping(
+            {
+                "origins": {
+                    "orders": {
+                        "current": "k1",
+                        "keys": {
+                            "k1": {
+                                "encryptionKey": encryption,
+                                "fingerprintKey": short,
+                            }
+                        },
+                    }
+                }
+            }
+        )
+
+
+def test_compensation_retry_tag_max_attempts_uses_safe_integer_bound() -> None:
+    codec = ProtectedCodec("protected-conformance", protection_config())
+
+    def retry_tag(max_attempts: object) -> str:
+        return json.dumps(
+            {
+                "maxAttempts": max_attempts,
+                "baseDelayMs": 0,
+                "maxDelayMs": 1,
+                "multiplier": 1,
+                "jitter": False,
+            },
+            separators=(",", ":"),
+        )
+
+    codec.validate_tags(
+        {
+            "workflow:compensation": "true",
+            "workflow:compensation-action": "compensation-action-v1:abc",
+            "workflow:compensation-idempotent": "false",
+            "workflow:compensation-retry": retry_tag(2**53 - 1),
+        }
+    )
+    codec.validate_tags({"workflow:compensation-retry": retry_tag("infinity")})
+
+    with pytest.raises(UnsupportedEnvelope) as caught:
+        codec.validate_tags({"workflow:compensation-retry": retry_tag(2**53)})
+    assert caught.value.reason == "forbidden_clear_metadata"
+
+
 def test_envelope_version_is_bounded_before_integer_conversion() -> None:
     codec = ProtectedCodec("orders", _multi_origin_config())
     oversized = "1" * 5000
@@ -483,9 +561,7 @@ def test_envelope_version_is_bounded_before_integer_conversion() -> None:
 
     assert caught.value.reason == "malformed_envelope"
 
-    unsupported = (
-        b'{"v":2,"alg":"A256GCM","nonce":"","ciphertext":"","tag":""}'
-    )
+    unsupported = b'{"v":2,"alg":"A256GCM","nonce":"","ciphertext":"","tag":""}'
     unsupported_value = Value(
         headers={KEY_ALIAS_HEADER: "k2"},
         data=base64.urlsafe_b64encode(unsupported).rstrip(b"=").decode(),
@@ -501,23 +577,17 @@ def test_codec_rejects_origin_overrides_that_differ_from_configuration() -> None
         {"secret": "value"}, promise_id="run", field="value", origin="orders"
     )
 
-    assert codec.decode(sealed, promise_id="run", field="value") == {
+    assert codec.decode(sealed, promise_id="run", field="value") == {"secret": "value"}
+    assert codec.decode(sealed, promise_id="run", field="value", origin="orders") == {
         "secret": "value"
     }
-    assert codec.decode(
-        sealed, promise_id="run", field="value", origin="orders"
-    ) == {"secret": "value"}
 
     for operation in (
         lambda: codec.encode(
             {"secret": "value"}, promise_id="run", field="value", origin="other"
         ),
-        lambda: codec.decode(
-            sealed, promise_id="run", field="value", origin="other"
-        ),
-        lambda: codec.open(
-            sealed, promise_id="run", field="value", origin="other"
-        ),
+        lambda: codec.decode(sealed, promise_id="run", field="value", origin="other"),
+        lambda: codec.open(sealed, promise_id="run", field="value", origin="other"),
         lambda: codec.seal_bytes(
             b"plaintext",
             promise_id="run",
@@ -546,9 +616,7 @@ def test_structured_failure_stacks_follow_the_configuration() -> None:
         "orders", _multi_origin_config(failure_stacks=False)
     )
     decoded = without_stacks.decode(
-        without_stacks.encode_failure(
-            failure, promise_id="run", field="value"
-        ),
+        without_stacks.encode_failure(failure, promise_id="run", field="value"),
         promise_id="run",
         field="value",
         outcome="rejected",
@@ -559,9 +627,7 @@ def test_structured_failure_stacks_follow_the_configuration() -> None:
         "cause": {"name": "InnerError", "message": "inner"},
     }
 
-    with_stacks = ProtectedCodec(
-        "orders", _multi_origin_config(failure_stacks=True)
-    )
+    with_stacks = ProtectedCodec("orders", _multi_origin_config(failure_stacks=True))
     decoded = with_stacks.decode(
         with_stacks.encode_failure(failure, promise_id="run", field="value"),
         promise_id="run",

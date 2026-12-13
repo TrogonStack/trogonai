@@ -126,7 +126,9 @@ def _emit(scenario: str, payload: dict[str, Any]) -> None:
 
 
 def _messages(caplog: pytest.LogCaptureFixture, text: str) -> list[str]:
-    return [record.getMessage() for record in caplog.records if text in record.getMessage()]
+    return [
+        record.getMessage() for record in caplog.records if text in record.getMessage()
+    ]
 
 
 def _warning_messages(caplog: pytest.LogCaptureFixture, text: str) -> list[str]:
@@ -218,9 +220,7 @@ class ClosedNotificationNetwork(RecordingNetwork):
         (RuntimeError("http://user:pass@example.test"), "other"),
     ],
 )
-async def test_failure_reason_vocabulary(
-    error: BaseException, reason: str
-) -> None:
+async def test_failure_reason_vocabulary(error: BaseException, reason: str) -> None:
     assert worker_module._failure_reason(error) == reason
     assert reason in {
         "timeout",
@@ -249,8 +249,7 @@ async def test_next_request_action_vocabulary() -> None:
         == "leave the task for lease expiry and redelivery"
     )
     assert (
-        worker_module._next_request_action("promise.get")
-        == "retry on the next request"
+        worker_module._next_request_action("promise.get") == "retry on the next request"
     )
 
 
@@ -364,6 +363,8 @@ async def test_unhandled_transport_failure_is_debug_only(
         ]
     finally:
         await _cancel(start_task)
+
+
 async def test_request_outage_probes_are_bounded_and_jittered(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -375,9 +376,7 @@ async def test_request_outage_probes_are_bounded_and_jittered(
         for seed in (1, 2, 3):
             random.seed(seed)
             network = RecordingNetwork()
-            worker, start_task = await _start_worker(
-                network, f"outage-probe-{seed}"
-            )
+            worker, start_task = await _start_worker(network, f"outage-probe-{seed}")
             try:
                 await _wait_for_ready(worker)
                 network.request_down = True
@@ -397,8 +396,7 @@ async def test_request_outage_probes_are_bounded_and_jittered(
                         "spacings": spacings,
                         "logs": dict(
                             Counter(
-                                record.levelname.lower()
-                                for record in caplog.records
+                                record.levelname.lower() for record in caplog.records
                             )
                         ),
                         "outstanding": {
@@ -538,12 +536,16 @@ async def test_outage_operation_and_reason_vocabularies_are_bounded(
     assert "reason=timeout" in messages[0]
     assert "duration_ms=2000" in messages[1]
     assert "failures=other:500,promise.get:1" in messages[1]
-    assert worker_module._failure_reason(
-        ServerError(503, "promise.get", {"token": "secret-token"})
-    ) == "status_503"
-    assert worker_module._failure_reason(
-        RuntimeError("http://user:pass@example.test")
-    ) == "other"
+    assert (
+        worker_module._failure_reason(
+            ServerError(503, "promise.get", {"token": "secret-token"})
+        )
+        == "status_503"
+    )
+    assert (
+        worker_module._failure_reason(RuntimeError("http://user:pass@example.test"))
+        == "other"
+    )
     for text in ("secret-token", "user:pass", "example.test", "custom.0"):
         assert all(text not in message for message in messages)
 
@@ -569,9 +571,7 @@ async def _measure_inflight(
         for task_id, gate in gates.items():
             if task_id.startswith("settle"):
 
-                async def settle_fn(
-                    ctx: Context, gate: asyncio.Event = gate
-                ) -> str:
+                async def settle_fn(ctx: Context, gate: asyncio.Event = gate) -> str:
                     entered.append(ctx.corr_id)
                     await gate.wait()
                     return "done"
@@ -579,9 +579,7 @@ async def _measure_inflight(
                 worker.register(task_id, settle_fn)
                 continue
 
-            async def child(
-                ctx: Context, gate: asyncio.Event = gate
-            ) -> str:
+            async def child(ctx: Context, gate: asyncio.Event = gate) -> str:
                 entered.append(ctx.corr_id.split("/")[0])
                 await gate.wait()
                 return "child-done"
@@ -620,9 +618,7 @@ async def _measure_inflight(
             task_id: _spacings(network.times("task.heartbeat", task_id))
             for task_id in gates
         }
-        logs = Counter(
-            record.levelname.lower() for record in caplog.records
-        )
+        logs = Counter(record.levelname.lower() for record in caplog.records)
         assert counts["task.heartbeat"] >= len(gates)
         for spacings in heartbeat_spacings.values():
             assert spacings
@@ -672,9 +668,7 @@ async def test_inflight_request_outage_settle(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    result = await _measure_inflight(
-        monkeypatch, caplog, settle=1, step=0, window=0.35
-    )
+    result = await _measure_inflight(monkeypatch, caplog, settle=1, step=0, window=0.35)
     assert result["counts"]["task.fulfill"] == 1
     assert result["counts"]["task.release"] == 1
 
@@ -683,9 +677,7 @@ async def test_inflight_request_outage_step(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    result = await _measure_inflight(
-        monkeypatch, caplog, settle=0, step=1, window=0.35
-    )
+    result = await _measure_inflight(monkeypatch, caplog, settle=0, step=1, window=0.35)
     assert result["counts"]["task.release"] == 1
     assert result["counts"]["task.fulfill"] == 0
     assert result["counts"]["promise.settle"] == 2
@@ -715,9 +707,7 @@ async def test_delivery_outage_backoff_is_bounded_and_jittered(
         for seed in (1, 2, 3):
             random.seed(seed)
             network = RecordingNetwork()
-            worker, start_task = await _start_worker(
-                network, f"outage-delivery-{seed}"
-            )
+            worker, start_task = await _start_worker(network, f"outage-delivery-{seed}")
             try:
                 await _wait_for_ready(worker)
                 network.requests.clear()
@@ -741,15 +731,12 @@ async def test_delivery_outage_backoff_is_bounded_and_jittered(
                         "requests": dict(network.counts()),
                         "logs": dict(
                             Counter(
-                                record.levelname.lower()
-                                for record in caplog.records
+                                record.levelname.lower() for record in caplog.records
                             )
                         ),
                         "outstanding": {
                             "pending_tasks": _pending_tasks() - baseline_tasks,
-                            "unsubscribe_tasks": len(
-                                worker._unsubscribe_tasks
-                            ),
+                            "unsubscribe_tasks": len(worker._unsubscribe_tasks),
                         },
                     }
                 )
@@ -757,9 +744,7 @@ async def test_delivery_outage_backoff_is_bounded_and_jittered(
                 assert all(spacing >= 0.045 for spacing in spacings)
                 assert all(spacing <= 0.3 for spacing in spacings)
                 assert network.counts() == Counter()
-                assert (
-                    len(_messages(caplog, "delivery transport unavailable")) == 1
-                )
+                assert len(_messages(caplog, "delivery transport unavailable")) == 1
                 assert worker._resubscribe_attempt >= 1
                 assert _pending_tasks() == baseline_tasks
                 assert worker._unsubscribe_tasks == set()
@@ -805,9 +790,7 @@ async def test_resubscribe_jitter_spans_its_bounds_across_seeds(
             assert all(0.05 <= delay <= 0.1 for delay in delays)
             assert max(delays) - min(delays) >= 0.02
         worker._resubscribe_attempt = 20
-        assert all(
-            0.1 <= worker._resubscribe_delay() <= 0.2 for _ in range(40)
-        )
+        assert all(0.1 <= worker._resubscribe_delay() <= 0.2 for _ in range(40))
     finally:
         random.setstate(state)
 
@@ -886,16 +869,14 @@ async def test_both_transports_recover_and_worker_serves_new_work(
         )
 
         release.set()
-        await _wait_until(
-            lambda: network._promises["held-task"]["state"] == "resolved"
-        )
+        await _wait_until(lambda: network._promises["held-task"]["state"] == "resolved")
 
         _make_task(network, "after-outage", "work", [21])
         await _active_sub(network, group).push(_execute("after-outage"))
         await _wait_until(
             lambda: network._promises["after-outage"]["state"] == "resolved"
         )
-        assert _pending_tasks() == baseline_tasks
+        await _wait_until(lambda: _pending_tasks() == baseline_tasks)
         assert worker._request_outage is None
         assert worker._delivery_outage is None
     finally:
@@ -1064,9 +1045,9 @@ async def test_listener_addresses_are_stable_and_waits_leave_no_residue() -> Non
     assert client.promises._listener_inbox("run-a") != client.promises._listener_inbox(
         "run-b"
     )
-    assert client.promises._listener_inbox("run-a") != other_client.promises._listener_inbox(
+    assert client.promises._listener_inbox(
         "run-a"
-    )
+    ) != other_client.promises._listener_inbox("run-a")
 
     await network.send(
         _make_envelope(

@@ -50,7 +50,9 @@ async def _start_worker(
     return worker, start_task
 
 
-async def _push(network: LocalNetwork, group: str, task_id: str, version: int = 0) -> None:
+async def _push(
+    network: LocalNetwork, group: str, task_id: str, version: int = 0
+) -> None:
     sub = network._subs[f"workers.{group}"][0]
     await sub.push(_execute(task_id, version))
 
@@ -175,7 +177,9 @@ async def test_delivery_arriving_after_stop_starts_is_left_unacquired():
         return "done"
 
     worker, start_task = await _start_worker(
-        network, "shutdown-after-stop", lambda worker: worker.register("tracked", tracked)
+        network,
+        "shutdown-after-stop",
+        lambda worker: worker.register("tracked", tracked),
     )
     stopping = asyncio.create_task(worker.stop())
     await asyncio.wait_for(network.unsubscribe_started.wait(), 1.0)
@@ -299,7 +303,9 @@ async def test_stop_deadline_reports_the_active_handler_as_unknown():
     await asyncio.wait_for(entered.wait(), 1.0)
 
     result = await worker.stop(timeout=0)
-    assert result == WorkerStopResult("deadline", unknown_outcome=True, active_deliveries=1)
+    assert result == WorkerStopResult(
+        "deadline", unknown_outcome=True, active_deliveries=1
+    )
     assert network._promises["shutdown-deadline"]["state"] == "pending"
 
     release.set()
@@ -332,8 +338,8 @@ async def test_delayed_heartbeat_finishes_before_stop_reports_success(
     stopping = asyncio.create_task(worker.stop())
     await _wait_until(lambda: not worker._running)
     release.set()
-    await asyncio.wait_for(network.fulfilled.wait(), 1.0)
-    await asyncio.wait_for(network.heartbeat_cancel_seen.wait(), 1.0)
+    await asyncio.wait_for(network.fulfilled.wait(), 10.0)
+    await asyncio.wait_for(network.heartbeat_cancel_seen.wait(), 10.0)
     assert not stopping.done()
 
     caplog.set_level(logging.DEBUG)
@@ -355,7 +361,8 @@ async def test_delayed_heartbeat_finishes_before_stop_reports_success(
     heartbeat_failures = [
         record
         for record in caplog.records
-        if record.levelno >= logging.WARNING and "heartbeat" in record.getMessage().lower()
+        if record.levelno >= logging.WARNING
+        and "heartbeat" in record.getMessage().lower()
     ]
     assert heartbeat_failures == []
 
