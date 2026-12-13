@@ -672,6 +672,11 @@ impl TaskExt for Task {
             | Some(TaskEventCase::Reopened(_)) => {
                 self.result = None;
                 self.cancel_reason = None;
+                // Only a lost claim leaves a turn to resume: after a release,
+                // reopen or unblock the old session's turn is settled.
+                if !matches!(event.event.as_ref(), Some(TaskEventCase::Expired(_))) {
+                    self.session = None;
+                }
                 self.status = if matches!(
                     event.event.as_ref(),
                     Some(TaskEventCase::Released(_) | TaskEventCase::Expired(_))

@@ -188,7 +188,7 @@ fn latest_dependency_observation_survives_reordered_completion_and_reopen() {
 }
 
 #[test]
-fn only_the_live_claim_records_the_session_and_it_outlives_the_claim() {
+fn only_the_live_claim_records_the_session_and_it_outlives_only_a_lost_claim() {
     let mut task = Task::create(BTreeSet::new());
     apply(&mut task, TaskCommand::Claim { lease_ms: 10 }, "ada", 100);
     let record = |epoch: u64, session: &str| TaskCommand::RecordSession {
@@ -217,4 +217,7 @@ fn only_the_live_claim_records_the_session_and_it_outlives_the_claim() {
     assert_eq!(task.session(), Some("s1"));
     apply(&mut task, record(2, "s2"), "bea", 112);
     assert_eq!(task.session(), Some("s2"));
+
+    apply(&mut task, TaskCommand::Release { epoch: 2 }, "bea", 113);
+    assert_eq!(task.session(), None, "a released claim's turn is settled");
 }

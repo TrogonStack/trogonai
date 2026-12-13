@@ -668,7 +668,8 @@ message Task {
   Lease lease = 5;
   optional string reason = 6;
   // The session the task's work runs in, recorded by a claim holder with
-  // `record_session`. It outlives the claim, so the next claimant can continue it.
+  // `record_session`. It outlives a claim that expires, so the next claimant can
+  // continue it; releasing, reopening or unblocking the task clears it.
   optional string session = 7;
 }
 message GetThreadRequest {
