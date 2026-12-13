@@ -5,7 +5,7 @@ use trogonai_harness_types::lifecycle_id::{StepId, ToolPresentationGroupId};
 use trogonai_harness_types::{ModelId, ToolName, TurnId};
 
 use super::*;
-use crate::loop_state::TurnLoopStart;
+use crate::loop_state::{LastWord, TurnLoopStart};
 use crate::prompt_queue::{PermissionSnapshot, PromptRoute};
 use crate::request_image_budget::RequestByteLimit;
 use crate::runtime_config::GatewayTarget;
@@ -154,7 +154,7 @@ fn a_state(config: &RuntimeConfig, job: &QueuedPrompt) -> TurnLoopState {
     .expect("a prompt that can be run")
 }
 
-fn an_opening(last_word: Option<crate::loop_state::LastWord>) -> StepOpening {
+fn an_opening(last_word: Option<LastWord>) -> StepOpening {
     StepOpening {
         context: TraceContext::new(),
         presentation_group: ToolPresentationGroupId::new(TurnId::new(1), StepId::new(1)),
@@ -555,7 +555,6 @@ fn a_resumed_attempt_opens_with_what_happened_to_the_one_before_it() {
 
 #[test]
 fn a_last_word_asks_for_no_call_and_keeps_the_tool_list() {
-    use crate::loop_state::LastWord;
     let config = a_config();
     let job = a_job();
     let state = a_state(&config, &job);
