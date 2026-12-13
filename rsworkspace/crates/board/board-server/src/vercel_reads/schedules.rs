@@ -103,7 +103,7 @@ pub(super) async fn create(
             None,
         ),
         (None, Some(id)) => {
-            let (thread, history) = resolve(&reads, &caller, &id).await?;
+            let (thread, history) = Box::pin(resolve(&reads, &caller, &id)).await?;
             if let Some(scope) = &scope {
                 scope.for_read(&caller, &channel_of(&history.state)?)?;
             }
@@ -116,8 +116,15 @@ pub(super) async fn create(
         }
         _ => return Err(INVALID),
     };
-    let settled = mentions::settle(&reads, &caller, scope.as_ref(), &mut content, history.as_ref()).await?;
-    let scheduler = Schedules::open(&reads.gateway.store)
+    let settled = Box::pin(mentions::settle(
+        &reads,
+        &caller,
+        scope.as_ref(),
+        &mut content,
+        history.as_ref(),
+    ))
+    .await?;
+    let scheduler = Box::pin(Schedules::open(&reads.gateway.store))
         .await
         .map_err(|_| ReadError::UNAVAILABLE)?;
     let id = format!("sch-{}", Ulid::generate().to_string().to_ascii_lowercase());
@@ -164,7 +171,7 @@ pub(super) async fn list(
     };
     let thread = match query.re {
         Some(id) => {
-            let (thread, history) = resolve(&reads, &caller, &id).await?;
+            let (thread, history) = Box::pin(resolve(&reads, &caller, &id)).await?;
             if let Some(scope) = &scope {
                 scope.for_read(&caller, &channel_of(&history.state)?)?;
             }
@@ -234,7 +241,7 @@ pub(super) async fn cancel(
         .ok_or(MISSING)?;
     let native = Ulid::from_string(suffix).map_err(|_| MISSING)?;
     let id = format!("sch-{}", native.to_string().to_ascii_lowercase());
-    let scheduler = Schedules::open(&reads.gateway.store)
+    let scheduler = Box::pin(Schedules::open(&reads.gateway.store))
         .await
         .map_err(|_| ReadError::UNAVAILABLE)?;
     let (schedule, canceled) = scheduler

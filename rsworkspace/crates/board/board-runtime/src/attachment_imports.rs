@@ -93,7 +93,9 @@ impl AttachmentImports {
             );
         }
         let files = Arc::new(NatsFileImportClient::from_env(store.tenant_store().js.client(), env)?);
-        Ok(Some(Self::open_with(store, tenant, files, connections).await?))
+        Ok(Some(
+            Box::pin(Self::open_with(store, tenant, files, connections)).await?,
+        ))
     }
 
     /// Opens the process manager over supplied clients, for tests.
@@ -997,7 +999,7 @@ impl crate::Store {
         if !relevant {
             return Ok(());
         }
-        let Some(imports) = AttachmentImports::open(self, &SystemEnv).await? else {
+        let Some(imports) = Box::pin(AttachmentImports::open(self, &SystemEnv)).await? else {
             return Ok(());
         };
         if let Some(id) = deleted {

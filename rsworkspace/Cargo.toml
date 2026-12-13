@@ -5,7 +5,6 @@ default-members = ["crates/*/*", "cli/*"]
 # A standalone consumer package with its own workspace root; CI builds it outside this workspace.
 exclude = [
   "crates/harness/trogonai-harness-host-native/tests/fixtures/fresh-consumer",
-  "crates/harness/trogonai-harness-rap-host/tests/fixtures/consumer",
   "crates/harness/trogonai-harness-sdk/tests/fixtures/consumer",
 ]
 

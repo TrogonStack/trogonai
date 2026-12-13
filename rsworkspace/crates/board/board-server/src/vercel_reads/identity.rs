@@ -286,7 +286,7 @@ pub(super) async fn actor_directory(
     caller: &board_runtime::access::Caller,
     scope: Option<&Scope>,
 ) -> Result<ActorDirectory, ReadError> {
-    actor_directory_for(reads, caller, scope, &[]).await
+    Box::pin(actor_directory_for(reads, caller, scope, &[])).await
 }
 
 #[cfg_attr(
@@ -419,7 +419,7 @@ pub(super) async fn refresh_message_authors<'a>(
                 .collect()
         };
         let native_ids: Vec<_> = native_ids.iter().map(String::as_str).collect();
-        actor_directory_for(reads, caller, scope, &native_ids).await?
+        Box::pin(actor_directory_for(reads, caller, scope, &native_ids)).await?
     };
     for message in messages {
         if let Some(mut author) = message["by"]["actor"]

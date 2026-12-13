@@ -118,7 +118,7 @@ pub async fn run_sandboxed(
     settings: &WorkerSettings,
     stop: &CancellationToken,
 ) -> Result<()> {
-    run_passes(stop, || run_one_sandboxed(board, runtime, settings, stop)).await
+    Box::pin(run_passes(stop, || run_one_sandboxed(board, runtime, settings, stop))).await
 }
 
 /// Claim one ready task and run it in a sandbox of its own.
@@ -158,7 +158,7 @@ pub async fn run_one_sandboxed(
         Ok(None) => bail!("the sandbox lease was given up without a stop"),
         Err(error) => return Err(error.context(format!("task {}", task.id))),
     };
-    let turn = run_in(board, runtime, settings, &mut sandbox, task, stop).await;
+    let turn = Box::pin(run_in(board, runtime, settings, &mut sandbox, task, stop)).await;
     sandbox.close(runtime).await;
     turn
 }

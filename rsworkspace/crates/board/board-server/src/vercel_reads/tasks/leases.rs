@@ -269,7 +269,7 @@ pub(in crate::vercel_reads) async fn write(
         }
         _ => return Err(ReadError::MISSING),
     };
-    let (root, history) = resolve(&reads, &caller, &id).await?;
+    let (root, history) = Box::pin(resolve(&reads, &caller, &id)).await?;
     let channel = channel_of(&history.state)?;
     if let Some(scope) = &scope {
         scope.for_read(&caller, &channel)?;
@@ -278,7 +278,7 @@ pub(in crate::vercel_reads) async fn write(
         return Err(NOT_A_TASK);
     }
     if let VercelTaskCommand::SetNeeds { needs, .. } = &mut command {
-        *needs = resolve_needs(&reads, &caller, scope.as_ref(), std::mem::take(needs)).await?;
+        *needs = Box::pin(resolve_needs(&reads, &caller, scope.as_ref(), std::mem::take(needs))).await?;
     }
     if let VercelTaskCommand::Assign { assignee } = &mut command
         && let Some(origin) = &history.task_origin
@@ -310,7 +310,7 @@ pub(in crate::vercel_reads) async fn write(
                     .read_thread_history_through(&reads.board, writer, &root, position)
                     .await
                     .map_err(lookup_error)?;
-                return reply(
+                return Box::pin(reply(
                     &reads,
                     author_reader,
                     &root,
@@ -318,7 +318,7 @@ pub(in crate::vercel_reads) async fn write(
                     receipt.lease.as_ref(),
                     returned_token,
                     operation == "renew",
-                )
+                ))
                 .await;
             }
             Err(error) => {
@@ -343,7 +343,7 @@ pub(in crate::vercel_reads) async fn write(
                         .read_thread_history(&reads.board, writer, &root)
                         .await
                         .map_err(lookup_error)?;
-                    return reply(&reads, author_reader, &root, &history, None, None, false).await;
+                    return Box::pin(reply(&reads, author_reader, &root, &history, None, None, false)).await;
                 }
                 let rejected = match error.chain().find_map(|cause| cause.downcast_ref::<ThreadError>()) {
                     Some(ThreadError::RevisionConflict) => continue,
@@ -366,7 +366,7 @@ pub(in crate::vercel_reads) async fn write(
                         .map_err(lookup_error)?;
                     let now = u64::try_from(Utc::now().timestamp_millis()).map_err(|_| ReadError::UNAVAILABLE)?;
                     if let Some(lease) = history.state.task().and_then(|task| task.vercel_claim(token_hash, now)) {
-                        return reply(
+                        return Box::pin(reply(
                             &reads,
                             author_reader,
                             &root,
@@ -374,7 +374,7 @@ pub(in crate::vercel_reads) async fn write(
                             Some(lease),
                             returned_token,
                             false,
-                        )
+                        ))
                         .await;
                     }
                 }
@@ -398,7 +398,7 @@ pub(super) async fn reply(
     let mut blocks = None;
     load_block_reader(reads, &mut blocks, [message]).await?;
     let mut view = message_view(reads, history, root, message, blocks.as_ref());
-    refresh_message_authors(reads, caller, scope, [&mut view]).await?;
+    Box::pin(refresh_message_authors(reads, caller, scope, [&mut view])).await?;
     let mut response = super::super::wire::TaskLeaseResponse {
         task: view,
         claim: None,

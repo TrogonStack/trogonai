@@ -37,8 +37,7 @@ pub(super) async fn synced(
         return Err(ReadError::INVALID_QUERY);
     }
     let store = &reads.gateway.store;
-    let root = store
-        .resolve_thread_id(&reads.board, &caller.access, &id)
+    let root = Box::pin(store.resolve_thread_id(&reads.board, &caller.access, &id))
         .await
         .map_err(lookup_error)?;
     let state = store

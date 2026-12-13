@@ -294,7 +294,7 @@ impl Store {
         let mut action = action;
         if let BoardAction::RegisterWatcher(watcher) = &mut action {
             if let Some(thread) = &mut watcher.filter.thread {
-                *thread = self.resolve_thread_id(board, &caller.access, thread).await?;
+                *thread = Box::pin(self.resolve_thread_id(board, &caller.access, thread)).await?;
                 crate::thread_id(thread)?;
             }
             watcher.owner = caller.owner();

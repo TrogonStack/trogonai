@@ -159,8 +159,7 @@ pub(super) async fn authenticate_write(
 pub(super) async fn resolve(reads: &Reads, caller: &Caller, id: &str) -> Result<(String, ThreadHistory), ReadError> {
     parse_ref(id)?;
     let store = &reads.gateway.store;
-    let thread = store
-        .resolve_thread_id(&reads.board, &caller.access, id)
+    let thread = Box::pin(store.resolve_thread_id(&reads.board, &caller.access, id))
         .await
         .map_err(lookup_error)?;
     let history = store
@@ -197,7 +196,7 @@ pub(super) async fn create(
     let (thread, action, authorized_channel, settled) = match (input.channel, input.re) {
         (Some(channel), None) if input.after.is_none() && validates_channel(&channel) => {
             let authorized_channel = channel.parse().map_err(|_| INVALID)?;
-            let settled = mentions::settle(&reads, &caller, scope.as_ref(), &mut content, None).await?;
+            let settled = Box::pin(mentions::settle(&reads, &caller, scope.as_ref(), &mut content, None)).await?;
             (
                 String::new(),
                 ThreadAction::PostWithSync {
@@ -211,7 +210,7 @@ pub(super) async fn create(
             )
         }
         (None, Some(re)) => {
-            let (thread, history) = resolve(&reads, &caller, &re).await?;
+            let (thread, history) = Box::pin(resolve(&reads, &caller, &re)).await?;
             let channel = channel_of(&history.state)?;
             if let Some(scope) = &scope {
                 scope.for_read(&caller, &channel)?;
@@ -226,7 +225,14 @@ pub(super) async fn create(
                     ));
                 }
             }
-            let settled = mentions::settle(&reads, &caller, scope.as_ref(), &mut content, Some(&history)).await?;
+            let settled = Box::pin(mentions::settle(
+                &reads,
+                &caller,
+                scope.as_ref(),
+                &mut content,
+                Some(&history),
+            ))
+            .await?;
             let reply_to = (re != thread).then_some(re);
             (
                 thread,
@@ -273,7 +279,7 @@ pub(super) async fn create(
     let mut blocks = None;
     load_block_reader(&reads, &mut blocks, [message]).await?;
     let mut view = message_view(&reads, &history, &receipt.thread_id, message, blocks.as_ref());
-    refresh_message_authors(&reads, &caller, scope.as_ref(), [&mut view]).await?;
+    Box::pin(refresh_message_authors(&reads, &caller, scope.as_ref(), [&mut view])).await?;
     let mut response = crate::vercel_reads::wire::encode(crate::vercel_reads::wire::MessageResponse { message: view })?;
     settled.add_to(
         &mut response,
@@ -332,7 +338,7 @@ async fn change(
         return Err(INVALID);
     }
     let store = &reads.gateway.store;
-    let (thread, mut history) = resolve(reads, caller, id).await?;
+    let (thread, mut history) = Box::pin(resolve(reads, caller, id)).await?;
     let mut mentions = None;
     for _ in 0..8 {
         let message = history.state.message(id).ok_or(ReadError::MISSING)?;
@@ -382,7 +388,8 @@ async fn change(
                     ));
                 }
                 if mentions.is_none() {
-                    mentions = Some(super::mentions::settle(reads, caller, scope, content, Some(&history)).await?);
+                    mentions =
+                        Some(Box::pin(super::mentions::settle(reads, caller, scope, content, Some(&history))).await?);
                 }
                 ThreadAction::Edit {
                     id: id.into(),

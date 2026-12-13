@@ -48,7 +48,3 @@ pub const CREDENTIAL_PATHS: &[&str] = &[
 
 /// The Seatbelt profiler on macOS.
 pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
-
-/// The gateway's request futures are deep in debug builds; tokio's default
-/// 2 MiB worker stacks overflow on them.
-pub const WORKER_STACK: usize = 8 * 1024 * 1024;

@@ -76,8 +76,7 @@ impl Store {
         caller: &Caller,
         id: &str,
     ) -> Result<Option<VercelBatchReceipt>> {
-        self.finish_batch(board, &receipt_subject(board, &caller.actor(), Some(id))?)
-            .await
+        Box::pin(self.finish_batch(board, &receipt_subject(board, &caller.actor(), Some(id))?)).await
     }
 
     pub async fn create_vercel_batch(
@@ -87,7 +86,7 @@ impl Store {
         input: VercelBatch,
     ) -> Result<VercelBatchReceipt> {
         let subject = self.accept_vercel_batch(board, caller, input).await?;
-        self.finish_batch(board, &subject)
+        Box::pin(self.finish_batch(board, &subject))
             .await?
             .ok_or_else(|| anyhow::anyhow!("accepted task batch is missing"))
     }

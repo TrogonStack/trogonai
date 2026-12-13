@@ -57,7 +57,7 @@ impl Gateway {
     ) -> ServiceResult<api::IssueComment> {
         let req = input.to_owned_message();
         let caller = self.caller(&ctx, &req.board_id).await?;
-        let comment = self.comment(&req.board_id, &caller, &req.comment_id).await?;
+        let comment = Box::pin(self.comment(&req.board_id, &caller, &req.comment_id)).await?;
         if comment.message.is_deleted() {
             return Err(missing("issue comment not found"));
         }
@@ -72,7 +72,7 @@ impl Gateway {
         action: th::ThreadAction,
     ) -> ServiceResult<api::WriteResponse> {
         let caller = self.caller(ctx, board).await?;
-        let comment = self.comment(board, &caller, id).await?;
+        let comment = Box::pin(self.comment(board, &caller, id)).await?;
         let result = Box::pin(self.write_from_context(ctx, board, &caller, &comment.thread_id, key, action)).await?;
         Response::ok(write_out(result))
     }
@@ -87,8 +87,7 @@ impl Gateway {
             if_revision: req.if_revision,
             content: content(req.content.into_option())?,
         };
-        self.change_comment(&ctx, &req.board_id, &req.comment_id, req.idempotency_key, action)
-            .await
+        Box::pin(self.change_comment(&ctx, &req.board_id, &req.comment_id, req.idempotency_key, action)).await
     }
     pub(super) async fn handle_delete_issue_comment(
         &self,
@@ -100,8 +99,7 @@ impl Gateway {
             id: req.comment_id.clone(),
             if_revision: req.if_revision,
         };
-        self.change_comment(&ctx, &req.board_id, &req.comment_id, req.idempotency_key, action)
-            .await
+        Box::pin(self.change_comment(&ctx, &req.board_id, &req.comment_id, req.idempotency_key, action)).await
     }
     pub(super) async fn handle_get_board_event(
         &self,

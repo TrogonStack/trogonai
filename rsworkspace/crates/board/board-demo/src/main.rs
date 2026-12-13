@@ -1,3 +1,5 @@
+// Deep futures overflow 2 MiB tokio worker stacks in debug builds (#2541): box them.
+#![cfg_attr(not(test), deny(clippy::large_futures))]
 //! `trogonai-demo`: run one Board task end to end and check the answer.
 
 use std::path::PathBuf;
@@ -5,7 +7,6 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use board_demo::constants::WORKER_STACK;
 use board_demo::run::{RunSettings, run};
 use clap::Parser;
 
@@ -33,7 +34,6 @@ struct Args {
 fn main() -> ExitCode {
     let result = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .thread_stack_size(WORKER_STACK)
         .build()
         .map_err(anyhow::Error::from)
         .and_then(|runtime| runtime.block_on(main_inner()));
@@ -64,7 +64,7 @@ async fn main_inner() -> Result<()> {
         bin_dir,
         timeout: args.timeout,
     };
-    let outcome = run(&settings).await?;
+    let outcome = Box::pin(run(&settings)).await?;
     println!();
     println!("Task {} ended {}", outcome.task, outcome.state);
     for answer in &outcome.answers {

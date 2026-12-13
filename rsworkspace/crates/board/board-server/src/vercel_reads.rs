@@ -219,7 +219,7 @@ pub struct VercelWatcherWakes {
 
 impl VercelWatcherWakes {
     pub async fn tick(&self) -> anyhow::Result<()> {
-        watchers::wake(&self.reads, self.delivery.as_ref()).await
+        Box::pin(watchers::wake(&self.reads, self.delivery.as_ref())).await
     }
 }
 
@@ -660,10 +660,7 @@ async fn thread(
     {
         return Err(ReadError::INVALID_QUERY);
     }
-    let thread = reads
-        .gateway
-        .store
-        .resolve_thread_id(&reads.board, &caller.access, &id)
+    let thread = Box::pin(reads.gateway.store.resolve_thread_id(&reads.board, &caller.access, &id))
         .await
         .map_err(lookup_error)?;
     let authorized = match &scope {
@@ -723,12 +720,12 @@ async fn thread(
         .map(|reply| message_view(&reads, &history, &thread, reply, blocks.as_ref()))
         .collect();
     let mut root = message_view(&reads, &history, &thread, root_message, blocks.as_ref());
-    identity::refresh_message_authors(
+    Box::pin(identity::refresh_message_authors(
         &reads,
         &caller,
         scope.as_ref(),
         std::iter::once(&mut root).chain(replies.iter_mut()),
-    )
+    ))
     .await?;
     let schedules = schedules::pending_for_thread(
         &reads,

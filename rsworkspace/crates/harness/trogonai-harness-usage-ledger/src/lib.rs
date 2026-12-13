@@ -9,7 +9,7 @@
 mod constants;
 use constants::WRITE_CANNOT_FAIL;
 
-pub mod generation;
+pub mod event;
 pub mod local;
 pub mod profile;
-pub mod report;
+mod record_codec;
