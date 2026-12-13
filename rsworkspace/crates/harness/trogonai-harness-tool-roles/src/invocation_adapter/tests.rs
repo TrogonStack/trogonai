@@ -41,6 +41,19 @@ fn releasing_a_cancelled_tool_call_preserves_prior_invocations() {
 }
 
 #[test]
+fn a_released_invocation_traps_the_guest_call_instead_of_panicking_the_host() {
+    let mut adapter = granted();
+    let call = adapter.begin(input(), Capability::ToolCall).expect("mint");
+    let authority = adapter.prove_tool(&call, "read_file").expect("prove");
+    let (call_rep, authority_rep) = (call.rep(), authority.rep());
+    adapter.release_tool_call(call, authority);
+
+    assert!(invocation_context::HostInvocation::info(&mut adapter, Resource::new_own(call_rep)).is_err());
+    assert!(invocation_context::HostInvocation::cancelled(&mut adapter, Resource::new_own(call_rep)).is_err());
+    assert!(invocation_context::HostToolAuthority::valid(&mut adapter, Resource::new_own(authority_rep)).is_err());
+}
+
+#[test]
 fn a_guest_cannot_mint_a_malformed_invocation() {
     let mut adapter = granted();
     let mut invalid = input();
@@ -55,7 +68,8 @@ fn a_guest_cannot_mint_a_malformed_invocation() {
 fn minted_resources_carry_identity_scope_budget_and_cancellation() {
     let mut adapter = granted();
     let call = adapter.begin(input(), Capability::ToolCall).expect("mint");
-    let info = invocation_context::HostInvocation::info(&mut adapter, Resource::new_own(call.rep()));
+    let info =
+        invocation_context::HostInvocation::info(&mut adapter, Resource::new_own(call.rep())).expect("live invocation");
     assert_eq!(info.session.value, "r-session");
     assert_eq!(info.turn.value, 7);
     assert_eq!(info.call.expect("call").value, "q-call");

@@ -1,7 +1,7 @@
 use super::*;
 use wasmtime::{Instance, Module};
 
-use crate::EpochHold;
+use crate::{EpochHold, engine};
 
 fn state() -> ToolRoleState {
     ToolRoleState::new(WorkspaceFileLimits::default())

@@ -9,6 +9,7 @@
 //! It owns no session, provider, or guest lifecycle. A host that serves a whole
 //! guest world builds on it; so can an application that only wants tools.
 
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     expect(

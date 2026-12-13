@@ -166,7 +166,7 @@ impl InvocationRegistry {
             call: call.clone(),
         };
         let cancel = CancelToken::new();
-        let mut state = self.0.state.lock().expect("invocation registry lock");
+        let mut state = self.0.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.spent.contains(&key) {
             return Err(InvocationError::Duplicate);
         }
@@ -177,7 +177,7 @@ impl InvocationRegistry {
             self.0
                 .state
                 .lock()
-                .expect("invocation registry lock")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .active
                 .remove(&key);
             return Err(InvocationError::Revoked);
@@ -204,7 +204,14 @@ impl InvocationRegistry {
 
     /// Cancels every active invocation and releases their registry slots.
     pub fn shutdown(&self) {
-        let active = std::mem::take(&mut self.0.state.lock().expect("invocation registry lock").active);
+        let active = std::mem::take(
+            &mut self
+                .0
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .active,
+        );
         for token in active.into_values() {
             token.cancel();
         }
@@ -284,7 +291,7 @@ impl Drop for Invocation {
             self.registry
                 .state
                 .lock()
-                .expect("invocation registry lock")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .active
                 .remove(&key);
         }

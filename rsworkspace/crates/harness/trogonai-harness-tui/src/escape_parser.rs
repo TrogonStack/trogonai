@@ -663,7 +663,7 @@ fn ctrl_o_key_action(meta_pref: bool, modifiers: u16) -> Action {
 
 fn keypad_character(keycode: u16) -> Option<u8> {
     Some(match keycode {
-        57_399..=57_408 => b'0' + u8::try_from(keycode - 57_399).expect("keypad digit"),
+        57_399..=57_408 => b'0' + u8::try_from(keycode - 57_399).ok()?,
         57_409 => b'.',
         57_410 => b'/',
         57_411 => b'*',

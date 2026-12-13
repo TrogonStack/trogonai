@@ -4,6 +4,8 @@
 //! make is made here, through the real dispatcher, with the component reading
 //! a memory filesystem through the host.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 mod bounds_tests;

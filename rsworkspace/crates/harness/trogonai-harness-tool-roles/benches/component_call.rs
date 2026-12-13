@@ -4,6 +4,8 @@
 //!
 //! Needs `target/components/trogonai-workspace-read-tool.wasm`; build it with
 //! `mise run harness:component-workspace-read-tool`.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![allow(missing_docs)]
 
 use std::hint::black_box;

@@ -35,7 +35,7 @@ use crate::workspace_files::{
 use crate::workspace_search::bindings::SearchTool;
 use crate::{
     Capability, ComponentProfile, ComponentRole, ContractPackage, ContractVersion, EpochHold, INTERRUPTED,
-    Interruption, ResourceBudget, RoleLoadError, engine, load_component, validate_role_registration,
+    Interruption, ResourceBudget, RoleLoadError, load_component, validate_role_registration,
 };
 
 /// Generated bindings for the active workspace-read tool world.
@@ -257,23 +257,15 @@ impl ToolRoleState {
     /// Staged changes are denied until a policy is set with
     /// [`ToolRoleState::with_mutation_policy`].
     #[must_use]
-    #[cfg_attr(
-        dylint_lib = "trogon_dylint_lints",
-        allow(
-            fallible_new,
-            reason = "the tool profile declares tool-call and the grant was made on the line above, so neither expectation can fail for any caller"
-        )
-    )]
     pub fn new(limits: WorkspaceFileLimits) -> Self {
         let mut invocation = InvocationAdapter::new(ComponentProfile::Tool);
-        invocation
-            .authority()
+        // The tool profile declares tool-call, so neither step is refused. Were
+        // one refused, tool-call would stay unavailable and every call would be
+        // turned away rather than run.
+        let authority = invocation.authority();
+        let _ = authority
             .grant(Capability::ToolCall)
-            .expect("tool-call is declared for the tool profile");
-        invocation
-            .authority()
-            .set_available(Capability::ToolCall, true)
-            .expect("tool-call is granted");
+            .and_then(|_| authority.set_available(Capability::ToolCall, true));
         let cancellation = CancelToken::new();
         invocation.set_cancellation(cancellation.clone());
         let mut files = WorkspaceFiles::new(limits, |_| false);
@@ -776,12 +768,6 @@ impl WasiRandomView for ToolRoleState {
     fn random(&mut self) -> &mut WasiRandomCtx {
         &mut self.random
     }
-}
-
-/// Convenience constructor used by guest-driven tests.
-#[must_use]
-pub fn default_engine() -> Engine {
-    engine().expect("component engine")
 }
 
 #[cfg(test)]

@@ -25,6 +25,9 @@ pub struct Position {
 }
 
 impl Position {
+    /// The top-left cell.
+    pub const HOME: Self = Self { row: 1, col: 1 };
+
     /// A position, unless either coordinate is zero.
     #[must_use]
     pub const fn new(row: u16, col: u16) -> Option<Self> {
