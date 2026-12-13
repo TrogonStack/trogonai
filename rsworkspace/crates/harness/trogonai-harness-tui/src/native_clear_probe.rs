@@ -38,12 +38,10 @@ impl Runtime {
 
     /// Returns the terminal row recorded when the active probe began.
     ///
-    /// # Panics
+    /// Zero when no probe is active, which no reported cursor row matches.
     #[must_use]
     pub fn expected_row(&self) -> u16 {
-        self.expected_terminal_row
-            .expect("expected row requires an active probe")
-            .get()
+        self.expected_terminal_row.map_or(0, NonZeroU16::get)
     }
 
     /// Returns the input retained since the active probe began.

@@ -156,7 +156,7 @@ struct Pending {
 
 impl Running {
     fn write(&self, bytes: &[u8]) -> Result<(), values::ExecutionError> {
-        let mut pending = self.pending.lock().expect("process pending poisoned");
+        let mut pending = self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let pending = pending.as_mut().ok_or(values::ExecutionError::Conflict)?;
         if pending.written || bytes != pending.approved {
             return Err(values::ExecutionError::Denied);
@@ -166,7 +166,10 @@ impl Running {
     }
 
     fn take_pending(&self) -> Option<Pending> {
-        self.pending.lock().expect("process pending poisoned").take()
+        self.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
     }
 
     async fn launch(&self) -> Result<(), values::ExecutionError> {
@@ -210,12 +213,9 @@ pub struct ProcessSettle {
 impl ProcessSettle {
     /// Resolves once no child of the service is left running.
     pub async fn wait(&self) {
-        drop(
-            self.permits
-                .acquire_many(self.total)
-                .await
-                .expect("the permit semaphore is never closed"),
-        );
+        // The semaphore is never closed. Were it closed, no child could hold a
+        // permit either, so there would be nothing left to wait for.
+        let _ = self.permits.acquire_many(self.total).await;
     }
 }
 
@@ -309,7 +309,11 @@ impl ProcessService {
     /// Children the guest still holds a resource for.
     #[must_use]
     pub fn held(&self) -> usize {
-        self.registry.lock().expect("process registry poisoned").running.len()
+        self.registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .running
+            .len()
     }
 
     fn prepare(&self, command: values::Command) -> Result<Prepared, values::ExecutionError> {
@@ -381,7 +385,7 @@ impl ProcessService {
     fn running(&self, id: u32) -> Result<Arc<Running>, values::ExecutionError> {
         self.registry
             .lock()
-            .expect("process registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .running
             .get(&id)
             .map(Arc::clone)
@@ -392,7 +396,7 @@ impl ProcessService {
         let running = self
             .registry
             .lock()
-            .expect("process registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .running
             .remove(&id);
         if let Some(running) = running {
@@ -406,7 +410,7 @@ impl Drop for ProcessService {
         let running: Vec<_> = self
             .registry
             .lock()
-            .expect("process registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .running
             .drain()
             .map(|(_, running)| running)
@@ -514,7 +518,7 @@ impl Prepared {
             }
         };
         let id = {
-            let mut registry = self.registry.lock().expect("process registry poisoned");
+            let mut registry = self.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let id = registry.next_id;
             registry.next_id = registry.next_id.wrapping_add(1).max(1);
             registry.running.insert(id, Arc::new(running));
@@ -699,7 +703,7 @@ impl<T: Send> process::HostRunningCommandWithStore<T> for ProcessData {
         let receiver = running
             .events
             .lock()
-            .expect("process events poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
             .ok_or(values::ExecutionError::Conflict)?;
         StreamReader::new(

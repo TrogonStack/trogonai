@@ -1268,7 +1268,8 @@ impl WorkspaceFiles {
             .unwrap_or(usize::MAX)
             .min(self.limits.directory_entries);
         // A read of no names still has to learn whether there were any.
-        let limit = DirectoryEntryLimit::new(std::num::NonZeroUsize::new(wanted.max(1)).expect("at least one entry"));
+        let limit =
+            DirectoryEntryLimit::new(std::num::NonZeroUsize::new(wanted).unwrap_or(std::num::NonZeroUsize::MIN));
         let batch = block_on(directory.children_bounded(limit)).map_err(map_fs)?;
         let complete = batch.coverage() == DirectoryCoverage::Complete;
         let mut entries: Vec<NamedEntry> = batch
