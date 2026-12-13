@@ -1149,6 +1149,14 @@ pub fn handle_task_fulfill(
         return crate::protocol::response("task.fulfill", &head.corr_id, 409, "conflict");
     }
 
+    if let Some(record) = crate::compensation::open_record(state, &data.id) {
+        return crate::compensation::root_settlement_refusal(
+            "task.fulfill",
+            &head.corr_id,
+            &record,
+        );
+    }
+
     // Validate the action before mutating any state, so a bad request cannot
     // leave the task fulfilled with its promise unsettled.
     let action = match &data.parsed_action {

@@ -12,8 +12,8 @@ use connectrpc::{ConnectError, ErrorCode, RequestContext, Response, Router, Serv
 use crate::store::Cache;
 
 use super::bridge::{
-    cancellation_notice_to_proto, cancellation_to_proto, extract_cursor, extract_data,
-    extract_error_message, extract_inventory_complete, extract_inventory_count,
+    cancellation_notice_to_proto, cancellation_to_proto, compensation_to_proto, extract_cursor,
+    extract_data, extract_error_message, extract_inventory_complete, extract_inventory_count,
     extract_inventory_revision, extract_inventory_token, extract_preload, extract_promise,
     extract_promises, extract_schedules, extract_status, extract_tasks, make_req,
     proto_to_internal_tags, proto_to_internal_value, signal_delivery_to_proto,
@@ -24,7 +24,12 @@ use super::proto::durable_nats::v1::{
     CancelService, CancelServiceAckRequest, CancelServiceAckResponse, CancelServiceExt,
     CancelServiceGetRequest, CancelServiceGetResponse, CancelServiceReconcileRequest,
     CancelServiceReconcileResponse, CancelServiceRequestRequest, CancelServiceRequestResponse,
-    CancellationNotice, EngineService, EngineServiceExt, EngineServiceInfoRequest,
+    CancellationNotice, CompensationService, CompensationServiceBeginRequest,
+    CompensationServiceBeginResponse, CompensationServiceExt, CompensationServiceGetRequest,
+    CompensationServiceGetResponse, CompensationServiceOpenInterventionRequest,
+    CompensationServiceOpenInterventionResponse, CompensationServiceReportActionRequest,
+    CompensationServiceReportActionResponse, CompensationServiceResolveRequest,
+    CompensationServiceResolveResponse, EngineService, EngineServiceExt, EngineServiceInfoRequest,
     EngineServiceInfoResponse, HeartbeatItem, PromiseService, PromiseServiceCreateRequest,
     PromiseServiceCreateResponse, PromiseServiceExt, PromiseServiceGetRequest,
     PromiseServiceGetResponse, PromiseServiceRegisterCallbackRequest,
@@ -1480,6 +1485,281 @@ impl CancelService for CancelServiceImpl {
     }
 }
 
+// ---- CompensationService implementation ----
+
+struct CompensationServiceImpl {
+    state: ConnectState,
+}
+
+fn compensation_parts(
+    resp: &[u8],
+) -> (
+    Option<super::proto::durable_nats::v1::CompensationRecord>,
+    Option<super::proto::durable_nats::v1::Promise>,
+) {
+    let compensation = extract_data::<crate::store::CompensationRecord>(resp, "compensation")
+        .map(|record| compensation_to_proto(&record));
+    (compensation, extract_promise(resp))
+}
+
+fn compensation_failure_json(
+    child_id: Option<String>,
+    value: Option<super::proto::durable_nats::v1::Value>,
+) -> serde_json::Value {
+    let mut failure = serde_json::json!({
+        "value": proto_to_internal_value(value),
+    });
+    if let Some(child_id) = child_id {
+        failure["childId"] = serde_json::json!(child_id);
+    }
+    failure
+}
+
+#[allow(refining_impl_trait, clippy::needless_lifetimes)]
+impl CompensationService for CompensationServiceImpl {
+    async fn begin<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, CompensationServiceBeginRequest>,
+    ) -> connectrpc::ServiceResult<CompensationServiceBeginResponse> {
+        let req = request.to_owned_message();
+        if req.origin.is_empty() {
+            return Err(ConnectError::new(
+                ErrorCode::InvalidArgument,
+                "origin required".to_owned(),
+            ));
+        }
+        let actions: Vec<serde_json::Value> = req
+            .actions
+            .into_iter()
+            .map(|action| {
+                let mut value = serde_json::json!({
+                    "actionId": action.action_id,
+                    "targetChildId": action.target_child_id,
+                });
+                if let Some(order) = action.order {
+                    value["order"] = serde_json::json!(order);
+                }
+                if let Some(group) = action.group {
+                    value["group"] = serde_json::json!(group);
+                }
+                value
+            })
+            .collect();
+        let original_failure = req
+            .original_failure
+            .into_option()
+            .map(|failure| compensation_failure_json(failure.child_id, failure.value.into_option()))
+            .unwrap_or_else(|| compensation_failure_json(None, None));
+        let data = serde_json::json!({
+            "id": req.id,
+            "pid": req.pid,
+            "version": req.version,
+            "recordVersion": req.record_version,
+            "originalFailure": original_failure,
+            "actions": actions,
+        });
+        let raw = make_req("compensation.begin", &req.origin, data)
+            .map_err(|e| ConnectError::new(ErrorCode::InvalidArgument, e.to_string()))?;
+        let resp = cas_dispatch(&self.state, &req.origin, &raw).await?;
+        let status = extract_status(&resp);
+        if status != 200 {
+            return Err(status_to_rpc_error(
+                status,
+                &extract_error_message(&resp, "compensation.begin failed"),
+            ));
+        }
+        let (compensation, promise) = compensation_parts(&resp);
+        Response::ok(CompensationServiceBeginResponse {
+            compensation: buffa::MessageField::from(compensation),
+            promise: buffa::MessageField::from(promise),
+            created: extract_data(&resp, "created").unwrap_or(false),
+            ..Default::default()
+        })
+    }
+
+    async fn report_action<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, CompensationServiceReportActionRequest>,
+    ) -> connectrpc::ServiceResult<CompensationServiceReportActionResponse> {
+        let req = request.to_owned_message();
+        if req.origin.is_empty() {
+            return Err(ConnectError::new(
+                ErrorCode::InvalidArgument,
+                "origin required".to_owned(),
+            ));
+        }
+        let mut data = serde_json::json!({
+            "id": req.id,
+            "pid": req.pid,
+            "version": req.version,
+            "actionId": req.action_id,
+            "failure": req
+                .failure
+                .into_option()
+                .map(|failure| {
+                    compensation_failure_json(failure.child_id, failure.value.into_option())
+                })
+                .unwrap_or_else(|| compensation_failure_json(None, None)),
+            "allowedResolutions": req.allowed_resolutions,
+        });
+        if let Some(outcome) = req.outcome {
+            data["outcome"] = serde_json::json!(outcome);
+        }
+        if let Some(evidence) = req.evidence {
+            data["evidence"] = serde_json::json!(evidence);
+        }
+        if let Some(wait_id) = req.external_wait_id {
+            data["externalWaitId"] = serde_json::json!(wait_id);
+        }
+        if let Some(reason) = req.wait_reason {
+            data["waitReason"] = serde_json::json!(reason);
+        }
+        let raw = make_req("compensation.action_report", &req.origin, data)
+            .map_err(|e| ConnectError::new(ErrorCode::InvalidArgument, e.to_string()))?;
+        let resp = cas_dispatch(&self.state, &req.origin, &raw).await?;
+        let status = extract_status(&resp);
+        if status != 200 {
+            return Err(status_to_rpc_error(
+                status,
+                &extract_error_message(&resp, "compensation.action_report failed"),
+            ));
+        }
+        let (compensation, promise) = compensation_parts(&resp);
+        Response::ok(CompensationServiceReportActionResponse {
+            compensation: buffa::MessageField::from(compensation),
+            promise: buffa::MessageField::from(promise),
+            ..Default::default()
+        })
+    }
+
+    async fn open_intervention<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, CompensationServiceOpenInterventionRequest>,
+    ) -> connectrpc::ServiceResult<CompensationServiceOpenInterventionResponse> {
+        let req = request.to_owned_message();
+        if req.origin.is_empty() {
+            return Err(ConnectError::new(
+                ErrorCode::InvalidArgument,
+                "origin required".to_owned(),
+            ));
+        }
+        let mut data = serde_json::json!({
+            "id": req.id,
+            "pid": req.pid,
+            "version": req.version,
+            "actionId": req.action_id,
+            "failure": req
+                .failure
+                .into_option()
+                .map(|failure| {
+                    compensation_failure_json(failure.child_id, failure.value.into_option())
+                })
+                .unwrap_or_else(|| compensation_failure_json(None, None)),
+            "allowedResolutions": req.allowed_resolutions,
+        });
+        if let Some(evidence) = req.evidence {
+            data["evidence"] = serde_json::json!(evidence);
+        }
+        if let Some(wait_id) = req.external_wait_id {
+            data["externalWaitId"] = serde_json::json!(wait_id);
+        }
+        let raw = make_req("compensation.intervention_open", &req.origin, data)
+            .map_err(|e| ConnectError::new(ErrorCode::InvalidArgument, e.to_string()))?;
+        let resp = cas_dispatch(&self.state, &req.origin, &raw).await?;
+        let status = extract_status(&resp);
+        if status != 200 {
+            return Err(status_to_rpc_error(
+                status,
+                &extract_error_message(&resp, "compensation.intervention_open failed"),
+            ));
+        }
+        let (compensation, promise) = compensation_parts(&resp);
+        Response::ok(CompensationServiceOpenInterventionResponse {
+            compensation: buffa::MessageField::from(compensation),
+            promise: buffa::MessageField::from(promise),
+            ..Default::default()
+        })
+    }
+
+    async fn resolve<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, CompensationServiceResolveRequest>,
+    ) -> connectrpc::ServiceResult<CompensationServiceResolveResponse> {
+        let req = request.to_owned_message();
+        if req.origin.is_empty() {
+            return Err(ConnectError::new(
+                ErrorCode::InvalidArgument,
+                "origin required".to_owned(),
+            ));
+        }
+        let mut data = serde_json::json!({
+            "id": req.id,
+            "actionId": req.action_id,
+            "resolution": req.resolution,
+        });
+        if let Some(evidence) = req.evidence {
+            data["evidence"] = serde_json::json!(evidence);
+        }
+        if let Some(outcome) = req.action_outcome {
+            data["actionOutcome"] = serde_json::json!(outcome);
+        }
+        let raw = make_req("compensation.resolve", &req.origin, data)
+            .map_err(|e| ConnectError::new(ErrorCode::InvalidArgument, e.to_string()))?;
+        let resp = cas_dispatch(&self.state, &req.origin, &raw).await?;
+        let status = extract_status(&resp);
+        if status != 200 {
+            return Err(status_to_rpc_error(
+                status,
+                &extract_error_message(&resp, "compensation.resolve failed"),
+            ));
+        }
+        let (compensation, promise) = compensation_parts(&resp);
+        Response::ok(CompensationServiceResolveResponse {
+            compensation: buffa::MessageField::from(compensation),
+            promise: buffa::MessageField::from(promise),
+            ..Default::default()
+        })
+    }
+
+    async fn get<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, CompensationServiceGetRequest>,
+    ) -> connectrpc::ServiceResult<CompensationServiceGetResponse> {
+        let req = request.to_owned_message();
+        if req.origin.is_empty() {
+            return Err(ConnectError::new(
+                ErrorCode::InvalidArgument,
+                "origin required".to_owned(),
+            ));
+        }
+        let raw = make_req(
+            "compensation.get",
+            &req.origin,
+            serde_json::json!({ "id": req.id }),
+        )
+        .map_err(|e| ConnectError::new(ErrorCode::InvalidArgument, e.to_string()))?;
+        let resp = cas_dispatch(&self.state, &req.origin, &raw).await?;
+        let status = extract_status(&resp);
+        if status != 200 {
+            return Err(status_to_rpc_error(
+                status,
+                &extract_error_message(&resp, "compensation.get failed"),
+            ));
+        }
+        let (compensation, promise) = compensation_parts(&resp);
+        Response::ok(CompensationServiceGetResponse {
+            compensation: buffa::MessageField::from(compensation),
+            promise: buffa::MessageField::from(promise),
+            ..Default::default()
+        })
+    }
+}
+
 // ---- Router assembly ----
 
 pub fn build_router(state: ConnectState) -> axum::Router {
@@ -1493,6 +1773,10 @@ pub fn build_router(state: ConnectState) -> axum::Router {
     })
     .register(connect_router);
     let connect_router = Arc::new(CancelServiceImpl {
+        state: state.clone(),
+    })
+    .register(connect_router);
+    let connect_router = Arc::new(CompensationServiceImpl {
         state: state.clone(),
     })
     .register(connect_router);

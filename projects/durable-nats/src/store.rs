@@ -499,6 +499,120 @@ pub struct CancellationNotice {
     pub worker_observed_at: Option<i64>,
 }
 
+// ---- Compensation ----
+
+pub const MAX_COMPENSATION_ACTION_SUMMARIES: usize = 256;
+
+fn compensation_record_version() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompensationFailure {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_id: Option<String>,
+    pub value: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompensationActionReport {
+    pub outcome: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<CompensationFailure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<String>,
+    pub pid: String,
+    pub version: i32,
+    pub reported_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompensationActionRecord {
+    pub action_id: String,
+    pub target_child_id: String,
+    pub compensation_child_id: String,
+    pub declaration_index: u32,
+    pub order: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// not_started, in_progress, completed, failed, or unknown.
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<CompensationFailure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<String>,
+    #[serde(default)]
+    pub started: bool,
+    #[serde(default)]
+    pub reports: Vec<CompensationActionReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NeedsIntervention {
+    pub action_id: String,
+    pub failure: CompensationFailure,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<String>,
+    #[serde(default)]
+    pub allowed_resolutions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_wait_id: Option<String>,
+    /// open or resolved.
+    pub status: String,
+    pub opened_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_evidence: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_at: Option<i64>,
+    pub intent_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_digest: Option<String>,
+}
+
+/// Durable compensation intent and outcome for one root run. The engine never
+/// executes an action; SDK workers execute ordinary recorded children.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompensationRecord {
+    #[serde(default = "compensation_record_version")]
+    pub version: u32,
+    pub id: String,
+    /// declared, running, waiting, needs_intervention, completed,
+    /// compensation_failed, or interrupted.
+    pub phase: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    pub original_failure: CompensationFailure,
+    #[serde(default)]
+    pub actions: Vec<CompensationActionRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intervention: Option<NeedsIntervention>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocking_action_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_wait_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_reason: Option<String>,
+    pub intent_digest: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_at: Option<i64>,
+    pub root_state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settled_at: Option<i64>,
+}
+
 // ---- OriginState ----
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -539,6 +653,8 @@ pub struct OriginState {
     pub inboxes: HashMap<String, SignalInbox>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub cancellations: HashMap<String, CancellationRecord>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub compensations: HashMap<String, CompensationRecord>,
     #[serde(default)]
     pub messages: Vec<OutgoingMessage>,
     #[serde(default)]
@@ -570,6 +686,7 @@ impl OriginState {
             listeners: HashMap::new(),
             inboxes: HashMap::new(),
             cancellations: HashMap::new(),
+            compensations: HashMap::new(),
             messages: Vec::new(),
             timeouts: Vec::new(),
             server_url: String::new(),

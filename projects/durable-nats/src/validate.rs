@@ -76,6 +76,94 @@ pub fn cancel_evidence_max_bytes(value: &str) -> Result<(), ValidationError> {
     )
 }
 
+/// Compensation-owned bounds are UTF-8 byte lengths, not character counts.
+pub fn compensation_action_id_max_bytes(value: &str) -> Result<(), ValidationError> {
+    max_utf8_bytes(
+        value,
+        crate::protocol::COMPENSATION_ACTION_ID_MAX_LEN,
+        "compensation_action_id_max_bytes",
+    )
+}
+
+pub fn compensation_child_id_max_bytes(value: &str) -> Result<(), ValidationError> {
+    max_utf8_bytes(
+        value,
+        crate::protocol::COMPENSATION_TARGET_CHILD_ID_MAX_LEN,
+        "compensation_child_id_max_bytes",
+    )
+}
+
+pub fn compensation_target_child_id_max_bytes(value: &str) -> Result<(), ValidationError> {
+    max_utf8_bytes(
+        value,
+        crate::protocol::COMPENSATION_TARGET_CHILD_ID_MAX_LEN,
+        "compensation_target_child_id_max_bytes",
+    )
+}
+
+pub fn compensation_group_max_bytes(value: &str) -> Result<(), ValidationError> {
+    max_utf8_bytes(
+        value,
+        crate::protocol::COMPENSATION_GROUP_MAX_LEN,
+        "compensation_group_max_bytes",
+    )
+}
+
+pub fn compensation_wait_id_max_bytes(value: &str) -> Result<(), ValidationError> {
+    max_utf8_bytes(
+        value,
+        crate::protocol::COMPENSATION_WAIT_ID_MAX_LEN,
+        "compensation_wait_id_max_bytes",
+    )
+}
+
+pub fn compensation_reason_max_bytes(value: &str) -> Result<(), ValidationError> {
+    max_utf8_bytes(
+        value,
+        crate::protocol::COMPENSATION_REASON_MAX_LEN,
+        "compensation_reason_max_bytes",
+    )
+}
+
+pub fn compensation_resolution_max_bytes(value: &str) -> Result<(), ValidationError> {
+    max_utf8_bytes(
+        value,
+        crate::protocol::COMPENSATION_RESOLUTION_MAX_LEN,
+        "compensation_resolution_max_bytes",
+    )
+}
+
+fn compensation_allowed_resolutions_inner(
+    values: &[String],
+    allow_empty: bool,
+) -> Result<(), ValidationError> {
+    if !allow_empty && values.is_empty() {
+        return Err(ValidationError::new(
+            "compensation_allowed_resolutions_empty",
+        ));
+    }
+    if values.len() > crate::protocol::COMPENSATION_MAX_ALLOWED_RESOLUTIONS {
+        return Err(ValidationError::new("compensation_allowed_resolutions_max"));
+    }
+    for value in values {
+        if value.is_empty() || value.contains('\0') {
+            return Err(ValidationError::new(
+                "compensation_allowed_resolution_invalid",
+            ));
+        }
+        compensation_resolution_max_bytes(value)?;
+    }
+    Ok(())
+}
+
+pub fn compensation_allowed_resolutions(values: &[String]) -> Result<(), ValidationError> {
+    compensation_allowed_resolutions_inner(values, false)
+}
+
+pub fn compensation_optional_allowed_resolutions(values: &[String]) -> Result<(), ValidationError> {
+    compensation_allowed_resolutions_inner(values, true)
+}
+
 /// Custom validator: accepts 5-field or 6-field cron expressions.
 pub fn validate_cron_fields(value: &str) -> Result<(), ValidationError> {
     crate::cron::parse_cron(value)

@@ -4,6 +4,7 @@ pub mod blob_gc;
 pub mod cancellation;
 pub mod clock;
 pub mod clock_sync;
+pub mod compensation;
 pub mod connectrpc;
 pub mod constants;
 pub mod cron;

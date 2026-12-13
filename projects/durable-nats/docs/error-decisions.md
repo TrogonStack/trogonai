@@ -60,6 +60,19 @@ request identity and durable state, not on the error.
 | `cancel_reconcile_conflict` | `cancel.reconcile` status 409, object `data` with `code: reconcile_conflict` | 409 `already_exists` | no | `reconcile` | no | source |
 | `cancel_parent_canceled_promise_create` | `promise.create` status 409, object `data` with `code: parent_canceled` | 409 `already_exists` | no | `reconcile` | no | source |
 | `cancel_parent_canceled_task_create` | `task.create` status 409, object `data` with `code: parent_canceled` | 409 `already_exists` | no | `reconcile` | no | source |
+| `compensation_begin_not_found` | `compensation.begin` status 404, object `data` with `code: not_found` | 404 `not_found` | no | `reconcile` | no | source |
+| `compensation_get_not_found` | `compensation.get` status 404, object `data` with `code: not_found` | 404 `not_found` | no | `reconcile` | no | source |
+| `compensation_action_not_found` | `compensation.action_report` status 404, object `data` with `code: compensation_action_not_found` | 404 `not_found` | no | `reconcile` | no | source |
+| `compensation_begin_unsupported_version` | `compensation.begin` status 400, object `data` with `code: unsupported_compensation_version` | 400 `invalid_argument` | no | `correct_request` | no | source |
+| `compensation_begin_plan_conflict` | `compensation.begin` status 409, object `data` with `code: compensation_plan_conflict` and the first record | 409 `already_exists` | no | `reconcile` | no | source |
+| `compensation_begin_run_not_pending` | `compensation.begin` status 409, object `data` with `code: run_not_pending` | 409 `already_exists` | no | `reconcile` | no | source |
+| `compensation_action_lease_mismatch` | `compensation.action_report` status 409, object `data` with `code: lease_holder_mismatch` | 409 `already_exists` | no | `reconcile` | no | source |
+| `compensation_action_conflict` | `compensation.action_report` status 409, object `data` with `code: compensation_action_outcome_conflict` and the retained record | 409 `already_exists` | no | `reconcile` | no | source |
+| `compensation_action_closed` | `compensation.action_report` status 409, object `data` with `code: compensation_closed` and the retained record | 409 `already_exists` | no | `reconcile` | no | source |
+| `compensation_root_settlement_open` | `task.fulfill` status 409, object `data` with `code: compensation_open` and the current record | 409 `already_exists` | no | `reconcile` | no | source |
+| `compensation_intervention_conflict` | `compensation.intervention_open` status 409, object `data` with `code: intervention_conflict` and the retained record | 409 `already_exists` | no | `reconcile` | no | source |
+| `compensation_invalid_resolution` | `compensation.resolve` status 400, object `data` with `code: invalid_resolution` | 400 `invalid_argument` | no | `correct_request` | no | source |
+| `compensation_resolution_conflict` | `compensation.resolve` status 409, object `data` with `code: resolution_conflict` and the retained record | 409 `already_exists` | no | `reconcile` | no | source |
 
 `park` means stop this item and keep the worker alive. `reconcile` means read
 the durable state before deciding. `correct_request` means change the request.

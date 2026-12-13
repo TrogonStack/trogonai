@@ -134,3 +134,20 @@ Every SDK also exposes a batch entry point that runs the replay debugger over al
 - The result holds one report per run, a count per outcome, and a verdict: safe to deploy when no run Diverged and none made a New effect.
 
 Roots and children carry the same function tags, so each SDK tells them apart with what its own journal layout guarantees: the TypeScript SDK by the `workflow:parent` tag on every child, the Rust SDK by the branch, version, marker, and timer tags every child carries, and the Python and Elixir SDKs by a child ID ending in a sequence number. The server-side equivalent for listing runs and reading a journal is described in [`inspect-a-run.md`](./inspect-a-run.md).
+
+## Compensation children
+
+A compensation action executes as an ordinary recorded child at the reserved
+id returned by `compensation.begin`:
+
+```
+<run>/compensation/<digest>
+```
+
+The `compensation` segment is not a sequence number, so journal replay does
+not probe it as a numbered child. The compensation record stores the mapping
+from action id to this child id outside `lastSettlementSeq` and outside the
+journal's contiguous child sequence. The SDK reads the mapping from the
+record, executes or replays that child through the normal machinery, and
+reports its outcome. A nested child run derives its own reservation under
+its own run id, so parent and child action ids cannot collide.

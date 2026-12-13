@@ -198,8 +198,29 @@ certainty is separate from the promise state, so a canceled run with a pending
 non-idempotent marker reports reconciliation instead of an authoritative
 terminal outcome.
 
-Compensation, authenticated principal binding, and cancel-specific
-permissions remain unimplemented. The requester is caller-supplied and marked
+The engine implements `compensation.begin`, `compensation.action_report`,
+`compensation.intervention_open`, `compensation.resolve`, and
+`compensation.get`. Compensation is an engine-visible, SDK-executed phase,
+not a new promise state. See [compensation](compensation.md).
+
+| Phase | Implemented contract |
+| --- | --- |
+| `declared` | A leased writer records the original failure and action plan. Action ids map to reserved child ids outside the numbered journal sequence. |
+| `running`, `waiting` | The SDK executes ordinary recorded children and reports progress. Waits use the same durable primitives as workflow code. |
+| `needs_intervention` | A failed or unknown action has a structured intervention. An unknown outcome never counts as completed. |
+| `completed` | Every action completed. The root settles once as `rejected` with the original failure value. |
+| `compensation_failed` | At least one action failed. The original failure, all action outcomes, and the intervention are retained. |
+| `interrupted` | Cancellation won while compensation was open. Unfinished effects are not reported as a clean rollback. |
+
+While compensation is open, leased root settlement returns
+`compensation_open`. The record survives later lease versions. Settled
+action outcomes replay by action id and outcome. Operator resolution is
+idempotent by intent and never rewrites the original failure or earlier
+reports. Provider idempotency, effect lookup, and effect claims remain the
+application's responsibility.
+
+Authenticated principal binding and cancel-specific permissions remain
+unimplemented. The cancellation requester is caller-supplied and marked
 unauthenticated until the identity work lands.
 
 ## Proposed admission and fairness contract

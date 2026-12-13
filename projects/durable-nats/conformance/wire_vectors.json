@@ -1,6 +1,6 @@
 {
   "version": "2026-04-01",
-  "description": "Pinned public wire vectors. Value, head, codec, response and digest sections feed the engine test and every SDK reader test. recordVectors are engine reader checks for additive record fields. signalVectors are engine checks for the signal inbox operations. cancelVectors are engine checks for durable run cancellation. Inputs are exact JSON values; expected reader actions are asserted by tests/wire_vectors_test.rs, tests/record_wire_vectors_test.rs, tests/signal_wire_vectors_test.rs, tests/cancel_wire_vectors_test.rs and the SDK wire_vectors tests. Transport request/response pairs live in transport_vectors.json; legacy fixtures live in legacy/.",
+  "description": "Pinned public wire vectors. Value, head, codec, response and digest sections feed the engine test and every SDK reader test. recordVectors are engine reader checks for additive record fields. signalVectors are engine checks for the signal inbox operations. cancelVectors are engine checks for durable run cancellation. compensationVectors are engine checks for durable run compensation. Inputs are exact JSON values; expected reader actions are asserted by tests/wire_vectors_test.rs, tests/record_wire_vectors_test.rs, tests/signal_wire_vectors_test.rs, tests/cancel_wire_vectors_test.rs, tests/compensation_wire_vectors_test.rs and the SDK wire_vectors tests. Transport request/response pairs live in transport_vectors.json; legacy fixtures live in legacy/.",
   "valueVectors": [
     {
       "id": "empty-object",
@@ -1929,6 +1929,1094 @@
             "reason": { "version": 1, "code": "stop", "detail": "" }
           },
           "expect": { "status": 404, "code": "not_found" }
+        }
+      ]
+    }
+  ],
+  "compensationVectors": [
+    {
+      "id": "begin-declares-plan-and-reserved-child",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": {
+              "workflow:target": "nats://workers"
+            }
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "task.acquire",
+          "data": {
+            "id": "vec-run",
+            "version": 0,
+            "pid": "worker-a",
+            "ttl": 60000
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.begin",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "recordVersion": 1,
+            "originalFailure": {
+              "childId": "vec-run/charge",
+              "value": {
+                "data": "YmlsbGluZw=="
+              }
+            },
+            "actions": [
+              {
+                "actionId": "release",
+                "targetChildId": "vec-run/reserve"
+              }
+            ]
+          },
+          "expect": {
+            "status": 200,
+            "created": true,
+            "phase": "declared",
+            "actionState": "not_started",
+            "actionCount": 1,
+            "reservedPrefix": "vec-run/compensation/"
+          }
+        }
+      ]
+    },
+    {
+      "id": "begin-retries-and-plan-conflict",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": {
+              "workflow:target": "nats://workers"
+            }
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "task.acquire",
+          "data": {
+            "id": "vec-run",
+            "version": 0,
+            "pid": "worker-a",
+            "ttl": 60000
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.begin",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "recordVersion": 1,
+            "originalFailure": {
+              "value": {
+                "data": "YmlsbGluZw=="
+              }
+            },
+            "actions": [
+              {
+                "actionId": "release",
+                "targetChildId": "vec-run/reserve"
+              }
+            ]
+          },
+          "expect": {
+            "status": 200,
+            "created": true
+          }
+        },
+        {
+          "kind": "compensation.begin",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "recordVersion": 1,
+            "originalFailure": {
+              "value": {
+                "data": "YmlsbGluZw=="
+              }
+            },
+            "actions": [
+              {
+                "actionId": "release",
+                "targetChildId": "vec-run/reserve"
+              }
+            ]
+          },
+          "expect": {
+            "status": 200,
+            "created": false
+          }
+        },
+        {
+          "kind": "compensation.begin",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "recordVersion": 1,
+            "originalFailure": {
+              "value": {
+                "data": "YmlsbGluZw=="
+              }
+            },
+            "actions": [
+              {
+                "actionId": "refund",
+                "targetChildId": "vec-run/charge"
+              }
+            ]
+          },
+          "expect": {
+            "status": 409,
+            "code": "compensation_plan_conflict"
+          }
+        }
+      ]
+    },
+    {
+      "id": "action-completion-settles-root-once",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": {
+              "workflow:target": "nats://workers"
+            }
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "task.acquire",
+          "data": {
+            "id": "vec-run",
+            "version": 0,
+            "pid": "worker-a",
+            "ttl": 60000
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.begin",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "recordVersion": 1,
+            "originalFailure": {
+              "value": {
+                "data": "YmlsbGluZw=="
+              }
+            },
+            "actions": [
+              {
+                "actionId": "release",
+                "targetChildId": "vec-run/reserve"
+              }
+            ]
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "task.fulfill",
+          "data": {
+            "id": "vec-run",
+            "version": 1,
+            "action": {
+              "kind": "promise.settle",
+              "head": {
+                "corrId": "f",
+                "version": "2026-04-01"
+              },
+              "data": {
+                "id": "vec-run",
+                "state": "rejected",
+                "value": {
+                  "data": "b3JpZ2luYWw="
+                }
+              }
+            }
+          },
+          "expect": {
+            "status": 409,
+            "code": "compensation_open"
+          }
+        },
+        {
+          "kind": "compensation.action_report",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "actionId": "release",
+            "outcome": "completed",
+            "evidence": "provider release confirmed"
+          },
+          "expect": {
+            "status": 200,
+            "phase": "completed",
+            "outcome": "completed",
+            "rootState": "rejected",
+            "rootPromiseState": "rejected",
+            "actionState": "completed"
+          }
+        },
+        {
+          "kind": "compensation.action_report",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "actionId": "release",
+            "outcome": "completed"
+          },
+          "expect": {
+            "status": 200,
+            "reportCount": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "settled-action-replays-across-lease-version",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": {
+              "workflow:target": "nats://workers"
+            }
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "task.acquire",
+          "data": {
+            "id": "vec-run",
+            "version": 0,
+            "pid": "worker-a",
+            "ttl": 60000
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.begin",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "recordVersion": 1,
+            "originalFailure": {
+              "value": {}
+            },
+            "actions": [
+              {
+                "actionId": "refund",
+                "targetChildId": "vec-run/charge"
+              },
+              {
+                "actionId": "release",
+                "targetChildId": "vec-run/reserve"
+              }
+            ]
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.action_report",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "actionId": "refund",
+            "outcome": "completed"
+          },
+          "expect": {
+            "status": 200,
+            "phase": "running"
+          }
+        },
+        {
+          "kind": "task.release",
+          "data": {
+            "id": "vec-run",
+            "version": 1
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "task.acquire",
+          "data": {
+            "id": "vec-run",
+            "version": 1,
+            "pid": "worker-b",
+            "ttl": 60000
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.action_report",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-b",
+            "version": 2,
+            "actionId": "refund",
+            "outcome": "completed"
+          },
+          "expect": {
+            "status": 200,
+            "reportCount": 1
+          }
+        },
+        {
+          "kind": "compensation.action_report",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-b",
+            "version": 2,
+            "actionId": "refund",
+            "outcome": "failed"
+          },
+          "expect": {
+            "status": 409,
+            "code": "compensation_action_outcome_conflict"
+          }
+        },
+        {
+          "kind": "compensation.action_report",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "actionId": "release",
+            "outcome": "completed"
+          },
+          "expect": {
+            "status": 409,
+            "code": "lease_holder_mismatch"
+          }
+        }
+      ]
+    },
+    {
+      "id": "permanent-failure-opens-intervention",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": {
+              "workflow:target": "nats://workers"
+            }
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "task.acquire",
+          "data": {
+            "id": "vec-run",
+            "version": 0,
+            "pid": "worker-a",
+            "ttl": 60000
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.begin",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "recordVersion": 1,
+            "originalFailure": {
+              "value": {
+                "data": "YmlsbGluZw=="
+              }
+            },
+            "actions": [
+              {
+                "actionId": "release",
+                "targetChildId": "vec-run/reserve"
+              }
+            ]
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.action_report",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "actionId": "release",
+            "outcome": "failed",
+            "failure": {
+              "childId": "vec-run/reserve",
+              "value": {
+                "data": "cmVsZWFzZQ=="
+              }
+            },
+            "evidence": "provider rejected release",
+            "allowedResolutions": [
+              "retry",
+              "mark_failed",
+              "mark_completed"
+            ]
+          },
+          "expect": {
+            "status": 200,
+            "phase": "compensation_failed",
+            "outcome": "compensation_failed",
+            "interventionStatus": "open",
+            "interventionAction": "release",
+            "allowedResolutions": [
+              "retry",
+              "mark_failed",
+              "mark_completed"
+            ],
+            "actionOutcome": "failed",
+            "rootPromiseState": "rejected"
+          }
+        },
+        {
+          "kind": "compensation.resolve",
+          "data": {
+            "id": "vec-run",
+            "actionId": "release",
+            "resolution": "mark_failed",
+            "evidence": "provider confirms release is impossible"
+          },
+          "expect": {
+            "status": 200,
+            "interventionStatus": "resolved",
+            "resolution": "mark_failed",
+            "rootPromiseState": "rejected"
+          }
+        },
+        {
+          "kind": "compensation.resolve",
+          "data": {
+            "id": "vec-run",
+            "actionId": "release",
+            "resolution": "retry"
+          },
+          "expect": {
+            "status": 409,
+            "code": "resolution_conflict"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wait-blocks-root-settlement",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": {
+              "workflow:target": "nats://workers"
+            }
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "task.acquire",
+          "data": {
+            "id": "vec-run",
+            "version": 0,
+            "pid": "worker-a",
+            "ttl": 60000
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.begin",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "recordVersion": 1,
+            "originalFailure": {
+              "value": {}
+            },
+            "actions": [
+              {
+                "actionId": "release",
+                "targetChildId": "vec-run/reserve"
+              }
+            ]
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.action_report",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "actionId": "release",
+            "externalWaitId": "approval-7",
+            "waitReason": "manual release"
+          },
+          "expect": {
+            "status": 200,
+            "phase": "waiting",
+            "blockingActionId": "release",
+            "externalWaitId": "approval-7",
+            "rootPromiseState": "pending"
+          }
+        },
+        {
+          "kind": "task.fulfill",
+          "data": {
+            "id": "vec-run",
+            "version": 1,
+            "action": {
+              "kind": "promise.settle",
+              "head": {
+                "corrId": "f",
+                "version": "2026-04-01"
+              },
+              "data": {
+                "id": "vec-run",
+                "state": "rejected",
+                "value": {}
+              }
+            }
+          },
+          "expect": {
+            "status": 409,
+            "code": "compensation_open"
+          }
+        },
+        {
+          "kind": "run.inspect",
+          "data": {
+            "id": "vec-run"
+          },
+          "expect": {
+            "status": 200,
+            "reasonKind": "approval",
+            "reasonWaitId": "approval-7"
+          }
+        }
+      ]
+    },
+    {
+      "id": "unknown-outcome-requires-resolution",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": {
+              "workflow:target": "nats://workers"
+            }
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "task.acquire",
+          "data": {
+            "id": "vec-run",
+            "version": 0,
+            "pid": "worker-a",
+            "ttl": 60000
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.begin",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "recordVersion": 1,
+            "originalFailure": {
+              "value": {}
+            },
+            "actions": [
+              {
+                "actionId": "release",
+                "targetChildId": "vec-run/reserve"
+              }
+            ]
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.action_report",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "actionId": "release",
+            "outcome": "unknown",
+            "evidence": "worker stopped after provider call",
+            "allowedResolutions": [
+              "mark_completed",
+              "mark_failed"
+            ]
+          },
+          "expect": {
+            "status": 200,
+            "phase": "needs_intervention",
+            "outcomeAbsent": true,
+            "interventionStatus": "open",
+            "rootPromiseState": "pending"
+          }
+        },
+        {
+          "kind": "compensation.resolve",
+          "data": {
+            "id": "vec-run",
+            "actionId": "release",
+            "resolution": "mark_completed",
+            "actionOutcome": "completed"
+          },
+          "expect": {
+            "status": 200,
+            "phase": "completed",
+            "outcome": "completed",
+            "rootPromiseState": "rejected"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cancellation-interrupts-open-compensation",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": {
+              "workflow:target": "nats://workers"
+            }
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "task.acquire",
+          "data": {
+            "id": "vec-run",
+            "version": 0,
+            "pid": "worker-a",
+            "ttl": 60000
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.begin",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "recordVersion": 1,
+            "originalFailure": {
+              "value": {}
+            },
+            "actions": [
+              {
+                "actionId": "refund",
+                "targetChildId": "vec-run/charge"
+              },
+              {
+                "actionId": "release",
+                "targetChildId": "vec-run/reserve"
+              }
+            ]
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.action_report",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "actionId": "refund",
+            "outcome": "completed"
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "cancel.request",
+          "data": {
+            "id": "vec-run",
+            "cancelId": "cancel-1",
+            "reason": {
+              "version": 1,
+              "code": "operator",
+              "detail": "stop"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "rootPromiseState": "rejected_canceled"
+          }
+        },
+        {
+          "kind": "compensation.get",
+          "data": {
+            "id": "vec-run"
+          },
+          "expect": {
+            "status": 200,
+            "phase": "interrupted",
+            "outcome": "interrupted",
+            "actionState": "completed",
+            "secondActionState": "not_started"
+          }
+        },
+        {
+          "kind": "compensation.action_report",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "actionId": "release",
+            "outcome": "completed"
+          },
+          "expect": {
+            "status": 409,
+            "code": "compensation_closed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "completion-wins-before-cancel",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": {
+              "workflow:target": "nats://workers"
+            }
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "task.acquire",
+          "data": {
+            "id": "vec-run",
+            "version": 0,
+            "pid": "worker-a",
+            "ttl": 60000
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.begin",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "recordVersion": 1,
+            "originalFailure": {
+              "value": {}
+            },
+            "actions": [
+              {
+                "actionId": "release",
+                "targetChildId": "vec-run/reserve"
+              }
+            ]
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.action_report",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "actionId": "release",
+            "outcome": "completed"
+          },
+          "expect": {
+            "status": 200,
+            "outcome": "completed",
+            "rootPromiseState": "rejected"
+          }
+        },
+        {
+          "kind": "cancel.request",
+          "data": {
+            "id": "vec-run",
+            "cancelId": "cancel-1",
+            "reason": {
+              "version": 1,
+              "code": "operator",
+              "detail": "stop"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "winner": "completed_before_cancel"
+          }
+        }
+      ]
+    },
+    {
+      "id": "parallel-group-retains-success",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": {
+              "workflow:target": "nats://workers"
+            }
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "task.acquire",
+          "data": {
+            "id": "vec-run",
+            "version": 0,
+            "pid": "worker-a",
+            "ttl": 60000
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.begin",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "recordVersion": 1,
+            "originalFailure": {
+              "value": {}
+            },
+            "actions": [
+              {
+                "actionId": "refund",
+                "targetChildId": "vec-run/charge",
+                "order": 0,
+                "group": "cleanup"
+              },
+              {
+                "actionId": "release",
+                "targetChildId": "vec-run/reserve",
+                "order": 0,
+                "group": "cleanup"
+              }
+            ]
+          },
+          "expect": {
+            "status": 200,
+            "actionGroup": "cleanup",
+            "actionCount": 2
+          }
+        },
+        {
+          "kind": "compensation.action_report",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "actionId": "refund",
+            "outcome": "completed"
+          },
+          "expect": {
+            "status": 200,
+            "phase": "running"
+          }
+        },
+        {
+          "kind": "compensation.action_report",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "actionId": "release",
+            "outcome": "failed",
+            "failure": {
+              "value": {
+                "data": "cmVsZWFzZQ=="
+              }
+            }
+          },
+          "expect": {
+            "status": 200,
+            "phase": "compensation_failed",
+            "outcome": "compensation_failed",
+            "actionState": "completed",
+            "secondActionState": "failed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "unsupported-version-and-bounds",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": {
+              "workflow:target": "nats://workers"
+            }
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "task.acquire",
+          "data": {
+            "id": "vec-run",
+            "version": 0,
+            "pid": "worker-a",
+            "ttl": 60000
+          },
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "kind": "compensation.begin",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "recordVersion": 2,
+            "originalFailure": {
+              "value": {}
+            },
+            "actions": [
+              {
+                "actionId": "release",
+                "targetChildId": "vec-run/reserve"
+              }
+            ]
+          },
+          "expect": {
+            "status": 400,
+            "code": "unsupported_compensation_version"
+          }
+        },
+        {
+          "kind": "compensation.begin",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "recordVersion": 1,
+            "originalFailure": {
+              "value": {}
+            },
+            "actions": [
+              {
+                "actionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "targetChildId": "vec-run/reserve"
+              }
+            ]
+          },
+          "expect": {
+            "status": 400
+          }
         }
       ]
     }

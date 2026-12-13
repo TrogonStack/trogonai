@@ -59,6 +59,7 @@ client uses Connect-RPC for its other operations. It does not require a worker.
 | `terminal` | The root promise is settled. `outcome` is `resolved`, `rejected`, `canceled`, `timed_out`, `interrupted`, or the stored state. | `authoritative` | Use the retained outcome. An interrupted terminal outcome still needs effect reconciliation. |
 | `timer` | A pending timer child and its `timeoutAt`. `dueAt` is the earliest pending timer deadline. | `authoritative` | Wait until the due time, or inspect timer recovery if it is overdue. Actual delivery can happen later. |
 | `approval` | A pending external wait and retained callback edges from this run or its recorded dependencies. `waitId` is the settlement target. Callback traversal is cycle-safe. | `authoritative` | Settle the listed wait. This works for arbitrary wait IDs that do not consume a journal sequence. |
+| `needs_intervention` | An open compensation intervention, or a failed compensation action that needs an operator decision. | `authoritative` | Resolve the named action through `compensation.resolve`. The record lists allowed resolutions. |
 | `interrupted` | An in-flight marker with no outcome, or a child rejection carrying `workflow:error=interrupted`. | `unknown` | Reconcile the external effect before retrying. A pending marker can also belong to an attempt that is running now. |
 | `child` | A pending journal child. | `observed` | Inspect the child. Concurrent children mean this does not prove the child is the only blocker. |
 | `unknown` | Retained state does not identify a blocker. | `unknown` | Use `missingEvidence`. For a targeted run, check worker registration and capacity. |
@@ -71,6 +72,21 @@ reason. `missingEvidence` names evidence the backend does not retain.
 Worker registration and capacity are not retained in run state. A targeted run
 with no timer, approval, child or interrupted-effect evidence therefore returns
 `unknown` with `action: "check_workers"`; it does not fabricate a fleet view.
+
+### Compensation
+
+`run.inspect` includes the compensation record when one exists. The record's
+`phase`, `outcome`, `blockingActionId`, `externalWaitId`, action outcomes, and
+intervention are authoritative. While compensation is open the root remains
+pending, and leased `task.fulfill` is refused with `compensation_open`.
+
+Compensation waiting on an external wait reports `reason.kind=approval` with
+that wait id. An open or failed action that needs an operator reports
+`reason.kind=needs_intervention` and `action=resolve_intervention`. If
+cancellation wins while compensation is open, inspection reports
+`reason.kind=interrupted` with `authority=unknown` and a detail that does not
+claim a clean rollback. Completed and failed action outcomes remain in the
+record. See [compensation](compensation.md).
 
 ### Deadlines, cancellation and races
 

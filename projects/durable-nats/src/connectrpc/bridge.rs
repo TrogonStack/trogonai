@@ -17,7 +17,11 @@ use super::proto::durable_nats::v1::{
     CancelLease as ProtoCancelLease, CancelReason as ProtoCancelReason,
     CancelReconciliation as ProtoCancelReconciliation, CancelWorkerAck as ProtoCancelWorkerAck,
     CancellationNotice as ProtoCancellationNotice, CancellationRecord as ProtoCancellationRecord,
-    Promise, Schedule, SignalDelivery, SignalReceipt, Task, Value,
+    CompensationAction as ProtoCompensationAction,
+    CompensationActionReport as ProtoCompensationActionReport,
+    CompensationFailure as ProtoCompensationFailure, CompensationRecord as ProtoCompensationRecord,
+    NeedsIntervention as ProtoNeedsIntervention, Promise, Schedule, SignalDelivery, SignalReceipt,
+    Task, Value,
 };
 
 // ---- Envelope builders ----
@@ -336,6 +340,118 @@ pub(crate) fn cancellation_notice_to_proto(
         effect: buffa::MessageField::some(cancel_effect_to_proto(&notice.effect)),
         accepted_at: notice.accepted_at,
         worker_observed_at: notice.worker_observed_at,
+        ..Default::default()
+    }
+}
+
+// ---- Compensation conversion ----
+
+fn compensation_failure_to_proto(
+    failure: &crate::store::CompensationFailure,
+) -> ProtoCompensationFailure {
+    ProtoCompensationFailure {
+        child_id: failure.child_id.clone(),
+        value: buffa::MessageField::some(internal_to_proto_value(&failure.value)),
+        ..Default::default()
+    }
+}
+
+fn optional_compensation_failure_to_proto(
+    failure: Option<&crate::store::CompensationFailure>,
+) -> buffa::MessageField<ProtoCompensationFailure> {
+    buffa::MessageField::from(failure.map(compensation_failure_to_proto))
+}
+
+fn compensation_action_report_to_proto(
+    report: &crate::store::CompensationActionReport,
+) -> ProtoCompensationActionReport {
+    ProtoCompensationActionReport {
+        outcome: report.outcome.clone(),
+        failure: optional_compensation_failure_to_proto(report.failure.as_ref()),
+        evidence: report.evidence.clone(),
+        pid: report.pid.clone(),
+        version: report.version,
+        reported_at: report.reported_at,
+        ..Default::default()
+    }
+}
+
+fn compensation_action_to_proto(
+    action: &crate::store::CompensationActionRecord,
+) -> ProtoCompensationAction {
+    ProtoCompensationAction {
+        action_id: action.action_id.clone(),
+        target_child_id: action.target_child_id.clone(),
+        compensation_child_id: action.compensation_child_id.clone(),
+        declaration_index: action.declaration_index,
+        order: action.order,
+        group: action.group.clone(),
+        state: action.state.clone(),
+        outcome: action.outcome.clone(),
+        failure: optional_compensation_failure_to_proto(action.failure.as_ref()),
+        evidence: action.evidence.clone(),
+        started: action.started,
+        reports: action
+            .reports
+            .iter()
+            .map(compensation_action_report_to_proto)
+            .collect(),
+        reported_at: action.reported_at,
+        ..Default::default()
+    }
+}
+
+fn needs_intervention_to_proto(
+    intervention: &crate::store::NeedsIntervention,
+) -> ProtoNeedsIntervention {
+    ProtoNeedsIntervention {
+        action_id: intervention.action_id.clone(),
+        failure: buffa::MessageField::some(compensation_failure_to_proto(&intervention.failure)),
+        evidence: intervention.evidence.clone(),
+        allowed_resolutions: intervention.allowed_resolutions.clone(),
+        external_wait_id: intervention.external_wait_id.clone(),
+        status: intervention.status.clone(),
+        opened_at: intervention.opened_at,
+        resolution: intervention.resolution.clone(),
+        resolution_evidence: intervention.resolution_evidence.clone(),
+        resolved_at: intervention.resolved_at,
+        intent_digest: intervention.intent_digest.clone(),
+        resolution_digest: intervention.resolution_digest.clone(),
+        ..Default::default()
+    }
+}
+
+pub(crate) fn compensation_to_proto(
+    record: &crate::store::CompensationRecord,
+) -> ProtoCompensationRecord {
+    ProtoCompensationRecord {
+        version: record.version,
+        id: record.id.clone(),
+        phase: record.phase.clone(),
+        outcome: record.outcome.clone(),
+        original_failure: buffa::MessageField::some(compensation_failure_to_proto(
+            &record.original_failure,
+        )),
+        actions: record
+            .actions
+            .iter()
+            .map(compensation_action_to_proto)
+            .collect(),
+        intervention: buffa::MessageField::from(
+            record
+                .intervention
+                .as_ref()
+                .map(needs_intervention_to_proto),
+        ),
+        blocking_action_id: record.blocking_action_id.clone(),
+        external_wait_id: record.external_wait_id.clone(),
+        wait_reason: record.wait_reason.clone(),
+        intent_digest: record.intent_digest.clone(),
+        created_at: record.created_at,
+        updated_at: record.updated_at,
+        terminal_at: record.terminal_at,
+        root_state: record.root_state.clone(),
+        settled_at: record.settled_at,
         ..Default::default()
     }
 }
