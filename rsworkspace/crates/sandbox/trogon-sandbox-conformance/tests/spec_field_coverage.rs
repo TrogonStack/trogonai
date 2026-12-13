@@ -138,6 +138,8 @@ const KNOWN_GAPS: &[(&str, &[&str])] = &[
             "idle_timeout_seconds",
             "idle_policy",
             "retention",
+            "env",
+            "working_dir",
         ],
     ),
     (

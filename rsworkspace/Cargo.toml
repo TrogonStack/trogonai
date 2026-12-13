@@ -352,7 +352,7 @@ object_store = { version = "=0.14.2", default-features = false, features = ["aws
 # Misc
 criterion = { version = "=0.8.2", default-features = false, features = ["async_tokio", "cargo_bench_support"] }
 aes-gcm = "=0.11.1"
-aws-lc-rs = "=1.19.0"
+aws-lc-rs = "=1.18.1"
 fs2 = "=0.4.3"
 getrandom = "=0.4.4"
 goblin = { version = "=0.10.7", default-features = false, features = ["elf32", "elf64", "endian_fd", "std"] }
@@ -468,7 +468,7 @@ hkdf = "=0.13.0"
 jsonwebtoken = { version = "=11.1.0", features = ["rust_crypto"] }
 nats-jwt-rs = "=0.1.1"
 nkeys = { version = "=0.4.5", features = ["xkeys"] }
-rustls = { version = "=0.23.48", default-features = false, features = ["aws-lc-rs", "std"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["aws-lc-rs", "std"] }
 rustls-pemfile = "=2.2.0"
 rustls-pki-types = { version = "=1.16.0", default-features = false, features = ["std"] }
 rustls-webpki = { version = "=0.103.17", default-features = false, features = ["std", "alloc", "ring"] }
@@ -477,7 +477,7 @@ spiffe = { version = "=0.19.0", default-features = false }
 
 # Sandbox egress proxy
 aho-corasick = "=1.1.5"
-rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }
+rcgen = { version = "=0.14.8", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }
 rsa = { version = "=0.9.10", features = ["pem"] }
 rustls-native-certs = "=0.8.5"
 sha1 = "=0.11.0"

@@ -10,9 +10,7 @@
 use trogonai_harness_tooling::managed_execution::SnapshotState;
 
 use super::super::call_types::ShellCallError;
-
-/// The longest one slice of a TTY wait runs before the output so far is read.
-pub(super) const DRAIN_INTERVAL_MS: u32 = 1_000;
+use super::constants::DRAIN_INTERVAL_MS;
 
 /// A wait that can be cut into slices, with the output read between them.
 pub(super) trait SlicedWait {
