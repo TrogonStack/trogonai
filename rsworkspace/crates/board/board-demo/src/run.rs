@@ -16,9 +16,6 @@ use crate::seal;
 
 /// How often the demo looks at the task while it runs.
 const POLL: Duration = Duration::from_millis(500);
-/// How many times the worker may be started; it exits when the agent is not
-/// serving yet, and is started again.
-const WORKER_STARTS: u32 = 20;
 /// How long a stopped child has to exit before it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(5);
 
@@ -272,21 +269,18 @@ impl Run<'_> {
         let ended = loop {
             if Instant::now() > deadline {
                 break Err(anyhow::anyhow!(
-                    "the task did not end within {:?}",
-                    self.settings.timeout
+                    "the task did not end within {:?} ({starts} worker start(s); see {})",
+                    self.settings.timeout,
+                    logs.join("worker.log").display()
                 ));
             }
             let exited = match worker.as_mut() {
                 Some(running) => running.child.try_wait()?.is_some(),
                 None => true,
             };
+            // The worker exits when the agent is not serving yet; start it
+            // again until the deadline, which alone bounds the run.
             if exited {
-                if starts == WORKER_STARTS {
-                    break Err(anyhow::anyhow!(
-                        "board-acp-worker kept exiting; see {}",
-                        logs.join("worker.log").display()
-                    ));
-                }
                 starts += 1;
                 worker = Some(Running::spawn("worker", &program, &args, &env, logs)?);
             }
