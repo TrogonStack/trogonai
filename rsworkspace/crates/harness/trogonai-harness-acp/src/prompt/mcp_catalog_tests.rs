@@ -1767,12 +1767,23 @@ fn exported_acp_prompt_once_approval_does_not_survive_turn_or_session_reload() {
     assert_eq!(tool_calls(&child).len(), 1);
 
     let (reloaded_sink, reloaded_child, reloaded) = setup(provider.clone(), true, None);
-    for (handles, sink) in [(handles.clone(), &sink), (reloaded, &reloaded_sink)] {
+    // The same session offers the earlier selection again (#2661); a fresh one offers nothing.
+    // Either way the call itself needs a fresh approval.
+    for (handles, sink, offered) in [
+        (handles.clone(), &sink, &[ECHO][..]),
+        (reloaded, &reloaded_sink, &[][..]),
+    ] {
         let previous = provider.requests().len();
         provider.enqueue([call("echo", ECHO, json!({}))]);
         let mut turn = Box::pin(AcpPromptHandler.handle_prompt(handles.clone(), request(&handles)));
         poll_pending(turn.as_mut());
-        assert!(provider.requests()[previous].selected_dynamic.is_empty());
+        let requests = provider.requests();
+        let selected: Vec<_> = requests[previous]
+            .selected_dynamic
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect();
+        assert_eq!(selected, offered);
         assert_eq!(tool_calls(&child).len(), 1);
         assert!(reloaded_child.written().is_empty());
         let question = frames(sink)

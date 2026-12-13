@@ -193,9 +193,12 @@ use trogonai_harness_session::{
 };
 use trogonai_harness_session::{durable_turn_json, parse_durable_turn};
 use trogonai_harness_types::chat::Message;
-use trogonai_harness_types::execution::ExecutionMemory;
+use trogonai_harness_types::execution::{ExecutionMemory, ToolExecutionStep};
+use trogonai_harness_types::memory::ToolResultMemory;
 use trogonai_harness_types::recovery::{ModelRecoveryAction, ModelRecoveryCause};
-use trogonai_harness_types::{ProviderId, ProviderReplay, ProviderSelection};
+use trogonai_harness_types::{
+    PersistedToolResult, PersistedToolStatus, ProviderId, ProviderReplay, ProviderSelection, ToolCall, ToolCallId,
+};
 
 #[derive(Default)]
 struct Closed {
@@ -999,10 +1002,6 @@ fn bank_balance() -> crate::tool_contracts::SelectedDynamicTool {
 /// An earlier turn, saved and read back, in which the model selected `mcp_bank_get_balance`
 /// through `mcp_select_tool` and then called `mcp_bank_get_iban` without selecting it.
 fn a_saved_turn_that_used_dynamic_tools() -> HistoryTurn {
-    use trogonai_harness_types::execution::ToolExecutionStep;
-    use trogonai_harness_types::memory::ToolResultMemory;
-    use trogonai_harness_types::{PersistedToolResult, PersistedToolStatus, ToolCall, ToolCallId};
-
     let call = |id: &str, name: &str| {
         ToolCall::local(
             ToolCallId::new(id).unwrap(),
