@@ -28,7 +28,7 @@ use trogonai_harness_types::{CivilDateTime, HistoryTurn, ModelId, UnixMillis};
 use crate::app_session_runtime::{TitleGenerationFailureReason, TitleGenerationLastResult, TitleGenerationStatus};
 pub use crate::constants::{LAST_SHUTDOWN_MAX_STAGES, LAST_SHUTDOWN_REPORT_MAX_BYTES};
 use crate::constants::{
-    TRACE_COMPACTION_MAX_EVENTS, TRACE_MAX_LINES, TRACE_TAIL_BYTES, TRACE_TRANSCRIPT_MAX_LINE_BYTES, WRITE_CANNOT_FAIL,
+    TRACE_COMPACTION_MAX_EVENTS, TRACE_MAX_LINES, TRACE_TAIL_BYTES, TRACE_TRANSCRIPT_MAX_LINE_BYTES,
 };
 
 /// Facts every diagnostic report starts with.
@@ -288,73 +288,71 @@ pub fn write_auth_state_summary(auth: Option<AuthState<'_>>) -> String {
 pub fn write_current_state_summary(state: &CurrentState<'_>) -> String {
     let mut out = String::from("\n## Current State\n");
     if let Some(id) = state.session_id {
-        writeln!(out, "session_id: {id}").expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "session_id: {id}");
     }
     if let Some(directory) = state.session_dir {
-        writeln!(out, "session_dir: {}", write_masked_inline(directory)).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "session_dir: {}", write_masked_inline(directory));
     }
     if let Some(limit) = state.agent_step_limit {
-        writeln!(out, "agent_step_limit: {limit}").expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "agent_step_limit: {limit}");
     }
     if let Some(effort) = state.effort {
-        writeln!(out, "effort: {effort}").expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "effort: {effort}");
     }
     if let (Some(input), Some(output)) = (state.total_input_tokens, state.total_output_tokens) {
-        writeln!(out, "tokens_total: {input}->{output}").expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "tokens_total: {input}->{output}");
     }
     if let Some(searches) = state.total_web_search_requests {
-        writeln!(out, "web_search_requests_total: {searches}").expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "web_search_requests_total: {searches}");
     }
     out.push_str(&write_auth_state_summary(state.auth));
     if let Some(worker) = state.worker {
-        writeln!(
+        let _ = writeln!(
             out,
             "worker: processing={} queued={} cancel={}",
             bool_label(worker.processing),
             worker.queued,
             bool_label(worker.cancel_requested)
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
         if let Some(label) = worker.pending_permission {
-            writeln!(out, "pending_permission: {}", write_masked_inline(label)).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "pending_permission: {}", write_masked_inline(label));
         }
     }
     if !state.pending_questions.is_empty() {
-        writeln!(out, "pending_questions: {}", state.pending_questions.len()).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "pending_questions: {}", state.pending_questions.len());
         for (question, options) in state.pending_questions.iter().take(3) {
-            writeln!(out, "  - {} options={options}", write_masked_inline(question)).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "  - {} options={options}", write_masked_inline(question));
         }
         if state.pending_questions.len() > 3 {
-            writeln!(
+            let _ = writeln!(
                 out,
                 "  ... {} more pending questions",
                 state.pending_questions.len() - 3
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
         }
     }
     if !state.pending_images.is_empty() {
-        writeln!(out, "pending_images: {}", state.pending_images.len()).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "pending_images: {}", state.pending_images.len());
         for (media, path) in state.pending_images.iter().take(3) {
-            writeln!(out, "  - media={media} path={}", write_masked_inline(path)).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "  - media={media} path={}", write_masked_inline(path));
         }
     }
     if let Some((enabled, bytes)) = state.project_context {
-        write!(out, "project_context: enabled={}", bool_label(enabled)).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, "project_context: enabled={}", bool_label(enabled));
         if bytes == 0 {
             out.push_str(" not_loaded\n");
         } else {
-            writeln!(out, " bytes={bytes}").expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, " bytes={bytes}");
         }
     }
     if let Some(stream) = state.stream {
-        writeln!(out, "stream: {stream}").expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "stream: {stream}");
     }
     if let Some((cols, rows)) = state.terminal {
-        writeln!(out, "terminal: {cols} cols x {rows} rows").expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "terminal: {cols} cols x {rows} rows");
     }
     if let Some(metrics) = state.metrics {
-        writeln!(out, "metrics: {metrics}").expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "metrics: {metrics}");
     }
     out
 }
@@ -372,12 +370,12 @@ pub fn write_compaction_failure_problems(events: &[CompactionEvent]) -> String {
         if reported > 3 {
             break;
         }
-        write!(out, "- context compaction {}", event.name()).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, "- context compaction {}", event.name());
         if event.turn_id() != 0 {
-            write!(out, " turn_id={}", event.turn_id()).expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, " turn_id={}", event.turn_id());
         }
         if !event.detail().is_empty() {
-            write!(out, " detail=").expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, " detail=");
             let detail = event.detail();
             let visible = if detail.len() > 160 {
                 &detail[..trogonai_harness_text::boundary::backward_boundary(detail, 160)]
@@ -403,29 +401,29 @@ pub fn write_compaction_summary(events: &[CompactionEvent]) -> String {
         return out;
     }
     let failed = events.iter().filter(|event| event.failed()).count();
-    write!(out, "last={} failed={failed}", events.len()).expect(WRITE_CANNOT_FAIL);
+    let _ = write!(out, "last={} failed={failed}", events.len());
     let overwritten = events.first().map_or(0, |event| event.sequence().saturating_sub(1));
     if overwritten > 0 {
-        write!(out, " overwritten_before={overwritten}").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " overwritten_before={overwritten}");
     }
     out.push_str(" (always recorded; does not require TROGONAI_AGENT_TRACE)\n");
 
     let start = events.len().saturating_sub(TRACE_COMPACTION_MAX_EVENTS);
     if start > 0 {
-        writeln!(out, "... ({start} older events omitted)").expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "... ({start} older events omitted)");
     }
     for event in &events[start..] {
         let mut line = String::new();
         write_trace_timestamp_ms(&mut line, event.timestamp_ms());
-        write!(line, " event={}", event.name()).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(line, " event={}", event.name());
         if event.turn_id() != 0 {
-            write!(line, " turn_id={}", event.turn_id()).expect(WRITE_CANNOT_FAIL);
+            let _ = write!(line, " turn_id={}", event.turn_id());
         }
         if event.step_id() != 0 {
-            write!(line, " step_id={}", event.step_id()).expect(WRITE_CANNOT_FAIL);
+            let _ = write!(line, " step_id={}", event.step_id());
         }
         if event.subagent_id() != 0 {
-            write!(line, " subagent_id={}", event.subagent_id()).expect(WRITE_CANNOT_FAIL);
+            let _ = write!(line, " subagent_id={}", event.subagent_id());
         }
         if event.failed() {
             line.push_str(" failed");
@@ -457,14 +455,13 @@ pub fn write_compaction_summary(events: &[CompactionEvent]) -> String {
 pub fn write_model_catalog_failure_problems(events: &[ModelCatalogEvent]) -> String {
     let mut out = String::new();
     for event in events.iter().rev().filter(|event| event.failed()).take(3) {
-        write!(out, "- model catalog {}", event.kind().name()).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, "- model catalog {}", event.kind().name());
         if !event.detail().is_empty() {
-            write!(
+            let _ = write!(
                 out,
                 " detail={}",
                 trogonai_harness_interaction::app_commands::write_trace_text_neutralized(event.detail())
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
         }
         out.push('\n');
     }
@@ -479,14 +476,14 @@ pub fn write_model_catalog_state(
 ) -> String {
     let mut out = String::new();
     if let Some(cache) = cache {
-        write!(out, "state={} entries={}", cache.state, cache.entries).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, "state={} entries={}", cache.state, cache.entries);
         if let Some(age) = cache.since_last_attempt {
-            write!(out, " last_attempt={}s ago", age.as_secs()).expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, " last_attempt={}s ago", age.as_secs());
         }
         if let Some(failure) = &cache.failure {
-            write!(out, " failure={} retryable={}", failure.category, failure.retryable).expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, " failure={} retryable={}", failure.category, failure.retryable);
             if let Some(status) = failure.http_status {
-                write!(out, " status={}", status.code()).expect(WRITE_CANNOT_FAIL);
+                let _ = write!(out, " status={}", status.code());
             }
             if failure.anonymous_fallback {
                 out.push_str(" anonymous_fallback=true");
@@ -496,7 +493,7 @@ pub fn write_model_catalog_state(
     }
     if let Some((model, capabilities)) = selected {
         let features = capabilities.features();
-        write!(
+        let _ = write!(
             out,
             "selected_model={} image_input={} vision={} file_input={} tool_use={}",
             trogonai_harness_interaction::app_commands::write_trace_text_neutralized(model.as_str()),
@@ -508,10 +505,9 @@ pub fn write_model_catalog_state(
             features.vision,
             features.file_input,
             features.tool_use
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
         if let Some(window) = capabilities.context_window() {
-            write!(out, " context_window={window}").expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, " context_window={window}");
         }
         out.push('\n');
     }
@@ -528,22 +524,21 @@ pub fn write_model_catalog_summary(state: &str, events: &[ModelCatalogEvent]) ->
         return out;
     }
     let failed = events.iter().filter(|event| event.failed()).count();
-    write!(out, "last={} failed={failed}", events.len()).expect(WRITE_CANNOT_FAIL);
+    let _ = write!(out, "last={} failed={failed}", events.len());
     let overwritten = events.first().map_or(0, |event| event.sequence().saturating_sub(1));
     if overwritten > 0 {
-        write!(out, " overwritten_before={overwritten}").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " overwritten_before={overwritten}");
     }
     out.push_str(" (always recorded; does not require TROGONAI_AGENT_TRACE)\n");
     for event in events {
         write_trace_timestamp_ms(&mut out, event.timestamp_ms());
-        write!(
+        let _ = write!(
             out,
             " event={} failed={} detail={}",
             event.kind().name(),
             event.failed(),
             trogonai_harness_interaction::app_commands::write_trace_text_neutralized(event.detail())
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
         if event.truncated() {
             out.push_str(" truncated=true");
         }
@@ -562,23 +557,21 @@ pub fn write_render_events_summary(events: &[RenderEvent]) -> String {
         return out;
     }
     let overwritten = events.first().map_or(0, |event| event.sequence().saturating_sub(1));
-    writeln!(
+    let _ = writeln!(
         out,
         "retained={} capacity={} overwritten_before={overwritten}",
         events.len(),
         trogonai_harness_agent::render_metrics::RING_CAPACITY,
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     for event in events {
         write_trace_timestamp_ms(&mut out, event.timestamp_ms());
-        write!(
+        let _ = write!(
             out,
             " seq={} kind={} {}",
             event.sequence(),
             event.kind().name(),
             trogonai_harness_interaction::app_commands::write_trace_text_neutralized(event.detail())
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
         if event.truncated() {
             out.push_str(" [truncated]");
         }
@@ -594,7 +587,7 @@ pub fn write_trace_timestamp_ms(out: &mut String, timestamp_ms: i64) {
     let timestamp = CivilDateTime::from_unix_millis(millis);
     let ms = millis.as_millis().rem_euclid(1_000);
     let text = timestamp.to_string();
-    write!(out, "[{}.{ms:03}Z]", text.trim_end_matches('Z')).expect(WRITE_CANNOT_FAIL);
+    let _ = write!(out, "[{}.{ms:03}Z]", text.trim_end_matches('Z'));
 }
 
 /// Formats already-classified problems, or the explicit healthy fallback.
@@ -605,7 +598,7 @@ pub fn write_problems_summary(problems: &[Problem<'_>]) -> String {
         out.push_str("- no obvious errors captured in recent network, tool, compaction, subagent, or MCP state\n");
     } else {
         for problem in problems {
-            writeln!(out, "- {}", write_masked_inline(problem.text)).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "- {}", write_masked_inline(problem.text));
         }
     }
     out
@@ -616,21 +609,22 @@ pub fn write_problems_summary(problems: &[Problem<'_>]) -> String {
 pub fn write_session_title_summary(summary: &SessionTitleSummary<'_>) -> String {
     let mut out = String::from("\n## Session Title\n");
     if let Some(enabled) = summary.setting_enabled {
-        writeln!(out, "setting: {}", bool_label(enabled)).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "setting: {}", bool_label(enabled));
     }
     match summary.title {
-        Some(title) => writeln!(out, "title: {}", write_masked_inline(title)).expect(WRITE_CANNOT_FAIL),
+        Some(title) => {
+            let _ = writeln!(out, "title: {}", write_masked_inline(title));
+        }
         None => out.push_str("title: (none)\n"),
     }
     if let Some(running) = summary.running {
-        write!(
+        let _ = write!(
             out,
             "generation: status=running session={} model={}",
             running.session_id, running.model
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
         if let Some(elapsed_ms) = running.elapsed_ms {
-            write!(out, " elapsed={elapsed_ms}ms").expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, " elapsed={elapsed_ms}ms");
         }
         out.push('\n');
         return out;
@@ -639,21 +633,21 @@ pub fn write_session_title_summary(summary: &SessionTitleSummary<'_>) -> String 
         out.push_str("generation: status=none\n");
         return out;
     };
-    write!(out, "generation: status={}", title_generation_status_label(last.status)).expect(WRITE_CANNOT_FAIL);
+    let _ = write!(out, "generation: status={}", title_generation_status_label(last.status));
     if !last.session_id().is_empty() {
-        write!(out, " session={}", last.session_id()).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " session={}", last.session_id());
     }
     if !last.model().is_empty() {
-        write!(out, " model={}", last.model()).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " model={}", last.model());
     }
     if let Some(reason) = last.reason {
-        write!(out, " reason={}", title_generation_failure_label(reason)).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " reason={}", title_generation_failure_label(reason));
     }
     if !last.detail.is_empty() {
-        write!(out, " detail={}", write_masked_inline(&last.detail)).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " detail={}", write_masked_inline(&last.detail));
     }
     if let Some(elapsed_ms) = last.elapsed_ms {
-        write!(out, " elapsed={elapsed_ms}ms").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " elapsed={elapsed_ms}ms");
     }
     out.push('\n');
     out
@@ -688,15 +682,15 @@ const fn title_generation_failure_label(reason: TitleGenerationFailureReason) ->
 #[must_use]
 pub fn write_runtime_context_summary(context: &RuntimeContext<'_>) -> String {
     let mut out = String::from("\n## Runtime Context\n");
-    writeln!(out, "TERM: {}", context.term.unwrap_or("(unset)")).expect(WRITE_CANNOT_FAIL);
-    writeln!(out, "TERM_PROGRAM: {}", context.term_program.unwrap_or("(unset)")).expect(WRITE_CANNOT_FAIL);
-    writeln!(out, "LANG: {}", context.lang.unwrap_or("(unset)")).expect(WRITE_CANNOT_FAIL);
+    let _ = writeln!(out, "TERM: {}", context.term.unwrap_or("(unset)"));
+    let _ = writeln!(out, "TERM_PROGRAM: {}", context.term_program.unwrap_or("(unset)"));
+    let _ = writeln!(out, "LANG: {}", context.lang.unwrap_or("(unset)"));
     if context.background_tasks.is_empty() {
         out.push_str("background_tasks: none\n");
     } else {
-        writeln!(out, "background_tasks ({}):", context.background_tasks.len()).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "background_tasks ({}):", context.background_tasks.len());
         for task in &context.background_tasks {
-            write!(
+            let _ = write!(
                 out,
                 "  - id={} state={} pid={} cwd={} command={} log={}",
                 task.id,
@@ -705,10 +699,9 @@ pub fn write_runtime_context_summary(context: &RuntimeContext<'_>) -> String {
                 write_masked_inline(task.cwd),
                 write_masked_inline(task.command),
                 write_masked_inline(task.log)
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
             if let Some(url) = task.server_url {
-                write!(out, " url={}", write_masked_inline(url)).expect(WRITE_CANNOT_FAIL);
+                let _ = write!(out, " url={}", write_masked_inline(url));
             }
             out.push('\n');
         }
@@ -720,19 +713,18 @@ pub fn write_runtime_context_summary(context: &RuntimeContext<'_>) -> String {
     } else if context.mcp_servers.is_empty() {
         out.push_str("mcp_servers: none\n");
     } else {
-        writeln!(out, "mcp_servers ({}):", context.mcp_servers.len()).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "mcp_servers ({}):", context.mcp_servers.len());
         for server in &context.mcp_servers {
-            writeln!(
+            let _ = writeln!(
                 out,
                 "  - {} state={} tools={} command={}",
                 server.name,
                 server.state,
                 server.tool_count,
                 write_masked_inline(server.command)
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
             if let Some(error) = server.error {
-                writeln!(out, "    error: {}", write_masked_inline(error)).expect(WRITE_CANNOT_FAIL);
+                let _ = writeln!(out, "    error: {}", write_masked_inline(error));
             }
         }
     }
@@ -743,22 +735,22 @@ pub fn write_runtime_context_summary(context: &RuntimeContext<'_>) -> String {
 #[must_use]
 pub fn write_renderer_state(state: &RendererState<'_>) -> String {
     let mut out = String::new();
-    writeln!(out, "layout: {}", state.layout).expect(WRITE_CANNOT_FAIL);
-    writeln!(out, "cursor: {}", state.cursor).expect(WRITE_CANNOT_FAIL);
-    writeln!(out, "transcript: {}", state.transcript).expect(WRITE_CANNOT_FAIL);
-    writeln!(out, "projection: {}", state.projection).expect(WRITE_CANNOT_FAIL);
-    writeln!(out, "replaceable: {}", state.replaceable).expect(WRITE_CANNOT_FAIL);
+    let _ = writeln!(out, "layout: {}", state.layout);
+    let _ = writeln!(out, "cursor: {}", state.cursor);
+    let _ = writeln!(out, "transcript: {}", state.transcript);
+    let _ = writeln!(out, "projection: {}", state.projection);
+    let _ = writeln!(out, "replaceable: {}", state.replaceable);
     let Some(grid) = state.shadow_grid else {
         out.push_str("shadow_grid: unavailable\n");
         return out;
     };
-    writeln!(out, "shadow_grid: {grid}").expect(WRITE_CANNOT_FAIL);
+    let _ = writeln!(out, "shadow_grid: {grid}");
     out.push_str("shadow_grid_visible_rows:\n");
     if state.visible_rows.is_empty() {
         out.push_str("  (empty)\n");
     } else {
         for (row, text) in &state.visible_rows {
-            writeln!(out, "  {row:03}: {}", write_masked_inline(text)).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "  {row:03}: {}", write_masked_inline(text));
         }
     }
     out
@@ -769,58 +761,57 @@ pub fn write_renderer_state(state: &RendererState<'_>) -> String {
 pub fn write_network_call_compact(call: &TracedNetworkCall) -> String {
     let mut out = String::new();
     write_trace_timestamp_utc(&mut out, call.started_at());
-    write!(out, " model={}", call.model().text()).expect(WRITE_CANNOT_FAIL);
+    let _ = write!(out, " model={}", call.model().text());
     if call.kind() != NetworkCallKind::Gateway {
-        write!(out, " kind={}", network_kind_label(call.kind())).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " kind={}", network_kind_label(call.kind()));
     }
     if let Some(subagent) = call.origin().subagent {
-        write!(out, " source=subagent#{subagent}").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " source=subagent#{subagent}");
     } else {
         out.push_str(" source=parent");
     }
     if let Some(failure) = call.failure() {
-        write!(out, " err={}", failure.text()).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " err={}", failure.text());
     } else if let Some(status) = call.status() {
-        write!(out, " status={status}").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " status={status}");
     }
-    write!(
+    let _ = write!(
         out,
         " duration={}ms bytes={}",
         call.duration().as_millis(),
         call.response_bytes()
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     let tokens = call.tokens();
     if tokens.input.value() > 0 || tokens.output.value() > 0 {
-        write!(out, " tokens={}->{}", tokens.input.value(), tokens.output.value()).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " tokens={}->{}", tokens.input.value(), tokens.output.value());
     }
     if let Some(searches) = call.web_search_requests() {
-        write!(out, " web_search_requests={searches}").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " web_search_requests={searches}");
     }
     if let Some(reason) = call.stop_reason() {
-        write!(out, " stop_reason={}", reason.text()).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " stop_reason={}", reason.text());
     }
     // The conversation's own calls are the common case and say nothing extra.
     if let Some(purpose) = call.purpose()
         && purpose != ModelPurpose::Agent
     {
-        write!(out, " purpose={}", purpose.label()).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " purpose={}", purpose.label());
     }
     if call.is_retry() {
-        write!(out, " attempt={}", call.attempt()).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " attempt={}", call.attempt());
     }
     let origin = call.origin();
     if let Some(turn) = origin.turn {
-        write!(out, " turn={turn}").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " turn={turn}");
     }
     if let Some(step) = origin.step {
-        write!(out, " step={step}").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " step={step}");
     }
     if let Some(diagnostic) = call.diagnostics() {
         if let Some(schema) = &diagnostic.schema {
-            write!(out, " gateway_schema=\"{}\"", schema.text()).expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, " gateway_schema=\"{}\"", schema.text());
         }
-        write!(out, " request_shape=\"{}\"", diagnostic.request_shape.text()).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " request_shape=\"{}\"", diagnostic.request_shape.text());
     }
     out.push('\n');
     out
@@ -855,28 +846,26 @@ pub fn write_network_calls_summary(diagnostics: &SessionDiagnostics) -> String {
         max_ms
     );
     let lifetime = diagnostics.network_lifetime_stats();
-    writeln!(
+    let _ = writeln!(
         out,
         "session: calls={} ok={} errors={} total_time={}s",
         lifetime.total_calls,
         lifetime.ok_calls,
         lifetime.error_calls,
         lifetime.total_duration.as_secs()
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     if lifetime.model_calls.requests() > 0 {
         out.push_str("model:");
         write_model_call_counts(&mut out, lifetime.model_calls);
         out.push('\n');
     }
     if lifetime.total_calls > calls.len() as u64 {
-        write!(
+        let _ = write!(
             out,
             "coverage: window holds only the last {} of {} calls, oldest retained ",
             calls.len(),
             lifetime.total_calls
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
         write_trace_timestamp_utc(&mut out, calls[0].started_at());
         out.push_str("; run with TROGONAI_AGENT_TRACE_LOG for a complete transport record\n");
     } else {
@@ -886,28 +875,26 @@ pub fn write_network_calls_summary(diagnostics: &SessionDiagnostics) -> String {
     let rollups = diagnostics.network_turn_rollups();
     if !rollups.is_empty() {
         if lifetime.evicted_turns > 0 {
-            writeln!(
+            let _ = writeln!(
                 out,
                 "turns: most recent {} shown, {} older evicted",
                 rollups.len(),
                 lifetime.evicted_turns
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
         } else {
             out.push_str("turns:\n");
         }
         for rollup in rollups {
-            write!(
+            let _ = write!(
                 out,
                 "  turn {}: calls={} errors={} total_time={}s",
                 rollup.turn,
                 rollup.calls,
                 rollup.error_calls,
                 rollup.total_duration.as_secs()
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
             if rollup.subagent_calls > 0 {
-                write!(out, " subagent_calls={}", rollup.subagent_calls).expect(WRITE_CANNOT_FAIL);
+                let _ = write!(out, " subagent_calls={}", rollup.subagent_calls);
             }
             if rollup.model_calls.requests() > 0 {
                 write_model_call_counts(&mut out, rollup.model_calls);
@@ -931,17 +918,16 @@ pub fn write_network_calls_summary(diagnostics: &SessionDiagnostics) -> String {
 /// counts every ask. The two differ by the retries, which is the number a
 /// comparison with another agent needs to see separately.
 fn write_model_call_counts(out: &mut String, calls: ModelCallCounts) {
-    write!(
+    let _ = write!(
         out,
         " model_calls={} model_requests={}",
         calls.total(),
         calls.requests()
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     for purpose in ModelPurpose::ALL {
         let count = calls.get(purpose);
         if count > 0 {
-            write!(out, " {}={count}", purpose.label()).expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, " {}={count}", purpose.label());
         }
     }
 }
@@ -951,17 +937,16 @@ fn write_model_call_counts(out: &mut String, calls: ModelCallCounts) {
 pub fn write_tool_call_compact(call: &TracedToolCall) -> String {
     let mut out = String::new();
     write_trace_timestamp_utc(&mut out, call.started_at());
-    write!(
+    let _ = write!(
         out,
         " call_id={} name={} outcome={} duration={}ms",
         call.call_id(),
         call.name().text(),
         call.outcome().label(),
         call.duration().as_millis()
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     if let Some(subagent) = call.subagent() {
-        write!(out, " source=subagent#{subagent}").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " source=subagent#{subagent}");
     } else {
         out.push_str(" source=parent");
     }
@@ -982,17 +967,17 @@ pub fn write_tool_field_block(label: &str, body: &Capped) -> String {
     if !masked.as_str().contains('\n') {
         let mut out = format!("  {label}: {}", masked.as_str());
         if body.was_clipped() {
-            write!(out, " ... ({} more bytes)", body.dropped_bytes()).expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, " ... ({} more bytes)", body.dropped_bytes());
         }
         out.push('\n');
         return out;
     }
     let mut out = format!("  {label}:\n");
     for line in masked.as_str().split('\n') {
-        writeln!(out, "    {}", line.trim_end_matches([' ', '\t', '\r'])).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "    {}", line.trim_end_matches([' ', '\t', '\r']));
     }
     if body.was_clipped() {
-        writeln!(out, "    ... ({} more bytes)", body.dropped_bytes()).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "    ... ({} more bytes)", body.dropped_bytes());
     }
     out
 }
@@ -1014,7 +999,7 @@ pub fn write_tool_result_preview(result: &Capped) -> String {
         out.push_str(" ...");
     }
     if result.total_bytes() > preview.len() {
-        write!(out, " ({} bytes total)", result.total_bytes()).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " ({} bytes total)", result.total_bytes());
     }
     out.push('\n');
     out
@@ -1045,7 +1030,7 @@ pub fn write_tool_calls_summary(diagnostics: &SessionDiagnostics) -> String {
         total_ms
     );
     let lifetime = diagnostics.tool_call_lifetime_stats();
-    writeln!(
+    let _ = writeln!(
         out,
         "session: calls={} succeeded={} rejected={} command_failed={} tool_failed={} runtime_failed={} total_time={}s",
         lifetime.total_calls,
@@ -1055,16 +1040,14 @@ pub fn write_tool_calls_summary(diagnostics: &SessionDiagnostics) -> String {
         lifetime.count_for(ToolCallOutcome::ToolFailed),
         lifetime.count_for(ToolCallOutcome::RuntimeFailed),
         lifetime.total_duration.as_secs()
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     if lifetime.total_calls > calls.len() as u64 {
-        writeln!(
+        let _ = writeln!(
             out,
             "coverage: window holds only the last {} of {} tool calls; full results persist in the session directory",
             calls.len(),
             lifetime.total_calls
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
     } else {
         out.push_str("coverage: complete (window holds every recorded tool call)\n");
     }
@@ -1091,7 +1074,7 @@ pub fn write_permissions_summary(grants: &[SessionGrant]) -> String {
     }
     let mut out = format!("\n## Permissions\npermission grants ({}):\n", grants.len());
     for grant in grants {
-        writeln!(out, "  - {} :: {}", grant.permission, grant.pattern).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "  - {} :: {}", grant.permission, grant.pattern);
     }
     out
 }
@@ -1104,15 +1087,14 @@ pub fn write_subagents_summary(entries: &[SubagentState<'_>]) -> String {
     }
     let mut out = format!("\n## Subagents\ncount={}\n", entries.len());
     for entry in entries {
-        write!(
+        let _ = write!(
             out,
             "[{}] {} status={} unread={}",
             entry.id,
             write_masked_inline(entry.label),
             entry.status,
             entry.unread
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
         if entry.external_busy {
             out.push_str(" external_busy=true");
         }
@@ -1138,7 +1120,7 @@ pub fn write_last_interrupted_detail(items: &[HistoryTurn]) -> String {
     };
     let mut out = String::from("\n## Interrupted Turn\nlast turn was interrupted by user\n");
     if let Some(call) = &turn.tool_call {
-        writeln!(out, "  in_flight_tool: {}", call.name).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "  in_flight_tool: {}", call.name);
         if !call.arguments_json.is_empty() {
             out.push_str("  in_flight_args:\n    ");
             out.push_str(&interrupted_tool_arguments(&call.arguments_json));
@@ -1146,9 +1128,9 @@ pub fn write_last_interrupted_detail(items: &[HistoryTurn]) -> String {
         }
     }
     if !turn.completed_tool_names.is_empty() {
-        write!(out, "  completed_tools ({}):", turn.completed_tool_names.len()).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, "  completed_tools ({}):", turn.completed_tool_names.len());
         for name in &turn.completed_tool_names {
-            write!(out, " {name}").expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, " {name}");
         }
         out.push('\n');
     }
@@ -1205,18 +1187,18 @@ pub fn build_trace_report(
         "# trogonai trace\n\nPrivate diagnostic report. It may include prompts, file paths, command output, and file snippets.\n\n## Summary\n",
     );
     if let Some(millis) = UnixMillis::from_system_time(generated_at) {
-        writeln!(out, "generated: {}", CivilDateTime::from_unix_millis(millis)).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "generated: {}", CivilDateTime::from_unix_millis(millis));
     }
-    writeln!(out, "version: {} ({})", summary.version, summary.revision).expect(WRITE_CANNOT_FAIL);
-    writeln!(out, "platform: {}", summary.platform).expect(WRITE_CANNOT_FAIL);
-    writeln!(out, "build: {}", summary.build).expect(WRITE_CANNOT_FAIL);
-    writeln!(out, "model: {}", summary.model).expect(WRITE_CANNOT_FAIL);
+    let _ = writeln!(out, "version: {} ({})", summary.version, summary.revision);
+    let _ = writeln!(out, "platform: {}", summary.platform);
+    let _ = writeln!(out, "build: {}", summary.build);
+    let _ = writeln!(out, "model: {}", summary.model);
     if summary.fast_mode {
         out.push_str("fast_mode: on\n");
     }
-    writeln!(out, "permission_mode: {}", summary.permission_mode).expect(WRITE_CANNOT_FAIL);
-    writeln!(out, "sandbox: {}", summary.sandbox).expect(WRITE_CANNOT_FAIL);
-    writeln!(out, "workspace: {}", summary.workspace).expect(WRITE_CANNOT_FAIL);
+    let _ = writeln!(out, "permission_mode: {}", summary.permission_mode);
+    let _ = writeln!(out, "sandbox: {}", summary.sandbox);
+    let _ = writeln!(out, "workspace: {}", summary.workspace);
     append_named_section(&mut out, "Current State", sections.current_state);
     let mut problems = sections.problems.to_owned();
     let compaction_problems = write_compaction_failure_problems(diagnostics.compaction_events());
@@ -1379,16 +1361,15 @@ pub fn write_last_shutdown_section(contents: Option<&str>) -> String {
         return out;
     };
     let total_ms = json_i64(root.get("total_ms")).unwrap_or(-1);
-    write!(out, "total_ms={total_ms}").expect(WRITE_CANNOT_FAIL);
+    let _ = write!(out, "total_ms={total_ms}");
     if let Some(recorded_at_ms) = json_i64(root.get("recorded_at_ms"))
         && recorded_at_ms >= 0
     {
-        write!(
+        let _ = write!(
             out,
             " recorded={}",
             CivilDateTime::from_unix_millis(UnixMillis::new(recorded_at_ms))
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
     }
     out.push('\n');
     if let Some(stages) = root.get("stages").and_then(Value::as_array) {
@@ -1398,7 +1379,7 @@ pub fn write_last_shutdown_section(contents: Option<&str>) -> String {
             };
             let name = stage.get("name").and_then(Value::as_str).unwrap_or("?");
             let step_ms = json_i64(stage.get("step_ms")).unwrap_or(-1);
-            writeln!(out, "- {name} step_ms={step_ms}").expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "- {name} step_ms={step_ms}");
         }
     }
     out
@@ -1412,7 +1393,7 @@ fn json_i64(value: Option<&Value>) -> Option<i64> {
 }
 
 fn append_named_section(out: &mut String, name: &str, body: &str) {
-    write!(out, "\n## {name}\n").expect(WRITE_CANNOT_FAIL);
+    let _ = write!(out, "\n## {name}\n");
     out.push_str(body);
     if !body.ends_with('\n') {
         out.push('\n');

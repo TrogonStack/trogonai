@@ -49,6 +49,11 @@ pub mod process_service;
 pub mod pty_service;
 pub mod staged_mutation;
 #[cfg(feature = "test-components")]
+#[allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test support: a test that cannot load its components should fail loudly"
+)]
 pub mod test_components;
 pub mod tool_adapter;
 pub mod tool_role;

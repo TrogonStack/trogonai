@@ -1,5 +1,7 @@
 //! Interrupted approvals cannot keep a freshly resumed native turn blocked.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::time::{Duration, Instant};
 
 #[path = "../../trogonai-harness-cli/tests/support/pty_harness.rs"]

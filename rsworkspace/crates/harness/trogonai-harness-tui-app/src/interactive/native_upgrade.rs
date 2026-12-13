@@ -47,7 +47,9 @@ impl Runtime {
         let join = std::thread::Builder::new()
             .name("trogonai-auto-upgrade".to_owned())
             .spawn(move || {
-                let processes = host.host.process().expect("validated process capability");
+                let Some(processes) = host.host.process() else {
+                    return;
+                };
                 let borrowed = UpgradeHost {
                     http: host.host.http(),
                     files: host.host.files(),
@@ -198,7 +200,9 @@ impl super::NativeAppRuntimeComposition<'_> {
             let current = persistence
                 .snapshot_current_state(&mut session, totals.0, totals.1, now)
                 .map_err(|error| error.to_string())?;
-            let writable = persistence.replace_writable(None).expect("validated writable session");
+            let writable = persistence
+                .replace_writable(None)
+                .ok_or_else(|| "the conversation has no writable session".to_owned())?;
             (writable, current)
         };
         let host = trogonai_harness_session::writable::SessionHost {

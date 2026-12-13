@@ -1,5 +1,7 @@
 //! External MCP edits are adopted at an idle native use boundary.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::process::Command;
 
 #[path = "../../trogonai-harness-cli/tests/support/pty_harness.rs"]

@@ -3,6 +3,8 @@
 //! the prompt back in the composer, and leaves the original session log
 //! untouched. Skips when tmux is not installed, mirroring
 //! `fresh_session_scrollback_pty.rs`.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};

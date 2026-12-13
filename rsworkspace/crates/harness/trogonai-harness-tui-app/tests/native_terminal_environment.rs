@@ -1,4 +1,6 @@
 //! Standard terminal environment values have consistent entry behavior.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};

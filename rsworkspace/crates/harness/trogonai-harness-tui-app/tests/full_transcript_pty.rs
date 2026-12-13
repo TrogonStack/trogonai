@@ -3,6 +3,8 @@
 //!
 //! Uses the re-exec/shepherd dance in `support/pty_harness.rs`; see that
 //! module for why each test is gated the way it is.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 #[path = "../../trogonai-harness-cli/tests/support/pty_harness.rs"]

@@ -126,7 +126,7 @@ pub(super) async fn run_direct_command(
     let terminal_id = started.session.session_id;
     let live_host = trogonai_harness_terminal::client::ClientHost { cancel, ..host };
     let mut live_client = trogonai_harness_terminal::client::Runtime::new(&live_host);
-    let mut cursor = trogonai_harness_terminal::cursor::RawCursor::new(NonZeroU64::new(1).expect("one is nonzero"), 0);
+    let mut cursor = trogonai_harness_terminal::cursor::RawCursor::new(NonZeroU64::MIN, 0);
     let result = async {
         loop {
             if cancel.is_cancelled() {
@@ -177,7 +177,7 @@ pub(super) async fn run_direct_command(
                 ActionRequest::Wait(WaitRequest {
                     session_id: terminal_id.clone(),
                     return_when: ReturnCondition::Exit,
-                    safety_ceiling_ms: NonZeroU64::new(100).expect("a positive polling interval"),
+                    safety_ceiling_ms: NonZeroU64::MIN.saturating_add(99),
                     authority: Some(authority.clone()),
                 }),
             )
