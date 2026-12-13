@@ -1,7 +1,8 @@
 use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
-use trogonai_proto::scheduler::schedules::{state_v1, v1};
+use trogonai_proto::scheduler::schedules::v1;
 
 use super::domain::ScheduleId;
+use super::lifecycle::{self, Lifecycle, ResumeDecision};
 
 #[derive(Debug, Clone)]
 pub struct ResumeSchedule {
@@ -46,33 +47,23 @@ impl Decider for ResumeSchedule {
         let Some(value) = state.state.as_ref() else {
             return Err(ResumeScheduleError::MissingStateValue);
         };
-        let Some(current_state) = value.as_known() else {
-            return Err(ResumeScheduleError::UnknownStateValue { value: value.to_i32() });
-        };
-        match current_state {
-            state_v1::StateValue::STATE_VALUE_MISSING => {
-                Err(ResumeScheduleError::ScheduleNotFound { id: command.id.clone() })
-            }
-            state_v1::StateValue::STATE_VALUE_DELETED => {
-                Err(ResumeScheduleError::ScheduleDeleted { id: command.id.clone() })
-            }
-            state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED => {
-                Err(ResumeScheduleError::AlreadyActive { id: command.id.clone() })
-            }
-            state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED => {
-                if state.completed == Some(true) {
-                    return Err(ResumeScheduleError::AlreadyCompleted { id: command.id.clone() });
-                }
-                Ok(Decision::event(v1::ScheduleEvent {
-                    event: Some(
-                        v1::ScheduleResumed {
-                            schedule_id: command.id.to_string(),
-                        }
-                        .into(),
-                    ),
-                }))
-            }
-            state_v1::StateValue::STATE_VALUE_UNSPECIFIED => Err(ResumeScheduleError::UnknownStateValue { value: 0 }),
+        let current_state = value
+            .as_known()
+            .and_then(Lifecycle::from_wire)
+            .ok_or_else(|| ResumeScheduleError::UnknownStateValue { value: value.to_i32() })?;
+        match lifecycle::resume(current_state, state.completed) {
+            ResumeDecision::NotFound => Err(ResumeScheduleError::ScheduleNotFound { id: command.id.clone() }),
+            ResumeDecision::Deleted => Err(ResumeScheduleError::ScheduleDeleted { id: command.id.clone() }),
+            ResumeDecision::AlreadyActive => Err(ResumeScheduleError::AlreadyActive { id: command.id.clone() }),
+            ResumeDecision::AlreadyCompleted => Err(ResumeScheduleError::AlreadyCompleted { id: command.id.clone() }),
+            ResumeDecision::EmitResumed => Ok(Decision::event(v1::ScheduleEvent {
+                event: Some(
+                    v1::ScheduleResumed {
+                        schedule_id: command.id.to_string(),
+                    }
+                    .into(),
+                ),
+            })),
         }
     }
 }
