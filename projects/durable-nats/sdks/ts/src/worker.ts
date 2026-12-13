@@ -72,6 +72,7 @@ import {
 } from "./errors.js";
 import {
   PayloadProtection,
+  ERROR_HEADER,
   isEmptyValue,
   isLifecycleSettlement,
   type PayloadProtectionOptions,
@@ -385,6 +386,7 @@ async function decodePreloadedChildren(
 ): Promise<Map<string, unknown>> {
   const values = new Map<string, unknown>();
   for (const child of preload) {
+    codec.validateTags?.(child.tags);
     if (!isEmptyValue(child.param)) {
       await decodeStoredValueAsync(codec, child.param, child.id, "param");
     }
@@ -1945,6 +1947,7 @@ export class Worker {
 
     let decodedArgs: unknown[];
     try {
+      this.codec.validateTags?.(promise.tags);
       const decoded = await decodeStoredValueAsync(
         this.codec,
         promise.param,
@@ -2094,6 +2097,43 @@ export class Worker {
     }
   }
 
+  private async encodeApplicationFailure(
+    taskId: string,
+    result: unknown,
+    detached: boolean,
+  ): Promise<Value> {
+    try {
+      return await encodeFailureWithCodec(
+        this.codec,
+        failureInputForEncoding(result),
+        {
+          promiseId: taskId,
+          field: "value",
+          errorKind: result instanceof PayloadTooLargeError
+            ? "payload_too_large"
+            : "application",
+        },
+        () => workerFailureValue(result),
+      );
+    } catch (error) {
+      if (!detached || !isProtectionError(error)) throw error;
+      const redacted = {
+        name: "ProtectionError",
+        message: "detached child failure could not be encoded",
+      };
+      return encodeFailureWithCodec(
+        this.codec,
+        redacted,
+        {
+          promiseId: taskId,
+          field: "value",
+          errorKind: "protection_failed",
+        },
+        () => ({ headers: { [ERROR_HEADER]: "protection_failed" } }),
+      );
+    }
+  }
+
   private async runAndDispatch(
     taskId: string,
     taskVersion: number,
@@ -2107,6 +2147,11 @@ export class Worker {
     retryScope: RetryAttemptScope,
     cancellation: RunCancellation,
   ): Promise<WorkerHandlerOutcome> {
+    const isDetachedChild = (): boolean =>
+      promise.tags["workflow:parent"] !== undefined &&
+      promise.tags["workflow:scope"] === "global" &&
+      /\.d\d+$/.test(promise.id);
+
     const observeReplay = this.operationalEvents === undefined
       ? undefined
       : (observation: ReplayObservation): void => {
@@ -2265,24 +2310,14 @@ export class Worker {
       }
 
       const state = errored ? "rejected" : "resolved";
+      const detached = isDetachedChild();
       const encodedResult = state === "resolved"
         ? await encodeWithCodec(this.codec, result, {
             promiseId: taskId,
             field: "value",
             outcome: "resolved",
           })
-        : await encodeFailureWithCodec(
-            this.codec,
-            failureInputForEncoding(result),
-            {
-              promiseId: taskId,
-              field: "value",
-              errorKind: result instanceof PayloadTooLargeError
-                ? "payload_too_large"
-                : "application",
-            },
-            () => workerFailureValue(result),
-          );
+        : await this.encodeApplicationFailure(taskId, result, detached);
       let payloadRejected: boolean;
       try {
         payloadRejected = await this.fulfillTask(
@@ -2356,24 +2391,14 @@ export class Worker {
     }
 
     const state = errored ? "rejected" : "resolved";
+    const detached = isDetachedChild();
     const encodedResult = state === "resolved"
       ? await encodeWithCodec(this.codec, result, {
           promiseId: taskId,
           field: "value",
           outcome: "resolved",
         })
-      : await encodeFailureWithCodec(
-          this.codec,
-          failureInputForEncoding(result),
-          {
-            promiseId: taskId,
-            field: "value",
-            errorKind: result instanceof PayloadTooLargeError
-              ? "payload_too_large"
-              : "application",
-          },
-          () => workerFailureValue(result),
-        );
+      : await this.encodeApplicationFailure(taskId, result, detached);
     let payloadRejected: boolean;
     try {
       payloadRejected = await this.fulfillTask(

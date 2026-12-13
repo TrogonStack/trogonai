@@ -177,10 +177,41 @@ export function publishSubject(origin: string): string {
 }
 
 export function workerSubject(group: string): string {
-  if (new TextEncoder().encode(group).length > 1024 || group.startsWith("w1=")) {
-    return `workers.w1=${createHash("sha256").update(group, "utf8").digest("base64url")}`;
+  const token = new TextEncoder().encode(group).length > 1024 || group.startsWith("w1=")
+    ? `w1=${createHash("sha256").update(group, "utf8").digest("base64url")}`
+    : group;
+  return `workers.${encodeWorkerSubjectToken(token)}`;
+}
+
+const WORKER_TOKEN_ESCAPED = new Set([
+  "%", "#", "/", ":", "<", ">", "?", "@", "[", "\\", "]", "^", "|", "*",
+]);
+
+/**
+ * Encode a worker group token for use as both a NATS subject and URL
+ * authority. Only characters that would end or split the authority, or turn
+ * the subject into a wildcard, are percent-encoded, together with `%` so the
+ * mapping stays one-to-one.
+ */
+function encodeWorkerSubjectToken(token: string): string {
+  const encoder = new TextEncoder();
+  let encoded = "";
+  for (const char of token) {
+    const code = char.codePointAt(0) ?? 0;
+    if (
+      WORKER_TOKEN_ESCAPED.has(char) ||
+      code < 0x20 ||
+      code === 0x7f ||
+      /\s/u.test(char)
+    ) {
+      for (const byte of encoder.encode(char)) {
+        encoded += `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+      }
+    } else {
+      encoded += char;
+    }
   }
-  return `workers.${group}`;
+  return encoded;
 }
 
 /** Versioned execute subject: the ordinary worker subject plus one token. */

@@ -489,6 +489,7 @@ export class Handle<T> {
     if (isLifecycleSettlement(promise.state, promise.value)) {
       throw new Error(`Promise "${this.id}" settled with state "${promise.state}"`);
     }
+    this.codec.validateTags?.(promise.tags);
     const outcome = promise.state === "resolved" ? "resolved" : "rejected";
     const decoded = await decodeStoredValueAsync(
       this.codec,

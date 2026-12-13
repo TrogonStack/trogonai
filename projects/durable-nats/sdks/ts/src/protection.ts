@@ -63,6 +63,10 @@ export const ALLOWED_TAGS: ReadonlySet<string> = new Set([
   "workflow:version",
   "workflow:marker",
   "workflow:args",
+  "workflow:compensation",
+  "workflow:compensation-action",
+  "workflow:compensation-idempotent",
+  "workflow:compensation-retry",
 ]);
 
 const ALIAS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._~-]{0,63}$/;
@@ -930,8 +934,23 @@ export function parseFingerprint(
   value: unknown,
   options: { origin: string; keyring: Readonly<Record<string, KeyEntry>> },
 ): { alias: string; mac: Uint8Array } {
+  const parsed = parseFingerprintParts(value, options.origin);
+  if (options.keyring[parsed.alias] === undefined) {
+    throw new KeyNotFound({
+      reason: "key_not_found",
+      alias: parsed.alias,
+      origin: options.origin,
+    });
+  }
+  return parsed;
+}
+
+function parseFingerprintParts(
+  value: unknown,
+  origin: string,
+): { alias: string; mac: Uint8Array } {
   const fail = (): UnsupportedEnvelope => invalid("invalid_fingerprint", {
-    origin: options.origin,
+    origin,
   });
   if (typeof value !== "string" || !value.startsWith("v1.")) throw fail();
   const separator = value.lastIndexOf(".");
@@ -939,12 +958,9 @@ export function parseFingerprint(
   const alias = value.slice(3, separator);
   if (!isKeyAlias(alias)) throw fail();
   const mac = strictBase64UrlDecode(value.slice(separator + 1), "invalid_fingerprint", {
-    origin: options.origin,
+    origin,
   });
   if (mac.length !== 32) throw fail();
-  if (options.keyring[alias] === undefined) {
-    throw new KeyNotFound({ reason: "key_not_found", alias, origin: options.origin });
-  }
   return { alias, mac };
 }
 
@@ -991,7 +1007,81 @@ function validTagValue(name: string, value: string): boolean {
   }
   if (name === "workflow:scope") return value === "local" || value === "global";
   if (name === "workflow:marker") return value === "inflight";
+  if (name === "workflow:compensation") return value === "true";
+  if (name === "workflow:compensation-action") {
+    const bytes = utf8TagLength(value);
+    return bytes >= 1 && bytes <= 256 && !hasControlCharacter(value);
+  }
+  if (name === "workflow:compensation-idempotent") {
+    return value === "true" || value === "false";
+  }
+  if (name === "workflow:compensation-retry") {
+    return validCompensationRetry(value);
+  }
   return false;
+}
+
+function utf8TagLength(value: string): number {
+  try {
+    return utf8(value).length;
+  } catch {
+    return -1;
+  }
+}
+
+function hasControlCharacter(value: string): boolean {
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return true;
+  }
+  return false;
+}
+
+function validCompensationRetry(value: string): boolean {
+  const bytes = utf8TagLength(value);
+  if (bytes < 0 || bytes > 256) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return false;
+  }
+  if (!isPlainObject(parsed)) return false;
+  const expected = [
+    "baseDelayMs",
+    "jitter",
+    "maxAttempts",
+    "maxDelayMs",
+    "multiplier",
+  ];
+  const keys = Object.keys(parsed).sort();
+  if (keys.length !== expected.length) return false;
+  for (let index = 0; index < expected.length; index++) {
+    if (keys[index] !== expected[index]) return false;
+  }
+  const maxAttempts = parsed["maxAttempts"];
+  const validMaxAttempts = maxAttempts === "infinity" ||
+    (typeof maxAttempts === "number" &&
+      Number.isSafeInteger(maxAttempts) &&
+      maxAttempts >= 1);
+  if (!validMaxAttempts) return false;
+  const validDelay = (delay: unknown): boolean =>
+    typeof delay === "number" &&
+    Number.isSafeInteger(delay) &&
+    delay >= 0 &&
+    delay <= MAX_SAFE_INTEGER;
+  if (!validDelay(parsed["baseDelayMs"]) || !validDelay(parsed["maxDelayMs"])) {
+    return false;
+  }
+  const multiplier = parsed["multiplier"];
+  if (
+    typeof multiplier !== "number" ||
+    !Number.isFinite(multiplier) ||
+    multiplier < 1
+  ) {
+    return false;
+  }
+  return typeof parsed["jitter"] === "boolean";
 }
 
 export function validateTags(
@@ -1070,20 +1160,47 @@ export interface RestoreKey {
 }
 
 export type RestoreEntry =
-  | { field: ValueField; value: unknown }
-  | readonly [ValueField, unknown];
+  | {
+      field: ValueField;
+      value: unknown;
+      tags?: Record<string, string> | null | undefined;
+    }
+  | readonly [ValueField, unknown, (Record<string, string> | null | undefined)?];
 
 export function restoreReceipt(
   origin: string,
   entries: Iterable<RestoreEntry>,
+  tags?: Iterable<Record<string, string> | undefined> | Record<string, string>,
 ): Record<string, unknown> {
-  const aliases = new Map<string, { versions: Set<number>; algorithms: Set<string> }>();
+  const aliases = new Map<string, {
+    versions: Set<number>;
+    algorithms: Set<string>;
+    purposes: Set<string>;
+  }>();
   const fields = new Set<string>();
+  const tagSets: Array<Record<string, string> | undefined> = [];
+  if (tags !== undefined && tags !== null) {
+    if (isPlainObject(tags)) {
+      tagSets.push(tags as Record<string, string>);
+    } else {
+      for (const tagSet of tags) tagSets.push(tagSet);
+    }
+  }
   for (const entry of entries) {
-    const tuple = entry as readonly [ValueField, unknown];
-    const record = entry as { field: ValueField; value: unknown };
+    const tuple = entry as readonly [
+      ValueField,
+      unknown,
+      (Record<string, string> | undefined)?,
+    ];
+    const record = entry as {
+      field: ValueField;
+      value: unknown;
+      tags?: Record<string, string> | undefined;
+    };
     const fieldName = Array.isArray(entry) ? tuple[0] : record.field;
     const value = Array.isArray(entry) ? tuple[1] : record.value;
+    const entryTags = Array.isArray(entry) ? tuple[2] : record.tags;
+    if (entryTags !== undefined && entryTags !== null) tagSets.push(entryTags);
     if (fieldName !== "param" && fieldName !== "value") {
       throw invalid("invalid_field", { origin, field: fieldName });
     }
@@ -1100,17 +1217,39 @@ export function restoreReceipt(
       throw invalid("missing_key_alias", { origin, field: fieldName });
     }
     const envelope = parseEnvelope(data, { alias, origin, field: fieldName, promiseId: "" });
-    const bucket = aliases.get(alias) ?? { versions: new Set<number>(), algorithms: new Set<string>() };
+    const bucket = aliases.get(alias) ?? {
+      versions: new Set<number>(),
+      algorithms: new Set<string>(),
+      purposes: new Set<string>(),
+    };
     bucket.versions.add(envelope.v);
     bucket.algorithms.add(envelope.alg);
+    bucket.purposes.add("decrypt");
+    bucket.purposes.add("fingerprint");
     aliases.set(alias, bucket);
     fields.add(fieldName);
+  }
+  for (const tagSet of tagSets) {
+    if (tagSet === undefined || tagSet === null) continue;
+    if (!isPlainObject(tagSet)) {
+      throw invalid("forbidden_clear_metadata", { origin });
+    }
+    const fingerprint = tagSet["workflow:args"];
+    if (fingerprint === undefined) continue;
+    const parsed = parseFingerprintParts(fingerprint, origin);
+    const bucket = aliases.get(parsed.alias) ?? {
+      versions: new Set<number>(),
+      algorithms: new Set<string>(),
+      purposes: new Set<string>(),
+    };
+    bucket.purposes.add("fingerprint");
+    aliases.set(parsed.alias, bucket);
   }
   const requiredKeys: RestoreKey[] = [...aliases.entries()]
     .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
     .map(([alias, bucket]) => ({
       alias,
-      purposes: ["decrypt", "fingerprint"],
+      purposes: [...bucket.purposes].sort(),
       envelopeVersions: [...bucket.versions].sort((a, b) => a - b),
       algorithms: [...bucket.algorithms].sort(),
     }));

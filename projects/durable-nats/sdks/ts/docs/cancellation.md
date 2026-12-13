@@ -38,6 +38,11 @@ that call. Retries never create a second intent. The local in-memory backend
 does not implement cancellation: `Client.local()` raises
 `LocalUnsupportedOperationError` for these operations.
 
+Cancellation and reconciliation are also available in a protected origin.
+The reason code, requester, detail, evidence, worker acknowledgement, and
+reconciliation evidence are clear operator metadata in every origin, so they
+are not sealed as application payloads.
+
 ## Read the outcome
 
 The result contains `cancellation` (also available as `record`) and the root

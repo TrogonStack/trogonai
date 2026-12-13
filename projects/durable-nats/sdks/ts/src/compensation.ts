@@ -7,8 +7,9 @@
  */
 
 import { createHash } from "node:crypto";
-import type { Codec } from "./codec.js";
+import { defaultCodec, isProtectedCodec, type Codec } from "./codec.js";
 import { UnsupportedEnvelope } from "./errors.js";
+import { KEY_ALIAS_HEADER } from "./protection.js";
 import type { Context } from "./context.js";
 import type { RetryPolicy } from "./retry.js";
 import type {
@@ -111,6 +112,71 @@ export function compensationUnknownEvidence(
 ): string | undefined {
   const evidence = value?.headers?.[COMPENSATION_UNKNOWN_EVIDENCE_HEADER];
   return typeof evidence === "string" && evidence !== "" ? evidence : undefined;
+}
+
+/** Build the sealed failure object that marks an unknown compensation action. */
+export function compensationUnknownFailure(
+  message: string,
+  evidence?: string,
+): Record<string, unknown> {
+  const checked = validateCompensationEvidence(evidence);
+  return {
+    name: "CompensationActionUnknownError",
+    message,
+    detail: {
+      compensationOutcome: "unknown",
+      ...(checked !== undefined ? { evidence: checked } : {}),
+    },
+  };
+}
+
+export interface CompensationUnknownMarker {
+  readonly unknown: boolean;
+  readonly evidence?: string;
+}
+
+/** Reads the unknown marker only from an authenticated, decoded failure. */
+export function compensationUnknownFromFailure(
+  value: unknown,
+): CompensationUnknownMarker {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { unknown: false };
+  }
+  const detail = (value as Record<string, unknown>)["detail"];
+  if (typeof detail !== "object" || detail === null || Array.isArray(detail)) {
+    return { unknown: false };
+  }
+  if ((detail as Record<string, unknown>)["compensationOutcome"] !== "unknown") {
+    return { unknown: false };
+  }
+  const evidence = markerEvidence((detail as Record<string, unknown>)["evidence"]);
+  return evidence !== undefined ? { unknown: true, evidence } : { unknown: true };
+}
+
+export function validateCompensationEvidence(
+  evidence: string | undefined,
+): string | undefined {
+  if (evidence === undefined || evidence === "") return undefined;
+  return validateText(
+    "evidence",
+    evidence,
+    COMPENSATION_EVIDENCE_MAX_BYTES,
+    true,
+  );
+}
+
+function markerEvidence(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "") return undefined;
+  try {
+    return validateText(
+      "evidence",
+      value,
+      COMPENSATION_EVIDENCE_MAX_BYTES,
+      true,
+    );
+  } catch {
+    return undefined;
+  }
 }
 
 export interface CompensationFailure {
@@ -669,28 +735,20 @@ export class CompensationNamespace {
     private readonly codec?: Codec,
   ) {}
 
-  private assertWritable(): void {
-    if (this.codec?.protected === true) {
-      throw new UnsupportedEnvelope({
-        reason: "forbidden_clear_metadata",
-        origin: this.codec.origin,
-        field: "value",
-      });
-    }
-  }
-
   async begin(
     id: string,
     options: BeginCompensationOptions,
   ): Promise<CompensationBeginResult> {
-    this.assertWritable();
     const recordVersion =
       options.recordVersion ?? COMPENSATION_RECORD_VERSION;
     if (!Number.isSafeInteger(recordVersion) || recordVersion < 1) {
       throw new RangeError("recordVersion must be a positive safe integer");
     }
     validateCompensationActions(options.actions);
-    const originalFailure = validateFailure(options.originalFailure, "originalFailure");
+    const originalFailure = await this.sealFailure(
+      validateFailure(options.originalFailure, "originalFailure"),
+      id,
+    );
     const data = {
       id,
       pid: validateText("pid", options.pid, 256, false),
@@ -724,7 +782,6 @@ export class CompensationNamespace {
     id: string,
     options: ReportCompensationActionOptions,
   ): Promise<CompensationReadResult> {
-    this.assertWritable();
     validateCompensationActionId(options.actionId);
     if (
       options.outcome !== undefined &&
@@ -759,15 +816,16 @@ export class CompensationNamespace {
           true,
         );
     validateAllowedResolutions(options.allowedResolutions);
+    const failure = options.failure === undefined
+      ? undefined
+      : await this.sealFailure(validateFailure(options.failure, "failure"), id);
     const data = {
       id,
       pid: validateText("pid", options.pid, 256, false),
       version: validateLeaseVersion(options.version),
       actionId: options.actionId,
       ...(options.outcome !== undefined ? { outcome: options.outcome } : {}),
-      ...(options.failure !== undefined
-        ? { failure: validateFailure(options.failure, "failure") }
-        : {}),
+      ...(failure !== undefined ? { failure } : {}),
       ...(evidence !== undefined ? { evidence } : {}),
       ...(externalWaitId !== undefined ? { externalWaitId } : {}),
       ...(waitReason !== undefined ? { waitReason } : {}),
@@ -799,15 +857,18 @@ export class CompensationNamespace {
     id: string,
     options: OpenCompensationInterventionOptions,
   ): Promise<CompensationReadResult> {
-    this.assertWritable();
     validateCompensationActionId(options.actionId);
     validateAllowedResolutions(options.allowedResolutions);
+    const failure = await this.sealFailure(
+      validateFailure(options.failure, "failure"),
+      id,
+    );
     const data = {
       id,
       pid: validateText("pid", options.pid, 256, false),
       version: validateLeaseVersion(options.version),
       actionId: options.actionId,
-      failure: validateFailure(options.failure, "failure"),
+      failure,
       ...(options.evidence !== undefined
         ? {
             evidence: validateText(
@@ -848,7 +909,6 @@ export class CompensationNamespace {
     id: string,
     options: ResolveCompensationOptions,
   ): Promise<CompensationResolutionResult> {
-    this.assertWritable();
     validateCompensationActionId(options.actionId);
     const resolution = validateText(
       "resolution",
@@ -936,6 +996,52 @@ export class CompensationNamespace {
     }
     return mapped;
   }
+
+  private async sealFailure(
+    failure: CompensationFailureInput,
+    runId: string,
+  ): Promise<CompensationFailureInput> {
+    const codec = this.codec;
+    if (codec === undefined || !isProtectedCodec(codec)) return failure;
+    const promiseId = failure.childId ?? runId;
+    if (isSealedValue(failure.value)) {
+      await codec.decodeAsync(failure.value, {
+        promiseId,
+        field: "value",
+        outcome: "rejected",
+      });
+      return failure;
+    }
+    let logical: unknown;
+    if (failure.value.data === undefined || failure.value.data === "") {
+      logical = undefined;
+    } else {
+      try {
+        logical = defaultCodec.decode(failure.value);
+      } catch {
+        throw new UnsupportedEnvelope({
+          reason: "invalid_value",
+          origin: codec.origin,
+          field: "value",
+          promiseId,
+        });
+      }
+    }
+    return {
+      ...failure,
+      value: await codec.encodeFailure(logical, {
+        promiseId,
+        field: "value",
+        errorKind: "application",
+      }),
+    };
+  }
+}
+
+function isSealedValue(value: Value): boolean {
+  return typeof value.headers?.[KEY_ALIAS_HEADER] === "string" &&
+    typeof value.data === "string" &&
+    value.data !== "";
 }
 
 function validateLeaseVersion(version: number): number {
