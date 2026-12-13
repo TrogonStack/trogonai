@@ -8,7 +8,12 @@
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+#[cfg(feature = "payload-protection")]
+use std::sync::Mutex as StdMutex;
 use std::time::Duration;
+
+#[cfg(feature = "payload-protection")]
+use std::collections::HashMap;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use futures::{Stream, StreamExt};
@@ -17,6 +22,8 @@ use sha2::{Digest, Sha256};
 use crate::error::{
     malformed_reply, payload_too_large_from_state_message, ClientError, PayloadLimitKind, Result,
 };
+#[cfg(feature = "payload-protection")]
+use crate::protection::PayloadCodec;
 use crate::wire::{
     RequestEnvelope, RequestHead, ResponseEnvelope, TaskAcquireData, WorkerAnnounceData,
     RETRY_POLICY_MISMATCH_CODE, VERSION,
@@ -490,6 +497,10 @@ pub struct Transport {
     origin: String,
     listener_nonce: String,
     observer: Option<(Arc<AtomicU64>, RequestObserver)>,
+    #[cfg(feature = "payload-protection")]
+    codec: Arc<PayloadCodec>,
+    #[cfg(feature = "payload-protection")]
+    parked_tasks: Arc<StdMutex<HashMap<String, String>>>,
 }
 
 impl Transport {
@@ -499,7 +510,40 @@ impl Transport {
             origin: origin.into(),
             listener_nonce: new_listener_nonce(),
             observer: None,
+            #[cfg(feature = "payload-protection")]
+            codec: Arc::new(PayloadCodec::Clear),
+            #[cfg(feature = "payload-protection")]
+            parked_tasks: Arc::new(StdMutex::new(HashMap::new())),
         }
+    }
+
+    /// Return a transport that uses the configured payload codec.
+    #[cfg(feature = "payload-protection")]
+    pub fn with_codec(
+        network: Arc<dyn Network>,
+        origin: impl Into<String>,
+        codec: PayloadCodec,
+    ) -> Self {
+        Self {
+            network,
+            origin: origin.into(),
+            listener_nonce: new_listener_nonce(),
+            observer: None,
+            codec: Arc::new(codec),
+            parked_tasks: Arc::new(StdMutex::new(HashMap::new())),
+        }
+    }
+
+    /// The payload codec used by this transport.
+    #[cfg(feature = "payload-protection")]
+    pub fn codec(&self) -> &Arc<PayloadCodec> {
+        &self.codec
+    }
+
+    /// Task IDs parked by a protection failure in this process.
+    #[cfg(feature = "payload-protection")]
+    pub fn parked_tasks(&self) -> Arc<StdMutex<HashMap<String, String>>> {
+        self.parked_tasks.clone()
     }
 
     /// Return a transport that reports each request result to `observer`.
@@ -516,6 +560,10 @@ impl Transport {
             origin: self.origin.clone(),
             listener_nonce: self.listener_nonce.clone(),
             observer: Some((generation, observer)),
+            #[cfg(feature = "payload-protection")]
+            codec: self.codec.clone(),
+            #[cfg(feature = "payload-protection")]
+            parked_tasks: self.parked_tasks.clone(),
         }
     }
 

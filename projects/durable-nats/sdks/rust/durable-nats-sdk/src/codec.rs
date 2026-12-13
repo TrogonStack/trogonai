@@ -82,6 +82,25 @@ impl JsonCodec {
     /// Decode a wire `Value` back into a Rust type, applying the encryptor's
     /// decrypt step before JSON deserialization.
     pub fn decode<T: DeserializeOwned>(&self, value: &Value) -> Result<Option<T>> {
+        #[cfg(feature = "payload-protection")]
+        if value
+            .headers
+            .as_ref()
+            .is_some_and(|headers| headers.contains_key(crate::protection::KEY_ALIAS_HEADER))
+        {
+            return Err(ClientError::UnsupportedEnvelope {
+                reason: "protection_not_configured".to_owned(),
+                alias: value
+                    .headers
+                    .as_ref()
+                    .and_then(|headers| headers.get(crate::protection::KEY_ALIAS_HEADER))
+                    .cloned()
+                    .map(Box::new),
+                origin: String::new(),
+                field: None,
+                promise_id: None,
+            });
+        }
         let s = match &value.data {
             Some(s) if s.is_empty() => return Ok(None),
             Some(s) => s,

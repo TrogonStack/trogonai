@@ -202,6 +202,7 @@ existing id-pattern ownership.
 | [docs/outages.md](docs/outages.md) | Outage traffic bounds, diagnostics, caller waits |
 | [docs/errors.md](docs/errors.md) | Error decisions, safe next actions, unrecognized replies |
 | [docs/payload-limits.md](docs/payload-limits.md) | Transport and state payload limits, typed refusal, worker settlement |
+| [docs/payload-protection.md](docs/payload-protection.md) | Protected payload configuration, key rotation, signals, and typed errors |
 | [docs/workflows.md](docs/workflows.md) | Durable workflow patterns: step, sleep, rpc, detached, replay |
 | [docs/determinism.md](docs/determinism.md) | Recorded values, ambient reads, child workflows and replay races |
 | [docs/testing.md](docs/testing.md) | Unit testing with `LocalNetwork` and `MockClock` |

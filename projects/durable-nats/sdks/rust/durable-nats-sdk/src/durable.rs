@@ -121,6 +121,11 @@ pub const RUN_TAG: &str = "workflow:run";
 pub struct ArgsDigest(String);
 
 impl ArgsDigest {
+    #[cfg(feature = "payload-protection")]
+    pub(crate) fn from_string(value: String) -> Self {
+        Self(value)
+    }
+
     pub fn of(args: &[Value]) -> Result<Self> {
         use sha2::{Digest, Sha256};
         let canonical = serde_json::to_vec(&serde_json::to_value(args)?)?;

@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{ClientError, Result};
 use crate::network::Transport;
+#[cfg(feature = "payload-protection")]
+use crate::protection::{Field, SignalIdentity};
 use crate::wire::Value;
 
 /// Engine capability that advertises the durable signal inbox.
@@ -68,13 +70,20 @@ pub struct SignalDelivery {
     pub payload: Value,
 }
 
+#[derive(Debug, Clone)]
+enum SignalPayload {
+    Empty,
+    Wire(Value),
+    Logical(serde_json::Value),
+}
+
 /// Options for [`SignalClient::send`].
 #[derive(Debug, Clone)]
 pub struct SignalSendOptions {
     inbox: String,
     signal: String,
     message_id: String,
-    payload: Value,
+    payload: SignalPayload,
     timeout_at: Option<i64>,
     generation: Option<u64>,
     inbox_capacity: Option<u64>,
@@ -91,7 +100,7 @@ impl SignalSendOptions {
             inbox: inbox.into(),
             signal: signal.into(),
             message_id: message_id.into(),
-            payload: Value::default(),
+            payload: SignalPayload::Empty,
             timeout_at: None,
             generation: None,
             inbox_capacity: None,
@@ -101,8 +110,20 @@ impl SignalSendOptions {
 
     /// Payload stored with the message. Defaults to an empty value.
     pub fn payload(mut self, payload: Value) -> Self {
-        self.payload = payload;
+        self.payload = SignalPayload::Wire(payload);
         self
+    }
+
+    /// Logical payload encoded by the configured codec.
+    pub fn payload_json(mut self, payload: serde_json::Value) -> Self {
+        self.payload = SignalPayload::Logical(payload);
+        self
+    }
+
+    /// Serialize a logical payload for the configured codec.
+    pub fn payload_value<T: serde::Serialize>(mut self, payload: T) -> Result<Self> {
+        self.payload = SignalPayload::Logical(serde_json::to_value(payload)?);
+        Ok(self)
     }
 
     /// Absolute epoch-millisecond deadline for the message.
@@ -339,11 +360,19 @@ impl SignalClient {
     /// receipt with `duplicate = true`. The same identity with a different
     /// payload returns a `conflict` error carrying the original receipt.
     pub async fn send(&self, opts: SignalSendOptions) -> Result<SignalSendOutcome> {
+        #[cfg(feature = "payload-protection")]
+        let payload = self.encode_payload(&opts)?;
+        #[cfg(not(feature = "payload-protection"))]
+        let payload = match opts.payload {
+            SignalPayload::Empty => Value::default(),
+            SignalPayload::Wire(value) => value,
+            SignalPayload::Logical(value) => crate::codec::encode(&value)?,
+        };
         let data = SignalSendData {
             inbox: opts.inbox,
             signal: opts.signal,
             message_id: opts.message_id,
-            payload: opts.payload,
+            payload,
             timeout_at: opts.timeout_at,
             generation: opts.generation,
             inbox_capacity: opts.inbox_capacity,
@@ -372,7 +401,10 @@ impl SignalClient {
             wait: opts.wait,
         };
         let resp = self.transport.send("signal.receive", &data).await?;
-        decode(resp.data, "signal.receive")
+        let outcome: SignalReceiveOutcome = decode(resp.data, "signal.receive")?;
+        #[cfg(feature = "payload-protection")]
+        let outcome = self.decode_payload(outcome)?;
+        Ok(outcome)
     }
 
     /// Activate or confirm the generation bound to a workflow task.
@@ -418,6 +450,64 @@ impl SignalClient {
         };
         let resp = self.transport.send("signal.close", &data).await?;
         decode(resp.data, "signal.close")
+    }
+
+    #[cfg(feature = "payload-protection")]
+    fn encode_payload(&self, opts: &SignalSendOptions) -> Result<Value> {
+        let codec = self.transport.codec();
+        let Some(protected) = codec.protected() else {
+            return Ok(match &opts.payload {
+                SignalPayload::Empty => Value::default(),
+                SignalPayload::Wire(value) => value.clone(),
+                SignalPayload::Logical(value) => crate::codec::encode(value)?,
+            });
+        };
+        let identity = SignalIdentity::new(&opts.inbox, &opts.signal, &opts.message_id);
+        let logical = match &opts.payload {
+            SignalPayload::Empty => serde_json::json!({}),
+            SignalPayload::Logical(value) => value.clone(),
+            SignalPayload::Wire(_) => {
+                return Err(ClientError::UnsupportedEnvelope {
+                    reason: "invalid_value".to_owned(),
+                    alias: None,
+                    origin: protected.origin().to_owned(),
+                    field: Some(Field::Signal.as_str().to_owned()),
+                    promise_id: Some(Box::new(identity.error_id())),
+                })
+            }
+        };
+        protected.seal_logical(
+            &logical,
+            &identity.error_id(),
+            Field::Signal,
+            None,
+            Some(&identity),
+            None,
+        )
+    }
+
+    #[cfg(feature = "payload-protection")]
+    fn decode_payload(&self, mut outcome: SignalReceiveOutcome) -> Result<SignalReceiveOutcome> {
+        let codec = self.transport.codec();
+        let Some(protected) = codec.protected() else {
+            return Ok(outcome);
+        };
+        if let Some(message) = outcome.message.as_mut() {
+            let identity = SignalIdentity::new(
+                &message.receipt.inbox,
+                &message.receipt.signal,
+                &message.receipt.message_id,
+            );
+            let logical = protected.decode_wire(
+                &message.payload,
+                &identity.error_id(),
+                Field::Signal,
+                None,
+                Some(&identity),
+            )?;
+            message.payload = crate::codec::encode(&logical)?;
+        }
+        Ok(outcome)
     }
 }
 
