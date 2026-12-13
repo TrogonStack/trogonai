@@ -411,9 +411,8 @@ fn encode_steering_pending_wraps_the_pending_answer() {
 }
 
 #[test]
-fn fresh_managed_child_state_marks_a_subagent_child_and_work_id() {
+fn fresh_managed_child_state_marks_a_subagent_child_without_a_work_id() {
     let child = SessionId::new("01J00000000000000000000004").expect("child");
-    let work = WorkId::new("op-1").expect("work");
     let defaults = Defaults {
         service_tier: trogonai_harness_types::service_tier::ServiceTierPreference::Off,
         provider: trogonai_harness_types::ProviderId::Gateway,
@@ -425,12 +424,12 @@ fn fresh_managed_child_state_marks_a_subagent_child_and_work_id() {
     let state = fresh_managed_child_state(
         child.clone(),
         WorkspaceRoot::new("/work").expect("root"),
-        work.clone(),
         &defaults,
         UnixMillis::new(42),
     );
     assert_eq!(state.id, child);
-    assert_eq!(state.last_subagent_work_id, Some(work));
+    // A reopen rebuilds the work id from history turns, so a fresh child has none to keep.
+    assert_eq!(state.last_subagent_work_id, None);
     assert!(state.subagent_child);
     assert_eq!(state.created_at.as_millis(), 42);
     assert_eq!(state.preferences.model.as_str(), "rust-parent-model");
@@ -969,7 +968,6 @@ fn an_explicit_process_off_is_inherited_by_managed_children() {
         let child = fresh_managed_child_state(
             SessionId::new("child-tier").unwrap(),
             WorkspaceRoot::new("/work").unwrap(),
-            WorkId::new("tier-work").unwrap(),
             &defaults,
             UnixMillis::new(42),
         );

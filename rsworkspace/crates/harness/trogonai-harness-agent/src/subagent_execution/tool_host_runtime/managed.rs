@@ -516,7 +516,7 @@ impl ManagedExecutionPersistence for NativeManagedExecutionPersistence<'_> {
         let ManagedChildStart {
             root_id,
             child_id,
-            work_id,
+            work_id: _,
             defaults,
             timestamp_ms,
             request: _,
@@ -527,13 +527,7 @@ impl ManagedExecutionPersistence for NativeManagedExecutionPersistence<'_> {
             None => self.sessions.workspace_root().clone(),
             Some(worktree) => worktree.workspace_root().ok_or(ManagedRuntimeError::StateUnavailable)?,
         };
-        let state = fresh_managed_child_state(
-            child_id.clone(),
-            workspace_root,
-            WorkId::new(work_id.to_owned()).map_err(|_| ManagedRuntimeError::StateUnavailable)?,
-            defaults,
-            timestamp_ms,
-        );
+        let state = fresh_managed_child_state(child_id.clone(), workspace_root, defaults, timestamp_ms);
         match start_child_session(self.sessions, state, &self.start.options, host).await {
             Ok(mut writable) => writable.log_mut().park(),
             Err(StartError::Start(trogonai_harness_session::writable::SessionStartError::AlreadyExists)) => {}
