@@ -1448,11 +1448,7 @@ fn acp_run_with_mcp(profile: &Profile, session: &mut String, mcp_servers: &Value
 
 /// The blocks of `system`, without the breakpoint that marks the last one.
 fn unmarked(system: &Value) -> Vec<Value> {
-    let mut blocks = system.as_array().unwrap().clone();
-    for block in &mut blocks {
-        block.as_object_mut().unwrap().remove("cache_control");
-    }
-    blocks
+    without_breakpoints(system).as_array().unwrap().clone()
 }
 
 /// Every content block of a request's messages, with the role it was sent
@@ -1495,6 +1491,41 @@ fn assert_prefix_kept(earlier: &Value, later: &Value, label: &str) {
         })
         .count();
     assert!(positions < 20, "{label} adds {positions} positions");
+}
+
+/// `value` without its `cache_control` markers, at any depth: moving a
+/// breakpoint edits nothing the API checks.
+fn without_breakpoints(value: &Value) -> Value {
+    match value {
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .filter(|(name, _)| *name != "cache_control")
+                .map(|(name, field)| (name.clone(), without_breakpoints(field)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(without_breakpoints).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Asserts `later` resends everything `earlier` sent, unchanged, once both
+/// are [`without_breakpoints`]: the same
+/// system blocks, the same tools, and every earlier message byte for byte,
+/// with new messages only after them. This is the rule a thinking block is
+/// checked against on models that bind it to its prefix: a block stays
+/// valid only while nothing sent before it changes. It is stricter than
+/// [`assert_prefix_kept`], which lets a new block join an earlier message.
+fn assert_appended(earlier: &Value, later: &Value, label: &str) {
+    for field in ["system", "tools"] {
+        assert_eq!(earlier[field], later[field], "{label} changed `{field}`");
+    }
+    let (sent, resent) = (
+        earlier["messages"].as_array().unwrap(),
+        later["messages"].as_array().unwrap(),
+    );
+    assert!(resent.len() >= sent.len(), "{label} dropped an already-sent message");
+    assert_eq!(sent[..], resent[..sent.len()], "{label} edited an already-sent message");
 }
 
 #[test]
@@ -1610,4 +1641,39 @@ fn a_session_loaded_again_with_its_mcp_server_keeps_its_cached_prefix() {
         );
     }
     assert_prefix_kept(&requests[1], &requests[2], "the resumed turn");
+}
+
+/// Two consecutive requests of one conversation, across tool rounds, plain
+/// follow-ups and a restart: each resends what the one before it sent, byte
+/// for byte, so the cache and every replayed thinking block stay valid.
+#[test]
+fn each_request_resends_everything_the_one_before_it_sent_unchanged() {
+    let server = Messages::start();
+    let profile = cached_profile(&server);
+    let mut session = String::new();
+    acp_run(
+        &profile,
+        &mut session,
+        &[
+            "What does flag.txt say?",
+            "And what did you read it with?",
+            "Thanks. Is it still on?",
+        ],
+    );
+    acp_run(&profile, &mut session, &["After the restart, is it still on?"]);
+
+    let requests = posts(&server);
+    assert_eq!(
+        5,
+        requests.len(),
+        "a tool turn, two follow-ups, one turn after the restart"
+    );
+    assert!(
+        requests[1]["messages"].to_string().contains("loopback-signature"),
+        "the tool round must send its thinking back"
+    );
+    let requests: Vec<Value> = requests.iter().map(without_breakpoints).collect();
+    for (index, pair) in requests.windows(2).enumerate() {
+        assert_appended(&pair[0], &pair[1], &format!("request {}", index + 1));
+    }
 }

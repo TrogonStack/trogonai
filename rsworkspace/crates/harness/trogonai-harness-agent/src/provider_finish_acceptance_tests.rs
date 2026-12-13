@@ -594,7 +594,7 @@ fn run_offering_tools(rig: &Rig, config: &RuntimeConfig, provider: &Arc<Finishin
 const WRAP_UP_SUMMARY: &str = "Read two files; the third is still unread.";
 
 #[test]
-fn a_wrapping_up_turn_spends_its_last_step_summarizing_without_tools_and_completes() {
+fn a_wrapping_up_turn_spends_its_last_step_summarizing_without_calling_tools_and_completes() {
     let rig = Rig::new();
     let mut config = a_config();
     config.steps =
@@ -611,8 +611,7 @@ fn a_wrapping_up_turn_spends_its_last_step_summarizing_without_tools_and_complet
     assert_eq!(requests.len(), 3, "the wrap-up is one of the budget's steps");
     assert!(!requests[1].tools.is_empty());
     assert!(!told_to_wrap_up(&requests[1]));
-    assert!(requests[2].tools.is_empty());
-    assert!(requests[2].selected_dynamic.is_empty());
+    assert_eq!(requests[2].tools, requests[1].tools, "the cached tool list stays");
     assert_eq!(
         requests[2].tool_choice,
         trogonai_harness_contracts::provider::ToolChoice::None
@@ -666,7 +665,7 @@ fn a_turn_with_a_step_limit_is_told_it_before_the_wrap_up() {
 }
 
 #[test]
-fn a_subagent_whose_report_is_due_summarizes_without_tools_and_completes() {
+fn a_subagent_whose_report_is_due_summarizes_without_calling_tools_and_completes() {
     let rig = Rig::new();
     let mut config = a_config();
     config.run_clock = Some(report_already_due());
@@ -680,7 +679,11 @@ fn a_subagent_whose_report_is_due_summarizes_without_tools_and_completes() {
     let requests = provider.requests.lock().unwrap();
     assert_eq!(requests.len(), 2, "the step after the first is the report");
     assert!(!requests[0].tools.is_empty());
-    assert!(requests[1].tools.is_empty());
+    assert_eq!(requests[1].tools, requests[0].tools, "the cached tool list stays");
+    assert_eq!(
+        requests[1].tool_choice,
+        trogonai_harness_contracts::provider::ToolChoice::None
+    );
     assert!(told(&requests[1], crate::runtime_config::REPORT_DUE_WRAP_UP_GUIDANCE));
     let time_notes = |request: &ProviderRequest| {
         request
@@ -826,7 +829,11 @@ fn a_subagent_whose_due_report_comes_back_empty_is_asked_for_it_once_more() {
 
     let requests = provider.requests.lock().unwrap();
     assert_eq!(requests.len(), 3, "one more ask after the empty report");
-    assert!(requests[2].tools.is_empty());
+    assert_eq!(requests[2].tools, requests[0].tools, "the cached tool list stays");
+    assert_eq!(
+        requests[2].tool_choice,
+        trogonai_harness_contracts::provider::ToolChoice::None
+    );
     assert!(told(&requests[2], crate::constants::REPORT_DUE_SILENT_RETRY));
     assert!(told(&requests[2], crate::runtime_config::REPORT_DUE_WRAP_UP_GUIDANCE));
     assert!(

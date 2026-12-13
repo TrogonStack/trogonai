@@ -116,7 +116,7 @@ pub enum StepLimitPolicy {
     /// the end of it fails with the budget's notice.
     #[default]
     Fail,
-    /// The last step offers no tools and asks the model for a summary, and the
+    /// The last step lets the model call no tool and asks it for a summary, and the
     /// turn completes on that summary, marked as cut short. The step is one of
     /// the budget's, not one beyond it.
     WrapUp,
@@ -327,21 +327,6 @@ impl RuntimeConfig {
         self.workspace_root
             .as_ref()
             .map_or_else(|| Path::new(""), WorkspaceRoot::as_path)
-    }
-
-    /// The tool schemas one request advertises.
-    ///
-    /// A request that withholds tools, such as the turn's final answer to a
-    /// permission prompt, advertises nothing, because letting the model call a
-    /// tool while it is answering a question about a tool call is how a refusal
-    /// gets worked around.
-    #[must_use]
-    pub fn advertised_tools_json(&self, withholds_tools: bool) -> &str {
-        if withholds_tools {
-            "[]"
-        } else {
-            &self.advertised_tools_json
-        }
     }
 }
 

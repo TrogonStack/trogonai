@@ -24,7 +24,7 @@ pub use crate::constants::{PERMISSION_RECOVERY_FALLBACK, PERMISSION_RECOVERY_FIN
 pub enum PermissionRecoveryPlan {
     /// Recovery has not been exhausted; the model may keep trying tools.
     ContinueWithTools,
-    /// Let the model answer once more, without tools.
+    /// Let the model answer once more, without calling tools.
     FinalModelResponse,
     /// There is no step left to answer with, so the turn answers itself.
     LocalFallback,
