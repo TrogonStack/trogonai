@@ -52,6 +52,10 @@ mod target_tests;
 #[path = "workspace_files_identity_tests.rs"]
 mod identity_tests;
 
+#[cfg(test)]
+#[path = "workspace_files_overlap_tests.rs"]
+mod overlap_tests;
+
 /// Generated guest contract for the workspace mutation role.
 #[allow(missing_docs)]
 pub mod bindings;
@@ -519,6 +523,107 @@ impl PreparedOpen {
         );
         let metadata = metadata_for_opened_async(file.as_ref()).await?;
         Ok((file, metadata))
+    }
+}
+
+/// A stat or a listing admitted against the store, walked without it, so
+/// calls sharing the tool-roles thread overlap while one waits on the
+/// filesystem.
+struct PreparedLookup {
+    workspace_id: String,
+    relative_path: String,
+    source: OpenSource,
+    components: Vec<String>,
+    snapshot_limit: DirectoryEntryLimit,
+    page_entries: usize,
+}
+
+impl PreparedLookup {
+    async fn stat(&self) -> Result<WorkspaceMetadata, WorkspaceFileError> {
+        let root = match &self.source {
+            OpenSource::Held(file) => return metadata_for_opened_async(file.as_ref()).await,
+            OpenSource::Root(root) => root.as_ref(),
+        };
+        let Some((name, parents)) = self.components.split_last() else {
+            return Ok(complete_directory_snapshot_async(root, self.snapshot_limit)
+                .await?
+                .metadata);
+        };
+        let parent = walk_directories(root, parents).await?;
+        metadata_for_child_async(parent.as_ref(), name, self.snapshot_limit).await
+    }
+
+    async fn directory(&self) -> Result<Box<dyn Directory>, WorkspaceFileError> {
+        match &self.source {
+            // A file target's one name is a file, not a directory to list.
+            OpenSource::Held(_) => Err(WorkspaceFileError::WrongKind),
+            OpenSource::Root(root) => walk_directories(root.as_ref(), &self.components).await,
+        }
+    }
+
+    async fn page(&self, cursor: Option<&str>, max_entries: u32) -> Result<DirectoryPage, WorkspaceFileError> {
+        let directory = self.directory().await?;
+        let before = complete_directory_snapshot_async(directory.as_ref(), self.snapshot_limit).await?;
+        let offset = decode_cursor(
+            cursor,
+            &self.workspace_id,
+            &self.relative_path,
+            &before.metadata.revision,
+        )?;
+        let limit = usize::try_from(max_entries)
+            .unwrap_or(usize::MAX)
+            .min(self.page_entries);
+        let mut entries = Vec::new();
+        for child in before.entries.iter().skip(offset).take(limit) {
+            entries.push(WorkspaceEntry {
+                name: child.name.clone(),
+                metadata: metadata_for_child_async(directory.as_ref(), &child.name, self.snapshot_limit).await?,
+            });
+        }
+        let after = complete_directory_snapshot_async(directory.as_ref(), self.snapshot_limit)
+            .await?
+            .metadata;
+        if after.revision != before.metadata.revision {
+            return Err(WorkspaceFileError::Conflict);
+        }
+        let consumed = offset + entries.len();
+        let truncated = consumed < before.entries.len();
+        Ok(DirectoryPage {
+            entries,
+            next: truncated.then(|| {
+                encode_cursor(
+                    &self.workspace_id,
+                    &self.relative_path,
+                    &before.metadata.revision,
+                    consumed,
+                )
+            }),
+            truncated,
+        })
+    }
+
+    async fn entries(&self, max_entries: u32) -> Result<NamedEntries, WorkspaceFileError> {
+        let directory = self.directory().await?;
+        let wanted = usize::try_from(max_entries)
+            .unwrap_or(usize::MAX)
+            .min(self.page_entries);
+        // A read of no names still has to learn whether there were any.
+        let limit =
+            DirectoryEntryLimit::new(std::num::NonZeroUsize::new(wanted).unwrap_or(std::num::NonZeroUsize::MIN));
+        let batch = directory.children_bounded(limit).await.map_err(map_fs)?;
+        let complete = batch.coverage() == DirectoryCoverage::Complete;
+        let mut entries: Vec<NamedEntry> = batch
+            .into_entries()
+            .into_iter()
+            .map(|child| NamedEntry {
+                name: child.name,
+                kind: child.kind,
+            })
+            .collect();
+        let truncated = !complete || entries.len() > wanted;
+        entries.truncate(wanted);
+        entries.sort_by(|left, right| left.name.cmp(&right.name));
+        Ok(NamedEntries { entries, truncated })
     }
 }
 
@@ -1118,16 +1223,7 @@ impl WorkspaceFiles {
     ) -> Result<Resource<OpenedFile>, WorkspaceFileError> {
         // What was opened must still be what the id admits: the same root, or
         // the same held file.
-        let still_admitted = match &prepared.source {
-            OpenSource::Root(root) => self
-                .roots
-                .get(&prepared.workspace_id)
-                .is_some_and(|current| Arc::ptr_eq(current, root)),
-            OpenSource::Held(held) => self
-                .held_file(&prepared.workspace_id, &prepared.components)
-                .is_some_and(|current| Arc::ptr_eq(&current, held)),
-        };
-        if !still_admitted {
+        if !self.still_admitted(&prepared.workspace_id, &prepared.source, &prepared.components) {
             return Err(WorkspaceFileError::PermissionDenied);
         }
         self.register_opened(file, revision)
@@ -1201,15 +1297,7 @@ impl WorkspaceFiles {
 
     /// Returns current metadata for an admitted path.
     pub fn stat(&self, workspace_id: &str, relative_path: &str) -> Result<WorkspaceMetadata, WorkspaceFileError> {
-        let components = self.components(workspace_id, relative_path)?;
-        if let Some(file) = self.held_file(workspace_id, &components) {
-            return metadata_for_opened(file.as_ref());
-        }
-        if components.is_empty() {
-            return self.metadata_for_directory(self.root(workspace_id)?);
-        }
-        let (parent, name) = self.resolve_parent_components(workspace_id, &components)?;
-        self.metadata_for_child(parent.as_ref(), &name)
+        block_on(self.prepare_lookup(workspace_id, relative_path)?.stat())
     }
 
     /// Lists one bounded, revision-bound directory page.
@@ -1220,33 +1308,10 @@ impl WorkspaceFiles {
         cursor: Option<&str>,
         max_entries: u32,
     ) -> Result<DirectoryPage, WorkspaceFileError> {
-        // A page proves a revision for every child by opening it, which a
-        // target grant, naming one directory and no child, does not carry.
-        self.whole_root(workspace_id)?;
-        let directory = self.resolve_directory(workspace_id, relative_path)?;
-        let before = self.complete_directory_snapshot(directory.as_ref())?;
-        let offset = decode_cursor(cursor, workspace_id, relative_path, &before.metadata.revision)?;
-        let limit = usize::try_from(max_entries)
-            .unwrap_or(usize::MAX)
-            .min(self.limits.directory_entries);
-        let mut entries = Vec::new();
-        for child in before.entries.iter().skip(offset).take(limit) {
-            entries.push(WorkspaceEntry {
-                name: child.name.clone(),
-                metadata: self.metadata_for_child(directory.as_ref(), &child.name)?,
-            });
-        }
-        let after = self.metadata_for_directory(directory.as_ref())?;
-        if after.revision != before.metadata.revision {
-            return Err(WorkspaceFileError::Conflict);
-        }
-        let consumed = offset + entries.len();
-        let truncated = consumed < before.entries.len();
-        Ok(DirectoryPage {
-            entries,
-            next: truncated.then(|| encode_cursor(workspace_id, relative_path, &before.metadata.revision, consumed)),
-            truncated,
-        })
+        block_on(
+            self.prepare_page(workspace_id, relative_path)?
+                .page(cursor, max_entries),
+        )
     }
 
     /// Names one directory level and the kind of each entry, reading only
@@ -1263,27 +1328,61 @@ impl WorkspaceFiles {
         relative_path: &str,
         max_entries: u32,
     ) -> Result<NamedEntries, WorkspaceFileError> {
-        let directory = self.resolve_directory(workspace_id, relative_path)?;
-        let wanted = usize::try_from(max_entries)
-            .unwrap_or(usize::MAX)
-            .min(self.limits.directory_entries);
-        // A read of no names still has to learn whether there were any.
-        let limit =
-            DirectoryEntryLimit::new(std::num::NonZeroUsize::new(wanted).unwrap_or(std::num::NonZeroUsize::MIN));
-        let batch = block_on(directory.children_bounded(limit)).map_err(map_fs)?;
-        let complete = batch.coverage() == DirectoryCoverage::Complete;
-        let mut entries: Vec<NamedEntry> = batch
-            .into_entries()
-            .into_iter()
-            .map(|child| NamedEntry {
-                name: child.name,
-                kind: child.kind,
-            })
-            .collect();
-        let truncated = !complete || entries.len() > wanted;
-        entries.truncate(wanted);
-        entries.sort_by(|left, right| left.name.cmp(&right.name));
-        Ok(NamedEntries { entries, truncated })
+        block_on(self.prepare_lookup(workspace_id, relative_path)?.entries(max_entries))
+    }
+
+    /// What a stat or a listing of `relative_path` reaches, taken from the
+    /// store so the filesystem is then walked without holding it.
+    fn prepare_lookup(&self, workspace_id: &str, relative_path: &str) -> Result<PreparedLookup, WorkspaceFileError> {
+        let components = self.components(workspace_id, relative_path)?;
+        let source = match self.held_file(workspace_id, &components) {
+            Some(file) => OpenSource::Held(file),
+            None => OpenSource::Root(Arc::clone(
+                self.roots
+                    .get(workspace_id)
+                    .ok_or(WorkspaceFileError::PermissionDenied)?,
+            )),
+        };
+        Ok(PreparedLookup {
+            workspace_id: workspace_id.to_owned(),
+            relative_path: relative_path.to_owned(),
+            source,
+            components,
+            snapshot_limit: self.directory_snapshot_limit,
+            page_entries: self.limits.directory_entries,
+        })
+    }
+
+    /// [`Self::prepare_lookup`] for a revision-bound page, which a target
+    /// grant does not carry: a page proves a revision for every child by
+    /// opening it, and a grant names one directory and no child.
+    fn prepare_page(&self, workspace_id: &str, relative_path: &str) -> Result<PreparedLookup, WorkspaceFileError> {
+        self.whole_root(workspace_id)?;
+        self.prepare_lookup(workspace_id, relative_path)
+    }
+
+    /// Whether `source` is still what `workspace_id` admits at `components`:
+    /// the same root, or the same held file.
+    fn still_admitted(&self, workspace_id: &str, source: &OpenSource, components: &[String]) -> bool {
+        match source {
+            OpenSource::Root(root) => self
+                .roots
+                .get(workspace_id)
+                .is_some_and(|current| Arc::ptr_eq(current, root)),
+            OpenSource::Held(held) => self
+                .held_file(workspace_id, components)
+                .is_some_and(|current| Arc::ptr_eq(&current, held)),
+        }
+    }
+
+    /// Refuses an answer read through a lookup whose root or held file was
+    /// replaced while it walked.
+    fn finish_lookup<R>(&self, prepared: &PreparedLookup, answer: R) -> Result<R, WorkspaceFileError> {
+        if self.still_admitted(&prepared.workspace_id, &prepared.source, &prepared.components) {
+            Ok(answer)
+        } else {
+            Err(WorkspaceFileError::PermissionDenied)
+        }
     }
 
     /// Prepares a mutation without changing the filesystem.
@@ -1475,22 +1574,6 @@ impl WorkspaceFiles {
         })
     }
 
-    fn resolve_directory(&self, workspace_id: &str, relative: &str) -> Result<Box<dyn Directory>, WorkspaceFileError> {
-        let components = self.components(workspace_id, relative)?;
-        // A file target's one name is a file, not a directory to list.
-        if self.held_file(workspace_id, &components).is_some() {
-            return Err(WorkspaceFileError::WrongKind);
-        }
-        let mut directory = block_on(self.root(workspace_id)?.duplicate()).map_err(map_fs)?;
-        for name in components {
-            directory = match block_on(directory.open_child(&name)).map_err(map_fs)? {
-                Child::Directory(directory) => directory,
-                Child::SymLink => return Err(WorkspaceFileError::EscapedRoot),
-            };
-        }
-        Ok(directory)
-    }
-
     fn resolve_parent(
         &self,
         workspace_id: &str,
@@ -1506,83 +1589,12 @@ impl WorkspaceFiles {
         components: &[String],
     ) -> Result<(Box<dyn Directory>, String), WorkspaceFileError> {
         let (name, parents) = components.split_last().ok_or(WorkspaceFileError::WrongKind)?;
-        let mut directory = block_on(self.root(workspace_id)?.duplicate()).map_err(map_fs)?;
-        for parent in parents {
-            directory = match block_on(directory.open_child(parent)).map_err(map_fs)? {
-                Child::Directory(directory) => directory,
-                Child::SymLink => return Err(WorkspaceFileError::EscapedRoot),
-            };
-        }
+        let directory = block_on(walk_directories(self.root(workspace_id)?, parents))?;
         Ok((directory, name.clone()))
     }
 
     fn metadata_for_child(&self, parent: &dyn Directory, name: &str) -> Result<WorkspaceMetadata, WorkspaceFileError> {
-        let state = block_on(parent.child_state(name)).map_err(map_fs)?;
-        match state.identity.kind {
-            FileKind::File => {
-                let file = block_on(parent.open_read_only_regular(Path::new(name), FinalSymlinkPolicy::NoFollow))
-                    .map_err(map_fs)?;
-                let metadata = metadata_for_opened(file.as_ref())?;
-                (metadata.revision.identity == state.identity)
-                    .then_some(metadata)
-                    .ok_or(WorkspaceFileError::Conflict)
-            }
-            FileKind::Directory => match block_on(parent.open_child(name)).map_err(map_fs)? {
-                Child::Directory(directory) => {
-                    let metadata = self.metadata_for_directory(directory.as_ref())?;
-                    (metadata.revision.identity == state.identity)
-                        .then_some(metadata)
-                        .ok_or(WorkspaceFileError::Conflict)
-                }
-                Child::SymLink => Err(WorkspaceFileError::Conflict),
-            },
-            kind => Ok(WorkspaceMetadata {
-                kind,
-                len: state.size,
-                modified_unix_millis: None,
-                revision: WorkspaceRevision {
-                    identity: state.identity,
-                    content: ContentHash::of(&[]),
-                },
-            }),
-        }
-    }
-
-    fn metadata_for_directory(&self, directory: &dyn Directory) -> Result<WorkspaceMetadata, WorkspaceFileError> {
-        Ok(self.complete_directory_snapshot(directory)?.metadata)
-    }
-
-    fn complete_directory_snapshot(
-        &self,
-        directory: &dyn Directory,
-    ) -> Result<CompleteDirectorySnapshot, WorkspaceFileError> {
-        let identity = block_on(directory.identity()).map_err(map_fs)?;
-        let batch = block_on(directory.children_bounded(self.directory_snapshot_limit)).map_err(map_fs)?;
-        if batch.coverage() != DirectoryCoverage::Complete
-            || batch.raw_entries() > self.directory_snapshot_limit.get()
-            || batch.entries().len() > batch.raw_entries()
-        {
-            return Err(WorkspaceFileError::LimitExceeded);
-        }
-        let mut entries = batch.into_entries();
-        entries.sort_by(|left, right| left.name.cmp(&right.name));
-        let mut hasher = ContentHasher::new();
-        for entry in &entries {
-            hasher.update(entry.name.as_bytes());
-            hasher.update(&[0, kind_byte(entry.kind)]);
-        }
-        Ok(CompleteDirectorySnapshot {
-            entries,
-            metadata: WorkspaceMetadata {
-                kind: FileKind::Directory,
-                len: 0,
-                modified_unix_millis: None,
-                revision: WorkspaceRevision {
-                    identity,
-                    content: hasher.finish(),
-                },
-            },
-        })
+        block_on(metadata_for_child_async(parent, name, self.directory_snapshot_limit))
     }
 
     fn resolved_target(&self, target: MutationTarget) -> Result<ResolvedTarget, WorkspaceFileError> {
@@ -1903,44 +1915,51 @@ impl<T: Send> wit_read::HostWithStore<T> for WorkspaceFileData {
     fn stat(
         accessor: &Accessor<T, Self>,
         path: wit_types::WorkspacePath,
-    ) -> Ready<Result<wit_read::Metadata, wit_types::WorkspaceError>> {
-        ready(with_files(accessor, |files| {
-            files
-                .stat(&path.workspace_id, &path.relative_path)
-                .map(metadata_to_wit)
-                .map_err(error_to_wit)
-        }))
+    ) -> impl Future<Output = Result<wit_read::Metadata, wit_types::WorkspaceError>> + Send {
+        let prepared = with_files(accessor, |files| {
+            files.prepare_lookup(&path.workspace_id, &path.relative_path)
+        });
+        async move {
+            let prepared = prepared.map_err(error_to_wit)?;
+            let metadata = prepared.stat().await.map_err(error_to_wit)?;
+            let metadata = with_files(accessor, |files| files.finish_lookup(&prepared, metadata));
+            metadata.map(metadata_to_wit).map_err(error_to_wit)
+        }
     }
 
     fn directory(
         accessor: &Accessor<T, Self>,
         path: wit_types::WorkspacePath,
         page: wit_types::PageRequest,
-    ) -> Ready<Result<wit_read::DirectoryPage, wit_types::WorkspaceError>> {
-        ready(with_files(accessor, |files| {
-            files
-                .directory(
-                    &path.workspace_id,
-                    &path.relative_path,
-                    page.cursor.as_deref(),
-                    page.max_entries,
-                )
-                .map(directory_to_wit)
-                .map_err(error_to_wit)
-        }))
+    ) -> impl Future<Output = Result<wit_read::DirectoryPage, wit_types::WorkspaceError>> + Send {
+        let prepared = with_files(accessor, |files| {
+            files.prepare_page(&path.workspace_id, &path.relative_path)
+        });
+        async move {
+            let prepared = prepared.map_err(error_to_wit)?;
+            let listed = prepared
+                .page(page.cursor.as_deref(), page.max_entries)
+                .await
+                .map_err(error_to_wit)?;
+            let listed = with_files(accessor, |files| files.finish_lookup(&prepared, listed));
+            listed.map(directory_to_wit).map_err(error_to_wit)
+        }
     }
 
     fn entries(
         accessor: &Accessor<T, Self>,
         path: wit_types::WorkspacePath,
         max_entries: u32,
-    ) -> Ready<Result<wit_read::NamedEntries, wit_types::WorkspaceError>> {
-        ready(with_files(accessor, |files| {
-            files
-                .entries(&path.workspace_id, &path.relative_path, max_entries)
-                .map(named_entries_to_wit)
-                .map_err(error_to_wit)
-        }))
+    ) -> impl Future<Output = Result<wit_read::NamedEntries, wit_types::WorkspaceError>> + Send {
+        let prepared = with_files(accessor, |files| {
+            files.prepare_lookup(&path.workspace_id, &path.relative_path)
+        });
+        async move {
+            let prepared = prepared.map_err(error_to_wit)?;
+            let named = prepared.entries(max_entries).await.map_err(error_to_wit)?;
+            let named = with_files(accessor, |files| files.finish_lookup(&prepared, named));
+            named.map(named_entries_to_wit).map_err(error_to_wit)
+        }
     }
 }
 
@@ -2235,6 +2254,95 @@ pub fn relative_components(relative: &str) -> Result<Vec<String>, WorkspaceFileE
         }
     }
     Ok(normalized)
+}
+
+/// Metadata for `name` below `parent`, proven against the identity the
+/// parent names it by.
+async fn metadata_for_child_async(
+    parent: &dyn Directory,
+    name: &str,
+    snapshot_limit: DirectoryEntryLimit,
+) -> Result<WorkspaceMetadata, WorkspaceFileError> {
+    let state = parent.child_state(name).await.map_err(map_fs)?;
+    match state.identity.kind {
+        FileKind::File => {
+            let file = parent
+                .open_read_only_regular(Path::new(name), FinalSymlinkPolicy::NoFollow)
+                .await
+                .map_err(map_fs)?;
+            let metadata = metadata_for_opened_async(file.as_ref()).await?;
+            (metadata.revision.identity == state.identity)
+                .then_some(metadata)
+                .ok_or(WorkspaceFileError::Conflict)
+        }
+        FileKind::Directory => match parent.open_child(name).await.map_err(map_fs)? {
+            Child::Directory(directory) => {
+                let metadata = complete_directory_snapshot_async(directory.as_ref(), snapshot_limit)
+                    .await?
+                    .metadata;
+                (metadata.revision.identity == state.identity)
+                    .then_some(metadata)
+                    .ok_or(WorkspaceFileError::Conflict)
+            }
+            Child::SymLink => Err(WorkspaceFileError::Conflict),
+        },
+        kind => Ok(WorkspaceMetadata {
+            kind,
+            len: state.size,
+            modified_unix_millis: None,
+            revision: WorkspaceRevision {
+                identity: state.identity,
+                content: ContentHash::of(&[]),
+            },
+        }),
+    }
+}
+
+/// Every child of `directory` and the revision they make, or a refusal when
+/// it holds more than `limit`.
+async fn complete_directory_snapshot_async(
+    directory: &dyn Directory,
+    limit: DirectoryEntryLimit,
+) -> Result<CompleteDirectorySnapshot, WorkspaceFileError> {
+    let identity = directory.identity().await.map_err(map_fs)?;
+    let batch = directory.children_bounded(limit).await.map_err(map_fs)?;
+    if batch.coverage() != DirectoryCoverage::Complete
+        || batch.raw_entries() > limit.get()
+        || batch.entries().len() > batch.raw_entries()
+    {
+        return Err(WorkspaceFileError::LimitExceeded);
+    }
+    let mut entries = batch.into_entries();
+    entries.sort_by(|left, right| left.name.cmp(&right.name));
+    let mut hasher = ContentHasher::new();
+    for entry in &entries {
+        hasher.update(entry.name.as_bytes());
+        hasher.update(&[0, kind_byte(entry.kind)]);
+    }
+    Ok(CompleteDirectorySnapshot {
+        entries,
+        metadata: WorkspaceMetadata {
+            kind: FileKind::Directory,
+            len: 0,
+            modified_unix_millis: None,
+            revision: WorkspaceRevision {
+                identity,
+                content: hasher.finish(),
+            },
+        },
+    })
+}
+
+/// Opens each of `names` in turn below `root`, refusing a link on the way.
+async fn walk_directories(root: &dyn Directory, names: &[String]) -> Result<Box<dyn Directory>, WorkspaceFileError> {
+    let mut directory = root.duplicate().await.map_err(map_fs)?;
+    for name in names {
+        directory = match directory.open_child(name).await.map_err(map_fs)? {
+            Child::Directory(directory) => directory,
+            Child::SymLink => return Err(WorkspaceFileError::EscapedRoot),
+        };
+    }
+    Ok(directory)
 }
 
 fn metadata_for_opened(file: &dyn OpenedRegularFile) -> Result<WorkspaceMetadata, WorkspaceFileError> {
