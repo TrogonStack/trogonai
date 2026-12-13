@@ -18,6 +18,7 @@ use bytes::Bytes;
 use futures::StreamExt;
 use sha2::{Digest as _, Sha256};
 use tokio::sync::OnceCell;
+use trogon_sandbox_providers::is_missing_container;
 
 #[cfg(test)]
 mod tests;
@@ -121,7 +122,7 @@ async fn absent(docker: &Docker, container: &str) -> anyhow::Result<()> {
     ensure!(
         matches!(
             docker.inspect_container(container, None).await,
-            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. })
+            Err(error) if is_missing_container(&error, container)
         ),
         "command runtime seed writer absence is unconfirmed"
     );
@@ -179,7 +180,7 @@ impl CommandRuntime {
     async fn remove_seed_writer(&self, docker: &Docker) -> anyhow::Result<()> {
         let inspected = match docker.inspect_container(&self.seed_name, None).await {
             Ok(inspected) => inspected,
-            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => return Ok(()),
+            Err(error) if is_missing_container(&error, &self.seed_name) => return Ok(()),
             Err(error) => return Err(error.into()),
         };
         ensure!(

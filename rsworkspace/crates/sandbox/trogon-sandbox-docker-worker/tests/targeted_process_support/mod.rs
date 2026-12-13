@@ -19,6 +19,7 @@ use trogon_sandbox_contract::{
     WorkspaceSource,
 };
 use trogon_sandbox_protocol::DispatchSigner;
+use trogon_sandbox_providers::is_missing_container;
 
 /// How long a freshly started worker may take to publish its first heartbeat. The worker probes
 /// live checkpoint support against the Docker daemon before it serves, so the budget covers a
@@ -423,7 +424,7 @@ impl Native {
 
     pub async fn absent(&self, id: &str) -> anyhow::Result<bool> {
         match tokio::time::timeout(Duration::from_secs(5), self.docker.inspect_container(id, None)).await? {
-            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => Ok(true),
+            Err(error) if is_missing_container(&error, id) => Ok(true),
             Ok(_) => Ok(false),
             Err(_) => anyhow::bail!("native absence inspection failed without an exact 404"),
         }
