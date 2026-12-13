@@ -149,7 +149,7 @@ impl NativeTurnQueue {
             .as_mut()
             .ok_or("saved turn queue has no session owner")?;
         if let Err(error) =
-            wait_for_queue_io(capability.atomic_replace(ManagedChildKind::TurnQueue, &queue_name(), &bytes))
+            wait_for_queue_io(capability.atomic_replace(ManagedChildKind::TurnQueue, &queue_name()?, &bytes))
         {
             let error = format!("turn queue was not durably confirmed: {error}; restart to review /queue");
             self.failed = Some(error.clone());
@@ -161,7 +161,7 @@ impl NativeTurnQueue {
 
     fn load(&mut self, session: SessionId, mut capability: SessionChildCapability) -> Result<(), String> {
         let mut document =
-            match wait_for_queue_io(capability.open_file_read_only(ManagedChildKind::TurnQueue, &queue_name())) {
+            match wait_for_queue_io(capability.open_file_read_only(ManagedChildKind::TurnQueue, &queue_name()?)) {
                 Ok(file) => {
                     let bytes =
                         wait_for_queue_io(file.read_to_end(MAX_QUEUE_BYTES)).map_err(|error| error.to_string())?;
@@ -194,8 +194,8 @@ impl NativeTurnQueue {
     }
 }
 
-fn queue_name() -> ManagedName {
-    ManagedName::new("turns.json").expect("a fixed managed name")
+fn queue_name() -> Result<ManagedName, String> {
+    ManagedName::new("turns.json").map_err(|error| error.to_string())
 }
 
 fn validate(document: &Document) -> Result<(), String> {
@@ -736,7 +736,7 @@ impl NativeAppRuntimeComposition<'_> {
             )
         };
         let mut capability = capability;
-        let file = wait_for_queue_io(capability.open_file_read_only(ManagedChildKind::TurnQueue, &queue_name()))
+        let file = wait_for_queue_io(capability.open_file_read_only(ManagedChildKind::TurnQueue, &queue_name()?))
             .map_err(|error| error.to_string())?;
         let bytes = wait_for_queue_io(file.read_to_end(MAX_QUEUE_BYTES)).map_err(|error| error.to_string())?;
         let document: Document = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;

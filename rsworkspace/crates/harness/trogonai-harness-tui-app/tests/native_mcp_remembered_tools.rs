@@ -1,5 +1,7 @@
 //! Remembered MCP calls still use the current catalog and ordinary permissions.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use serde_json::{Value, json};
 use std::process::{Command, Stdio};
 use std::time::Duration;

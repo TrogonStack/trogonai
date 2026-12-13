@@ -22,8 +22,6 @@ pub const SESSION_TOOL_NAME_PREVIEW_MAX: usize = 8;
 /// Maximum MCP servers shown in a session assembly record.
 pub const SESSION_MCP_SERVER_PREVIEW_MAX: usize = 10;
 
-pub(crate) const WRITE_CANNOT_FAIL: &str = "writing to a string cannot fail";
-
 pub(crate) const TRACE_TAIL_BYTES: usize = 6 * 1_024;
 
 pub(crate) const TRACE_MAX_LINES: usize = 80;

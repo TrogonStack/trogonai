@@ -1,4 +1,7 @@
 //! Startup must retain terminal ownership while external MCP work is held.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};

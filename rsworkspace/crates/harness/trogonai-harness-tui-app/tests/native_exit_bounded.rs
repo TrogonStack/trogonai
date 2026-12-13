@@ -8,6 +8,8 @@
 //! different test file's needs. See its module doc comment for the dance
 //! itself and why each test below is gated the same way.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::path::Path;
 use std::time::Duration;
 

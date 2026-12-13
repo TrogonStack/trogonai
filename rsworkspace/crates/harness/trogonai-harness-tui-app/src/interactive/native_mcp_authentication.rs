@@ -289,8 +289,9 @@ impl PendingMcpAuthentication {
     /// Joins the worker thread and takes its outcome.
     ///
     /// Only meaningful once [`Self::is_done`] answers `true`; called
-    /// otherwise, this blocks until the thread finishes.
-    pub(super) fn join_and_take(mut self) -> AuthenticationOutcome {
+    /// otherwise, this blocks until the thread finishes. `None` when the
+    /// thread ended without storing one, which only a panic in it does.
+    pub(super) fn join_and_take(mut self) -> Option<AuthenticationOutcome> {
         if let Some(join) = self.join.take() {
             let _ = join.join();
         }
@@ -299,7 +300,6 @@ impl PendingMcpAuthentication {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
-            .expect("the worker thread stores an outcome before marking itself done")
     }
 }
 
@@ -320,7 +320,9 @@ pub(super) fn spawn(
     server: McpServer,
     mut host: AuthenticationHost,
 ) -> Result<PendingMcpAuthentication, Box<(McpServer, String)>> {
-    let runtime_generation = NonZeroU64::new(host.runtime_generation).expect("a live runtime has a nonzero generation");
+    let Some(runtime_generation) = NonZeroU64::new(host.runtime_generation) else {
+        return Err(Box::new((server, "the MCP runtime has no live generation".to_owned())));
+    };
     let authority = server.authority.clone();
     let (announcements, received) = mpsc::sync_channel(ANNOUNCEMENT_CHANNEL_CAPACITY);
     let latest_url = Arc::new(Mutex::new(None));
@@ -343,16 +345,15 @@ pub(super) fn spawn(
     let retiring = Arc::clone(&host.retiring_flag);
     let worker_done = Arc::clone(&done);
     let worker_outcome = Arc::clone(&outcome);
-    let server_cell = Arc::new(Mutex::new(Some(server)));
-    let worker_cell = Arc::clone(&server_cell);
+    // The server goes to the thread only once it is running, so a thread that
+    // never starts leaves it here to hand back.
+    let (server_sender, server_receiver) = mpsc::sync_channel::<McpServer>(1);
     let spawned = std::thread::Builder::new()
         .name("trogonai-mcp-authentication".to_owned())
         .spawn(move || {
-            let mut server = worker_cell
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take()
-                .expect("the worker thread is the only one that takes this server");
+            let Ok(mut server) = server_receiver.recv() else {
+                return;
+            };
             let result = futures_executor::block_on(run(&mut server, &host));
             *worker_outcome
                 .value
@@ -360,28 +361,29 @@ pub(super) fn spawn(
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(AuthenticationOutcome { server, result });
             worker_done.store(true, Ordering::Release);
         });
-    match spawned {
-        Ok(join) => Ok(PendingMcpAuthentication {
-            server_name,
-            runtime_generation,
-            authority,
-            done,
-            join: Some(join),
-            outcome,
-            announcements: received,
-            latest_url,
-            cancel,
-            retiring,
-        }),
-        Err(error) => {
-            let server = server_cell
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take()
-                .expect("the closure never ran, so it never took the server");
-            Err(Box::new((server, error.to_string())))
-        }
+    let join = match spawned {
+        Ok(join) => join,
+        Err(error) => return Err(Box::new((server, error.to_string()))),
+    };
+    if let Err(mpsc::SendError(server)) = server_sender.send(server) {
+        let _ = join.join();
+        return Err(Box::new((
+            server,
+            "the MCP authentication thread ended before it started".to_owned(),
+        )));
     }
+    Ok(PendingMcpAuthentication {
+        server_name,
+        runtime_generation,
+        authority,
+        done,
+        join: Some(join),
+        outcome,
+        announcements: received,
+        latest_url,
+        cancel,
+        retiring,
+    })
 }
 
 #[cfg(test)]

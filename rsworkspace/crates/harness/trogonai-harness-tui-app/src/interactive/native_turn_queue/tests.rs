@@ -260,8 +260,11 @@ fn reopening_keeps_pending_but_never_replays_running_input() {
     assert_eq!(queue.document.records[1].phase, Phase::Pending);
     assert!(queue.document.records.iter().all(|record| record.live_turn.is_none()));
     assert_eq!(queue.document.next_id, 3);
-    let file =
-        wait_for_queue_io(capability(&root).open_file_read_only(ManagedChildKind::TurnQueue, &queue_name())).unwrap();
+    let file = wait_for_queue_io(capability(&root).open_file_read_only(
+        ManagedChildKind::TurnQueue,
+        &queue_name().expect("the turn queue name is valid"),
+    ))
+    .unwrap();
     let bytes = wait_for_queue_io(file.read_to_end(MAX_QUEUE_BYTES)).unwrap();
     assert!(!String::from_utf8(bytes).unwrap().contains("live_turn"));
 }

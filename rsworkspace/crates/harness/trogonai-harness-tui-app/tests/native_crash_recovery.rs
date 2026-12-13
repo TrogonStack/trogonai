@@ -1,5 +1,7 @@
 //! A native process crash cannot leave an unanswered call in later requests.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
