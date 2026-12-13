@@ -20,7 +20,7 @@ async fn default_reactor_startup_does_not_create_the_attachment_import_index() {
         .unwrap()
         .with_tenant_id("tenant-a");
 
-    Reactors::open_with_env(&store, &EmptyEnv).await.unwrap();
+    Box::pin(Reactors::open_with_env(&store, &EmptyEnv)).await.unwrap();
 
     assert!(
         server
