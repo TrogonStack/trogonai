@@ -536,11 +536,14 @@ pub fn encode_steering_pending(child_id: &SessionId, work_id: &str) -> ManagedEx
 ///
 /// The create path uses [`crate::tool_host::fresh_child_state`] instead because a create
 /// command carries its own configuration.
+///
+/// The child starts with no `last_subagent_work_id`: the session formats rebuild that
+/// field from history turns on reopen, so a value set here would be gone the first time
+/// the child is opened, and nothing reads it while the history is empty.
 #[must_use]
 pub fn fresh_managed_child_state(
     child_id: SessionId,
     workspace_root: WorkspaceRoot,
-    work_id: WorkId,
     defaults: &Defaults,
     now: UnixMillis,
 ) -> DurableSessionState {
@@ -553,7 +556,6 @@ pub fn fresh_managed_child_state(
     };
     let mut state = DurableSessionState::new(child_id, workspace_root, now, preferences);
     state.conversation_language = defaults.conversation_language.clone();
-    state.last_subagent_work_id = Some(work_id);
     state.subagent_child = true;
     state
 }
