@@ -30,8 +30,8 @@ filegroup(
 )
 
 # An optimized build is the release build, and it carries the tool components
-# the way a release does; every other build leaves them out, as `cargo build`
-# does before `mise run harness:components` has run.
+# and their precompiled code the way a release does; every other build leaves
+# them out, as `cargo build` does before `mise run harness:components` has run.
 config_setting(
     name = "release_build",
     values = {"compilation_mode": "opt"},
@@ -39,15 +39,20 @@ config_setting(
 
 _RELEASE_COMPONENTS = "//rsworkspace/crates/harness:release_tool_components"
 
+_RELEASE_PRECOMPILED = "//rsworkspace/crates/harness:release_precompiled_tool_components"
+
 cargo_build_script(
     name = "trogonai-harness-cli_bs",
     crate_root = "build.rs",
     build_script_env = select({
-        ":release_build": {"TROGONAI_AGENT_EMBED_TOOL_COMPONENTS": "$(execpath {})".format(_RELEASE_COMPONENTS)},
+        ":release_build": {
+            "TROGONAI_AGENT_EMBED_PRECOMPILED_TOOL_COMPONENTS": "$(execpath {})".format(_RELEASE_PRECOMPILED),
+            "TROGONAI_AGENT_EMBED_TOOL_COMPONENTS": "$(execpath {})".format(_RELEASE_COMPONENTS),
+        },
         "//conditions:default": {},
     }),
     data = select({
-        ":release_build": [_RELEASE_COMPONENTS],
+        ":release_build": [_RELEASE_COMPONENTS, _RELEASE_PRECOMPILED],
         "//conditions:default": [],
     }),
     srcs = [
@@ -60,7 +65,7 @@ cargo_build_script(
 workspace_crate(
     build_script = ":trogonai-harness-cli_bs",
     compile_data = select({
-        ":release_build": [_RELEASE_COMPONENTS],
+        ":release_build": [_RELEASE_COMPONENTS, _RELEASE_PRECOMPILED],
         "//conditions:default": [],
     }),
     data = ["tests/fixtures/**"],
