@@ -173,7 +173,8 @@ fn main() -> io::Result<()> {
         (EMBED_VARIABLE, "herdr_hook"),
         (OTLP_EXPORTER_VARIABLE, "otlp_exporter"),
     ] {
-        embed_component(&mut directives, variable, key, precompiled.as_deref())?;
+        let path = std::env::var_os(variable).filter(|path| !path.is_empty());
+        embed_component(&mut directives, variable, path, key, precompiled.as_deref())?;
     }
 
     writeln!(
@@ -194,13 +195,14 @@ fn main() -> io::Result<()> {
 fn embed_component(
     directives: &mut impl Write,
     variable: &str,
+    path: Option<std::ffi::OsString>,
     key: &str,
     precompiled: Option<&std::path::Path>,
 ) -> io::Result<()> {
     let dashed = key.replace('_', "-");
     writeln!(directives, "cargo:rerun-if-env-changed={variable}")?;
     writeln!(directives, "cargo:rustc-check-cfg=cfg(trogonai_embedded_{key})")?;
-    let Some(path) = std::env::var_os(variable).filter(|path| !path.is_empty()) else {
+    let Some(path) = path else {
         return Ok(());
     };
     let path = std::path::absolute(&path).expect("the embed path resolves");
