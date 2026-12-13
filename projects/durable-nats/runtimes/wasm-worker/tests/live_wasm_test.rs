@@ -175,16 +175,15 @@ async fn run_all_scenarios(path: Path) {
         group: "wasm".to_owned(),
         pid: "wasm-live-pid".to_owned(),
         ttl: 30_000,
+        ..WorkerConfig::default()
     };
-    let worker_loop = tokio::spawn(
-        Worker::new(
-            config,
-            registry,
-            transport.clone(),
-            Arc::new(DependencyMap::new()),
-        )
-        .start(),
+    let worker = Worker::new(
+        config,
+        registry,
+        transport.clone(),
+        Arc::new(DependencyMap::new()),
     );
+    let worker_loop = tokio::spawn(async move { worker.start().await });
     server.wait_for_workers("wasm", 1).await;
 
     batched_values_are_stored_on_the_call_child(&promises, &batched).await;
