@@ -1163,10 +1163,15 @@ fn a_repeated_batch_larger_than_the_evidence_budget_stops() {
     let rounds = journey.results.len() / OVERSIZED_BATCH;
     assert_eq!(journey.results.len(), rounds * OVERSIZED_BATCH);
     assert_eq!(rounds, ToolProgressPolicy::DEFAULT.stall_limit().get() + 1);
-    assert!(
-        journey.results[..OVERSIZED_BATCH]
-            .iter()
-            .zip(&journey.results[OVERSIZED_BATCH..2 * OVERSIZED_BATCH])
-            .all(|(first, second)| first.output == second.output)
+    // The batch's reads run concurrently, so each round records its results in
+    // completion order; compare what each round observed, not that order.
+    fn round_outputs(round: &[ObservedResult]) -> Vec<&str> {
+        let mut outputs: Vec<&str> = round.iter().map(|result| result.output.as_str()).collect();
+        outputs.sort_unstable();
+        outputs
+    }
+    assert_eq!(
+        round_outputs(&journey.results[..OVERSIZED_BATCH]),
+        round_outputs(&journey.results[OVERSIZED_BATCH..2 * OVERSIZED_BATCH])
     );
 }
