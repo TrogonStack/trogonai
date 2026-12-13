@@ -34,6 +34,7 @@ use std::time::Duration;
 use trogonai_harness_host::env::Environment;
 use trogonai_harness_host::{Entropy, Tracer};
 
+use crate::embedded_component::{ComponentCode, EmbeddedComponent};
 use crate::otlp_export::{ExporterConfig, OtlpExport, OtlpExportError};
 
 mod constants;
@@ -113,14 +114,14 @@ pub fn start_from_environment(
     environment: &dyn Environment,
     entropy: &dyn Entropy,
     service_version: &str,
-    embedded: Option<&[u8]>,
+    embedded: Option<EmbeddedComponent<'static>>,
     tracer: impl FnOnce() -> Arc<Tracer>,
 ) -> Result<Option<Arc<OtlpExport>>, SelectionError> {
     let Some(config) = exporter_config(environment, entropy, service_version)? else {
         return Ok(None);
     };
-    let bytes = exporter_component(environment, embedded)?;
-    Ok(Some(OtlpExport::start(bytes, config, tracer())?))
+    let code = exporter_component(environment, embedded)?;
+    Ok(Some(OtlpExport::start(code, config, tracer())?))
 }
 
 /// [`start_from_environment`] under the rule every binary keeps: a setting
@@ -134,7 +135,7 @@ pub fn start_or_warn(
     environment: &dyn Environment,
     entropy: &dyn Entropy,
     service_version: &str,
-    embedded: Option<&[u8]>,
+    embedded: Option<EmbeddedComponent<'static>>,
     tracer: impl FnOnce() -> Arc<Tracer>,
     warn: impl FnOnce(&SelectionError),
 ) -> Result<Option<Arc<OtlpExport>>, SelectionError> {
@@ -155,14 +156,19 @@ pub fn start_or_warn(
 ///
 /// [`SelectionError::UnreadableComponent`] when the named file cannot be read,
 /// and [`SelectionError::NoComponent`] when there is neither.
-fn exporter_component(environment: &dyn Environment, embedded: Option<&[u8]>) -> Result<Vec<u8>, SelectionError> {
+fn exporter_component(
+    environment: &dyn Environment,
+    embedded: Option<EmbeddedComponent<'static>>,
+) -> Result<ComponentCode, SelectionError> {
     match environment
         .var(COMPONENT_VARIABLE)
         .map(|path| path.trim().to_owned())
         .filter(|path| !path.is_empty())
     {
-        Some(path) => std::fs::read(&path).map_err(|source| SelectionError::UnreadableComponent { path, source }),
-        None => embedded.map(<[u8]>::to_vec).ok_or(SelectionError::NoComponent),
+        Some(path) => std::fs::read(&path)
+            .map(ComponentCode::from)
+            .map_err(|source| SelectionError::UnreadableComponent { path, source }),
+        None => embedded.map(ComponentCode::from).ok_or(SelectionError::NoComponent),
     }
 }
 

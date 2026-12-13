@@ -162,7 +162,11 @@ fn a_timeout_that_is_not_milliseconds_is_refused() {
 fn a_named_component_that_cannot_be_read_stops_the_launch() {
     let environment = on().with(COMPONENT_VARIABLE, "/nonexistent/trogonai-otlp-exporter.wasm");
 
-    let error = exporter_component(&environment, Some(b"embedded")).unwrap_err();
+    let error = exporter_component(
+        &environment,
+        Some(EmbeddedComponent::new("trogonai-otlp-exporter", b"embedded")),
+    )
+    .unwrap_err();
 
     assert!(matches!(error, SelectionError::UnreadableComponent { .. }));
     assert!(error.stops_launch());
@@ -170,7 +174,11 @@ fn a_named_component_that_cannot_be_read_stops_the_launch() {
 
 #[test]
 fn without_a_named_component_the_embedded_one_is_used() {
-    assert_eq!(exporter_component(&on(), Some(b"embedded")).unwrap(), b"embedded");
+    let code = exporter_component(
+        &on(),
+        Some(EmbeddedComponent::new("trogonai-otlp-exporter", b"embedded")),
+    );
+    assert!(matches!(code, Ok(ComponentCode::Embedded(embedded)) if embedded.wasm() == b"embedded"));
     let missing = exporter_component(&on(), None).unwrap_err();
     assert!(matches!(missing, SelectionError::NoComponent));
     assert!(!missing.stops_launch());
