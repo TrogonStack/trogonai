@@ -64,5 +64,5 @@ fn required_shell(name: &str) -> PathBuf {
         .flat_map(std::env::split_paths)
         .map(|directory| directory.join(name))
         .find(|candidate| candidate.is_file())
-        .unwrap_or_else(|| panic!("required shell {name} is not on PATH"))
+        .unwrap_or_else(|| panic!("required shell {name} is not on PATH: run `mise run github:workflows:ci-cargo:install-test-shells` and put rsworkspace/target/test-shells/bin on PATH"))
 }

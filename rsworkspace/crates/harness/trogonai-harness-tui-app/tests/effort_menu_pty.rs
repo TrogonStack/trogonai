@@ -308,7 +308,9 @@ impl TmuxTrogonai {
 
     fn start_with_model(label: &str, gateway: &ScriptedGateway, model: &str) -> Self {
         if Command::new("tmux").arg("-V").output().is_err() {
-            panic!("tmux is required for native effort acceptance");
+            panic!(
+                "tmux is required for native effort acceptance: run `mise run github:workflows:ci-cargo:install-test-shells` and put rsworkspace/target/test-shells/bin on PATH"
+            );
         }
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)

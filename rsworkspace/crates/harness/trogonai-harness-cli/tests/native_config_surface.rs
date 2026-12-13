@@ -203,6 +203,10 @@ fn safe_get_and_list_resolve_layers_without_exposing_unknown_values_or_mutating(
     assert_eq!(std::fs::read(home.settings()).unwrap(), original);
 }
 
+/// How to get the real shells the completion tests run.
+const INSTALL_SHELLS: &str =
+    "run `mise run github:workflows:ci-cargo:install-test-shells` and put rsworkspace/target/test-shells/bin on PATH";
+
 #[test]
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
@@ -239,7 +243,12 @@ fn generated_scripts_execute_in_their_real_shells_without_a_profile() {
             .env("HOME", &home.0)
             .env("PATH", std::env::var_os("PATH").unwrap())
             .current_dir(&home.0);
-        let output = success(command.output().expect("required completion shell"));
+        let output = success(
+            command
+                .output()
+                .map_err(|error| format!("{shell} is required: {error}; {INSTALL_SHELLS}"))
+                .unwrap(),
+        );
         assert!(
             output.stderr.is_empty(),
             "{shell}: {}",
@@ -288,6 +297,7 @@ fn fish_completes_attached_and_separate_config_assignment_values() {
                 .env("HOME", &home.0)
                 .env("PATH", std::env::var_os("PATH").unwrap())
                 .output()
+                .map_err(|error| format!("fish is required: {error}; {INSTALL_SHELLS}"))
                 .unwrap(),
         );
         let candidates = String::from_utf8(output.stdout).unwrap();
