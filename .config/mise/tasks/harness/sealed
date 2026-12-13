@@ -74,8 +74,7 @@ class SealError(Exception):
 
 
 def sealed_env(home: Path, passed: list[str]) -> dict[str, str]:
-    env = {name: os.environ[name] for name in INHERITED if name in os.environ}
-    env.update(
+    seal = dict(
         HOME=str(home),
         TMPDIR=str(home / "tmp"),
         SHELL="/bin/sh",
@@ -91,8 +90,10 @@ def sealed_env(home: Path, passed: list[str]) -> dict[str, str]:
         GIT_CONFIG_VALUE_0="",
         GIT_TERMINAL_PROMPT="0",
     )
+    env = {name: os.environ[name] for name in INHERITED if name in os.environ} | seal
     for name in passed:
-        if name in REFUSED:
+        # git reads more GIT_CONFIG_* variables than the seal sets.
+        if name in REFUSED or name in seal or name.startswith("GIT_CONFIG_"):
             raise SealError(f"--pass-env {name} would undo the seal")
         if name not in os.environ:
             raise SealError(f"--pass-env {name}: not set")
@@ -161,7 +162,9 @@ def bubblewrap(files: list[Path], sockets: list[Path]) -> list[str]:
         if path.is_symlink() or any(path.is_relative_to(parent) for parent in emptied):
             continue
         if path.is_dir():
-            if os.access(path, os.R_OK):
+            # Without read permission, files are still readable by name, and an
+            # owner can restore it. Other users' /tmp/ssh-* cannot be mounted on.
+            if path.stat().st_uid == os.getuid() or os.access(path, os.X_OK):
                 argv += ["--tmpfs", str(path)]
                 emptied.append(path)
         else:
@@ -200,17 +203,18 @@ def check_seal(prefix: list[str], files: list[Path], env: dict[str, str]) -> Non
 
 def configured_servers(env: dict[str, str]) -> set[str]:
     """Every enabled server the profile or the workspace's .mcp.json names."""
-    names: set[str] = set()
-    for path in (Path(env["TROGONAI_AGENT_HOME"]) / "mcp.json", Path.cwd() / ".mcp.json"):
+    enabled: dict[str, bool] = {}
+    # A profile entry replaces the workspace's of the same name, so it goes last.
+    for path in (Path.cwd() / ".mcp.json", Path(env["TROGONAI_AGENT_HOME"]) / "mcp.json"):
         if not path.is_file():
             continue
         try:
             document = json.loads(path.read_text())
             servers = document.get("mcp", document.get("mcpServers", {}))
-            names |= {name for name, entry in servers.items() if entry.get("enabled", True) is not False}
+            enabled |= {name: entry.get("enabled", True) is not False for name, entry in servers.items()}
         except (ValueError, AttributeError) as error:
             raise SealError(f"MCP config {path} cannot be read: {error}", 3) from error
-    return names
+    return {name for name, on in enabled.items() if on}
 
 
 def check_mcp(prefix: list[str], env: dict[str, str], agent: str | None) -> None:
@@ -241,10 +245,23 @@ def check_mcp(prefix: list[str], env: dict[str, str], agent: str | None) -> None
 
 
 def run_command(argv: list[str], env: dict[str, str]) -> int:
+    child: subprocess.Popen[bytes] | None = None
+    early = False
+
+    # Pass it on, so the command can clean up; subprocess.run would SIGKILL.
+    def forward(*_: object) -> None:
+        nonlocal early
+        if child:
+            child.terminate()
+        else:
+            early = True
+
+    # Before the child exists, so no SIGTERM can leave it running.
+    signal.signal(signal.SIGTERM, forward)
     child = subprocess.Popen(argv, env=env)
     try:
-        # Pass it on, so the command can clean up; subprocess.run would SIGKILL.
-        signal.signal(signal.SIGTERM, lambda *_: child.terminate())
+        if early:
+            child.terminate()
         code = child.wait()
     except BaseException:
         child.kill()

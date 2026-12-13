@@ -69,6 +69,9 @@ class Sealed(unittest.TestCase):
         config.mkdir()
         (config / "hosts.yml").write_text("secret")
         self.start_agent(config / "agent.sock")
+        # Search only: the file is still readable by name, though not listable.
+        config.chmod(0o300)
+        self.addCleanup(config.chmod, 0o700)
         run = self.sealed(
             "--", "cat", str(config / "hosts.yml"), GH_CONFIG_DIR=str(config), SSH_AUTH_SOCK=str(config / "agent.sock")
         )  # fmt: skip
@@ -88,13 +91,17 @@ class Sealed(unittest.TestCase):
         # bwrap does not forward signals; --die-with-parent kills the command.
         self.assertEqual(wrapper.wait(timeout=20), 7 if sys.platform == "darwin" else 143)
 
-    def test_a_token_cannot_be_passed_back_in(self) -> None:
-        run = self.sealed("--pass-env", "GH_TOKEN", "--", "true", GH_TOKEN="ghp_fake")
-        self.assertEqual(run.returncode, 2, run.stderr)
+    def test_a_token_or_a_variable_the_seal_sets_cannot_be_passed_back_in(self) -> None:
+        for name in ("GH_TOKEN", "HOME", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"):
+            with self.subTest(name=name):
+                run = self.sealed("--pass-env", name, "--", "true", **{name: os.environ.get(name, "1")})
+                self.assertEqual(run.returncode, 2, run.stderr)
 
     def test_the_command_runs_only_when_every_mcp_server_is_ready(self) -> None:
         config = self.dir / "mcp.json"
         config.write_text('{"mcpServers": {"one": {}, "two": {}, "off": {"enabled": false}}}')
+        # The profile's entry wins, so the workspace cannot turn "off" back on.
+        (self.dir / ".mcp.json").write_text('{"mcpServers": {"off": {}}}')
         agent = self.dir / "trogonai-agent"
         for states, code in (
             ({"one": "ready", "two": "ready", "off": "disabled"}, 0),
