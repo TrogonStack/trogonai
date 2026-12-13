@@ -66,6 +66,7 @@ from durable_nats_sdk.errors import (
     EngineDiscoveryError,
     EngineIncompatibleError,
     EngineUnavailableError,
+    KeyNotFound,
     NondeterminismError,
     ParentCanceledError,
     PayloadTooLargeError,
@@ -2319,6 +2320,8 @@ class Worker:
             )
             return
         except ProtectionError as exc:
+            if isinstance(exc, KeyNotFound) and not engine.new_effect_started:
+                await self._close_marker(marker_id)
             await self._park_after_protection_error(task_id, exc, marker_id)
             logger.error(
                 "worker: protected value unreadable, parking "

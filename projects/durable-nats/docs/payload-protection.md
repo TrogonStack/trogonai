@@ -145,6 +145,13 @@ value shape. In particular, `workflow:args` must not contain the legacy plain
 SHA-256 digest, and `workflow:journal` is forbidden because it contains
 recorded application-visible time and random values.
 
+Generated worker targets must use the same encoded subject token as worker
+subscriptions. The group token percent-encodes, as uppercase UTF-8 octets,
+`%`, `#`, `/`, `:`, `<`, `>`, `?`, `@`, `[`, `\`, `]`, `^`, `|`, `*`, control
+characters, and whitespace. Every other character stays literal, so a group
+that already produced a valid target keeps its subject. Caller-supplied
+targets with user info remain forbidden.
+
 Application search tags are not available in a protected origin. Search may
 still use the allowlisted routing and lifecycle tags. A feature that needs
 another tag must be refused rather than allowed to leak the value.
@@ -423,6 +430,11 @@ encoding is also the equality rule for protected replay results: `true` and
 recursion failures to `UnsupportedEnvelope` with reason `invalid_plaintext`.
 Acyclic values keep their normal behavior.
 
+Protected local execution must pass inline and detached children the same
+logical argument values that a remote worker decodes, including canonical
+number normalization. It must not pass raw host values to a local child while
+a remote child receives decoded values.
+
 Envelope version 1 and fingerprint version 1 both bind this encoding. A change
 to tag values, field order, number normalization, or key sorting requires a
 new envelope or fingerprint version.
@@ -532,7 +544,9 @@ summaries, or error messages. When stack capture is off, an SDK removes any
 before sealing. An error message built from a protected failure uses only its
 `name` and `message`. Race rejection messages follow the same rule, while
 the structured reason remains available separately. Raw decoder, decryptor,
-and JSON parser exceptions are never encoded as failure values.
+and JSON parser exceptions are never encoded as failure values. A detached
+child whose application failure cannot be encoded must be settled with a
+redacted `protection_failed` failure instead of being left pending.
 
 ## Protected-origin configuration
 
@@ -772,7 +786,9 @@ set. It covers root inputs, child inputs and results, failures, external
 settlements, version markers, retained schedules, outbox copies, and current
 and retained state chunks. A restore is not ready until every required alias
 is present and an authorized sample for each alias, version, and field opens
-successfully.
+successfully. Aliases referenced only by retained `workflow:args`
+fingerprints are listed with the `fingerprint` purpose and no envelope
+versions or algorithms unless a Value envelope also uses the alias.
 
 The replacement workers, clients, replay tools, and inspection tools receive
 the union keyring before they read old runs. A missing alias produces

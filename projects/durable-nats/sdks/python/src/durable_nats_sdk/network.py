@@ -96,7 +96,27 @@ def worker_subject(group: str) -> str:
     worker traffic is never ingested by the engine's own JetStream consumers.
     """
     token = group if len(group.encode()) <= 1024 and not group.startswith("w1=") else f"w1={_subject_digest(group)}"
-    return f"workers.{token}"
+    return f"workers.{_worker_subject_token(token)}"
+
+
+def _worker_subject_token(token: str) -> str:
+    """Encode a group token for use as both a NATS subject and URL authority.
+
+    Only characters that would end or split the URL authority, or turn the
+    subject into a wildcard, are percent-encoded, together with ``%`` so the
+    mapping stays one-to-one. Every other character stays literal, so groups
+    that already routed keep the subject other SDKs and older workers use.
+    """
+    encoded: list[str] = []
+    for char in token:
+        if char in _WORKER_TOKEN_ESCAPED or char.isspace() or ord(char) < 0x20 or ord(char) == 0x7F:
+            encoded.extend(f"%{byte:02X}" for byte in char.encode("utf-8"))
+        else:
+            encoded.append(char)
+    return "".join(encoded)
+
+
+_WORKER_TOKEN_ESCAPED = frozenset('%#/:<>?@[\\]^|*')
 
 
 def worker_address(group: str) -> str:
