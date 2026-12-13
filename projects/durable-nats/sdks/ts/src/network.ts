@@ -1961,14 +1961,6 @@ export class LocalNetwork implements Network {
         "actions must be an array",
       );
     }
-    if (rawActions.length === 0) {
-      throw this.compensationError(
-        kind,
-        400,
-        "invalid_compensation_plan",
-        "a compensation plan requires at least one action",
-      );
-    }
     const originalFailure = this.localFailure(data["originalFailure"]);
     const actions: CompensationAction[] = [];
     const seen = new Set<string>();
@@ -2057,6 +2049,16 @@ export class LocalNetwork implements Network {
         promise: toWirePromise(this.promises.get(id)!),
         created: false,
       });
+    }
+    // Like the engine, a retry of an existing plan is answered above before an
+    // empty plan is refused.
+    if (rawActions.length === 0) {
+      throw this.compensationError(
+        kind,
+        400,
+        "invalid_compensation_plan",
+        "a compensation plan requires at least one action",
+      );
     }
     if (root.state !== "pending") {
       throw this.compensationError(

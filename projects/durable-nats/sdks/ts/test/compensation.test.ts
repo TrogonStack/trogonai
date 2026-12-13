@@ -549,6 +549,47 @@ describe("compensation leases", () => {
     expect((error as { code?: string }).code).toBe("not_found");
   });
 
+  it("reports a plan conflict for an empty begin on a run that already has a plan", async () => {
+    const network = new LocalNetwork();
+    const runId = "compensation-empty-after-plan";
+    await createRun(network, runId);
+    const acquired = await network.send<unknown, { task: { version: number } }>({
+      kind: "task.acquire",
+      head: { corrId: "", version: "" },
+      data: { id: runId, version: 0, pid: "worker-a", ttl: 30_000 },
+    });
+    const version = acquired.data.task.version;
+    const actionId = compensationActionId(runId, `${runId}.0`, "release");
+    await new CompensationNamespace(network).begin(runId, {
+      pid: "worker-a",
+      version,
+      originalFailure: { value: {} },
+      actions: [{ actionId, targetChildId: `${runId}.0` }],
+    });
+
+    const error = await network
+      .send({
+        kind: "compensation.begin",
+        head: { corrId: "", version: "" },
+        data: {
+          id: runId,
+          recordVersion: 1,
+          pid: "worker-a",
+          version,
+          originalFailure: { value: {} },
+          actions: [],
+        },
+      })
+      .catch((caught: unknown) => caught);
+    const response = (error as {
+      status?: number;
+      response?: { data?: { code?: string; compensation?: { actions?: unknown[] } } };
+    });
+    expect(response.status).toBe(409);
+    expect(response.response?.data?.code).toBe("compensation_plan_conflict");
+    expect(response.response?.data?.compensation?.actions).toHaveLength(1);
+  });
+
   it("rejects a stale lease holder", async () => {
     const network = new LocalNetwork();
     const runId = "compensation-lease";

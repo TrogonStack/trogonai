@@ -217,12 +217,6 @@ class CompensationVectorNetwork implements Network {
     if (!Array.isArray(rawActions)) {
       this.fail(kind, 400, { code: "invalid_argument", message: "actions" });
     }
-    if (rawActions.length === 0) {
-      this.fail(kind, 400, {
-        code: "invalid_compensation_plan",
-        message: "empty plan",
-      });
-    }
     const seen = new Set<string>();
     const actions: CompensationAction[] = [];
     for (let index = 0; index < rawActions.length; index++) {
@@ -285,6 +279,12 @@ class CompensationVectorNetwork implements Network {
         compensation: existing,
         promise: this.promises.get(id),
         created: false,
+      });
+    }
+    if (rawActions.length === 0) {
+      this.fail(kind, 400, {
+        code: "invalid_compensation_plan",
+        message: "empty plan",
       });
     }
     if (this.promises.get(id)?.state !== "pending") {
