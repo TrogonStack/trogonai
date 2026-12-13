@@ -335,6 +335,7 @@ async fn run_replay(args: &[String]) -> anyhow::Result<()> {
                 durable_nats_sdk::replay::ReplayOutcome::Diverged { .. } => "diverged",
                 durable_nats_sdk::replay::ReplayOutcome::NewEffect { .. } => "new_effect",
                 durable_nats_sdk::replay::ReplayOutcome::Frontier { .. } => "frontier",
+                durable_nats_sdk::replay::ReplayOutcome::Corrupt { .. } => "corrupt",
             };
             emit(json!({
                 "reader": "rust",

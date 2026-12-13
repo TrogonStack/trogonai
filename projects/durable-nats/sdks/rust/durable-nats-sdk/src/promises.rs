@@ -8,9 +8,7 @@ use crate::__test_resource_counters as counters;
 use crate::error::{malformed_reply, ClientError, Result};
 use crate::network::Transport;
 #[cfg(feature = "payload-protection")]
-use crate::protection::Field;
-#[cfg(feature = "payload-protection")]
-use crate::protection::Outcome;
+use crate::protection::{is_lifecycle_settlement, Field, Outcome};
 use crate::retry::{jitter_full_to_double, jitter_half_to_full, seeded_rng};
 use crate::wire::{
     DurablePromise, PromiseCreateData, PromiseGetData, PromiseRegisterListenerData,
@@ -370,30 +368,43 @@ fn settled_result(_transport: &Transport, promise: DurablePromise) -> Option<Res
                 Ok(promise.value)
             }
         }
-        "rejected_timedout" => Err(ClientError::PromiseTimedOut { id: promise.id }),
-        "rejected" if crate::durable::is_interrupted(&promise.value) => {
-            Err(ClientError::Interrupted {
-                child_id: promise.id,
-            })
+        "rejected_timedout" => {
+            #[cfg(feature = "payload-protection")]
+            if _transport.codec().is_protected()
+                && !is_lifecycle_settlement(&promise.state, &promise.value)
+            {
+                return Some(Err(_transport
+                    .codec()
+                    .decode_rejection_error(&promise.value, &promise.id)
+                    .unwrap_or_else(|error| error)));
+            }
+            Err(ClientError::PromiseTimedOut { id: promise.id })
         }
         "rejected" | "rejected_canceled" => {
+            #[cfg(feature = "payload-protection")]
+            {
+                if _transport.codec().is_protected() {
+                    if is_lifecycle_settlement(&promise.state, &promise.value) {
+                        return Some(Err(ClientError::Rejected(
+                            "promise rejected: None".to_owned(),
+                        )));
+                    }
+                    return Some(Err(_transport
+                        .codec()
+                        .decode_rejection_error(&promise.value, &promise.id)
+                        .unwrap_or_else(|error| error)));
+                }
+            }
+            if crate::durable::is_interrupted(&promise.value) {
+                return Some(Err(ClientError::Interrupted {
+                    child_id: promise.id,
+                }));
+            }
             match crate::error::payload_too_large_from_value(&promise.value) {
                 Some(error) => Err(error),
-                None => {
-                    #[cfg(feature = "payload-protection")]
-                    {
-                        Err(_transport
-                            .codec()
-                            .decode_rejection_error(&promise.value, &promise.id)
-                            .unwrap_or_else(|error| error))
-                    }
-                    #[cfg(not(feature = "payload-protection"))]
-                    {
-                        Err(ClientError::Rejected(
-                            promise.value.data.unwrap_or_else(|| "rejected".to_owned()),
-                        ))
-                    }
-                }
+                None => Err(ClientError::Rejected(
+                    promise.value.data.unwrap_or_else(|| "rejected".to_owned()),
+                )),
             }
         }
         _ => return None,

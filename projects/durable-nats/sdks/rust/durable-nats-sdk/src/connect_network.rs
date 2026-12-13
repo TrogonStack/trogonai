@@ -285,6 +285,10 @@ impl Network for ConnectNetwork {
             Err(_) => NetworkConnectionState::Disconnected,
         }
     }
+
+    fn routing_origin(&self) -> Option<&str> {
+        Some(&self.origin)
+    }
 }
 
 // ─── Kind → endpoint mapping ──────────────────────────────────────────────────

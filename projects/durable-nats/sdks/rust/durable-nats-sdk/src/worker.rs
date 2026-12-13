@@ -15,7 +15,7 @@ use tokio::task::JoinSet;
 
 use crate::__test_resource_counters as counters;
 use crate::cancellation::{CancellationNotice, RunCancellation, DEFAULT_CLEANUP_TIMEOUT};
-use crate::context::{Context, DependencyMap};
+use crate::context::{Context, DependencyMap, EffectTracker};
 use crate::durable::{
     attempt_aborted, ensure_journal_consumed, interrupted_value, ChildIdSequencer, DurableEngine,
     EffectsCache, RUN_TAG,
@@ -4725,6 +4725,50 @@ async fn fulfill_rejection(
     }
 }
 
+/// Settle a detached child whose application failure cannot be encoded.
+///
+/// The original failure is not leaked. The child is settled with a redacted
+/// `protection_failed` failure so it does not remain pending.
+pub async fn settle_detached_failure(
+    transport: &Transport,
+    task_id: &str,
+    version: i32,
+) -> Result<bool> {
+    let failure = serde_json::json!({
+        "name": "ProtectionError",
+        "message": "detached child failure could not be encoded",
+    });
+    let encoded = crate::codec::encode(&failure)?;
+    let value = Value {
+        headers: Some(HashMap::from([(
+            crate::durable::ERROR_HEADER.to_owned(),
+            "protection_failed".to_owned(),
+        )])),
+        data: encoded.data,
+    };
+    fulfill_rejection(transport, task_id, version, value).await
+}
+
+async fn fulfill_rejection_or_redacted(
+    transport: &Transport,
+    task_id: &str,
+    version: i32,
+    value: Value,
+    detached: bool,
+) -> Result<bool> {
+    match fulfill_rejection(transport, task_id, version, value).await {
+        Err(error) if detached && error.is_protection_error() => {
+            tracing::error!(
+                task_id = %task_id,
+                error = %error,
+                "detached child failure could not be encoded; settling redacted protection failure"
+            );
+            settle_detached_failure(transport, task_id, version).await
+        }
+        other => other,
+    }
+}
+
 /// Settle a successful result, converting a transport or state refusal into
 /// the compact rejection. Returns whether the task was settled.
 async fn fulfill_resolved(
@@ -4891,13 +4935,16 @@ fn task_args(_transport: &Transport, promise: &DurablePromise) -> Result<Vec<Val
     if _transport.codec().is_protected() {
         _transport.codec().validate_tags(&promise.tags)?;
         if !promise.tags.contains_key(crate::durable::ARGS_TAG) {
-            return Ok(vec![_transport.codec().decode_to_clear(
+            let value = _transport.codec().decode_to_clear(
                 &promise.param,
                 &promise.id,
                 crate::protection::Field::Param,
                 None,
                 None,
-            )?]);
+            )?;
+            return _transport
+                .codec()
+                .normalize_argument_values(vec![value], &promise.id);
         }
         if promise.param.data.is_none() {
             return Ok(Vec::new());
@@ -4909,7 +4956,10 @@ fn task_args(_transport: &Transport, promise: &DurablePromise) -> Result<Vec<Val
             None,
             None,
         )?;
-        return Ok(crate::codec::decode::<Vec<Value>>(&clear)?.unwrap_or_default());
+        let values = crate::codec::decode::<Vec<Value>>(&clear)?.unwrap_or_default();
+        return _transport
+            .codec()
+            .normalize_argument_values(values, &promise.id);
     }
     if !promise.tags.contains_key(crate::durable::ARGS_TAG) {
         return Ok(vec![promise.param.clone()]);
@@ -5263,6 +5313,8 @@ async fn run_admitted_attempt(run: AdmittedRun) -> Result<()> {
         cancellation,
     } = run;
     let task_id = task_id.as_str();
+    let effect_tracker = EffectTracker::default();
+    let detached = promise.tags.get("workflow:scope").map(String::as_str) == Some("global");
 
     // 3. Look up the registered function name.
     //
@@ -5455,6 +5507,7 @@ async fn run_admitted_attempt(run: AdmittedRun) -> Result<()> {
         transport.clone(),
         deps,
     )
+    .with_effect_tracker(effect_tracker.clone())
     .with_heartbeat(Some(heartbeat.clone()))
     .with_cancellation(cancellation.clone())
     .with_retry_attempt_scope(retry_scope)
@@ -5473,10 +5526,13 @@ async fn run_admitted_attempt(run: AdmittedRun) -> Result<()> {
         Err(e) => {
             heartbeat.stop_version(task_id, acquired_version).await;
             if e.is_protection_error() {
+                if matches!(e, ClientError::KeyNotFound { .. }) {
+                    end_inflight(&transport, marker).await;
+                }
                 park_protection_failure(&transport, task_id, &e);
                 failures.forget(task_id);
                 if let Some(events) = &events {
-                    events.set_outcome(HandlerOutcome::Released);
+                    events.set_outcome(HandlerOutcome::Abandoned);
                 }
                 return Ok(());
             }
@@ -5653,8 +5709,14 @@ async fn run_admitted_attempt(run: AdmittedRun) -> Result<()> {
                 headers: None,
                 data: Some(reason),
             };
-            let settled =
-                fulfill_rejection(&transport, task_id, acquired_version, err_value).await?;
+            let settled = fulfill_rejection_or_redacted(
+                &transport,
+                task_id,
+                acquired_version,
+                err_value,
+                detached,
+            )
+            .await?;
             if settled {
                 end_inflight(&transport, marker).await;
             }
@@ -5664,10 +5726,13 @@ async fn run_admitted_attempt(run: AdmittedRun) -> Result<()> {
             }
         }
         Err(error) if error.is_protection_error() => {
+            if matches!(error, ClientError::KeyNotFound { .. }) && !effect_tracker.started() {
+                end_inflight(&transport, marker).await;
+            }
             park_protection_failure(&transport, task_id, &error);
             failures.forget(task_id);
             if let Some(events) = &events {
-                events.set_outcome(HandlerOutcome::Released);
+                events.set_outcome(HandlerOutcome::Abandoned);
             }
         }
         Err(e) => {
@@ -5775,8 +5840,14 @@ async fn run_admitted_attempt(run: AdmittedRun) -> Result<()> {
                     headers: None,
                     data: Some(e.to_string()),
                 };
-                let settled =
-                    fulfill_rejection(&transport, task_id, acquired_version, err_value).await?;
+                let settled = fulfill_rejection_or_redacted(
+                    &transport,
+                    task_id,
+                    acquired_version,
+                    err_value,
+                    detached,
+                )
+                .await?;
                 if settled {
                     end_inflight(&transport, marker).await;
                 }

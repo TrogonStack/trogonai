@@ -23,6 +23,7 @@ pub const SIGNAL_FIELD: &str = "signal";
 pub const FINGERPRINT_PREFIX: &str = "v1.";
 
 const MAX_SAFE_INTEGER: u64 = (1_u64 << 53) - 1;
+const MAX_CANONICAL_DEPTH: usize = 512;
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
 
@@ -55,6 +56,24 @@ pub const ALLOWED_TAGS: &[&str] = &[
     "workflow:marker",
     "workflow:args",
 ];
+
+/// Whether a Value is the protocol's empty marker.
+pub fn is_empty_value(value: &Value) -> bool {
+    value.data.is_none()
+        && value
+            .headers
+            .as_ref()
+            .is_none_or(std::collections::HashMap::is_empty)
+}
+
+/// Whether a settlement is an engine lifecycle outcome.
+///
+/// Engine timeout and cancellation settlements carry an empty Value. They
+/// are lifecycle outcomes, not application failures, and must never be
+/// decoded as protected payloads.
+pub fn is_lifecycle_settlement(state: &str, value: &Value) -> bool {
+    matches!(state, "rejected_timedout" | "rejected_canceled") && is_empty_value(value)
+}
 
 /// The Value role bound into the associated data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -443,6 +462,75 @@ impl ProtectedCodec {
         self.open(&json, promise_id, field, outcome, signal)
     }
 
+    fn ensure_origin(&self, origin: &str, field: Field, promise_id: &str) -> Result<()> {
+        if origin == self.origin {
+            return Ok(());
+        }
+        Err(protection_error(
+            ProtectionErrorKind::UnsupportedEnvelope,
+            "invalid_value",
+            None,
+            &self.origin,
+            Some(field),
+            Some(promise_id),
+        ))
+    }
+
+    /// Open a Value while naming the origin expected by the caller.
+    pub fn open_with_origin(
+        &self,
+        origin: &str,
+        value: &JsonValue,
+        promise_id: &str,
+        field: Field,
+        outcome: Option<Outcome>,
+        signal: Option<&SignalIdentity>,
+    ) -> Result<OpenedValue> {
+        self.ensure_origin(origin, field, promise_id)?;
+        self.open(value, promise_id, field, outcome, signal)
+    }
+
+    /// Seal bytes while naming the origin expected by the caller.
+    #[allow(clippy::too_many_arguments)]
+    pub fn seal_bytes_with_origin(
+        &self,
+        origin: &str,
+        plaintext: &[u8],
+        promise_id: &str,
+        field: Field,
+        nonce: &[u8],
+        alias: &KeyAlias,
+        extra_headers: Option<&HashMap<String, String>>,
+        signal: Option<&SignalIdentity>,
+    ) -> Result<SealedValue> {
+        self.ensure_origin(origin, field, promise_id)?;
+        self.seal_bytes(
+            plaintext,
+            promise_id,
+            field,
+            nonce,
+            alias,
+            extra_headers,
+            signal,
+        )
+    }
+
+    /// Seal a logical Value while naming the origin expected by the caller.
+    #[allow(clippy::too_many_arguments)]
+    pub fn seal_logical_with_origin(
+        &self,
+        origin: &str,
+        value: &JsonValue,
+        promise_id: &str,
+        field: Field,
+        outcome: Option<Outcome>,
+        signal: Option<&SignalIdentity>,
+        extra_headers: Option<&HashMap<String, String>>,
+    ) -> Result<Value> {
+        self.ensure_origin(origin, field, promise_id)?;
+        self.seal_logical(value, promise_id, field, outcome, signal, extra_headers)
+    }
+
     pub fn decode(
         &self,
         value: &JsonValue,
@@ -452,7 +540,17 @@ impl ProtectedCodec {
         signal: Option<&SignalIdentity>,
     ) -> Result<JsonValue> {
         let opened = self.open(value, promise_id, field, outcome, signal)?;
-        canonical_decode(&opened.plaintext).map_err(|_| {
+        self.decode_opened(opened, promise_id, field, outcome)
+    }
+
+    fn decode_opened(
+        &self,
+        opened: OpenedValue,
+        promise_id: &str,
+        field: Field,
+        outcome: Option<Outcome>,
+    ) -> Result<JsonValue> {
+        let decoded = canonical_decode(&opened.plaintext).map_err(|_| {
             protection_error(
                 ProtectionErrorKind::UnsupportedEnvelope,
                 "invalid_plaintext",
@@ -461,7 +559,18 @@ impl ProtectedCodec {
                 Some(field),
                 Some(promise_id),
             )
-        })
+        })?;
+        if outcome == Some(Outcome::Rejected) && !has_failure_shape(&decoded) {
+            return Err(protection_error(
+                ProtectionErrorKind::UnsupportedEnvelope,
+                "invalid_plaintext",
+                Some(opened.alias.as_str()),
+                &self.origin,
+                Some(field),
+                Some(promise_id),
+            ));
+        }
+        Ok(decoded)
     }
 
     pub fn decode_wire(
@@ -473,16 +582,34 @@ impl ProtectedCodec {
         signal: Option<&SignalIdentity>,
     ) -> Result<JsonValue> {
         let opened = self.open_wire(value, promise_id, field, outcome, signal)?;
-        canonical_decode(&opened.plaintext).map_err(|_| {
+        self.decode_opened(opened, promise_id, field, outcome)
+    }
+
+    fn normalize_argument_value(&self, value: &Value, promise_id: &str) -> Result<Value> {
+        let Some(logical) = crate::codec::decode::<JsonValue>(value)? else {
+            return Ok(value.clone());
+        };
+        let canonical = canonical_encode(&logical).map_err(|_| {
             protection_error(
                 ProtectionErrorKind::UnsupportedEnvelope,
                 "invalid_plaintext",
-                Some(opened.alias.as_str()),
+                None,
                 &self.origin,
-                Some(field),
+                Some(Field::Param),
                 Some(promise_id),
             )
-        })
+        })?;
+        let normalized = canonical_decode(&canonical).map_err(|_| {
+            protection_error(
+                ProtectionErrorKind::UnsupportedEnvelope,
+                "invalid_plaintext",
+                None,
+                &self.origin,
+                Some(Field::Param),
+                Some(promise_id),
+            )
+        })?;
+        crate::codec::encode(&normalized)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -506,6 +633,16 @@ impl ProtectedCodec {
                 Some(promise_id),
             )
         })?;
+        if entry.read_only {
+            return Err(protection_error(
+                ProtectionErrorKind::KeyNotFound,
+                "key_not_found",
+                Some(alias.as_str()),
+                &self.origin,
+                Some(field),
+                Some(promise_id),
+            ));
+        }
         seal_protected_value(
             plaintext,
             &self.origin,
@@ -524,11 +661,43 @@ impl ProtectedCodec {
         value: &JsonValue,
         promise_id: &str,
         field: Field,
-        _outcome: Option<Outcome>,
+        outcome: Option<Outcome>,
         signal: Option<&SignalIdentity>,
         extra_headers: Option<&HashMap<String, String>>,
     ) -> Result<Value> {
         let alias = self.protection.current();
+        let has_error_header =
+            extra_headers.is_some_and(|headers| headers.contains_key(ERROR_HEADER));
+        if has_error_header && (field == Field::Param || outcome == Some(Outcome::Resolved)) {
+            return Err(protection_error(
+                ProtectionErrorKind::UnsupportedEnvelope,
+                "forbidden_clear_metadata",
+                Some(alias.as_str()),
+                &self.origin,
+                Some(field),
+                Some(promise_id),
+            ));
+        }
+        if outcome == Some(Outcome::Rejected) && !has_error_header {
+            return Err(protection_error(
+                ProtectionErrorKind::UnsupportedEnvelope,
+                "forbidden_clear_metadata",
+                Some(alias.as_str()),
+                &self.origin,
+                Some(field),
+                Some(promise_id),
+            ));
+        }
+        if outcome == Some(Outcome::Rejected) && !has_failure_shape(value) {
+            return Err(protection_error(
+                ProtectionErrorKind::UnsupportedEnvelope,
+                "invalid_plaintext",
+                Some(alias.as_str()),
+                &self.origin,
+                Some(field),
+                Some(promise_id),
+            ));
+        }
         let entry = self.protection.keys().get(alias).ok_or_else(|| {
             protection_error(
                 ProtectionErrorKind::KeyNotFound,
@@ -609,7 +778,7 @@ impl ProtectedCodec {
                 Some(promise_id),
             ));
         }
-        let logical = failure_object(failure);
+        let logical = failure_object(failure, self.failure_stacks);
         let mut headers = HashMap::new();
         headers.insert(ERROR_HEADER.to_owned(), error_kind.to_owned());
         self.seal_logical(
@@ -639,6 +808,11 @@ impl ProtectedCodec {
 
     pub fn verify_fingerprint(&self, recorded: &str, arguments: &JsonValue) -> Result<bool> {
         verify_fingerprint(recorded, arguments, &self.origin, self.protection.keys())
+    }
+
+    /// Alias named by a recorded fingerprint.
+    pub fn fingerprint_alias(&self, recorded: &str) -> Result<KeyAlias> {
+        parse_fingerprint(recorded, &self.origin, self.protection.keys()).map(|(alias, _)| alias)
     }
 
     pub fn validate_tags(&self, tags: &HashMap<String, String>) -> Result<()> {
@@ -753,6 +927,25 @@ impl PayloadCodec {
         }
     }
 
+    /// Normalize decoded argument Values through canonical encoding.
+    ///
+    /// Local execution and a remote worker must observe the same logical
+    /// arguments. Canonical encoding normalizes numbers, so an argument
+    /// encoded from `2.0` is observed as `2` on both paths.
+    pub fn normalize_argument_values(
+        &self,
+        values: Vec<Value>,
+        promise_id: &str,
+    ) -> Result<Vec<Value>> {
+        match self {
+            Self::Clear => Ok(values),
+            Self::Protected(codec) => values
+                .into_iter()
+                .map(|value| codec.normalize_argument_value(&value, promise_id))
+                .collect(),
+        }
+    }
+
     /// Encode a clear wire Value as the param of a new promise.
     pub fn prepare_param(&self, value: &Value, promise_id: &str) -> Result<Value> {
         let Self::Protected(codec) = self else {
@@ -774,7 +967,14 @@ impl PayloadCodec {
             return Err(forbidden_metadata(&codec.origin, Field::Param, promise_id));
         }
         if value.data.as_deref().is_none_or(str::is_empty) {
-            return Ok(Value::default());
+            return codec.seal_logical(
+                &JsonValue::Null,
+                promise_id,
+                Field::Param,
+                None,
+                None,
+                None,
+            );
         }
         let logical = clear_value_to_json(value).map_err(|_| {
             protection_error(
@@ -853,6 +1053,13 @@ impl PayloadCodec {
         }
         match outcome {
             Outcome::Resolved => {
+                if value
+                    .headers
+                    .as_ref()
+                    .is_some_and(|headers| headers.contains_key(ERROR_HEADER))
+                {
+                    return Err(forbidden_metadata(&codec.origin, Field::Value, promise_id));
+                }
                 let logical = match value.data.as_deref() {
                     None | Some("") => JsonValue::Null,
                     Some(_) => clear_value_to_json(value).map_err(|_| {
@@ -876,13 +1083,17 @@ impl PayloadCodec {
                 )
             }
             Outcome::Rejected => {
-                let error_kind = value
+                let error_kind = match value
                     .headers
                     .as_ref()
                     .and_then(|headers| headers.get(ERROR_HEADER))
-                    .filter(|kind| ERROR_KINDS.contains(&kind.as_str()))
-                    .cloned()
-                    .unwrap_or_else(|| "application".to_owned());
+                {
+                    Some(kind) if !ERROR_KINDS.contains(&kind.as_str()) => {
+                        return Err(forbidden_metadata(&codec.origin, Field::Value, promise_id));
+                    }
+                    Some(kind) => kind.clone(),
+                    None => "application".to_owned(),
+                };
                 let logical = failure_from_clear_value(value);
                 codec.encode_failure(&logical, &error_kind, promise_id)
             }
@@ -936,11 +1147,6 @@ impl PayloadCodec {
                 ))
             }
             Self::Protected(codec) => {
-                let error_kind = value
-                    .headers
-                    .as_ref()
-                    .and_then(|headers| headers.get(ERROR_HEADER))
-                    .map(String::as_str);
                 let logical = codec.decode_wire(
                     value,
                     promise_id,
@@ -948,6 +1154,16 @@ impl PayloadCodec {
                     Some(Outcome::Rejected),
                     None,
                 )?;
+                let error_kind = value
+                    .headers
+                    .as_ref()
+                    .and_then(|headers| headers.get(ERROR_HEADER))
+                    .map(String::as_str);
+                if error_kind == Some("interrupted") {
+                    return Ok(ClientError::Interrupted {
+                        child_id: promise_id.to_owned(),
+                    });
+                }
                 if error_kind == Some("payload_too_large") {
                     if let Some(error) = payload_too_large_from_logical(&logical) {
                         return Ok(error);
@@ -1196,11 +1412,7 @@ pub fn fingerprint_value(
     ))
 }
 
-fn parse_fingerprint(
-    value: &str,
-    origin: &str,
-    keyring: &BTreeMap<KeyAlias, KeyEntry>,
-) -> Result<(KeyAlias, Vec<u8>)> {
+fn split_fingerprint(value: &str, origin: &str) -> Result<(KeyAlias, Vec<u8>)> {
     let invalid = || {
         protection_error(
             ProtectionErrorKind::UnsupportedEnvelope,
@@ -1223,6 +1435,15 @@ fn parse_fingerprint(
     if mac.len() != 32 {
         return Err(invalid());
     }
+    Ok((alias, mac))
+}
+
+fn parse_fingerprint(
+    value: &str,
+    origin: &str,
+    keyring: &BTreeMap<KeyAlias, KeyEntry>,
+) -> Result<(KeyAlias, Vec<u8>)> {
+    let (alias, mac) = split_fingerprint(value, origin)?;
     if !keyring.contains_key(&alias) {
         return Err(protection_error(
             ProtectionErrorKind::KeyNotFound,
@@ -1781,7 +2002,10 @@ pub fn seal_protected_value(
                 }
                 continue;
             }
-            if name == ERROR_HEADER && ERROR_KINDS.contains(&value.as_str()) {
+            if name == ERROR_HEADER {
+                if field == Field::Param || !ERROR_KINDS.contains(&value.as_str()) {
+                    return Err(forbidden_metadata(origin, field, promise_id));
+                }
                 continue;
             }
             return Err(forbidden_metadata(origin, field, promise_id));
@@ -1852,7 +2076,11 @@ fn number_to_f64(number: &serde_json::Number) -> std::result::Result<f64, Canoni
 fn canonical_encode_into(
     value: &JsonValue,
     out: &mut Vec<u8>,
+    depth: usize,
 ) -> std::result::Result<(), CanonicalError> {
+    if depth > MAX_CANONICAL_DEPTH {
+        return Err(CanonicalError("value exceeds maximum nesting depth"));
+    }
     match value {
         JsonValue::Null => out.push(0x00),
         JsonValue::Bool(false) => out.push(0x01),
@@ -1870,7 +2098,7 @@ fn canonical_encode_into(
             out.push(0x05);
             out.extend_from_slice(&u32_bytes(values.len())?);
             for value in values {
-                canonical_encode_into(value, out)?;
+                canonical_encode_into(value, out, depth + 1)?;
             }
         }
         JsonValue::Object(map) => {
@@ -1888,7 +2116,7 @@ fn canonical_encode_into(
             out.extend_from_slice(&u32_bytes(entries.len())?);
             for (key, value) in entries {
                 push_field(out, key)?;
-                canonical_encode_into(value, out)?;
+                canonical_encode_into(value, out, depth + 1)?;
             }
         }
     }
@@ -1897,13 +2125,14 @@ fn canonical_encode_into(
 
 pub fn canonical_encode(value: &JsonValue) -> std::result::Result<Vec<u8>, CanonicalError> {
     let mut out = Vec::new();
-    canonical_encode_into(value, &mut out)?;
+    canonical_encode_into(value, &mut out, 0)?;
     Ok(out)
 }
 
 struct CanonicalReader<'a> {
     raw: &'a [u8],
     offset: usize,
+    depth: usize,
 }
 
 impl<'a> CanonicalReader<'a> {
@@ -1943,6 +2172,9 @@ impl<'a> CanonicalReader<'a> {
     }
 
     fn value(&mut self) -> std::result::Result<JsonValue, CanonicalError> {
+        if self.depth > MAX_CANONICAL_DEPTH {
+            return Err(CanonicalError("value exceeds maximum nesting depth"));
+        }
         match self.byte()? {
             0x00 => Ok(JsonValue::Null),
             0x01 => Ok(JsonValue::Bool(false)),
@@ -1976,9 +2208,11 @@ impl<'a> CanonicalReader<'a> {
             0x05 => {
                 let count = self.length()?;
                 let mut values = Vec::with_capacity(count.min(self.raw.len()));
+                self.depth += 1;
                 for _ in 0..count {
                     values.push(self.value()?);
                 }
+                self.depth -= 1;
                 Ok(JsonValue::Array(values))
             }
             0x06 => {
@@ -1996,7 +2230,9 @@ impl<'a> CanonicalReader<'a> {
                     if map.contains_key(&key) {
                         return Err(CanonicalError("duplicate object key"));
                     }
+                    self.depth += 1;
                     let value = self.value()?;
+                    self.depth -= 1;
                     map.insert(key, value);
                 }
                 Ok(JsonValue::Object(map))
@@ -2007,7 +2243,11 @@ impl<'a> CanonicalReader<'a> {
 }
 
 pub fn canonical_decode(raw: &[u8]) -> std::result::Result<JsonValue, CanonicalError> {
-    let mut reader = CanonicalReader { raw, offset: 0 };
+    let mut reader = CanonicalReader {
+        raw,
+        offset: 0,
+        depth: 0,
+    };
     let value = reader.value()?;
     if reader.offset != raw.len() {
         return Err(CanonicalError("trailing canonical data"));
@@ -2034,25 +2274,52 @@ fn clear_value_to_json(value: &Value) -> std::result::Result<JsonValue, ()> {
 
 fn failure_message(value: &JsonValue) -> String {
     match value {
-        JsonValue::Object(map) => map
-            .get("message")
-            .and_then(JsonValue::as_str)
-            .map(str::to_owned)
-            .unwrap_or_else(|| {
-                serde_json::to_string(value).unwrap_or_else(|_| "rejected".to_owned())
-            }),
+        JsonValue::Object(map) => match (
+            map.get("name").and_then(JsonValue::as_str),
+            map.get("message").and_then(JsonValue::as_str),
+        ) {
+            (Some(name), Some(message)) => format!("{name}: {message}"),
+            _ => map
+                .get("message")
+                .and_then(JsonValue::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    serde_json::to_string(value).unwrap_or_else(|_| "rejected".to_owned())
+                }),
+        },
         JsonValue::String(message) => message.clone(),
         other => serde_json::to_string(other).unwrap_or_else(|_| "rejected".to_owned()),
     }
 }
 
-fn failure_object(failure: &JsonValue) -> JsonValue {
+fn has_failure_shape(value: &JsonValue) -> bool {
+    value.as_object().is_some_and(|map| {
+        map.get("name").is_some_and(JsonValue::is_string)
+            && map.get("message").is_some_and(JsonValue::is_string)
+    })
+}
+
+fn strip_failure_stacks(value: &mut JsonValue) {
+    let JsonValue::Object(map) = value else {
+        return;
+    };
+    map.remove("stack");
+    if let Some(cause) = map.get_mut("cause") {
+        strip_failure_stacks(cause);
+    }
+}
+
+fn failure_object(failure: &JsonValue, failure_stacks: bool) -> JsonValue {
     match failure {
         JsonValue::Object(map) => {
             let has_name = map.get("name").is_some_and(JsonValue::is_string);
             let has_message = map.get("message").is_some_and(JsonValue::is_string);
             if has_name && has_message {
-                return failure.clone();
+                let mut result = failure.clone();
+                if !failure_stacks {
+                    strip_failure_stacks(&mut result);
+                }
+                return result;
             }
             let mut result = Map::new();
             result.insert(
@@ -2126,7 +2393,22 @@ pub fn redact_value(value: &Value, field: Option<Field>) -> JsonValue {
 
 /// Build a restore receipt from `(field, Value)` entries.
 pub fn restore_receipt(origin: &str, entries: &[(Field, &Value)]) -> Result<JsonValue> {
-    let mut aliases: BTreeMap<String, (BTreeSet<u64>, BTreeSet<String>)> = BTreeMap::new();
+    restore_receipt_with_tags(origin, entries, &[])
+}
+
+/// Build a restore receipt from Value entries and retained promise tags.
+///
+/// Aliases referenced only by a retained `workflow:args` fingerprint are
+/// listed with the `fingerprint` purpose and no envelope versions or
+/// algorithms, unless a Value envelope uses the same alias.
+type AliasRequirements = (BTreeSet<u64>, BTreeSet<String>, BTreeSet<String>);
+
+pub fn restore_receipt_with_tags(
+    origin: &str,
+    entries: &[(Field, &Value)],
+    tag_sets: &[&HashMap<String, String>],
+) -> Result<JsonValue> {
+    let mut aliases: BTreeMap<String, AliasRequirements> = BTreeMap::new();
     let mut fields = BTreeSet::new();
     for (field, value) in entries {
         if !field.is_promise() {
@@ -2175,17 +2457,29 @@ pub fn restore_receipt(origin: &str, entries: &[(Field, &Value)]) -> Result<Json
         let envelope = parse_envelope(data, alias, origin, *field, "")?;
         let bucket = aliases
             .entry(alias.clone())
-            .or_insert_with(|| (BTreeSet::new(), BTreeSet::new()));
+            .or_insert_with(|| (BTreeSet::new(), BTreeSet::new(), BTreeSet::new()));
         bucket.0.insert(envelope.v);
         bucket.1.insert(envelope.alg);
+        bucket.2.insert("decrypt".to_owned());
+        bucket.2.insert("fingerprint".to_owned());
         fields.insert(field.as_str().to_owned());
+    }
+    for tags in tag_sets {
+        let Some(fingerprint) = tags.get("workflow:args") else {
+            continue;
+        };
+        let (alias, _) = split_fingerprint(fingerprint, origin)?;
+        let bucket = aliases
+            .entry(alias.to_string())
+            .or_insert_with(|| (BTreeSet::new(), BTreeSet::new(), BTreeSet::new()));
+        bucket.2.insert("fingerprint".to_owned());
     }
     let required: Vec<JsonValue> = aliases
         .into_iter()
-        .map(|(alias, (versions, algorithms))| {
+        .map(|(alias, (versions, algorithms, purposes))| {
             serde_json::json!({
                 "alias": alias,
-                "purposes": ["decrypt", "fingerprint"],
+                "purposes": purposes.into_iter().collect::<Vec<_>>(),
                 "envelopeVersions": versions.into_iter().collect::<Vec<_>>(),
                 "algorithms": algorithms.into_iter().collect::<Vec<_>>(),
             })
