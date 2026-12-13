@@ -4,13 +4,33 @@
  */
 
 import type { Network } from "./network.js";
-import { defaultCodec, type Codec } from "./codec.js";
+import {
+  ProtectedCodec,
+  defaultCodec,
+  isProtectedCodec,
+  type Codec,
+} from "./codec.js";
 import { Context } from "./context.js";
-import { NondeterminismError, decodeStoredValue } from "./errors.js";
+import {
+  NondeterminismError,
+  ValueDecodeError,
+  ProtectedFailureError,
+  decodeStoredValueAsync,
+  isProtectionError,
+  isProtectedFailure,
+} from "./errors.js";
 import type { FunctionRegistry } from "./registry.js";
 import { noOpTrace, type TraceCollector } from "./trace.js";
 import type { DurablePromise, RequestEnvelope, ResponseEnvelope, Value } from "./wire.js";
 import { ReplayHalt, runCoroutine, type Effect } from "./coroutine.js";
+import {
+  PayloadProtection,
+  canonicalEncode,
+  isEmptyValue,
+  isLifecycleSettlement,
+  type PayloadProtectionOptions,
+} from "./protection.js";
+import { base64UrlEncode } from "./protection.js";
 
 export type ReplayCallKind =
   | "step"
@@ -45,6 +65,7 @@ export interface ReplayCall {
 export type ReplayOutcome =
   | { type: "completed"; value: unknown; matchesStored: boolean | undefined }
   | { type: "failed"; error: unknown; matchesStored: boolean | undefined }
+  | { type: "corrupt"; error: unknown }
   | { type: "diverged"; error: NondeterminismError }
   | { type: "new-effect"; childId: string }
   | { type: "frontier"; childId: string };
@@ -64,6 +85,10 @@ export interface ReplayOptions {
   registry: FunctionRegistry;
   rootId: string;
   codec?: Codec;
+  /** Protected-origin configuration. Overrides a custom clear codec. */
+  payloadProtection?: PayloadProtection | PayloadProtectionOptions;
+  /** Protected origin name. Required when payloadProtection is supplied. */
+  origin?: string;
   trace?: TraceCollector;
 }
 
@@ -112,7 +137,15 @@ function countProviderCalls(network: Network, onCall: () => void): Network {
 }
 
 export async function replay(opts: ReplayOptions): Promise<ReplayReport> {
-  const codec = opts.codec ?? defaultCodec;
+  const protection = opts.payloadProtection === undefined
+    ? undefined
+    : opts.payloadProtection instanceof PayloadProtection
+      ? opts.payloadProtection
+      : new PayloadProtection(opts.payloadProtection);
+  const origin = opts.origin ?? opts.codec?.origin ?? "replay";
+  const codec = protection !== undefined
+    ? new ProtectedCodec(origin, protection)
+    : opts.codec ?? defaultCodec;
   let providerCalls = 0;
   const network = countProviderCalls(new ReadOnlyNetwork(opts.network), () => {
     providerCalls++;
@@ -136,7 +169,7 @@ export async function replay(opts: ReplayOptions): Promise<ReplayReport> {
   }
 
   const calls: ReplayCall[] = [];
-  const decoded = decodeStoredValue(codec, root.param, root.id, "param");
+  const decoded = await decodeStoredValueAsync(codec, root.param, root.id, "param");
   const args = Array.isArray(decoded) ? decoded : decoded === undefined ? [] : [decoded];
 
   const ctx = new Context({
@@ -157,7 +190,14 @@ export async function replay(opts: ReplayOptions): Promise<ReplayReport> {
   );
 
   const outcome = await run();
-  return { rootId: opts.rootId, fnName, calls, outcome, providerCalls };
+  const report: ReplayReport = {
+    rootId: opts.rootId,
+    fnName,
+    calls,
+    outcome,
+    providerCalls,
+  };
+  return isProtectedCodec(codec) ? redactedReplayReport(report) : report;
 
   async function run(): Promise<ReplayOutcome> {
     try {
@@ -173,34 +213,80 @@ export async function replay(opts: ReplayOptions): Promise<ReplayReport> {
       });
       switch (result.type) {
         case "done":
-          return { type: "completed", value: result.value, matchesStored: matchesStoredValue(result.value) };
+          return {
+            type: "completed",
+            value: result.value,
+            matchesStored: await matchesStoredValue(result.value),
+          };
         case "error":
-          return { type: "failed", error: result.error, matchesStored: matchesStoredError(result.error) };
+          return {
+            type: "failed",
+            error: result.error,
+            matchesStored: await matchesStoredError(result.error),
+          };
         case "suspended":
           throw new Error("replay: engine suspended in read-only mode");
       }
     } catch (err) {
       if (err instanceof NondeterminismError) return { type: "diverged", error: err };
       if (err instanceof ReplayHalt) return err.reason;
+      if (
+        isProtectedCodec(codec) &&
+        (err instanceof ValueDecodeError || isProtectionError(err))
+      ) {
+        return { type: "corrupt", error: err };
+      }
       throw err;
     }
   }
 
-  function matchesStoredValue(value: unknown): boolean | undefined {
+  async function matchesStoredValue(value: unknown): Promise<boolean | undefined> {
     if (root.state !== "resolved") return undefined;
-    return deepEqual(normalize(value), normalize(decodeStoredValue(codec, root.value, root.id, "value")));
+    if (isProtectedCodec(codec) && isEmptyValue(root.value)) return undefined;
+    const stored = await decodeStoredValueAsync(codec, root.value, root.id, "value", {
+      outcome: "resolved",
+    });
+    return valuesEqual(value, stored);
   }
 
-  function matchesStoredError(error: unknown): boolean | undefined {
+  async function matchesStoredError(error: unknown): Promise<boolean | undefined> {
     if (root.state === "pending" || root.state === "resolved") return undefined;
-    const stored = storedRejection(codec, root.value, root.id);
-    const found = error instanceof Error ? { message: error.message } : error;
-    return deepEqual(normalize(found), normalize(stored));
+    if (isLifecycleSettlement(root.state, root.value)) return undefined;
+    const stored = await storedRejection(codec, root.value, root.id);
+    const found = isProtectedCodec(codec)
+      ? error instanceof ProtectedFailureError
+        ? error.reason
+        : error instanceof Error
+          ? { name: error.name, message: error.message }
+          : error
+      : error instanceof Error
+        ? { message: error.message }
+        : error;
+    return valuesEqual(found, stored);
+  }
+
+  function valuesEqual(left: unknown, right: unknown): boolean {
+    if (isProtectedCodec(codec)) {
+      try {
+        return base64UrlEncode(canonicalEncode(left)) === base64UrlEncode(canonicalEncode(right));
+      } catch {
+        return false;
+      }
+    }
+    return deepEqual(normalize(left), normalize(right));
   }
 }
 
-function storedRejection(codec: Codec, value: Value, promiseId: string): unknown {
-  if (value.data) return decodeStoredValue(codec, value, promiseId, "value");
+async function storedRejection(
+  codec: Codec,
+  value: Value,
+  promiseId: string,
+): Promise<unknown> {
+  if (value.data) {
+    return decodeStoredValueAsync(codec, value, promiseId, "value", {
+      outcome: "rejected",
+    });
+  }
   const header = value.headers?.["error"];
   if (header === undefined) return undefined;
   try {
@@ -222,6 +308,63 @@ function deepEqual(a: unknown, b: unknown): boolean {
   const kb = Object.keys(b);
   if (ka.length !== kb.length) return false;
   return ka.every((k) => deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}
+
+const REDACTED_REPLAY_VALUE = { redacted: true, reason: "protected" } as const;
+
+function redactedStoredOutcome(outcome: StoredOutcome): StoredOutcome {
+  switch (outcome.state) {
+    case "resolved":
+      return { state: "resolved", value: REDACTED_REPLAY_VALUE };
+    case "rejected":
+      return { state: "rejected", error: REDACTED_REPLAY_VALUE };
+    default:
+      return outcome;
+  }
+}
+
+function redactedReplayOutcome(outcome: ReplayOutcome): ReplayOutcome {
+  switch (outcome.type) {
+    case "completed":
+      return {
+        type: "completed",
+        value: REDACTED_REPLAY_VALUE,
+        matchesStored: outcome.matchesStored,
+      };
+    case "failed":
+      return {
+        type: "failed",
+        error: REDACTED_REPLAY_VALUE,
+        matchesStored: outcome.matchesStored,
+      };
+    case "corrupt":
+      return { type: "corrupt", error: REDACTED_REPLAY_VALUE };
+    default:
+      return outcome;
+  }
+}
+
+/** Keeps typed values in memory while redacting string and JSON output. */
+export function redactedReplayReport(report: ReplayReport): ReplayReport {
+  const redacted = {
+    rootId: report.rootId,
+    fnName: report.fnName,
+    calls: report.calls.map((call) => ({
+      ...call,
+      stored: redactedStoredOutcome(call.stored),
+    })),
+    outcome: redactedReplayOutcome(report.outcome),
+    providerCalls: report.providerCalls,
+  };
+  Object.defineProperties(report, {
+    toJSON: { value: () => redacted, enumerable: false, configurable: true },
+    toString: {
+      value: () => JSON.stringify(redacted),
+      enumerable: false,
+      configurable: true,
+    },
+  });
+  return report;
 }
 
 function isGeneratorFunction(fn: unknown): boolean {

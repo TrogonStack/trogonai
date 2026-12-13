@@ -13,7 +13,7 @@
  */
 
 import { workerSubject, type Network } from "./network.js";
-import type { Codec } from "./codec.js";
+import { deferredValue, type Codec } from "./codec.js";
 import type { RetryAttemptScope } from "./retry.js";
 import type { PromiseCreateData, Value } from "./wire.js";
 import { validateFunctionVersion } from "./wire.js";
@@ -308,7 +308,7 @@ export class Context {
     this.lastChildIdValue = id;
     const fnName = explicitName ?? (fn.name || id);
     const timeoutAt = this.parentTimeout;
-    const param = this.encodeArgs(args);
+    const param = this.encodeArgs(args, id);
 
     const createReq: PromiseCreateData = {
       id,
@@ -404,7 +404,7 @@ export class Context {
     this.lastChildIdValue = id;
     const fnName = explicitName ?? (fn.name || id);
     const timeoutAt = this.parentTimeout;
-    const param = this.encodeArgs(args);
+    const param = this.encodeArgs(args, id);
 
     const createReq: PromiseCreateData = {
       id,
@@ -487,7 +487,7 @@ export class Context {
     const resolvedName = fnName === undefined ? id : fnName;
     const target = `nats://${workerSubject(this.group)}`;
     const timeoutAt = this.parentTimeout;
-    const param = this.encodeArgs(args);
+    const param = this.encodeArgs(args, id);
 
     const createReq: PromiseCreateData = {
       id,
@@ -626,6 +626,9 @@ export class Context {
       ...(opts.cursor !== undefined ? { cursor: opts.cursor } : {}),
       wait: opts.wait === true,
     }) as SignalReceiveResponseData;
+    if (this.codec.protected === true) {
+      return response as unknown as SignalReceiveResult<T>;
+    }
     return decodeSignalReceiveResult<T>(this.codec, response);
   }
 
@@ -825,7 +828,7 @@ export class Context {
     this.lastChildIdValue = id;
     const resolvedName = fnName === undefined ? id : fnName;
     const timeoutAt = (this.network.now?.() ?? Date.now()) + 7 * 24 * 60 * 60 * 1000; // 7 days
-    const param = this.encodeArgs(args);
+    const param = this.encodeArgs(args, id);
 
     const createReq: PromiseCreateData = {
       id,
@@ -950,11 +953,15 @@ export class Context {
   }
 
   private argsTag(args: unknown[]): Record<string, string> {
+    if (this.codec.protected === true) return {};
     const digest = digestArgs(args);
     return digest === undefined ? {} : { [ARGS_TAG]: digest };
   }
 
-  private encodeArgs(args: unknown[]): Value {
+  private encodeArgs(args: unknown[], promiseId: string): Value {
+    if (this.codec.protected === true) {
+      return deferredValue(args, "param", true);
+    }
     return this.codec.encode(args);
   }
 

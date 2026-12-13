@@ -14,6 +14,57 @@ import type { CompensationRecord } from "./compensation.js";
 
 export const ARGS_TAG = "workflow:args";
 
+export interface ProtectionFailureContext {
+  reason: string;
+  alias?: string | undefined;
+  origin?: string | undefined;
+  field?: string | undefined;
+  promiseId?: string | undefined;
+}
+
+/** Base class for typed, redacted payload-protection failures. */
+export class ProtectionError extends Error {
+  readonly reason: string;
+  readonly alias: string | undefined;
+  readonly origin: string | undefined;
+  readonly field: string | undefined;
+  readonly promiseId: string | undefined;
+
+  constructor(context: ProtectionFailureContext) {
+    super(context.reason);
+    this.name = new.target.name;
+    this.reason = context.reason;
+    this.alias = context.alias;
+    this.origin = context.origin;
+    this.field = context.field;
+    this.promiseId = context.promiseId;
+  }
+
+  toJSON(): Record<string, unknown> {
+    return {
+      name: this.name,
+      reason: this.reason,
+      ...(this.alias !== undefined ? { alias: this.alias } : {}),
+      ...(this.origin !== undefined ? { origin: this.origin } : {}),
+      ...(this.field !== undefined ? { field: this.field } : {}),
+      ...(this.promiseId !== undefined ? { promiseId: this.promiseId } : {}),
+    };
+  }
+}
+
+/** The envelope or fingerprint names an alias absent from the keyring. */
+export class KeyNotFound extends ProtectionError {}
+
+/** AES-GCM authentication failed for a retained Value. */
+export class AuthenticationFailed extends ProtectionError {}
+
+/** A Value is missing, malformed, unsupported, or outside the clear allowlist. */
+export class UnsupportedEnvelope extends ProtectionError {}
+
+export function isProtectionError(error: unknown): error is ProtectionError {
+  return error instanceof ProtectionError;
+}
+
 function sortKeys(_key: string, value: unknown): unknown {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
   const sorted: Record<string, unknown> = {};
@@ -188,6 +239,86 @@ export class ValueDecodeError extends Error {
     super(`stored ${field} of ${promiseId} could not be decoded`, { cause });
     this.name = "ValueDecodeError";
   }
+}
+
+export interface DecodeStoredValueOptions {
+  origin?: string;
+  outcome?: "resolved" | "rejected" | "rejected_timedout" | "rejected_canceled";
+  signalBinding?: Uint8Array;
+}
+
+/**
+ * Async decode for an application read path. Protection failures stay typed
+ * so the worker can park instead of converting them into decode failures.
+ */
+export async function decodeStoredValueAsync(
+  codec: Codec,
+  value: Value,
+  promiseId: string,
+  field: "param" | "value",
+  options: DecodeStoredValueOptions = {},
+): Promise<unknown> {
+  try {
+    if (codec.protected === true && codec.decodeAsync !== undefined) {
+      return await codec.decodeAsync(value, {
+        promiseId,
+        field,
+        ...(options.origin !== undefined ? { origin: options.origin } : {}),
+        ...(options.outcome !== undefined ? { outcome: options.outcome } : {}),
+        ...(options.signalBinding !== undefined ? { signalBinding: options.signalBinding } : {}),
+      });
+    }
+    return codec.decode(value);
+  } catch (cause) {
+    if (isProtectionError(cause)) throw cause;
+    throw new ValueDecodeError(promiseId, field, cause);
+  }
+}
+
+/** An authenticated application rejection. The message never carries stack data. */
+export class ProtectedFailureError extends Error {
+  readonly reason: Record<string, unknown>;
+  readonly errorKind: string | undefined;
+
+  constructor(failure: Record<string, unknown>, errorKind?: string) {
+    const name = typeof failure["name"] === "string" ? failure["name"] : "Error";
+    const message = typeof failure["message"] === "string" ? failure["message"] : "";
+    super(`${name}: ${message}`);
+    this.name = "ProtectedFailureError";
+    this.reason = failure;
+    this.errorKind = errorKind;
+  }
+}
+
+export function isProtectedFailure(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) &&
+    typeof (value as Record<string, unknown>)["name"] === "string" &&
+    typeof (value as Record<string, unknown>)["message"] === "string";
+}
+
+export function payloadTooLargeFromProtectedFailure(
+  value: unknown,
+  errorKind: string | undefined,
+): PayloadTooLargeError | undefined {
+  if (errorKind !== "payload_too_large" || !isProtectedFailure(value)) return undefined;
+  const detail = value["detail"];
+  if (typeof detail !== "object" || detail === null || Array.isArray(detail)) return undefined;
+  const record = detail as Record<string, unknown>;
+  if (record["kind"] !== "transport" && record["kind"] !== "state") return undefined;
+  if (typeof record["limit"] !== "number" || !Number.isSafeInteger(record["limit"])) {
+    return undefined;
+  }
+  const size = record["size"];
+  if (size !== undefined && (typeof size !== "number" || !Number.isSafeInteger(size))) {
+    return undefined;
+  }
+  const operation = typeof record["operation"] === "string" ? record["operation"] : "task.fulfill";
+  return new PayloadTooLargeError({
+    operation,
+    size: size as number | undefined,
+    limit: record["limit"],
+    kind: record["kind"],
+  });
 }
 
 export function decodeStoredValue(codec: Codec, value: Value, promiseId: string, field: "param" | "value"): unknown {

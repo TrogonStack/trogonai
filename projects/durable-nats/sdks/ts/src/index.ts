@@ -61,7 +61,66 @@ export type {
 export { isPending, isSettled } from "./wire.js";
 
 export { defaultCodec, JsonBase64Codec } from "./codec.js";
-export type { Codec, Encryptor } from "./codec.js";
+export {
+  ProtectedCodec,
+  decodeWithCodec,
+  encodeFailureWithCodec,
+  encodeWithCodec,
+  isProtectedCodec,
+} from "./codec.js";
+export type { Codec, CodecContext, Encryptor } from "./codec.js";
+
+export {
+  ALLOWED_TAGS,
+  ENVELOPE_ALGORITHM,
+  ENVELOPE_VERSION,
+  ERROR_HEADER,
+  ERROR_HEADER as PROTECTION_ERROR_HEADER,
+  ERROR_KINDS,
+  KEY_ALIAS_HEADER,
+  PROMISE_FIELDS,
+  SIGNAL_FIELD,
+  KeyEntry,
+  OriginProtection,
+  PayloadProtection,
+  base64UrlDecode,
+  base64UrlEncode,
+  canonicalDecode,
+  canonicalEncode,
+  deriveSignalNonce,
+  fingerprintValue,
+  isEmptyValue,
+  isKeyAlias,
+  isLifecycleSettlement,
+  makeAad,
+  makeSignalBinding,
+  openProtectedValue,
+  parseFingerprint,
+  protectedFailureMessage,
+  randomNonce,
+  redactValue,
+  restoreReceipt,
+  sealProtectedValue,
+  validateTags,
+  verifyFingerprint,
+} from "./protection.js";
+export type {
+  AadOptions,
+  Envelope,
+  ErrorKind,
+  KeyEntryInput,
+  KeyEntryOptions,
+  KeyMaterial,
+  OpenedValue,
+  OpenProtectedValueOptions,
+  OriginProtectionOptions,
+  PayloadProtectionOptions,
+  ProtectionOutcome,
+  RestoreEntry,
+  SealedValue,
+  SealProtectedValueOptions,
+  ValueField,
+} from "./protection.js";
 
 export {
   NatsNetwork,
@@ -432,10 +491,21 @@ export {
   ParentCanceledError,
   RunCanceledError,
   CleanupHookAlreadyRegisteredError,
+  ProtectionError,
+  AuthenticationFailed,
+  KeyNotFound,
+  UnsupportedEnvelope,
+  ProtectedFailureError,
+  isProtectionError,
+  isProtectedFailure,
+  decodeStoredValueAsync,
+  payloadTooLargeFromProtectedFailure,
   cancellationErrorCode,
   mapCancellationError,
 } from "./errors.js";
 export type {
+  DecodeStoredValueOptions,
+  ProtectionFailureContext,
   CallIdentity,
   PayloadLimitKind,
   PayloadTooLargeOptions,
@@ -450,8 +520,12 @@ export type {
   CompensationErrorOptions,
 } from "./errors.js";
 
-export { replay } from "./replay.js";
-export { replayPending, isRootRun } from "./replayPending.js";
+export { replay, redactedReplayReport } from "./replay.js";
+export {
+  replayPending,
+  redactedReplayPendingSummary,
+  isRootRun,
+} from "./replayPending.js";
 export type { ReplayPendingOptions, ReplayPendingSummary, OutcomeCounts } from "./replayPending.js";
 export type {
   ReplayOptions,

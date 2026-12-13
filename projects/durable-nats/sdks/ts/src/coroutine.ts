@@ -19,7 +19,15 @@
 
 import { randomUUID } from "node:crypto";
 import { workerSubject, type Network } from "./network.js";
-import type { Codec } from "./codec.js";
+import {
+  decodeWithCodec,
+  encodeFailureWithCodec,
+  encodeWithCodec,
+  isProtectedCodec,
+  MATERIALIZED_CODEC_VALUE,
+  materializeCreateParam,
+  type Codec,
+} from "./codec.js";
 import type {
   DurablePromise,
   Value,
@@ -38,7 +46,15 @@ import type {
   SignalReceiveData,
   SignalReceiveResponseData,
 } from "./wire.js";
-import { normalizeSignalReceiveData } from "./signals.js";
+import {
+  decodeSignalReceiveResultAsync,
+  normalizeSignalReceiveData,
+} from "./signals.js";
+import {
+  ERROR_HEADER,
+  isEmptyValue,
+  isLifecycleSettlement,
+} from "./protection.js";
 import { EXTERNAL_WAIT_TAG, EXTERNAL_WAIT_TIMEOUT_AT } from "./waits.js";
 import type { RetryPolicy } from "./retry.js";
 import { Never } from "./retry.js";
@@ -60,13 +76,16 @@ import {
   LeaseLostError,
   TaskCreateError,
   ValueDecodeError,
+  ProtectedFailureError,
   WorkflowInputValidationError,
-  decodeStoredValue,
+  decodeStoredValueAsync,
   invalidInputFailureValue,
+  isProtectedFailure,
   isReleasable,
   identityOf,
   digestArgs,
   payloadTooLargeFromValue,
+  payloadTooLargeFromProtectedFailure,
   RETURNED,
   ARGS_TAG,
   interruptedValue,
@@ -75,6 +94,8 @@ import {
   mapCancellationError,
   ParentCanceledError,
   CompensationError,
+  UnsupportedEnvelope,
+  isProtectionError,
 } from "./errors.js";
 import type { ContextCancellation } from "./cancellation.js";
 import {
@@ -468,10 +489,15 @@ async function settleMarker(
   opts: CoroutineOptions,
   cache: Map<string, DurablePromise>,
 ): Promise<DurablePromise | undefined> {
+  const encoded = await encodeWithCodec(opts.codec, value, {
+    promiseId: id,
+    field: "value",
+    outcome: "resolved",
+  });
   const resp = await opts.network.send<PromiseSettleData, { promise: DurablePromise }>({
     kind: "promise.settle",
     head: { corrId: "", version: "" },
-    data: { id, state: "resolved", value: opts.codec.encode(value) },
+    data: { id, state: "resolved", value: encoded },
   });
   const settled = resp.data?.promise;
   if (settled) cache.set(id, settled);
@@ -566,6 +592,7 @@ export async function runCoroutine(
   }
 
   async function claim(effect: ChildEffect, kind: ReplayCallKind): Promise<DurablePromise> {
+    await materializeCreateParam(effect.createReq, opts.codec);
     if (!opts.replay) {
       const replayStep = journal.ids.has(effect.id) ? onReplayStep : undefined;
       return getOrCreatePromise(effect.id, effect.createReq, opts, cache, replayStep);
@@ -576,7 +603,7 @@ export async function runCoroutine(
       childId: effect.id,
       kind,
       fnName: "fnName" in effect ? effect.fnName : undefined,
-      stored: existing ? storedOutcome(existing, opts) : { state: "absent" },
+      stored: existing ? await storedOutcome(existing, opts) : { state: "absent" },
     });
     if (!existing) {
       throw new ReplayHalt({ type: "new-effect", childId: effect.id });
@@ -627,7 +654,7 @@ export async function runCoroutine(
         new Error(`race choice settled as ${choice.state}`),
       );
     }
-    const recorded = choice.state === "resolved" ? decodeRaceChoice(choice, opts) : undefined;
+    const recorded = choice.state === "resolved" ? await decodeRaceChoice(choice, opts) : undefined;
     if (recorded !== undefined && (recorded.index < 0 || recorded.index >= effect.branches.length)) {
       throw new ValueDecodeError(
         choice.id,
@@ -655,7 +682,7 @@ export async function runCoroutine(
       if (!opts.replay) {
         await cleanupLosingTimers(effect, recorded.index, branchPromises, opts, cache);
       }
-      const value = decodeOutcome(winner, opts);
+      const value = await decodeOutcome(winner, opts);
       const isError = winner.state !== "resolved";
       return {
         type: "settled",
@@ -725,7 +752,7 @@ export async function runCoroutine(
         opts,
         cache,
       );
-      const stored = decodeRaceChoice(storedChoice, opts);
+      const stored = await decodeRaceChoice(storedChoice, opts);
       const recordedWinner = branchPromises[stored.index];
       if (recordedWinner === undefined || recordedWinner.id !== stored.promiseId) {
         throw new ValueDecodeError(
@@ -735,7 +762,7 @@ export async function runCoroutine(
         );
       }
       await cleanupLosingTimers(effect, stored.index, branchPromises, opts, cache);
-      const value = decodeOutcome(recordedWinner, opts);
+      const value = await decodeOutcome(recordedWinner, opts);
       const isError = recordedWinner.state !== "resolved";
       return {
         type: "settled",
@@ -841,7 +868,7 @@ export async function runCoroutine(
 
           if (childPromise.state !== "pending") {
             // Replay fast-path: child already settled.
-            input = decodeOutcome(childPromise, opts);
+            input = await decodeOutcome(childPromise, opts);
             isError = childPromise.state !== "resolved";
             continue;
           }
@@ -890,10 +917,10 @@ export async function runCoroutine(
           if (childPromise.state !== "pending") {
             // Replay: settle future immediately.
             if (childPromise.state === "resolved") {
-              future._settle(decodePromiseValue(childPromise, opts));
+              future._settle(await decodePromiseValue(childPromise, opts));
             } else {
               future.promise.catch(() => {});
-              future._fail(decodeOutcome(childPromise, opts));
+              future._fail(await decodeOutcome(childPromise, opts));
             }
           } else if (opts.replay) {
             haltAtFrontier(childId);
@@ -952,7 +979,7 @@ export async function runCoroutine(
 
           if (childPromise.state !== "pending") {
             // Already settled (replay).
-            input = decodeOutcome(childPromise, opts);
+            input = await decodeOutcome(childPromise, opts);
             isError = childPromise.state !== "resolved";
             continue;
           }
@@ -1089,7 +1116,9 @@ export async function runCoroutine(
             trace.suspend(promiseId, []);
             return { type: "suspended", awaiting: [], alreadySuspended: true };
           }
-          input = normalized;
+          input = opts.codec.protected === true
+            ? await decodeSignalReceiveResultAsync(opts.codec, normalized)
+            : normalized;
           continue;
         }
 
@@ -1229,8 +1258,13 @@ function selectSettlementWinner(branches: readonly DurablePromise[]): number | u
   return winner;
 }
 
-function decodeRaceChoice(promise: DurablePromise, opts: CoroutineOptions): RaceChoiceRecord {
-  const value = decodeStoredValue(opts.codec, promise.value, promise.id, "value");
+async function decodeRaceChoice(
+  promise: DurablePromise,
+  opts: CoroutineOptions,
+): Promise<RaceChoiceRecord> {
+  const value = await decodeStoredValueAsync(opts.codec, promise.value, promise.id, "value", {
+    outcome: "resolved",
+  });
   const invalid = (detail: string): ValueDecodeError =>
     new ValueDecodeError(promise.id, "value", new Error(detail));
   if (typeof value !== "object" || value === null) {
@@ -1259,10 +1293,15 @@ async function settleRaceChoice(
   opts: CoroutineOptions,
   cache: Map<string, DurablePromise>,
 ): Promise<DurablePromise> {
+  const encoded = await encodeWithCodec(opts.codec, record, {
+    promiseId: choice.id,
+    field: "value",
+    outcome: "resolved",
+  });
   const data: PromiseSettleData = {
     id: choice.id,
     state: "resolved",
-    value: opts.codec.encode(record),
+    value: encoded,
   };
   const env: RequestEnvelope<PromiseSettleData> = {
     kind: "promise.settle",
@@ -1309,16 +1348,19 @@ async function decideRecorded(
   opts: CoroutineOptions,
   cache: Map<string, DurablePromise>,
 ): Promise<number | string> {
-  if (existing.state !== "pending") return decodePromiseValue(existing, opts) as number | string;
+  if (existing.state !== "pending") {
+    return await decodePromiseValue(existing, opts) as number | string;
+  }
   const value = freshRecordedValue(effect.kind, opts.network);
   try {
     const settled = await settleMarker(effect.id, value, opts, cache);
     // Another attempt may have settled this child first. The engine keeps the
     // first settlement, so return the retained value rather than the local one.
     if (settled !== undefined && settled.state !== "pending") {
-      return decodePromiseValue(settled, opts) as number | string;
+      return await decodePromiseValue(settled, opts) as number | string;
     }
   } catch (err) {
+    if (isProtectionError(err)) throw err;
     if (isUnrecognizedReply(err)) throw err;
     if (statusOf(err) !== undefined && !isInfrastructureError(err)) throw err;
     throw new VersionMarkerError(effect.id, err);
@@ -1349,20 +1391,25 @@ async function decideVersion(
     marker = cache.get(effect.id) ?? (await fetchPromiseStrict(effect.id, opts.network));
     if (marker) cache.set(effect.id, marker);
     if (marker?.state === "resolved") {
-      version = decodePromiseValue(marker, opts) as number;
+      version = await decodePromiseValue(marker, opts) as number;
     } else {
       version = marker
-        ? (decodeStoredValue(opts.codec, marker.param, marker.id, "param") as number)
+        ? (await decodeStoredValueAsync(opts.codec, marker.param, marker.id, "param") as number)
         : effect.seq < journal.length
           ? 0
           : effect.latest;
       if (!opts.replay) {
-        await createMarker({ ...effect.createReq, param: opts.codec.encode(version) }, opts, cache);
+        opts.codec.validateTags?.(effect.createReq.tags);
+        const param = await encodeWithCodec(opts.codec, version, {
+          promiseId: effect.id,
+          field: "param",
+        });
+        await createMarker({ ...effect.createReq, param }, opts, cache);
         await settleMarker(effect.id, version, opts, cache);
       }
     }
   } catch (err) {
-    if (err instanceof ValueDecodeError) throw err;
+    if (err instanceof ValueDecodeError || isProtectionError(err)) throw err;
     if (isUnrecognizedReply(err)) throw err;
     if (statusOf(err) !== undefined && !isInfrastructureError(err)) throw err;
     throw new VersionMarkerError(effect.id, err);
@@ -1372,7 +1419,7 @@ async function decideVersion(
     childId: effect.id,
     kind: "version",
     fnName: effect.changeId,
-    stored: marker ? storedOutcome(marker, opts) : { state: "absent" },
+    stored: marker ? await storedOutcome(marker, opts) : { state: "absent" },
   });
   return version;
 }
@@ -1544,18 +1591,37 @@ async function getExistingPromise(
   if (!existing) return undefined;
   onReplayStep?.();
   cache.set(id, existing);
-  assertSameCall(id, existing, createReq);
+  assertSameCall(id, existing, createReq, opts.codec);
   return existing;
 }
 
-function assertSameCall(id: string, stored: DurablePromise, createReq: PromiseCreateData): void {
+function assertSameCall(
+  id: string,
+  stored: DurablePromise,
+  createReq: PromiseCreateData,
+  codec?: Codec,
+): void {
   const expected = identityOf(stored.tags);
   const found = identityOf(createReq.tags);
   if (identitiesConflict(expected, found)) {
     throw new NondeterminismError(id, expected, found);
   }
   const storedDigest = stored.tags?.[ARGS_TAG];
-  const foundDigest = createReq.tags?.[ARGS_TAG];
+  let foundDigest = createReq.tags?.[ARGS_TAG];
+  if (
+    codec !== undefined && isProtectedCodec(codec) &&
+    storedDigest !== undefined &&
+    foundDigest !== undefined &&
+    storedDigest !== foundDigest
+  ) {
+    const args = (createReq as typeof createReq & {
+      [MATERIALIZED_CODEC_VALUE]?: unknown;
+    })[MATERIALIZED_CODEC_VALUE];
+    if (args !== undefined) {
+      const alias = codec.fingerprintAlias(storedDigest);
+      foundDigest = codec.fingerprint(args, alias);
+    }
+  }
   if (storedDigest !== undefined && foundDigest !== undefined && storedDigest !== foundDigest) {
     throw new NondeterminismError(id, expected, found, { kind: "args", expected: storedDigest, found: foundDigest });
   }
@@ -1572,7 +1638,7 @@ async function getOrCreatePromise(
   if (existing) return existing;
 
   const p = await sendPromiseCreate(createReq, opts);
-  assertSameCall(id, p, createReq);
+  assertSameCall(id, p, createReq, opts.codec);
   cache.set(id, p);
   return p;
 }
@@ -1665,8 +1731,19 @@ async function settleChildPromise(
   encodedOverride?: Value,
 ): Promise<void> {
   const encoded: Value = encodedOverride ?? (state === "resolved"
-    ? opts.codec.encode(value)
-    : opts.codec.encode(value instanceof Error ? { message: (value as Error).message } : value));
+    ? await encodeWithCodec(opts.codec, value, {
+        promiseId: id,
+        field: "value",
+        outcome: "resolved",
+      })
+    : await encodeFailureWithCodec(
+        opts.codec,
+        value,
+        { promiseId: id, field: "value", errorKind: "application" },
+        () => opts.codec.encode(
+          value instanceof Error ? { message: (value as Error).message } : value,
+        ),
+      ));
 
   const data: PromiseSettleData = {
     id,
@@ -1759,26 +1836,60 @@ function isGeneratorFunction(fn: unknown): boolean {
   return name === "GeneratorFunction" || name === "AsyncGeneratorFunction";
 }
 
-function decodePromiseValue(p: DurablePromise, opts: CoroutineOptions): unknown {
+async function decodePromiseValue(
+  p: DurablePromise,
+  opts: CoroutineOptions,
+): Promise<unknown> {
   if (opts.preloaded?.has(p.id)) return opts.preloaded.get(p.id);
-  return decodeStoredValue(opts.codec, p.value, p.id, "value");
+  if (isEmptyValue(p.value) && p.state === "resolved") return undefined;
+  return decodeStoredValueAsync(opts.codec, p.value, p.id, "value", {
+    outcome: p.state === "resolved" ? "resolved" : "rejected",
+  });
 }
 
-function decodeOutcome(p: DurablePromise, opts: CoroutineOptions): unknown {
-  if (p.state !== "resolved" && isInterruptedValue(p.value)) {
+async function decodeOutcome(
+  p: DurablePromise,
+  opts: CoroutineOptions,
+): Promise<unknown> {
+  if (
+    opts.codec.protected !== true &&
+    p.state !== "resolved" &&
+    isInterruptedValue(p.value)
+  ) {
     return new InterruptedError(p.id);
   }
-  if (p.state !== "resolved") {
+  if (isLifecycleSettlement(p.state, p.value)) {
+    return new Error("child promise rejected: None");
+  }
+  const decoded = await decodePromiseValue(p, opts);
+  if (p.state === "resolved") return decoded;
+  if (opts.codec.protected === true) {
+    const errorKind = p.value.headers?.[ERROR_HEADER];
+    if (errorKind === "interrupted") return new InterruptedError(p.id);
+    const payloadError = payloadTooLargeFromProtectedFailure(decoded, errorKind);
+    if (payloadError !== undefined) return payloadError;
+    if (isProtectedFailure(decoded)) return new ProtectedFailureError(decoded, errorKind);
+    return new Error(`child promise settled with state ${p.state}`);
+  }
+  if (isInterruptedValue(p.value)) {
+    return new InterruptedError(p.id);
+  }
+  if (p.state === "rejected") {
     const payloadError = payloadTooLargeFromValue(p.value);
     if (payloadError !== undefined) return payloadError;
   }
-  return decodePromiseValue(p, opts);
+  return decoded;
 }
 
-function storedOutcome(p: DurablePromise, opts: CoroutineOptions): StoredOutcome {
+async function storedOutcome(
+  p: DurablePromise,
+  opts: CoroutineOptions,
+): Promise<StoredOutcome> {
   if (p.state === "pending") return { state: "pending" };
-  if (p.state === "resolved") return { state: "resolved", value: decodePromiseValue(p, opts) };
-  return { state: "rejected", error: decodeOutcome(p, opts) };
+  if (p.state === "resolved") {
+    return { state: "resolved", value: await decodePromiseValue(p, opts) };
+  }
+  return { state: "rejected", error: await decodeOutcome(p, opts) };
 }
 
 // ---------------------------------------------------------------------------
@@ -1927,10 +2038,27 @@ async function resolveOriginalFailure(
     }
   }
   const failure = effect.options.failure;
+  if (opts.codec.protected === true && isOpaqueValue(failure)) {
+    throw new UnsupportedEnvelope({
+      reason: "invalid_value",
+      origin: opts.codec.origin,
+      field: "value",
+      promiseId: effect.runId,
+    });
+  }
   const value = isOpaqueValue(failure)
     ? failure
-    : opts.codec.encode(
-        failure instanceof Error ? { message: failure.message } : failure,
+    : await encodeFailureWithCodec(
+        opts.codec,
+        failure,
+        {
+          promiseId: effect.runId,
+          field: "value",
+          errorKind: "application",
+        },
+        () => opts.codec.encode(
+          failure instanceof Error ? { message: failure.message } : failure,
+        ),
       );
   return {
     ...(childId !== undefined ? { childId } : {}),
@@ -2059,10 +2187,14 @@ async function executeCompensationAction(
   const fnName =
     definition.fnName ?? (definition.run.name || definition.actionKey);
   const args = [...(definition.args ?? [])];
+  const param = await encodeWithCodec(opts.codec, args, {
+    promiseId: action.compensationChildId,
+    field: "param",
+  });
   const createReq: PromiseCreateData = {
     id: action.compensationChildId,
     timeoutAt: effect.parentTimeout,
-    param: opts.codec.encode(args),
+    param,
     tags: {
       "workflow:scope": "local",
       "workflow:branch": effect.runId,
@@ -2071,16 +2203,19 @@ async function executeCompensationAction(
       "workflow:invoke": fnName,
       "workflow:compensation": "true",
       "workflow:compensation-action": action.actionId,
-      ...(digestArgs(args) !== undefined
-        ? { [ARGS_TAG]: digestArgs(args)! }
-        : {}),
+      ...(opts.codec.protected === true
+        ? { [ARGS_TAG]: opts.codec.fingerprint!(args) }
+        : digestArgs(args) !== undefined
+          ? { [ARGS_TAG]: digestArgs(args)! }
+          : {}),
     },
   };
+  await materializeCreateParam(createReq, opts.codec);
 
   let child = await fetchPromise(action.compensationChildId, opts.network);
   const existed = child !== undefined;
   if (child !== undefined) {
-    assertSameCall(child.id, child, createReq);
+    assertSameCall(child.id, child, createReq, opts.codec);
   } else {
     child = await sendPromiseCreate(createReq, opts);
   }
@@ -2112,10 +2247,16 @@ async function executeCompensationAction(
       const error = new Error(
         `compensation action "${definition.actionKey}" exhausted retry attempts`,
       );
+      const failureValue = await encodeFailureWithCodec(
+        opts.codec,
+        error,
+        { promiseId: child.id, field: "value", errorKind: "application" },
+        () => opts.codec.encode({ message: error.message }),
+      );
       const settled = await settleCompensationChild(
         child.id,
         "rejected",
-        opts.codec.encode({ message: error.message }),
+        failureValue,
         opts,
       );
       return settledActionOutcome(settled, action, definition);
@@ -2127,10 +2268,16 @@ async function executeCompensationAction(
       inputArgs = validateWorkflowInput(fnName, registered?.validate, args);
     } catch (error) {
       if (!(error instanceof WorkflowInputValidationError)) throw error;
+      const failureValue = await encodeFailureWithCodec(
+        opts.codec,
+        error,
+        { promiseId: child.id, field: "value", errorKind: "invalid_input" },
+        () => invalidInputFailureValue(error),
+      );
       const settled = await settleCompensationChild(
         child.id,
         "rejected",
-        invalidInputFailureValue(error),
+        failureValue,
         opts,
       );
       return settledActionOutcome(settled, action, definition);
@@ -2182,10 +2329,15 @@ async function executeCompensationAction(
         value = await Promise.resolve(fn(childCtx, ...inputArgs));
       }
 
+      const encodedValue = await encodeWithCodec(opts.codec, value, {
+        promiseId: child.id,
+        field: "value",
+        outcome: "resolved",
+      });
       const settled = await settleCompensationChild(
         child.id,
         "resolved",
-        opts.codec.encode(value),
+        encodedValue,
         opts,
       );
       return settledActionOutcome(settled, action, definition);
@@ -2195,10 +2347,16 @@ async function executeCompensationAction(
           (typeof definition.evidence === "string"
             ? definition.evidence
             : undefined);
+        const failureValue = await encodeFailureWithCodec(
+          opts.codec,
+          error,
+          { promiseId: child.id, field: "value", errorKind: "application" },
+          () => compensationUnknownValue(evidence),
+        );
         const settled = await settleCompensationChild(
           child.id,
           "rejected",
-          compensationUnknownValue(evidence),
+          failureValue,
           opts,
         );
         return settledActionOutcome(settled, action, definition);
@@ -2214,12 +2372,18 @@ async function executeCompensationAction(
       }
       const nextAttempt = attempt + 1;
       if (retry.nextDelayMs(nextAttempt) === null) {
+        const failureValue = await encodeFailureWithCodec(
+          opts.codec,
+          error,
+          { promiseId: child.id, field: "value", errorKind: "application" },
+          () => opts.codec.encode(
+            error instanceof Error ? { message: error.message } : error,
+          ),
+        );
         const settled = await settleCompensationChild(
           child.id,
           "rejected",
-          opts.codec.encode(
-            error instanceof Error ? { message: error.message } : error,
-          ),
+          failureValue,
           opts,
         );
         return settledActionOutcome(settled, action, definition);
