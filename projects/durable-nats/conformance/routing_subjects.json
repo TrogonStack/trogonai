@@ -1,0 +1,66 @@
+[
+  {
+    "name": "short",
+    "text": "default",
+    "repeat": 1,
+    "suffix": "",
+    "requestSubject": "workflow.requests.ZGVmYXVsdA",
+    "workerSubject": "workers.default"
+  },
+  {
+    "name": "ascii_boundary",
+    "text": "o",
+    "repeat": 1024,
+    "suffix": "",
+    "requestSubject": "workflow.requests.b29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vbw",
+    "workerSubject": "workers.oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo"
+  },
+  {
+    "name": "ascii_long",
+    "text": "o",
+    "repeat": 1025,
+    "suffix": "",
+    "requestSubject": "workflow.requests.h1=YOc7yNGMD6XIEEZZQ728oc-L9lajbagF--jj5k39ymc",
+    "workerSubject": "workers.w1=YOc7yNGMD6XIEEZZQ728oc-L9lajbagF--jj5k39ymc"
+  },
+  {
+    "name": "unicode_boundary",
+    "text": "💧",
+    "repeat": 256,
+    "suffix": "",
+    "requestSubject": "workflow.requests.8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Sp_Cfkqfwn5Kn8J-Spw",
+    "workerSubject": "workers.💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧💧"
+  },
+  {
+    "name": "unicode_long",
+    "text": "💧",
+    "repeat": 257,
+    "suffix": "",
+    "requestSubject": "workflow.requests.h1=Qj8Lu8CXDqrWuilBGdzcPdM9TosL3fO-PvnM7Bxlljc",
+    "workerSubject": "workers.w1=Qj8Lu8CXDqrWuilBGdzcPdM9TosL3fO-PvnM7Bxlljc"
+  },
+  {
+    "name": "maximum",
+    "text": "o",
+    "repeat": 4096,
+    "suffix": "",
+    "requestSubject": "workflow.requests.h1=o2L7bFwgWKRe_zdNNv7KUDm4MnVksquV17zGxcbQZ-Y",
+    "workerSubject": "workers.w1=o2L7bFwgWKRe_zdNNv7KUDm4MnVksquV17zGxcbQZ-Y"
+  },
+  {
+    "name": "same_prefix",
+    "text": "o",
+    "repeat": 4095,
+    "suffix": "z",
+    "requestSubject": "workflow.requests.h1=gAtUoWICv6Y5H8YljDVYrCtrw86k6sSg3rsV1E2XOqI",
+    "workerSubject": "workers.w1=gAtUoWICv6Y5H8YljDVYrCtrw86k6sSg3rsV1E2XOqI"
+  },
+  {
+    "name": "reserved_worker_prefix",
+    "text": "w1=reserved",
+    "repeat": 1,
+    "suffix": "",
+    "requestSubject": "workflow.requests.dzE9cmVzZXJ2ZWQ",
+    "workerSubject": "workers.w1=jQtJdHRYIX5-HoQcShPhKTM-1Vny5MRDZyvHKIBBn1o"
+  }
+]

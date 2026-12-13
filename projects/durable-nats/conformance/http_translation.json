@@ -1,0 +1,1092 @@
+{
+  "description": "HTTP translation cases for the Connect-RPC layer. responses: (httpStatus, body) -> engineResponse contract. requests: NATS envelope -> HTTP endpoint + body.",
+  "requests": [
+    {
+      "case": "promise.get",
+      "envelope": {
+        "data": {
+          "id": "some-promise"
+        },
+        "head": {
+          "corrId": "req-c01",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "promise.get"
+      },
+      "expected": {
+        "body": {
+          "id": "some-promise",
+          "origin": "test-origin"
+        },
+        "method": "Get",
+        "service": "PromiseService"
+      }
+    },
+    {
+      "case": "promise.create",
+      "envelope": {
+        "data": {
+          "id": "p-1",
+          "param": {},
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "head": {
+          "corrId": "req-c02",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "promise.create"
+      },
+      "expected": {
+        "body": {
+          "id": "p-1",
+          "origin": "test-origin",
+          "param": {},
+          "tags": {},
+          "timeoutAt": 1700086400000
+        },
+        "method": "Create",
+        "service": "PromiseService"
+      }
+    },
+    {
+      "case": "promise.settle",
+      "envelope": {
+        "data": {
+          "id": "p-1",
+          "state": "resolved",
+          "value": {}
+        },
+        "head": {
+          "corrId": "req-c03",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "promise.settle"
+      },
+      "expected": {
+        "body": {
+          "id": "p-1",
+          "origin": "test-origin",
+          "state": "resolved",
+          "value": {}
+        },
+        "method": "Settle",
+        "service": "PromiseService"
+      }
+    },
+    {
+      "case": "promise.register_callback",
+      "envelope": {
+        "data": {
+          "awaited": "promise-b",
+          "awaiter": "task-a"
+        },
+        "head": {
+          "corrId": "req-c04",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "promise.register_callback"
+      },
+      "expected": {
+        "body": {
+          "awaited": "promise-b",
+          "awaiter": "task-a",
+          "origin": "test-origin"
+        },
+        "method": "RegisterCallback",
+        "service": "PromiseService"
+      }
+    },
+    {
+      "case": "promise.register_listener",
+      "envelope": {
+        "data": {
+          "address": "_INBOX.abc",
+          "awaited": "promise-b"
+        },
+        "head": {
+          "corrId": "req-c05",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "promise.register_listener"
+      },
+      "expected": {
+        "body": {
+          "address": "_INBOX.abc",
+          "awaited": "promise-b",
+          "origin": "test-origin"
+        },
+        "method": "RegisterListener",
+        "service": "PromiseService"
+      }
+    },
+    {
+      "case": "task.get",
+      "envelope": {
+        "data": {
+          "id": "task-x"
+        },
+        "head": {
+          "corrId": "req-c06",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "task.get"
+      },
+      "expected": {
+        "body": {
+          "id": "task-x",
+          "origin": "test-origin"
+        },
+        "method": "Get",
+        "service": "TaskService"
+      }
+    },
+    {
+      "case": "task.create",
+      "envelope": {
+        "data": {
+          "action": {
+            "data": {
+              "id": "task-x",
+              "param": {},
+              "tags": {
+                "workflow:target": "nats://w"
+              },
+              "timeoutAt": 1700086400000
+            },
+            "head": {
+              "corrId": "req-c07a",
+              "version": "2026-04-01",
+              "workflow:origin": "test-origin"
+            },
+            "kind": "promise.create"
+          },
+          "pid": "pid-1",
+          "ttl": 30000
+        },
+        "head": {
+          "corrId": "req-c07",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "task.create"
+      },
+      "expected": {
+        "body": {
+          "action": {
+            "promiseId": "task-x",
+            "promiseParam": {},
+            "promiseTags": {
+              "workflow:target": "nats://w"
+            },
+            "promiseTimeoutAt": 1700086400000
+          },
+          "origin": "test-origin",
+          "pid": "pid-1",
+          "ttl": 30000
+        },
+        "method": "Create",
+        "service": "TaskService"
+      }
+    },
+    {
+      "case": "task.acquire",
+      "envelope": {
+        "data": {
+          "id": "task-x",
+          "pid": "pid-1",
+          "ttl": 30000,
+          "version": 0
+        },
+        "head": {
+          "corrId": "req-c08",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "task.acquire"
+      },
+      "expected": {
+        "body": {
+          "id": "task-x",
+          "origin": "test-origin",
+          "pid": "pid-1",
+          "ttl": 30000,
+          "version": 0
+        },
+        "method": "Acquire",
+        "service": "TaskService"
+      }
+    },
+    {
+      "case": "task.release",
+      "envelope": {
+        "data": {
+          "id": "task-x",
+          "version": 1
+        },
+        "head": {
+          "corrId": "req-c09",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "task.release"
+      },
+      "expected": {
+        "body": {
+          "id": "task-x",
+          "origin": "test-origin",
+          "version": 1
+        },
+        "method": "Release",
+        "service": "TaskService"
+      }
+    },
+    {
+      "case": "task.heartbeat",
+      "envelope": {
+        "data": {
+          "pid": "pid-1",
+          "tasks": [
+            {
+              "id": "task-x",
+              "version": 1
+            },
+            {
+              "id": "task-y",
+              "version": 2
+            }
+          ]
+        },
+        "head": {
+          "corrId": "req-c10",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "task.heartbeat"
+      },
+      "expected": {
+        "body": {
+          "origin": "test-origin",
+          "pid": "pid-1",
+          "tasks": [
+            {
+              "id": "task-x",
+              "version": 1
+            },
+            {
+              "id": "task-y",
+              "version": 2
+            }
+          ]
+        },
+        "method": "Heartbeat",
+        "service": "TaskService"
+      }
+    },
+    {
+      "case": "task.fulfill",
+      "envelope": {
+        "data": {
+          "action": {
+            "data": {
+              "id": "task-x",
+              "state": "resolved",
+              "value": {}
+            },
+            "head": {
+              "corrId": "req-c11a",
+              "version": "2026-04-01"
+            },
+            "kind": "promise.settle"
+          },
+          "id": "task-x",
+          "version": 2
+        },
+        "head": {
+          "corrId": "req-c11",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "task.fulfill"
+      },
+      "expected": {
+        "body": {
+          "action": {
+            "promiseState": "resolved",
+            "promiseValue": {}
+          },
+          "id": "task-x",
+          "origin": "test-origin",
+          "version": 2
+        },
+        "method": "Fulfill",
+        "service": "TaskService"
+      }
+    },
+    {
+      "case": "task.suspend",
+      "envelope": {
+        "data": {
+          "actions": [
+            {
+              "data": {
+                "awaited": "p-child",
+                "awaiter": "task-x"
+              },
+              "head": {
+                "corrId": "req-c12a",
+                "version": "2026-04-01"
+              },
+              "kind": "promise.register_callback"
+            }
+          ],
+          "id": "task-x",
+          "version": 2
+        },
+        "head": {
+          "corrId": "req-c12",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "task.suspend"
+      },
+      "expected": {
+        "body": {
+          "callbacks": [
+            {
+              "awaited": "p-child",
+              "awaiter": "task-x"
+            }
+          ],
+          "id": "task-x",
+          "origin": "test-origin",
+          "version": 2
+        },
+        "method": "Suspend",
+        "service": "TaskService"
+      }
+    },
+    {
+      "case": "task.fence (promise.create)",
+      "envelope": {
+        "data": {
+          "action": {
+            "data": {
+              "id": "fence-p",
+              "param": {},
+              "tags": {},
+              "timeoutAt": 1700086400000
+            },
+            "head": {
+              "corrId": "req-c13a",
+              "version": "2026-04-01"
+            },
+            "kind": "promise.create"
+          },
+          "id": "task-x",
+          "version": 2
+        },
+        "head": {
+          "corrId": "req-c13",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "task.fence"
+      },
+      "expected": {
+        "body": {
+          "action": {
+            "kind": "TASK_FENCE_KIND_PROMISE_CREATE",
+            "promiseId": "fence-p",
+            "promiseParam": {},
+            "promiseTags": {},
+            "promiseTimeoutAt": 1700086400000
+          },
+          "id": "task-x",
+          "origin": "test-origin",
+          "version": 2
+        },
+        "method": "Fence",
+        "service": "TaskService"
+      }
+    },
+    {
+      "case": "task.fence (promise.settle)",
+      "envelope": {
+        "data": {
+          "action": {
+            "data": {
+              "id": "fence-p",
+              "state": "resolved",
+              "value": {}
+            },
+            "head": {
+              "corrId": "req-c14a",
+              "version": "2026-04-01"
+            },
+            "kind": "promise.settle"
+          },
+          "id": "task-x",
+          "version": 2
+        },
+        "head": {
+          "corrId": "req-c14",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "task.fence"
+      },
+      "expected": {
+        "body": {
+          "action": {
+            "kind": "TASK_FENCE_KIND_PROMISE_SETTLE",
+            "promiseId": "fence-p",
+            "promiseState": "resolved",
+            "promiseValue": {}
+          },
+          "id": "task-x",
+          "origin": "test-origin",
+          "version": 2
+        },
+        "method": "Fence",
+        "service": "TaskService"
+      }
+    },
+    {
+      "case": "task.halt",
+      "envelope": {
+        "data": {
+          "id": "task-x"
+        },
+        "head": {
+          "corrId": "req-c15",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "task.halt"
+      },
+      "expected": {
+        "body": {
+          "id": "task-x",
+          "origin": "test-origin"
+        },
+        "method": "Halt",
+        "service": "TaskService"
+      }
+    },
+    {
+      "case": "task.continue",
+      "envelope": {
+        "data": {
+          "id": "task-x"
+        },
+        "head": {
+          "corrId": "req-c16",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "task.continue"
+      },
+      "expected": {
+        "body": {
+          "id": "task-x",
+          "origin": "test-origin"
+        },
+        "method": "Continue",
+        "service": "TaskService"
+      }
+    },
+    {
+      "case": "schedule.get",
+      "envelope": {
+        "data": {
+          "id": "sched-1"
+        },
+        "head": {
+          "corrId": "req-c17",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "schedule.get"
+      },
+      "expected": {
+        "body": {
+          "id": "sched-1",
+          "origin": "test-origin"
+        },
+        "method": "Get",
+        "service": "ScheduleService"
+      }
+    },
+    {
+      "case": "schedule.create",
+      "envelope": {
+        "data": {
+          "cron": "0 * * * *",
+          "id": "sched-1",
+          "promiseId": "sched-p-{{.id}}",
+          "promiseParam": {},
+          "promiseTags": {},
+          "promiseTimeout": 60000
+        },
+        "head": {
+          "corrId": "req-c18",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "schedule.create"
+      },
+      "expected": {
+        "body": {
+          "cron": "0 * * * *",
+          "id": "sched-1",
+          "origin": "test-origin",
+          "promiseId": "sched-p-{{.id}}",
+          "promiseParam": {},
+          "promiseTags": {},
+          "promiseTimeout": 60000
+        },
+        "method": "Create",
+        "service": "ScheduleService"
+      }
+    },
+    {
+      "case": "schedule.delete",
+      "envelope": {
+        "data": {
+          "id": "sched-1"
+        },
+        "head": {
+          "corrId": "req-c19",
+          "version": "2026-04-01",
+          "workflow:origin": "test-origin"
+        },
+        "kind": "schedule.delete"
+      },
+      "expected": {
+        "body": {
+          "id": "sched-1",
+          "origin": "test-origin"
+        },
+        "method": "Delete",
+        "service": "ScheduleService"
+      }
+    }
+  ],
+  "responses": [
+    {
+      "body": {
+        "promise": {
+          "createdAt": "1700000000000",
+          "id": "ht-promise-bare",
+          "param": {},
+          "state": "pending",
+          "timeoutAt": "1700086400000",
+          "value": {}
+        },
+        "status": 200
+      },
+      "case": "promise.create success",
+      "corrId": "ht-c01",
+      "engineResponse": {
+        "data": {
+          "promise": {
+            "createdAt": 1700000000000,
+            "id": "ht-promise-bare",
+            "param": {},
+            "state": "pending",
+            "tags": {},
+            "timeoutAt": 1700086400000,
+            "value": {}
+          }
+        },
+        "head": {
+          "corrId": "ht-c01",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "promise.create"
+      },
+      "httpStatus": 200,
+      "kind": "promise.create",
+      "note": "proto3 JSON: int64 as quoted strings; empty tags map omitted; status 200 included (non-zero int32)"
+    },
+    {
+      "body": {
+        "promise": {
+          "createdAt": "1700000000000",
+          "id": "ht-task-1",
+          "param": {},
+          "state": "pending",
+          "tags": {
+            "workflow:target": "nats://workers/main"
+          },
+          "timeoutAt": "1700086400000",
+          "value": {}
+        },
+        "status": 200,
+        "task": {
+          "attempt": "1",
+          "id": "ht-task-1",
+          "pid": "pid-ht-1",
+          "state": "acquired",
+          "ttl": "30000",
+          "version": 1
+        }
+      },
+      "case": "task.create success (re-acquire pending)",
+      "corrId": "ht-c03",
+      "engineResponse": {
+        "data": {
+          "preload": [],
+          "promise": {
+            "createdAt": 1700000000000,
+            "id": "ht-task-1",
+            "param": {},
+            "state": "pending",
+            "tags": {
+              "workflow:target": "nats://workers/main"
+            },
+            "timeoutAt": 1700086400000,
+            "value": {}
+          },
+          "task": {
+            "attempt": 1,
+            "id": "ht-task-1",
+            "pid": "pid-ht-1",
+            "resumes": [],
+            "state": "acquired",
+            "ttl": 30000,
+            "version": 1
+          }
+        },
+        "head": {
+          "corrId": "ht-c03",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "task.create"
+      },
+      "httpStatus": 200,
+      "kind": "task.create",
+      "note": "task.create response includes task + promise + empty preload array"
+    },
+    {
+      "body": {
+        "promise": {
+          "createdAt": "1700000000000",
+          "id": "ht-task-1",
+          "param": {},
+          "state": "pending",
+          "tags": {
+            "workflow:target": "nats://workers/main"
+          },
+          "timeoutAt": "1700086400000",
+          "value": {}
+        },
+        "status": 200,
+        "task": {
+          "attempt": "1",
+          "id": "ht-task-1",
+          "pid": "pid-ht-1",
+          "state": "acquired",
+          "ttl": "30000",
+          "version": 2
+        }
+      },
+      "case": "task.acquire success",
+      "corrId": "ht-c06",
+      "engineResponse": {
+        "data": {
+          "preload": [],
+          "promise": {
+            "createdAt": 1700000000000,
+            "id": "ht-task-1",
+            "param": {},
+            "state": "pending",
+            "tags": {
+              "workflow:target": "nats://workers/main"
+            },
+            "timeoutAt": 1700086400000,
+            "value": {}
+          },
+          "task": {
+            "attempt": 1,
+            "id": "ht-task-1",
+            "pid": "pid-ht-1",
+            "resumes": [],
+            "state": "acquired",
+            "ttl": 30000,
+            "version": 2
+          }
+        },
+        "head": {
+          "corrId": "ht-c06",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "task.acquire"
+      },
+      "httpStatus": 200,
+      "kind": "task.acquire",
+      "note": "task.acquire returns task at version 2 + promise + empty preload"
+    },
+    {
+      "body": {
+        "status": 200
+      },
+      "case": "task.suspend status 200 (registered callback)",
+      "corrId": "ht-c04",
+      "engineResponse": {
+        "data": {},
+        "head": {
+          "corrId": "ht-c04",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "task.suspend"
+      },
+      "httpStatus": 200,
+      "kind": "task.suspend",
+      "note": "task.suspend 200: status field included; empty preload array omitted by proto3"
+    },
+    {
+      "body": {
+        "promise": {
+          "createdAt": "1700000000000",
+          "id": "ht-task-1",
+          "param": {},
+          "settledAt": "1700000000000",
+          "settlementSeq": "2",
+          "state": "resolved",
+          "tags": {
+            "workflow:target": "nats://workers/main"
+          },
+          "timeoutAt": "1700086400000",
+          "value": {}
+        },
+        "status": 200
+      },
+      "case": "task.fulfill success",
+      "corrId": "ht-c07",
+      "engineResponse": {
+        "data": {
+          "promise": {
+            "createdAt": 1700000000000,
+            "id": "ht-task-1",
+            "param": {},
+            "settledAt": 1700000000000,
+            "settlementSeq": 2,
+            "state": "resolved",
+            "tags": {
+              "workflow:target": "nats://workers/main"
+            },
+            "timeoutAt": 1700086400000,
+            "value": {}
+          }
+        },
+        "head": {
+          "corrId": "ht-c07",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "task.fulfill"
+      },
+      "httpStatus": 200,
+      "kind": "task.fulfill",
+      "note": "task.fulfill returns settled promise with settledAt as quoted string"
+    },
+    {
+      "body": {
+        "promise": {
+          "createdAt": "1700000000000",
+          "id": "ht-promise-external-settled",
+          "param": {},
+          "settledAt": "1700000000000",
+          "settlementSeq": "3",
+          "state": "resolved",
+          "tags": {
+            "workflow:target": "nats://workers/other"
+          },
+          "timeoutAt": "1700086400000",
+          "value": {}
+        },
+        "status": 200
+      },
+      "case": "promise.register_callback on settled promise",
+      "corrId": "ht-c08",
+      "engineResponse": {
+        "data": {
+          "promise": {
+            "createdAt": 1700000000000,
+            "id": "ht-promise-external-settled",
+            "param": {},
+            "settledAt": 1700000000000,
+            "settlementSeq": 3,
+            "state": "resolved",
+            "tags": {
+              "workflow:target": "nats://workers/other"
+            },
+            "timeoutAt": 1700086400000,
+            "value": {}
+          }
+        },
+        "head": {
+          "corrId": "ht-c08",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "promise.register_callback"
+      },
+      "httpStatus": 200,
+      "kind": "promise.register_callback",
+      "note": "register_callback on already-settled promise returns the settled promise immediately"
+    },
+    {
+      "body": {
+        "schedule": {
+          "createdAt": "1700000000000",
+          "cron": "0 * * * *",
+          "id": "ht-sched-1",
+          "nextRunAt": "1700002800000",
+          "promiseId": "ht-sched-p-{{.id}}",
+          "promiseParam": {},
+          "promiseTimeout": "60000"
+        },
+        "status": 200
+      },
+      "case": "schedule.create success",
+      "corrId": "ht-c09",
+      "engineResponse": {
+        "data": {
+          "schedule": {
+            "createdAt": 1700000000000,
+            "cron": "0 * * * *",
+            "id": "ht-sched-1",
+            "nextRunAt": 1700002800000,
+            "promiseId": "ht-sched-p-{{.id}}",
+            "promiseParam": {},
+            "promiseTags": {},
+            "promiseTimeout": 60000
+          }
+        },
+        "head": {
+          "corrId": "ht-c09",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "schedule.create"
+      },
+      "httpStatus": 200,
+      "kind": "schedule.create",
+      "note": "schedule.create: all int64 fields as quoted strings; empty promiseTags map omitted"
+    },
+    {
+      "body": {
+        "schedule": {
+          "createdAt": "1700000000000",
+          "cron": "0 * * * *",
+          "id": "ht-sched-1",
+          "nextRunAt": "1700002800000",
+          "promiseId": "ht-sched-p-{{.id}}",
+          "promiseParam": {},
+          "promiseTimeout": "60000"
+        }
+      },
+      "case": "schedule.get success",
+      "corrId": "ht-c10",
+      "engineResponse": {
+        "data": {
+          "schedule": {
+            "createdAt": 1700000000000,
+            "cron": "0 * * * *",
+            "id": "ht-sched-1",
+            "nextRunAt": 1700002800000,
+            "promiseId": "ht-sched-p-{{.id}}",
+            "promiseParam": {},
+            "promiseTags": {},
+            "promiseTimeout": 60000
+          }
+        },
+        "head": {
+          "corrId": "ht-c10",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "schedule.get"
+      },
+      "httpStatus": 200,
+      "kind": "schedule.get",
+      "note": "schedule.get returns same shape as schedule.create"
+    },
+    {
+      "body": {
+        "code": "not_found",
+        "message": "not found"
+      },
+      "case": "promise.get 404 not found",
+      "corrId": "ht-c11",
+      "engineResponse": {
+        "data": "not found",
+        "head": {
+          "corrId": "ht-c11",
+          "status": 404,
+          "version": "2026-04-01"
+        },
+        "kind": "promise.get"
+      },
+      "httpStatus": 404,
+      "kind": "promise.get",
+      "note": "Connect error body {code, message}; SDK maps code:not_found -> status 404; data is the message string"
+    },
+    {
+      "body": {
+        "code": "invalid_argument",
+        "message": "bad request"
+      },
+      "case": "task.create 400 bad request (targetless action targeting existing targetless promise)",
+      "corrId": "ht-c11b",
+      "engineResponse": {
+        "data": "bad request",
+        "head": {
+          "corrId": "ht-c11b",
+          "status": 400,
+          "version": "2026-04-01"
+        },
+        "kind": "task.create"
+      },
+      "httpStatus": 400,
+      "kind": "task.create",
+      "note": "Connect error body {code, message}; SDK maps code:invalid_argument -> status 400; data is the message string"
+    },
+    {
+      "body": {
+        "actionPromise": {
+          "createdAt": "1700000000000",
+          "id": "child-promise-1",
+          "param": {},
+          "state": "pending",
+          "timeoutAt": "1700086400000",
+          "value": {}
+        },
+        "actionStatus": 200,
+        "status": 200
+      },
+      "case": "task.fence promise.create action",
+      "corrId": "ht-c13",
+      "engineResponse": {
+        "data": {
+          "action": {
+            "data": {
+              "promise": {
+                "createdAt": 1700000000000,
+                "id": "child-promise-1",
+                "param": {},
+                "state": "pending",
+                "tags": {},
+                "timeoutAt": 1700086400000,
+                "value": {}
+              }
+            },
+            "head": {
+              "corrId": "ht-c13",
+              "status": 200,
+              "version": "2026-04-01"
+            },
+            "kind": "promise.create"
+          },
+          "preload": []
+        },
+        "head": {
+          "corrId": "ht-c13",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "task.fence"
+      },
+      "httpStatus": 200,
+      "kind": "task.fence",
+      "note": "task.fence response: actionStatus and actionPromise are camelCase; preload empty and omitted"
+    },
+    {
+      "body": {
+        "actionPromise": {
+          "createdAt": "1700000000000",
+          "id": "child-promise-1",
+          "param": {},
+          "settledAt": "1700000000000",
+          "settlementSeq": "4",
+          "state": "resolved",
+          "timeoutAt": "1700086400000",
+          "value": {}
+        },
+        "actionStatus": 200,
+        "status": 200
+      },
+      "case": "task.fence promise.settle action",
+      "corrId": "ht-c14",
+      "engineResponse": {
+        "data": {
+          "action": {
+            "data": {
+              "promise": {
+                "createdAt": 1700000000000,
+                "id": "child-promise-1",
+                "param": {},
+                "settledAt": 1700000000000,
+                "settlementSeq": 4,
+                "state": "resolved",
+                "tags": {},
+                "timeoutAt": 1700086400000,
+                "value": {}
+              }
+            },
+            "head": {
+              "corrId": "ht-c14",
+              "status": 200,
+              "version": "2026-04-01"
+            },
+            "kind": "promise.settle"
+          },
+          "preload": []
+        },
+        "head": {
+          "corrId": "ht-c14",
+          "status": 200,
+          "version": "2026-04-01"
+        },
+        "kind": "task.fence"
+      },
+      "httpStatus": 200,
+      "kind": "task.fence",
+      "note": "task.fence settle: actionPromise is the settled child promise"
+    },
+    {
+      "body": {
+        "code": "failed_precondition",
+        "message": "awaited promise is not external"
+      },
+      "case": "promise.register_listener on non-external settled promise",
+      "corrId": "ht-c15",
+      "engineResponse": {
+        "data": "awaited promise is not external",
+        "head": {
+          "corrId": "ht-c15",
+          "status": 422,
+          "version": "2026-04-01"
+        },
+        "kind": "promise.register_listener"
+      },
+      "httpStatus": 422,
+      "kind": "promise.register_listener",
+      "note": "Connect error body {code, message}; SDK maps code:failed_precondition -> status 422; data is the message string"
+    }
+  ],
+  "version": "2026-04-01"
+}

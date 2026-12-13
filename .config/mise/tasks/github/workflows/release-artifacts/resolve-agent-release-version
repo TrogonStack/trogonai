@@ -7,11 +7,12 @@ set -euo pipefail
 
 ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
 
-# The upgrader only accepts a tag that is a bare three-part version with an
-# optional leading v, and refuses a binary whose --version disagrees with it.
-version="${GITHUB_REF_NAME#v}"
-if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "::error::'$GITHUB_REF_NAME' is not a v<major>.<minor>.<patch> tag" >&2
+# The upgrader only looks for trogonai-agent@v<major>.<minor>.<patch> and
+# refuses a binary whose --version disagrees with the version in that tag.
+prefix="trogonai-agent@v"
+version="${GITHUB_REF_NAME#"$prefix"}"
+if [[ "$GITHUB_REF_NAME" != "$prefix$version" || ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "::error::'$GITHUB_REF_NAME' is not a ${prefix}<major>.<minor>.<patch> tag" >&2
     exit 1
 fi
 

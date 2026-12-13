@@ -1,0 +1,1936 @@
+{
+  "version": "2026-04-01",
+  "description": "Pinned public wire vectors. Value, head, codec, response and digest sections feed the engine test and every SDK reader test. recordVectors are engine reader checks for additive record fields. signalVectors are engine checks for the signal inbox operations. cancelVectors are engine checks for durable run cancellation. Inputs are exact JSON values; expected reader actions are asserted by tests/wire_vectors_test.rs, tests/record_wire_vectors_test.rs, tests/signal_wire_vectors_test.rs, tests/cancel_wire_vectors_test.rs and the SDK wire_vectors tests. Transport request/response pairs live in transport_vectors.json; legacy fixtures live in legacy/.",
+  "valueVectors": [
+    {
+      "id": "empty-object",
+      "json": {},
+      "engine": { "action": "accept", "normalized": {} },
+      "rustSdk": { "action": "accept", "normalized": {} },
+      "tsSdk": { "action": "accept", "value": {} },
+      "pythonSdk": { "action": "accept", "normalized": {} },
+      "elixirSdk": { "action": "accept", "normalized": {} }
+    },
+    {
+      "id": "empty-data",
+      "json": { "data": "" },
+      "engine": { "action": "accept", "normalized": { "data": "" } },
+      "rustSdk": { "action": "accept", "normalized": { "data": "" } },
+      "tsSdk": { "action": "accept", "value": { "data": "" } },
+      "pythonSdk": { "action": "accept", "normalized": { "data": "" } },
+      "elixirSdk": { "action": "accept", "normalized": {} }
+    },
+    {
+      "id": "null-data",
+      "json": { "data": null },
+      "engine": { "action": "accept", "normalized": {} },
+      "rustSdk": { "action": "accept", "normalized": {} },
+      "tsSdk": { "action": "accept", "value": { "data": null } },
+      "pythonSdk": { "action": "accept", "normalized": {} },
+      "elixirSdk": { "action": "accept", "normalized": {} }
+    },
+    {
+      "id": "null",
+      "json": null,
+      "engine": { "action": "reject" },
+      "rustSdk": { "action": "reject" },
+      "tsSdk": { "action": "accept", "value": null },
+      "pythonSdk": { "action": "reject" },
+      "elixirSdk": { "action": "accept", "normalized": {} }
+    },
+    {
+      "id": "empty-array",
+      "json": [],
+      "engine": { "action": "accept", "normalized": {} },
+      "rustSdk": { "action": "accept", "normalized": {} },
+      "tsSdk": { "action": "accept", "value": [] },
+      "pythonSdk": { "action": "reject" },
+      "elixirSdk": { "action": "accept", "normalized": {} }
+    },
+    {
+      "id": "nonempty-array",
+      "json": [1],
+      "engine": { "action": "reject" },
+      "rustSdk": { "action": "reject" },
+      "tsSdk": { "action": "accept", "value": [1] },
+      "pythonSdk": { "action": "reject" },
+      "elixirSdk": { "action": "accept", "normalized": {} }
+    },
+    {
+      "id": "number-data",
+      "json": { "data": 123 },
+      "engine": { "action": "reject" },
+      "rustSdk": { "action": "reject" },
+      "tsSdk": { "action": "accept", "value": { "data": 123 } },
+      "pythonSdk": { "action": "reject" },
+      "elixirSdk": { "action": "accept", "normalized": { "data": 123 } }
+    },
+    {
+      "id": "string-data",
+      "json": { "data": "eA" },
+      "engine": { "action": "accept", "normalized": { "data": "eA" } },
+      "rustSdk": { "action": "accept", "normalized": { "data": "eA" } },
+      "tsSdk": { "action": "accept", "value": { "data": "eA" } },
+      "pythonSdk": { "action": "accept", "normalized": { "data": "eA" } },
+      "elixirSdk": { "action": "accept", "normalized": { "data": "eA" } }
+    },
+    {
+      "id": "unknown-field",
+      "json": { "data": "eA", "future": 1 },
+      "engine": { "action": "accept", "normalized": { "data": "eA" } },
+      "rustSdk": { "action": "accept", "normalized": { "data": "eA" } },
+      "tsSdk": { "action": "accept", "value": { "data": "eA", "future": 1 } },
+      "pythonSdk": { "action": "accept", "normalized": { "data": "eA" } },
+      "elixirSdk": { "action": "accept", "normalized": { "data": "eA" } }
+    },
+    {
+      "id": "empty-headers",
+      "json": { "headers": {} },
+      "engine": { "action": "accept", "normalized": { "headers": {} } },
+      "rustSdk": { "action": "accept", "normalized": { "headers": {} } },
+      "tsSdk": { "action": "accept", "value": { "headers": {} } },
+      "pythonSdk": { "action": "accept", "normalized": { "headers": {} } },
+      "elixirSdk": { "action": "accept", "normalized": {} }
+    },
+    {
+      "id": "number-header",
+      "json": { "headers": { "a": 1 } },
+      "engine": { "action": "reject" },
+      "rustSdk": { "action": "reject" },
+      "tsSdk": { "action": "accept", "value": { "headers": { "a": 1 } } },
+      "pythonSdk": { "action": "reject" },
+      "elixirSdk": { "action": "accept", "normalized": { "headers": { "a": 1 } } }
+    }
+  ],
+  "headVectors": [
+    {
+      "id": "current",
+      "head": { "corrId": "c", "version": "2026-04-01", "workflow:origin": "o" },
+      "valid": true
+    },
+    {
+      "id": "future-version",
+      "head": { "corrId": "c", "version": "9999-01-01", "workflow:origin": "o" },
+      "valid": true
+    },
+    {
+      "id": "zero-version",
+      "head": { "corrId": "c", "version": "0", "workflow:origin": "o" },
+      "valid": true
+    },
+    {
+      "id": "empty-version",
+      "head": { "corrId": "c", "version": "", "workflow:origin": "o" },
+      "valid": false
+    },
+    {
+      "id": "missing-version",
+      "head": { "corrId": "c", "workflow:origin": "o" },
+      "valid": false
+    },
+    {
+      "id": "empty-corrid",
+      "head": { "corrId": "", "version": "2026-04-01", "workflow:origin": "o" },
+      "valid": false
+    },
+    {
+      "id": "missing-corrid",
+      "head": { "version": "2026-04-01", "workflow:origin": "o" },
+      "valid": false
+    },
+    {
+      "id": "missing-origin",
+      "head": { "corrId": "c", "version": "2026-04-01" },
+      "valid": false
+    },
+    {
+      "id": "empty-origin",
+      "head": { "corrId": "c", "version": "2026-04-01", "workflow:origin": "" },
+      "valid": false
+    },
+    {
+      "id": "unknown-head-field",
+      "head": {
+        "corrId": "c",
+        "version": "2026-04-01",
+        "workflow:origin": "o",
+        "futureHead": 1
+      },
+      "valid": true
+    }
+  ],
+  "codecVectors": [
+    {
+      "id": "empty-object",
+      "value": {},
+      "rustSdk": { "decode": "empty" },
+      "tsSdk": { "decode": "empty" },
+      "pythonSdk": { "decode": "empty" },
+      "elixirSdk": { "decode": "empty" }
+    },
+    {
+      "id": "empty-data",
+      "value": { "data": "" },
+      "rustSdk": { "decode": "empty" },
+      "tsSdk": { "decode": "empty" },
+      "pythonSdk": { "decode": "error" },
+      "elixirSdk": { "decode": "empty" }
+    },
+    {
+      "id": "null-data",
+      "value": { "data": null },
+      "rustSdk": { "decode": "empty" },
+      "tsSdk": { "decode": "error" },
+      "pythonSdk": { "decode": "empty" },
+      "elixirSdk": { "decode": "empty" }
+    },
+    {
+      "id": "null",
+      "value": null,
+      "rustSdk": { "decode": "reject" },
+      "tsSdk": { "decode": "error" },
+      "pythonSdk": { "decode": "reject" },
+      "elixirSdk": { "decode": "empty" }
+    },
+    {
+      "id": "empty-array",
+      "value": [],
+      "rustSdk": { "decode": "empty" },
+      "tsSdk": { "decode": "empty" },
+      "pythonSdk": { "decode": "reject" },
+      "elixirSdk": { "decode": "empty" }
+    },
+    {
+      "id": "nonempty-array",
+      "value": [1],
+      "rustSdk": { "decode": "reject" },
+      "tsSdk": { "decode": "empty" },
+      "pythonSdk": { "decode": "reject" },
+      "elixirSdk": { "decode": "empty" }
+    },
+    {
+      "id": "number-data",
+      "value": { "data": 123 },
+      "rustSdk": { "decode": "reject" },
+      "tsSdk": { "decode": "error" },
+      "pythonSdk": { "decode": "reject" },
+      "elixirSdk": { "decode": "empty" }
+    },
+    {
+      "id": "bad-json",
+      "value": { "data": "eA" },
+      "rustSdk": { "decode": "error" },
+      "tsSdk": { "decode": "error" },
+      "pythonSdk": { "decode": "error" },
+      "elixirSdk": { "decode": "error" }
+    },
+    {
+      "id": "nopad-json",
+      "value": { "data": "eyJhIjoxfQ" },
+      "rustSdk": { "decode": "error" },
+      "tsSdk": { "decode": "value", "decoded": { "a": 1 } },
+      "pythonSdk": { "decode": "value", "decoded": { "a": 1 } },
+      "elixirSdk": { "decode": "value", "decoded": { "a": 1 } }
+    },
+    {
+      "id": "padded-json",
+      "value": { "data": "eyJhIjoxfQ==" },
+      "rustSdk": { "decode": "value", "decoded": { "a": 1 } },
+      "tsSdk": { "decode": "value", "decoded": { "a": 1 } },
+      "pythonSdk": { "decode": "value", "decoded": { "a": 1 } },
+      "elixirSdk": { "decode": "value", "decoded": { "a": 1 } }
+    },
+    {
+      "id": "invalid-stars",
+      "value": { "data": "***" },
+      "rustSdk": { "decode": "error" },
+      "tsSdk": { "decode": "error" },
+      "pythonSdk": { "decode": "error" },
+      "elixirSdk": { "decode": "error" }
+    },
+    {
+      "id": "standard-slashes",
+      "value": { "data": "////" },
+      "rustSdk": { "decode": "error" },
+      "tsSdk": { "decode": "error" },
+      "pythonSdk": { "decode": "error" },
+      "elixirSdk": { "decode": "error" }
+    },
+    {
+      "id": "url-underscores",
+      "value": { "data": "____" },
+      "rustSdk": { "decode": "error" },
+      "tsSdk": { "decode": "error" },
+      "pythonSdk": { "decode": "error" },
+      "elixirSdk": { "decode": "error" }
+    },
+    {
+      "id": "json-null",
+      "value": { "data": "bnVsbA==" },
+      "rustSdk": { "decode": "value", "decoded": null },
+      "tsSdk": { "decode": "value", "decoded": null },
+      "pythonSdk": { "decode": "value", "decoded": null },
+      "elixirSdk": { "decode": "value", "decoded": null }
+    }
+  ],
+  "responseVectors": [
+    {
+      "id": "error-not-found",
+      "envelope": {
+        "kind": "promise.get",
+        "head": { "corrId": "c-err", "status": 404, "version": "2026-04-01" },
+        "data": "not found"
+      },
+      "readers": {
+        "rustSdk": { "envelope": "accept", "status": 404, "data": "not found" },
+        "tsSdk": { "envelope": "accept", "status": 404, "data": "not found" },
+        "pythonSdk": { "envelope": "accept", "status": 404, "data": "not found" },
+        "elixirSdk": { "envelope": "accept", "status": 404, "data": "not found" }
+      }
+    },
+    {
+      "id": "future-version",
+      "envelope": {
+        "kind": "promise.get",
+        "head": { "corrId": "c-future", "status": 200, "version": "9999-01-01" },
+        "data": {}
+      },
+      "readers": {
+        "rustSdk": { "envelope": "accept", "version": "9999-01-01" },
+        "tsSdk": { "envelope": "accept", "version": "9999-01-01" },
+        "pythonSdk": { "envelope": "accept", "version": "9999-01-01" },
+        "elixirSdk": { "envelope": "accept", "version": "9999-01-01" }
+      }
+    },
+    {
+      "id": "unknown-fields",
+      "envelope": {
+        "kind": "promise.get",
+        "head": {
+          "corrId": "c-unknown",
+          "status": 200,
+          "version": "2026-04-01",
+          "futureHead": "drop"
+        },
+        "data": {
+          "futureData": { "x": 1 },
+          "promise": {
+            "id": "p-unknown",
+            "state": "pending",
+            "param": { "data": "eA", "futureParam": "drop" },
+            "value": {},
+            "tags": {},
+            "timeoutAt": 1700086400000,
+            "createdAt": 1700000000000,
+            "futurePromise": "drop"
+          }
+        },
+        "futureTop": "drop"
+      },
+      "readers": {
+        "rustSdk": {
+          "envelope": "accept",
+          "promise": "accept",
+          "topLevelPreserved": false,
+          "dataUnknownPreserved": true,
+          "promiseUnknownPreserved": false
+        },
+        "tsSdk": {
+          "envelope": "accept",
+          "promise": "accept",
+          "topLevelPreserved": true,
+          "dataUnknownPreserved": true,
+          "promiseUnknownPreserved": true
+        },
+        "pythonSdk": {
+          "envelope": "accept",
+          "promise": "accept",
+          "topLevelPreserved": false,
+          "dataUnknownPreserved": true,
+          "promiseUnknownPreserved": false
+        },
+        "elixirSdk": {
+          "envelope": "accept",
+          "promise": "accept",
+          "topLevelPreserved": false,
+          "dataUnknownPreserved": true,
+          "promiseUnknownPreserved": false
+        }
+      }
+    },
+    {
+      "id": "unsafe-revision",
+      "rawJson": "{\"kind\":\"promise.search\",\"head\":{\"corrId\":\"c-rev\",\"status\":200,\"version\":\"2026-04-01\"},\"data\":{\"promises\":[],\"inventoryRevision\":9007199254740993,\"inventoryToken\":\"t\",\"inventoryCount\":0,\"inventoryComplete\":true}}",
+      "envelope": {
+        "kind": "promise.search",
+        "head": { "corrId": "c-rev", "status": 200, "version": "2026-04-01" },
+        "data": {
+          "promises": [],
+          "inventoryRevision": 9007199254740993,
+          "inventoryToken": "t",
+          "inventoryCount": 0,
+          "inventoryComplete": true
+        }
+      },
+      "readers": {
+        "rustSdk": { "envelope": "accept", "revision": 9007199254740993 },
+        "tsSdk": { "envelope": "accept", "revision": 9007199254740992 },
+        "pythonSdk": { "envelope": "accept", "revision": 9007199254740993 },
+        "elixirSdk": { "envelope": "accept", "revision": 9007199254740993 }
+      }
+    },
+    {
+      "id": "null-param-in-promise",
+      "envelope": {
+        "kind": "promise.get",
+        "head": { "corrId": "c-null-param", "status": 200, "version": "2026-04-01" },
+        "data": {
+          "promise": {
+            "id": "p-null-param",
+            "state": "pending",
+            "param": null,
+            "value": {},
+            "tags": {},
+            "timeoutAt": 1,
+            "createdAt": 2
+          }
+        }
+      },
+      "readers": {
+        "rustSdk": { "envelope": "accept", "promise": "reject" },
+        "tsSdk": { "envelope": "accept", "promise": "accept" },
+        "pythonSdk": { "envelope": "accept", "promise": "reject" },
+        "elixirSdk": { "envelope": "accept", "promise": "accept", "param": {} }
+      }
+    },
+    {
+      "id": "missing-head",
+      "envelope": { "kind": "promise.get", "data": {} },
+      "readers": {
+        "rustSdk": { "envelope": "reject" },
+        "tsSdk": { "envelope": "reject" },
+        "pythonSdk": { "envelope": "reject" },
+        "elixirSdk": {
+          "envelope": "accept",
+          "kind": "promise.get",
+          "corrId": "",
+          "version": "2026-04-01",
+          "status": 200,
+          "data": {}
+        }
+      }
+    },
+    {
+      "id": "malformed-json",
+      "rawText": "{not json",
+      "readers": {
+        "rustSdk": { "envelope": "reject" },
+        "tsSdk": { "envelope": "reject" },
+        "pythonSdk": { "envelope": "reject" },
+        "elixirSdk": { "envelope": "reject" }
+      }
+    },
+    {
+      "id": "structured-connect-error",
+      "httpStatus": 422,
+      "httpBody": {
+        "code": "failed_precondition",
+        "message": "awaited promise is not external"
+      },
+      "readers": {
+        "rustSdk": {
+          "status": 422,
+          "data": "awaited promise is not external",
+          "version": "2026-04-01"
+        },
+        "tsSdk": {
+          "status": 422,
+          "data": "awaited promise is not external",
+          "version": "2026-04-01"
+        },
+        "pythonSdk": {
+          "status": 422,
+          "data": "awaited promise is not external",
+          "version": "2026-04-01"
+        },
+        "elixirSdk": {
+          "status": 422,
+          "data": "awaited promise is not external",
+          "version": "2026-04-01"
+        }
+      }
+    }
+  ],
+  "digestVectors": [
+    {
+      "id": "object-key-order",
+      "args": [{ "b": 1, "a": "x" }],
+      "portable": false,
+      "digests": {
+        "rustSdk": "47e0a979e33f8cdf08671ef0d8b4991d9c8eeb4f2a5f18afd3d72030567dc5ff",
+        "tsSdk": "5db75c3ddd6b56a95a0bd2ea2de48edfa99de53ea5a721091d77f901578eb973",
+        "pythonSdk": "6e6e3c77503f6708007a8eedd8a57d53eb16999a70fff282637c8072d39a2cef",
+        "elixirSdk": "5db75c3ddd6b56a95a0bd2ea2de48edfa99de53ea5a721091d77f901578eb973"
+      }
+    },
+    {
+      "id": "integral-float",
+      "args": [1.0],
+      "portable": false,
+      "digests": {
+        "rustSdk": "4414fbf735b3efece86d8b41f06b64251810ef9078a84983331c0c5f5170dfc3",
+        "tsSdk": "080a9ed428559ef602668b4c00f114f1a11c3f6b02a435f0bdc154578e4d7f22",
+        "pythonSdk": "f73998a21f13788a7d344776fbd2ac61eae5fdeb06dd9d9259ba9d9d952a6a88",
+        "elixirSdk": "c2272c0a862f11de35da66ec8be34349001ddebae43b85ab1dafb188f8ad7b30"
+      }
+    },
+    {
+      "id": "non-ascii",
+      "args": ["héllo"],
+      "portable": false,
+      "digests": {
+        "rustSdk": "ba8990e3ee317a9c809519f1be8a3f61202b34c1d7eeb1171a60614243d58e42",
+        "tsSdk": "9bee78645407d0bdd0bc83467db179f92757ffcf36116b68dfa3a0aaeecd977e",
+        "pythonSdk": "6f5780866d2de7cdc8f75d98cc90e2d7f633f2f08f2078e3ed1bb390ea26bb91",
+        "elixirSdk": "9bee78645407d0bdd0bc83467db179f92757ffcf36116b68dfa3a0aaeecd977e"
+      }
+    },
+    {
+      "id": "nested-object",
+      "args": [{ "nested": { "z": 1, "a": 2 } }],
+      "portable": false,
+      "digests": {
+        "rustSdk": "cbe50ebb14de5f5c6538e644b6cd713be83fdd301854db52fbc3ac79ad4f834a",
+        "tsSdk": "604ca07b97356123af992ac78a901ee49044b54ee5a451cabc79aaf48cdf7573",
+        "pythonSdk": "f33df76df75e4646bf3b58195aaed2c84ff23372527f8e3588579cfe79d99db2",
+        "elixirSdk": "604ca07b97356123af992ac78a901ee49044b54ee5a451cabc79aaf48cdf7573"
+      }
+    }
+  ],
+  "recordVectors": [
+    {
+      "id": "promise-settlement-sequence",
+      "record": "promise",
+      "json": {
+        "id": "vec-settled",
+        "state": "resolved",
+        "param": {},
+        "value": {},
+        "tags": {},
+        "timeoutAt": 1700086400000,
+        "createdAt": 1700000000000,
+        "settledAt": 1700000000001,
+        "settlementSeq": 1
+      },
+      "engine": { "action": "accept", "field": "settlementSeq", "value": 1 }
+    },
+    {
+      "id": "promise-without-settlement-sequence",
+      "record": "promise",
+      "json": {
+        "id": "vec-old",
+        "state": "resolved",
+        "param": {},
+        "value": {},
+        "tags": {},
+        "timeoutAt": 1700086400000,
+        "createdAt": 1700000000000,
+        "settledAt": 1700000000001
+      },
+      "engine": { "action": "accept", "field": "settlementSeq", "value": null }
+    },
+    {
+      "id": "promise-settlement-sequence-null",
+      "record": "promise",
+      "json": {
+        "id": "vec-null",
+        "state": "resolved",
+        "param": {},
+        "value": {},
+        "tags": {},
+        "timeoutAt": 1700086400000,
+        "createdAt": 1700000000000,
+        "settledAt": 1700000000001,
+        "settlementSeq": null
+      },
+      "engine": { "action": "accept", "field": "settlementSeq", "value": null }
+    },
+    {
+      "id": "promise-settlement-sequence-string",
+      "record": "promise",
+      "json": {
+        "id": "vec-string",
+        "state": "resolved",
+        "param": {},
+        "value": {},
+        "tags": {},
+        "timeoutAt": 1700086400000,
+        "createdAt": 1700000000000,
+        "settledAt": 1700000000001,
+        "settlementSeq": "1"
+      },
+      "engine": { "action": "reject" }
+    },
+    {
+      "id": "promise-settlement-sequence-negative",
+      "record": "promise",
+      "json": {
+        "id": "vec-negative",
+        "state": "resolved",
+        "param": {},
+        "value": {},
+        "tags": {},
+        "timeoutAt": 1700086400000,
+        "createdAt": 1700000000000,
+        "settledAt": 1700000000001,
+        "settlementSeq": -1
+      },
+      "engine": { "action": "reject" }
+    },
+    {
+      "id": "promise-settlement-sequence-fractional",
+      "record": "promise",
+      "json": {
+        "id": "vec-fractional",
+        "state": "resolved",
+        "param": {},
+        "value": {},
+        "tags": {},
+        "timeoutAt": 1700086400000,
+        "createdAt": 1700000000000,
+        "settledAt": 1700000000001,
+        "settlementSeq": 1.5
+      },
+      "engine": { "action": "reject" }
+    },
+    {
+      "id": "task-attempt",
+      "record": "task",
+      "json": {
+        "id": "vec-task",
+        "state": "acquired",
+        "version": 2,
+        "resumes": [],
+        "ttl": 5000,
+        "pid": "worker-1",
+        "attempt": 2
+      },
+      "engine": { "action": "accept", "field": "attempt", "value": 2 }
+    },
+    {
+      "id": "task-without-attempt",
+      "record": "task",
+      "json": {
+        "id": "vec-old-task",
+        "state": "acquired",
+        "version": 2,
+        "resumes": [],
+        "ttl": 5000,
+        "pid": "worker-1"
+      },
+      "engine": { "action": "accept", "field": "attempt", "value": null }
+    },
+    {
+      "id": "task-attempt-null",
+      "record": "task",
+      "json": {
+        "id": "vec-null-task",
+        "state": "acquired",
+        "version": 2,
+        "resumes": [],
+        "ttl": 5000,
+        "pid": "worker-1",
+        "attempt": null
+      },
+      "engine": { "action": "accept", "field": "attempt", "value": null }
+    },
+    {
+      "id": "task-attempt-string",
+      "record": "task",
+      "json": {
+        "id": "vec-string-task",
+        "state": "acquired",
+        "version": 2,
+        "resumes": [],
+        "ttl": 5000,
+        "pid": "worker-1",
+        "attempt": "2"
+      },
+      "engine": { "action": "reject" }
+    },
+    {
+      "id": "task-attempt-negative",
+      "record": "task",
+      "json": {
+        "id": "vec-negative-task",
+        "state": "acquired",
+        "version": 2,
+        "resumes": [],
+        "ttl": 5000,
+        "pid": "worker-1",
+        "attempt": -1
+      },
+      "engine": { "action": "reject" }
+    },
+    {
+      "id": "task-attempt-fractional",
+      "record": "task",
+      "json": {
+        "id": "vec-fractional-task",
+        "state": "acquired",
+        "version": 2,
+        "resumes": [],
+        "ttl": 5000,
+        "pid": "worker-1",
+        "attempt": 2.5
+      },
+      "engine": { "action": "reject" }
+    },
+    {
+      "id": "task-retry-envelope",
+      "record": "task",
+      "json": {
+        "id": "vec-retry-task",
+        "state": "pending",
+        "version": 2,
+        "resumes": [],
+        "attempt": 2,
+        "attemptCount": 2,
+        "policyId": "policy-a",
+        "failureClass": "business",
+        "nextRetryAt": 1700000005000
+      },
+      "engine": { "action": "accept", "field": "attemptCount", "value": 2 }
+    },
+    {
+      "id": "task-retry-envelope-nulls",
+      "record": "task",
+      "json": {
+        "id": "vec-null-retry-task",
+        "state": "pending",
+        "version": 2,
+        "resumes": [],
+        "attemptCount": null,
+        "policyId": null,
+        "failureClass": null,
+        "nextRetryAt": null
+      },
+      "engine": { "action": "accept", "field": "attemptCount", "value": null }
+    },
+    {
+      "id": "task-retry-attempt-count-string",
+      "record": "task",
+      "json": {
+        "id": "vec-retry-string-task",
+        "state": "pending",
+        "version": 2,
+        "resumes": [],
+        "attemptCount": "2"
+      },
+      "engine": { "action": "reject" }
+    },
+    {
+      "id": "task-retry-attempt-count-negative",
+      "record": "task",
+      "json": {
+        "id": "vec-retry-negative-task",
+        "state": "pending",
+        "version": 2,
+        "resumes": [],
+        "attemptCount": -1
+      },
+      "engine": { "action": "reject" }
+    },
+    {
+      "id": "task-retry-policy-empty",
+      "record": "task",
+      "json": {
+        "id": "vec-retry-empty-policy-task",
+        "state": "pending",
+        "version": 2,
+        "resumes": [],
+        "policyId": ""
+      },
+      "engine": { "action": "reject" }
+    },
+    {
+      "id": "task-retry-failure-class-unknown",
+      "record": "task",
+      "json": {
+        "id": "vec-retry-class-task",
+        "state": "pending",
+        "version": 2,
+        "resumes": [],
+        "failureClass": "made_up"
+      },
+      "engine": { "action": "reject" }
+    },
+    {
+      "id": "task-retry-next-retry-at-string",
+      "record": "task",
+      "json": {
+        "id": "vec-retry-time-task",
+        "state": "pending",
+        "version": 2,
+        "resumes": [],
+        "nextRetryAt": "soon"
+      },
+      "engine": { "action": "reject" }
+    }
+    ,
+    {
+      "id": "task-parking-present",
+      "record": "task",
+      "json": {
+        "id": "vec-parked-task",
+        "state": "pending",
+        "version": 0,
+        "resumes": [],
+        "parked": {
+          "reason": "version_unavailable",
+          "function": "work",
+          "version": "v2",
+          "subject": "nats://workers.main.v2",
+          "dispatchCount": 3,
+          "lastDispatchAt": 1700000000000
+        }
+      },
+      "engine": {
+        "action": "accept",
+        "field": "parked",
+        "value": {
+          "reason": "version_unavailable",
+          "function": "work",
+          "version": "v2",
+          "subject": "nats://workers.main.v2",
+          "dispatchCount": 3,
+          "lastDispatchAt": 1700000000000
+        }
+      }
+    },
+    {
+      "id": "task-parking-absent",
+      "record": "task",
+      "json": {
+        "id": "vec-unparked-task",
+        "state": "pending",
+        "version": 0,
+        "resumes": []
+      },
+      "engine": { "action": "accept", "field": "parked", "value": null }
+    },
+    {
+      "id": "task-parking-null",
+      "record": "task",
+      "json": {
+        "id": "vec-null-parked-task",
+        "state": "pending",
+        "version": 0,
+        "resumes": [],
+        "parked": null
+      },
+      "engine": { "action": "accept", "field": "parked", "value": null }
+    },
+    {
+      "id": "task-parking-unknown-reason",
+      "record": "task",
+      "json": {
+        "id": "vec-bad-parked-reason",
+        "state": "pending",
+        "version": 0,
+        "resumes": [],
+        "parked": {
+          "reason": "capacity_absent",
+          "function": "work",
+          "version": "v2",
+          "subject": "nats://workers.main.v2",
+          "dispatchCount": 1,
+          "lastDispatchAt": 1700000000000
+        }
+      },
+      "engine": { "action": "reject" }
+    },
+    {
+      "id": "task-parking-dispatch-count-string",
+      "record": "task",
+      "json": {
+        "id": "vec-bad-parked-count",
+        "state": "pending",
+        "version": 0,
+        "resumes": [],
+        "parked": {
+          "reason": "version_unavailable",
+          "function": "work",
+          "version": "v2",
+          "subject": "nats://workers.main.v2",
+          "dispatchCount": "1",
+          "lastDispatchAt": 1700000000000
+        }
+      },
+      "engine": { "action": "reject" }
+    }
+  ],
+  "retryDecisionVectors": [
+    {
+      "id": "retry-decision",
+      "json": {
+        "id": "t1",
+        "version": 1,
+        "retry": {
+          "policyId": "policy-a",
+          "failureClass": "business",
+          "retryAfter": 5000
+        }
+      },
+      "engine": { "action": "accept" }
+    },
+    {
+      "id": "retry-decision-zero-delay",
+      "json": {
+        "id": "t1",
+        "version": 1,
+        "retry": {
+          "policyId": "policy-a",
+          "failureClass": "unknown_provider_outcome",
+          "retryAfter": 0
+        }
+      },
+      "engine": { "action": "accept" }
+    },
+    {
+      "id": "release-without-retry-decision",
+      "json": { "id": "t1", "version": 1 },
+      "engine": { "action": "accept" }
+    },
+    {
+      "id": "retry-decision-empty-policy",
+      "json": {
+        "id": "t1",
+        "version": 1,
+        "retry": { "policyId": "", "failureClass": "business", "retryAfter": 0 }
+      },
+      "engine": { "action": "reject" }
+    },
+    {
+      "id": "retry-decision-unknown-failure-class",
+      "json": {
+        "id": "t1",
+        "version": 1,
+        "retry": { "policyId": "policy-a", "failureClass": "made_up", "retryAfter": 0 }
+      },
+      "engine": { "action": "reject" }
+    },
+    {
+      "id": "retry-decision-negative-delay",
+      "json": {
+        "id": "t1",
+        "version": 1,
+        "retry": { "policyId": "policy-a", "failureClass": "business", "retryAfter": -1 }
+      },
+      "engine": { "action": "reject" }
+    },
+    {
+      "id": "retry-decision-string-delay",
+      "json": {
+        "id": "t1",
+        "version": 1,
+        "retry": { "policyId": "policy-a", "failureClass": "business", "retryAfter": "1" }
+      },
+      "engine": { "action": "reject" }
+    },
+    {
+      "id": "retry-decision-missing-failure-class",
+      "json": {
+        "id": "t1",
+        "version": 1,
+        "retry": { "policyId": "policy-a", "retryAfter": 0 }
+      },
+      "engine": { "action": "reject" }
+    },
+    {
+      "id": "retry-decision-excessive-delay",
+      "json": {
+        "id": "t1",
+        "version": 1,
+        "retry": {
+          "policyId": "policy-a",
+          "failureClass": "business",
+          "retryAfter": 31536000001
+        }
+      },
+      "engine": { "action": "reject" }
+    }
+  ],
+  "versionTagVectors": [
+    { "id": "v2", "version": "v2", "engine": { "action": "accept" } },
+    { "id": "token-alphabet", "version": "A_z-09", "engine": { "action": "accept" } },
+    { "id": "empty", "version": "", "engine": { "action": "reject" } },
+    { "id": "dot", "version": "v2.1", "engine": { "action": "reject" } },
+    { "id": "space", "version": "v 2", "engine": { "action": "reject" } },
+    {
+      "id": "too-long",
+      "version": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "engine": { "action": "reject" }
+    }
+  ],
+  "acquireDeclarationVectors": [
+    {
+      "id": "legacy-without-declaration",
+      "tagged": false,
+      "engine": { "action": "accept" }
+    },
+    {
+      "id": "legacy-declaration-ignored",
+      "tagged": false,
+      "declaration": [{ "function": "other", "version": "v9" }],
+      "engine": { "action": "accept" }
+    },
+    {
+      "id": "versioned-missing-declaration",
+      "tagged": true,
+      "engine": { "action": "conflict", "reason": "version_mismatch" }
+    },
+    {
+      "id": "versioned-empty-declaration",
+      "tagged": true,
+      "declaration": [],
+      "engine": { "action": "conflict", "reason": "version_mismatch" }
+    },
+    {
+      "id": "versioned-wrong-version",
+      "tagged": true,
+      "declaration": [{ "function": "work", "version": "v1" }],
+      "engine": { "action": "conflict", "reason": "version_mismatch" }
+    },
+    {
+      "id": "versioned-wrong-function",
+      "tagged": true,
+      "declaration": [{ "function": "other", "version": "v2" }],
+      "engine": { "action": "conflict", "reason": "version_mismatch" }
+    },
+    {
+      "id": "versioned-match",
+      "tagged": true,
+      "declaration": [{ "function": "work", "version": "v2" }],
+      "engine": { "action": "accept" }
+    }
+  ],
+  "announceVectors": [
+    {
+      "id": "valid",
+      "group": "main",
+      "declaration": [{ "function": "work", "version": "v2" }],
+      "engine": { "action": "accept" }
+    },
+    {
+      "id": "legacy-pair-accepted",
+      "group": "main",
+      "declaration": [{ "function": "work" }],
+      "engine": { "action": "accept" }
+    },
+    {
+      "id": "invalid-version",
+      "group": "main",
+      "declaration": [{ "function": "work", "version": "bad.version" }],
+      "engine": { "action": "reject" }
+    },
+    {
+      "id": "empty-group",
+      "group": "",
+      "declaration": [],
+      "engine": { "action": "reject" }
+    }
+  ],
+  "signalVectors": [
+    {
+      "id": "send-accepted",
+      "steps": [
+        {
+          "kind": "signal.send",
+          "data": {
+            "inbox": "vec-inbox",
+            "signal": "approval",
+            "messageId": "m-1",
+            "payload": { "data": "aGVsbG8=" }
+          },
+          "expect": {
+            "status": 200,
+            "sequence": 1,
+            "state": "accepted",
+            "duplicate": false,
+            "activeGeneration": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "send-retry-same-payload",
+      "steps": [
+        {
+          "kind": "signal.send",
+          "data": {
+            "inbox": "vec-inbox",
+            "signal": "approval",
+            "messageId": "m-1",
+            "payload": { "data": "aGVsbG8=" }
+          },
+          "expect": { "status": 200, "sequence": 1, "duplicate": false }
+        },
+        {
+          "kind": "signal.send",
+          "data": {
+            "inbox": "vec-inbox",
+            "signal": "approval",
+            "messageId": "m-1",
+            "payload": { "data": "aGVsbG8=" }
+          },
+          "expect": {
+            "status": 200,
+            "sequence": 1,
+            "duplicate": true,
+            "state": "accepted"
+          }
+        }
+      ]
+    },
+    {
+      "id": "send-conflict",
+      "steps": [
+        {
+          "kind": "signal.send",
+          "data": {
+            "inbox": "vec-inbox",
+            "signal": "approval",
+            "messageId": "m-1",
+            "payload": { "data": "Zmlyc3Q=" }
+          },
+          "expect": { "status": 200, "sequence": 1 }
+        },
+        {
+          "kind": "signal.send",
+          "data": {
+            "inbox": "vec-inbox",
+            "signal": "approval",
+            "messageId": "m-1",
+            "payload": { "data": "ZGlmZmVyZW50" }
+          },
+          "expect": { "status": 409, "code": "conflict", "sequence": 1 }
+        }
+      ]
+    },
+    {
+      "id": "send-expired",
+      "steps": [
+        {
+          "kind": "signal.send",
+          "data": {
+            "inbox": "vec-inbox",
+            "signal": "approval",
+            "messageId": "m-1",
+            "timeoutAt": 1699999999999
+          },
+          "expect": { "status": 410, "code": "expired", "inboxExists": false }
+        }
+      ]
+    },
+    {
+      "id": "send-full",
+      "steps": [
+        {
+          "kind": "signal.send",
+          "data": {
+            "inbox": "vec-inbox",
+            "signal": "approval",
+            "messageId": "m-1",
+            "inboxCapacity": 1,
+            "signalCapacity": 1
+          },
+          "expect": { "status": 200, "sequence": 1 }
+        },
+        {
+          "kind": "signal.send",
+          "data": {
+            "inbox": "vec-inbox",
+            "signal": "approval",
+            "messageId": "m-2"
+          },
+          "expect": {
+            "status": 429,
+            "code": "inbox_full",
+            "retryable": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "receive-empty",
+      "steps": [
+        {
+          "kind": "signal.receive",
+          "data": { "inbox": "vec-inbox", "signal": "approval", "generation": 1 },
+          "expect": {
+            "status": 200,
+            "message": "null",
+            "waiting": false,
+            "activeGeneration": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "receive-delivers-and-replay-is-stable",
+      "steps": [
+        {
+          "kind": "signal.send",
+          "data": {
+            "inbox": "vec-inbox",
+            "signal": "approval",
+            "messageId": "m-1",
+            "payload": { "data": "b25jZQ==" }
+          },
+          "expect": { "status": 200, "sequence": 1 }
+        },
+        {
+          "kind": "signal.receive",
+          "data": {
+            "inbox": "vec-inbox",
+            "signal": "approval",
+            "generation": 1,
+            "cursor": 0
+          },
+          "expect": {
+            "status": 200,
+            "message": "present",
+            "sequence": 1,
+            "payload": "b25jZQ==",
+            "replay": false,
+            "deliveryCount": 1
+          }
+        },
+        {
+          "kind": "signal.receive",
+          "data": {
+            "inbox": "vec-inbox",
+            "signal": "approval",
+            "generation": 1,
+            "cursor": 0
+          },
+          "expect": {
+            "status": 200,
+            "message": "present",
+            "sequence": 1,
+            "replay": true,
+            "deliveryCount": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "receipt-round-trip",
+      "steps": [
+        {
+          "kind": "signal.send",
+          "data": {
+            "inbox": "vec-inbox",
+            "signal": "approval",
+            "messageId": "m-1"
+          },
+          "expect": { "status": 200, "sequence": 1 }
+        },
+        {
+          "kind": "signal.receipt",
+          "data": {
+            "inbox": "vec-inbox",
+            "signal": "approval",
+            "messageId": "m-1"
+          },
+          "expect": { "status": 200, "sequence": 1, "state": "accepted" }
+        }
+      ]
+    },
+    {
+      "id": "close-compacts-payload",
+      "steps": [
+        {
+          "kind": "signal.send",
+          "data": {
+            "inbox": "vec-inbox",
+            "signal": "approval",
+            "messageId": "m-1",
+            "payload": { "data": "cGF5bG9hZA==" }
+          },
+          "expect": { "status": 200, "sequence": 1 }
+        },
+        {
+          "kind": "signal.close",
+          "data": { "inbox": "vec-inbox" },
+          "expect": { "status": 200, "inboxState": "terminal", "messages": 0 }
+        },
+        {
+          "kind": "signal.receipt",
+          "data": {
+            "inbox": "vec-inbox",
+            "signal": "approval",
+            "messageId": "m-1"
+          },
+          "expect": { "status": 200, "sequence": 1, "state": "accepted" }
+        }
+      ]
+    },
+    {
+      "id": "bind-creates-activates-and-is-idempotent",
+      "steps": [
+        {
+          "kind": "signal.bind",
+          "data": {
+            "inbox": "vec-inbox",
+            "generation": 2,
+            "taskId": "task-b"
+          },
+          "expect": {
+            "status": 200,
+            "inbox": "vec-inbox",
+            "activeGeneration": 2,
+            "taskId": "task-b"
+          }
+        },
+        {
+          "kind": "signal.bind",
+          "data": {
+            "inbox": "vec-inbox",
+            "generation": 2,
+            "taskId": "task-b"
+          },
+          "expect": { "status": 200, "activeGeneration": 2, "taskId": "task-b" }
+        },
+        {
+          "kind": "signal.bind",
+          "data": {
+            "inbox": "vec-inbox",
+            "generation": 1,
+            "taskId": "task-a"
+          },
+          "expect": {
+            "status": 409,
+            "code": "generation_closed",
+            "activeGeneration": 2
+          }
+        },
+        {
+          "kind": "signal.bind",
+          "data": {
+            "inbox": "vec-inbox",
+            "generation": 2,
+            "taskId": "task-c"
+          },
+          "expect": { "status": 409, "code": "conflict" }
+        },
+        {
+          "kind": "signal.send",
+          "data": {
+            "inbox": "vec-inbox",
+            "signal": "approval",
+            "messageId": "m-1"
+          },
+          "expect": { "status": 200, "sequence": 1, "activeGeneration": 2 }
+        },
+        {
+          "kind": "signal.receive",
+          "data": {
+            "inbox": "vec-inbox",
+            "signal": "approval",
+            "generation": 2,
+            "cursor": 0
+          },
+          "expect": {
+            "status": 200,
+            "message": "present",
+            "sequence": 1,
+            "activeGeneration": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "bind-terminal-is-workflow-finished",
+      "steps": [
+        {
+          "kind": "signal.bind",
+          "data": {
+            "inbox": "vec-inbox",
+            "generation": 1,
+            "taskId": "task-a"
+          },
+          "expect": { "status": 200, "activeGeneration": 1, "taskId": "task-a" }
+        },
+        {
+          "kind": "signal.close",
+          "data": { "inbox": "vec-inbox" },
+          "expect": { "status": 200, "inboxState": "terminal", "messages": 0 }
+        },
+        {
+          "kind": "signal.bind",
+          "data": {
+            "inbox": "vec-inbox",
+            "generation": 2,
+            "taskId": "task-b"
+          },
+          "expect": { "status": 409, "code": "workflow_finished" }
+        }
+      ]
+    },
+    {
+      "id": "bind-rejects-generation-zero",
+      "steps": [
+        {
+          "kind": "signal.bind",
+          "data": {
+            "inbox": "vec-inbox",
+            "generation": 0,
+            "taskId": "task-a"
+          },
+          "expect": { "status": 400 }
+        }
+      ]
+    }
+  ],
+  "cancelVectors": [
+    {
+      "id": "request-pending-accepted",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": { "workflow:target": "nats://workers" }
+          },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "cancel.request",
+          "data": {
+            "id": "vec-run",
+            "cancelId": "c-1",
+            "reason": { "version": 1, "code": "user", "detail": "stop" },
+            "requester": "alice"
+          },
+          "expect": {
+            "status": 200,
+            "created": true,
+            "winner": "canceled",
+            "stage": "accepted",
+            "rootState": "rejected_canceled",
+            "effectCertainty": "none",
+            "cancelId": "c-1",
+            "reasonCode": "user",
+            "requesterAuthenticated": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "request-retry-same-intent",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": { "workflow:target": "nats://workers" }
+          },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "cancel.request",
+          "data": {
+            "id": "vec-run",
+            "cancelId": "c-1",
+            "reason": { "version": 1, "code": "user", "detail": "stop" }
+          },
+          "expect": { "status": 200, "created": true }
+        },
+        {
+          "kind": "cancel.request",
+          "data": {
+            "id": "vec-run",
+            "cancelId": "c-1",
+            "reason": { "version": 1, "code": "user", "detail": "stop" }
+          },
+          "expect": {
+            "status": 200,
+            "created": false,
+            "acceptedAt": 1700000000000,
+            "cancelId": "c-1"
+          }
+        },
+        {
+          "kind": "cancel.get",
+          "data": { "id": "vec-run" },
+          "expect": {
+            "status": 200,
+            "cancelId": "c-1",
+            "stage": "accepted",
+            "createdAbsent": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "request-same-id-different-intent",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": { "workflow:target": "nats://workers" }
+          },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "cancel.request",
+          "data": {
+            "id": "vec-run",
+            "cancelId": "c-1",
+            "reason": { "version": 1, "code": "user", "detail": "stop" }
+          },
+          "expect": { "status": 200, "created": true }
+        },
+        {
+          "kind": "cancel.request",
+          "data": {
+            "id": "vec-run",
+            "cancelId": "c-1",
+            "reason": { "version": 1, "code": "other", "detail": "different" }
+          },
+          "expect": {
+            "status": 409,
+            "code": "cancel_id_conflict",
+            "recordReasonCode": "user"
+          }
+        }
+      ]
+    },
+    {
+      "id": "request-different-cancel-id-returns-first",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": { "workflow:target": "nats://workers" }
+          },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "cancel.request",
+          "data": {
+            "id": "vec-run",
+            "cancelId": "c-1",
+            "reason": { "version": 1, "code": "first", "detail": "one" }
+          },
+          "expect": { "status": 200, "created": true }
+        },
+        {
+          "kind": "cancel.request",
+          "data": {
+            "id": "vec-run",
+            "cancelId": "c-2",
+            "reason": { "version": 1, "code": "second", "detail": "two" }
+          },
+          "expect": {
+            "status": 200,
+            "created": false,
+            "cancelId": "c-1",
+            "reasonCode": "first"
+          }
+        }
+      ]
+    },
+    {
+      "id": "request-already-settled-completed-first",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": { "workflow:target": "nats://workers" }
+          },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "promise.settle",
+          "data": {
+            "id": "vec-run",
+            "state": "resolved",
+            "value": { "data": "b2s=" }
+          },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "cancel.request",
+          "data": {
+            "id": "vec-run",
+            "cancelId": "c-1",
+            "reason": { "version": 1, "code": "late", "detail": "too late" }
+          },
+          "expect": {
+            "status": 200,
+            "created": true,
+            "winner": "completed_before_cancel",
+            "rootState": "resolved",
+            "runState": "resolved"
+          }
+        }
+      ]
+    },
+    {
+      "id": "late-child-create-parent-canceled",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": { "workflow:target": "nats://workers" }
+          },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "cancel.request",
+          "data": {
+            "id": "vec-run",
+            "cancelId": "c-1",
+            "reason": { "version": 1, "code": "stop", "detail": "" }
+          },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run.0",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": {
+              "workflow:parent": "vec-run",
+              "workflow:target": "nats://workers"
+            }
+          },
+          "expect": {
+            "status": 409,
+            "code": "parent_canceled",
+            "childExists": false,
+            "cancellationCount": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "detached-child-create-allowed",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": { "workflow:target": "nats://workers" }
+          },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "cancel.request",
+          "data": {
+            "id": "vec-run",
+            "cancelId": "c-1",
+            "reason": { "version": 1, "code": "stop", "detail": "" }
+          },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run.d0",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": {
+              "workflow:parent": "vec-run",
+              "workflow:scope": "global",
+              "workflow:target": "nats://workers"
+            }
+          },
+          "expect": { "status": 200, "childExists": true }
+        }
+      ]
+    },
+    {
+      "id": "heartbeat-observes-lease-holder",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": { "workflow:target": "nats://workers" }
+          },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "task.acquire",
+          "data": { "id": "vec-run", "version": 0, "pid": "worker-a", "ttl": 60000 },
+          "expect": { "status": 200, "taskVersion": 1 }
+        },
+        {
+          "kind": "cancel.request",
+          "data": {
+            "id": "vec-run",
+            "cancelId": "c-1",
+            "reason": { "version": 1, "code": "stop", "detail": "" }
+          },
+          "expect": { "status": 200, "leasePid": "worker-a", "leaseVersion": 1 }
+        },
+        {
+          "kind": "task.heartbeat",
+          "data": { "pid": "worker-a", "tasks": [{ "id": "vec-run", "version": 1 }] },
+          "expect": {
+            "status": 200,
+            "noticeStage": "worker_observed",
+            "recordStage": "worker_observed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ack-requires-recorded-lease-holder",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": { "workflow:target": "nats://workers" }
+          },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "task.acquire",
+          "data": { "id": "vec-run", "version": 0, "pid": "worker-a", "ttl": 60000 },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "cancel.request",
+          "data": {
+            "id": "vec-run",
+            "cancelId": "c-1",
+            "reason": { "version": 1, "code": "stop", "detail": "" }
+          },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "cancel.ack",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-b",
+            "version": 1,
+            "effect": { "certainty": "none" },
+            "cleanup": { "outcome": "completed" }
+          },
+          "expect": { "status": 409, "code": "lease_holder_mismatch" }
+        }
+      ]
+    },
+    {
+      "id": "ack-and-reconcile",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": { "workflow:target": "nats://workers" }
+          },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "task.acquire",
+          "data": { "id": "vec-run", "version": 0, "pid": "worker-a", "ttl": 60000 },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "cancel.request",
+          "data": {
+            "id": "vec-run",
+            "cancelId": "c-1",
+            "reason": { "version": 1, "code": "stop", "detail": "" }
+          },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "cancel.ack",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 1,
+            "effect": { "certainty": "unknown", "evidence": "charge may exist" },
+            "cleanup": { "outcome": "completed" }
+          },
+          "expect": {
+            "status": 200,
+            "stage": "acknowledged",
+            "effectCertainty": "unknown",
+            "createdAbsent": true,
+            "ackDigest": "35e1b438888a53968207adc59df827f482f1a9c22296191d85914a12e3a8d17d"
+          }
+        },
+        {
+          "kind": "cancel.reconcile",
+          "data": {
+            "id": "vec-run",
+            "outcome": "no_effect",
+            "evidence": "provider has no charge"
+          },
+          "expect": {
+            "status": 200,
+            "stage": "reconciled",
+            "effectCertainty": "none",
+            "reconciliationOutcome": "no_effect",
+            "createdAbsent": true,
+            "ackDigest": "35e1b438888a53968207adc59df827f482f1a9c22296191d85914a12e3a8d17d",
+            "reconcileDigest": "a968f15daf3e7a62bd5b08dfeb433fcf6edf6d7d7924a876d8f21ffb87c7f765"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ack-never-acquired-is-not-acquired",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": { "workflow:target": "nats://workers" }
+          },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "cancel.request",
+          "data": {
+            "id": "vec-run",
+            "cancelId": "c-1",
+            "reason": { "version": 1, "code": "stop", "detail": "" }
+          },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "cancel.ack",
+          "data": {
+            "id": "vec-run",
+            "pid": "worker-a",
+            "version": 0,
+            "effect": { "certainty": "none" },
+            "cleanup": { "outcome": "skipped" }
+          },
+          "expect": { "status": 409, "code": "not_acquired" }
+        }
+      ]
+    },
+    {
+      "id": "inspect-pending-marker-needs-reconcile",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": { "workflow:target": "nats://workers" }
+          },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run/inflight/0",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": { "workflow:marker": "inflight", "workflow:fn": "charge" }
+          },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "cancel.request",
+          "data": {
+            "id": "vec-run",
+            "cancelId": "c-1",
+            "reason": { "version": 1, "code": "stop", "detail": "" }
+          },
+          "expect": { "status": 200, "effectCertainty": "unknown" }
+        },
+        {
+          "kind": "run.inspect",
+          "data": { "id": "vec-run" },
+          "expect": {
+            "status": 200,
+            "reasonKind": "interrupted",
+            "reasonAction": "reconcile_effect",
+            "reasonAuthority": "unknown",
+            "markerId": "vec-run/inflight/0",
+            "cancellationCancelId": "c-1"
+          }
+        }
+      ]
+    },
+    {
+      "id": "request-unsupported-reason-version",
+      "steps": [
+        {
+          "kind": "promise.create",
+          "data": {
+            "id": "vec-run",
+            "timeoutAt": 1700003600000,
+            "param": {},
+            "tags": { "workflow:target": "nats://workers" }
+          },
+          "expect": { "status": 200 }
+        },
+        {
+          "kind": "cancel.request",
+          "data": {
+            "id": "vec-run",
+            "cancelId": "c-1",
+            "reason": { "version": 2, "code": "future", "detail": "" }
+          },
+          "expect": { "status": 400, "code": "unsupported_reason_version" }
+        }
+      ]
+    },
+    {
+      "id": "request-missing-run",
+      "steps": [
+        {
+          "kind": "cancel.request",
+          "data": {
+            "id": "missing",
+            "cancelId": "c-1",
+            "reason": { "version": 1, "code": "stop", "detail": "" }
+          },
+          "expect": { "status": 404, "code": "not_found" }
+        }
+      ]
+    }
+  ]
+}

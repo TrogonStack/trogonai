@@ -21,7 +21,7 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_credential_broker::{
     BrokerService, CredentialBroker, InMemoryAuditLogger, InMemoryCredentialStore, InMemoryTokenStore, InProcessKey,
-    ServiceError, WorkloadAttestation, WorkloadGrants,
+    ServiceError, WorkloadAttestation, WorkloadGrants, WorkloadRegistrations,
 };
 use trogon_wag_issuer::{AgentSubject, GrantTarget, IssuerUrl, StaticGrantPolicy, WagIssuer};
 use trogon_workload_identity::{
@@ -111,7 +111,8 @@ fn attestation(spire: &Spire) -> Result<WorkloadAttestation, Box<dyn Error>> {
     let bundle = JwtBundle::from_jwks(TrustDomain::new(TRUST_DOMAIN)?, &spire.jwks()?)?;
     let bundles = JwtBundleSource::static_for_tests(JwtBundleSet::new().with_bundle(bundle)?)?;
     let one = NonZeroU64::MIN;
-    let registrations = RegistrationSet::new(
+    let registrations = WorkloadRegistrations::new();
+    let set = RegistrationSet::new(
         one,
         one,
         one,
@@ -123,6 +124,7 @@ fn attestation(spire: &Spire) -> Result<WorkloadAttestation, Box<dyn Error>> {
         ],
         Vec::new(),
     )?;
+    assert!(registrations.replace("tickets", set));
     Ok(WorkloadAttestation::new(
         JwtAudience::new(BROKER_ID)?,
         bundles,

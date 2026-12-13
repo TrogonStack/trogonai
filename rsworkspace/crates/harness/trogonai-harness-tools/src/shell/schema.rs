@@ -2,7 +2,9 @@
 
 use trogonai_harness_contracts::schema::{Fields, JsonType, ObjectSchema, Property, PropertyValue};
 use trogonai_harness_terminal::limits::{MAX_COMMAND_BYTES, MAX_WRITE_BYTES};
-use trogonai_harness_tooling::managed_execution_contract::MAX_WAIT_CEILING_MS;
+use trogonai_harness_tooling::managed_execution_contract::{
+    DEFAULT_WAIT_CEILING_MS, DEFAULT_YIELD_TIME_MS, MAX_WAIT_CEILING_MS,
+};
 
 use super::input::Action;
 
@@ -77,9 +79,9 @@ fn properties() -> Vec<Property> {
         boolean("tty").described(
             "run: a persistent TTY, only for interactive programs.",
         ),
-        at_most("yield_time_ms", u64::from(MAX_WAIT_CEILING_MS)).described(
-            "run: ms to wait before returning, at most 30000 (default 30000); interact: ms to wait for output (default 5000). If still running, interact again; never rerun it.",
-        ),
+        at_most("yield_time_ms", u64::from(MAX_WAIT_CEILING_MS)).described(format!(
+            "run: ms to wait before returning (default {DEFAULT_YIELD_TIME_MS}); interact: ms to wait for output (default {DEFAULT_WAIT_CEILING_MS}). If still running, interact again; never rerun it."
+        )),
         at_least("timeout_ms", 1).described(
             "run: a deadline in ms, only when the user asks for one.",
         ),

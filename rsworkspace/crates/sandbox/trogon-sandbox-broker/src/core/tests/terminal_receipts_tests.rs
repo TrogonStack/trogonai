@@ -169,6 +169,7 @@ async fn terminal_receipt_scenario(fail_usage: bool) -> TestResult {
         record.epoch = Some(LeaseEpoch::FIRST);
         let key = LeaseRequestKey::new(id)?;
         record.dispatch_attempt = Some(LeaseDispatchAttempt {
+            required_cpu_time_limit: Default::default(),
             id: DispatchAttemptId::new(format!("attempt-{id}"))?,
             epoch: record.epoch,
             idempotency_key: key.clone(),

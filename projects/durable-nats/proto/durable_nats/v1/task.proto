@@ -1,0 +1,214 @@
+syntax = "proto3";
+
+package durable_nats.v1;
+
+import "durable_nats/v1/common.proto";
+import "durable_nats/v1/cancel.proto";
+
+// TaskService exposes the task state machine over Connect-RPC.
+service TaskService {
+  rpc Get(TaskServiceGetRequest) returns (TaskServiceGetResponse);
+  rpc Create(TaskServiceCreateRequest) returns (TaskServiceCreateResponse);
+  rpc Acquire(TaskServiceAcquireRequest) returns (TaskServiceAcquireResponse);
+  rpc Release(TaskServiceReleaseRequest) returns (TaskServiceReleaseResponse);
+  rpc Heartbeat(TaskServiceHeartbeatRequest) returns (TaskServiceHeartbeatResponse);
+  rpc Fulfill(TaskServiceFulfillRequest) returns (TaskServiceFulfillResponse);
+  rpc Suspend(TaskServiceSuspendRequest) returns (TaskServiceSuspendResponse);
+  rpc Fence(TaskServiceFenceRequest) returns (TaskServiceFenceResponse);
+  rpc Halt(TaskServiceHaltRequest) returns (TaskServiceHaltResponse);
+  rpc Continue(TaskServiceContinueRequest) returns (TaskServiceContinueResponse);
+  rpc Search(TaskServiceSearchRequest) returns (TaskServiceSearchResponse);
+}
+
+// ---- Request / Response messages ----
+
+message TaskServiceGetRequest {
+  string origin = 1;
+  string id = 2;
+}
+
+message TaskServiceGetResponse {
+  Task task = 1;
+}
+
+// TaskCreateAction wraps the promise.create action embedded in task.create.
+message TaskCreateAction {
+  string promise_id = 1;
+  int64 promise_timeout_at = 2;
+  Value promise_param = 3;
+  map<string, string> promise_tags = 4;
+}
+
+message TaskServiceCreateRequest {
+  string origin = 1;
+  string pid = 2;
+  int64 ttl = 3;
+  TaskCreateAction action = 4;
+}
+
+message TaskServiceCreateResponse {
+  Task task = 1;
+  int32 status = 2;
+  // The promise backing this task, as returned by the NATS transport.
+  Promise promise = 3;
+  // Sibling promises on the same workflow:branch, for worker replay.
+  repeated Promise preload = 4;
+}
+
+message TaskServiceAcquireRequest {
+  string origin = 1;
+  string id = 2;
+  int32 version = 3;
+  string pid = 4;
+  int64 ttl = 5;
+  repeated WorkerFunction declaration = 6;
+}
+
+message TaskServiceAcquireResponse {
+  Task task = 1;
+  int32 status = 2;
+  Promise promise = 3;
+  repeated Promise preload = 4;
+}
+
+message TaskServiceReleaseRequest {
+  string origin = 1;
+  string id = 2;
+  int32 version = 3;
+  TaskRetryDecision retry = 4;
+}
+
+message TaskServiceReleaseResponse {
+  int32 status = 1;
+}
+
+// TaskRetryDecision asks the engine to charge one application attempt while
+// releasing the task. retry_after is a delay in milliseconds; the engine
+// computes next_retry_at from its own clock.
+message TaskRetryDecision {
+  string policy_id = 1;
+  string failure_class = 2;
+  int64 retry_after = 3;
+}
+
+message HeartbeatItem {
+  string id = 1;
+  int32 version = 2;
+}
+
+message TaskServiceHeartbeatRequest {
+  string origin = 1;
+  string pid = 2;
+  repeated HeartbeatItem tasks = 3;
+}
+
+message TaskServiceHeartbeatResponse {
+  int32 status = 1;
+  repeated CancellationNotice cancellations = 2;
+}
+
+// TaskFulfillAction carries the promise.settle action for task.fulfill.
+message TaskFulfillAction {
+  string promise_state = 1;
+  Value promise_value = 2;
+}
+
+message TaskServiceFulfillRequest {
+  string origin = 1;
+  string id = 2;
+  int32 version = 3;
+  TaskFulfillAction action = 4;
+}
+
+message TaskServiceFulfillResponse {
+  int32 status = 1;
+  // The settled promise.
+  Promise promise = 2;
+}
+
+// TaskSuspendCallback carries one promise.register_callback action for task.suspend.
+message TaskSuspendCallback {
+  string awaiter = 1;
+  string awaited = 2;
+}
+
+message TaskServiceSuspendRequest {
+  string origin = 1;
+  string id = 2;
+  int32 version = 3;
+  repeated TaskSuspendCallback callbacks = 4;
+}
+
+message TaskServiceSuspendResponse {
+  int32 status = 1;
+  // Populated on status 300 (resume immediately): sibling promises the
+  // worker needs to derive its wakeup context from.
+  repeated Promise preload = 2;
+}
+
+// TaskFenceKind selects which action kind task.fence embeds.
+enum TaskFenceKind {
+  TASK_FENCE_KIND_UNSPECIFIED = 0;
+  TASK_FENCE_KIND_PROMISE_CREATE = 1;
+  TASK_FENCE_KIND_PROMISE_SETTLE = 2;
+}
+
+// TaskFenceAction carries the inner action for task.fence.
+message TaskFenceAction {
+  TaskFenceKind kind = 1;
+  // For TASK_FENCE_KIND_PROMISE_CREATE
+  string promise_id = 2;
+  int64 promise_timeout_at = 3;
+  Value promise_param = 4;
+  map<string, string> promise_tags = 5;
+  // For TASK_FENCE_KIND_PROMISE_SETTLE
+  string promise_state = 6;
+  Value promise_value = 7;
+}
+
+message TaskServiceFenceRequest {
+  string origin = 1;
+  string id = 2;
+  int32 version = 3;
+  TaskFenceAction action = 4;
+}
+
+message TaskServiceFenceResponse {
+  int32 status = 1;
+  // Status of the fenced inner action (promise.create / promise.settle).
+  int32 action_status = 2;
+  // The promise produced or settled by the inner action, when applicable.
+  Promise action_promise = 3;
+  repeated Promise preload = 4;
+}
+
+message TaskServiceHaltRequest {
+  string origin = 1;
+  string id = 2;
+}
+
+message TaskServiceHaltResponse {
+  int32 status = 1;
+}
+
+message TaskServiceContinueRequest {
+  string origin = 1;
+  string id = 2;
+}
+
+message TaskServiceContinueResponse {
+  int32 status = 1;
+}
+
+message TaskServiceSearchRequest {
+  string origin = 1;
+  // "pending", "acquired", "suspended", "halted", or "fulfilled"
+  optional string state = 2;
+  optional int64 limit = 3;
+  optional string cursor = 4;
+}
+
+message TaskServiceSearchResponse {
+  repeated Task tasks = 1;
+  optional string cursor = 2;
+}

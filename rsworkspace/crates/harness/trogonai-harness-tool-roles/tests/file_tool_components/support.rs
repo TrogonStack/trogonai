@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures_executor::block_on;
-use trogonai_harness_contracts::{AdmittedToolInvocation, AllowAll, PermissionGate, PermissionMode, ToolContext};
+use trogonai_harness_contracts::{AdmittedToolInvocation, AllowAll, PermissionGate, PermissionMode, Tool, ToolContext};
 use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
 use trogonai_harness_host::{
     CancelToken, Child, ChildEntry, Directory, DirectoryChildrenBatch, DirectoryEntryLimit, DirectoryTree, EntryState,
@@ -23,6 +23,13 @@ use trogonai_harness_tooling::{DispatchOutcome, Dispatcher, OutputLimit, Registr
 use trogonai_harness_types::{FileIdentity, SessionId, ToolCall, ToolCallId, ToolName, TurnId};
 
 /// The workspace every fixture admits.
+/// The tool `registry` serves as `name`; panics when it serves none.
+pub fn tool<'r>(registry: &'r Registry, name: &str) -> &'r Arc<dyn Tool> {
+    registry
+        .get(&ToolName::new(name).expect("a tool name"))
+        .unwrap_or_else(|| panic!("{name} is served"))
+}
+
 pub const WORKSPACE: &str = "/w";
 
 /// What a test does at a read the component asks the host for. Each default

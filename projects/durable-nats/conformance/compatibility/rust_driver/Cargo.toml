@@ -1,0 +1,12 @@
+[package]
+name = "compat-rust-driver"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow = "1"
+durable-nats-sdk = { path = "../../../sdks/rust/durable-nats-sdk" }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+
+[workspace]

@@ -6,7 +6,7 @@ connector:
   category: Communication
   icon: livekit
   capabilities:
-    events: available
+    events: public_preview
 ---
 
 <ConnectorHeader />

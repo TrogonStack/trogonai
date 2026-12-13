@@ -6,7 +6,7 @@ connector:
   category: Communication
   icon: zoom
   capabilities:
-    events: available
+    events: public_preview
 ---
 
 <ConnectorHeader />

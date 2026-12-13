@@ -81,7 +81,11 @@ mod output_collector;
 #[cfg(feature = "server")]
 mod protocol_admission;
 #[cfg(feature = "server")]
+mod reverse_control;
+#[cfg(feature = "server")]
 mod reverse_proxy;
+#[cfg(feature = "server")]
+pub use reverse_control::{bootstrap_tls, serve_reverse_control};
 #[cfg(feature = "server")]
 mod router;
 #[cfg(feature = "server")]

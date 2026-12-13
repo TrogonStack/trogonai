@@ -164,6 +164,7 @@ fn definition(name: &str, policy: HostToolExecutionPolicy) -> HostToolDefinition
         guidance: None,
         presentation: CallPresentation::new(ToolActivityKind::Command),
         file_mutation: None,
+        arguments: trogonai_harness_tooling::argument_mapping::ArgumentMapping::default(),
     }
 }
 

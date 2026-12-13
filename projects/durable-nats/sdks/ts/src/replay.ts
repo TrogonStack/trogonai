@@ -1,0 +1,231 @@
+/**
+ * Replay debugger: re-runs a stored execution with the code currently
+ * registered, without writing anything (see docs/replay-semantics.md).
+ */
+
+import type { Network } from "./network.js";
+import { defaultCodec, type Codec } from "./codec.js";
+import { Context } from "./context.js";
+import { NondeterminismError, decodeStoredValue } from "./errors.js";
+import type { FunctionRegistry } from "./registry.js";
+import { noOpTrace, type TraceCollector } from "./trace.js";
+import type { DurablePromise, RequestEnvelope, ResponseEnvelope, Value } from "./wire.js";
+import { ReplayHalt, runCoroutine, type Effect } from "./coroutine.js";
+
+export type ReplayCallKind =
+  | "step"
+  | "rpc"
+  | "detached"
+  | "sleep"
+  | "race"
+  | "version"
+  | "now"
+  | "random"
+  | "uuid"
+  | "signal-bind"
+  | "signal-receive";
+
+export type StoredOutcome =
+  | { state: "absent" }
+  | { state: "pending" }
+  | { state: "resolved"; value: unknown }
+  | { state: "rejected"; error: unknown };
+
+/** One call the replayed code made, with what the journal holds for it. */
+export interface ReplayCall {
+  /** Sequence number of the call; for a version call, the position it was made at. Null for effects built outside Context. */
+  seq: number | null;
+  childId: string;
+  kind: ReplayCallKind;
+  /** Function name, the change ID for a version call, or the reserved name for a recorded value. */
+  fnName: string | undefined;
+  stored: StoredOutcome;
+}
+
+export type ReplayOutcome =
+  | { type: "completed"; value: unknown; matchesStored: boolean | undefined }
+  | { type: "failed"; error: unknown; matchesStored: boolean | undefined }
+  | { type: "diverged"; error: NondeterminismError }
+  | { type: "new-effect"; childId: string }
+  | { type: "frontier"; childId: string };
+
+export interface ReplayReport {
+  rootId: string;
+  fnName: string;
+  calls: ReplayCall[];
+  outcome: ReplayOutcome;
+  /** Number of network requests the replay attempted, including rejected writes. */
+  providerCalls: number;
+}
+
+export interface ReplayOptions {
+  network: Network;
+  /** Registry that may hold patched code. */
+  registry: FunctionRegistry;
+  rootId: string;
+  codec?: Codec;
+  trace?: TraceCollector;
+}
+
+/** Reads only: any request other than promise.get is a bug in replay. */
+export class ReadOnlyNetwork implements Network {
+  constructor(private readonly inner: Network) {}
+
+  async send<D, R>(env: RequestEnvelope<D>): Promise<ResponseEnvelope<R>> {
+    if (env.kind !== "promise.get") {
+      throw new Error(`replay attempted a write: ${env.kind}`);
+    }
+    return this.inner.send<D, R>(env);
+  }
+
+  subscribe(): Promise<() => void> {
+    return Promise.reject(new Error("replay does not subscribe"));
+  }
+
+  publish(): Promise<void> {
+    return Promise.reject(new Error("replay attempted a write: publish"));
+  }
+
+  close(): Promise<void> {
+    return Promise.resolve();
+  }
+}
+
+function countProviderCalls(network: Network, onCall: () => void): Network {
+  return {
+    send: (env, options) => {
+      onCall();
+      return network.send(env, options);
+    },
+    subscribe: (subject, cb) => {
+      onCall();
+      return network.subscribe(subject, cb);
+    },
+    publish: (subject, data) => {
+      onCall();
+      return network.publish(subject, data);
+    },
+    close: () => network.close(),
+    ...(network.now ? { now: () => network.now!() } : {}),
+    ...(network.onStatus ? { onStatus: (listener) => network.onStatus!(listener) } : {}),
+  };
+}
+
+export async function replay(opts: ReplayOptions): Promise<ReplayReport> {
+  const codec = opts.codec ?? defaultCodec;
+  let providerCalls = 0;
+  const network = countProviderCalls(new ReadOnlyNetwork(opts.network), () => {
+    providerCalls++;
+  });
+
+  const getEnv: RequestEnvelope<{ id: string }> = {
+    kind: "promise.get",
+    head: { corrId: "", version: "" },
+    data: { id: opts.rootId },
+  };
+  const root = (await network.send<{ id: string }, { promise: DurablePromise }>(getEnv)).data.promise;
+
+  const fnName = root.tags["workflow:fn"] ?? root.tags["workflow:invoke"] ?? root.tags["workflow:target"];
+  const fnVersion = root.tags["workflow:fn-version"];
+  const registered = fnName ? opts.registry.get(fnName, fnVersion) : undefined;
+  if (!fnName || !registered) {
+    throw new Error(`replay: no function registered for root ${opts.rootId} ("${fnName ?? ""}")`);
+  }
+  if (!isGeneratorFunction(registered.fn)) {
+    throw new Error(`replay: "${fnName}" is not a generator function, so it has no journal to replay`);
+  }
+
+  const calls: ReplayCall[] = [];
+  const decoded = decodeStoredValue(codec, root.param, root.id, "param");
+  const args = Array.isArray(decoded) ? decoded : decoded === undefined ? [] : [decoded];
+
+  const ctx = new Context({
+    corrId: opts.rootId,
+    attempt: 0,
+    network,
+    codec,
+    pid: "replay",
+    ttl: 0,
+    group: "replay",
+    registry: opts.registry,
+    parentTimeout: root.timeoutAt,
+    callVersion: fnVersion,
+  });
+  const gen = (registered.fn as (ctx: Context, ...args: unknown[]) => Generator<Effect, unknown, unknown>)(
+    ctx,
+    ...args,
+  );
+
+  const outcome = await run();
+  return { rootId: opts.rootId, fnName, calls, outcome, providerCalls };
+
+  async function run(): Promise<ReplayOutcome> {
+    try {
+      const result = await runCoroutine(opts.rootId, gen, {
+        network,
+        codec,
+        pid: "replay",
+        ttl: 0,
+        group: "replay",
+        registry: opts.registry,
+        trace: opts.trace ?? noOpTrace,
+        replay: { record: (call) => calls.push(call) },
+      });
+      switch (result.type) {
+        case "done":
+          return { type: "completed", value: result.value, matchesStored: matchesStoredValue(result.value) };
+        case "error":
+          return { type: "failed", error: result.error, matchesStored: matchesStoredError(result.error) };
+        case "suspended":
+          throw new Error("replay: engine suspended in read-only mode");
+      }
+    } catch (err) {
+      if (err instanceof NondeterminismError) return { type: "diverged", error: err };
+      if (err instanceof ReplayHalt) return err.reason;
+      throw err;
+    }
+  }
+
+  function matchesStoredValue(value: unknown): boolean | undefined {
+    if (root.state !== "resolved") return undefined;
+    return deepEqual(normalize(value), normalize(decodeStoredValue(codec, root.value, root.id, "value")));
+  }
+
+  function matchesStoredError(error: unknown): boolean | undefined {
+    if (root.state === "pending" || root.state === "resolved") return undefined;
+    const stored = storedRejection(codec, root.value, root.id);
+    const found = error instanceof Error ? { message: error.message } : error;
+    return deepEqual(normalize(found), normalize(stored));
+  }
+}
+
+function storedRejection(codec: Codec, value: Value, promiseId: string): unknown {
+  if (value.data) return decodeStoredValue(codec, value, promiseId, "value");
+  const header = value.headers?.["error"];
+  if (header === undefined) return undefined;
+  try {
+    return JSON.parse(header) as unknown;
+  } catch {
+    return header;
+  }
+}
+
+function normalize(value: unknown): unknown {
+  return value === undefined ? null : JSON.parse(JSON.stringify(value));
+}
+
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  return ka.every((k) => deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}
+
+function isGeneratorFunction(fn: unknown): boolean {
+  if (typeof fn !== "function") return false;
+  const name = (fn.constructor as { name?: string } | undefined)?.name ?? "";
+  return name === "GeneratorFunction" || name === "AsyncGeneratorFunction";
+}

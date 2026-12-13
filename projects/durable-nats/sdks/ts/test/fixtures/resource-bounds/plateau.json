@@ -1,0 +1,413 @@
+{
+  "workload": {
+    "offlineCyclesN": 4,
+    "offlineCycles2N": 8,
+    "abandonedN": 4,
+    "abandoned2N": 8,
+    "liveCyclesN": 4,
+    "liveCycles2N": 8
+  },
+  "offline": {
+    "suspendResumeSdk": {
+      "activeLocalRuns": 0,
+      "resultWaits": 0,
+      "resultWaitTimers": 0,
+      "pollTimers": 0,
+      "inspectTimers": 0,
+      "listenerSubscriptions": 0,
+      "listenerAddresses": 0,
+      "listenerRegistrations": 0,
+      "callbackAddresses": 0,
+      "callbackRegistrations": 0,
+      "subscriptionSubjects": 0,
+      "subscriptions": 0
+    },
+    "suspendResumeBackendAtN": {
+      "promises": 8,
+      "tasks": 4,
+      "schedules": 0,
+      "retainedPromisePayloads": 8
+    },
+    "suspendResumeBackendAt2N": {
+      "promises": 16,
+      "tasks": 8,
+      "schedules": 0,
+      "retainedPromisePayloads": 16
+    },
+    "suspendResumeBackendPerCycle": {
+      "promises": 2,
+      "tasks": 1,
+      "schedules": 0,
+      "retainedPromisePayloads": 2
+    },
+    "abandonedAtN": {
+      "promises": 4,
+      "tasks": 0,
+      "schedules": 0,
+      "listenerAddresses": 4,
+      "listenerRegistrations": 4,
+      "callbackAddresses": 0,
+      "callbackRegistrations": 0,
+      "subscriptionSubjects": 0,
+      "subscriptions": 0,
+      "retainedPromisePayloads": 4
+    },
+    "abandonedAt2N": {
+      "promises": 8,
+      "tasks": 0,
+      "schedules": 0,
+      "listenerAddresses": 8,
+      "listenerRegistrations": 8,
+      "callbackAddresses": 0,
+      "callbackRegistrations": 0,
+      "subscriptionSubjects": 0,
+      "subscriptions": 0,
+      "retainedPromisePayloads": 8
+    },
+    "abandonedAfterSettlement": {
+      "promises": 8,
+      "tasks": 0,
+      "schedules": 0,
+      "listenerAddresses": 0,
+      "listenerRegistrations": 0,
+      "callbackAddresses": 0,
+      "callbackRegistrations": 0,
+      "subscriptionSubjects": 0,
+      "subscriptions": 0,
+      "retainedPromisePayloads": 8
+    },
+    "callerAfterWait": {
+      "activeResultWaits": 0,
+      "resultWaitTimers": 0,
+      "pollTimers": 0,
+      "inspectTimers": 0,
+      "listenerSubscriptions": 0
+    },
+    "workerAfterStop": {
+      "started": true,
+      "acceptingDeliveries": false,
+      "deliverySubscriptions": 0,
+      "statusSubscriptions": 0,
+      "probeTimers": 0,
+      "reconnectTimers": 0,
+      "probeInFlight": 0,
+      "heartbeatLoops": 0,
+      "pendingHeartbeats": 0,
+      "inFlight": 0,
+      "heldDeliveries": 0,
+      "activeDeliveries": 0,
+      "admissionWaiters": 0,
+      "blockedDeliveries": 0,
+      "attemptCounts": 0,
+      "suspendedWaits": 0,
+      "requestOutageFailures": 0,
+      "deliveryOutageFailures": 0,
+      "runningHandlers": 0,
+      "network": {
+        "promises": 2,
+        "tasks": 2,
+        "schedules": 0,
+        "listenerAddresses": 0,
+        "listenerRegistrations": 0,
+        "callbackAddresses": 0,
+        "callbackRegistrations": 0,
+        "subscriptionSubjects": 0,
+        "subscriptions": 0,
+        "retainedPromisePayloads": 2
+      }
+    },
+    "retryAfterStop": {
+      "started": true,
+      "acceptingDeliveries": false,
+      "deliverySubscriptions": 0,
+      "statusSubscriptions": 0,
+      "probeTimers": 0,
+      "reconnectTimers": 0,
+      "probeInFlight": 0,
+      "heartbeatLoops": 0,
+      "pendingHeartbeats": 0,
+      "inFlight": 0,
+      "heldDeliveries": 0,
+      "activeDeliveries": 0,
+      "admissionWaiters": 0,
+      "blockedDeliveries": 0,
+      "attemptCounts": 1,
+      "suspendedWaits": 0,
+      "requestOutageFailures": 0,
+      "deliveryOutageFailures": 0,
+      "runningHandlers": 0,
+      "network": {
+        "promises": 1,
+        "tasks": 1,
+        "schedules": 0,
+        "listenerAddresses": 0,
+        "listenerRegistrations": 0,
+        "callbackAddresses": 0,
+        "callbackRegistrations": 0,
+        "subscriptionSubjects": 0,
+        "subscriptions": 0,
+        "retainedPromisePayloads": 1
+      }
+    },
+    "outageAfterStop": {
+      "started": true,
+      "acceptingDeliveries": false,
+      "deliverySubscriptions": 0,
+      "statusSubscriptions": 0,
+      "probeTimers": 0,
+      "reconnectTimers": 0,
+      "probeInFlight": 0,
+      "heartbeatLoops": 0,
+      "pendingHeartbeats": 0,
+      "inFlight": 0,
+      "heldDeliveries": 0,
+      "activeDeliveries": 0,
+      "admissionWaiters": 0,
+      "blockedDeliveries": 0,
+      "attemptCounts": 0,
+      "suspendedWaits": 0,
+      "requestOutageFailures": 0,
+      "deliveryOutageFailures": 0,
+      "runningHandlers": 0,
+      "network": {
+        "promises": 1,
+        "tasks": 1,
+        "schedules": 0,
+        "listenerAddresses": 0,
+        "listenerRegistrations": 0,
+        "callbackAddresses": 0,
+        "callbackRegistrations": 0,
+        "subscriptionSubjects": 0,
+        "subscriptions": 0,
+        "retainedPromisePayloads": 1
+      }
+    },
+    "workerStatusListenersAfterStop": 0,
+    "workerSubscriptionsAfterStop": 0,
+    "networkClose": {
+      "promises": 0,
+      "tasks": 0,
+      "schedules": 0,
+      "listenerAddresses": 0,
+      "listenerRegistrations": 0,
+      "callbackAddresses": 0,
+      "callbackRegistrations": 0,
+      "subscriptionSubjects": 0,
+      "subscriptions": 0,
+      "retainedPromisePayloads": 0
+    },
+    "clientClose": {
+      "activeLocalRuns": 0,
+      "waits": {
+        "activeResultWaits": 0,
+        "resultWaitTimers": 0,
+        "pollTimers": 0,
+        "inspectTimers": 0,
+        "listenerSubscriptions": 0
+      },
+      "network": {
+        "promises": 0,
+        "tasks": 0,
+        "schedules": 0,
+        "listenerAddresses": 0,
+        "listenerRegistrations": 0,
+        "callbackAddresses": 0,
+        "callbackRegistrations": 0,
+        "subscriptionSubjects": 0,
+        "subscriptions": 0,
+        "retainedPromisePayloads": 0
+      }
+    }
+  },
+  "live": {
+    "before": {
+      "client": {
+        "activeLocalRuns": 0,
+        "waits": {
+          "activeResultWaits": 0,
+          "resultWaitTimers": 0,
+          "pollTimers": 0,
+          "inspectTimers": 0,
+          "listenerSubscriptions": 0
+        },
+        "httpRequests": 0,
+        "httpTimers": 0,
+        "nats": {
+          "replySubscriptions": 0,
+          "subscriptions": 0,
+          "statusListeners": 1,
+          "statusLoops": 1
+        }
+      },
+      "worker": {
+        "started": true,
+        "acceptingDeliveries": true,
+        "deliverySubscriptions": 1,
+        "statusSubscriptions": 1,
+        "probeTimers": 1,
+        "reconnectTimers": 0,
+        "probeInFlight": 0,
+        "heartbeatLoops": 0,
+        "pendingHeartbeats": 0,
+        "inFlight": 0,
+        "heldDeliveries": 0,
+        "activeDeliveries": 0,
+        "admissionWaiters": 0,
+        "blockedDeliveries": 0,
+        "attemptCounts": 0,
+        "suspendedWaits": 0,
+        "requestOutageFailures": 0,
+        "deliveryOutageFailures": 0,
+        "runningHandlers": 0,
+        "nats": {
+          "replySubscriptions": 0,
+          "subscriptions": 1,
+          "statusListeners": 1,
+          "statusLoops": 1
+        }
+      }
+    },
+    "atN": {
+      "client": {
+        "activeLocalRuns": 0,
+        "waits": {
+          "activeResultWaits": 0,
+          "resultWaitTimers": 0,
+          "pollTimers": 0,
+          "inspectTimers": 0,
+          "listenerSubscriptions": 0
+        },
+        "httpRequests": 0,
+        "httpTimers": 0,
+        "nats": {
+          "replySubscriptions": 0,
+          "subscriptions": 0,
+          "statusListeners": 1,
+          "statusLoops": 1
+        }
+      },
+      "worker": {
+        "started": true,
+        "acceptingDeliveries": true,
+        "deliverySubscriptions": 1,
+        "statusSubscriptions": 1,
+        "probeTimers": 1,
+        "reconnectTimers": 0,
+        "probeInFlight": 0,
+        "heartbeatLoops": 0,
+        "pendingHeartbeats": 0,
+        "inFlight": 0,
+        "heldDeliveries": 0,
+        "activeDeliveries": 0,
+        "admissionWaiters": 0,
+        "blockedDeliveries": 0,
+        "attemptCounts": 0,
+        "suspendedWaits": 0,
+        "requestOutageFailures": 0,
+        "deliveryOutageFailures": 0,
+        "runningHandlers": 0,
+        "nats": {
+          "replySubscriptions": 0,
+          "subscriptions": 1,
+          "statusListeners": 1,
+          "statusLoops": 1
+        }
+      }
+    },
+    "at2N": {
+      "client": {
+        "activeLocalRuns": 0,
+        "waits": {
+          "activeResultWaits": 0,
+          "resultWaitTimers": 0,
+          "pollTimers": 0,
+          "inspectTimers": 0,
+          "listenerSubscriptions": 0
+        },
+        "httpRequests": 0,
+        "httpTimers": 0,
+        "nats": {
+          "replySubscriptions": 0,
+          "subscriptions": 0,
+          "statusListeners": 1,
+          "statusLoops": 1
+        }
+      },
+      "worker": {
+        "started": true,
+        "acceptingDeliveries": true,
+        "deliverySubscriptions": 1,
+        "statusSubscriptions": 1,
+        "probeTimers": 1,
+        "reconnectTimers": 0,
+        "probeInFlight": 0,
+        "heartbeatLoops": 0,
+        "pendingHeartbeats": 0,
+        "inFlight": 0,
+        "heldDeliveries": 0,
+        "activeDeliveries": 0,
+        "admissionWaiters": 0,
+        "blockedDeliveries": 0,
+        "attemptCounts": 0,
+        "suspendedWaits": 0,
+        "requestOutageFailures": 0,
+        "deliveryOutageFailures": 0,
+        "runningHandlers": 0,
+        "nats": {
+          "replySubscriptions": 0,
+          "subscriptions": 1,
+          "statusListeners": 1,
+          "statusLoops": 1
+        }
+      }
+    },
+    "workerAfterStop": {
+      "started": true,
+      "acceptingDeliveries": false,
+      "deliverySubscriptions": 0,
+      "statusSubscriptions": 0,
+      "probeTimers": 0,
+      "reconnectTimers": 0,
+      "probeInFlight": 0,
+      "heartbeatLoops": 0,
+      "pendingHeartbeats": 0,
+      "inFlight": 0,
+      "heldDeliveries": 0,
+      "activeDeliveries": 0,
+      "admissionWaiters": 0,
+      "blockedDeliveries": 0,
+      "attemptCounts": 0,
+      "suspendedWaits": 0,
+      "requestOutageFailures": 0,
+      "deliveryOutageFailures": 0,
+      "runningHandlers": 0,
+      "network": {
+        "replySubscriptions": 0,
+        "subscriptions": 0,
+        "statusListeners": 0,
+        "statusLoops": 0
+      }
+    },
+    "clientAfterClose": {
+      "activeLocalRuns": 0,
+      "waits": {
+        "activeResultWaits": 0,
+        "resultWaitTimers": 0,
+        "pollTimers": 0,
+        "inspectTimers": 0,
+        "listenerSubscriptions": 0
+      },
+      "network": {
+        "statusListeners": 0,
+        "httpRequests": 0,
+        "httpTimers": 0,
+        "nats": {
+          "replySubscriptions": 0,
+          "subscriptions": 0,
+          "statusListeners": 0,
+          "statusLoops": 0
+        }
+      }
+    }
+  }
+}

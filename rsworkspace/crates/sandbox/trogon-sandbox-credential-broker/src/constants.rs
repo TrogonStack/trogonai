@@ -29,3 +29,9 @@ pub(crate) const ATTESTATION_LEEWAY: Duration = Duration::from_secs(5);
 
 /// Most JWT-SVIDs the replay cache holds at once. Past it, new grant requests are refused until tokens expire.
 pub(crate) const MAX_SEEN_WORKLOAD_IDENTITIES: usize = 65_536;
+
+/// How often each grant registration scope's live snapshot is read again.
+pub(crate) const REGISTRATION_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Longest one read of a live registration snapshot may take before the scope is withdrawn.
+pub(crate) const REGISTRATION_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);

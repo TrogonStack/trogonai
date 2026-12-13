@@ -18,9 +18,14 @@ Other hosts may build and run. They do not self-upgrade; `PLATFORM` is
 
 Release distribution belongs to `https://github.com/TrogonStack/trogonai`.
 Metadata comes only from `https://api.github.com/repos/TrogonStack/trogonai`.
-Stable discovery uses `/releases/latest`, and installation resolves
-`/releases/tags/<version-tag>` before accepting its uploaded assets. Version
-tags contain a numeric release version, with an optional leading `v`.
+A stable release is tagged `trogonai-agent@v<major>.<minor>.<patch>`, and no
+other tag names one. Stable discovery lists those tags through
+`/git/matching-refs/tags/trogonai-agent@v`, takes the highest version, and
+reads `/releases/tags/trogonai-agent@v<version>` to confirm it is a published
+release that is neither a draft nor a prerelease. Installation resolves the same
+`/releases/tags/<tag>` before accepting its uploaded assets. Discovery never
+reads `/releases/latest`, because the repository publishes other components
+whose releases can be the newest one.
 The only override is
 `TROGONAI_AGENT_E2E_UPGRADE_BASE_URL` pointing at `http://127.0.0.1:<port>` with no
 path, query, userinfo, or HTTPS.
@@ -104,42 +109,42 @@ extracted executable must answer `--version` successfully with the requested
 version. Its probe has a bounded deadline and propagates cancellation.
 
 Asset URLs must exactly match the owned repository's
-`/releases/download/<validated-tag>/<asset-name>` path. Draft releases,
+`/releases/download/<validated-tag>/<asset-name>` path, spelled the way GitHub
+reports it, with the `@` of a stable tag percent-encoded as `%40`. Draft releases,
 unexpected channel flags, duplicate assets, absent assets, malformed tags,
 foreign URLs, and non-success responses are refused. There is no fallback
 release service and no automatic use of GitHub CLI credentials. API metadata
 redirects are not followed.
 
-The dev channel resolves the `dev` prerelease and its bounded `dev.json`
-asset, containing `version` and `commit`. Its binary and checksum come from
-the immutable `dev-<commit>` prerelease, not from a moving download path.
-Rollback resolves the requested earlier version tag through the same checks.
+Rollback resolves the requested earlier `trogonai-agent@v<version>` tag
+through the same checks.
 
-The loopback-only E2E override retains a local fixture protocol: `latest.txt`,
-`dev.json`, and `<artifact>/trogonai-{platform}.tar.gz` with its checksum. It never
-changes the production repository.
+The loopback-only E2E override retains a local fixture protocol: `latest.txt`
+holding a version, `dev.json`, and `<artifact>/trogonai-{platform}.tar.gz` with
+its checksum, where `<artifact>` is `trogonai-agent@v<version>` for a stable
+build and `dev/<commit>` for a dev build. It never changes the production
+repository.
 
 ## Publishing
 
 Release Please cuts trogonai-agent versions from changes under
 `rsworkspace/crates/harness`, bumping `trogonai-harness-cli` and
-`trogonai-harness-tui-app` together, and tags them `v<major>.<minor>.<patch>`
-with no component prefix, because the upgrader accepts only a bare version
-tag. The tag starts the `cd / release artifacts` workflow, which:
+`trogonai-harness-tui-app` together, and tags them
+`trogonai-agent@v<major>.<minor>.<patch>`. The tag starts the
+`cd / release artifacts` workflow, which:
 
-- refuses a tag that is not a bare version or that disagrees with the
-  `trogonai-harness-cli` version;
+- refuses a tag that is not `trogonai-agent@v<major>.<minor>.<patch>` or that
+  disagrees with the `trogonai-harness-cli` version;
 - builds `trogonai-agent` with `mise run harness:release` on a native runner
   for each platform slug, then packages it as `trogonai` at the root of
   `trogonai-{platform}.tar.gz`, with a `sha256sum` line in
   `trogonai-{platform}.tar.gz.sha256`, refusing a binary whose `--version`
   is not the release version;
 - attests the build provenance of both files, uploads them, and reads the
-  release back through the API to check it the way the upgrader will;
-- marks the highest `v<major>.<minor>.<patch>` release as the repository's
-  latest release, which the `acp-nats-stdio` and sandbox dev release workflows
-  repeat after publishing,
-  because `/releases/latest` names one release for the whole repository.
+  release back through the API to check it the way the upgrader will.
+
+Each component publishes independently. Agent upgrades use the component tag
+regardless of which release GitHub marks as latest.
 
 To reproduce one platform's assets locally:
 
@@ -149,7 +154,8 @@ VERSION=0.0.1 TARGET=aarch64-apple-darwin \
   mise run github:workflows:release-artifacts:package-agent-archive
 ```
 
-The dev channel's `dev` and `dev-<commit>` prereleases are not published yet.
+Dev builds are available only through the local test override. The published
+origin rejects Dev discovery and installation before making any requests.
 
 An inaccessible private repository or a repository with no suitable release
 fails safely and leaves the installed binary alone. Private distribution

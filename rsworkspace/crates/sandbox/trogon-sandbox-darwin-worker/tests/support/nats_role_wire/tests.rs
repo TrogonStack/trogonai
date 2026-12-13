@@ -4,7 +4,7 @@ fn protected_probe_list_covers_actual_credential_audit_event() {
 }
 
 #[test]
-fn io_causes_preserve_kind_and_os_code_without_private_payloads() {
+fn io_causes_preserve_kind_and_os_code_without_private_payloads() -> anyhow::Result<()> {
     const PRIVATE: &str = "synthetic-private-wire-payload";
     for kind in [std::io::ErrorKind::ConnectionRefused, std::io::ErrorKind::TimedOut] {
         for constructor in [
@@ -15,9 +15,8 @@ fn io_causes_preserve_kind_and_os_code_without_private_payloads() {
         ] {
             let error = constructor(std::io::Error::new(kind, PRIVATE).into());
             let source = std::error::Error::source(&error)
-                .unwrap()
-                .downcast_ref::<super::ProbeIoSourceError>()
-                .unwrap();
+                .and_then(|source| source.downcast_ref::<super::ProbeIoSourceError>())
+                .ok_or_else(|| anyhow::anyhow!("typed probe source missing"))?;
             assert_eq!(source.kind, kind);
             assert_eq!(source.os_code, None);
             for text in [
@@ -35,9 +34,9 @@ fn io_causes_preserve_kind_and_os_code_without_private_payloads() {
     let expected_kind = original.kind();
     let error = super::ProbeIoError::Connect(original.into());
     let source = std::error::Error::source(&error)
-        .unwrap()
-        .downcast_ref::<super::ProbeIoSourceError>()
-        .unwrap();
+        .and_then(|source| source.downcast_ref::<super::ProbeIoSourceError>())
+        .ok_or_else(|| anyhow::anyhow!("typed probe source missing"))?;
     assert_eq!(source.kind, expected_kind);
     assert_eq!(source.os_code, Some(61));
+    Ok(())
 }

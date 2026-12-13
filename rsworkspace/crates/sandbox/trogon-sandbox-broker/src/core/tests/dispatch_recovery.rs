@@ -491,3 +491,5 @@ async fn targeted_purge_does_not_request_a_new_resumable_snapshot() -> TestResul
     );
     Ok(())
 }
+
+mod journal_recovery_tests;

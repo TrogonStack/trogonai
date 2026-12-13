@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use board_domain::thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState};
 use trogon_decider_runtime::ExecutionResult;
 
@@ -54,16 +54,11 @@ impl Lookups {
         cmd: &ThreadCommand,
         connector: Option<ConnectorGuard<'_>>,
     ) -> Result<Outcome> {
-        let (ThreadAction::Reply { id, .. }
-        | ThreadAction::ImportSlackReply { id, .. }
-        | ThreadAction::ImportConnectorReply { id, .. }) = &cmd.action
-        else {
-            anyhow::bail!("expected reply command");
-        };
+        let id = crate::requests::reply_id(&cmd.action).context("expected reply command")?;
         board_id(board)?;
         thread_id(&cmd.thread_id)?;
         ensure!(crate::valid_id(id, "msg-"), "invalid reply id");
-        Box::pin(execute(store, board, cmd, connector)).await
+        Box::pin(execute(store, board, cmd, id, connector)).await
     }
 }
 
@@ -73,6 +68,7 @@ async fn execute(
     store: &Store,
     board: &str,
     cmd: &ThreadCommand,
+    id: &str,
     connector: Option<ConnectorGuard<'_>>,
 ) -> Result<Outcome> {
     if matches!(cmd.action, ThreadAction::ImportConnectorReply { .. }) {
@@ -86,9 +82,7 @@ async fn execute(
         ))
         .await;
     }
-    let (ThreadAction::Reply { id, .. } | ThreadAction::ImportSlackReply { id, .. }) = &cmd.action else {
-        anyhow::bail!("expected reply command");
-    };
+    let mut completion = matches!(cmd.action, ThreadAction::Task { .. }).then(|| cmd.clone());
     for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
         // A message id is unique across threads, which no one Thread subject decides. Reserve it
         // for this thread only once the decider would accept the reply, so a reply that fails its
@@ -103,10 +97,17 @@ async fn execute(
         if let Some(hook) = race_test_hook::get() {
             hook.hold(&cmd.thread_id).await;
         }
+        // The request binding and reservation may have outlived the lease.
+        // Check it again at each attempt against the pinned thread revision.
+        if let Some(command) = &mut completion
+            && let ThreadAction::Task { now_ms, .. } = &mut command.action
+        {
+            *now_ms = crate::clock::clock_ms()?;
+        }
         // Pin the append to the observed revision and record the actor for claimant projections.
         match Box::pin(store.append_thread_recorded_with_ids(
             board,
-            cmd,
+            completion.as_ref().unwrap_or(cmd),
             seen.position,
             Some(&cmd.actor),
             connector.map_or_else(ConnectorWriteIds::default, |guard| guard.ids),

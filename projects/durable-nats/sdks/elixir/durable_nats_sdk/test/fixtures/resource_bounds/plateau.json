@@ -1,0 +1,892 @@
+{
+  "half_processed": {
+    "immediate": {
+      "registered_names": 0,
+      "nats": {
+        "subscriptions": 0,
+        "worker_subscriptions": 0,
+        "inbox_subscriptions": 0,
+        "queued_messages": 0
+      },
+      "direct_children": 2,
+      "worker_alive": false,
+      "process_owner_alive": false,
+      "task_supervisor_alive": false
+    },
+    "before": {
+      "worker": {
+        "monitors": 1,
+        "pending": 0,
+        "running": 1,
+        "worker": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 3
+        },
+        "process_owner": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 1
+        },
+        "task_supervisor": {
+          "alive": true,
+          "links": 2,
+          "message_queue_len": 0,
+          "monitors": 0
+        },
+        "task_children": 1,
+        "probe_timer": false,
+        "resubscribe_timer": false,
+        "attempts": 0,
+        "connection_monitor": false,
+        "held": 1,
+        "lazy_nats_monitor": true,
+        "dispatcher_table": 1,
+        "ets_tables": [
+          {
+            "name": "Elixir.DurableNats.Attempts",
+            "size": 0
+          },
+          {
+            "name": "durable_nats_worker_dispatcher",
+            "size": 1
+          },
+          {
+            "name": "durable_nats_worker_suspensions",
+            "size": 0
+          }
+        ],
+        "event_pending": 0,
+        "probe_child": false,
+        "suspensions": 0
+      },
+      "registered_names": 0,
+      "engine": {
+        "requests": 1,
+        "promises": 1,
+        "tasks": 0,
+        "listener_addresses": 0
+      },
+      "nats": {
+        "subscriptions": 1,
+        "worker_subscriptions": 1,
+        "inbox_subscriptions": 0,
+        "queued_messages": 0
+      },
+      "direct_children": 3
+    }
+  },
+  "busy_stop": {
+    "started": {
+      "worker": {
+        "monitors": 0,
+        "pending": 0,
+        "running": 0,
+        "worker": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 2
+        },
+        "process_owner": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 1
+        },
+        "task_supervisor": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 0
+        },
+        "task_children": 0,
+        "probe_timer": false,
+        "resubscribe_timer": false,
+        "attempts": 0,
+        "connection_monitor": false,
+        "held": 0,
+        "lazy_nats_monitor": true,
+        "dispatcher_table": 1,
+        "ets_tables": [
+          {
+            "name": "Elixir.DurableNats.Attempts",
+            "size": 0
+          },
+          {
+            "name": "durable_nats_worker_dispatcher",
+            "size": 1
+          },
+          {
+            "name": "durable_nats_worker_suspensions",
+            "size": 0
+          }
+        ],
+        "event_pending": 0,
+        "probe_child": false,
+        "suspensions": 0
+      },
+      "registered_names": 0,
+      "engine": {
+        "requests": 0,
+        "promises": 0,
+        "tasks": 0,
+        "listener_addresses": 0
+      },
+      "nats": {
+        "subscriptions": 1,
+        "worker_subscriptions": 1,
+        "inbox_subscriptions": 0,
+        "queued_messages": 0
+      },
+      "direct_children": 3
+    },
+    "before": {
+      "worker": {
+        "monitors": 1,
+        "pending": 1,
+        "running": 1,
+        "worker": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 3
+        },
+        "process_owner": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 1
+        },
+        "task_supervisor": {
+          "alive": true,
+          "links": 3,
+          "message_queue_len": 0,
+          "monitors": 0
+        },
+        "task_children": 2,
+        "probe_timer": true,
+        "resubscribe_timer": false,
+        "attempts": 0,
+        "connection_monitor": false,
+        "held": 2,
+        "lazy_nats_monitor": true,
+        "dispatcher_table": 1,
+        "ets_tables": [
+          {
+            "name": "Elixir.DurableNats.Attempts",
+            "size": 0
+          },
+          {
+            "name": "durable_nats_worker_dispatcher",
+            "size": 1
+          },
+          {
+            "name": "durable_nats_worker_suspensions",
+            "size": 0
+          }
+        ],
+        "event_pending": 0,
+        "probe_child": false,
+        "suspensions": 0
+      },
+      "registered_names": 0,
+      "engine": {
+        "requests": 4,
+        "promises": 2,
+        "tasks": 1,
+        "listener_addresses": 0
+      },
+      "nats": {
+        "subscriptions": 1,
+        "worker_subscriptions": 1,
+        "inbox_subscriptions": 0,
+        "queued_messages": 0
+      },
+      "direct_children": 3
+    },
+    "immediate": {
+      "registered_names": 0,
+      "nats": {
+        "subscriptions": 0,
+        "worker_subscriptions": 0,
+        "inbox_subscriptions": 0,
+        "queued_messages": 0
+      },
+      "direct_children": 2,
+      "worker_alive": false,
+      "process_owner_alive": false,
+      "task_supervisor_alive": false
+    },
+    "after": {
+      "registered_names": 0,
+      "nats": {
+        "subscriptions": 0,
+        "worker_subscriptions": 0,
+        "inbox_subscriptions": 0,
+        "queued_messages": 0
+      },
+      "direct_children": 2
+    }
+  },
+  "suspend_resume": {
+    "start": {
+      "worker": {
+        "monitors": 0,
+        "pending": 0,
+        "running": 0,
+        "worker": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 2
+        },
+        "process_owner": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 1
+        },
+        "task_supervisor": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 0
+        },
+        "task_children": 0,
+        "probe_timer": true,
+        "resubscribe_timer": false,
+        "attempts": 0,
+        "connection_monitor": false,
+        "held": 0,
+        "lazy_nats_monitor": true,
+        "dispatcher_table": 1,
+        "ets_tables": [
+          {
+            "name": "Elixir.DurableNats.Attempts",
+            "size": 0
+          },
+          {
+            "name": "durable_nats_worker_dispatcher",
+            "size": 1
+          },
+          {
+            "name": "durable_nats_worker_suspensions",
+            "size": 0
+          }
+        ],
+        "event_pending": 0,
+        "probe_child": false,
+        "suspensions": 0
+      },
+      "registered_names": 0,
+      "engine": {
+        "requests": 10,
+        "promises": 2,
+        "tasks": 2,
+        "listener_addresses": 0
+      },
+      "nats": {
+        "subscriptions": 1,
+        "worker_subscriptions": 1,
+        "inbox_subscriptions": 0,
+        "queued_messages": 0
+      },
+      "direct_children": 3
+    },
+    "n": {
+      "worker": {
+        "monitors": 0,
+        "pending": 0,
+        "running": 0,
+        "worker": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 2
+        },
+        "process_owner": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 1
+        },
+        "task_supervisor": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 0
+        },
+        "task_children": 0,
+        "probe_timer": true,
+        "resubscribe_timer": false,
+        "attempts": 0,
+        "connection_monitor": false,
+        "held": 0,
+        "lazy_nats_monitor": true,
+        "dispatcher_table": 1,
+        "ets_tables": [
+          {
+            "name": "Elixir.DurableNats.Attempts",
+            "size": 0
+          },
+          {
+            "name": "durable_nats_worker_dispatcher",
+            "size": 1
+          },
+          {
+            "name": "durable_nats_worker_suspensions",
+            "size": 0
+          }
+        ],
+        "event_pending": 0,
+        "probe_child": false,
+        "suspensions": 0
+      },
+      "registered_names": 0,
+      "engine": {
+        "requests": 50,
+        "promises": 10,
+        "tasks": 10,
+        "listener_addresses": 0
+      },
+      "nats": {
+        "subscriptions": 1,
+        "worker_subscriptions": 1,
+        "inbox_subscriptions": 0,
+        "queued_messages": 0
+      },
+      "direct_children": 3
+    },
+    "double_n": {
+      "worker": {
+        "monitors": 0,
+        "pending": 0,
+        "running": 0,
+        "worker": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 2
+        },
+        "process_owner": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 1
+        },
+        "task_supervisor": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 0
+        },
+        "task_children": 0,
+        "probe_timer": true,
+        "resubscribe_timer": false,
+        "attempts": 0,
+        "connection_monitor": false,
+        "held": 0,
+        "lazy_nats_monitor": true,
+        "dispatcher_table": 1,
+        "ets_tables": [
+          {
+            "name": "Elixir.DurableNats.Attempts",
+            "size": 0
+          },
+          {
+            "name": "durable_nats_worker_dispatcher",
+            "size": 1
+          },
+          {
+            "name": "durable_nats_worker_suspensions",
+            "size": 0
+          }
+        ],
+        "event_pending": 0,
+        "probe_child": false,
+        "suspensions": 0
+      },
+      "registered_names": 0,
+      "engine": {
+        "requests": 90,
+        "promises": 18,
+        "tasks": 18,
+        "listener_addresses": 0
+      },
+      "nats": {
+        "subscriptions": 1,
+        "worker_subscriptions": 1,
+        "inbox_subscriptions": 0,
+        "queued_messages": 0
+      },
+      "direct_children": 3
+    }
+  },
+  "close": {
+    "before": {
+      "worker": {
+        "monitors": 0,
+        "pending": 0,
+        "running": 0,
+        "worker": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 2
+        },
+        "process_owner": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 1
+        },
+        "task_supervisor": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 0
+        },
+        "task_children": 0,
+        "probe_timer": true,
+        "resubscribe_timer": false,
+        "attempts": 0,
+        "connection_monitor": false,
+        "held": 0,
+        "lazy_nats_monitor": true,
+        "dispatcher_table": 1,
+        "ets_tables": [
+          {
+            "name": "Elixir.DurableNats.Attempts",
+            "size": 0
+          },
+          {
+            "name": "durable_nats_worker_dispatcher",
+            "size": 1
+          },
+          {
+            "name": "durable_nats_worker_suspensions",
+            "size": 0
+          }
+        ],
+        "event_pending": 0,
+        "probe_child": false,
+        "suspensions": 0
+      },
+      "registered_names": 0,
+      "engine": {
+        "requests": 13,
+        "promises": 3,
+        "tasks": 2,
+        "listener_addresses": 1
+      },
+      "nats": {
+        "subscriptions": 2,
+        "worker_subscriptions": 1,
+        "inbox_subscriptions": 1,
+        "queued_messages": 0
+      },
+      "direct_children": 3
+    },
+    "after_worker": {
+      "registered_names": 0,
+      "nats": {
+        "subscriptions": 0,
+        "worker_subscriptions": 0,
+        "inbox_subscriptions": 0,
+        "queued_messages": 0
+      },
+      "direct_children": 2
+    },
+    "after_client": {
+      "registered_names": 0,
+      "direct_children": 1,
+      "worker_alive": false,
+      "client_alive": false
+    }
+  },
+  "cancelled_wait": {
+    "after_cancel": {
+      "registered_names": 0,
+      "engine": {
+        "requests": 3,
+        "promises": 1,
+        "tasks": 0,
+        "listener_addresses": 1
+      },
+      "nats": {
+        "subscriptions": 0,
+        "worker_subscriptions": 0,
+        "inbox_subscriptions": 0,
+        "queued_messages": 0
+      },
+      "direct_children": 2
+    }
+  },
+  "abandoned": {
+    "4": {
+      "baseline": {
+        "registered_names": 0,
+        "engine": {
+          "requests": 0,
+          "promises": 0,
+          "tasks": 0,
+          "listener_addresses": 0
+        },
+        "nats": {
+          "subscriptions": 0,
+          "worker_subscriptions": 0,
+          "inbox_subscriptions": 0,
+          "queued_messages": 0
+        },
+        "direct_children": 2
+      },
+      "after_waits": {
+        "registered_names": 0,
+        "engine": {
+          "requests": 12,
+          "promises": 4,
+          "tasks": 0,
+          "listener_addresses": 4
+        },
+        "nats": {
+          "subscriptions": 0,
+          "worker_subscriptions": 0,
+          "inbox_subscriptions": 0,
+          "queued_messages": 0
+        },
+        "direct_children": 2
+      },
+      "after_completion": {
+        "registered_names": 0,
+        "engine": {
+          "requests": 16,
+          "promises": 4,
+          "tasks": 0,
+          "listener_addresses": 0
+        },
+        "nats": {
+          "subscriptions": 0,
+          "worker_subscriptions": 0,
+          "inbox_subscriptions": 0,
+          "queued_messages": 0
+        },
+        "direct_children": 2
+      }
+    },
+    "8": {
+      "baseline": {
+        "registered_names": 0,
+        "engine": {
+          "requests": 0,
+          "promises": 0,
+          "tasks": 0,
+          "listener_addresses": 0
+        },
+        "nats": {
+          "subscriptions": 0,
+          "worker_subscriptions": 0,
+          "inbox_subscriptions": 0,
+          "queued_messages": 0
+        },
+        "direct_children": 2
+      },
+      "after_waits": {
+        "registered_names": 0,
+        "engine": {
+          "requests": 24,
+          "promises": 8,
+          "tasks": 0,
+          "listener_addresses": 8
+        },
+        "nats": {
+          "subscriptions": 0,
+          "worker_subscriptions": 0,
+          "inbox_subscriptions": 0,
+          "queued_messages": 0
+        },
+        "direct_children": 2
+      },
+      "after_completion": {
+        "registered_names": 0,
+        "engine": {
+          "requests": 32,
+          "promises": 8,
+          "tasks": 0,
+          "listener_addresses": 0
+        },
+        "nats": {
+          "subscriptions": 0,
+          "worker_subscriptions": 0,
+          "inbox_subscriptions": 0,
+          "queued_messages": 0
+        },
+        "direct_children": 2
+      }
+    }
+  },
+  "live": {
+    "start": {
+      "worker": {
+        "monitors": 0,
+        "pending": 0,
+        "running": 0,
+        "worker": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 2
+        },
+        "task_children": 0,
+        "held": 0,
+        "event_pending": 0,
+        "probe_child": false,
+        "probe_timer": true,
+        "resubscribe_timer": false,
+        "process_owner": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 1
+        },
+        "attempts": 0,
+        "connection_monitor": true,
+        "lazy_nats_monitor": true,
+        "dispatcher_table": 0,
+        "ets_tables": [
+          {
+            "name": "Elixir.DurableNats.Attempts",
+            "size": 0
+          }
+        ],
+        "suspensions": 0,
+        "task_supervisor": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 0
+        }
+      },
+      "registered_names": 0,
+      "lazy_nats": {
+        "connected": true,
+        "connection": {
+          "request_receivers": 0,
+          "ping_timers": 1,
+          "receivers": 2
+        },
+        "connection_pids": 1,
+        "holder": {
+          "alive": true,
+          "links": 2,
+          "message_queue_len": 0,
+          "monitors": 1
+        }
+      },
+      "direct_children": 2
+    },
+    "n": {
+      "worker": {
+        "monitors": 0,
+        "pending": 0,
+        "running": 0,
+        "worker": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 2
+        },
+        "task_children": 0,
+        "held": 0,
+        "event_pending": 0,
+        "probe_child": false,
+        "probe_timer": true,
+        "resubscribe_timer": false,
+        "process_owner": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 1
+        },
+        "attempts": 0,
+        "connection_monitor": true,
+        "lazy_nats_monitor": true,
+        "dispatcher_table": 0,
+        "ets_tables": [
+          {
+            "name": "Elixir.DurableNats.Attempts",
+            "size": 0
+          }
+        ],
+        "suspensions": 0,
+        "task_supervisor": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 0
+        }
+      },
+      "registered_names": 0,
+      "lazy_nats": {
+        "connected": true,
+        "connection": {
+          "request_receivers": 0,
+          "ping_timers": 1,
+          "receivers": 2
+        },
+        "connection_pids": 1,
+        "holder": {
+          "alive": true,
+          "links": 2,
+          "message_queue_len": 0,
+          "monitors": 1
+        }
+      },
+      "direct_children": 2
+    },
+    "double_n": {
+      "worker": {
+        "monitors": 0,
+        "pending": 0,
+        "running": 0,
+        "worker": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 2
+        },
+        "task_children": 0,
+        "held": 0,
+        "event_pending": 0,
+        "probe_child": false,
+        "probe_timer": true,
+        "resubscribe_timer": false,
+        "process_owner": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 1
+        },
+        "attempts": 0,
+        "connection_monitor": true,
+        "lazy_nats_monitor": true,
+        "dispatcher_table": 0,
+        "ets_tables": [
+          {
+            "name": "Elixir.DurableNats.Attempts",
+            "size": 0
+          }
+        ],
+        "suspensions": 0,
+        "task_supervisor": {
+          "alive": true,
+          "links": 1,
+          "message_queue_len": 0,
+          "monitors": 0
+        }
+      },
+      "registered_names": 0,
+      "lazy_nats": {
+        "connected": true,
+        "connection": {
+          "request_receivers": 0,
+          "ping_timers": 1,
+          "receivers": 2
+        },
+        "connection_pids": 1,
+        "holder": {
+          "alive": true,
+          "links": 2,
+          "message_queue_len": 0,
+          "monitors": 1
+        }
+      },
+      "direct_children": 2
+    }
+  },
+  "workload": {
+    "suspend_resume_cycles": 4,
+    "abandoned_waits": 4,
+    "offline_worker_ttl_ms": 30000,
+    "live_worker_ttl_ms": 60000
+  },
+  "reconnect": {
+    "started": {
+      "connected": true,
+      "connection": {
+        "ping_timers": 0,
+        "receivers": 0,
+        "request_receivers": 0
+      },
+      "connection_pids": 1,
+      "holder": {
+        "alive": true,
+        "links": 2,
+        "message_queue_len": 0,
+        "monitors": 1
+      }
+    },
+    "after": {
+      "connected": true,
+      "connection": {
+        "ping_timers": 0,
+        "receivers": 0,
+        "request_receivers": 0
+      },
+      "connection_pids": 1,
+      "holder": {
+        "alive": true,
+        "links": 2,
+        "message_queue_len": 0,
+        "monitors": 1
+      }
+    },
+    "settled": {
+      "connected": true,
+      "connection": {
+        "ping_timers": 0,
+        "receivers": 0,
+        "request_receivers": 0
+      },
+      "connection_pids": 1,
+      "holder": {
+        "alive": true,
+        "links": 2,
+        "message_queue_len": 0,
+        "monitors": 1
+      }
+    },
+    "external_started": {
+      "connected": true,
+      "connection": {
+        "ping_timers": 0,
+        "receivers": 0,
+        "request_receivers": 0
+      },
+      "connection_pids": 1,
+      "holder": {
+        "alive": true,
+        "links": 1,
+        "message_queue_len": 0,
+        "monitors": 1
+      }
+    },
+    "external_stopped": {
+      "connected": false,
+      "connection": {
+        "ping_timers": 0,
+        "receivers": 0,
+        "request_receivers": 0
+      },
+      "connection_pids": 0,
+      "holder": {
+        "alive": true,
+        "links": 1,
+        "message_queue_len": 0,
+        "monitors": 0
+      }
+    }
+  }
+}

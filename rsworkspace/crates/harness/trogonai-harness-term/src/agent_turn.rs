@@ -1289,11 +1289,9 @@ impl FileMutationTool for HostToolDescriptor {
                 path: string("path")?,
                 content: string("content")?,
             }),
-            Some(trogonai_harness_tooling::host_tool_runtime::HostFileMutation::Edit) => Ok(MutationInput::Edit {
-                path: string("path")?,
-                old_string: string("old_string")?,
-                new_string: string("new_string")?,
-            }),
+            Some(trogonai_harness_tooling::host_tool_runtime::HostFileMutation::Edit) => {
+                trogonai_harness_tooling::mutation_arguments::edit_input(arguments)
+            }
             Some(
                 trogonai_harness_tooling::host_tool_runtime::HostFileMutation::CreateDirectory
                 | trogonai_harness_tooling::host_tool_runtime::HostFileMutation::Remove

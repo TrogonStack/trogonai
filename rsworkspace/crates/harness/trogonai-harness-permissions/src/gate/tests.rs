@@ -385,11 +385,11 @@ struct DeclaresEdit;
 
 impl FileMutationTool for DeclaresEdit {
     fn mutation_input(&self, arguments: &serde_json::Value) -> Result<MutationInput, ToolError> {
-        Ok(MutationInput::Edit {
-            path: argument(arguments, "path")?,
-            old_string: argument(arguments, "old_string")?,
-            new_string: argument(arguments, "new_string")?,
-        })
+        Ok(MutationInput::edit(
+            argument(arguments, "path")?,
+            argument(arguments, "old_string")?,
+            argument(arguments, "new_string")?,
+        ))
     }
 }
 

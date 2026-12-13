@@ -30,8 +30,10 @@ hex = { workspace = true }
 rand_core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+spiffe = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
+tokio-util = { workspace = true }
 tracing = { workspace = true }
 trogon-key-management = { workspace = true }
 trogon-sandbox-contract = { workspace = true }
@@ -39,9 +41,14 @@ trogon-sandbox-observability = { workspace = true }
 trogon-sandbox-protocol = { workspace = true }
 trogon-wag-issuer = { workspace = true }
 trogon-workload-identity = { workspace = true }
+trogon-nats = { workspace = true }
+trogon-workload-registration = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+buffa = { workspace = true }
+buffa-types = { workspace = true }
+trogonai-proto = { workspace = true, features = ["audit"] }
 trogon-key-management = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "process", "io-util", "net"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
@@ -50,4 +57,3 @@ trogon-workload-identity = { workspace = true, features = ["test-support"] }
 jsonwebtoken = { workspace = true }
 p256 = { version = "=0.13.2", features = ["ecdsa", "pkcs8"] }
 rand_core = { workspace = true }
-spiffe = { workspace = true }

@@ -1,0 +1,152 @@
+{
+  "schema": 1,
+  "description": "Recovery contract cases. Each SDK runs every case against its own local backend and against a live engine, with same-SDK affinity for the run.",
+  "cases": [
+    {
+      "id": "settled-step-survives-restart",
+      "title": "A settled step does not execute again after a worker restart",
+      "workflow": {
+        "name": "recovery.settledStep",
+        "shape": "step-then-external-wait",
+        "steps": [
+          {
+            "id": "record",
+            "kind": "step",
+            "provider": "record",
+            "result": { "recorded": true }
+          },
+          {
+            "id": "approval",
+            "kind": "external",
+            "wait": "approval"
+          }
+        ]
+      },
+      "injection": {
+        "crashAt": "after the provider step is settled and the external wait is pending",
+        "restart": "start a replacement worker for the same run",
+        "settleAfterRestart": {
+          "wait": "approval",
+          "value": { "approved": true }
+        }
+      },
+      "expect": {
+        "rootState": "resolved",
+        "result": {
+          "record": { "recorded": true },
+          "approval": { "approved": true }
+        },
+        "stepExecutions": { "record": 1 },
+        "providerCalls": { "record": 1 }
+      }
+    },
+    {
+      "id": "approval-settled-before-wait",
+      "title": "An approval settled before the workflow reaches its wait is observed",
+      "workflow": {
+        "name": "recovery.earlyApproval",
+        "shape": "external-wait",
+        "steps": [
+          {
+            "id": "approval",
+            "kind": "external",
+            "wait": "approval"
+          }
+        ]
+      },
+      "injection": {
+        "preSettle": [
+          {
+            "wait": "approval",
+            "value": { "approved": true }
+          }
+        ],
+        "crashAt": "none",
+        "restart": "none"
+      },
+      "expect": {
+        "rootState": "resolved",
+        "result": { "approved": true },
+        "stepExecutions": {},
+        "providerCalls": {}
+      }
+    },
+    {
+      "id": "decoder-rejects-payload",
+      "title": "A payload the decoder rejects fails once without re-execution",
+      "workflow": {
+        "name": "recovery.decode",
+        "shape": "step",
+        "steps": [
+          {
+            "id": "charge",
+            "kind": "step",
+            "provider": "charge",
+            "result": { "charged": true }
+          }
+        ],
+        "input": {
+          "param": { "data": "%%%" }
+        }
+      },
+      "injection": {
+        "crashAt": "before the handler runs",
+        "restart": "start a replacement worker and deliver the same task again",
+        "redeliverAfterRestart": true
+      },
+      "expect": {
+        "rootState": "rejected",
+        "error": {
+          "workflowError": "decode_failed",
+          "field": "param"
+        },
+        "stepExecutions": { "charge": 0 },
+        "providerCalls": { "charge": 0 }
+      }
+    },
+    {
+      "id": "nested-child-outcome-read-on-replay",
+      "title": "A parent reads its nested child outcome without executing the child again",
+      "workflow": {
+        "name": "recovery.nested",
+        "shape": "nested-step-then-external-wait",
+        "steps": [
+          {
+            "id": "child",
+            "kind": "step",
+            "childSteps": [
+              {
+                "id": "leaf",
+                "kind": "step",
+                "provider": "leaf",
+                "result": { "leaf": true }
+              }
+            ]
+          },
+          {
+            "id": "approval",
+            "kind": "external",
+            "wait": "approval"
+          }
+        ]
+      },
+      "injection": {
+        "crashAt": "after the nested child is settled and the external wait is pending",
+        "restart": "start a replacement worker for the same run",
+        "settleAfterRestart": {
+          "wait": "approval",
+          "value": { "approved": true }
+        }
+      },
+      "expect": {
+        "rootState": "resolved",
+        "result": {
+          "child": { "leaf": { "leaf": true } },
+          "approval": { "approved": true }
+        },
+        "stepExecutions": { "child": 1, "leaf": 1 },
+        "providerCalls": { "leaf": 1 }
+      }
+    }
+  ]
+}

@@ -3,11 +3,11 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use trogon_sandbox_contract::{CredentialError, TenantId};
-use trogon_workload_identity::{
-    ConfidentialHop, JwtAudience, JwtBundleSource, JwtSvidVerifier, JwtVerifierError, RegistrationSet, WorkloadRole,
-};
+use trogon_workload_identity::{ConfidentialHop, JwtAudience, JwtBundleSource, JwtSvidVerifier, JwtVerifierError};
 
+use crate::WorkloadRegistrations;
 use crate::constants::{ATTESTATION_LEEWAY, ATTESTATION_MAX_LIFETIME, MAX_SEEN_WORKLOAD_IDENTITIES};
+use crate::workload_registrations::AgentRegistration;
 
 fn refused(message: impl Into<String>) -> CredentialError {
     CredentialError::ScopeDenied {
@@ -38,17 +38,17 @@ fn refused(message: impl Into<String>) -> CredentialError {
 /// intended replacement once those drafts settle; it would slot in here behind the same header.
 pub struct WorkloadAttestation {
     verifier: JwtSvidVerifier,
-    registrations: RegistrationSet,
+    registrations: WorkloadRegistrations,
     seen: Mutex<HashMap<(String, String), SystemTime>>,
 }
 
 impl WorkloadAttestation {
     /// `audience` is the broker's own SPIFFE ID; `bundles` comes from the local SPIRE agent; `registrations` maps
-    /// each agent's SPIFFE ID to its tenant and agent.
+    /// each agent's SPIFFE ID to its tenant and agent, and is read anew for every request.
     pub fn new(
         audience: JwtAudience,
         bundles: JwtBundleSource,
-        registrations: RegistrationSet,
+        registrations: WorkloadRegistrations,
     ) -> Result<Self, JwtVerifierError> {
         let verifier = JwtSvidVerifier::new(audience, bundles)
             .with_max_lifetime(ATTESTATION_MAX_LIFETIME)?
@@ -77,19 +77,14 @@ impl WorkloadAttestation {
             .verify(credential, hop)
             .map_err(|error| refused(format!("workload identity refused: {}", error.code())))?;
         let spiffe_id = verified.workload_id().as_spiffe_id();
-        if self.registrations.expires_at() <= now {
-            return Err(refused("the workload registrations have expired"));
-        }
-        let registered = self
-            .registrations
-            .binding(spiffe_id)
-            .filter(|binding| binding.role() == WorkloadRole::Agent)
-            .filter(|binding| binding.tenant() == tenant.as_str())
-            .is_some_and(|binding| binding.application_id().is_some_and(|id| id.as_str() == agent));
-        if !registered {
-            return Err(refused(format!(
-                "{spiffe_id} is not registered as agent {agent} of tenant {tenant}"
-            )));
+        match self.registrations.agent(spiffe_id, tenant.as_str(), agent, now) {
+            AgentRegistration::Registered => {}
+            AgentRegistration::Expired => return Err(refused("the workload registrations have expired")),
+            AgentRegistration::Unregistered => {
+                return Err(refused(format!(
+                    "{spiffe_id} is not registered as agent {agent} of tenant {tenant}"
+                )));
+            }
         }
         let jwt_id = verified
             .jwt_id()

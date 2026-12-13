@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package durable_nats.v1;
+
+import "durable_nats/v1/common.proto";
+
+// WorkerService carries optional worker lifecycle hints. Announce is a wake
+// signal only; the engine retains no worker roster.
+service WorkerService {
+  rpc Announce(WorkerServiceAnnounceRequest) returns (WorkerServiceAnnounceResponse);
+}
+
+message WorkerServiceAnnounceRequest {
+  string origin = 1;
+  string group = 2;
+  repeated WorkerFunction declaration = 3;
+}
+
+message WorkerServiceAnnounceResponse {
+  int32 status = 1;
+  uint32 reoffered = 2;
+  bool truncated = 3;
+}

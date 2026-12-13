@@ -1,0 +1,98 @@
+syntax = "proto3";
+
+package durable_nats.v1;
+
+import "durable_nats/v1/common.proto";
+
+// PromiseService exposes the promise state machine over Connect-RPC.
+service PromiseService {
+  rpc Get(PromiseServiceGetRequest) returns (PromiseServiceGetResponse);
+  rpc Create(PromiseServiceCreateRequest) returns (PromiseServiceCreateResponse);
+  rpc Settle(PromiseServiceSettleRequest) returns (PromiseServiceSettleResponse);
+  rpc RegisterCallback(PromiseServiceRegisterCallbackRequest) returns (PromiseServiceRegisterCallbackResponse);
+  rpc RegisterListener(PromiseServiceRegisterListenerRequest) returns (PromiseServiceRegisterListenerResponse);
+  rpc Search(PromiseServiceSearchRequest) returns (PromiseServiceSearchResponse);
+}
+
+// ---- Request / Response messages ----
+
+message PromiseServiceGetRequest {
+  // origin namespace, maps to request head workflow:origin
+  string origin = 1;
+  string id = 2;
+}
+
+message PromiseServiceGetResponse {
+  Promise promise = 1;
+}
+
+message PromiseServiceCreateRequest {
+  string origin = 1;
+  string id = 2;
+  int64 timeout_at = 3;
+  Value param = 4;
+  map<string, string> tags = 5;
+}
+
+message PromiseServiceCreateResponse {
+  Promise promise = 1;
+  // 200 = created, 409 = already exists
+  int32 status = 2;
+}
+
+message PromiseServiceSettleRequest {
+  string origin = 1;
+  string id = 2;
+  // "resolved" or "rejected"
+  string state = 3;
+  Value value = 4;
+}
+
+message PromiseServiceSettleResponse {
+  Promise promise = 1;
+  int32 status = 2;
+}
+
+message PromiseServiceRegisterCallbackRequest {
+  string origin = 1;
+  string awaiter = 2;
+  string awaited = 3;
+}
+
+message PromiseServiceRegisterCallbackResponse {
+  int32 status = 1;
+  // The awaited promise, mirroring the NATS envelope response.
+  Promise promise = 2;
+}
+
+message PromiseServiceRegisterListenerRequest {
+  string origin = 1;
+  string awaited = 2;
+  string address = 3;
+}
+
+message PromiseServiceRegisterListenerResponse {
+  int32 status = 1;
+  Promise promise = 2;
+}
+
+message PromiseServiceSearchRequest {
+  string origin = 1;
+  // "pending", "resolved", "rejected", "rejected_canceled", or "rejected_timedout"
+  optional string state = 2;
+  // Subset match: every provided key/value pair must be present and equal
+  // in the promise's own tags map.
+  map<string, string> tags = 3;
+  optional int64 limit = 4;
+  optional string cursor = 5;
+  optional string inventory_token = 6;
+}
+
+message PromiseServiceSearchResponse {
+  repeated Promise promises = 1;
+  optional string cursor = 2;
+  optional string inventory_token = 3;
+  uint64 inventory_revision = 4;
+  uint64 inventory_count = 5;
+  bool inventory_complete = 6;
+}

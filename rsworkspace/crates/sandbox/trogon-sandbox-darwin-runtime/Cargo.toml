@@ -10,6 +10,7 @@ description = "Supervised Darwin sandbox guests and authenticated lease control"
 workspace = true
 
 [dependencies]
+thiserror.workspace = true
 hex.workspace = true
 anyhow.workspace = true
 clap.workspace = true

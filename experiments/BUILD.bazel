@@ -7,3 +7,10 @@ copy_to_bin(
     srcs = glob(["**/README.md"]),
     visibility = ["//docs:__pkg__"],
 )
+
+# The lean prompt parts a harness test pins at compile time.
+filegroup(
+    name = "lean_prompt_definitions",
+    srcs = glob(["harness-benchmarks/lean-prompt/definitions/*.md"]),
+    visibility = ["//rsworkspace/crates/harness/trogonai-harness-agent-definition:__pkg__"],
+)
