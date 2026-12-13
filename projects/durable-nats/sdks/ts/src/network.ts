@@ -22,6 +22,7 @@ import { decodeTaskRetryDecision, VERSION } from "./wire.js";
 import {
   KNOWN_ERROR_STATUSES,
   NetworkError,
+  canonicalJson,
   PayloadTooLargeError,
   RETRY_POLICY_MISMATCH_CODE,
   UnrecognizedReplyError,
@@ -1645,7 +1646,7 @@ export class LocalNetwork implements Network {
     return createHash("sha256")
       .update("local-compensation-intent-v1\0")
       .update(
-        JSON.stringify({
+        canonicalJson({
           recordVersion,
           originalFailure,
           actions: actions.map((action) => ({

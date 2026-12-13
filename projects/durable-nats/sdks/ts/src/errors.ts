@@ -72,6 +72,11 @@ function sortKeys(_key: string, value: unknown): unknown {
   return sorted;
 }
 
+/** Compact JSON with object keys sorted recursively. */
+export function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, sortKeys);
+}
+
 /**
  * Lowercase hex SHA-256 of the compact JSON of the arguments with object keys
  * sorted recursively, computed before encoding or encryption. Undefined when
@@ -79,7 +84,7 @@ function sortKeys(_key: string, value: unknown): unknown {
  */
 export function digestArgs(args: readonly unknown[]): string | undefined {
   try {
-    return createHash("sha256").update(JSON.stringify(args, sortKeys), "utf8").digest("hex");
+    return createHash("sha256").update(canonicalJson(args), "utf8").digest("hex");
   } catch {
     return undefined;
   }
