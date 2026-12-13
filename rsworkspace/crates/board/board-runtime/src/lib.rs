@@ -244,6 +244,9 @@ impl StreamSubjectResolver<str> for Resolver {
     }
 }
 
+/// A tenant's handle on the Board streams and buckets. Cloning is cheap: the NATS handles, which
+/// add up to over 20 KB, sit behind one shared [`StoreHandles`], so a `Store` held across an
+/// await does not bloat the future or poll frame that holds it.
 #[derive(Clone)]
 pub struct Store {
     tenant_id: String,
@@ -251,13 +254,19 @@ pub struct Store {
     skip_link_reconcile: bool,
     #[cfg(feature = "test-support")]
     fail_deletion_catch_up: bool,
-    deletions: std::sync::Arc<issues::deletion::DeletionProjection>,
     board_stores: Option<std::sync::Arc<board_stores::BoardStores>>,
+    shared: std::sync::Arc<StoreHandles>,
+}
+
+/// The NATS streams, buckets and projections every clone of a [`Store`] shares. Only
+/// [`Store::open`] builds one; its lazily opened buckets are opened once for every clone.
+pub struct StoreHandles {
+    deletions: std::sync::Arc<issues::deletion::DeletionProjection>,
     gateway_replayers: gateway_ingress::GatewayReplayers,
-    lookup_buckets: std::sync::Arc<tokio::sync::OnceCell<lookup::LookupBuckets>>,
-    attachment_blobs: std::sync::Arc<tokio::sync::OnceCell<jetstream::object_store::ObjectStore>>,
-    attachment_refs: std::sync::Arc<tokio::sync::OnceCell<kv::Store>>,
-    pull_watchers: std::sync::Arc<tokio::sync::OnceCell<pull_watchers::PullWatchers>>,
+    lookup_buckets: tokio::sync::OnceCell<lookup::LookupBuckets>,
+    attachment_blobs: tokio::sync::OnceCell<jetstream::object_store::ObjectStore>,
+    attachment_refs: tokio::sync::OnceCell<kv::Store>,
+    pull_watchers: tokio::sync::OnceCell<pull_watchers::PullWatchers>,
     pub handles: handles::Handles,
     js: jetstream::Context,
     stream: jetstream::stream::Stream,
@@ -269,6 +278,14 @@ pub struct Store {
     subscriptions: keyed_streams::KeyedStreams,
     pub schemas: schema::Schemas,
     pub board_schemas: board_schemas::BoardSchemas,
+}
+
+impl std::ops::Deref for Store {
+    type Target = StoreHandles;
+
+    fn deref(&self) -> &StoreHandles {
+        &self.shared
+    }
 }
 
 impl Store {
@@ -293,33 +310,28 @@ impl Store {
         )
         .await?;
         let schemas = schema::Schemas::open(js.clone()).await?;
-        Ok(Self {
-            tenant_id: "default".to_owned(),
+        let access_cache = ensure_bucket(
+            &js,
+            kv::Config {
+                bucket: "board-access".into(),
+                history: 1,
+                max_age: std::time::Duration::from_secs(300),
+                ..Default::default()
+            },
+        )
+        .await?;
+        let shared = StoreHandles {
             deletions: std::sync::Arc::new(issues::deletion::DeletionProjection::new(
                 js.clone(),
                 stream.clone(),
                 snapshots.clone(),
             )?),
-            #[cfg(feature = "test-support")]
-            skip_link_reconcile: false,
-            #[cfg(feature = "test-support")]
-            fail_deletion_catch_up: false,
-            board_stores: None,
             gateway_replayers: Default::default(),
             lookup_buckets: Default::default(),
             attachment_blobs: Default::default(),
             attachment_refs: Default::default(),
             pull_watchers: Default::default(),
-            access_cache: ensure_bucket(
-                &js,
-                kv::Config {
-                    bucket: "board-access".into(),
-                    history: 1,
-                    max_age: std::time::Duration::from_secs(300),
-                    ..Default::default()
-                },
-            )
-            .await?,
+            access_cache,
             requests: keyed_streams::KeyedStreams::new(
                 js.clone(),
                 stream.clone(),
@@ -350,6 +362,15 @@ impl Store {
             js,
             stream,
             snapshots,
+        };
+        Ok(Self {
+            tenant_id: "default".to_owned(),
+            #[cfg(feature = "test-support")]
+            skip_link_reconcile: false,
+            #[cfg(feature = "test-support")]
+            fail_deletion_catch_up: false,
+            board_stores: None,
+            shared: std::sync::Arc::new(shared),
         })
     }
 

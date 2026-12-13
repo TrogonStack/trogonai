@@ -24,6 +24,8 @@ mod fault_point;
 #[cfg(test)]
 pub(crate) mod fault_test_hook;
 #[cfg(test)]
+mod size_tests;
+#[cfg(test)]
 mod tests;
 
 use constants::{CONFLICT_RETRIES, SCOPE, SNAPSHOTS, STREAM, SUBJECTS};
