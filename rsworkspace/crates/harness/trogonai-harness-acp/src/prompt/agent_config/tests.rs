@@ -17,7 +17,6 @@ fn sections() -> AgentConfigSections {
         skills_prompt_section: "skills".to_owned(),
         skills_omitted: true,
         explicit_skills_prompt_section: "named skill".to_owned(),
-        gateway_tools_json: "[{\"name\":\"bash\"}]".to_owned(),
         custom_tool_guidance: "be careful".to_owned(),
     }
 }
@@ -83,7 +82,6 @@ fn the_preamble_carries_every_section_it_was_handed() {
     assert!(config.preamble.skills_omitted);
     assert_eq!("named skill", config.preamble.explicit_skills_section);
     assert_eq!("be careful", config.preamble.custom_tool_guidance);
-    assert_eq!("[{\"name\":\"bash\"}]", config.advertised_tools_json);
 }
 
 #[test]

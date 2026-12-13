@@ -3469,7 +3469,6 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
             skills_section,
             explicit_skills.text,
             tool_guidance,
-            trogonai_harness_gateway::tool_declarations_json(&projection.tools),
             startup_workspace.clone(),
         );
         let stored_contract = ctx
@@ -3654,7 +3653,6 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
     skills: PromptSection,
     explicit_skills_prompt_section: String,
     custom_tool_guidance: String,
-    gateway_tools_json: String,
     workspace_root: WorkspaceRoot,
 ) -> RuntimeConfig {
     let mut config = RuntimeConfig::new(
@@ -3679,7 +3677,6 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
         turn_guidance: prompt_policy.turn_guidance().to_owned(),
         definition,
     };
-    config.advertised_tools_json = gateway_tools_json;
     config.steps = StepBudget::of(ctx.agent_step_limit);
     config.turn_tokens = ctx.turn_tokens;
     config.session_tokens = ctx.session_tokens;

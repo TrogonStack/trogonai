@@ -1089,7 +1089,6 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             skills_prompt_section,
             skills_omitted,
             explicit_skills_prompt_section: explicit_skills.text,
-            gateway_tools_json: projection.gateway_tools_json,
             custom_tool_guidance: projection.custom_tool_guidance,
         };
         if let Err(error) = handles

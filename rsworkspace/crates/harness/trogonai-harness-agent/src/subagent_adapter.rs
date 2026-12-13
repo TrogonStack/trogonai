@@ -771,7 +771,6 @@ pub async fn run_with_permission_dispatch(
             context.config().gateway_chat_url.clone(),
             context.config().gateway_retry_count,
         ),
-        advertised_tools_json: context.config().gateway_tools_json.clone(),
         // Nobody watches a child while it runs, and the model that delegated
         // to it learns nothing from a failure, so a child spends its last step
         // telling that model what it got done instead of failing with nothing

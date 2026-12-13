@@ -434,7 +434,6 @@ where
             explicit_skills_prompt_section: explicit_skills.text,
             turn_guidance: prompt_policy.turn_guidance().to_owned(),
             definition: Some(prompt_policy.digest()),
-            gateway_tools_json: gateway_tools.gateway_tools_json,
             custom_tool_guidance: gateway_tools.custom_tool_guidance,
             context_providers: &[],
             context_enabled,

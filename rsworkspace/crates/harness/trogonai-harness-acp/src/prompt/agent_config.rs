@@ -26,8 +26,6 @@ pub struct AgentConfigSections {
     pub skills_omitted: bool,
     /// The skills the person named by hand, re-sent every step.
     pub explicit_skills_prompt_section: String,
-    /// The tool schemas the model is shown, already serialized.
-    pub gateway_tools_json: String,
     /// What the person's own configuration says about the tools.
     pub custom_tool_guidance: String,
 }
@@ -73,7 +71,6 @@ pub fn build_agent_config<Transport>(
         turn_guidance: prompt_policy.turn_guidance().to_owned(),
         definition: Some(prompt_policy.digest()),
     };
-    config.advertised_tools_json = sections.gateway_tools_json;
     config.steps = StepBudget::of(settings.agent_step_limit);
     config.turn_tokens = settings.turn_tokens;
     config.session_tokens = handles.connection.borrow().session_tokens;

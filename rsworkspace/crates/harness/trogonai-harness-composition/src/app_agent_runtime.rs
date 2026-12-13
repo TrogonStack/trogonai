@@ -171,7 +171,7 @@ pub async fn refresh_project_context(
 ///
 /// In particular, the prompt's settings replace stale live settings. The
 /// caller supplies transport, cancellation, workspace, and step-budget values
-/// in `config`; this function fills the application-owned preamble, projection,
+/// in `config`; this function fills the application-owned preamble, settings,
 /// and root-authority fields.
 #[must_use]
 pub fn configure_queued_prompt(
@@ -180,7 +180,6 @@ pub fn configure_queued_prompt(
     prompt_policy: &PromptPolicy,
     skills: PromptSection,
     explicit_skills_section: impl Into<String>,
-    advertised_tools_json: impl Into<String>,
     custom_tool_guidance: impl Into<String>,
 ) -> RuntimeConfig {
     let prompt_policy = prompt_policy.for_route(&queued.provider, &queued.route.model);
@@ -193,7 +192,6 @@ pub fn configure_queued_prompt(
         turn_guidance: prompt_policy.turn_guidance().to_owned(),
         definition: Some(prompt_policy.digest()),
     };
-    config.advertised_tools_json = advertised_tools_json.into();
     config.settings = queued.agent_settings.clone();
     config.authority = RootAuthority {
         context: queued.root_user_intent_context.clone(),
