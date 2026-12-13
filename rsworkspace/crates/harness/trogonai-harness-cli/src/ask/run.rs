@@ -3445,7 +3445,11 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         let shell_offered = ctx
             .deps
             .tool_registry
-            .get(&const { trogonai_harness_types::ToolName::from_static("shell") })
+            .get(
+                &const {
+                    trogonai_harness_types::ToolName::from_static(trogonai_harness_types::command_tool::SHELL_TOOL_NAME)
+                },
+            )
             .is_some();
 
         let projection = advertise_within_mode(

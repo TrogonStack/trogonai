@@ -12,6 +12,7 @@
 pub mod artifact_handle;
 pub mod channel;
 pub mod chat;
+pub mod command_tool;
 pub mod completion;
 pub mod config;
 pub mod context;

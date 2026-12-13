@@ -115,7 +115,7 @@ impl BrowserWorkspaceShell {
     pub fn new(commands: Arc<dyn CapturedCommands>) -> Self {
         Self {
             spec: ToolSpec {
-                name: shipped_name("shell"),
+                name: shipped_name(trogonai_harness_types::command_tool::SHELL_TOOL_NAME),
                 description: DESCRIPTION.to_owned(),
                 input_schema: input_schema().to_json(),
                 risk: ToolRisk::Reversible,

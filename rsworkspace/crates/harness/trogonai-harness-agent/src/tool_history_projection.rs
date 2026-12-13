@@ -120,7 +120,7 @@ pub fn find_subagent_history_call<'a>(
 }
 
 fn is_terminal_executor_tool(name: &ToolName) -> bool {
-    matches!(name.as_str(), "shell" | "terminal")
+    trogonai_harness_types::command_tool::is_terminal_executor_tool(name.as_str())
 }
 
 fn shell_registered(registry: &Registry) -> bool {

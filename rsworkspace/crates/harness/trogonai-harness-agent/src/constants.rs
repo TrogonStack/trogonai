@@ -901,7 +901,7 @@ pub(crate) const MAX_FAILURE_DETAIL_BYTES: usize = 256;
 /// What a mutation tool's own failure text puts between the name and the cause.
 pub(crate) const FAILURE_PREFIX: &str = " failed: ";
 
-pub(crate) const SHELL_TOOL: &str = "shell";
+pub(crate) const SHELL_TOOL: &str = trogonai_harness_types::command_tool::SHELL_TOOL_NAME;
 
 /// How wide a progress line an MCP server sends is allowed to be.
 pub(crate) const MAX_MCP_PROGRESS_WIDTH: usize = 256;

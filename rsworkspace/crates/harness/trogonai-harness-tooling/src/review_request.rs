@@ -233,10 +233,10 @@ impl ReviewSubject {
 /// Whether this registered call sends non-empty input to a shell session.
 ///
 /// Registration is established by the caller before this helper is reached.
-/// The literal shell name preserves the target's guard against another
-/// terminal-shaped tool being classified as shell input.
+/// Only the shell tools count, so another terminal-shaped tool is not
+/// classified as shell input.
 fn is_shell_input_call(call: &ToolCall, arguments: &serde_json::Value) -> bool {
-    call.name.as_str() == "shell"
+    trogonai_harness_types::command_tool::is_shell_tool(call.name.as_str())
         && arguments.get("action").and_then(serde_json::Value::as_str) == Some("interact")
         && arguments
             .get("chars")

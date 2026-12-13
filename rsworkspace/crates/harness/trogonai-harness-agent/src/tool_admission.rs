@@ -210,7 +210,9 @@ impl ShellExecutionFailureRetryState {
 
     /// Records one finished shell call, when it failed.
     pub fn observe(&mut self, call: &ToolCall, execution: &ToolExecutionResult) {
-        if call.name.as_str() != "shell" || execution.status != ToolExecutionStatus::Failure {
+        if !trogonai_harness_types::command_tool::is_shell_tool(call.name.as_str())
+            || execution.status != ToolExecutionStatus::Failure
+        {
             return;
         }
 

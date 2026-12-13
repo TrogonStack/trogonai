@@ -842,7 +842,7 @@ fn is_network_tool(tool_name: &ToolName) -> bool {
 }
 
 fn needs_shell_approval(tool_name: &ToolName) -> bool {
-    matches!(tool_name.as_str(), "run_command" | "terminal" | "shell")
+    trogonai_harness_types::command_tool::is_command_tool(tool_name.as_str())
 }
 
 fn access_denied_suggestion() -> &'static str {

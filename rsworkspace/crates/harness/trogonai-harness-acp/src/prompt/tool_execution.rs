@@ -326,7 +326,7 @@ fn complete_tool_call_transport<Transport>(
 
 /// The session a `shell` call observed or stopped, as its arguments name it.
 fn shell_session_argument(call: &ToolCall) -> Option<String> {
-    if call.name.as_str() != "shell" {
+    if !trogonai_harness_types::command_tool::is_shell_tool(call.name.as_str()) {
         return None;
     }
     let arguments: serde_json::Value = serde_json::from_str(&call.arguments_json).ok()?;

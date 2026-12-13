@@ -22,7 +22,8 @@ pub fn subagent_request_schema_advertised(advertised: &[ToolSpec]) -> bool {
 /// Whether the shell tool advertises the nested `request` union shape.
 #[must_use]
 pub fn terminal_request_schema_advertised(advertised: &[ToolSpec]) -> bool {
-    request_union_schema_advertised(advertised, "shell")
+    trogonai_harness_types::command_tool::CommandTool::shell_names()
+        .any(|name| request_union_schema_advertised(advertised, name))
 }
 
 /// Whether the read-tool-result tool advertises the nested `request` union shape.

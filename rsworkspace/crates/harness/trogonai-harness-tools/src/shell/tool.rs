@@ -17,6 +17,7 @@ use trogonai_harness_tooling::command_artifact::CommandArtifacts;
 use trogonai_harness_tooling::command_replay::{ReplaySpoolStore, UnsavedReplay};
 use trogonai_harness_tooling::limits::OutputLimit;
 use trogonai_harness_tooling::managed_execution::Runtime;
+use trogonai_harness_types::command_tool::SHELL_TOOL_NAME;
 
 #[cfg(not(all(unix, not(target_arch = "wasm32"))))]
 use super::call::call;
@@ -69,7 +70,7 @@ impl ShellTool {
     pub fn new() -> Self {
         Self {
             spec: ToolSpec {
-                name: shipped_name("shell"),
+                name: shipped_name(SHELL_TOOL_NAME),
                 description: schema::DESCRIPTION.to_owned(),
                 input_schema: schema::input_schema().to_json(),
                 risk: ToolRisk::Reversible,
@@ -326,7 +327,7 @@ fn map_call_error(error: ShellCallError) -> ToolError {
 #[must_use]
 pub fn shell_process_only_spec() -> ToolSpec {
     ToolSpec {
-        name: shipped_name("shell"),
+        name: shipped_name(SHELL_TOOL_NAME),
         description: schema::DESCRIPTION.to_owned(),
         input_schema: schema::process_input_schema().to_json(),
         risk: ToolRisk::Reversible,

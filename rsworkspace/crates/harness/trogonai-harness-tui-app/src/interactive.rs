@@ -6757,7 +6757,7 @@ impl NativeAppRuntimeComposition<'_> {
     ) {
         let workspace = self.workspace_root.to_string_lossy();
         let mut labels = self.historical_session_labels.borrow_mut();
-        if call.name.as_str() == "shell"
+        if trogonai_harness_types::command_tool::is_shell_tool(call.name.as_str())
             || trogonai_harness_contracts::is_captured_command_call(call.name.as_str(), &call.arguments_json)
         {
             labels.record(call, result);
