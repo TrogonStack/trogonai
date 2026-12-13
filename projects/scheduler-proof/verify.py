@@ -6,9 +6,13 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 from pathlib import Path
 
-from extract import DECIDE, DOMAIN, ENCODER, EVOLVE, REPO, WIRE, WORKSPACE, extract, mutation, prepare
+from extract import (
+    CRATES, DECIDE, DOMAIN, ENCODER, EVOLVE, EXCLUDED, REPO, SNAPSHOT_TREES, WIRE, WORKSPACE,
+    extract, mutation, prepare,
+)
 from project import project
 from setup import HERE, RUST, check, digest
 
@@ -33,11 +37,34 @@ CONTROLS = {
 }
 
 
-def inputs(tools):
+def extraction_hashes(workspace):
+    paths = [workspace / name for name in ("Cargo.lock", "Cargo.toml", "rust-toolchain.toml")]
+
+    def collect(directory):
+        for path in directory.iterdir():
+            if path.name in EXCLUDED:
+                continue
+            if path.is_dir():
+                collect(path)
+            else:
+                paths.append(path)
+
+    for tree in SNAPSHOT_TREES:
+        collect(workspace / tree)
+    for crate in CRATES:
+        manifest = workspace / crate / "Cargo.toml"
+        build = tomllib.loads(manifest.read_text())["package"].get("build")
+        if isinstance(build, str) and (manifest.parent / build).resolve() not in paths:
+            raise SystemExit(f"Build script outside the proof snapshot for {crate.name}")
+    return {str(Path("rsworkspace") / path.relative_to(workspace)): digest(path) for path in sorted(paths)}
+
+
+def inputs(tools, snapshot=None):
+    workspace = snapshot / "rsworkspace" if snapshot else WORKSPACE
+    properties = snapshot / PROPERTIES.name if snapshot else PROPERTIES
     files = [
-        PROPERTIES, HERE / "toolchain.json", *sorted(HERE.glob("*.py")),
+        HERE / "toolchain.json", *sorted(HERE.glob("*.py")),
         REPO / ".config/mise/tasks/verification/scheduler-proof",
-        WORKSPACE / "Cargo.lock", WORKSPACE / "Cargo.toml", WORKSPACE / ".cargo/config.toml",
         WORKSPACE / "crates/decider/trogon-decider-runtime/src/execution.rs",
         WORKSPACE / "crates/decider/trogon-decider-nats/src/store.rs",
         WORKSPACE / "crates/decider/trogon-decider-nats/src/stream_store.rs",
@@ -46,13 +73,13 @@ def inputs(tools):
         WORKSPACE / "crates/scheduler/trogon-scheduler/src/mocks/tests.rs",
         REPO / "proto/trogonai/scheduler/schedules/v1/schedule_resumed.proto",
     ]
-    for crate in (DOMAIN, WIRE, Path("crates/decider/trogon-decider")):
-        files.append(WORKSPACE / crate / "Cargo.toml")
-        files.extend(sorted((WORKSPACE / crate / "src").rglob("*.rs")))
+    hashes = {str(p.relative_to(REPO)): digest(p) for p in files}
+    hashes[str(PROPERTIES.relative_to(REPO))] = digest(properties)
+    hashes.update(extraction_hashes(workspace))
     return {
         "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip(),
         "extraction": {"trogon-scheduler-domain": ["default"], "trogonai-proto": ["schedules"]},
-        "files_sha256": {str(p.relative_to(REPO)): digest(p) for p in files},
+        "files_sha256": hashes,
         "tools_sha256": {
             "charon": digest(tools / "charon"),
             "charon-driver": digest(tools / "charon-driver"),
@@ -77,7 +104,8 @@ def audit(messages):
 
 def prove(directory, domain, wire, control=None):
     (directory / "Replay.lean").write_text(project(domain, wire))
-    shutil.copyfile(PROPERTIES, directory / PROPERTIES.name)
+    if control:
+        shutil.copyfile(directory.parent / PROPERTIES.name, directory / PROPERTIES.name)
     env = dict(os.environ, LEAN_PATH=str(directory))
 
     def lean(*args, expected=0):
@@ -96,7 +124,7 @@ def prove(directory, domain, wire, control=None):
 
     _, target, witness = CONTROLS[control]
     errors = [m for m in messages if m["severity"] == "error"]
-    lines = PROPERTIES.read_text().splitlines()
+    lines = (directory / PROPERTIES.name).read_text().splitlines()
     if not errors:
         raise SystemExit(f"No Lean error for {control}")
     for error in errors:
@@ -145,7 +173,6 @@ def validate(identity, directory=OUTPUT):
 
 def verify(tools, root):
     workspace = root / "rsworkspace"
-    prepare(workspace)
     domain, wire = root / "domain.llbc", root / "wire.llbc"
     extract(tools, workspace, DOMAIN, domain)
     extract(tools, workspace, WIRE, wire)
@@ -186,10 +213,15 @@ def main():
     RECEIPT.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(dir=OUTPUT) as scratch:
         root = Path(scratch)
+        prepare(root / "rsworkspace")
+        shutil.copyfile(PROPERTIES, root / PROPERTIES.name)
+        snapshot = inputs(tools, root)
+        if snapshot != identity:
+            raise SystemExit("Proof snapshot differs from the checkout")
         axioms, controls = verify(tools, root)
-        if identity != inputs(tools):
-            raise SystemExit("Proof inputs changed while checking")
-        report = result(identity, axioms, controls, root)
+        if inputs(tools, root) != snapshot or inputs(tools) != snapshot:
+            raise SystemExit("Proof snapshot or checkout changed while checking")
+        report = result(snapshot, axioms, controls, root)
         for name in report["generated_sha256"]:
             (root / name).replace(OUTPUT / name)
         tmp = root / RECEIPT.name

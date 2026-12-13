@@ -95,7 +95,15 @@ control.
 
 `.evidence/result.json` records the Git revision, input hashes, tool identities,
 assumptions, theorem inventory, controls and hashes of the generated artifacts.
-Every listed theorem must be free of Lean axioms. A changed input during a
-run prevents a fresh result. The local freshness check cannot authenticate
-an untrusted bundle. Regenerate evidence from reviewed sources before
-relying on it.
+Every listed theorem must be free of Lean axioms.
+
+The runner fingerprints the disposable source files before extraction. It
+checks the workspace manifest, lockfile, Rust toolchain, Cargo configuration,
+Lean properties and files in the domain, protobuf and Decider crates,
+including build scripts. It excludes `.git` and `target` directories.
+After restoring the mutations, it compares the snapshot and the checkout
+with the original fingerprints before publishing a result.
+
+This check assumes a trusted local build environment. It cannot authenticate
+an untrusted bundle or track arbitrary external inputs read by build scripts.
+Regenerate evidence from reviewed sources before relying on it.

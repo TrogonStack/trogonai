@@ -24,7 +24,8 @@ def digest(path):
 
 def check(root=ROOT):
     for tool in ("charon", "charon-driver"):
-        if not os.access(root / tool, os.X_OK):
+        path = root / tool
+        if not path.is_file() or not os.access(path, os.X_OK):
             raise SystemExit(f"Missing {tool}. Run setup.py first.")
     for command, expected in (
         (["lean", "--version"], f"version {PIN['lean_version']},"),

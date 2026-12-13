@@ -13,20 +13,26 @@ DOMAIN = Path("crates/scheduler/trogon-scheduler-domain")
 WIRE = Path("crates/platform/trogonai-proto")
 DECIDE = DOMAIN / "src/commands/resume_schedule.rs"
 EVOLVE = DOMAIN / "src/commands/state.rs"
+CRATES = (DOMAIN, WIRE, Path("crates/decider/trogon-decider"))
+SNAPSHOT_TREES = (*CRATES, Path(".cargo"))
+EXCLUDED = {".git", "target"}
 ENCODER = WIRE / "src/gen/trogonai.scheduler.schedules.v1.schedule_resumed.rs"
 
 
 def prepare(workspace):
-    # Only the two subject crates are changed. Keep Cargo's relative workspace paths.
+    # Keep Cargo's relative paths while isolating the crates and configuration it uses.
+    trees = [WORKSPACE / tree for tree in SNAPSHOT_TREES]
+    parents = {parent for tree in trees for parent in tree.parents}
+
     def mirror(source, dest):
         dest.mkdir()
         for path in source.iterdir():
-            if path.name in {".git", "target"}:
+            if path.name in EXCLUDED:
                 continue
             target = dest / path.name
-            if path in (WORKSPACE / DOMAIN, WORKSPACE / WIRE):
-                shutil.copytree(path, target, ignore=shutil.ignore_patterns("target"))
-            elif path in (WORKSPACE / DOMAIN).parents or path in (WORKSPACE / WIRE).parents:
+            if path in trees:
+                shutil.copytree(path, target, ignore=shutil.ignore_patterns(*EXCLUDED))
+            elif path in parents:
                 mirror(path, target)
             elif path.is_file():
                 shutil.copyfile(path, target)

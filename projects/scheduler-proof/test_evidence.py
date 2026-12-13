@@ -4,11 +4,92 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from extract import DECIDE, EVOLVE, ENCODER, WORKSPACE
+import verify
+from extract import CRATES, DECIDE, EVOLVE, ENCODER, WIRE, WORKSPACE, mutation, prepare
 from llbc import Crate
 from project import STATE, STATES
 from verify import OUTPUT, PROPERTIES, REPO, check, inputs, validate
+
+
+class InputTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory(dir=verify.HERE)
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+
+    def test_driver_must_be_an_executable_file(self):
+        tools = check()
+        (self.root / "charon").symlink_to(tools / "charon")
+        driver = self.root / "charon-driver"
+        driver.mkdir()
+        with self.assertRaisesRegex(SystemExit, "charon-driver"):
+            check(self.root)
+        driver.rmdir()
+        driver.symlink_to(tools / "charon-driver")
+        self.assertEqual(check(self.root), self.root)
+
+    def test_build_script_presence_and_content_change_identity(self):
+        workspace = self.root / "rsworkspace"
+        prepare(workspace)
+        shutil.copyfile(PROPERTIES, self.root / PROPERTIES.name)
+        tools = check()
+        for crate in CRATES:
+            with self.subTest(crate=crate):
+                script = workspace / crate / "build.rs"
+                key = str(script.relative_to(self.root))
+                self.assertTrue(script.resolve().is_relative_to(workspace))
+                script.unlink(missing_ok=True)
+                before = inputs(tools, self.root)
+                self.assertNotIn(key, before["files_sha256"])
+                script.write_text("fn main() {}")
+                added = inputs(tools, self.root)["files_sha256"][key]
+                script.write_text("fn main() { panic!() }")
+                self.assertNotEqual(added, inputs(tools, self.root)["files_sha256"][key])
+                script.unlink()
+                self.assertEqual(before, inputs(tools, self.root))
+
+    def test_build_script_outside_snapshot_is_rejected(self):
+        workspace = self.root / "rsworkspace"
+        prepare(workspace)
+        (workspace / WIRE / "Cargo.toml").write_text('[package]\nbuild = "../other.rs"\n')
+        with self.assertRaisesRegex(SystemExit, "Build script outside"):
+            verify.extraction_hashes(workspace)
+
+    def test_mismatched_encoder_copy_cannot_be_certified(self):
+        def mismatched_copy(workspace):
+            prepare(workspace)
+            encoder = workspace / ENCODER
+            encoder.write_text(mutation(encoder, "wrongField"))
+
+        receipt = self.root / "result.json"
+        with (
+            patch("sys.argv", ["verify.py"]),
+            patch.object(verify, "OUTPUT", self.root),
+            patch.object(verify, "RECEIPT", receipt),
+            patch.object(verify, "prepare", mismatched_copy),
+            patch.object(verify, "extract", side_effect=AssertionError("unchecked copy reached extraction")),
+            self.assertRaisesRegex(SystemExit, "snapshot"),
+        ):
+            verify.main()
+        self.assertFalse(receipt.exists())
+
+    def test_snapshot_drift_prevents_publication(self):
+        def changed_during_proof(tools, root):
+            (root / PROPERTIES.name).write_text("")
+            return {}, {}
+
+        receipt = self.root / "result.json"
+        with (
+            patch("sys.argv", ["verify.py"]),
+            patch.object(verify, "OUTPUT", self.root),
+            patch.object(verify, "RECEIPT", receipt),
+            patch.object(verify, "verify", changed_during_proof),
+            self.assertRaisesRegex(SystemExit, "changed while checking"),
+        ):
+            verify.main()
+        self.assertFalse(receipt.exists())
 
 
 class EvidenceTests(unittest.TestCase):
