@@ -1,4 +1,7 @@
+use async_nats::header::{NATS_EXPECTED_LAST_SUBJECT_SEQUENCE, NATS_MESSAGE_ID};
+use trogon_decider_nats::{StreamSubject, TROGON_EVENT_TYPE, append_stream};
 use trogon_decider_runtime::{CommandError, CommandExecution, ImmediateSnapshotTaskScheduler, SnapshotTypeName};
+use trogon_nats::jetstream::mocks::MockJetStreamPublishMessage;
 
 use super::*;
 use crate::commands::domain as command_domain;
@@ -719,10 +722,6 @@ impl StreamAppend<CommandScheduleId> for ResumeAppendProbe {
 
 #[tokio::test]
 async fn resume_marshals_one_event_at_the_observed_stream_position() {
-    use async_nats::header::{NATS_EXPECTED_LAST_SUBJECT_SEQUENCE, NATS_MESSAGE_ID};
-    use trogon_decider_nats::{StreamSubject, TROGON_EVENT_TYPE, append_stream};
-    use trogon_nats::jetstream::mocks::MockJetStreamPublishMessage;
-
     let probe = ResumeAppendProbe::default();
     let raw = "0198fa2f6d0a7b1a8cf9f762e73a1c11";
     let mut create = command_base_schedule(raw);
