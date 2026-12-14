@@ -275,6 +275,7 @@ async function connectBoard(board, token) {
   const form = $("#credentials");
   const base = "/v1/boards/" + encodeURIComponent(board);
   const repo = await request(base, token);
+  if (session?.board !== board || session?.token !== token) openInbox.reset();
   session = {base, board, token};
   activeView = null; presentation = {}; $("#layout").value = "board"; $("#search").reset();
   form.elements.board.value = board;
