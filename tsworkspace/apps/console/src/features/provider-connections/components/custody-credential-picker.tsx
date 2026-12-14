@@ -20,12 +20,14 @@ export function CustodyCredentialPicker({
   id,
   scope,
   value,
+  importedReference,
   onChange,
   error,
 }: {
   id: string;
   scope: ProviderCredentialScope | undefined;
   value: string;
+  importedReference?: string;
   onChange: (reference: string) => void;
   error?: string;
 }) {
@@ -39,9 +41,12 @@ export function CustodyCredentialPicker({
       return client.listEligibleCredentials(scope);
     },
   });
-  const eligible = (credentials.data ?? []).filter(
+  const listed = (credentials.data ?? []).filter(
     (entry) => isOpaqueRef(entry.secretRef) && Boolean(entry.label.trim()),
   );
+  const eligible = importedReference
+    ? [{ secretRef: importedReference, label: 'Imported custody reference' }, ...listed]
+    : listed;
   const options = [
     { value: '', label: 'Select an enrolled credential' },
     ...Array.from(new Map(eligible.map(({ secretRef, label }) => [secretRef, { value: secretRef, label }])).values()),
@@ -64,7 +69,9 @@ export function CustodyCredentialPicker({
       value={selected}
       options={options}
       onChange={onChange}
-      disabled={!scope || credentials.isFetching || credentials.isError || eligible.length === 0}
+      disabled={
+        !scope || eligible.length === 0 || (!importedReference && (credentials.isFetching || credentials.isError))
+      }
       error={error}
       hint={hint}
       className="md:col-span-2"

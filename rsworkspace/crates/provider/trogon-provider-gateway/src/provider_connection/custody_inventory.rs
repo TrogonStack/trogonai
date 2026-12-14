@@ -32,6 +32,16 @@ pub struct CustodyEntry {
     credential_id: String,
 }
 
+/// Scoped metadata for importing an enrolled credential reference in Provider Settings.
+#[derive(Serialize)]
+pub struct ProviderCredentialMetadata {
+    schema_version: u8,
+    parent_node_id: String,
+    provider_id: String,
+    base_url: String,
+    secret_ref: String,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum CustodyInventoryError {
     #[error("could not access the provider credential custody inventory")]
@@ -61,6 +71,23 @@ impl ProviderCustodyInventory {
         Ok(Self {
             context: context.clone(),
             stream,
+        })
+    }
+
+    /// Read the Provider Settings metadata for one reference with the operator's
+    /// protected inventory access.
+    pub async fn export_metadata(
+        &self,
+        tenant: &TenantAccount,
+        reference: &str,
+    ) -> Result<ProviderCredentialMetadata, CustodyInventoryError> {
+        let entry = self.read_reference(tenant, reference).await?;
+        Ok(ProviderCredentialMetadata {
+            schema_version: 1,
+            parent_node_id: entry.parent_node_id,
+            provider_id: entry.provider_id,
+            base_url: entry.base_url,
+            secret_ref: entry.secret_ref,
         })
     }
 
@@ -123,15 +150,11 @@ impl ProviderCustodyInventory {
         let Some(v1alpha1::provider_endpoint::Endpoint::Network(endpoint)) = endpoint else {
             return Err(denied);
         };
-        let subject = subject(binding.tenant(), secret_ref)?;
-        self.check_stream().await?;
-        let record = self.read(&subject).await?;
-        if record.tenant != binding.tenant().as_str()
-            || record.secret_ref != *secret_ref
-            || !config
-                .parent
-                .as_option()
-                .is_some_and(|id| id.value == record.parent_node_id)
+        let record = self.read_reference(binding.tenant(), secret_ref).await?;
+        if !config
+            .parent
+            .as_option()
+            .is_some_and(|id| id.value == record.parent_node_id)
             || !config
                 .provider
                 .as_option()
@@ -187,6 +210,20 @@ impl ProviderCustodyInventory {
             .await
             .map_err(|_| CustodyInventoryError::Unavailable)?;
         check_config(&info.config)
+    }
+
+    async fn read_reference(
+        &self,
+        tenant: &TenantAccount,
+        reference: &str,
+    ) -> Result<CustodyEntry, CustodyInventoryError> {
+        let subject = subject(tenant, reference)?;
+        self.check_stream().await?;
+        let entry = self.read(&subject).await?;
+        if entry.tenant != tenant.as_str() || entry.secret_ref != reference {
+            return Err(CustodyInventoryError::Denied);
+        }
+        Ok(entry)
     }
 
     async fn read(&self, subject: &str) -> Result<CustodyEntry, CustodyInventoryError> {

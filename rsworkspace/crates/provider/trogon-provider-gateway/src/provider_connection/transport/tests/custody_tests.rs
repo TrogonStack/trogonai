@@ -111,6 +111,7 @@ async fn settings_resolve_custody_and_pin_the_validated_key_until_rotation_or_re
     .unwrap();
     let inventory = ProviderCustodyInventory::open(&js).await.unwrap();
     assert!(inventory.resolve(&pinned, &pending.state).await.is_err());
+    assert!(inventory.export_metadata(&tenant, REFERENCE).await.is_err());
     let configuration = registration.configuration.as_option().unwrap();
     let entry = serde_json::json!({
         "tenant": tenant.as_str(),
@@ -125,6 +126,17 @@ async fn settings_resolve_custody_and_pin_the_validated_key_until_rotation_or_re
         .publish(serde_json::from_value::<CustodyEntry>(entry.clone()).unwrap())
         .await
         .unwrap();
+    let metadata = inventory.export_metadata(&tenant, REFERENCE).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(metadata).unwrap(),
+        serde_json::json!({
+            "schema_version": 1,
+            "secret_ref": REFERENCE,
+            "parent_node_id": entry["parent_node_id"],
+            "provider_id": entry["provider_id"],
+            "base_url": entry["base_url"],
+        }),
+    );
     inventory
         .publish(serde_json::from_value::<CustodyEntry>(entry.clone()).unwrap())
         .await
@@ -143,6 +155,12 @@ async fn settings_resolve_custody_and_pin_the_validated_key_until_rotation_or_re
         pinned.binding_id().clone(),
     );
     assert!(inventory.resolve(&another_tenant, &pending.state).await.is_err());
+    assert!(
+        inventory
+            .export_metadata(another_tenant.tenant(), REFERENCE)
+            .await
+            .is_err()
+    );
     let mappings = inventory.resolve(&pinned, &pending.state).await.unwrap();
     mappings
         .verify_pending_binding(&pinned, &pending.state, &approved_uri)

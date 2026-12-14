@@ -24,7 +24,7 @@ use trogon_provider_gateway::provider_connection::management::{
 };
 use trogon_provider_gateway::provider_connection::validation::ProviderValidationReceipts;
 use trogon_provider_gateway::provider_connection::validator::{ApprovedOpenAiModel, OpenAiResponsesValidator};
-use trogon_secrets_client::{ReleaseClient, ReleaseClientConfig, RuntimeService};
+use trogon_secrets_client::{ReleaseClient, ReleaseClientConfig, RuntimeService, TenantAccount};
 use trogon_std::env::SystemEnv;
 use trogon_std::time::SystemClock;
 use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
@@ -55,6 +55,8 @@ pub(crate) enum ProviderConnectionCliError {
     InvalidControlRecord,
     #[error("could not confirm publication in the provider credential custody inventory")]
     CustodyPublication,
+    #[error("could not export the scoped provider credential metadata")]
+    CustodyExport,
     #[error("the provider validation probe did not produce a receipt")]
     ProbeDenied,
     #[error("provider connection validation receipt is unavailable or does not match the pending connection")]
@@ -65,9 +67,9 @@ pub(crate) enum ProviderConnectionCliError {
     Timeout,
     #[error(transparent)]
     Management(#[from] ProviderConnectionManagementError),
-    #[error("could not encode the provider connection result")]
+    #[error("could not encode the provider operation result")]
     EncodeResult(#[source] serde_json::Error),
-    #[error("could not write the provider connection result")]
+    #[error("could not write the provider operation result")]
     WriteResult(#[source] std::io::Error),
 }
 
@@ -110,6 +112,22 @@ pub(crate) async fn publish_credential(path: &Path) -> Result<(), ProviderConnec
     .await
     .map_err(|_| ProviderConnectionCliError::Timeout)?
     .map_err(|_| ProviderConnectionCliError::CustodyPublication)
+}
+
+pub(crate) async fn export_credential(tenant: &str, reference: &str) -> Result<(), ProviderConnectionCliError> {
+    let tenant = TenantAccount::parse(tenant).map_err(|_| ProviderConnectionCliError::CustodyExport)?;
+    let nats = NatsConfig::from_env(&SystemEnv);
+    let jetstream = async_nats::jetstream::new(connect_operator(&nats).await?);
+    let metadata = tokio::time::timeout(NATS_TIMEOUT, async {
+        ProviderCustodyInventory::open(&jetstream)
+            .await?
+            .export_metadata(&tenant, reference)
+            .await
+    })
+    .await
+    .map_err(|_| ProviderConnectionCliError::Timeout)?
+    .map_err(|_| ProviderConnectionCliError::CustodyExport)?;
+    write_result(&metadata).await
 }
 
 fn read_control_record<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, ProviderConnectionCliError> {
@@ -161,7 +179,11 @@ pub(crate) async fn run(path: &Path, operation: ProviderConnectionOperation) -> 
     })
     .await
     .map_err(|_| ProviderConnectionCliError::Timeout)??;
-    let mut bytes = serde_json::to_vec(&result).map_err(ProviderConnectionCliError::EncodeResult)?;
+    write_result(&result).await
+}
+
+async fn write_result(result: &impl Serialize) -> Result<(), ProviderConnectionCliError> {
+    let mut bytes = serde_json::to_vec(result).map_err(ProviderConnectionCliError::EncodeResult)?;
     bytes.push(b'\n');
     let mut output = tokio::io::stdout();
     output

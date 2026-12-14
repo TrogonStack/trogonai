@@ -25,6 +25,11 @@ async fn main() -> Result<(), error::Error> {
             cli::Command::PublishProviderCredential { entry } => provider_connection_cli::publish_credential(&entry)
                 .await
                 .map_err(Into::into),
+            cli::Command::ExportProviderCredential { tenant, secret_ref } => {
+                provider_connection_cli::export_credential(&tenant, &secret_ref)
+                    .await
+                    .map_err(Into::into)
+            }
             cli::Command::ProviderConnection { settings, operation } => {
                 provider_connection_cli::run(&settings, operation)
                     .await

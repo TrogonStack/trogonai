@@ -39,6 +39,15 @@ pub(crate) enum Command {
         #[arg(long)]
         entry: PathBuf,
     },
+    /// Export scoped credential metadata for Provider Settings.
+    ExportProviderCredential {
+        /// Tenant NATS account public key.
+        #[arg(long)]
+        tenant: String,
+        /// Opaque provider credential reference.
+        #[arg(long)]
+        secret_ref: String,
+    },
     /// Manage one provider connection provisioned by the operator.
     ProviderConnection {
         /// Operator-provisioned model route and custody mapping.

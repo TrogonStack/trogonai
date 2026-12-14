@@ -178,15 +178,26 @@ retry works. To reassign the credential or expand its route scope, provision a
 fresh reference. A settings export can name that reference only within its
 authorized tenant, parent, provider, and base URL.
 
+With the trusted inventory reader's NATS identity, export the reference and its
+scope for Provider Settings.
+
+```sh
+trogon-provider-gateway export-provider-credential \
+  --tenant "$TENANT_ACCOUNT" --secret-ref "$PROVIDER_SECRET_REF" > provider-credential.json
+```
+
+The command reads the protected inventory entry for that tenant and reference.
+The export contains the parent, provider, endpoint, and opaque reference.
+
 ### Register, validate, and activate
 
 In the Console's Provider Settings, configure one managed OpenAI Responses
-offering with a dated model name and its approved catalog pin. Enter the opaque
-reference on the bearer binding and use **Download gateway registration**.
-The Console exports the binary registration for the operator to submit. Its
-in-browser connection demo is separate from the deployed management service.
-Use the exported connection and binding IDs and the model name in the route
-settings above.
+offering with a dated model name and its approved catalog pin. On the bearer
+binding, import `provider-credential.json` or enter the opaque reference. The
+import must match the connection's parent, provider, and endpoint. Use
+**Download gateway registration** to get the binary registration. Use its
+connection and binding IDs and the model name in the route settings above.
+The Console's in-browser demo stores its own connection records.
 
 ```sh
 trogon-provider-gateway provider-connection --settings model-route.toml \
