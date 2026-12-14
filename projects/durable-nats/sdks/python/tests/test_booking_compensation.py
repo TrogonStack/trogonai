@@ -345,7 +345,7 @@ async def test_replacement_replays_after_crash_before_release_settles(
 
     monkeypatch.setattr(network, "send", send)
     replacement = _booking_worker(network, provider, "worker-2")
-    await replacement._execute_task(run_id, 0)
+    await replacement._execute_task(run_id, network._tasks[run_id]["version"])
 
     assert await _root_value(network, run_id) == {
         "status": "cancelled",
@@ -397,7 +397,7 @@ async def test_replacement_does_not_repeat_release_settled_before_completion(
 
     monkeypatch.setattr(network, "send", send)
     replacement = _booking_worker(network, provider, "worker-2")
-    await replacement._execute_task(run_id, 0)
+    await replacement._execute_task(run_id, network._tasks[run_id]["version"])
 
     assert await _root_value(network, run_id) == {
         "status": "cancelled",
