@@ -11,7 +11,7 @@ export function inbox(request, openIssue) {
   const list = panel.querySelector("#inboxItems");
   const summary = panel.querySelector("#inboxSummary");
   const badge = document.querySelector("#attentionCount");
-  let token, board, generation = 0;
+  let token, board, generation = 0, latestRead = 0;
 
   async function api(path, method = "GET", data) {
     const active = generation;
@@ -27,7 +27,10 @@ export function inbox(request, openIssue) {
     if (className) control.className = className;
     control.onclick = async () => {
       control.disabled = true;
-      try { await run(); } catch (error) { summary.textContent = error.message; }
+      const active = generation;
+      try { await run(); } catch (error) {
+        if (active === generation) summary.textContent = error.message;
+      }
       finally { control.disabled = false; }
     };
     return control;
@@ -80,27 +83,44 @@ export function inbox(request, openIssue) {
     }
   }
 
+  function clearItems() {
+    list.replaceChildren();
+    summary.textContent = "";
+    badge.textContent = "";
+    badge.hidden = true;
+  }
+
   async function refresh() {
-    const result = await api("/inbox");
-    const unread = Number(result.unreadCount || 0);
-    summary.textContent = unread + (unread === 1 ? " unread item" : " unread items");
-    badge.textContent = String(unread);
-    badge.hidden = unread === 0;
-    render(result.items || []);
-    return result;
+    const active = generation;
+    const read = ++latestRead;
+    clearItems();
+    try {
+      const result = await api("/inbox");
+      if (read !== latestRead || active !== generation) return;
+      const unread = Number(result.unreadCount || 0);
+      summary.textContent = unread + (unread === 1 ? " unread item" : " unread items");
+      badge.textContent = String(unread);
+      badge.hidden = unread === 0;
+      render(result.items || []);
+    } catch (error) {
+      if (read === latestRead && active === generation) summary.textContent = error.message;
+    }
   }
 
   panel.addEventListener("close", () => { generation++; });
-  panel.querySelector("#refreshInbox").onclick = () => refresh().catch(error => { summary.textContent = error.message; });
+  panel.querySelector("#refreshInbox").onclick = refresh;
   return {
+    reset() {
+      generation++;
+      token = board = undefined;
+      clearItems();
+    },
     async open(credential, boardId) {
       token = credential;
       board = boardId;
       generation++;
-      summary.textContent = "";
       panel.showModal();
-      try { await refresh(); }
-      catch (error) { summary.textContent = error.message; }
+      await refresh();
     },
   };
 }
