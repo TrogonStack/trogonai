@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 
 TASK = Path(__file__).resolve().parents[2] / "tasks/rust/fix-proof"
-ROOT = TASK.parents[3]
+ROOT = TASK.parents[4]
 
 
 class FixProofCargoTests(unittest.TestCase):
