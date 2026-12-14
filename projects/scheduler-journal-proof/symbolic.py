@@ -111,6 +111,22 @@ class Interpreter:
     def declaration(self, path):
         return next((i, d) for i, d in enumerate(self.crate.decls) if d and name(d) == path)
 
+    def type_description(self, reference):
+        value = self.ty(reference)
+        if "Scalar" in value:
+            scalar = value["Scalar"]
+            if "Integer" in scalar:
+                return next(iter(scalar["Integer"].values())).lower()
+            return str(scalar)
+        if "Adt" in value:
+            adt = value["Adt"]
+            arguments = [self.type_description(argument) for argument in adt["generics"]["types"]]
+            if adt.get("builtin") == "Tuple":
+                return "(" + ",".join(arguments) + ")"
+            target = name(self.crate.decls[adt["id"]])
+            return target + ("<" + ",".join(arguments) + ">" if arguments else "")
+        raise ValueError(f"Unsupported source field type {value}")
+
     def structure(self, path, values):
         number, declaration = self.declaration(path)
         fields = declaration["kind"]["Struct"]

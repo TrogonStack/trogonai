@@ -8,6 +8,16 @@ SCHEMA = {
     "StoredWakeup": ["version", "command_id", "schedule_id", "guard", "events", "confirmed"],
     "StoredEvent": ["id", "type", "content", "headers"],
 }
+RUNTIME = "trogon_decider_runtime::"
+TYPES = {
+    "PreparedWakeup": [RUNTIME + "command_id::CommandId", "trogon_scheduler_domain::commands::domain::schedule_id::ScheduleId",
+                       RUNTIME + "stream::append_stream::StreamWritePrecondition", "alloc::vec::Vec<" + RUNTIME + "event::Event>"],
+    "WakeupJournalEntry": [RECORD + "::PreparedWakeup", "u64", "core::option::Option<" + RUNTIME + "stream::stream_position::StreamPosition>"],
+    "StoredWakeup": ["u8", RUNTIME + "command_id::CommandId", "alloc::string::String", RECORD + "::ExactGuard",
+                     "alloc::vec::Vec<" + RECORD + "::StoredEvent>", "core::option::Option<" + RUNTIME + "stream::stream_position::StreamPosition>"],
+    "StoredEvent": [RUNTIME + "event::event_id::EventId", "alloc::string::String", "alloc::vec::Vec<u8>",
+                    "alloc::vec::Vec<(alloc::string::String,alloc::string::String)>"],
+}
 
 
 def attributes(info, expected):
@@ -17,6 +27,7 @@ def attributes(info, expected):
 
 def check_schema(crate):
     result = {}
+    interpreter = Interpreter(crate)
     for short, expected in SCHEMA.items():
         declaration, = (d for d in crate.decls if d and name(d) == RECORD + "::" + short)
         allowed = ([{"Unknown": {"path": "serde", "args": "deny_unknown_fields"}}]
@@ -26,6 +37,8 @@ def check_schema(crate):
         actual = [field["name"] for field in fields]
         if actual != expected:
             raise ValueError(f"Review changed source fields for {short}")
+        if [interpreter.type_description(field["ty"]) for field in fields] != TYPES[short]:
+            raise ValueError(f"Review changed source field type for {short}")
         for field in fields:
             attributes(field["attr_info"], [])
         result[short] = actual
