@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 
 REPO = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -21,6 +22,23 @@ RECORD_FILE = Path("crates/scheduler/trogon-scheduler/src/processor/execution/wa
 DURABLE_FILE = Path("crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/durable.rs")
 INSPECT_FILE = Path("crates/decider/trogon-decider-runtime/src/stream/recover_append.rs")
 EXCLUDED = {"target", ".git", "__pycache__", ".trogonai"}
+DIAGNOSTICS = REPO / ".trogonai/analysis/journal-source-proof/compiler-failures"
+
+
+def retain_failure(logfile, label, error):
+    DIAGNOSTICS.mkdir(parents=True, exist_ok=True)
+    destination = DIAGNOSTICS / (str(time.time_ns()) + "." + label + ".internal.trogonai.md")
+    limit = 256 * 1024
+    with logfile.open("rb") as source:
+        source.seek(0, 2)
+        size = source.tell()
+        source.seek(max(0, size - limit))
+        tail = source.read()
+    status = ("timed out" if isinstance(error, subprocess.TimeoutExpired) else
+              "exited " + str(error.returncode) if isinstance(error, subprocess.CalledProcessError) else "could not start")
+    destination.write_bytes(("# Pinned compiler " + label + " " + status + "\n\n" +
+                             ("Log tail retained; earlier output was truncated.\n\n" if size > limit else "")).encode() + tail)
+    raise RuntimeError("Pinned compiler " + status + "; retained diagnostic: " + str(destination)) from None
 
 
 def ignored(directory, names):
@@ -75,17 +93,25 @@ def extract(tools, workspace, kind, output):
     for declaration in includes:
         command += ["--include", declaration]
     command += ["--", "--locked", "--lib", "-p", package]
-    with output.with_suffix(".log").open("w") as log:
-        subprocess.run(command, cwd=workspace, env=compiler_env(), stdout=log, stderr=subprocess.STDOUT,
-                       check=True, timeout=1200)
+    logfile = output.with_suffix(".log")
+    try:
+        with logfile.open("w") as log:
+            subprocess.run(command, cwd=workspace, env=compiler_env(), stdout=log, stderr=subprocess.STDOUT,
+                           check=True, timeout=1200)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
+        retain_failure(logfile, kind, error)
 
 
 def extract_mir(workspace, output):
     launcher = ["mbx", "+" + RUST] if shutil.which("mbx") else ["rustup", "run", RUST, "cargo"]
     command = [*launcher, "rustc", "--locked", "-p", "trogon-scheduler", "--lib", "--", "-Zunpretty=mir"]
-    with output.open("w") as data, output.with_suffix(".log").open("w") as log:
-        subprocess.run(command, cwd=workspace, env=compiler_env(), stdout=data, stderr=log,
-                       check=True, timeout=1200)
+    logfile = output.with_suffix(".log")
+    try:
+        with output.open("w") as data, logfile.open("w") as log:
+            subprocess.run(command, cwd=workspace, env=compiler_env(), stdout=data, stderr=log,
+                           check=True, timeout=1200)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
+        retain_failure(logfile, "mir", error)
     if output.stat().st_size == 0:
         raise ValueError("Compiler emitted no MIR")
 
