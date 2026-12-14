@@ -78,7 +78,9 @@ pub use invocation::{
     ByteBudget, Invocation, InvocationError, InvocationInfo, InvocationInput, InvocationRegistry, WorkspaceScopeId,
 };
 pub use native_tool_roles::{CompiledToolRoles, EmptyToolComponentPathError, NativeToolRoles, ToolComponentPath};
-pub use precompiled::{EmbeddedComponent, precompile_component};
+pub use precompiled::precompile_component;
+pub use trogonai_harness_host_native::EmbeddedComponent;
+use trogonai_harness_host_native::component_engine_config as engine_config;
 
 mod constants;
 pub use constants::{EPOCH_TICK, FORBIDDEN_IMPORTS, INTERRUPTED, MAX_CAPTURE_BYTES};
@@ -373,13 +375,6 @@ pub fn engine_with_cache(cache: &Path) -> anyhow::Result<Engine> {
     let mut config = engine_config();
     config.cache(Some(wasmtime::Cache::new(settings)?));
     pooled_engine(config)
-}
-
-fn engine_config() -> Config {
-    let mut config = Config::new();
-    config.wasm_component_model_async(true);
-    config.epoch_interruption(true);
-    config
 }
 
 /// Builds `config`'s engine on the instance pool, or on the on-demand

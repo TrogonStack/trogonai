@@ -15528,6 +15528,7 @@ dependencies = [
  "trogonai-harness-usage",
  "trogonai-harness-usage-ledger",
  "trogonai-harness-workspace",
+ "wasmtime 51.0.1",
  "zeroize",
 ]
 
@@ -15862,6 +15863,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "trogon-std",
  "trogonai-harness-agent-definition",
  "trogonai-harness-contracts",
@@ -15877,6 +15879,7 @@ dependencies = [
  "wasmtime 51.0.1",
  "wasmtime-wasi",
  "wasmtime-wasi-http",
+ "wat",
  "webpki-root-certs",
  "x509-parser",
 ]

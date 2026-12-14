@@ -28,7 +28,7 @@ use constants::EMBEDDED;
 use constants::{EMBEDDED_NAME, SELECTED, VARIABLE};
 use trogonai_harness_contracts::hook::DuplicateHandlerNameError;
 use trogonai_harness_host::env::Environment;
-use trogonai_harness_host_native::{HookComponent, MultiplexerGrant};
+use trogonai_harness_host_native::{EmbeddedComponent, HookComponent, MultiplexerGrant};
 use trogonai_harness_tooling::herdr::{Endpoint, REPLY_BUDGET};
 use trogonai_harness_tooling::hooks::HookRuntime;
 
@@ -49,7 +49,10 @@ fn load(environment: &dyn Environment) -> Result<Option<HookComponent>, String> 
 }
 
 /// [`load`], with the embedded component given rather than compiled in.
-fn load_with(environment: &dyn Environment, embedded: Option<&[u8]>) -> Result<Option<HookComponent>, String> {
+fn load_with(
+    environment: &dyn Environment,
+    embedded: Option<EmbeddedComponent<'static>>,
+) -> Result<Option<HookComponent>, String> {
     if let Some(path) = environment.var(VARIABLE).filter(|path| !path.trim().is_empty()) {
         return HookComponent::from_file(Path::new(path.trim()), grant(environment))
             .map(Some)
@@ -57,10 +60,10 @@ fn load_with(environment: &dyn Environment, embedded: Option<&[u8]>) -> Result<O
     }
     // The embedded hook only reports to Herdr, so without a pane to report
     // to it is not started at all.
-    let (Some(bytes), Some(grant)) = (embedded, grant(environment)) else {
+    let (Some(component), Some(grant)) = (embedded, grant(environment)) else {
         return Ok(None);
     };
-    HookComponent::from_bytes(EMBEDDED_NAME, bytes.to_vec(), Some(grant))
+    HookComponent::from_bytes(EMBEDDED_NAME, component, Some(grant))
         .map(Some)
         .map_err(|error| format!("the built-in Herdr hook: {error}"))
 }

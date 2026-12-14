@@ -2303,6 +2303,7 @@ dependencies = [
  "signal-hook",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "trogon-std",
  "trogonai-harness-agent-definition",
  "trogonai-harness-contracts",
