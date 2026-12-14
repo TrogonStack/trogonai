@@ -698,4 +698,4 @@ outbox result, and whether a duplicate wake was observed. This is a proposed
 contract and is not release evidence until retention and multi-node scheduler
 behavior are proven.
 
-Before promoting this draft to a release contract, bind the transition rules to an independent model and exercise the same public cases on both transports. Measure delayed and lost wakes, clock skew, outbox recovery, and restore on the deployment profile that will carry retained work. [Release verification](release-gate.md)
+The [independent history checker](lifecycle-model.md) covers a bounded set of public cases. Review its unsupported operations before promoting this draft. The [TLA+ protocol checks](../../../tlaworkspace/durable-nats/README.md) and [Lean transition proofs](../lean/README.md) state separate assumptions and leave Rust equivalence open. Measure delayed and lost wakes, clock skew, outbox recovery, and restore on the deployment profile that will carry retained work. [Release verification](release-gate.md)

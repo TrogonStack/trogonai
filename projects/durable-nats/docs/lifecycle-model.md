@@ -138,5 +138,9 @@ adjacent retained promises, selected timer messages and execute/unblock
 publications. The history adapter projects status, nested fence status,
 promise and task records. It omits preloads, error text, arbitrary malformed
 wire inputs and unsupported extension fields. Synthetic Connect histories
-check the projection. Running this target does not run HTTP, JetStream,
+check the projection. The [broker replay](../tests/interop/connect_write_nats_read.rs)
+also checks an actual NATS create, Connect settlement, conflicting NATS retry
+and reads before and after engine replacement. It uses observed record times
+for the creating and settling calls. Later calls use the settlement time
+because they only observe that already terminal record. Running this target does not run HTTP, JetStream,
 replica, election, clock synchronization or SDK tests.
