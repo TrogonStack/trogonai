@@ -39,6 +39,10 @@ See [ADR 0057](../adr/0057-decider-command-nats-binding.md).
 
 ## Delivery and recovery
 
+[ADR#0112](../adr/0112-scheduler-recurrence-and-jetstream-wakeups.md) explains
+why Trogon calculates each due time and uses a one-shot JetStream timer,
+including how it recovers missed intervals after an outage.
+
 Use NATS 2.14 or later. The command store provisions `SCHEDULER_EVENTS` on
 `scheduler.schedules.events.>`. Consume it with
 `scheduler_execution_consumer_config()`. Construct the processor with
