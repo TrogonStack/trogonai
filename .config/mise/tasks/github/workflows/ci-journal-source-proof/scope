@@ -10,15 +10,16 @@ import subprocess
 
 PREFIXES = (
     "rsworkspace/",
+    "proto/",
     "projects/scheduler-journal-proof/",
     "projects/scheduler-proof/",
     ".config/mise/",
+    ".github/workflows/",
 )
 FILES = {
-    ".github/workflows/ci-bazel.yml",
-    ".github/workflows/ci-journal-source-proof.yml",
     "mise.toml",
     ".mise.toml",
+    "mise.lock",
 }
 
 
