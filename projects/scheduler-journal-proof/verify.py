@@ -254,7 +254,14 @@ def controls(tools, workspace, root):
 GENERATED = ["Source.lean", "Inspect.lean", "Caller.lean", "Properties.lean", "Witness.lean", "record.llbc", "inspect.llbc", "scheduler.mir", "properties.jsonl", "axioms.jsonl"] + [control + "/" + name for control in CONTROLS for name in ["mutant.llbc", "control.json"]] + [name + suffix for name in CHECKER_SOURCES for suffix in [".lean", ".jsonl"]]
 
 
+def check_properties(directory, identity):
+    original = identity["files_sha256"].get("projects/scheduler-journal-proof/Properties.lean")
+    if original is None or digest(directory / "Properties.lean") != original:
+        raise ValueError("Copied journal properties differ from recorded source inputs")
+
+
 def result(identity, revision, axioms, rejected, contracts, directory):
+    check_properties(directory, identity)
     return {"schema": 1, "scope": "scheduler.journal.source", "verified_revision": revision,
             "inputs": identity, "assumptions": ASSUMPTIONS, "library_contracts": contracts,
             "theorems": axioms, "rejected_rust_source_mutations": rejected,
@@ -313,6 +320,7 @@ def main():
         subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(HERE), "-p", "test_*.py"],
                        env=environment, check=True, timeout=300)
         generate(root, root / "record.llbc", root / "inspect.llbc", root / "scheduler.mir")
+        check_properties(root, identity)
         axioms = prove(root)
         print("Lean accepted " + str(len(axioms)) + " source-derived journal laws", flush=True)
         checker_controls(root)
