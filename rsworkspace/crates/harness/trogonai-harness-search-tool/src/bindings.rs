@@ -17,7 +17,9 @@ pub(super) use workspace_search::OutputMode;
 pub(super) use workspace_search::{Match, MatchCounts};
 
 use super::{Value, render, shown_under, string_field};
-use crate::constants::{DEFAULT_ENTRIES, DESCRIPTION, FOOTER_RESERVE_BYTES, NAME, SCHEMA};
+use crate::constants::{
+    ACTION_LABEL, COMPLETED_ACTION_LABEL, DEFAULT_ENTRIES, DESCRIPTION, FOOTER_RESERVE_BYTES, NAME, SCHEMA,
+};
 #[cfg(not(feature = "glob"))]
 use crate::constants::{MAX_CONTEXT_LINES, MAX_ENTRIES};
 
@@ -55,10 +57,10 @@ impl Guest for Component {
             guidance: None,
             presentation: Presentation {
                 activity: ActivityKind::Read,
-                action_label: "Working".to_owned(),
-                completed_action_label: "Completed".to_owned(),
-                label_arg_kind: LabelArgKind::None,
-                label_arg_default: String::new(),
+                action_label: ACTION_LABEL.to_owned(),
+                completed_action_label: COMPLETED_ACTION_LABEL.to_owned(),
+                label_arg_kind: LabelArgKind::Pattern,
+                label_arg_default: "files".to_owned(),
             },
             file_mutation: None,
         }

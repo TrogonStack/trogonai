@@ -66,16 +66,7 @@ pub fn describe_tool_title<'call>(registry: &Registry, call: &'call ToolCall) ->
                 .unwrap_or_else(|_| call.name.to_string()),
         );
     }
-    if call.name.as_str() == "read_tool_result"
-        && registry.get(&call.name).is_some()
-        && let Ok(title) = ActionInput::new(registry, call).plain_label()
-    {
-        return Cow::Owned(title);
-    }
-    if let Some(presentation) = registry.presentation_for_call(call) {
-        return Cow::Owned(presentation.action_label.into_owned());
-    }
-    Cow::Borrowed(call.name.as_str())
+    crate::prompt::tool_title::describe_tool_title(registry, call)
 }
 
 /// Whether `name` is one of the runtime's own discovery or bookkeeping tools rather
@@ -136,13 +127,23 @@ pub fn active_tool_set<Transport>(state: &ServerState<Transport>, cfg: &LaunchCo
             registry: Registry::new(),
         };
     }
-    ActiveToolSet {
-        registry: if cfg.allow_native_tools {
-            cfg.active_tools().clone()
-        } else {
-            Registry::new()
-        },
+    if !cfg.allow_native_tools {
+        return ActiveToolSet {
+            registry: Registry::new(),
+        };
     }
+    // A turn adds `shell` to the launch's tools itself, so a replayed command
+    // needs it here to be titled the way its live card was.
+    let mut registry = cfg.active_tools().clone();
+    if registry.get(&ToolName::from_static("shell")).is_none() {
+        #[expect(
+            clippy::arc_with_non_send_sync,
+            reason = "shell is not Send/Sync, matching every other registry tool on this single-threaded host"
+        )]
+        let shell = std::sync::Arc::new(trogonai_harness_tools::shell::ShellTool::new());
+        registry.register(shell).ok();
+    }
+    ActiveToolSet { registry }
 }
 
 /// What one turn runs with after host tools are resolved.
