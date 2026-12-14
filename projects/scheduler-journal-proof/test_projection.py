@@ -34,6 +34,13 @@ class SchemaTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "type"):
             check_schema(self.crate)
 
+    def test_stored_guard_payload_type_change_is_rejected(self):
+        guard = next(d for d in self.crate.decls if d and name(d) == RECORD + "::ExactGuard")
+        fields = self.stored_event()["kind"]["Struct"]
+        guard["kind"]["Enum"][1]["fields"][0]["ty"] = next(f["ty"] for f in fields if f["name"] == "type")
+        with self.assertRaisesRegex(ValueError, "guard.*type"):
+            check_schema(self.crate)
+
     def test_encoded_event_fields_follow_the_actual_mapper(self):
         mapping = codec_projection(self.crate)
         self.assertEqual(mapping.get("encodeEvent"), {
