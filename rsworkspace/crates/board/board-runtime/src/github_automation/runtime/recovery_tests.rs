@@ -42,7 +42,7 @@ fn caller(principal: Principal, permissions: &[Permission]) -> Caller {
 }
 
 struct Fixture {
-    _broker: Server,
+    broker: Server,
     store: Store,
     manager: Caller,
     connector: Caller,
@@ -85,7 +85,7 @@ impl Fixture {
             .bind_gateway_location(&manager, integration(), location(), BOARD)
             .await?;
         Ok(Self {
-            _broker: broker,
+            broker,
             store,
             manager,
             connector,
@@ -702,5 +702,148 @@ async fn obsolete_notifications_are_suppressed_instead_of_posted() -> Result<()>
             .as_option()
             .is_some_and(|content| content.markdown.contains("closed without merging"))
     }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn recovery_receipt_records_a_merge_committed_before_settlement() -> Result<()> {
+    let fixture = Fixture::start().await?;
+    fixture.save_rule(fixture.rule(true)).await?;
+    let issue = fixture.issue(IssueStatus::InProgress).await?;
+    fixture.link(&issue.id, 1).await?;
+    fixture.plan_pull(&fixture.manager, merged(1, "merge")).await?;
+    let operation = pending_operation(&fixture, &issue.id).await;
+
+    // Lose the acknowledgement between the issue append and automation settlement.
+    let applied = fixture
+        .store
+        .apply_github_automation_status(BOARD, &fixture.manager, &operation)
+        .await?;
+    assert_eq!(applied.data.status, IssueStatus::Done);
+    assert_eq!(pending_operation(&fixture, &issue.id).await.id, operation.id);
+    let reopened_store = Store::open(fixture.broker.jetstream().await).await?;
+    reopened_store.settle_github_automation(BOARD, &fixture.manager).await?;
+    fixture.settle().await?;
+
+    assert_eq!(fixture.revision(&issue.id).await?, applied.revision);
+    let state = fixture.state().await?;
+    let settled = &state.operations[&operation.id];
+    assert_eq!(settled.state, OperationState::Applied, "{:?}", settled.blocked_reason);
+    assert_eq!(settled.resulting_issue_revision, Some(applied.revision));
+    assert_eq!(
+        state.links[&operation.link_key].completion_operation_id.as_deref(),
+        Some(operation.id.as_str())
+    );
+    assert_eq!(
+        state
+            .audits
+            .iter()
+            .filter(|audit| audit.outcome == crate::github_automation::AuditOutcome::Applied)
+            .count(),
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn recovery_receipt_preserves_a_later_manual_change_after_rule_disable() -> Result<()> {
+    let fixture = Fixture::start().await?;
+    let rule = fixture.save_rule(fixture.rule(true)).await?;
+    let issue = fixture.issue(IssueStatus::InProgress).await?;
+    fixture.link(&issue.id, 1).await?;
+    fixture.plan_pull(&fixture.manager, ready(1, "ready")).await?;
+    let operation = pending_operation(&fixture, &issue.id).await;
+    let applied = fixture
+        .store
+        .apply_github_automation_status(BOARD, &fixture.manager, &operation)
+        .await?;
+    let manual = fixture
+        .store
+        .update_issue(
+            BOARD,
+            &fixture.manager,
+            &issue.id,
+            Some(applied.revision),
+            vec![board_domain::issue::IssueChange::Status(IssueStatus::Todo)],
+            None,
+        )
+        .await?;
+    fixture.save_rule(AutomationRule { enabled: false, ..rule }).await?;
+    fixture.settle().await?;
+    assert_eq!(fixture.revision(&issue.id).await?, manual.revision);
+    assert_eq!(fixture.status(&issue.id).await?, IssueStatus::Todo);
+    let state = fixture.state().await?;
+    let settled = &state.operations[&operation.id];
+    assert_eq!(settled.state, OperationState::Applied, "{:?}", settled.blocked_reason);
+    assert_eq!(settled.resulting_issue_revision, Some(applied.revision));
+    Ok(())
+}
+
+#[tokio::test]
+async fn matching_manual_closure_is_not_automation_evidence() -> Result<()> {
+    let fixture = Fixture::start().await?;
+    fixture.save_rule(fixture.rule(true)).await?;
+    let issue = fixture.issue(IssueStatus::InProgress).await?;
+    fixture.link(&issue.id, 1).await?;
+    fixture.plan_pull(&fixture.manager, merged(1, "merge")).await?;
+    let operation = pending_operation(&fixture, &issue.id).await;
+    fixture
+        .store
+        .update_issue(
+            BOARD,
+            &fixture.manager,
+            &issue.id,
+            Some(issue.revision),
+            vec![board_domain::issue::IssueChange::Status(IssueStatus::Done)],
+            None,
+        )
+        .await?;
+    fixture.settle().await?;
+    let state = fixture.state().await?;
+    assert_eq!(state.operations[&operation.id].state, OperationState::Skipped);
+    assert!(state.links[&operation.link_key].completion_operation_id.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn recovery_receipt_for_a_merge_does_not_credit_an_older_review_transition() -> Result<()> {
+    let fixture = Fixture::start().await?;
+    fixture.save_rule(fixture.rule(true)).await?;
+    let issue = fixture.issue(IssueStatus::InProgress).await?;
+    fixture.link(&issue.id, 1).await?;
+    fixture.plan_pull(&fixture.manager, ready(1, "ready")).await?;
+    let earlier = pending_operation(&fixture, &issue.id).await;
+    fixture.plan_pull(&fixture.manager, merged(1, "merge")).await?;
+
+    // Settle the merge first, independent of how the operation IDs sort.
+    let state = fixture.state().await?;
+    let merge = state
+        .operations
+        .values()
+        .find(|op| op.target.base_status == IssueStatus::Done)
+        .unwrap();
+    let applied = fixture
+        .store
+        .apply_github_automation_status(BOARD, &fixture.manager, merge)
+        .await?;
+    fixture
+        .store
+        .run_github_automation_intent(
+            BOARD,
+            super::super::intent::settle(
+                merge.id.clone(),
+                Settlement::Applied {
+                    issue_revision: applied.revision,
+                },
+                clock_ms()?,
+            ),
+        )
+        .await?;
+    fixture.settle().await?;
+    let result = fixture.state().await?;
+    let review = &result.operations[&earlier.id];
+    assert_eq!(review.state, OperationState::Skipped);
+    assert_eq!(review.blocked_reason, Some(AutomationReason::StaleObservation));
+    assert_eq!(fixture.revision(&issue.id).await?, applied.revision);
     Ok(())
 }
