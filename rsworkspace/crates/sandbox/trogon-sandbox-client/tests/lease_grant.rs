@@ -131,6 +131,28 @@ async fn a_name_still_held_when_the_timeout_runs_out_is_reported() -> TestResult
 }
 
 #[tokio::test]
+async fn a_durable_create_reports_a_held_name_without_asking_again() -> TestResult {
+    // A durable create's operation keeps its NameConflict answer, so asking
+    // again under the same operation id would only replay it.
+    let bus = MockBus::scripted(vec![Reply::json(&name_conflict()?)?]);
+    let log = bus.log();
+    let result = bus
+        .into_client()
+        .lease_with_operation(
+            &sample_request()?,
+            Some(OperationId::new("create-1")?),
+            Duration::from_secs(5),
+        )
+        .await;
+    assert!(
+        matches!(result, Err(ClientError::Denied(LeaseError::NameConflict { .. }))),
+        "{result:?}"
+    );
+    assert_eq!(log.all().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn strict_lease_leaves_a_grant_it_waited_for_under_a_held_name() -> TestResult {
     // The lease that held the name belongs to another request, so a strict
     // request that gets it without the CPU limit refuses it but does not

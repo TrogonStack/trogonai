@@ -15,12 +15,18 @@ use crate::{ClientError, SandboxClient};
 
 impl SandboxClient {
     /// Asks the broker for a lease, waiting up to `timeout` in all. A broker
-    /// that answers the sandbox is still launching, or that the name is held
-    /// by a lease still being provisioned, is asked again; see
-    /// [`Self::ask_until_launched`].
+    /// that answers the sandbox is still launching is asked again; so is one
+    /// that answers the name is held by a lease still being provisioned,
+    /// unless the request is a durable create, whose operation keeps that
+    /// answer. See [`Self::ask_until_launched`].
     pub async fn lease(&self, request: &LeaseRequest, timeout: Duration) -> Result<LeaseGranted, ClientError> {
         match self
-            .ask_until_launched(subjects::LEASE_REQUEST, request, timeout)
+            .ask_until_launched(
+                subjects::LEASE_REQUEST,
+                request,
+                timeout,
+                request.operation_id.is_none(),
+            )
             .await?
         {
             (LeaseResponse::Granted(granted), retried) => {
@@ -32,10 +38,10 @@ impl SandboxClient {
     }
 
     /// Sends `request` to `subject` and, while the broker answers the sandbox
-    /// is still launching or the requested name is held by another request's
-    /// lease still being provisioned, sends the same request again,
-    /// idempotency key included, after a delay with jitter, until another
-    /// answer arrives or `timeout` runs out. Also says whether it asked again
+    /// is still launching or, with `retry_name_conflict`, the requested name is
+    /// held by another request's lease still being provisioned, sends the same
+    /// request again, idempotency key included, after a delay with jitter,
+    /// until another answer arrives or `timeout` runs out. Also says whether it asked again
     /// after a launching answer: a grant reached that way reads as existing,
     /// though this call started it.
     pub(crate) async fn ask_until_launched<R: serde::Serialize + Sync>(
@@ -43,6 +49,7 @@ impl SandboxClient {
         subject: &str,
         request: &R,
         timeout: Duration,
+        retry_name_conflict: bool,
     ) -> Result<(LeaseResponse, bool), ClientError> {
         let deadline = tokio::time::Instant::now() + timeout;
         let mut retried = false;
@@ -56,7 +63,7 @@ impl SandboxClient {
                 // Another request's lease holds the name while it is
                 // provisioned; once it runs or is gone, asking again gets it
                 // or creates a new one. This call started neither.
-                LeaseResponse::Denied(LeaseError::NameConflict { .. }) => {
+                LeaseResponse::Denied(LeaseError::NameConflict { .. }) if retry_name_conflict => {
                     (jittered(crate::constants::NAME_CONFLICT_RETRY_MS), false)
                 }
                 _ => return Ok((response, retried)),
