@@ -92,7 +92,12 @@ fn binding() -> v1alpha1::CredentialBinding {
 }
 
 fn registration() -> v1alpha1::ProviderConnectionRegistration {
-    let configuration = configuration();
+    registration_with_configuration(configuration())
+}
+
+fn registration_with_configuration(
+    configuration: v1alpha1::ProviderConnectionConfiguration,
+) -> v1alpha1::ProviderConnectionRegistration {
     let configuration_bytes = configuration.encode_to_vec();
     v1alpha1::ProviderConnectionRegistration {
         id: MessageField::some(v1alpha1::ProviderConnectionId {
@@ -111,6 +116,18 @@ fn registration() -> v1alpha1::ProviderConnectionRegistration {
         }),
         configuration_bytes,
     }
+}
+
+fn registration_with_network_url(base_url: &str) -> v1alpha1::ProviderConnectionRegistration {
+    let mut configuration = configuration();
+    configuration.endpoint = MessageField::some(v1alpha1::ProviderEndpoint {
+        endpoint: Some(v1alpha1::provider_endpoint::Endpoint::Network(Box::new(
+            v1alpha1::NetworkEndpoint {
+                base_url: base_url.to_owned(),
+            },
+        ))),
+    });
+    registration_with_configuration(configuration)
 }
 
 fn connection_id() -> ProviderConnectionId {
@@ -368,6 +385,37 @@ fn registration_rejects_invalid_digest_and_unknown_semantic_input() {
     assert_eq!(
         error,
         ProviderConnectionValidationError::InvalidAccessScope { value: 99 }
+    );
+}
+
+#[test]
+fn registration_and_replay_require_a_credential_free_network_authority() {
+    let invalid = registration_with_network_url("https://@api.example.com/v1");
+    let command = RegisterProviderConnection::try_from(v1alpha1::RegisterProviderConnection {
+        registration: MessageField::some(invalid.clone()),
+    });
+    assert_eq!(
+        command.err(),
+        Some(ProviderConnectionValidationError::InvalidNetworkEndpoint),
+        "registration rejects an empty user-info delimiter"
+    );
+    let replay = evolve(ProviderConnectionState::default().into(), &registered_event(&invalid));
+    assert_eq!(
+        replay.err(),
+        Some(EvolveError::InvalidContract(
+            ProviderConnectionValidationError::InvalidNetworkEndpoint
+        )),
+        "replay rejects an empty user-info delimiter"
+    );
+
+    let valid = registration_with_network_url("https://api.example.com/v1/@models/");
+    let registered = TestCase::<RegisterProviderConnection>::new()
+        .given_no_history()
+        .when(register_command(&valid))
+        .then([registered_event(&valid)]);
+    assert_eq!(
+        present(registered.resulting_state()).configuration_bytes,
+        valid.configuration_bytes
     );
 }
 

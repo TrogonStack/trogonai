@@ -303,11 +303,22 @@ fn validate_endpoint(endpoint: &v1alpha1::ProviderEndpoint) -> Result<(), Provid
 }
 
 fn is_valid_network_base_url(value: &str) -> bool {
+    let Some(remainder) = value.strip_prefix("https://") else {
+        return false;
+    };
+    // The URL parser drops an empty user-info delimiter during normalization.
+    let authority = remainder.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty()
+        || authority.contains(['@', '\\'])
+        || authority.bytes().any(|byte| byte.is_ascii_control() || byte == b' ')
+    {
+        return false;
+    }
+
     let Ok(url) = url::Url::parse(value) else {
         return false;
     };
-    url.scheme() == "https"
-        && url.host_str().is_some_and(|host| !host.is_empty())
+    url.host_str().is_some_and(|host| !host.is_empty())
         && url.username().is_empty()
         && url.password().is_none()
         && url.query().is_none()
