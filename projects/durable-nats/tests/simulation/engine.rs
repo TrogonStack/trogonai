@@ -11,14 +11,16 @@ use std::future::Future;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use super::storage::{Fault, Io, Paused, Storage};
 use durable_nats::clock::ServerClock;
 use durable_nats::pipeline::{
-    execute_request_with_io, flush_outbox, ExecuteOptions, OutboxStatus, PipelineIo,
+    execute_request_with_io, flush_outbox, ExecuteError, ExecuteOptions, OutboxStatus, PipelineIo,
 };
 use durable_nats::protocol::{OutgoingMessage, OutgoingTimeout, RawRequest, TASK_RETRY_TTL};
 use durable_nats::recovery::OutboxRecovery;
-use durable_nats::store::{Cache, CacheEntry, OriginState, StoreError};
+use durable_nats::store::{Cache, OriginState, StoreError};
 use serde_json::Value;
+use tokio::sync::mpsc;
 
 pub const ORIGIN: &str = "simulation-origin";
 pub const START_TIME_MS: i64 = 1_000_000;
@@ -86,87 +88,20 @@ pub(crate) trait Engine {
         req: &'a RawRequest,
     ) -> impl Future<Output = Result<Reply, String>> + 'a;
     fn drain_published(&mut self) -> Vec<Published>;
+    fn drain_trace(&self) -> Vec<String> {
+        Vec::new()
+    }
     fn recover_outbox(&mut self) -> impl Future<Output = ()> + '_;
 }
 
-#[derive(Default)]
-struct SimIo {
-    store: Mutex<HashMap<String, (OriginState, u64)>>,
-    published: Mutex<Vec<Published>>,
-}
-
-impl SimIo {
-    fn drain(&self) -> Vec<Published> {
-        self.published
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .drain(..)
-            .collect()
-    }
-}
-
-impl PipelineIo for SimIo {
-    async fn load(&self, cache: &mut Cache, origin: &str) -> Result<(), StoreError> {
-        if cache.contains_key(origin) {
-            return Ok(());
-        }
-        let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = match store.get(origin) {
-            Some((state, revision)) => CacheEntry {
-                state: state.clone(),
-                revision: *revision,
-            },
-            None => CacheEntry {
-                state: OriginState::new(origin),
-                revision: 0,
-            },
-        };
-        cache.insert(origin.to_owned(), entry);
-        Ok(())
-    }
-
-    async fn save(
-        &self,
-        cache: &mut Cache,
-        origin: &str,
-        state: &OriginState,
-        revision: u64,
-    ) -> Result<u64, StoreError> {
-        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        let current = store.get(origin).map(|(_, rev)| *rev).unwrap_or(0);
-        if current != revision {
-            return Err(StoreError::CasConflict);
-        }
-        let new_revision = revision + 1;
-        store.insert(origin.to_owned(), (state.clone(), new_revision));
-        cache.insert(
-            origin.to_owned(),
-            CacheEntry {
-                state: state.clone(),
-                revision: new_revision,
-            },
-        );
-        Ok(new_revision)
-    }
-
-    async fn publish_messages(&self, msgs: &[OutgoingMessage]) -> anyhow::Result<()> {
-        let mut published = self.published.lock().unwrap_or_else(|e| e.into_inner());
-        published.extend(msgs.iter().cloned().map(Published::Message));
-        Ok(())
-    }
-
-    async fn publish_timeouts(&self, timeouts: &[OutgoingTimeout]) -> anyhow::Result<()> {
-        let mut published = self.published.lock().unwrap_or_else(|e| e.into_inner());
-        published.extend(timeouts.iter().cloned().map(Published::Timeout));
-        Ok(())
-    }
-}
-
 pub struct SimEngine {
-    io: SimIo,
-    cache: Cache,
-    clock: SimClock,
-    recovery: OutboxRecovery,
+    pub db: Arc<Storage>,
+    pub cache: Cache,
+    pub clock: SimClock,
+    pub recovery: OutboxRecovery,
+    id: usize,
+    calls: u64,
+    pub limit: durable_nats::store::PayloadLimit,
 }
 
 impl SimEngine {
@@ -175,12 +110,104 @@ impl SimEngine {
     }
 
     pub fn with_start(start: i64) -> Self {
+        Self::on(Arc::new(Storage::new(true)), 0, start)
+    }
+
+    pub fn on(db: Arc<Storage>, id: usize, start: i64) -> Self {
         Self {
-            io: SimIo::default(),
-            cache: HashMap::new(),
+            db,
+            id,
+            calls: 0,
+            limit: durable_nats::store::PayloadLimit::unbounded(),
+            cache: Cache::new(),
             clock: SimClock::new(start),
             recovery: OutboxRecovery::new(),
         }
+    }
+
+    pub fn context(&mut self, origin: &str, operation: &str) -> String {
+        self.calls += 1;
+        format!(
+            "engine={} request={} time={} origin={origin} op={operation}",
+            self.id,
+            self.calls,
+            self.clock.now()
+        )
+    }
+
+    pub fn delivery(&self, event: &str) {
+        self.db.log(format!(
+            "engine={} request={} time={} {event}",
+            self.id,
+            self.calls,
+            self.clock.now()
+        ));
+    }
+
+    pub async fn execute(
+        &mut self,
+        req: &RawRequest,
+        fault: Fault,
+        pause: Option<mpsc::UnboundedSender<Paused>>,
+    ) -> Result<Reply, ExecuteError> {
+        let origin = &req.head.origin;
+        let context = self.context(origin, &req.kind);
+        let mut io = Io::new(&self.db, context, fault);
+        io.limit = self.limit;
+        io.pause = pause;
+        io.log("start");
+        self.db.observe("request", (&io.context, req));
+        let response = execute_request_with_io(
+            &io,
+            None,
+            &mut self.cache,
+            origin,
+            req,
+            ExecuteOptions {
+                now: self.clock.now(),
+                headers: None,
+                debug: false,
+                publish_outbox: true,
+                server_url: "",
+                retry_ttl: TASK_RETRY_TTL,
+                clock: self.clock.server(),
+                recovery: &self.recovery,
+            },
+        )
+        .await
+        .map(|bytes| bytes.map_or_else(Reply::empty, |v| decode_reply(&v).unwrap()));
+        let result = match &response {
+            Ok(r) => format!(
+                "status={} promise={} version={}",
+                r.status(),
+                r.body["data"]["promise"]["state"],
+                r.body["data"]["task"]["version"]
+            ),
+            Err(e) => match e {
+                ExecuteError::Load(_) => "error=load",
+                ExecuteError::Save(_) => "error=save",
+                ExecuteError::CasExhausted => "error=cas_exhausted",
+                ExecuteError::StateTooLarge { .. } => "error=size",
+                ExecuteError::ClockUnavailable => "error=clock",
+            }
+            .to_owned(),
+        };
+        io.log(format!("finish {result}"));
+        self.db.observe(
+            "response",
+            (&io.context, result, response.as_ref().ok().map(|r| &r.body)),
+        );
+        response
+    }
+
+    pub async fn recover(&mut self, origin: &str) -> OutboxStatus {
+        let context = self.context(origin, "recovery");
+        let io = Io::new(&self.db, context, Fault::Healthy);
+        let result = flush_outbox(&io, &mut Cache::new(), origin, self.clock.server()).await;
+        if result == OutboxStatus::Stalled {
+            self.recovery.schedule(origin);
+        }
+        result
     }
 }
 
@@ -194,55 +221,25 @@ impl Engine for SimEngine {
     }
 
     fn state(&self) -> OriginState {
-        if let Some(entry) = self.cache.get(ORIGIN) {
-            return entry.state.clone();
-        }
-        self.io
-            .store
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(ORIGIN)
-            .map(|(state, _)| state.clone())
-            .unwrap_or_else(|| OriginState::new(ORIGIN))
+        self.db.state(ORIGIN)
     }
 
     async fn call(&mut self, req: &RawRequest) -> Result<Reply, String> {
-        let response = execute_request_with_io(
-            &self.io,
-            None,
-            &mut self.cache,
-            ORIGIN,
-            req,
-            ExecuteOptions {
-                now: self.clock.now(),
-                headers: None,
-                debug: false,
-                publish_outbox: true,
-                server_url: "",
-                retry_ttl: TASK_RETRY_TTL,
-                clock: self.clock.server(),
-                recovery: &self.recovery,
-            },
-        )
-        .await;
-        match response {
-            Ok(Some(bytes)) => decode_reply(&bytes),
-            Ok(None) => Ok(Reply::empty()),
-            Err(error) => Err(error.to_string()),
-        }
+        self.execute(req, Fault::Healthy, None)
+            .await
+            .map_err(|e| e.to_string())
     }
 
     fn drain_published(&mut self) -> Vec<Published> {
-        self.io.drain()
+        self.db.drain()
+    }
+
+    fn drain_trace(&self) -> Vec<String> {
+        std::mem::take(&mut *self.db.trace.lock().unwrap())
     }
 
     async fn recover_outbox(&mut self) {
-        let mut cache = HashMap::new();
-        if flush_outbox(&self.io, &mut cache, ORIGIN, self.clock.server()).await
-            == OutboxStatus::Stalled
-        {
-            self.recovery.schedule(ORIGIN);
-        }
+        self.recover(ORIGIN).await;
     }
 }
 

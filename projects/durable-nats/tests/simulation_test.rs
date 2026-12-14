@@ -131,6 +131,8 @@ fn report_failure(failure: &Failure, minimized: Option<(&RunConfig, &Failure)>) 
         failure.config.seed, failure.violation.invariant, failure.violation.detail
     );
     eprintln!("bounds: {:?}", failure.config.bounds);
+    let trace = minimized.map_or(&failure.trace, |(_, failed)| &failed.trace);
+    eprintln!("{}", trace.join("\n"));
     eprintln!(
         "replay seed: {}",
         replay_seed_command(failure.config.seed, failure.config.bounds.events)
@@ -258,7 +260,15 @@ fn default_seed_range_is_deterministic_and_faults_fire() {
     let bounds = bounds();
     let single = std::env::var("DURABLE_SIM_SEED").is_ok();
     let mut aggregate = Aggregate::default();
+    let check_interactions = seeds == (0..DEFAULT_SEEDS).collect::<Vec<_>>();
+    let mut counts = Default::default();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .unwrap();
     for seed in seeds {
+        runtime.block_on(simulation::replay::check(seed, &mut counts));
         let config = schedule::config_for_seed(seed, bounds);
         match block_on(schedule::run_schedule(config)) {
             Ok(report) => {
@@ -281,6 +291,9 @@ fn default_seed_range_is_deterministic_and_faults_fire() {
         aggregate.digest
     );
     print_stats(&aggregate.stats);
+    if check_interactions {
+        simulation::replay::coverage(&counts);
+    }
     if !single {
         assert_fault_coverage(&aggregate.stats);
     }
@@ -391,6 +404,14 @@ fn run_case(case: &Case) {
 #[test]
 fn replay_stored_cases() {
     let only = std::env::var("DURABLE_SIM_CASE").ok();
+    if let Some(path) = only.as_deref().map(Path::new) {
+        if path.parent().is_some_and(|p| p.ends_with("pipeline")) {
+            return block_on(simulation::replay::replay_fixture(path));
+        }
+    }
+    if only.is_none() {
+        assert!(block_on(simulation::replay::replay_directory(false)) > 0);
+    }
     let mut cases = fixtures::load_cases();
     if let Some(path) = only {
         let name = Path::new(&path)
@@ -418,10 +439,16 @@ fn replay_stored_cases() {
 #[test]
 #[ignore = "replays a stored case that demonstrates a real engine defect"]
 fn replay_known_defect_cases() {
+    let mut executed = block_on(simulation::replay::replay_directory(true));
     for case in fixtures::load_cases() {
         if case.name.starts_with("known_defect_") {
             run_case(&case);
+            executed += 1;
         }
+    }
+    println!("known defects replayed={executed}");
+    if executed == 0 {
+        println!("empty known-defect set, no defect coverage");
     }
 }
 
