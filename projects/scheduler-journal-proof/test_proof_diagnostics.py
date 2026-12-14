@@ -77,6 +77,28 @@ class ProofDiagnosticTests(unittest.TestCase):
             self.assertEqual((directory / "properties.jsonl").read_text(), output)
             self.assertEqual((directory / "properties.stderr").read_text(), "control stderr marker")
 
+    def test_writable_confirmed_route_rejects_at_its_stronger_or_specialized_law(self):
+        for law in ["sourceRecoverCallerSuccessPreservesOriginal", "sourceConfirmedCallerUsesReadOnlyRecovery"]:
+            with self.subTest(law=law), tempfile.TemporaryDirectory() as scratch:
+                directory = Path(scratch)
+                (directory / "Properties.lean").write_text("theorem " + law + " : True := by trivial\n")
+                output = json.dumps({"severity": "error", "pos": {"line": 1}, "data": "route proof failed"}) + "\n"
+                checked = subprocess.CompletedProcess([], 1, output, "")
+                with patch("verify.generate"), patch("verify.compile_sources"), patch("verify.lean", return_value=checked):
+                    self.assertEqual(rejection(directory, "writableConfirmedRoute"),
+                                     {"stage": "kernel", "failed_theorems": [law]})
+
+    def test_writable_confirmed_route_rejects_unrelated_theorem_failures(self):
+        for law in ["unrelated", "sourceRecoverCallerAcceptsValid", "sourceEventCodecRoundTrip"]:
+            with self.subTest(law=law), tempfile.TemporaryDirectory() as scratch:
+                directory = Path(scratch)
+                (directory / "Properties.lean").write_text("theorem " + law + " : True := by trivial\n")
+                output = json.dumps({"severity": "error", "pos": {"line": 1}, "data": "unrelated proof failed"}) + "\n"
+                checked = subprocess.CompletedProcess([], 1, output, "")
+                with patch("verify.generate"), patch("verify.compile_sources"), patch("verify.lean", return_value=checked):
+                    with self.assertRaisesRegex(ValueError, "intended law: writableConfirmedRoute"):
+                        rejection(directory, "writableConfirmedRoute")
+
     def test_source_control_failure_retains_diagnostics_and_restores_mutation(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
