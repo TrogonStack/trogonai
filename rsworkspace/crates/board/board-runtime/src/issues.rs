@@ -1029,6 +1029,12 @@ impl Store {
         let book = self.issue_book(board).await?;
         Ok(book.issues.contains_key(id) || book.deleted.contains_key(id))
     }
+
+    pub(crate) async fn issue_exists(&self, board: &str, id: &str) -> Result<bool> {
+        let book = self.issue_book(board).await?;
+        Ok(book.issues.contains_key(id))
+    }
+
     async fn issue_book(&self, board: &str) -> Result<Book> {
         Box::pin(self.state::<Book, LedgerEvent>(board, Family::Issues, STREAM)).await
     }
@@ -1301,6 +1307,43 @@ impl Store {
         Box::pin(self.update_scoped_issue(board, &OneBoard { board, caller }, id, expected, changes, key)).await
     }
 
+    fn github_automation_edit(
+        caller: &Caller,
+        operation: &crate::github_automation::TransitionOperation,
+    ) -> (Caller, String, Request) {
+        let mut actor = caller.clone();
+        actor.profile = Some(crate::github_automation::AUTOMATION_PROFILE.into());
+        let key = format!("board.github-automation.{}", operation.id);
+        let request = Request::Update {
+            id: operation.issue_id.clone(),
+            expected: Some(operation.expected_issue_revision),
+            changes: vec![IssueChange::Status(operation.target.base_status.clone())],
+        };
+        (actor, key, request)
+    }
+
+    pub(crate) async fn github_automation_applied_revision(
+        &self,
+        board: &str,
+        caller: &Caller,
+        operation: &crate::github_automation::TransitionOperation,
+    ) -> Result<Option<u64>> {
+        let (actor, key, request) = Self::github_automation_edit(caller, operation);
+        let book = self.issue_book(board).await?;
+        let Some(applied) = book
+            .receipts
+            .get(&actor.actor())
+            .and_then(|receipts| receipts.get(&key))
+        else {
+            return Ok(None);
+        };
+        ensure!(
+            applied.id == operation.issue_id && applied.fingerprint == request.fingerprint()?,
+            IssueError::KeyConflict
+        );
+        Ok(Some(applied.revision))
+    }
+
     /// Applies one automation intent through the same guarded status path as
     /// a caller edit. The operation carries the expected issue revision, so a
     /// concurrent human change wins and the intent is settled as stale.
@@ -1314,20 +1357,8 @@ impl Store {
             !matches!(operation.target.base_status, IssueStatus::Duplicate { .. }),
             IssueError::Invalid("automation cannot mark a duplicate")
         );
-        let mut actor = caller.clone();
-        actor.profile = Some(crate::github_automation::AUTOMATION_PROFILE.into());
-        let key = format!("board.github-automation.{}", operation.id);
-        Box::pin(self.mutate_issue(
-            board,
-            &actor,
-            Request::Update {
-                id: operation.issue_id.clone(),
-                expected: Some(operation.expected_issue_revision),
-                changes: vec![IssueChange::Status(operation.target.base_status.clone())],
-            },
-            Some(&key),
-        ))
-        .await
+        let (actor, key, request) = Self::github_automation_edit(caller, operation);
+        Box::pin(self.mutate_issue(board, &actor, request, Some(&key))).await
     }
 
     pub async fn update_scoped_issue(
