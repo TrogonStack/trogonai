@@ -1367,7 +1367,7 @@ impl Visibility {
             }
             "issue" => {
                 ensure!(id == "issues", "issue journal subject mismatch");
-                if event_type == "issue.workflow_changed" {
+                if matches!(event_type, "issue.workflow_changed" | "issue.triage_changed") {
                     return Ok(None);
                 }
                 let event = LedgerEvent::decode(input)?

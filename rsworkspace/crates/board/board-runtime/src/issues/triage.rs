@@ -278,7 +278,19 @@ impl TriageCommand {
         }
     }
 
-    fn issue_event(&self, prior: &Issue, next: Issue, entry: TriageEntry) -> Result<LedgerEvent, TriageError> {
+    fn issue_event(
+        &self,
+        book: &Book,
+        prior: &Issue,
+        mut next: Issue,
+        entry: TriageEntry,
+    ) -> Result<LedgerEvent, TriageError> {
+        let base = board_domain::workflow_step::WorkflowBaseStatus::from_issue_status(&next.data.status);
+        next.workflow_step_id = Some(
+            book.workflow
+                .resolve_status(base, prior.workflow_step_id.as_ref())
+                .map_err(|_| IssueError::Invalid("workflow step"))?,
+        );
         let canonical = |issue: &Issue| match &issue.data.status {
             IssueStatus::Duplicate { canonical } => Some(canonical.clone()),
             _ => None,
@@ -286,7 +298,12 @@ impl TriageCommand {
         let previous = canonical(prior);
         let current = canonical(&next);
         let event = IssueEvent {
-            status_change: board_domain::issue_status::StatusChange::capture(Some(prior), &next),
+            status_change: board_domain::issue_status::StatusChange::capture_with_steps(
+                Some(prior),
+                &next,
+                book.issue_step_descriptor(prior),
+                book.issue_step_descriptor(&next),
+            ),
             work: None,
             approval: None,
             duplicate_change: (previous != current).then_some(DuplicateChange { previous, current }),
@@ -437,7 +454,7 @@ impl Decider for TriageCommand {
                     ..Self::decision(TriageState::Accepted, actor, cmd.now, key.clone())
                 });
                 Self::advance(&mut entry, cmd.now)?;
-                return Ok(Decision::event(cmd.issue_event(&issue, next, entry)?));
+                return Ok(Decision::event(cmd.issue_event(book, &issue, next, entry)?));
             }
             TriageAction::Duplicate { target, key } => {
                 if !reviewer && !manager {
@@ -471,7 +488,7 @@ impl Decider for TriageCommand {
                     ..Self::decision(TriageState::Duplicate, actor, cmd.now, key.clone())
                 });
                 Self::advance(&mut entry, cmd.now)?;
-                return Ok(Decision::event(cmd.issue_event(&issue, next, entry)?));
+                return Ok(Decision::event(cmd.issue_event(book, &issue, next, entry)?));
             }
         };
         Ok(Decision::event(event))
