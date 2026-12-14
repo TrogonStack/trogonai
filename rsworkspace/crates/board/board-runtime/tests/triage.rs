@@ -505,6 +505,18 @@ async fn duplicate_requires_a_distinct_visible_target_and_uses_duplicate_rules()
     Ok(())
 }
 
+#[test]
+fn triage_queue_read_stays_below_the_large_future_threshold() {
+    // Measure the future type without opening a broker or polling the queue.
+    fn future_size<F: Future>(_: impl FnOnce(&'static Store) -> F) -> usize {
+        std::mem::size_of::<F>()
+    }
+
+    let who = owner();
+    let bytes = future_size(|store| store.list_triage_entries(BOARD, &who, TriageView::Active));
+    assert!(bytes < 16 * 1024, "triage queue read future is {bytes} bytes");
+}
+
 #[tokio::test]
 async fn shared_snooze_returns_once_due_and_personal_reads_do_not_change_it() -> Result<()> {
     let broker = common::Server::start().await;

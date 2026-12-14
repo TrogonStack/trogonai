@@ -578,20 +578,21 @@ impl Store {
             profile_details: None,
         };
         for _ in 0..16 {
-            let book = self.issue_book(board).await?;
-            let Some(entry) = book
+            let Some((id, revision)) = self
+                .issue_book(board)
+                .await?
                 .triage
-                .values()
+                .into_values()
                 .find(|entry| {
                     entry.state == TriageState::Snoozed && entry.snoozed_until_ms.is_some_and(|until| until <= now)
                 })
-                .cloned()
+                .map(|entry| (entry.id, entry.revision))
             else {
                 return Ok(());
             };
             let command = TriageCommand {
-                entry_id: entry.id.clone(),
-                expected: entry.revision,
+                entry_id: id.clone(),
+                expected: revision,
                 action: TriageAction::Wake,
                 board: self.board_state(board).await?,
                 caller: system.clone(),
@@ -600,10 +601,7 @@ impl Store {
                 validated_canonical: None,
                 now,
             };
-            match self
-                .execute_triage(board, &system, &entry.id, entry.revision, command)
-                .await
-            {
+            match self.execute_triage(board, &system, &id, revision, command).await {
                 Ok(_) => {}
                 Err(error)
                     if error.chain().any(|cause| {
