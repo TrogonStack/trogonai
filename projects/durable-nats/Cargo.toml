@@ -52,6 +52,11 @@ connectrpc = { version = "=0.8.1", features = ["client"] }
 reqwest = { version = "0.12", features = ["json"] }
 tokio = { version = "1", features = ["full", "test-util"] }
 
+# Removes test containers when a test run is interrupted or times out; Unix-only (signal-hook).
+# A dev-dependency only, so the `dev` command keeps its own shutdown.
+[target.'cfg(unix)'.dev-dependencies]
+testcontainers = { version = "0.20", features = ["watchdog"] }
+
 # ---- Interop tests --------------------------------------------------------
 
 [[test]]
