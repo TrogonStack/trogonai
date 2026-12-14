@@ -133,12 +133,15 @@ async def _debug_snap(nats: NatsNetwork) -> dict:
 async def _resolve_at(
     nats: NatsNetwork, wait_id: str, value, at_ms: int
 ) -> DurablePromise:
+    # Requests carry no time of their own; only an explicit tick moves the
+    # engine's work to a chosen instant.
+    await _debug_tick(nats, at_ms)
     settle = PromiseSettleData(
         id=wait_id, state="resolved", value=CODEC.encode(value)
     )
     env = Envelope(
         kind="promise.settle",
-        head=Head(corrId="", version=VERSION, debug_time=at_ms),
+        head=Head(corrId="", version=VERSION),
         data=settle.to_dict(),
     )
     resp = await nats.send(env)
