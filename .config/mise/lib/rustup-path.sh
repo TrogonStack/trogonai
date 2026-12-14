@@ -28,3 +28,19 @@ rustup_proxy_path() {
   done
   printf '%s\n' "$proxies:${kept[*]}"
 }
+
+# ensure_wrapped_target
+#
+# Run from the Cargo workspace root before switching PATH with
+# rustup_proxy_path. A mise command wrapper around cargo may manage `target`
+# (for example by linking it to a shared cache) and sets it up when it wraps a
+# build command. Dylint runs the rustup cargo, which would create `target` as a
+# plain folder the wrapper then never manages, so let the wrapper create it
+# first. A check of a package that does not exist fails before compiling
+# anything. Does nothing when `target` already exists or cargo is not wrapped.
+ensure_wrapped_target() {
+  [[ -e target ]] && return 0
+  case "$(command -v cargo)" in
+    */mise/command-wrappers/*) cargo check --package __no_such_package__ >/dev/null 2>&1 || true ;;
+  esac
+}

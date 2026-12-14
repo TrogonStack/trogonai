@@ -15,3 +15,4 @@ pub use register_provider_connection::{RegisterProviderConnection, RegisterProvi
 pub use revoke_provider_connection::{RevokeProviderConnection, RevokeProviderConnectionError};
 pub use state::{EvolveError, ProviderConnectionState, evolve};
 pub use validation::ProviderConnectionValidationError;
+pub(crate) use validation::validate_state;

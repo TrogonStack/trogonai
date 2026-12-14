@@ -14,7 +14,6 @@ import pytest
 
 from durable_nats_sdk.client import Client
 from durable_nats_sdk.context import Context
-from durable_nats_sdk.network import ServerError
 from tests.test_local_backend import _run_local
 
 pytestmark = pytest.mark.asyncio
@@ -89,11 +88,10 @@ async def test_detached_child_promise_retrievable():
             "id": task_id, "timeoutAt": now + 3_600_000,
             "param": {"data": param_b64}, "tags": {"workflow:target": "workers.test-group"},
         }))
-        resp = await network.send(_make_envelope("task.create", {
+        await network.send(_make_envelope("task.create", {
             "pid": "p", "ttl": 30_000,
             "action": {"id": task_id, "timeoutAt": now + 3_600_000, "param": {"data": param_b64}, "tags": {"workflow:target": "workers.test-group"}},
         }))
-        version = resp.data["task"]["version"]
 
         registry = {"parent": parent, "background_task": background_task}
         engine = CoroutineEngine(
@@ -154,11 +152,10 @@ async def test_detached_replay_skips_recreation():
         "id": task_id, "timeoutAt": now + 3_600_000,
         "param": {"data": param_b64}, "tags": {"workflow:target": "workers.test-group"},
     }))
-    resp = await network.send(_make_envelope("task.create", {
+    await network.send(_make_envelope("task.create", {
         "pid": "p", "ttl": 30_000,
         "action": {"id": task_id, "timeoutAt": now + 3_600_000, "param": {"data": param_b64}, "tags": {"workflow:target": "workers.test-group"}},
     }))
-    version = resp.data["task"]["version"]
 
     create_calls = 0
     original_send = network.send

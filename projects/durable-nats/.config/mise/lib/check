@@ -81,6 +81,7 @@ case "$check" in
     python_sdk)
         build_engine
         cd sdks/python
+        uv run --frozen --extra dev ruff check .
         # Live tests fail instead of skipping when Docker, the engine or
         # nats-server is missing.
         DURABLE_NATS_E2E=1 DURABLE_NATS_LIVE_REQUIRED=1 \

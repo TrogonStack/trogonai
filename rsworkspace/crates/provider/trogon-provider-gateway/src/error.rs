@@ -1,6 +1,8 @@
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
     #[error(transparent)]
+    ModelRequest(#[from] crate::model_request::ModelRequestError),
+    #[error(transparent)]
     Config(#[from] crate::config::ConfigError),
     #[error(transparent)]
     Server(#[from] crate::server::ServerError),

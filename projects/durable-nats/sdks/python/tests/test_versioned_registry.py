@@ -8,7 +8,6 @@ Dispatch: wire func reference ``name@version`` routes to the correct callable.
 from __future__ import annotations
 
 import asyncio
-import json
 import time
 from contextlib import asynccontextmanager
 

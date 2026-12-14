@@ -1,4 +1,4 @@
-//! Pure Provider Connection decider for one stream per connection.
+//! Provider Connection domain and its native credential release adapter.
 //!
 //! Dispatch authenticates and authorizes the caller, resolves and verifies the
 //! trusted validation receipt, and enforces the positive expected revision on
@@ -6,6 +6,9 @@
 //! facts; it performs no provider I/O, secret resolution, or clock reads.
 
 pub mod commands;
+pub mod credential_release;
+pub mod history;
+pub mod transport;
 
 #[cfg(test)]
 mod tests;

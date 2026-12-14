@@ -381,6 +381,7 @@ describe.skipIf(!E2E)("race live", () => {
     await waitForPending(waitId);
     await waitForPending(`${rootId}.1`);
 
+    await tick(deadline - 1);
     await client!.promises.resolve(waitId, "approved");
     await expect(handle.result({ timeoutMs: 15_000 })).resolves.toEqual({
       kind: "resolved",

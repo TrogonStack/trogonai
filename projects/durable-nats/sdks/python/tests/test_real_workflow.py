@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from tests.live_harness import _E2E_ENABLED, _SKIP_MSG, live_engine
+from tests.live_harness import _E2E_ENABLED, _SKIP_MSG
 
 pytestmark = pytest.mark.asyncio
 
@@ -26,7 +26,6 @@ async def test_real_workflow_local_network_worker():
     from durable_nats_sdk.client import Client
     from durable_nats_sdk.context import Context
     from durable_nats_sdk.retry import ExponentialRetry
-    from durable_nats_sdk.network import publish_address
 
     group = "real-wf-py"
 
