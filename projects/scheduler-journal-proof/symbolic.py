@@ -158,6 +158,21 @@ class Interpreter:
             raise ValueError("Unsupported indirect source call")
         function = self.crate.functions[target["kind"]["Fun"]]
         path = name(function)
+        if path == "trogon_scheduler_domain::commands::domain::schedule_id::clone":
+            return arguments[0]
+        if path == "trogon_decider_runtime::command_id::event_id":
+            return Atom("(deriveEvent " + show(arguments[0]) + " " + show(arguments[1]) + ")")
+        if path == "core::iter::traits::iterator::Iterator::enumerate":
+            iterator, = arguments
+            if not isinstance(iterator, Iterator) or iterator.mapper is not None:
+                raise ValueError("Unsupported source enumeration")
+            return Iterator(Sequence(iterator.sequence.code, Value(0, "Tuple", (Atom("index"), iterator.sequence.item))))
+        if path == "core::iter::traits::iterator::Iterator::any":
+            iterator, callback = arguments
+            if not isinstance(iterator, Iterator) or iterator.mapper is not None:
+                raise ValueError("Unsupported source existential predicate")
+            condition = self.explore(self.closure(callback), callback, Value(0, "Tuple", (iterator.sequence.item,)))
+            return self.choose("any", iterator.sequence, condition)
         if path == "alloc::string::to_string":
             return Atom("(renderSchedule " + show(arguments[0]) + ")")
         if path == "serde_json::ser::to_vec":
