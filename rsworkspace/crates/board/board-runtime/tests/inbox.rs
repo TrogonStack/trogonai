@@ -9,10 +9,12 @@ use board_domain::{
     thread::{Content, ThreadAction},
 };
 use board_runtime::{
-    Store,
+    InboxSyncPause, Store,
     access::Caller,
+    feed::{EventFilter, Feed, FeedPayload},
     inbox::{InboxReadOptions, PendingReviewRequest},
 };
+use std::time::Duration;
 
 const BOARD: &str = "brd-01jd0000000000000000000000";
 
@@ -34,6 +36,14 @@ fn caller(id: &str, workload: bool) -> Caller {
         profile_details: None,
         credential_until: None,
         can_create_board: true,
+    }
+}
+
+fn inbox_owner(caller: &Caller) -> InboxOwner {
+    InboxOwner {
+        principal: caller.access.principal.clone(),
+        profile: caller.profile.clone(),
+        actor: caller.actor(),
     }
 }
 
@@ -308,5 +318,250 @@ async fn deleted_source_disappears_from_reads_and_counts() -> anyhow::Result<()>
     let view = store.read_inbox(BOARD, &observer, InboxReadOptions::default(), 0).await?;
     assert_eq!(view.unread_count, 0);
     assert!(view.items.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_readers_keep_the_same_scan_and_attention() -> anyhow::Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let owner = caller("owner", false);
+    let observer = caller("observer", false);
+    store
+        .mutate_board(BOARD, &owner, BoardAction::Create { name: "Inbox".into() })
+        .await?;
+    grant(&store, &owner, "observer", observer.access.principal.clone()).await?;
+    let issue = create_issue(&store, &owner).await?;
+    store.set_subscription(BOARD, &observer, &issue.id, true).await?;
+    store.sync_inbox(BOARD, &observer).await?;
+    comment(&store, &owner, &issue.id, "first", "@observer first").await?;
+
+    let pause = std::sync::Arc::new(InboxSyncPause::new());
+    let mut stale_store = store.clone();
+    stale_store.pause_next_inbox_advance(pause.clone());
+    let stale_observer = observer.clone();
+    let stale = tokio::spawn(async move { stale_store.sync_inbox(BOARD, &stale_observer).await });
+    tokio::time::timeout(Duration::from_secs(15), pause.arrived()).await?;
+
+    let newest = comment(&store, &owner, &issue.id, "second", "@observer second").await?;
+    let advanced = store.sync_inbox(BOARD, &observer).await?;
+    assert_eq!(
+        advanced.items[&issue.id].reasons["subscription"].comment_id.as_deref(),
+        Some(newest.as_str())
+    );
+
+    pause.release();
+    let stale = tokio::time::timeout(Duration::from_secs(15), stale).await???;
+    assert_eq!(stale.cursor, advanced.cursor);
+    assert_eq!(stale.items[&issue.id].revision, 2);
+    assert_eq!(
+        stale.items[&issue.id].reasons["subscription"].comment_id.as_deref(),
+        Some(newest.as_str())
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn operational_source_and_subscription_errors_leave_scan_retryable() -> anyhow::Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let owner = caller("owner", false);
+    let observer = caller("observer", false);
+    store
+        .mutate_board(BOARD, &owner, BoardAction::Create { name: "Inbox".into() })
+        .await?;
+    grant(&store, &owner, "observer", observer.access.principal.clone()).await?;
+    let issue = create_issue(&store, &owner).await?;
+    store.set_subscription(BOARD, &observer, &issue.id, true).await?;
+    let before = store.sync_inbox(BOARD, &observer).await?.cursor;
+    let message = comment(&store, &owner, &issue.id, "retry", "@observer retry this").await?;
+
+    let mut source_outage = store.clone();
+    source_outage.fail_inbox_source_reads();
+    let error = source_outage.sync_inbox(BOARD, &observer).await.unwrap_err();
+    assert!(format!("{error:#}").contains("simulated inbox source read failure"));
+    let recipient = inbox_owner(&observer);
+    let after_source_error = store.inbox_state(BOARD, &recipient).await?;
+    assert_eq!(after_source_error.cursor, before);
+    assert!(!after_source_error.items[&issue.id]
+        .reasons
+        .values()
+        .any(|reason| reason.comment_id.as_deref() == Some(message.as_str())));
+
+    let mut subscription_outage = store.clone();
+    subscription_outage.fail_inbox_subscription_reads();
+    let error = subscription_outage.sync_inbox(BOARD, &observer).await.unwrap_err();
+    assert!(format!("{error:#}").contains("simulated inbox subscription read failure"));
+    assert_eq!(store.inbox_state(BOARD, &recipient).await?.cursor, before);
+
+    let recovered = store.sync_inbox(BOARD, &observer).await?;
+    assert_ne!(recovered.cursor, before);
+    assert!(recovered.items[&issue.id]
+        .reasons
+        .values()
+        .any(|reason| reason.comment_id.as_deref() == Some(message.as_str())));
+    Ok(())
+}
+
+#[tokio::test]
+async fn operational_source_errors_do_not_suppress_due_reminders() -> anyhow::Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let owner = caller("owner", false);
+    let observer = caller("observer", false);
+    store
+        .mutate_board(BOARD, &owner, BoardAction::Create { name: "Inbox".into() })
+        .await?;
+    grant(&store, &owner, "observer", observer.access.principal.clone()).await?;
+    let issue = create_issue(&store, &owner).await?;
+    comment(&store, &owner, &issue.id, "one", "@observer private").await?;
+    store.sync_inbox(BOARD, &observer).await?;
+    store
+        .set_inbox_reminder(BOARD, &observer, &issue.id, "reminder-1", 1)
+        .await?;
+
+    let mut source_outage = store.clone();
+    source_outage.fail_inbox_source_reads();
+    let error = source_outage.sync_inbox(BOARD, &observer).await.unwrap_err();
+    assert!(format!("{error:#}").contains("simulated inbox source read failure"));
+    let recipient = inbox_owner(&observer);
+    let during_outage = store.inbox_state(BOARD, &recipient).await?;
+    let reminder = during_outage.items[&issue.id].reminder.as_ref().unwrap();
+    assert_eq!(reminder.id, "reminder-1");
+    assert!(!reminder.surfaced);
+    assert!(!during_outage.items[&issue.id]
+        .reasons
+        .contains_key("reminder:reminder-1"));
+
+    let recovered = store.sync_inbox(BOARD, &observer).await?;
+    assert!(recovered.items[&issue.id]
+        .reasons
+        .contains_key("reminder:reminder-1"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn feed_reasons_use_the_events_recorded_time() -> anyhow::Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let owner = caller("owner", false);
+    let observer = caller("observer", false);
+    store
+        .mutate_board(BOARD, &owner, BoardAction::Create { name: "Inbox".into() })
+        .await?;
+    grant(&store, &owner, "observer", observer.access.principal.clone()).await?;
+    let issue = create_issue(&store, &owner).await?;
+    store.set_subscription(BOARD, &observer, &issue.id, true).await?;
+    let message = comment(&store, &owner, &issue.id, "recorded", "@observer timestamp").await?;
+    let scanned = Feed::new(&store)
+        .scan_page(BOARD, &observer.access, None, &EventFilter::default(), 100)
+        .await?;
+    let recorded_at_ms = scanned
+        .iter()
+        .find(|record| {
+            record.visible.as_ref().is_some_and(|event| match &event.event {
+                FeedPayload::Thread(thread) => thread
+                    .message
+                    .as_option()
+                    .is_some_and(|candidate| candidate.id == message),
+                _ => false,
+            })
+        })
+        .map(|record| u64::try_from(record.recorded_at.timestamp_millis()).unwrap_or(0))
+        .unwrap();
+
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let state = store.sync_inbox(BOARD, &observer).await?;
+    let reason = state.items[&issue.id]
+        .reasons
+        .values()
+        .find(|reason| reason.comment_id.as_deref() == Some(message.as_str()))
+        .unwrap();
+    assert_eq!(reason.occurred_at_ms, recorded_at_ms);
+    Ok(())
+}
+
+#[tokio::test]
+async fn recent_lower_revision_issue_outranks_older_high_revision_issue() -> anyhow::Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let owner = caller("owner", false);
+    let observer = caller("observer", false);
+    store
+        .mutate_board(BOARD, &owner, BoardAction::Create { name: "Inbox".into() })
+        .await?;
+    grant(&store, &owner, "observer", observer.access.principal.clone()).await?;
+
+    let older = create_issue(&store, &owner).await?;
+    store.set_subscription(BOARD, &observer, &older.id, true).await?;
+    for index in 0..5 {
+        comment(
+            &store,
+            &owner,
+            &older.id,
+            &format!("older-{index}"),
+            &format!("@observer older {index}"),
+        )
+        .await?;
+    }
+    assert_eq!(store.sync_inbox(BOARD, &observer).await?.items[&older.id].revision, 5);
+
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let recent = create_issue(&store, &owner).await?;
+    store.set_subscription(BOARD, &observer, &recent.id, true).await?;
+    let recent_comment = comment(&store, &owner, &recent.id, "recent", "@observer recent").await?;
+    let state = store.sync_inbox(BOARD, &observer).await?;
+    assert_eq!(state.items[&recent.id].revision, 1);
+
+    let view = store
+        .read_inbox(
+            BOARD,
+            &observer,
+            InboxReadOptions {
+                limit: 1,
+                ..Default::default()
+            },
+            0,
+        )
+        .await?;
+    assert_eq!(view.unread_count, 2);
+    assert_eq!(view.items.len(), 1);
+    assert_eq!(view.items[0].issue_id, recent.id);
+    assert_eq!(view.items[0].comment_id.as_deref(), Some(recent_comment.as_str()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn same_time_events_keep_the_newest_exact_comment_link() -> anyhow::Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let owner = caller("owner", false);
+    let observer = caller("observer", false);
+    store
+        .mutate_board(BOARD, &owner, BoardAction::Create { name: "Inbox".into() })
+        .await?;
+    grant(&store, &owner, "observer", observer.access.principal.clone()).await?;
+    let issue = create_issue(&store, &owner).await?;
+    store.set_subscription(BOARD, &observer, &issue.id, true).await?;
+    let mut comments = Vec::new();
+    for index in 0..6 {
+        comments.push(
+            comment(
+                &store,
+                &owner,
+                &issue.id,
+                &format!("same-time-{index}"),
+                &format!("@observer same time {index}"),
+            )
+            .await?,
+        );
+    }
+
+    store.sync_inbox(BOARD, &observer).await?;
+    let view = store.read_inbox(BOARD, &observer, InboxReadOptions::default(), 0).await?;
+    assert_eq!(view.items[0].comment_id.as_deref(), comments.last().map(String::as_str));
+    assert!(view.items[0]
+        .link
+        .contains(&format!("message={}", comments.last().unwrap())));
     Ok(())
 }

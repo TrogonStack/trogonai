@@ -31,6 +31,21 @@ use trogonai_proto::board::inbox::v1;
 
 const SCAN_PAGE: usize = 256;
 
+#[cfg(feature = "test-support")]
+impl Store {
+    pub fn fail_inbox_source_reads(&mut self) {
+        self.fail_inbox_source = true;
+    }
+
+    pub fn fail_inbox_subscription_reads(&mut self) {
+        self.fail_inbox_subscription = true;
+    }
+
+    pub fn pause_next_inbox_advance(&mut self, pause: std::sync::Arc<crate::InboxSyncPause>) {
+        self.inbox_sync_pause = Some(pause);
+    }
+}
+
 struct ScopedInboxCommand<'a, C> {
     key: &'a str,
     command: &'a C,
@@ -187,6 +202,7 @@ impl Store {
                 board,
                 recipient,
                 &AdvanceInboxScan {
+                    expected_cursor: None,
                     cursor: cursor.to_owned(),
                 },
             )
@@ -217,6 +233,9 @@ impl Store {
                 if let Some(event) = &record.visible {
                     self.observe_feed_event(board, caller, &recipient, event, now).await?;
                 }
+            }
+            if let Some(pause) = &self.inbox_sync_pause {
+                pause.wait().await;
             }
             if let Some(cursor) = &next {
                 self.advance_inbox_scan(board, &recipient, &cursor.0).await?;

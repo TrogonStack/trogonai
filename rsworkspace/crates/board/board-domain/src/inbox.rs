@@ -145,6 +145,12 @@ pub struct ObserveInbox {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObserveScannedInbox {
+    pub expected_cursor: Option<String>,
+    pub observation: ObserveInbox,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AcknowledgeInbox {
     pub issue_id: String,
     pub through_revision: Option<u64>,
@@ -194,6 +200,7 @@ pub struct RetractInboxReview {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdvanceInboxScan {
+    pub expected_cursor: Option<String>,
     pub cursor: String,
 }
 
@@ -213,6 +220,8 @@ pub enum InboxError {
     Snoozed,
     #[error("inbox item revision changed")]
     RevisionConflict,
+    #[error("inbox scan changed")]
+    ScanConflict,
     #[error("invalid {0}")]
     Invalid(&'static str),
 }
@@ -499,6 +508,26 @@ impl Decider for ObserveInbox {
             wake,
             review,
         )))
+    }
+}
+
+impl Decider for ObserveScannedInbox {
+    type StreamId = str;
+    type State = InboxState;
+    type Event = v1::InboxEvent;
+    type DecideError = InboxError;
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+
+    fn stream_id(&self) -> &str {
+        &self.observation.issue_id
+    }
+
+    fn decide(state: &InboxState, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        match ObserveInbox::decide(state, &command.observation)? {
+            Decision::Events(events) => Ok(Decision::Events(events)),
+            Decision::Act(_) => Err(InboxError::Invalid("inbox act intent")),
+            _ => Err(InboxError::Invalid("inbox decision")),
+        }
     }
 }
 
