@@ -1,7 +1,9 @@
 import copy
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from caller import Caller, UnsupportedCaller, _lean, functions
 from source import load
@@ -33,6 +35,35 @@ class CallerTests(unittest.TestCase):
         self.assertEqual(program.successors(0), (1, 2))
         self.assertEqual(program.successors(1), ())
         self.assertEqual(program.successors(2), (2,))
+
+
+class CallerHarnessTests(unittest.TestCase):
+    def environment(self):
+        return {key: os.environ[key] for key in
+                ("JOURNAL_CALLER_MIR", "JOURNAL_RECORD_LLBC", "JOURNAL_INSPECT_LLBC")}
+
+    def test_missing_runner_variable_is_rejected(self):
+        for missing in self.environment():
+            environment = self.environment()
+            del environment[missing]
+            with self.subTest(missing=missing), patch.dict(os.environ, environment, clear=True):
+                with self.assertRaisesRegex(ValueError, missing):
+                    SemanticCallerTests.setUpClass()
+
+    def test_supplied_missing_mir_is_used(self):
+        with TemporaryDirectory() as directory:
+            environment = self.environment() | {"JOURNAL_CALLER_MIR": str(Path(directory) / "missing.mir")}
+            with patch.dict(os.environ, environment, clear=True), self.assertRaises(FileNotFoundError):
+                SemanticCallerTests.setUpClass()
+
+    def test_supplied_changed_mir_is_used(self):
+        with TemporaryDirectory() as directory:
+            changed = Path(directory) / "changed.mir"
+            changed.write_text("fn changed() {\n    bb0: {\n        return;\n    }\n}\n")
+            environment = self.environment() | {"JOURNAL_CALLER_MIR": str(changed)}
+            with patch.dict(os.environ, environment, clear=True):
+                with self.assertRaisesRegex(UnsupportedCaller, "no caller functions"):
+                    SemanticCallerTests.setUpClass()
 
 
 class SemanticCallerTests(unittest.TestCase):
