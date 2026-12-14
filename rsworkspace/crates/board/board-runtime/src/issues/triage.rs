@@ -6,6 +6,9 @@ use trogonai_proto::issues::{IssueBookEventCase, v1};
 
 use super::proto::IssueCodecError;
 
+#[cfg(feature = "test-support")]
+pub mod test_hook;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Intake {
     pub(crate) entry_id: String,
@@ -511,6 +514,8 @@ impl Store {
                 return Err(TriageError::RevisionConflict.into());
             }
             command.board = self.board_state(board).await?;
+            #[cfg(feature = "test-support")]
+            test_hook::checkpoint().await;
             let committed = if matches!(command.action, TriageAction::Duplicate { .. }) {
                 let family = self.issue_ledgers_last().await?;
                 self.commit_in_family(board, &command, &actor, family).await
