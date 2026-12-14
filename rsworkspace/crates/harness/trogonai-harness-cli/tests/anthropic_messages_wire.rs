@@ -617,9 +617,16 @@ fn a_model_nothing_describes_still_gets_cache_breakpoints() {
             body["system"].as_array().unwrap().last().unwrap()["cache_control"],
             cached
         );
-        assert_eq!(
-            body["tools"].as_array().unwrap().last().unwrap()["cache_control"],
-            cached
+        // Deferred tools come after the breakpoint: the API refuses one on them.
+        let tools = body["tools"].as_array().unwrap();
+        let loaded = tools.iter().take_while(|tool| tool["defer_loading"] != true).count();
+        assert!(loaded > 0, "{tools:?}");
+        assert_eq!(tools[loaded - 1]["cache_control"], cached);
+        assert!(
+            tools[loaded..]
+                .iter()
+                .all(|tool| tool["defer_loading"] == true && tool.get("cache_control").is_none()),
+            "{tools:?}"
         );
     }
 }
