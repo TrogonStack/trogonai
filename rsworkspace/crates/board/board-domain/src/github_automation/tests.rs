@@ -413,3 +413,34 @@ fn replay_of_another_closing_pull_preserves_a_manual_reopen() {
     .unwrap();
     assert_eq!(state.operations.len(), 1, "replay planned a second issue closure");
 }
+
+#[test]
+fn informational_merge_cannot_activate_another_links_satisfied_gate() {
+    let mut merged = observation(AutomationTransition::Merged);
+    merged.merged = true;
+    merged.state = "closed".into();
+    merged.merge_commit_sha = Some("merged".into());
+    let mut informational = link();
+    informational.role = IssueLinkRole::Informational;
+    informational.pull_number = PullRequestNumber::new(8).unwrap();
+    let mut facts = context(write_access());
+    facts.maintainer_access.insert(informational.key(), true);
+    let state = observed_state()
+        .evolve(&GitHubAutomationEvent::PullRequestObserved(PullRequestFacts::from(
+            &merged,
+        )))
+        .unwrap()
+        .evolve(&GitHubAutomationEvent::LinkSaved(informational.clone()))
+        .unwrap();
+
+    merged.number = informational.pull_number;
+    let (state, _) = run(
+        &state,
+        AutomationIntent::ObservePullRequest {
+            observation: merged,
+            context: facts,
+        },
+    )
+    .unwrap();
+    assert!(state.operations.is_empty(), "an informational merge planned a closure");
+}
