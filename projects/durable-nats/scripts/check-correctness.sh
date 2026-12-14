@@ -38,7 +38,7 @@ case "${1:-}" in
     broker)
         docker info >/dev/null || { echo 'UNEXECUTED: broker checks require Docker' >&2; exit 1; }
         run_tests --test simulation_test drift_ -- --ignored --test-threads=1 --nocapture
-        run_tests --test clock_sync_test --test connect_write_nats_read \
+        run_tests --test debug_test --test clock_sync_test --test connect_write_nats_read \
             --test terminal_outcome_race_test --test fault_intersection_test \
             -- --ignored --test-threads=1
         ;;
