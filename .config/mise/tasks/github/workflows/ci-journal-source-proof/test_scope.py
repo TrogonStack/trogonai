@@ -32,12 +32,15 @@ class JournalScopeTests(unittest.TestCase):
             "rsworkspace/crates/decider/trogon-decider-runtime/src/stream/recover_append.rs",
             "rsworkspace/crates/platform/trogon-nats/src/lib.rs",
             "rsworkspace/Cargo.lock",
+            "proto/trogonai/scheduler/schedules/v1/schedule_resumed.proto",
             "projects/scheduler-journal-proof/Properties.lean",
             "projects/scheduler-proof/setup.py",
             ".config/mise/tasks/verification/journal-source-proof",
             ".config/mise/config.toml",
             ".github/workflows/ci-bazel.yml",
             ".github/workflows/ci-journal-source-proof.yml",
+            ".github/workflows/ci-other.yml",
+            "mise.lock",
         ):
             with self.subTest(path=path):
                 self.assertTrue(self.scope.needs_proof([path]))
