@@ -17,6 +17,7 @@ fn pause_job_command(id: &str) -> PauseSchedule {
 
 fn create_schedule(id: &str, status: ScheduleEventStatus) -> crate::CreateSchedule {
     crate::CreateSchedule {
+        catchup_window: None,
         id: schedule_id(id),
         status,
         schedule: DomainSchedule::every(std::time::Duration::from_secs(30)).unwrap(),

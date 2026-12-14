@@ -25,6 +25,7 @@ fn base_schedule(id: &str) -> Schedule {
         completed: false,
         next_occurrence_at: None,
         last_occurrence_at: None,
+        catchup_window: None,
         schedule: ScheduleEventSchedule::Every {
             every: std::time::Duration::from_secs(30),
         },
@@ -47,6 +48,7 @@ fn base_schedule(id: &str) -> Schedule {
 
 fn command_base_schedule(id: &str) -> CreateSchedule {
     CreateSchedule {
+        catchup_window: None,
         id: command_schedule_id(id),
         status: command_domain::ScheduleEventStatus::Scheduled,
         schedule: command_domain::Schedule::every(std::time::Duration::from_secs(30)).unwrap(),
@@ -382,6 +384,7 @@ async fn append_projects_full_lifecycle_and_reads_stream() {
             ),
             lifecycle_event(
                 v1::ScheduleOccurrenceRecorded {
+                    expired: None,
                     schedule_id: command_schedule_id(id).to_string(),
                     occurrence_sequence: Some(1),
                     occurrence_at: MessageField::none(),

@@ -33,7 +33,7 @@ const states: State[] = [
     tone: "gone",
     fires: false,
     actions: ["Remove"],
-    note: "A recurrence rule that has run out of occurrences. It cannot be resumed.",
+    note: "No occurrences remain. A completed schedule cannot be resumed.",
   },
   {
     name: "Removed",

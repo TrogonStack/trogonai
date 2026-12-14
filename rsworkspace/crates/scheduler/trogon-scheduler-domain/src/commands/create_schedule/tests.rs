@@ -14,6 +14,7 @@ fn schedule_id(id: &str) -> ScheduleId {
 
 fn create_schedule(id: &str) -> CreateSchedule {
     CreateSchedule {
+        catchup_window: None,
         id: schedule_id(id),
         status: ScheduleEventStatus::Scheduled,
         schedule: DomainSchedule::every(std::time::Duration::from_secs(30)).unwrap(),

@@ -40,6 +40,7 @@ fn schedule_projection(id: &str) -> projections_v1::ScheduleProjection {
     projections_v1::ScheduleProjection {
         schedule_id: fixture_schedule_id(id),
         schedule: MessageField::some(projections_v1::Schedule {
+            catchup_window: Default::default(),
             kind: Some(
                 projections_v1::schedule::Every {
                     every: MessageField::none(),
@@ -264,6 +265,7 @@ async fn replacing_schedule_variants_preserves_the_complete_projection() {
     });
     let definitions = [
         projections_v1::Schedule {
+            catchup_window: MessageField::some(Duration::from_secs_nanos(600, 42)),
             kind: Some(
                 projections_v1::schedule::At {
                     at: MessageField::some(timestamp(1_800_000_000)),
@@ -272,6 +274,7 @@ async fn replacing_schedule_variants_preserves_the_complete_projection() {
             ),
         },
         projections_v1::Schedule {
+            catchup_window: MessageField::some(Duration::default()),
             kind: Some(
                 projections_v1::schedule::Cron {
                     expr: "0 9 * * *".to_string(),
@@ -281,6 +284,7 @@ async fn replacing_schedule_variants_preserves_the_complete_projection() {
             ),
         },
         projections_v1::Schedule {
+            catchup_window: Default::default(),
             kind: Some(
                 projections_v1::schedule::RRule {
                     dtstart: MessageField::some(timestamp(1_800_000_000)),
@@ -293,6 +297,7 @@ async fn replacing_schedule_variants_preserves_the_complete_projection() {
             ),
         },
         projections_v1::Schedule {
+            catchup_window: Default::default(),
             kind: Some(
                 projections_v1::schedule::Every {
                     every: MessageField::some(Duration {
@@ -505,4 +510,42 @@ async fn connect_refuses_a_server_without_tls_unless_tls_is_disabled_explicitly(
     PostgresSchedulesProjection::connect(&disabled, PgPoolOptions::new().max_connections(1))
         .await
         .expect("an explicit sslmode=disable connects without TLS");
+}
+
+#[tokio::test]
+async fn postgres_queries_filter_schedules_by_owner() {
+    use trogon_decider_runtime::{CommandPrincipal, PrincipalId, PrincipalKind};
+    use trogon_scheduler::ScheduleOwner;
+
+    let (_container, store) = start().await;
+    let owner = |id| {
+        ScheduleOwner::from_principal(&CommandPrincipal::new(
+            PrincipalKind::Service,
+            PrincipalId::new(id).unwrap(),
+        ))
+    };
+    let (office, home) = (owner("office"), owner("home"));
+    for namespace in [office, home] {
+        let mut projection = schedule_projection("alpha");
+        projection.schedule_id = namespace.schedule_id(1).to_string();
+        store.upsert_projection(&projection).await.unwrap();
+    }
+    let get = |owner: ScheduleOwner| GetScheduleCommand::new(owner.schedule_id(1).into());
+    assert!(
+        projection_queries::get_schedule_for_owner(&store, office, get(home))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let own = projection_queries::get_schedule_for_owner(&store, office, get(office))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(own.id, office.schedule_id(1).to_string());
+    assert_eq!(
+        projection_queries::list_schedules_for_owner(&store, office)
+            .await
+            .unwrap(),
+        vec![own]
+    );
 }

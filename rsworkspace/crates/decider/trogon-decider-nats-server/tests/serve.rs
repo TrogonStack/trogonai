@@ -141,6 +141,7 @@ fn create_schedule_command(id: &str) -> Vec<u8> {
             kind: Some(v1::schedule_status::Scheduled {}.into()),
         }),
         schedule: buffa::MessageField::some(v1::Schedule {
+            catchup_window: Default::default(),
             kind: Some(
                 v1::schedule::Every {
                     every: buffa::MessageField::some(buffa_types::google::protobuf::Duration {

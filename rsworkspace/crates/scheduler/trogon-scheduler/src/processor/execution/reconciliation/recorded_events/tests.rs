@@ -122,6 +122,7 @@ fn created_event_missing_schedule_field_is_rejected() {
 #[test]
 fn schedule_at_missing_timestamp_is_rejected() {
     let schedule = v1::Schedule {
+        catchup_window: Default::default(),
         kind: Some(v1::schedule::Kind::At(Box::new(schedule::At {
             at: MessageField::none(),
         }))),
@@ -190,6 +191,7 @@ fn created_event_missing_message_field_is_rejected() {
 #[test]
 fn schedule_every_missing_duration_is_rejected() {
     let schedule = v1::Schedule {
+        catchup_window: Default::default(),
         kind: Some(v1::schedule::Kind::Every(Box::new(schedule::Every {
             every: MessageField::none(),
         }))),
@@ -204,6 +206,7 @@ fn schedule_every_missing_duration_is_rejected() {
 #[test]
 fn schedule_rrule_missing_dtstart_is_rejected() {
     let schedule = v1::Schedule {
+        catchup_window: Default::default(),
         kind: Some(v1::schedule::Kind::Rrule(Box::new(schedule::RRule {
             dtstart: MessageField::none(),
             rrule: "FREQ=DAILY;COUNT=1".to_string(),
@@ -424,6 +427,7 @@ fn occurrence_lifecycle_events_decode_into_schedule_changes() {
     let event = v1::ScheduleEvent {
         event: Some(
             v1::ScheduleOccurrenceRecorded {
+                expired: None,
                 schedule_id: crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c06")
                     .unwrap()
                     .to_string(),
@@ -439,6 +443,7 @@ fn occurrence_lifecycle_events_decode_into_schedule_changes() {
     assert!(matches!(
         change,
         ScheduleChange::OccurrenceRecorded {
+            expired: false,
             ref schedule_id,
             ref occurrence_sequence,
             occurrence_at: decoded_at,
