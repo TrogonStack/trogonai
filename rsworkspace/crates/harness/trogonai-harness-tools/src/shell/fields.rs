@@ -69,12 +69,12 @@ pub const fn contract_for(surface: ShellSurface, action: Action) -> FieldContrac
     match surface {
         ShellSurface::Session => match action {
             Action::Run => FieldContract {
-                allowed: &["action", "command", "cwd", "tty"],
+                allowed: &["action", "command", "cwd", "tty", "yield_time_ms"],
                 required: &["action", "command"],
                 conflicts: &[],
             },
             Action::Interact => FieldContract {
-                allowed: &["action", "session_id", "chars"],
+                allowed: &["action", "session_id", "chars", "yield_time_ms"],
                 required: &["action", "session_id"],
                 conflicts: &[],
             },
