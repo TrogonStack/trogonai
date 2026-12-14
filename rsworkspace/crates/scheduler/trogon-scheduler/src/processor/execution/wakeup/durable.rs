@@ -129,14 +129,23 @@ where
         if entry.prepared().command_id() != self.command_id || original.stream_id != schedule_id {
             return Err(WakeupJournalError::InvalidRecord.into());
         }
-        let recovered = recover_append(self.event_store, &original)
-            .await
-            .map_err(|source| match source {
-                error @ (AppendRecoveryError::Read(_) | AppendRecoveryError::Unconfirmed(_)) => {
-                    DurableWakeupError::Unresolved(Box::new(error))
-                }
-                other => DurableWakeupError::RequiresReview(Box::new(other)),
-            })?;
+        let recovered = if entry.confirmed().is_some() {
+            recover_append(&ReadOnlyConfirmed(self.event_store), &original)
+                .await
+                .map_err(|source| match source {
+                    error @ AppendRecoveryError::Read(_) => DurableWakeupError::Unresolved(Box::new(error)),
+                    other => DurableWakeupError::RequiresReview(Box::new(other)),
+                })?
+        } else {
+            recover_append(self.event_store, &original)
+                .await
+                .map_err(|source| match source {
+                    error @ (AppendRecoveryError::Read(_) | AppendRecoveryError::Unconfirmed(_)) => {
+                        DurableWakeupError::Unresolved(Box::new(error))
+                    }
+                    other => DurableWakeupError::RequiresReview(Box::new(other)),
+                })?
+        };
         if entry
             .confirmed()
             .is_some_and(|position| position != recovered.stream_position)
@@ -180,3 +189,19 @@ where
 
 #[cfg(test)]
 mod tests;
+
+struct ReadOnlyConfirmed<'a, E>(&'a E);
+
+impl<E: StreamRead<ScheduleId>> StreamRead<ScheduleId> for ReadOnlyConfirmed<'_, E> {
+    type Error = E::Error;
+    async fn read_stream(&self, request: ReadStreamRequest<'_, ScheduleId>) -> Result<ReadStreamResponse, Self::Error> {
+        self.0.read_stream(request).await
+    }
+}
+
+impl<E: StreamRead<ScheduleId>> StreamAppend<ScheduleId> for ReadOnlyConfirmed<'_, E> {
+    type Error = WakeupJournalError;
+    async fn append_stream(&self, _: AppendStreamRequest<'_, ScheduleId>) -> Result<AppendStreamResponse, Self::Error> {
+        Err(WakeupJournalError::InconsistentReceipt)
+    }
+}

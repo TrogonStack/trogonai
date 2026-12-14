@@ -3,8 +3,8 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use chrono::{DateTime, TimeZone, Utc};
 use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, CommandExecution, InMemoryStore, ReadStreamRequest, ReadStreamResponse,
-    ReadFrom, StreamAppendError, StreamPosition,
+    AppendStreamRequest, AppendStreamResponse, CommandExecution, InMemoryStore, ReadFrom, ReadStreamRequest,
+    ReadStreamResponse, StreamAppendError, StreamPosition,
 };
 use trogon_std::time::FixedEpochClock;
 use uuid::Uuid;
@@ -133,14 +133,31 @@ async fn journal_confirmed_receipt_never_creates_missing_evidence() {
     let subject = ScheduleSubject::rrule_wakeup(&id);
     let payload = RRuleWakeupPayload::new(id.clone(), at()).encode().unwrap();
     DurableRRuleWakeupProcessor::with_clock(original_store, journal.clone(), clock(7))
-        .process(subject.as_str(), &payload).await.unwrap();
+        .process(subject.as_str(), &payload)
+        .await
+        .unwrap();
     let (restored_store, _) = seed().await;
-    let before = restored_store.read_stream(ReadStreamRequest { stream_id: &id, from: ReadFrom::Beginning }).await.unwrap();
+    let before = restored_store
+        .read_stream(ReadStreamRequest {
+            stream_id: &id,
+            from: ReadFrom::Beginning,
+        })
+        .await
+        .unwrap();
     let result = DurableRRuleWakeupProcessor::with_clock(restored_store.clone(), journal, clock(99))
-        .process(subject.as_str(), &payload).await;
+        .process(subject.as_str(), &payload)
+        .await;
     assert!(matches!(result, Err(DurableWakeupError::RequiresReview(_))));
-    let after = restored_store.read_stream(ReadStreamRequest { stream_id: &id, from: ReadFrom::Beginning }).await.unwrap();
+    let after = restored_store
+        .read_stream(ReadStreamRequest {
+            stream_id: &id,
+            from: ReadFrom::Beginning,
+        })
+        .await
+        .unwrap();
     assert_eq!(after.current_position, before.current_position);
-    assert_eq!(after.events.iter().map(|event| &event.event).collect::<Vec<_>>(),
-               before.events.iter().map(|event| &event.event).collect::<Vec<_>>());
+    assert_eq!(
+        after.events.iter().map(|event| &event.event).collect::<Vec<_>>(),
+        before.events.iter().map(|event| &event.event).collect::<Vec<_>>()
+    );
 }
