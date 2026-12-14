@@ -4,4 +4,5 @@ workspace_crate(
     integration_tests = {
         "service": {"tags": ["requires-network"]},
     },
+    unit_test_tags = ["requires-network"],
 )
