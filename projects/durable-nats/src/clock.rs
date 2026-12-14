@@ -431,6 +431,10 @@ impl ServerClock {
     /// Records a probe of the server clock. The server stamped it somewhere
     /// between send and receive, so the midpoint is the local time it pairs with.
     pub fn observe_probe(&self, probe: ClockProbe) {
+        self.install_probe(probe, self.wake_count());
+    }
+
+    pub(crate) fn install_probe(&self, probe: ClockProbe, _started: WakeCount) {
         self.read().0.record_probe(probe);
     }
 
@@ -631,6 +635,29 @@ mod tests {
         )
         .await
         .expect("resync requested");
+    }
+
+    #[test]
+    fn suspension_during_probe_installation_invalidates_same_millisecond_samples() {
+        for intervening_read in [false, true] {
+            let local = ManualSources::new(1_000_000, 0);
+            let clock = local.clock();
+            let started = clock.wake_count();
+            let sample = probe_at(clock.monotonic_now().0, 1_000_000);
+            local.sleep(600_000);
+            if intervening_read {
+                assert_eq!(clock.deadline_now(), None);
+            }
+            clock.install_probe(sample, started);
+            assert_eq!(clock.deadline_now(), None);
+            assert_eq!(
+                clock.deadline_diagnostics().failure_cause,
+                Some(ClockFailure::Suspended)
+            );
+            assert_eq!(clock.now(), 1_600_000);
+            clock.install_probe(probe_at(0, 1_600_000), clock.wake_count());
+            assert_eq!(clock.deadline_now(), Some(1_600_000));
+        }
     }
 
     #[test]
