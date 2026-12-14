@@ -1,5 +1,6 @@
 """Project the supported journal compiler output, rejecting unsupported changes."""
 from source import RECORD, name
+from symbolic import Atom, Interpreter, Sequence, Value, show
 
 SCHEMA = {
     "PreparedWakeup": ["command_id", "schedule_id", "guard", "events"],
@@ -41,4 +42,20 @@ def check_schema(crate):
 
 
 def codec_projection(crate):
-    return {}
+    check_schema(crate)
+    interpreter = Interpreter(crate)
+    header = Value(0, "Tuple", (Atom("h.1"), Atom("h.2")))
+    event = interpreter.structure("trogon_decider_runtime::event::Event", {
+        "id": Atom("e.id"), "type": Atom("e.type"), "content": Atom("e.content"),
+        "headers": Sequence("e.headers", header),
+    })
+    stored_event, _ = interpreter.declaration(RECORD + "::StoredEvent")
+    candidates = [f for f in crate.functions if f and name(f) == RECORD + "::encode::call_mut"
+                  and interpreter.ty(f["signature"]["output"]).get("Adt", {}).get("id") == stored_event]
+    if len(candidates) != 1:
+        raise ValueError("Expected original encoded-event mapper")
+    function = candidates[0]
+    closure_ty = interpreter.ty(interpreter.ty(function["signature"]["inputs"][0])["Ref"][1])["Adt"]["id"]
+    result = interpreter.evaluate(function, Value(closure_ty, "encode"), Value(0, "Tuple", (event,)))
+    fields = crate.decls[result.adt]["kind"]["Struct"]
+    return {"encodeEvent": {field["name"]: show(value) for field, value in zip(fields, result.fields, strict=True)}}
