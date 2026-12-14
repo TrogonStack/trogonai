@@ -222,10 +222,12 @@ fn observe_review(
         .get(&key)
         .and_then(|reviews| reviews.get(&review.reviewer))
         .is_some_and(|current| {
-            current.submitted_at == review.submitted_at
-                && current.review_id == review.review_id
-                && current.state == review.state
-                && current.commit_id == review.commit_id
+            if current.review_id == review.review_id {
+                // Dismissal is terminal for a submitted review, even on redelivery.
+                current.state == ReviewState::Dismissed || review.state != ReviewState::Dismissed
+            } else {
+                (review.submitted_at, review.review_id) < (current.submitted_at, current.review_id)
+            }
         })
     {
         return Err(GitHubAutomationError::AlreadyApplied);
@@ -1169,7 +1171,11 @@ fn merge_gate(
         );
         return;
     }
-    if link.completion_operation_id.is_some() || link.manual_override {
+    let closing: Vec<_> = state.closing_links_for_issue(&link.issue_id).cloned().collect();
+    if closing
+        .iter()
+        .any(|other| other.completion_operation_id.is_some() || other.manual_override)
+    {
         planner.audit(
             state,
             link,
@@ -1187,8 +1193,7 @@ fn merge_gate(
         );
         return;
     }
-    let closing: Vec<_> = state.closing_links_for_issue(&link.issue_id).cloned().collect();
-    if closing.is_empty() {
+    if link.role != IssueLinkRole::Closing || closing.is_empty() {
         planner.audit(
             state,
             link,
