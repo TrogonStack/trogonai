@@ -102,18 +102,5 @@ export function inbox(request, openIssue) {
       try { await refresh(); }
       catch (error) { summary.textContent = error.message; }
     },
-    async refreshCount(credential, boardId) {
-      token = credential;
-      board = boardId;
-      const result = await request(
-        "/v1/boards/" + encodeURIComponent(boardId) + "/inbox",
-        credential,
-        "GET",
-      );
-      if (board !== boardId) return;
-      const unread = Number(result.unreadCount || 0);
-      badge.textContent = String(unread);
-      badge.hidden = unread === 0;
-    },
   };
 }

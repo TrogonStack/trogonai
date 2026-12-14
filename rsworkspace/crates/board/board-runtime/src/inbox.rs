@@ -19,23 +19,74 @@ use board_domain::{
     inbox::{
         AcknowledgeInbox, AdvanceInboxScan, DismissInbox, InboxError, InboxItem, InboxOwner, InboxReasonKind,
         InboxState, ObserveInbox, ReasonContext, RetractInboxReview, ReviewObservation, ScheduleInboxReminder,
-        SnoozeInbox, SurfaceInboxReminder, SuppressInboxReminder,
+        SnoozeInbox, SuppressInboxReminder, SurfaceInboxReminder,
     },
     thread::ThreadChangeCase,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use trogon_decider::{Decider, Decision, WritePrecondition};
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
 use trogonai_proto::board::inbox::v1;
 
 const SCAN_PAGE: usize = 256;
 
+/// Per-scan lookup cache. Read paths still re-check current visibility; this
+/// only avoids reloading the same issue and subscription for every feed event.
+#[derive(Default)]
+struct InboxSyncLookups {
+    readable_issues: HashSet<String>,
+    subscriptions: HashMap<String, Option<Cursor>>,
+}
+
+impl InboxSyncLookups {
+    async fn can_read_issue(&mut self, store: &Store, board: &str, caller: &Caller, id: &str) -> bool {
+        if self.readable_issues.contains(id) {
+            return true;
+        }
+        let readable = store.get_issue(board, caller, id).await.is_ok();
+        if readable {
+            self.readable_issues.insert(id.to_owned());
+        }
+        readable
+    }
+
+    async fn subscribed_after(
+        &mut self,
+        store: &Store,
+        board: &str,
+        caller: &Caller,
+        issue_id: &str,
+        sequence: u64,
+    ) -> bool {
+        let floor = if let Some(floor) = self.subscriptions.get(issue_id) {
+            floor.clone()
+        } else {
+            let floor = store.subscription_floor(board, caller, issue_id).await.ok().flatten();
+            self.subscriptions.insert(issue_id.to_owned(), floor.clone());
+            floor
+        };
+        floor
+            .and_then(|floor| floor.position(board).ok())
+            .is_some_and(|floor| sequence > floor)
+    }
+
+    fn clear(&mut self) {
+        self.readable_issues.clear();
+        self.subscriptions.clear();
+    }
+}
+
 struct ScopedInboxCommand<'a, C> {
     key: &'a str,
     command: &'a C,
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "runtime scopes each inbox command to its recipient stream before execution"
+)]
 impl<C> Decider for ScopedInboxCommand<'_, C>
 where
     C: Decider<State = InboxState, Event = v1::InboxEvent, DecideError = InboxError>,
@@ -158,12 +209,7 @@ impl Store {
 
     async fn run_inbox<C>(&self, board: &str, recipient: &InboxOwner, command: &C) -> Result<Result<(), InboxError>>
     where
-        C: Decider<
-                StreamId = str,
-                State = InboxState,
-                Event = v1::InboxEvent,
-                DecideError = InboxError,
-            > + Sync,
+        C: Decider<StreamId = str, State = InboxState, Event = v1::InboxEvent, DecideError = InboxError> + Sync,
     {
         let key = key_for(board, recipient)?;
         let store = self.inbox.store()?;
@@ -204,9 +250,16 @@ impl Store {
         let state = self.inbox_state(board, &recipient).await?;
         let mut after = state.cursor.map(Cursor);
         let now = current_time();
+        let mut lookups = InboxSyncLookups::default();
         loop {
             let scanned = Feed::new(self)
-                .scan_page(board, &caller.access, after.as_ref(), &EventFilter::default(), SCAN_PAGE)
+                .scan_page(
+                    board,
+                    &caller.access,
+                    after.as_ref(),
+                    &EventFilter::default(),
+                    SCAN_PAGE,
+                )
                 .await?;
             if scanned.is_empty() {
                 break;
@@ -215,7 +268,11 @@ impl Store {
             for record in &scanned {
                 next = Some(Cursor::at(board, record.position));
                 if let Some(event) = &record.visible {
-                    self.observe_feed_event(board, caller, &recipient, event, now).await?;
+                    if matches!(&event.event, FeedPayload::Board(_)) {
+                        lookups.clear();
+                    }
+                    self.observe_feed_event(board, caller, &recipient, event, now, &mut lookups)
+                        .await?;
                 }
             }
             if let Some(cursor) = &next {
@@ -238,35 +295,41 @@ impl Store {
         recipient: &InboxOwner,
         event: &crate::feed::FeedEvent,
         now: u64,
+        lookups: &mut InboxSyncLookups,
     ) -> Result<()> {
         let actor = event.actor.clone().unwrap_or_default();
         let cursor = event.cursor.0.clone();
         let (issue_id, facts, context, mention_origin, mentioned) = match &event.event {
             FeedPayload::Issue { id, facts, .. } => {
-                let issue = match self.get_issue(board, caller, id).await {
-                    Ok(issue) => issue,
-                    Err(_) => return Ok(()),
-                };
+                if !lookups.can_read_issue(self, board, caller, id).await {
+                    return Ok(());
+                }
                 let context = ReasonContext {
                     source_id: id.clone(),
                     actor: actor.clone(),
                     comment_id: None,
                     cursor: cursor.clone(),
-                    preview: preview(&issue.data.body),
+                    preview: preview(&facts.body),
                     occurred_at_ms: now,
                 };
-                (id.clone(), Some(facts.clone()), context, Some(format!("issue:{id}")), {
-                    let actor_id = recipient.actor.as_str();
-                    !facts.silent_mentions.iter().any(|id| id == actor_id)
-                        && (board_domain::thread::mentioned_handles(&facts.title).contains(actor_id)
-                            || board_domain::thread::mentioned_handles(&facts.body).contains(actor_id))
-                })
+                (
+                    id.clone(),
+                    Some(facts.as_ref().clone()),
+                    context,
+                    Some(format!("issue:{id}")),
+                    {
+                        let actor_id = recipient.actor.as_str();
+                        !facts.silent_mentions.iter().any(|id| id == actor_id)
+                            && (board_domain::thread::mentioned_handles(&facts.title).contains(actor_id)
+                                || board_domain::thread::mentioned_handles(&facts.body).contains(actor_id))
+                    },
+                )
             }
             FeedPayload::Thread(thread) => {
                 let issue_id = thread.thread_id.clone();
-                let Ok(issue) = self.get_issue(board, caller, &issue_id).await else {
+                if !lookups.can_read_issue(self, board, caller, &issue_id).await {
                     return Ok(());
-                };
+                }
                 let message = thread.message.as_option();
                 let message_id = message.map(|message| message.id.clone()).unwrap_or_default();
                 let text = message
@@ -289,19 +352,12 @@ impl Store {
                     && message
                         .and_then(|message| message.mentions.as_option())
                         .is_some_and(|mentions| mentions.values.iter().any(|id| id == &recipient.actor));
-                let _ = issue;
-                (
-                    issue_id,
-                    None,
-                    context,
-                    mention_change.then_some(message_id),
-                    mentioned,
-                )
+                (issue_id, None, context, mention_change.then_some(message_id), mentioned)
             }
             FeedPayload::Artifact { issue, .. } => {
-                let Ok(_) = self.get_issue(board, caller, issue).await else {
+                if !lookups.can_read_issue(self, board, caller, issue).await {
                     return Ok(());
-                };
+                }
                 (
                     issue.clone(),
                     None,
@@ -318,9 +374,9 @@ impl Store {
                 )
             }
             FeedPayload::IssueRelationship { thread, .. } | FeedPayload::DuplicateRelationship { thread, .. } => {
-                let Ok(_) = self.get_issue(board, caller, thread).await else {
+                if !lookups.can_read_issue(self, board, caller, thread).await {
                     return Ok(());
-                };
+                }
                 (
                     thread.clone(),
                     None,
@@ -339,10 +395,7 @@ impl Store {
             _ => return Ok(()),
         };
         let sequence = event.cursor.position(board)?;
-        let subscription = self.subscription(board, caller, &issue_id).await.ok().flatten();
-        let subscribed = subscription
-            .and_then(|floor| floor.position(board).ok())
-            .is_some_and(|floor| sequence > floor);
+        let subscribed = lookups.subscribed_after(self, board, caller, &issue_id, sequence).await;
         let assignees = facts.as_ref().map(|facts| facts.assignees.iter().cloned().collect());
         let review = facts.as_ref().and_then(|facts| {
             let work = facts.work.as_ref()?;
@@ -463,7 +516,14 @@ impl Store {
             right
                 .revision
                 .cmp(&left.revision)
-                .then_with(|| right.reasons.iter().map(|reason| reason.occurred_at_ms).max().cmp(&left.reasons.iter().map(|reason| reason.occurred_at_ms).max()))
+                .then_with(|| {
+                    right
+                        .reasons
+                        .iter()
+                        .map(|reason| reason.occurred_at_ms)
+                        .max()
+                        .cmp(&left.reasons.iter().map(|reason| reason.occurred_at_ms).max())
+                })
                 .then_with(|| left.issue_id.cmp(&right.issue_id))
         });
         if options.limit > 0 {
@@ -629,7 +689,10 @@ impl Store {
         if_revision: Option<u64>,
     ) -> Result<InboxState> {
         self.get_issue(board, caller, issue_id).await?;
-        ensure!(until_ms == 0 || until_ms > current_time(), crate::InvalidRequest("snooze time is past"));
+        ensure!(
+            until_ms == 0 || until_ms > current_time(),
+            crate::InvalidRequest("snooze time is past")
+        );
         let recipient = owner(caller);
         match self
             .run_inbox(

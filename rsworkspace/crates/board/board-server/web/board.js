@@ -261,7 +261,6 @@ async function connectBoard(board, token) {
   form.elements.token.value = "";
   $("#connect").hidden = true; $("#workspace").hidden = false;
   $("#attention").hidden = false; $("#inbox").hidden = false; $("#disconnect").hidden = false;
-  openInbox.refreshCount(session.token, session.board).catch(() => {});
 }
 const openDashboard = dashboard(request, async (board, issue, token) => {
   await connectBoard(board, token); await openIssue(issue);
