@@ -76,6 +76,7 @@ async function verify() {
     await require("./forms.cjs").exerciseForms(page);
     await require("./repository-views.cjs")(page);
     await require("./dashboard.cjs")(page);
+    await require("./inbox.cjs")(page);
     await require("./transfer.cjs")(page);
     await require("./hierarchy.cjs")(page);
     await require("./issue-status.cjs")(page);

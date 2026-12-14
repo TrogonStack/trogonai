@@ -9,6 +9,7 @@ pub mod emoji;
 pub mod filter;
 pub mod gateway_ingress;
 pub mod handle;
+pub mod inbox;
 pub mod issue;
 pub mod issue_book;
 pub mod issue_catalog;

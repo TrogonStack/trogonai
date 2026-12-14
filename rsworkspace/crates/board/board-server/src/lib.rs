@@ -213,6 +213,10 @@ impl Gateway {
                 axum::routing::get(async || ([("content-type", "text/javascript")], include_str!("../web/board.js"))),
             )
             .route(
+                "/inbox.js",
+                axum::routing::get(async || ([("content-type", "text/javascript")], include_str!("../web/inbox.js"))),
+            )
+            .route(
                 "/issue-metadata.js",
                 axum::routing::get(async || {
                     (

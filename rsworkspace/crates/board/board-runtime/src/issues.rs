@@ -542,7 +542,7 @@ pub(crate) struct Receipt {
 #[derive(Debug, Clone)]
 pub(crate) struct IssueEvent {
     pub(crate) status_change: Option<board_domain::issue_status::StatusChange>,
-    work: Option<Box<work::LinkedWork>>,
+    pub(crate) work: Option<Box<work::LinkedWork>>,
     approval: Option<Box<suggestions::SuggestionEvent>>,
     pub(crate) duplicate_change: Option<DuplicateChange>,
     uploads: Vec<board_domain::issue_form::Upload>,
