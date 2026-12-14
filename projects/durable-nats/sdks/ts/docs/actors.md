@@ -206,20 +206,36 @@ a sender may write into are the same number.
 ### Slot claiming with concurrent senders
 
 With one sender, `slot = n + 1` is enough. With several, first-write-wins settle
-gives you FIFO with no lock:
+gives you FIFO with no lock, and the settled slots double as the dedup record
+for `msgId`:
 
 ```ts
 const settled = await client.waits.resolve(id, body);
 const claimed = defaultCodec.decode(settled.value) as Inbound;
-if (claimed.msgId === body.msgId) return n;   // we won the slot
+if (claimed.msgId !== body.msgId) continue;                       // someone else's slot
+if (!samePayload(claimed, body)) throw new MessageIdConflictError(body.msgId);
+return n;                                                          // ours, new or earlier
 ```
 
 Two senders racing for slot `n` both create it (same promise) and both try to
 settle it; the second settle returns the existing value, the loser sees a
-`msgId` that is not its own and moves to `n + 1`. The sample rescans from slot 0
-on every send, which is fine for a demo and quadratic in production. Cache the
-cursor per sender and treat a mismatch as "advance", or keep the cursor in a
-promise of its own.
+`msgId` that is not its own and moves to `n + 1`.
+
+The scan reads settled slots instead of skipping them, which gives the sender
+its idempotency:
+
+- **Retry of the same `msgId` and payload** (for example after a lost reply)
+  finds its own earlier slot and returns that slot number. Nothing is delivered
+  twice.
+- **Same `msgId`, different payload** throws `MessageIdConflictError`. The first
+  payload stays in the slot; the caller has to choose a new id.
+
+The full `send` is in
+[docs/samples/agent-actor-mailbox.ts](samples/agent-actor-mailbox.ts). It
+rescans from slot 0 on every send, which is fine for a demo and quadratic in
+production. Cache the cursor per sender for new ids and treat a mismatch as
+"advance", but keep the full scan (or a receipt promise per `msgId`) for the
+retry path, because a retry has to find its earlier slot.
 
 ## Known gap: a message that lands mid-turn
 
