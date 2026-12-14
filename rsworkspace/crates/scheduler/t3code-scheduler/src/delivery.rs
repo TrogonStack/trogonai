@@ -37,9 +37,10 @@ pub(super) async fn provision(js: &jetstream::Context) -> Result<()> {
             && config.storage == stream::StorageType::File
             && config.retention == stream::RetentionPolicy::Limits
             && config.allow_message_ttl
+            && !config.no_ack
             && !config.sealed
             && config.subject_transform.is_none(),
-        "incompatible {DELIVERY_STREAM} stream: require file storage, limits retention, per-message TTL and {DELIVERY_FILTER}"
+        "incompatible {DELIVERY_STREAM} stream: require file storage, limits retention, per-message TTL, publish acknowledgements and {DELIVERY_FILTER}"
     );
     Ok(())
 }
