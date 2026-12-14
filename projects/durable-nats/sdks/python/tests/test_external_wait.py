@@ -29,7 +29,6 @@ from tests.test_child_suspend_e2e import (
     _SKIP_MSG,
     _wait_for_task_state,
 )
-from tests.live_harness import live_engine
 
 pytestmark = pytest.mark.asyncio
 

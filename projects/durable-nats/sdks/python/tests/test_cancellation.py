@@ -6,7 +6,6 @@ import asyncio
 import gc
 import json
 import re
-import time
 from pathlib import Path
 from typing import Any
 
@@ -60,7 +59,6 @@ from durable_nats_sdk.retry import DEFAULT_RETRY
 from durable_nats_sdk.waits import EXTERNAL_WAIT_TIMEOUT_AT, ExternalWaitId
 from durable_nats_sdk.wire import (
     VERSION,
-    DurablePromise,
     Envelope,
     Head,
     ResponseEnvelope,

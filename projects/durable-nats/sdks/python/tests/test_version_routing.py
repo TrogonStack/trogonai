@@ -18,7 +18,6 @@ from durable_nats_sdk.network import (
     UnknownReplyError,
     is_version_mismatch,
     worker_address,
-    worker_subject,
 )
 from durable_nats_sdk.worker import TaskDelivery, Worker, WorkerSubscription
 from durable_nats_sdk.wire import WorkerFunction

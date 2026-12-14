@@ -10,7 +10,7 @@ from durable_nats_sdk.context import Context
 from durable_nats_sdk.durable import _make_envelope, _promise_create
 from durable_nats_sdk.network import LazyNatsNetwork
 from durable_nats_sdk.replay import replay_pending
-from tests.live_harness import _E2E_ENABLED, _SKIP_MSG, live_engine
+from tests.live_harness import _E2E_ENABLED, _SKIP_MSG
 
 pytestmark = pytest.mark.asyncio
 

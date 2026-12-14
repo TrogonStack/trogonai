@@ -29,7 +29,6 @@ from durable_nats_sdk.errors import (
     InvalidResolutionError,
     ResolutionConflictError,
     UnsupportedCompensationVersionError,
-    UnsupportedEnvelope,
 )
 from durable_nats_sdk.events import HandlerFinished, HandlerOutcome
 from durable_nats_sdk.local_network import LocalNetwork

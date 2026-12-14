@@ -7,12 +7,11 @@ Uses LocalNetwork (no Docker required).
 from __future__ import annotations
 
 import asyncio
-import time
 
 import pytest
 
 from durable_nats_sdk.local_network import LocalNetwork
-from durable_nats_sdk.worker import _heartbeat_loop, _make_envelope
+from durable_nats_sdk.worker import _heartbeat_loop
 
 pytestmark = pytest.mark.asyncio
 
