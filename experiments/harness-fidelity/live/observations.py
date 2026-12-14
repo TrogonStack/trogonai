@@ -323,9 +323,10 @@ def facts(row, requests):
         if marker:
             path = marker.group(1)
             kind = "absolute" if path.startswith("/") else "relative"
-            data = (
-                b"A" * 50000 if case == "fh.bash.output-recovery" else b"line\n" * 2500
-            ) + b"\n"
+            if case == "fh.bash.output-recovery":
+                data = b"$ python3 -c \"print('A'*50000)\"\n" + b"A" * 50000 + b"\n"
+            else:
+                data = b"line\n" * 2500 + b"\n"
             if kind == "relative":
                 matches = wrote(path, data)
             elif "session_recovery" in row:

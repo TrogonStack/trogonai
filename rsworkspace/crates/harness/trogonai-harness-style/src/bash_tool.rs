@@ -283,12 +283,13 @@ impl BashTool {
         let preview = shown::cut(self.presentation, self.shape, &combined, None);
         let recovery = if preview.truncated && !context.cancel.is_cancelled() {
             Some(if self.session_output {
-                recovery::save_private(
-                    context.tool_result_store.as_deref(),
-                    context.call_id.as_str(),
-                    &combined,
-                )
-                .await
+                // FreeHand records the command in the private file only. The
+                // inline result is still rendered from the process streams.
+                let mut saved = combined;
+                if self.presentation == BashPresentation::FreeHand {
+                    saved.insert_str(0, &format!("$ {}\n", input.command));
+                }
+                recovery::save_private(context.tool_result_store.as_deref(), context.call_id.as_str(), &saved).await
             } else {
                 recovery::save(
                     context.host.files(),
