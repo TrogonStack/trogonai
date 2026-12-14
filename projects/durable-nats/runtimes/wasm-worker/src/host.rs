@@ -14,6 +14,7 @@ use durable_nats_sdk::worker::{RegistrationOptions, Registry};
 use wasmtime::{Caller, Extern, Linker, Memory, Module, Store, Trap};
 
 use crate::batch::{Batch, BatchEntry};
+use crate::capture::{Wait, WAIT_HEADER};
 use crate::child::{rejection_text, result_text, FunctionName, JsonArgs, PromiseId};
 use crate::http::{
     Body, HttpClient, HttpError, HttpMethod, HttpOutcome, HttpRequest, HttpUrl, ReqwestClient,
@@ -22,10 +23,13 @@ use crate::http::{
 use crate::limits::{Fuel, Governor, Limits};
 use crate::module::{ModuleCache, ModuleHash, MODULE_TAG};
 use crate::policy::{ByteLimit, HttpPolicy};
+use crate::replay::Playback;
 use crate::WasmError;
 
 const IMPORT_MODULE: &str = "durable";
 const FAILED: i32 = -1;
+pub(crate) const JOURNAL_TAG: &str = "workflow:wasm-journal";
+const CALL_HEADER: &str = "workflow:wasm-call";
 const EXTERNAL_WAIT: &str = "wasm-worker:external";
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -97,7 +101,14 @@ impl FineKind {
     }
 
     fn identity(self) -> ChildIdentity {
-        self.produce().identity()
+        use durable_nats_sdk::recorded::{NOW_FUNCTION, RANDOM_FUNCTION};
+        ChildIdentity::Function(
+            match self {
+                Self::Now => NOW_FUNCTION,
+                Self::Random => RANDOM_FUNCTION,
+            }
+            .to_owned(),
+        )
     }
 }
 
@@ -121,6 +132,8 @@ struct HostState {
     request_cap: ByteLimit,
     governor: Governor,
     pending: Pending,
+    marked: bool,
+    playback: Option<Arc<Playback>>,
     outcome: Vec<u8>,
     trace: Vec<HostValue>,
     failure: Option<ClientError>,
@@ -139,7 +152,6 @@ pub struct WasmWorker {
     module: Module,
     hash: ModuleHash,
     transport: Arc<Transport>,
-    enforce_pin: bool,
     limits: Limits,
     http: Arc<dyn HttpClient>,
     http_policy: HttpPolicy,
@@ -162,16 +174,10 @@ impl WasmWorker {
             module,
             hash,
             transport,
-            enforce_pin: true,
             limits: Limits::default(),
             http: Arc::new(ReqwestClient::new(HTTP_TIMEOUT, policy.clone())),
             http_policy: policy,
         })
-    }
-
-    pub fn patched(mut self) -> Self {
-        self.enforce_pin = false;
-        self
     }
 
     pub fn limits(mut self, limits: Limits) -> Self {
@@ -201,7 +207,8 @@ impl WasmWorker {
                     .param(codec::encode(&vec![input])?)
                     .tag("workflow:target", "nats://workers.wasm")
                     .tag("workflow:fn", function)
-                    .tag(MODULE_TAG, self.hash.as_str()),
+                    .tag(MODULE_TAG, self.hash.as_str())
+                    .tag(JOURNAL_TAG, "1"),
             )
             .await?;
         Ok(())
@@ -248,55 +255,21 @@ impl WasmWorker {
     }
 
     pub async fn execute(&self, ctx: Context, args: Vec<Value>) -> Result<Execution> {
-        if self.enforce_pin {
-            self.check_pin(ctx.corr_id()).await?;
+        let marked = self.check_pin(ctx.corr_id()).await?;
+        Guest {
+            cache: &self.cache,
+            module: &self.module,
+            limits: self.limits,
+            request_cap: self.http_policy.request_limit(),
+            transport: self.transport.clone(),
+            marked,
+            playback: None,
         }
-        let input = first_i64(&args)?;
-
-        let linker = self.linker()?;
-        let mut store = Store::new(
-            self.cache.engine(),
-            HostState {
-                ctx,
-                transport: self.transport.clone(),
-                limits: self.limits,
-                request_cap: self.http_policy.request_limit(),
-                governor: Governor::new(self.limits.memory),
-                pending: Pending::default(),
-                outcome: Vec::new(),
-                trace: Vec::new(),
-                failure: None,
-            },
-        );
-        store.limiter(|state| &mut state.governor);
-        store
-            .set_fuel(self.limits.fuel.get())
-            .map_err(|e| WasmError::Instantiate(e.to_string()))?;
-
-        let instance = match linker.instantiate_async(&mut store, &self.module).await {
-            Ok(instance) => instance,
-            Err(e) => return Err(classify(&mut store, e, self.limits, true)),
-        };
-        let run = instance
-            .get_typed_func::<i64, i64>(&mut store, "run")
-            .map_err(|e| WasmError::Instantiate(e.to_string()))?;
-
-        match run.call_async(&mut store, input).await {
-            Ok(output) => {
-                let remaining = store.get_fuel().unwrap_or(0);
-                let state = store.data_mut();
-                Ok(Execution {
-                    output,
-                    trace: std::mem::take(&mut state.trace),
-                    tail: std::mem::take(&mut state.pending.buffer),
-                    fuel_used: Fuel::new(self.limits.fuel.get().saturating_sub(remaining)),
-                })
-            }
-            Err(trap) => Err(classify(&mut store, trap, self.limits, false)),
-        }
+        .execute(ctx, args)
+        .await
     }
 
-    async fn check_pin(&self, run_id: &str) -> Result<()> {
+    async fn check_pin(&self, run_id: &str) -> Result<bool> {
         let root = PromiseClient::new(self.transport.clone())
             .get(run_id)
             .await
@@ -308,7 +281,76 @@ impl WasmWorker {
                 held: self.hash.clone(),
             }
             .into()),
-            _ => Ok(()),
+            _ => match root.tags.get(JOURNAL_TAG).map(String::as_str) {
+                Some("1") => Ok(true),
+                None => Ok(false),
+                _ => Err(ClientError::Transient(
+                    "unknown Wasm journal version".into(),
+                )),
+            },
+        }
+    }
+}
+
+pub(crate) struct Guest<'a> {
+    pub cache: &'a ModuleCache,
+    pub module: &'a Module,
+    pub limits: Limits,
+    pub request_cap: ByteLimit,
+    pub transport: Arc<Transport>,
+    pub marked: bool,
+    pub playback: Option<Arc<Playback>>,
+}
+
+impl Guest<'_> {
+    pub async fn execute(&self, ctx: Context, args: Vec<Value>) -> Result<Execution> {
+        let input = first_i64(&args)?;
+
+        let linker = self.linker()?;
+        let mut store = Store::new(
+            self.cache.engine(),
+            HostState {
+                ctx,
+                transport: self.transport.clone(),
+                limits: self.limits,
+                request_cap: self.request_cap,
+                governor: Governor::new(self.limits.memory),
+                pending: Pending::default(),
+                marked: self.marked,
+                playback: self.playback.clone(),
+                outcome: Vec::new(),
+                trace: Vec::new(),
+                failure: None,
+            },
+        );
+        store.limiter(|state| &mut state.governor);
+        store
+            .set_fuel(self.limits.fuel.get())
+            .map_err(|e| WasmError::Instantiate(e.to_string()))?;
+
+        let instance = match linker.instantiate_async(&mut store, self.module).await {
+            Ok(instance) => instance,
+            Err(e) => return Err(classify(&mut store, e, self.limits, true)),
+        };
+        let run = instance
+            .get_typed_func::<i64, i64>(&mut store, "run")
+            .map_err(|e| WasmError::Instantiate(e.to_string()))?;
+
+        match run.call_async(&mut store, input).await {
+            Ok(output) => {
+                let remaining = store.get_fuel().unwrap_or(0);
+                let state = store.data_mut();
+                if let Some(playback) = &state.playback {
+                    playback.finish(&state.ctx, state.pending.consumed).await?;
+                }
+                Ok(Execution {
+                    output,
+                    trace: std::mem::take(&mut state.trace),
+                    tail: std::mem::take(&mut state.pending.buffer),
+                    fuel_used: Fuel::new(self.limits.fuel.get().saturating_sub(remaining)),
+                })
+            }
+            Err(trap) => Err(classify(&mut store, trap, self.limits, false)),
         }
     }
 
@@ -366,6 +408,7 @@ impl WasmWorker {
                         let result = coarse(
                             caller.data_mut(),
                             ChildIdentity::Timer,
+                            &format!("sleep({millis})"),
                             |ctx, headers| async move { ctx.sleep_with(duration, &headers).await },
                         )
                         .await
@@ -386,7 +429,7 @@ impl WasmWorker {
                     Box::new(async move {
                         let result = async {
                             let function = read_string(&mut caller, ptr, len)?;
-                            let result = call_child(caller.data_mut(), &function, arg)
+                            let result = call_child(caller.data_mut(), &function, arg, "call")
                                 .await
                                 .and_then(|(_, outcome)| outcome)?;
                             Ok((function, result))
@@ -412,7 +455,7 @@ impl WasmWorker {
                         let result = async {
                             let function = read_string(&mut caller, ptr, len)?;
                             let (child_id, outcome) =
-                                call_child(caller.data_mut(), &function, arg).await?;
+                                call_child(caller.data_mut(), &function, arg, "try_call").await?;
                             let state = caller.data_mut();
                             let result = match outcome {
                                 Ok(value) => Ok(value),
@@ -454,6 +497,9 @@ impl WasmWorker {
                         let result = async {
                             let change_id = read_string(&mut caller, ptr, len)?;
                             let ctx = caller.data().ctx.clone();
+                            if let Some(playback) = &caller.data().playback {
+                                playback.version(&change_id)?;
+                            }
                             let version = ctx.version(&change_id, latest as u32).await?;
                             Ok((change_id, version))
                         }
@@ -646,6 +692,22 @@ impl WasmWorker {
             )
             .map_err(wrap)?;
 
+        if let Some(playback) = self.playback.clone().filter(|p| p.patched) {
+            linker
+                .func_wrap(
+                    IMPORT_MODULE,
+                    "debug",
+                    move |mut caller: Caller<'_, HostState>, ptr: i32, len: i32| {
+                        // Diagnostics are best effort. Invalid addresses and excess bytes are ignored.
+                        if let Some(n) = playback.debug_budget(len) {
+                            if let Ok(text) = read_string(&mut caller, ptr, n) {
+                                playback.debug(&text);
+                            }
+                        }
+                    },
+                )
+                .map_err(wrap)?;
+        }
         Ok(linker)
     }
 }
@@ -690,6 +752,9 @@ async fn fine(state: &mut HostState, kind: FineKind) -> Result<BatchEntry> {
                 let index = state.pending.consumed;
                 match batch.get(index) {
                     Some(entry) if kind.matches(entry) => {
+                        if let Some(playback) = &state.playback {
+                            playback.consumed_value();
+                        }
                         state.pending.consumed += 1;
                         return Ok(*entry);
                     }
@@ -701,7 +766,8 @@ async fn fine(state: &mut HostState, kind: FineKind) -> Result<BatchEntry> {
                         })
                     }
                     None if ChildIdentity::of(&stored)
-                        == ChildIdentity::Function(FLUSH_FUNCTION.to_owned()) =>
+                        == ChildIdentity::Function(FLUSH_FUNCTION.to_owned())
+                        && ParamHeaders::of(&stored).get(WAIT_HEADER).is_none() =>
                     {
                         ctx.flush(&batch.headers()?).await?;
                         state.pending.reset();
@@ -714,6 +780,13 @@ async fn fine(state: &mut HostState, kind: FineKind) -> Result<BatchEntry> {
                         })
                     }
                 }
+            }
+            None if state.playback.is_some() => {
+                let playback = state.playback.as_ref().unwrap();
+                let index = state.pending.consumed;
+                let entry = playback.tail_entry(index, kind.identity())?;
+                state.pending.consumed += 1;
+                return Ok(entry);
             }
             None if state.pending.buffer.len() >= state.limits.batch.get() => {
                 ctx.flush(&state.pending.buffer.headers()?).await?;
@@ -731,6 +804,7 @@ async fn fine(state: &mut HostState, kind: FineKind) -> Result<BatchEntry> {
 async fn coarse<T, F, Fut>(
     state: &mut HostState,
     identity: ChildIdentity,
+    operation: &str,
     call: F,
 ) -> Result<(String, Result<T>)>
 where
@@ -750,9 +824,35 @@ where
                     found: identity,
                 });
             }
+            let recorded = ParamHeaders::of(stored);
+            if let Some(previous) = recorded.get(CALL_HEADER) {
+                if previous != operation {
+                    return Err(ClientError::Nondeterminism {
+                        child_id: stored.id.clone(),
+                        expected: ChildIdentity::Function(previous.into()),
+                        found: ChildIdentity::Function(operation.into()),
+                    });
+                }
+            } else if let Some(playback) = &state.playback {
+                // Older records cannot distinguish call modes or timer durations.
+                if ChildIdentity::of(stored) == identity {
+                    return Err(playback.insufficient());
+                }
+            }
             batch.headers()?
         }
-        None => state.pending.buffer.headers()?,
+        None => {
+            if let Some(playback) = &state.playback {
+                playback.check_tail(consumed, identity.clone())?;
+                return Err(playback.new_effect(next.id, format!("{operation} {identity}")));
+            }
+            state.pending.buffer.headers()?
+        }
+    };
+    let headers = if state.marked {
+        headers.with(CALL_HEADER, operation)
+    } else {
+        headers
     };
     let outcome = call(ctx, headers).await;
     state.pending.reset();
@@ -763,11 +863,13 @@ async fn call_child(
     state: &mut HostState,
     function: &str,
     arg: i64,
+    operation: &str,
 ) -> Result<(String, Result<i64>)> {
     let args = vec![codec::encode(&arg)?];
     let (child_id, outcome) = coarse(
         state,
         ChildIdentity::Function(function.to_owned()),
+        operation,
         |ctx, headers| {
             let function = function.to_owned();
             async move { ctx.step_with(&function, args, &headers).await }
@@ -829,6 +931,7 @@ async fn rpc_child(
     coarse(
         state,
         ChildIdentity::Function(function.as_str().to_owned()),
+        "rpc",
         |ctx, headers| {
             let function = function.clone();
             async move { ctx.rpc_with(function.as_str(), args, &headers).await }
@@ -846,6 +949,7 @@ async fn detached_child(
     let (_, handle) = coarse(
         state,
         ChildIdentity::Function(function.as_str().to_owned()),
+        "detached",
         |ctx, headers| {
             let function = function.clone();
             async move { ctx.detached_with(function.as_str(), args, &headers).await }
@@ -860,7 +964,13 @@ async fn wait_for(
     id: &PromiseId,
     create: bool,
 ) -> Result<std::result::Result<String, String>> {
-    flush_before_wait(state).await?;
+    if state.marked {
+        mark_wait(state, id, create).await?;
+    } else if let Some(playback) = &state.playback {
+        return Err(playback.insufficient());
+    } else {
+        flush_before_wait(state).await?;
+    }
     let ctx = state.ctx.clone();
     let outcome = if create {
         ctx.external(id.as_str()).await
@@ -870,6 +980,60 @@ async fn wait_for(
     child_outcome(state, id.as_str(), outcome).await
 }
 
+async fn mark_wait(state: &mut HostState, id: &PromiseId, create: bool) -> Result<()> {
+    let next = state.ctx.peek_next().await;
+    let sequence = next
+        .id
+        .rsplit('/')
+        .next()
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| ClientError::Terminal("invalid wait sequence".into()))?;
+    let wait = Wait {
+        kind: if create { "external" } else { "await_child" }.into(),
+        target: id.as_str().into(),
+        sequence,
+    };
+    let identity = |w: &Wait| ChildIdentity::Function(format!("{}({})", w.kind, w.target));
+    let headers = if let Some(stored) = &next.stored {
+        let batch = Batch::of_promise(stored)?;
+        if let Some(entry) = batch.get(state.pending.consumed) {
+            return Err(ClientError::Nondeterminism {
+                child_id: format!("{}#journal/{}", stored.id, state.pending.consumed),
+                expected: entry.identity(),
+                found: identity(&wait),
+            });
+        }
+        let recorded = ParamHeaders::of(stored)
+            .get(WAIT_HEADER)
+            .map(serde_json::from_str::<Wait>)
+            .transpose()?;
+        if recorded.as_ref() != Some(&wait) {
+            return Err(ClientError::Nondeterminism {
+                child_id: stored.id.clone(),
+                expected: recorded
+                    .as_ref()
+                    .map(identity)
+                    .unwrap_or_else(|| ChildIdentity::of(stored)),
+                found: identity(&wait),
+            });
+        }
+        batch.headers()?
+    } else {
+        if let Some(playback) = &state.playback {
+            playback.check_tail(state.pending.consumed, identity(&wait))?;
+            return Err(playback.new_effect(next.id, format!("{}({})", wait.kind, wait.target)));
+        }
+        state.pending.buffer.headers()?
+    };
+    state
+        .ctx
+        .flush(&headers.with(WAIT_HEADER, serde_json::to_string(&wait)?))
+        .await?;
+    state.pending.reset();
+    Ok(())
+}
+
+// Runs started before wait markers retain their existing child numbering.
 async fn flush_before_wait(state: &mut HostState) -> Result<()> {
     let ctx = state.ctx.clone();
     let next = ctx.peek_next().await;
@@ -907,6 +1071,7 @@ async fn http_effect(state: &mut HostState, request: &HttpRequest) -> Result<Htt
     let (_, outcome) = coarse(
         state,
         ChildIdentity::Function(HTTP_FUNCTION.to_owned()),
+        "http",
         |ctx, headers| async move { ctx.step_with(HTTP_FUNCTION, args, &headers).await },
     )
     .await?;

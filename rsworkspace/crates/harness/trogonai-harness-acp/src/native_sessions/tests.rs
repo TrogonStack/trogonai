@@ -872,20 +872,15 @@ fn a_steer_is_saved_exactly_when_it_is_accepted() {
 
 #[test]
 fn a_refused_steer_leaves_the_turn_able_to_save() {
-    let armed = Arc::new(AtomicBool::new(false));
+    let dir = empty_home_dir();
     let sink = Collected::default();
-    let mut state = initialized_state(sink.clone(), Some(home()));
+    let mut state = initialized_state(sink.clone(), Some(home_over(dir.clone())));
     let host = Rc::get_mut(&mut state.host).expect("a unique host for this test");
     host.entropy = fixture::distinct_entropy();
-    host.log_options.crash_points = Arc::new(StopWhileArmed {
-        point: Boundary::AfterEventSync,
-        armed: Arc::clone(&armed),
-        once: true,
-    });
     block_on(backend().new_session(&mut state, &request(1, "session/new", json!({}))))
         .expect("the answer reaches the client");
     commit_on_active_log(&state, crashed_turn("hello"));
-    armed.store(true, Ordering::SeqCst);
+    dir.faults().fail_file_sync_at(1);
 
     let active = state.active_session.as_ref().expect("an active session");
     let refused = block_on(crate::prompt::recovery_checkpoint::keep_steer(

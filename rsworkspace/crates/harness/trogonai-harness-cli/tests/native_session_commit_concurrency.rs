@@ -24,16 +24,16 @@ use trogonai_harness_host_native::open_private_dir;
 use trogonai_harness_session::durable_state::{DurableSessionPreferences, DurableSessionState};
 use trogonai_harness_session::event_log::{Event, HistoryTurnCommitted};
 use trogonai_harness_session::latest_pointer::{read_latest_pointer, read_pending_latest_session_id};
-use trogonai_harness_session::latest_publish::HeldCommitWait;
+use trogonai_harness_session::latest_publish::{HeldCommitWait, latest_cache_lifecycle};
 use trogonai_harness_session::layout::WorkspaceRoot;
 use trogonai_harness_session::log::{FailedTailDisposition, Options};
 use trogonai_harness_session::log_markers::{EVENTS_FILE, OpenMode};
 use trogonai_harness_session::migration::MigrationSettings;
 use trogonai_harness_session::root::SessionsRoot;
-use trogonai_harness_session::start::start_writable_session;
 use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_session::store_types::ResumeOptions;
 use trogonai_harness_session::summary_index::{SessionIndex, read_index, write_index};
+use trogonai_harness_session::summary_scan::initial_index_effect;
 use trogonai_harness_session::writable::{SessionHost, WritableSession};
 use trogonai_harness_types::{HistoryTurn, InterruptedHistoryTurn, ModelId, SessionId, UnixMillis, UserTurn};
 
@@ -171,11 +171,13 @@ fn native_publication_worker() {
         UnixMillis::new(1),
         DurableSessionPreferences::new(ModelId::new("rust/fixture1").unwrap()),
     );
-    let mut session = block_on(start_writable_session(
-        &store,
+    // Root sessions start in the conversation format now; this worker drives
+    // the event-log format, whose commits carry the latest pointer along.
+    let lifecycle = latest_cache_lifecycle(&store, initial_index_effect(&state), host.wait()).unwrap();
+    let mut session = block_on(store.root().start_writable_session_with_lifecycle(
         state,
         &Options::default(),
-        host.wait(),
+        Some(Box::new(lifecycle)),
         &host.host(),
     ))
     .unwrap();

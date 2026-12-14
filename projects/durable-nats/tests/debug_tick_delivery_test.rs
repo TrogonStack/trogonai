@@ -83,7 +83,11 @@ async fn same_origin_tick_keeps_old_notifications_and_new_worker_dispatches_in_o
         .await?
         .unwrap();
     assert_eq!(
-        stored.promises[&format!("run-{fired_at}")].created_at,
+        stored
+            .promises
+            .get(&format!("run-{fired_at}"))
+            .expect("an earlier notification must not block a scheduled run")
+            .created_at,
         fired_at
     );
     let kinds: Vec<String> = stored
@@ -100,5 +104,26 @@ async fn same_origin_tick_keeps_old_notifications_and_new_worker_dispatches_in_o
     assert_eq!(stored.messages[0].address, "nats://Listener.MixedCase");
     assert_eq!(stored.messages[1].address, "nats://Worker.MixedCase");
     assert!(stored.messages.iter().all(|message| !message.confirm));
+    let next = fired_at + 60_000;
+    let deadline = next + 600_000;
+    let response =
+        durable_nats::debug::handle_debug_tick(&kv, &head(), &DebugTickData { time: deadline })
+            .await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&response)?["head"]["status"],
+        200
+    );
+    let (stored, _) = durable_nats::store::load_state_direct(&kv, "tick-origin")
+        .await?
+        .unwrap();
+    let id = format!("run-{next}");
+    let expired = &stored.promises[&id];
+    assert_eq!(expired.created_at, next);
+    assert_eq!(expired.settled_at, Some(deadline));
+    assert_eq!(stored.tasks[&id].state, "fulfilled");
+    assert!(stored
+        .messages
+        .iter()
+        .all(|m| m.key != format!("execute:{id}")));
     Ok(())
 }

@@ -21,6 +21,9 @@ pub(crate) const DELETE_NAMED_TIMEOUT: Duration = Duration::from_secs(20);
 pub(crate) const DETACHED_START_TIMEOUT: Duration = Duration::from_secs(40);
 pub(crate) const FILE_TRANSFER_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const FILE_OP_TIMEOUT: Duration = Duration::from_secs(60);
+/// About how long [`SandboxClient::lease`](crate::SandboxClient::lease) waits before asking again when another
+/// request's lease still holds the requested name while it is provisioned.
+pub(crate) const NAME_CONFLICT_RETRY_MS: u64 = 1_000;
 /// The reply deadline for lease verbs that only update broker state.
 pub(crate) const QUICK_VERB_TIMEOUT: Duration = Duration::from_secs(2);
 /// The reply deadline for lease verbs that cover a worker freezing or thawing a sandbox.

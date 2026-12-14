@@ -35,9 +35,10 @@ run_gate() {
 
 # shellcheck disable=SC2329 # Invoked by run_gate.
 typescript_suite() {
-    pnpm test --maxWorkers=2 &&
+    # The mailbox sample imports the SDK by package name from dist.
+    pnpm run build &&
+        pnpm test --maxWorkers=2 &&
         pnpm run typecheck &&
-        pnpm run build &&
         pnpm run typecheck:samples &&
         pnpm run typecheck:fixtures
 }
@@ -49,10 +50,7 @@ python_suite() {
 }
 
 run_gate "server format" server-format . cargo fmt --all -- --check
-run_gate "engine focused tests" engine-focused . cargo test --offline \
-    --test pipeline_fault_test --test task_state_machine_test \
-    --test handler_contract_test --test wire_format_test --test conformance_fixtures_test \
-    --test wire_vectors_test --test wire_transport_vectors_test
+run_gate "engine focused tests" engine-focused . ./scripts/check-correctness.sh offline
 run_gate "Rust SDK focused tests" rust-sdk-focused sdks/rust/durable-nats-sdk \
     cargo test --offline --lib --test connect_request_deadline_test \
     --test handle_deadline_test --test local_backend_test --test replay_safety_test --test wire_test --test wire_vectors_test

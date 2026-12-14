@@ -120,7 +120,7 @@ pub fn spawn_dispatcher<P, U, S, E, M>(
 ) -> (DispatcherHandle<M>, JoinHandle<()>, mpsc::Receiver<DispatchReport>)
 where
     P: JetStreamPublisher,
-    U: JetStreamSubjectPurger,
+    U: JetStreamSubjectPurger + super::super::execution_schedules::LatestPayload,
     S: JetStreamKvEntry + JetStreamKvGet + JetStreamKvCreate + JetStreamKeyValueUpdate + JetStreamKvKeys,
     E: trogon_decider_runtime::StreamRead<ScheduleId>
         + trogon_decider_runtime::StreamAppend<ScheduleId>
@@ -159,7 +159,7 @@ async fn run<P, U, S, E, M>(
     active_lanes: Arc<AtomicUsize>,
 ) where
     P: JetStreamPublisher,
-    U: JetStreamSubjectPurger,
+    U: JetStreamSubjectPurger + super::super::execution_schedules::LatestPayload,
     S: JetStreamKvEntry + JetStreamKvGet + JetStreamKvCreate + JetStreamKeyValueUpdate + JetStreamKvKeys,
     E: trogon_decider_runtime::StreamRead<ScheduleId>
         + trogon_decider_runtime::StreamAppend<ScheduleId>
@@ -261,7 +261,7 @@ async fn process_one<P, U, S, E, M>(
 ) -> DispatchReport
 where
     P: JetStreamPublisher,
-    U: JetStreamSubjectPurger,
+    U: JetStreamSubjectPurger + super::super::execution_schedules::LatestPayload,
     S: JetStreamKvEntry + JetStreamKvGet + JetStreamKvCreate + JetStreamKeyValueUpdate + JetStreamKvKeys,
     E: trogon_decider_runtime::StreamRead<ScheduleId>
         + trogon_decider_runtime::StreamAppend<ScheduleId>
@@ -344,7 +344,7 @@ async fn poison_record<P, U, S, E, M>(
 ) -> DispatchReport
 where
     P: JetStreamPublisher,
-    U: JetStreamSubjectPurger,
+    U: JetStreamSubjectPurger + super::super::execution_schedules::LatestPayload,
     S: JetStreamKvEntry + JetStreamKvGet + JetStreamKvCreate + JetStreamKeyValueUpdate + JetStreamKvKeys,
     E: trogon_decider_runtime::StreamRead<ScheduleId>
         + trogon_decider_runtime::StreamAppend<ScheduleId>

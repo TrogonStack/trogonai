@@ -197,6 +197,45 @@ fn a_tool_result_frame_round_trips() {
 }
 
 #[test]
+fn a_tool_result_keeps_how_its_command_and_terminal_action_ended() {
+    let result = ConversationToolResult {
+        call_id: "call-shell".to_owned(),
+        tool_name: "shell".to_owned(),
+        status: PersistedToolStatus::Success,
+        artifact_ref: "sha256:abcdef".to_owned(),
+        tool_image_handle: None,
+        output_fragments: Vec::new(),
+        output_bytes: None,
+        stored_bytes: 8,
+        completeness: ArtifactCompleteness::Complete,
+        preview: None,
+        provider_native: false,
+        review_feedback: false,
+        created_at_ms: 0,
+        permission_feedback: Vec::new(),
+        committed_file_presentation: None,
+        command_replay_ref: None,
+        command_replay_bytes: None,
+        command_process_presentation: Some(CommandProcessOutcome::Exited { code: 37 }),
+        terminal_action_presentation: Some(TerminalActionPresentation::Returned(
+            trogonai_harness_types::TerminalReturnPresentation::Started,
+        )),
+    };
+    let encoded = encode_conversation_frame(&ConversationEnvelope {
+        compatibility_usage_totals: None,
+        schema_version: CONVERSATION_SCHEMA_VERSION,
+        seq: 1,
+        timestamp_ms: 1,
+        event: ConversationEvent::ToolResult(Box::new(result.clone())),
+    })
+    .expect("a frame");
+
+    let decoded = decode_conversation_envelope(&encoded).expect("a frame");
+
+    assert_eq!(decoded.event, ConversationEvent::ToolResult(Box::new(result)));
+}
+
+#[test]
 fn history_turn_projects_to_flat_conversation_events_with_artifact_references() {
     let images = vec![ToolImage {
         data: "image bytes".to_owned(),

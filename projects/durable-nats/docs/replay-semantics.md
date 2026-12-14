@@ -76,6 +76,9 @@ The SDK never rejects or resolves a stored child because of a divergence.
 
 ## Interrupted effects
 
+See [Recover an interrupted payment](external-effect-recovery.md) for retry
+settings in all four SDKs and how to handle an inconclusive provider lookup.
+
 A function is idempotent by default, which keeps today's behavior: an interrupted attempt is simply run again. A function registered as not idempotent declares that running it twice is unsafe. For such a function, an attempt that started but left no recorded outcome is reported to the caller as an interrupted error instead of being run again.
 
 Interrupted is a rejection whose value carries the header `workflow:error` equal to `interrupted`. Every SDK maps a rejected child with that header to a distinct interrupted error type that includes the child ID, so workflow code can tell "the effect failed" apart from "the effect may or may not have happened".

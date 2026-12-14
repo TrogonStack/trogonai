@@ -38,9 +38,7 @@ from durable_nats_sdk.network import (
 from durable_nats_sdk.replay import replay
 from durable_nats_sdk.report import CallKind, NewEffect
 from durable_nats_sdk.signals import (
-    SignalBindOptions,
     SignalClient,
-    SignalReceiveOptions,
     Signals,
 )
 from durable_nats_sdk.worker import Worker

@@ -1,8 +1,11 @@
+use trogonai_harness_agent::runtime_config::{HistoryStrategy, StepPacing};
 use trogonai_harness_config::prompt::{PromptPolicy, PromptScope};
 use trogonai_harness_contracts::provider::ToolChoice;
+use trogonai_harness_host::memory::OfflineTransport;
 
 use super::*;
-use crate::fixture::{Collected, active_session, server_state_writing};
+use crate::fixture::{Collected, active_session, launch_config_over, server_host, server_state_writing};
+use crate::server::ServerState;
 
 fn handles() -> PromptHandles<trogonai_harness_host::memory::OfflineTransport> {
     let mut state = server_state_writing(Collected::default());
@@ -225,6 +228,41 @@ fn a_turn_runs_under_its_models_own_prompt_parts() {
 
     assert_eq!("this model's prompt", config.preamble.system_prompt);
     assert_eq!("this model's guidance", config.preamble.turn_guidance);
+    assert_ne!(
+        config.preamble.definition,
+        Some(handles.cfg.prompt_policy.shared().digest())
+    );
+}
+
+#[test]
+fn a_turn_paces_its_steps_and_keeps_its_history_as_it_was_launched() {
+    let defaults = build_agent_config(&handles(), sections(), None);
+    assert_eq!(StepPacing::Announced, defaults.steps.pacing);
+    assert_eq!(HistoryStrategy::Shed, defaults.history);
+
+    let launch = launch_config_over(OfflineTransport)
+        .with_step_pacing(StepPacing::Silent)
+        .with_history_strategy(HistoryStrategy::ReserveTokens(16_384));
+    let mut state = ServerState::new(launch, Box::new(Collected::default()), server_host());
+    state.active_session = Some(active_session());
+    let handles = state.prompt_handles().expect("a session to run in");
+
+    let config = build_agent_config(&handles, sections(), None);
+
+    assert_eq!(StepPacing::Silent, config.steps.pacing);
+    assert_eq!(HistoryStrategy::ReserveTokens(16_384), config.history);
+}
+
+#[test]
+fn a_prompt_policy_given_to_the_session_replaces_the_launch_policy() {
+    let handles = handles();
+    *handles.session.prompt_policy.borrow_mut() =
+        Some(PromptPolicy::new("the embedding host's prompt").with_turn_guidance("its own guidance"));
+
+    let config = build_agent_config(&handles, sections(), None);
+
+    assert_eq!("the embedding host's prompt", config.preamble.system_prompt);
+    assert_eq!("its own guidance", config.preamble.turn_guidance);
     assert_ne!(
         config.preamble.definition,
         Some(handles.cfg.prompt_policy.shared().digest())

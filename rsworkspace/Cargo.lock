@@ -13097,27 +13097,52 @@ dependencies = [
 name = "trogon-provider-gateway"
 version = "0.0.1"
 dependencies = [
+ "async-nats",
  "axum",
+ "buffa",
  "clap",
  "futures-util",
  "h2",
+ "hex",
  "http-body",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "nkeys",
  "opentelemetry",
  "opentelemetry_sdk",
  "pin-project-lite",
+ "rcgen",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
+ "tokio-util",
  "toml",
  "tower",
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
+ "trogon-credential-aggregate",
+ "trogon-credential-domain",
+ "trogon-decider",
+ "trogon-decider-nats",
+ "trogon-decider-runtime",
+ "trogon-nats",
+ "trogon-proto-preflight",
+ "trogon-secret-store",
+ "trogon-secrets-client",
+ "trogon-secrets-service",
  "trogon-semconv",
  "trogon-std",
  "trogon-telemetry",
+ "trogonai-proto",
+ "url",
+ "uuid",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -14900,12 +14925,14 @@ dependencies = [
  "chrono-tz",
  "cron",
  "futures",
+ "hex",
  "opentelemetry",
  "opentelemetry_sdk",
  "proptest",
  "rrule",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "sqlx",
  "testcontainers-modules",
  "thiserror 2.0.21",
@@ -14915,6 +14942,7 @@ dependencies = [
  "tracing-opentelemetry",
  "trogon-decider",
  "trogon-decider-nats",
+ "trogon-decider-nats-server",
  "trogon-decider-runtime",
  "trogon-nats",
  "trogon-scheduler-domain",
@@ -15501,6 +15529,7 @@ dependencies = [
  "trogonai-harness-usage",
  "trogonai-harness-usage-ledger",
  "trogonai-harness-workspace",
+ "wasmtime 51.0.1",
  "zeroize",
 ]
 
@@ -15695,6 +15724,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogonai-harness-freehand"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "futures-executor",
+ "futures-util",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "trogonai-harness-acp",
+ "trogonai-harness-agent",
+ "trogonai-harness-cli",
+ "trogonai-harness-config",
+ "trogonai-harness-contracts",
+ "trogonai-harness-gateway",
+ "trogonai-harness-host",
+ "trogonai-harness-host-native",
+ "trogonai-harness-session",
+ "trogonai-harness-style",
+ "trogonai-harness-types",
+]
+
+[[package]]
 name = "trogonai-harness-gateway"
 version = "0.0.1"
 dependencies = [
@@ -15812,6 +15864,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "trogon-std",
  "trogonai-harness-agent-definition",
  "trogonai-harness-contracts",
@@ -15827,6 +15880,7 @@ dependencies = [
  "wasmtime 51.0.1",
  "wasmtime-wasi",
  "wasmtime-wasi-http",
+ "wat",
  "webpki-root-certs",
  "x509-parser",
 ]
@@ -16021,6 +16075,29 @@ dependencies = [
  "trogonai-harness-tooling",
  "trogonai-harness-types",
  "trogonai-harness-workspace",
+]
+
+[[package]]
+name = "trogonai-harness-pi"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "futures-executor",
+ "futures-util",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "trogonai-harness-acp",
+ "trogonai-harness-agent",
+ "trogonai-harness-cli",
+ "trogonai-harness-config",
+ "trogonai-harness-contracts",
+ "trogonai-harness-gateway",
+ "trogonai-harness-host",
+ "trogonai-harness-host-native",
+ "trogonai-harness-session",
+ "trogonai-harness-style",
+ "trogonai-harness-types",
 ]
 
 [[package]]
@@ -16229,6 +16306,28 @@ dependencies = [
  "trogonai-harness-host",
  "trogonai-harness-host-native",
  "trogonai-harness-text",
+ "trogonai-harness-tooling",
+ "trogonai-harness-types",
+]
+
+[[package]]
+name = "trogonai-harness-style"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "futures-executor",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "trogonai-harness-acp",
+ "trogonai-harness-agent",
+ "trogonai-harness-config",
+ "trogonai-harness-contracts",
+ "trogonai-harness-gateway",
+ "trogonai-harness-host",
+ "trogonai-harness-host-native",
+ "trogonai-harness-output",
+ "trogonai-harness-permissions",
  "trogonai-harness-tooling",
  "trogonai-harness-types",
 ]

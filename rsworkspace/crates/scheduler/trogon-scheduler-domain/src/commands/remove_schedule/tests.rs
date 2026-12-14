@@ -10,6 +10,7 @@ use crate::commands::domain::{
 
 fn create_schedule(id: &str) -> CreateSchedule {
     CreateSchedule {
+        catchup_window: None,
         id: ScheduleId::parse(id).unwrap(),
         status: ScheduleEventStatus::Scheduled,
         schedule: DomainSchedule::every(std::time::Duration::from_secs(30)).unwrap(),

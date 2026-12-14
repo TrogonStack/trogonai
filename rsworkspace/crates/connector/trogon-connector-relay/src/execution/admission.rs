@@ -45,6 +45,20 @@ pub enum AuthorizedUse {
 }
 
 impl AuthorizedUse {
+    pub(super) const fn granted_use(&self) -> Option<&GrantedUse> {
+        match self {
+            Self::Session(granted) => Some(granted),
+            Self::Workload(_) => None,
+        }
+    }
+
+    pub(super) const fn workload_use(&self) -> Option<&WorkloadUse> {
+        match self {
+            Self::Workload(workload) => Some(workload),
+            Self::Session(_) => None,
+        }
+    }
+
     #[must_use]
     pub fn grant_ref(&self) -> Option<&ConnectionGrantRef> {
         match self {
@@ -194,20 +208,14 @@ impl AdmittedInvocation {
         &self.acceptance
     }
 
-    #[allow(clippy::panic)]
-    pub const fn granted_use(&self) -> &GrantedUse {
-        match &self.authorized_use {
-            AuthorizedUse::Session(granted) => granted,
-            AuthorizedUse::Workload(_) => panic!("workload use has no Session GrantedUse"),
-        }
+    #[must_use]
+    pub const fn granted_use(&self) -> Option<&GrantedUse> {
+        self.authorized_use.granted_use()
     }
 
     #[must_use]
     pub const fn workload_use(&self) -> Option<&WorkloadUse> {
-        match &self.authorized_use {
-            AuthorizedUse::Workload(workload) => Some(workload),
-            AuthorizedUse::Session(_) => None,
-        }
+        self.authorized_use.workload_use()
     }
 
     #[must_use]

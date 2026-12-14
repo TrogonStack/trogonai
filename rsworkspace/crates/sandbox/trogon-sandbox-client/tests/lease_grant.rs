@@ -1,6 +1,7 @@
 use trogon_sandbox_contract::{
     CancelLeaseResponse, CapabilityNeed, CapabilityRequirements, ExtendLeaseTimeoutResponse, LeaseCreation, LeaseError,
-    LeaseResponse, NetworkPolicy, NetworkPolicyUpdateResponse, OperationId, SandboxTags, UpdateLeaseTagsResponse,
+    LeaseName, LeaseResponse, NetworkPolicy, NetworkPolicyUpdateResponse, OperationId, SandboxTags,
+    UpdateLeaseTagsResponse,
 };
 
 mod common;
@@ -76,6 +77,111 @@ async fn lease_reports_still_launching_when_its_timeout_runs_out() -> TestResult
         "{result:?}"
     );
     assert_eq!(log.all().len(), 1, "no second ask fits before the timeout");
+    Ok(())
+}
+
+fn name_conflict() -> Result<LeaseResponse, Box<dyn std::error::Error>> {
+    Ok(LeaseResponse::Denied(LeaseError::NameConflict {
+        name: LeaseName::new("board-task-thr-1")?,
+    }))
+}
+
+#[tokio::test]
+async fn lease_asks_again_while_another_requests_lease_holds_the_name() -> TestResult {
+    // A lost claim's lease holds the name while it is provisioned, then runs
+    // and is handed to the next request under that name.
+    let mut granted = sample_granted();
+    granted.created = LeaseCreation::Existing;
+    let bus = MockBus::scripted(vec![
+        Reply::json(&name_conflict()?)?,
+        Reply::json(&LeaseResponse::Granted(granted.clone()))?,
+    ]);
+    let log = bus.log();
+    let result = bus
+        .into_client()
+        .lease(&sample_request()?, Duration::from_secs(5))
+        .await;
+    assert_eq!(
+        result.map(|got| got.lease_id).map_err(|error| error.to_string()),
+        Ok(granted.lease_id)
+    );
+    let sent = log.all();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(
+        sent[0].payload, sent[1].payload,
+        "the retry repeats the same request, idempotency key included"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_name_still_held_when_the_timeout_runs_out_is_reported() -> TestResult {
+    let bus = MockBus::scripted(vec![Reply::json(&name_conflict()?)?]);
+    let log = bus.log();
+    let result = bus
+        .into_client()
+        .lease(&sample_request()?, Duration::from_millis(100))
+        .await;
+    assert!(
+        matches!(result, Err(ClientError::Denied(LeaseError::NameConflict { .. }))),
+        "{result:?}"
+    );
+    assert_eq!(log.all().len(), 1, "no second ask fits before the timeout");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_durable_create_reports_a_held_name_without_asking_again() -> TestResult {
+    // A durable create's operation keeps its NameConflict answer, so asking
+    // again under the same operation id would only replay it.
+    let bus = MockBus::scripted(vec![Reply::json(&name_conflict()?)?]);
+    let log = bus.log();
+    let result = bus
+        .into_client()
+        .lease_with_operation(
+            &sample_request()?,
+            Some(OperationId::new("create-1")?),
+            Duration::from_secs(5),
+        )
+        .await;
+    assert!(
+        matches!(result, Err(ClientError::Denied(LeaseError::NameConflict { .. }))),
+        "{result:?}"
+    );
+    assert_eq!(log.all().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn strict_lease_leaves_a_grant_it_waited_for_under_a_held_name() -> TestResult {
+    // The lease that held the name belongs to another request, so a strict
+    // request that gets it without the CPU limit refuses it but does not
+    // cancel it.
+    let mut request = sample_request()?;
+    request.required_capabilities = Some(CapabilityRequirements {
+        needs_cpu_time_limit: CapabilityNeed::Required,
+        ..Default::default()
+    });
+    let mut grant = sample_granted();
+    grant.created = LeaseCreation::Existing;
+    let bus = MockBus::scripted(vec![
+        Reply::json(&name_conflict()?)?,
+        Reply::json(&LeaseResponse::Granted(grant))?,
+    ]);
+    let log = bus.log();
+    let result = bus.into_client().lease(&request, Duration::from_secs(5)).await;
+    assert!(
+        matches!(
+            result,
+            Err(ClientError::Denied(LeaseError::NoWorkerSatisfiesCapabilities { .. }))
+        ),
+        "{result:?}"
+    );
+    assert!(
+        log.all()
+            .iter()
+            .all(|message| message.subject == "sandbox.lease.request")
+    );
     Ok(())
 }
 

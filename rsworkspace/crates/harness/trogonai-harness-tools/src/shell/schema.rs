@@ -65,7 +65,8 @@ fn properties() -> Vec<Property> {
     ]
 }
 
-/// What `shell_session` advertises: only what `shell` cannot do, with short text of its own.
+/// What `shell_session` advertises: what `shell` cannot do, plus the wait its calls use, with
+/// short text of its own.
 fn session_properties() -> Vec<Property> {
     vec![
         Property::new(
@@ -90,6 +91,9 @@ fn session_properties() -> Vec<Property> {
         .described(
             "interact: exact text to type. Enter is a newline, Ctrl-C is U+0003; backslash-n is two characters.",
         ),
+        // Left untyped, models send it as a string, which the decoder refuses (#2788).
+        at_most("yield_time_ms", u64::from(MAX_WAIT_CEILING_MS))
+            .described("run and interact: ms to wait for output before returning."),
     ]
 }
 

@@ -61,6 +61,13 @@ enum ChargeOutcome {
     Declined,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+enum ChargeLookup {
+    Committed,
+    ConfirmedAbsent,
+    Unknown,
+}
+
 #[derive(Default)]
 struct ProviderState {
     calls: Vec<String>,
@@ -69,6 +76,7 @@ struct ProviderState {
     charges: HashMap<String, ChargeOutcome>,
     receipts: HashMap<String, String>,
     releases: HashSet<String>,
+    confirmed_absent: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -129,11 +137,16 @@ impl BookingProvider {
         state.releases.insert(key.to_owned());
     }
 
-    fn reconcile(&self, key: &str) -> bool {
+    fn reconcile(&self, key: &str) -> ChargeLookup {
         let mut state = self.state.lock().unwrap();
         state.calls.push(format!("reconcile {key}"));
         state.events.push("reconcile".to_owned());
-        state.charges.get(key) == Some(&ChargeOutcome::Charged)
+        match state.charges.get(key) {
+            Some(ChargeOutcome::Charged) => ChargeLookup::Committed,
+            Some(ChargeOutcome::Declined) => ChargeLookup::ConfirmedAbsent,
+            None if state.confirmed_absent.contains(key) => ChargeLookup::ConfirmedAbsent,
+            None => ChargeLookup::Unknown,
+        }
     }
 
     fn record_charge(&self, key: &str) {
@@ -203,17 +216,26 @@ async fn booking_workflow(ctx: Context, args: Vec<Value>) -> Result<Value> {
             let reconcile = ReconcileRequest {
                 key: charge_key.clone(),
             };
-            let charged: bool = codec::decode(
+            let lookup: Option<ChargeLookup> = codec::decode(
                 &ctx.step("reconcile-charge", vec![codec::encode(&reconcile)?])
                     .await?,
-            )?
-            .unwrap_or(false);
-            if charged {
-                return codec::encode(&json!({
-                    "status": "booked",
-                    "seat": seat,
-                    "reconciled": true,
-                }));
+            )?;
+            match lookup {
+                Some(ChargeLookup::Committed) => {
+                    return codec::encode(&json!({
+                        "status": "booked",
+                        "seat": seat,
+                        "reconciled": true,
+                    }));
+                }
+                Some(ChargeLookup::Unknown) | None => {
+                    return codec::encode(&json!({
+                        "status": "payment_unknown",
+                        "seat": seat,
+                        "chargeKey": charge_key,
+                    }));
+                }
+                Some(ChargeLookup::ConfirmedAbsent) => {}
             }
             let release = ReleaseRequest {
                 key: release_key.clone(),
@@ -830,6 +852,12 @@ async fn interrupted_charge_reconciles_and_releases_an_unpaid_booking() {
     let harness = Harness::new();
     let run_id = "booking-interrupted-not-charged";
     let charge_key = format!("{run_id}/charge");
+    provider
+        .state
+        .lock()
+        .unwrap()
+        .confirmed_absent
+        .insert(charge_key.clone());
     harness
         .start(
             run_id,
@@ -858,6 +886,57 @@ async fn interrupted_charge_reconciles_and_releases_an_unpaid_booking() {
     );
     assert_eq!(provider.events(), vec!["reconcile", "release"]);
     assert!(harness.promise(&format!("{run_id}/3")).await.is_resolved());
+}
+
+#[tokio::test]
+async fn inconclusive_lookup_survives_replacement_without_release_or_recharge() {
+    let provider = Arc::new(BookingProvider::default());
+    let run_id = "booking-unknown";
+    let key = format!("{run_id}/charge");
+    let crash = AtomicBool::new(true);
+    let harness = Harness::over(flaky(move |kind, data| {
+        kind == "task.fulfill" && data["id"] == run_id && crash.swap(false, Ordering::SeqCst)
+    }));
+    harness
+        .start(
+            run_id,
+            "booking",
+            &BookingRequest {
+                seat: "12A".into(),
+                card: "4242".into(),
+            },
+        )
+        .await;
+    seed_interrupted_charge(&harness, run_id).await;
+    assert!(harness
+        .run(&booking_registry(provider.clone(), false), run_id)
+        .await
+        .is_err());
+    assert!(harness.promise(run_id).await.is_pending());
+    assert_eq!(provider.calls(), vec![format!("reconcile {key}")]);
+    let lookup = harness.promise(&format!("{run_id}/2")).await;
+    assert!(lookup.is_resolved());
+    assert_eq!(
+        codec::decode::<String>(&lookup.value).unwrap().as_deref(),
+        Some("Unknown")
+    );
+
+    // Later provider evidence needs a new lookup. Replay must reuse the old one.
+    provider.record_charge(&key);
+    harness.release_acquired(run_id).await;
+    harness
+        .run(&booking_registry(provider.clone(), false), run_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        harness.root_value(run_id).await,
+        json!({"status":"payment_unknown", "seat":"12A", "chargeKey":key})
+    );
+    assert_eq!(provider.calls(), vec![format!("reconcile {key}")]);
+    assert!(matches!(
+        harness.promises.get(&format!("{run_id}/3")).await,
+        Err(ClientError::ServerError { code: 404, .. })
+    ));
 }
 
 #[tokio::test]

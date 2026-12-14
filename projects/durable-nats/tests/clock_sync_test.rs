@@ -65,6 +65,16 @@ async fn startup_probe_syncs_a_server_that_has_received_no_deliveries() -> anyho
     let (_tx, rx) = watch::channel(true);
     durable_nats::clock_sync::start(kv.clone(), clock.clone(), rx).await;
 
+    let health = clock.deadline_diagnostics();
+    assert_eq!(health.state, durable_nats::clock::Readiness::Healthy);
+    assert_eq!(
+        health.authority.unwrap().stream_created_nanos,
+        kv.stream.get_info().await?.created.unix_timestamp_nanos()
+    );
+    assert!(health.age_ms.is_some() && health.uncertainty_ms.is_some());
+    assert!(health.offset_ms.is_some());
+    assert!(clock.deadline_now().is_some());
+
     let drift = chrono::Utc::now().timestamp_millis() - clock.now();
     assert!(
         drift.abs() < SKEW_MILLIS / 2,
@@ -85,6 +95,68 @@ async fn startup_probe_syncs_a_server_that_has_received_no_deliveries() -> anyho
         left.next().await.is_none(),
         "clock probe left messages in the bucket"
     );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn a_recreated_stream_requires_a_new_deadline_sample() -> anyhow::Result<()> {
+    use durable_nats::clock::{ClockFailure, Readiness, PROBE_TIMEOUT};
+    use durable_nats::clock_sync::{probe, start};
+
+    let _guard = test_lock().lock().await;
+    let (_container, address) = broker().await?;
+    let js = async_nats::jetstream::new(async_nats::connect(address).await?);
+    // Only replace a bucket owned by this test, including on a loopback broker.
+    let config = async_nats::jetstream::kv::Config {
+        bucket: format!("clock_test_{:016x}", rand::random::<u64>()),
+        ..Default::default()
+    };
+    let kv = js.create_key_value(config.clone()).await?;
+    let clock = ServerClock::new();
+    clock.observe_probe(probe(&kv, &clock).await?);
+    let initial = clock.deadline_diagnostics();
+    assert_eq!(initial.state, Readiness::Healthy);
+    let original = initial.authority.unwrap();
+
+    js.delete_key_value(&config.bucket).await?;
+    let (stop, rx) = watch::channel(true);
+    start(kv.clone(), clock.clone(), rx).await;
+    stop.send(false)?;
+    tokio::time::timeout(PROBE_TIMEOUT, stop.closed()).await?;
+    let outage = clock.deadline_diagnostics();
+    assert_eq!(outage.state, Readiness::Degraded);
+    assert_eq!(outage.failure_cause, Some(ClockFailure::ProbeFailed));
+    assert!(outage.deadline_now_ms.is_some());
+    assert_eq!(outage.authority.as_ref(), Some(&original));
+
+    // Reuse the old handle. Check the gap between observing the replacement
+    // and installing its sample, even though the bucket name stayed the same.
+    let replacement = js.create_key_value(config.clone()).await?;
+    let created = replacement
+        .stream
+        .get_info()
+        .await?
+        .created
+        .unix_timestamp_nanos();
+    let sample = probe(&kv, &clock).await?;
+    let changed = clock.deadline_diagnostics();
+    assert_ne!(original.stream_created_nanos, created);
+    assert_eq!(
+        changed.authority.as_ref().unwrap().stream_created_nanos,
+        created
+    );
+    assert_eq!(changed.state, Readiness::Unready);
+    assert_eq!(changed.failure_cause, Some(ClockFailure::LeadershipChanged));
+    assert_eq!(clock.deadline_now(), None);
+
+    clock.observe_probe(sample);
+    let recovered = clock.deadline_diagnostics();
+    assert_eq!(recovered.state, Readiness::Healthy);
+    assert_eq!(recovered.failure_cause, None);
+    assert_eq!(recovered.authority, changed.authority);
+    assert!(recovered.deadline_now_ms.is_some());
+    js.delete_key_value(&config.bucket).await?;
     Ok(())
 }
 

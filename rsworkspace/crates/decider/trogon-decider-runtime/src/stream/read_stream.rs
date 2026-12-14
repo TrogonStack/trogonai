@@ -69,7 +69,10 @@ pub trait StreamRead<StreamId: ?Sized>: Send + Sync {
     /// Backend-specific read error.
     type Error: std::error::Error + Send + Sync + 'static;
 
-    /// Reads events from the requested stream.
+    /// Reads the ordered suffix through the returned position. On a retained
+    /// stream, the events and position must describe the same prefix, even
+    /// when another writer appends during the read. A read beyond the end
+    /// still returns the current position.
     fn read_stream(
         &self,
         request: ReadStreamRequest<'_, StreamId>,

@@ -780,6 +780,7 @@ pub async fn run_with_permission_dispatch(
         // The child's own ceiling, when it was given one; its parent's is
         // enforced through `parent_budget` below.
         session_tokens: context.config().session_tokens,
+        history: crate::runtime_config::HistoryStrategy::default(),
         tool_progress: crate::runtime_config::ToolProgressPolicy::default(),
         settings: settled_settings,
         cancel: context.cancel().clone(),
@@ -1024,6 +1025,8 @@ pub async fn run_with_permission_dispatch(
         context: TraceContext::default(),
         steering: Some(&mut steering_boundary),
         subagent_status_renderer: None,
+        model_call: None,
+        adoptions: None,
     };
 
     let turn_run = TurnRun {

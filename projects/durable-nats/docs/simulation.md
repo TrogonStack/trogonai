@@ -7,13 +7,48 @@ the clock with deterministic in-memory implementations, then drives the same
 engine's handlers, outbox, lease fencing, timer expiry, and recovery logic are
 the production code, not a model of it.
 
-It is a model of workers and the broker. It does not exercise real storage
-latency, CAS contention between concurrent requests, network failures, or
-broker retention and delivery behavior. Those paths have separate tests.
+Each seed runs a worker schedule and a separate pipeline schedule. Both use
+the production handler. Compare their evidence with the [independent history
+checker](lifecycle-model.md), [TLC models](../../../tlaworkspace/durable-nats/README.md)
+and [Lean theorems](../lean/README.md). None of these exercises a live broker
+unless a broker command below is selected.
 
-## Model world
+## Pipeline schedules
 
-One run has one origin state, a controllable clock, three simulated worker
+[The generator](../tests/simulation/replay.rs) serializes seven decisions
+per seed. Two engines share a revision history, each with its own cache and
+logical clock. One clock advances while the other steps back. A deliberately
+stale cache fill feeds a writer paused before its conditional save. A second
+engine settles the promise. The loser must discard its proposal, reload the
+committed revision and return the winner. Direct reads can lag or miss.
+Authoritative head, chunk and revalidation failures must surface as load
+errors. The simulator uses the production blob loader and conditional writer.
+
+The seed modulo six selects a second scenario.
+
+| Remainder | Fault and required recovery |
+| --- | --- |
+| 0 | Exhaust bounded retries, then make progress after the competing writer stops. |
+| 1 | Fail a save before commit or lose its acknowledgement after commit. Replace the engine and retry with a conflicting value. |
+| 2 | Interrupt a message or timer batch, lose the process after send, or fail the clear. Recover retained intent after the lease and check one settlement despite duplicate publications. |
+| 3 | Lose a broker acknowledgement, replace the engine and redeliver before or after expiry. Delay a lease wake, take over, then lose the client reply independently. |
+| 4 | Stall one origin while another with identical IDs advances. Compare timers, listeners and sequences. |
+| 5 | Restart during bounded cron catch-up and deliver duplicated or reordered wakes. Check occurrence identity, deadlines and cursor progress. |
+
+The trace records engine, request, operation, logical time, read source,
+observed and latest revisions, pending count, settlement counter, save attempts,
+commits, publications and delivery decisions. The latest revision is diagnostic
+only. The test repeats each pipeline schedule with tracing off and compares
+normalized request, load, save, publication and response fingerprints and
+actual fault counters. The default seed range fails if a required interaction
+vanishes. A healthy recovery interval allows 256 rounds within 300,000 logical
+milliseconds with another live engine, a working store and publisher, and no
+further injected faults. The fault schedules do not establish progress under
+indefinite contention, network delay or arbitrary clock rates.
+
+## Worker schedules
+
+One worker run has one origin state, a controllable clock, three simulated worker
 processes, and one client. Workers issue the same requests a real worker
 issues: acquire, heartbeat, fence a child create, suspend, release, fulfill,
 and read. Each request carries the task version the worker believes it owns.
@@ -155,14 +190,16 @@ deadline must also occur.
 
 ## Running
 
-Run the deterministic suite from the repository root:
+Run from the durable-nats component directory with protoc available.
 
 ```sh
-mise exec -- cargo test --locked --test simulation_test
+mise exec protoc@36.2 -- cargo test --locked --test simulation_test -- --nocapture --test-threads=1
 ```
 
-The test prints a digest of every trace and aggregate fault counters. The
-default range is 24 seeds of 64 events each.
+Record the worker and pipeline trace digests and aggregate fault counters.
+The default half-open range is `0..24`, with 64 worker events per seed before
+quiescing. Repeat the command on the same source and lockfile to compare both
+digests. The event override changes only the worker schedule.
 
 Environment variables read only by this test:
 
@@ -178,7 +215,7 @@ Examples:
 
 ```sh
 DURABLE_SIM_SEED=29 mise exec -- cargo test --locked --test simulation_test -- --nocapture
-DURABLE_SIM_SEEDS=100..200 DURABLE_SIM_EVENTS=96 mise exec -- cargo test --locked --test simulation_test
+DURABLE_SIM_SEEDS=100..200 DURABLE_SIM_EVENTS=96 mise exec protoc@36.2 -- cargo test --locked --test simulation_test -- --nocapture --test-threads=1
 DURABLE_SIM_CASE=tests/fixtures/simulation/self_check_broken_worker.json mise exec -- cargo test --locked --test simulation_test replay_stored_cases -- --nocapture
 ```
 
@@ -200,6 +237,19 @@ deliberately broken simulated worker that ignores a pending in-flight marker
 and runs the effect again. The suite asserts that this defect is found,
 minimized, and reproduced by replaying the stored case. It is a test of the
 simulator, not an engine defect.
+
+Pipeline minimization keeps clock steps, revision choices, writer order,
+delivery timing and original event IDs. A fresh test process must reproduce
+the same invariant at the same event. Negative controls expose a stale reader
+and a reply emitted before commit. Preserve a repaired case as an ordinary
+fixture with `expected: null` and no `known_defect_` prefix. An empty known
+defect directory contributes zero defect coverage. Replay either class with
+the corresponding command.
+
+```sh
+DURABLE_SIM_CASE=tests/fixtures/simulation/pipeline/terminal_read.json mise exec protoc@36.2 -- cargo test --locked --test simulation_test replay_stored_cases -- --nocapture
+mise exec protoc@36.2 -- cargo test --locked --test simulation_test -- --ignored --exact replay_known_defect_cases --nocapture
+```
 
 ## Guard mutation checks
 
@@ -245,43 +295,55 @@ workload waits on something external, make the wait promise external and give
 it a deadline beyond the quiesce window. Add any new effect accounting to
 `effect_counts` and to the final checks.
 
-## Broker drift check
+## Broker comparisons
 
-Two ignored tests run a fixed schedule through the simulator with the real
-storage and publishing edges against a real broker in a container, then
-compare the final promise states with the in-memory prediction. One covers a
-worker crash during a non-idempotent step followed by replacement. The other
-covers duplicate delivery after completion.
-
-Run them with Docker available:
+With Docker running, use the component directory.
 
 ```sh
-mise exec -- cargo test --locked --test simulation_test -- --ignored --test-threads=1
+mise exec protoc@36.2 -- ./scripts/check-correctness.sh broker
+mise exec -- ./scripts/run-replicated-gate.sh
+mise exec -- ./scripts/run-replicated-gate.sh --vm-hosts
 ```
 
-The same command also runs the ignored real-defect replay test. A broker
-fixture used by these tests is removed when the test process ends.
+The broker job compares the crash and duplicate-delivery worker schedules
+against one NATS 2.14.6 server. It checks intermediate status and data,
+per-promise settlement sequences, publication obligations, final promises and
+effect counts. It ignores generated lease and timer correlation IDs and
+canonicalizes unordered preload arrays by ID. A negative control changes
+one intermediate observation without changing the final snapshot.
 
-## Faults left out
+The [mixed transport test](../tests/interop/connect_write_nats_read.rs)
+replays the public order of [terminal_read](../tests/fixtures/simulation/pipeline/terminal_read.json).
+A NATS create primes the consumer cache. Connect settles the promise. A
+conflicting NATS settlement and reads before and after process replacement
+must agree. The independent checker uses recorded creation and settlement
+times and the settlement sample for subsequent operations on this terminal
+record. This checks consistency, not clock accuracy. Only simulation selects
+a particular stale revision and pauses a CAS.
 
-The simulator does not inject outbox publish failures, save failures, or CAS
-conflicts. The `PipelineIo` seam supports them, but they are not part of the
-schedule generator yet. It also does not model broker acknowledgement loss,
-consumer redelivery timing, multiple origins, cron schedules, or concurrent
-requests racing inside one origin. Losing a reply after commit is injected at
-the test boundary by discarding the reply returned after the engine commits,
-so no extra engine seam is needed.
+The [replicated gate](../scripts/replicated_gate.py) uses three NATS 2.14.6
+containers with three replicas each for WORKFLOW and KV_WORKFLOW_STATE,
+one partition and two concurrent engines. The default runs both engines
+in containers. With Lima installed, `--vm-hosts` creates two temporary
+Debian 13 hosts, verifies distinct kernel boot IDs and deletes both on exit.
+They share a hypervisor. All brokers share a Docker host. Engine processes
+use wall offsets of +180 and -180 seconds with monotonic time unchanged.
 
-A replaced worker can now keep running and send stale requests, and task
-timeouts can be delivered early, twice, or after a later acquisition. The
-state-only `handle_task_timeout` case is covered by `timeout_state_probe`.
-The `handle_task_acquire` promise-liveness guard is equivalent for reachable
-request sequences because `dispatch_with_schedule_limit` calls
-`apply_timeouts` before routing, and `settle_promise` fulfills the task when
-its due promise settles. The `expired_promise_acquire` probe still drives the
-expired-deadline attempt and verifies the 409 response and the exact timeout
-projection. Malformed requests, unknown timeout types, a settled promise on a
-pending task, real broker acknowledgement loss, consumer redelivery timing,
-multiple origins, cron schedules, and concurrent requests racing inside one
-origin remain outside the model; the ignored drift tests compare a few fixed
-schedules against a real broker.
+- [held_delivery](../tests/fixtures/simulation/pipeline/held_delivery.json)
+  maps held publication to the debug barrier, lost reply to an unsubscribed
+  inbox and delayed redelivery to old wakes after takeover. Pause the request
+  leader with a queued unblock and an armed lease. After both streams regain
+  all replicas, release the barrier and allow 75 seconds for notification,
+  including one 60-second periodic sweep. Check expiry, drainage, the exact
+  winning notification and the consumer acknowledgement floor.
+  Simulated partial sends, failed clear and broker acknowledgement loss
+  cannot be selected at an exact instruction on this deployment.
+- Pause the KV leader and a follower. A read must fail or time out without
+  quorum. Restore one voter, settle on the new leader and verify a lagging
+  peer, the cached reader, probes from both engines, subsequent HTTP reads
+  and retained state after rejoin. The broker chooses the serving peer.
+  The test does not force a particular replica to answer a direct read.
+
+These runs leave independent physical failures, arbitrary network partitions,
+production deployment latency and external listener receipt outside their
+coverage. Keep [release evidence](release-gate.md) separate for each topology.

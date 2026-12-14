@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import json
 import os
@@ -1306,7 +1305,7 @@ def test_marker_requires_connect_serve_and_http_address() -> None:
         f"durable-nats connect-serve --http-addr {address}", address
     )
     assert not lh._marker_matches(
-        f"durable-nats connect-serve --http-addr 127.0.0.1:1", address
+        "durable-nats connect-serve --http-addr 127.0.0.1:1", address
     )
     assert not lh._marker_matches(
         f"other-binary --http-addr {address}", address

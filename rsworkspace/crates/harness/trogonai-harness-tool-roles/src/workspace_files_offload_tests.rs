@@ -187,3 +187,111 @@ async fn admitting_staging_and_committing_walk_the_workspace_off_the_callers_thr
         "the caller's thread walked the tree"
     );
 }
+
+/// Stages and authorizes `change` in a fresh workspace whose mutation token is
+/// `cancel`, answering the files and the staged change.
+async fn authorized(
+    root: &Path,
+    cancel: &CancelToken,
+    change: WorkspaceChange,
+) -> (WorkspaceFiles, Resource<StagedChange>) {
+    let mut files = WorkspaceFiles::new(WorkspaceFileLimits::default(), |_| true);
+    files.set_mutation_cancellation(cancel.clone());
+    files.admit("main", root).expect("the workspace is admitted");
+    let staged = files.begin_stage(change).expect("the change is checked").walked().await;
+    let staged = files.finish_stage(staged).expect("the change stages");
+    assert!(files.authorize(&staged).expect("the change is authorized"));
+    (files, staged)
+}
+
+fn target(relative_path: &str, expected: Precondition) -> MutationTarget {
+    MutationTarget {
+        workspace_id: "main".to_owned(),
+        relative_path: relative_path.to_owned(),
+        expected,
+    }
+}
+
+fn names(root: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The revision of the file `root/name` as the workspace reports it.
+fn revision(root: &Path, name: &str) -> WorkspaceRevision {
+    let mut files = WorkspaceFiles::new(WorkspaceFileLimits::default(), |_| true);
+    files.admit("main", root).expect("the workspace is admitted");
+    files.stat("main", name).expect("the file is there").revision
+}
+
+/// The commit walk runs on the pool after `begin_commit` checked the token.
+/// A call cancelled in that gap answers Cancelled and its change never lands,
+/// not even as a leftover staged file or directory.
+async fn assert_cancelled_commit_lands_nothing(change: impl FnOnce(&Path) -> WorkspaceChange) {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(workspace.path()).unwrap();
+    fs::write(root.join("a.txt"), b"kept").unwrap();
+    let cancel = CancelToken::new();
+    let (mut files, staged) = authorized(&root, &cancel, change(&root)).await;
+
+    let pending = files.begin_commit(&staged).expect("the commit starts");
+    cancel.cancel();
+    let applied = pending.walked().await;
+
+    assert!(matches!(applied, Err(WorkspaceFileError::Cancelled)), "{applied:?}");
+    assert!(matches!(
+        files.finish_commit(applied),
+        Err(WorkspaceFileError::Cancelled)
+    ));
+    assert_eq!(names(&root), ["a.txt"], "the change landed");
+    assert_eq!(fs::read(root.join("a.txt")).unwrap(), b"kept");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_write_cancelled_after_its_commit_began_does_not_land() {
+    assert_cancelled_commit_lands_nothing(|_| WorkspaceChange::Write {
+        target: target("new.txt", Precondition::Absent),
+        bytes: b"written".to_vec(),
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_copy_cancelled_after_its_commit_began_does_not_land() {
+    assert_cancelled_commit_lands_nothing(|root| WorkspaceChange::Copy {
+        source: target("a.txt", Precondition::Matches(revision(root, "a.txt"))),
+        destination: target("new.txt", Precondition::Absent),
+        permissions: CopyPermissions::HostDefaults,
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_removal_cancelled_after_its_commit_began_does_not_land() {
+    assert_cancelled_commit_lands_nothing(|root| {
+        WorkspaceChange::Remove(target("a.txt", Precondition::Matches(revision(root, "a.txt"))))
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_rename_cancelled_after_its_commit_began_does_not_land() {
+    assert_cancelled_commit_lands_nothing(|root| WorkspaceChange::Rename {
+        source: target("a.txt", Precondition::Matches(revision(root, "a.txt"))),
+        destination: target("new.txt", Precondition::Absent),
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_directory_cancelled_after_its_commit_began_is_not_created() {
+    assert_cancelled_commit_lands_nothing(|_| WorkspaceChange::CreateDirectory {
+        target: target("new/inner", Precondition::Absent),
+        parents: true,
+    })
+    .await;
+}

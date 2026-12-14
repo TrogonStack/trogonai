@@ -83,6 +83,8 @@ trogonai-harness-host = { workspace = true, features = ["memory"] }
 tempfile = { workspace = true }
 # A NATS server in a container, for the session journal test.
 trogon-nats = { workspace = true, features = ["test-support"] }
+# Loads a release's embedded precompiled code in the release-only tests.
+wasmtime = { workspace = true }
 
 [lints.rust]
 unsafe_code = "deny"

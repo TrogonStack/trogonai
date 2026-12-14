@@ -13,6 +13,7 @@ use trogonai_harness_config::provider_prompt::build_provider_prompt_for_compacti
 use trogonai_harness_config::{RESPONSE_LANGUAGE_CONTROL, RESPONSE_LANGUAGE_CORRECTION_CONTROL};
 use trogonai_harness_gateway::Capabilities;
 use trogonai_harness_permissions::classification::ReviewOrigin;
+use trogonai_harness_session::history_messages::HistoryBudget;
 use trogonai_harness_text::StreamingEstimator;
 use trogonai_harness_types::{
     ContextHistoryCut, HistoryTurn, Message, ProviderPromptProjection, ProviderReplay, ProviderSelection, Role,
@@ -21,7 +22,7 @@ use trogonai_harness_types::{
 
 use crate::loop_state::LastWord;
 use crate::loop_state::ParentTurnDeliveryState;
-use crate::runtime_config::SystemPreamble;
+use crate::runtime_config::{HistoryStrategy, SystemPreamble};
 use crate::runtime_deps::{PreparedParentTurnContext, SurfaceContext};
 
 use crate::constants::{
@@ -45,6 +46,67 @@ pub fn history_context_budget_tokens(capabilities: &Capabilities) -> usize {
     let available_input_tokens =
         context_window.get() as usize - crate::request_shape::OutputBudget::of(capabilities).reserved();
     (available_input_tokens / HISTORY_CONTEXT_BUDGET_WINDOW_DIVISOR).max(1)
+}
+
+impl HistoryStrategy {
+    /// How much of the conversation a turn under this strategy opens with.
+    ///
+    /// A strategy that reserves part of a window the model does not report
+    /// opens like [`Self::Shed`], since there is nothing to reserve it from.
+    #[must_use]
+    pub fn opening_budget(self, capabilities: &Capabilities) -> HistoryBudget {
+        match self {
+            Self::Shed => HistoryBudget::of_tokens(history_context_budget_tokens(capabilities)),
+            Self::Whole | Self::Summarize { .. } => HistoryBudget::UNLIMITED,
+            Self::ReserveTokens(_) => self.high_water_tokens(capabilities).map_or_else(
+                || Self::Shed.opening_budget(capabilities),
+                |tokens| HistoryBudget::of_tokens(tokens.max(1)),
+            ),
+        }
+    }
+
+    /// How large a request may grow before the turn drops older history
+    /// rather than send it, when the strategy ever drops any.
+    #[must_use]
+    pub fn high_water_tokens(self, capabilities: &Capabilities) -> Option<usize> {
+        let usable = usable_input_tokens(capabilities)?;
+        match self {
+            Self::Shed => Some(usable * COMPACTION_HIGH_WATER_NUMERATOR / COMPACTION_RATIO_DENOMINATOR),
+            Self::Whole | Self::Summarize { .. } => None,
+            Self::ReserveTokens(reserved) => {
+                let window = capabilities.context_window()?.get() as usize;
+                Some(window.saturating_sub(reserved as usize).min(usable))
+            }
+        }
+    }
+
+    /// Whether the strategy ever drops older history to fit the window.
+    #[must_use]
+    pub const fn sheds(self) -> bool {
+        !matches!(self, Self::Whole | Self::Summarize { .. })
+    }
+
+    /// The input tokens at which a finished turn has its older history
+    /// summarized, when the strategy summarizes and the model reports a
+    /// window to measure from.
+    #[must_use]
+    pub fn summary_threshold(self, capabilities: &Capabilities) -> Option<u64> {
+        match self {
+            Self::Summarize { reserve } => {
+                let window = u64::from(capabilities.context_window()?.get());
+                Some(window.saturating_sub(u64::from(reserve)))
+            }
+            Self::Shed | Self::Whole | Self::ReserveTokens(_) => None,
+        }
+    }
+
+    /// Whether a turn whose last request took `input_tokens` of input ends
+    /// with its older history summarized.
+    #[must_use]
+    pub fn summarizes_after(self, capabilities: &Capabilities, input_tokens: u64) -> bool {
+        self.summary_threshold(capabilities)
+            .is_some_and(|threshold| input_tokens >= threshold)
+    }
 }
 
 /// Why a compaction handoff could not be accepted.
@@ -252,8 +314,16 @@ pub struct CompactionPlan {
 /// Decides whether compaction should run and what budget it gets.
 #[must_use]
 pub fn plan_compaction(input: CompactionPlanInput) -> CompactionPlan {
+    plan_compaction_under(input, HistoryStrategy::Shed)
+}
+
+/// [`plan_compaction`], with an automatic trigger at the mark `strategy` sets
+/// instead of four fifths of the usable input. A strategy that never drops
+/// history never triggers automatically.
+#[must_use]
+pub fn plan_compaction_under(input: CompactionPlanInput, strategy: HistoryStrategy) -> CompactionPlan {
     let usable = usable_input_tokens(&input.capabilities);
-    let high_water = usable.map(|tokens| tokens * COMPACTION_HIGH_WATER_NUMERATOR / COMPACTION_RATIO_DENOMINATOR);
+    let high_water = strategy.high_water_tokens(&input.capabilities);
     let session_target = usable.map(|tokens| tokens / COMPACTION_TARGET_DENOMINATOR);
     let should_compact = input.source_tokens > 0
         && match input.trigger {
@@ -963,6 +1033,27 @@ impl GatewayRequestMessages {
         );
         let (messages, current_user_message_index) =
             trogonai_harness_types::context_projection::project_context_notes(&raw, current);
+        Self {
+            messages,
+            current_user_message_index,
+        }
+    }
+
+    /// Takes up a list laid out elsewhere, already in the order a provider must read it.
+    ///
+    /// Nothing is projected again, because the list is expected to be what a request carries.
+    /// The prompt is taken to sit at `current_user_message_index`, or at the last user message
+    /// when the list is shorter than that.
+    #[must_use]
+    pub fn adopted(messages: Vec<Message>, current_user_message_index: usize) -> Self {
+        let current_user_message_index = if current_user_message_index < messages.len() {
+            current_user_message_index
+        } else {
+            messages
+                .iter()
+                .rposition(|message| matches!(message, Message::User { .. }))
+                .unwrap_or(0)
+        };
         Self {
             messages,
             current_user_message_index,

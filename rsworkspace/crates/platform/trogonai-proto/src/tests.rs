@@ -18,6 +18,7 @@ fn timestamp(seconds: i64) -> buffa_types::google::protobuf::Timestamp {
 #[test]
 fn decode_event_to_json_is_canonical_across_wire_orderings() {
     let event = ScheduleOccurrenceRecorded {
+        expired: None,
         schedule_id: "backup".to_string(),
         occurrence_sequence: Some(7),
         occurrence_at: MessageField::some(timestamp(1_700_000_000)),
