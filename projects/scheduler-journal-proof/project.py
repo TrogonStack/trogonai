@@ -83,7 +83,26 @@ def codec_projection(crate):
     accepted = interpreter.evaluate(entry_constructor, prepared, 7, absent)
     if zero.variant != "Err" or accepted.variant != "Ok":
         raise ValueError("Review journal constructor control flow")
+    header = Value(0, "Tuple", (Atom("h.1"), Atom("h.2")))
+    generic_event = interpreter.structure("trogon_decider_runtime::event::Event", {
+        "id": Atom("e.id"), "type": Atom("e.type"), "content": Atom("e.content"),
+        "headers": Sequence("e.headers", header),
+    })
+    encoding_prepared = interpreter.structure(RECORD + "::PreparedWakeup", {
+        "command_id": Atom("entry.prepared.commandId"), "schedule_id": Atom("entry.prepared.scheduleId"),
+        "guard": Value(guard, "NoStream"), "events": Sequence("entry.prepared.events", generic_event),
+    })
+    encoding_entry = interpreter.structure(RECORD + "::WakeupJournalEntry", {
+        "prepared": encoding_prepared, "revision": Atom("entry.revision"), "confirmed": Atom("entry.confirmed"),
+    })
+    encoder, = (f for f in crate.functions if f and name(f) == RECORD + "::encode")
+    encoded = interpreter.evaluate(encoder, encoding_entry)
+    if encoded.variant != "Ok" or encoded.fields[0].variant != "Serialized":
+        raise ValueError("Review source serializer invocation")
+    dto = encoded.fields[0].fields[0]
+    dto_fields = dict(zip([field["name"] for field in crate.decls[dto.adt]["kind"]["Struct"]], dto.fields, strict=True))
     return {
         "encodeEvent": {field["name"]: show(value) for field, value in zip(fields, result.fields, strict=True)},
         "newEntry": {"zeroRevision": zero.variant, "keepsPrepared": accepted.fields[0].fields[0] == prepared},
+        "encoderFields": {"version": dto_fields["version"], "confirmed": show(dto_fields["confirmed"])},
     }

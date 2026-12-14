@@ -158,6 +158,17 @@ class Interpreter:
             raise ValueError("Unsupported indirect source call")
         function = self.crate.functions[target["kind"]["Fun"]]
         path = name(function)
+        if path == "alloc::string::to_string":
+            return Atom("(renderSchedule " + show(arguments[0]) + ")")
+        if path == "serde_json::ser::to_vec":
+            return Value(-1, "Ok", (Value(-1, "Serialized", (arguments[0],)),))
+        if path == "core::result::map_err":
+            result, mapper = arguments
+            if result.variant == "Ok":
+                return result
+            if result.variant == "Err":
+                return Value(-1, "Err", (self.call_closure(mapper, result.fields[0]),))
+            raise ValueError("Unsupported source result mapping")
         if path == "alloc::vec::is_empty":
             return self.choose("empty", arguments[0])
         if path in {"alloc::string::is_empty", "core::str::is_empty"}:
