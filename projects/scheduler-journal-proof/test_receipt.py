@@ -44,6 +44,7 @@ class FreshnessTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("fixture\n")
         (self.root / "Properties.lean").write_text("theorem law : True := by trivial\n")
+        self.identity["files_sha256"]["projects/scheduler-journal-proof/Properties.lean"] = digest(self.root / "Properties.lean")
         (self.root / "axioms.jsonl").write_text(diagnostic("'SchedulerJournal.law' does not depend on any axioms"))
         controls = {}
         for control in CONTROLS:
@@ -79,6 +80,15 @@ class FreshnessTests(unittest.TestCase):
             changed["files_sha256"][field] = "changed"
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, "Stale"):
                 validate(changed, self.root)
+
+    def test_copied_properties_match_the_recorded_original_source(self):
+        copied = self.root / "Properties.lean"
+        copied.write_text("theorem law : True := by exact True.intro\n")
+        report = self.report()
+        report["generated_sha256"]["Properties.lean"] = digest(copied)
+        self.save(report)
+        with self.assertRaisesRegex(ValueError, "Copied.*properties"):
+            validate(self.identity, self.root)
 
     def test_changed_generated_artifact_is_rejected(self):
         (self.root / "Source.lean").write_text("changed")
