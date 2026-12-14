@@ -6,9 +6,6 @@ with a polling loop so a lost fire-and-forget unblock can never cause a hang.
 """
 
 from __future__ import annotations
-from durable_nats_sdk.network import NatsNetwork
-from durable_nats_sdk.signals import SignalClient
-import os
 
 import asyncio
 import hashlib
@@ -19,7 +16,7 @@ import secrets
 import uuid
 from collections.abc import Iterable, Mapping
 from contextlib import suppress
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from durable_nats_sdk.cancellation import Cancellations
 from durable_nats_sdk.codec import (
@@ -85,6 +82,9 @@ from durable_nats_sdk.wire import (
     normalize_function_version,
     split_function_reference,
 )
+
+if TYPE_CHECKING:
+    from durable_nats_sdk.worker import Worker
 
 logger = logging.getLogger(__name__)
 

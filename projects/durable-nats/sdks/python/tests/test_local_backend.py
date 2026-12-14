@@ -9,8 +9,6 @@ They exercise:
 
 from __future__ import annotations
 
-import asyncio
-import time
 
 import pytest
 
@@ -36,11 +34,11 @@ async def _run_local(fn, args=(), kwargs=None, *, task_id="test-task", dependenc
     codec = JsonCodec()
 
     # Create the root promise
-    import json, base64
+    import json
+    import base64
     param_raw = json.dumps({"func": getattr(fn, "__name__", "fn"), "args": list(args), "kwargs": kwargs}, separators=(",", ":")).encode()
     param_b64 = base64.urlsafe_b64encode(param_raw).rstrip(b"=").decode()
 
-    from durable_nats_sdk.wire import Value, PromiseCreateData
     import time as _time
     now = int(_time.time() * 1000)
     from durable_nats_sdk.durable import _make_envelope
@@ -63,8 +61,7 @@ async def _run_local(fn, args=(), kwargs=None, *, task_id="test-task", dependenc
             "tags": {"workflow:target": "workers.test-group"},
         },
     })
-    task_response = await network.send(env2)
-    version = task_response.data.get("task", {}).get("version", 1)
+    await network.send(env2)
 
     registry = {getattr(fn, "__name__", "fn"): fn}
     engine = CoroutineEngine(
@@ -82,7 +79,6 @@ async def _run_local(fn, args=(), kwargs=None, *, task_id="test-task", dependenc
 class TestLocalBackendPromises:
     async def test_promise_create_and_get(self):
         network = LocalNetwork()
-        codec = JsonCodec()
 
         from durable_nats_sdk.durable import _make_envelope
         import time as _time

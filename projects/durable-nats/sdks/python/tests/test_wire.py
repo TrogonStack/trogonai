@@ -17,6 +17,16 @@ from durable_nats_sdk.network import (
     versioned_worker_subject,
     worker_subject,
 )
+from durable_nats_sdk.wire import (
+    DurablePromise,
+    Envelope,
+    Head,
+    Task,
+    Value,
+    VERSION,
+    PromiseCreateData,
+    PromiseSettleData,
+)
 
 
 def test_subjects_match_the_shared_full_origin_vectors():
@@ -37,17 +47,6 @@ def test_versioned_subjects_extend_the_shared_worker_vectors():
     assert versioned_queue_group("charge", "v2") == "charge.v2"
     with pytest.raises(ValueError, match="function version"):
         versioned_worker_subject("g", "bad.version")
-
-from durable_nats_sdk.wire import (
-    DurablePromise,
-    Envelope,
-    Head,
-    Task,
-    Value,
-    VERSION,
-    PromiseCreateData,
-    PromiseSettleData,
-)
 
 
 class TestHeadSerialization:

@@ -38,7 +38,6 @@ first unsettled step actually executes new work.
 """
 
 from __future__ import annotations
-import time
 
 import asyncio
 import inspect
@@ -46,7 +45,7 @@ import logging
 import math
 import random
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -148,7 +147,6 @@ from durable_nats_sdk.network import (
     network_now_ms,
 )
 from durable_nats_sdk.protection import (
-    ERROR_HEADER,
     canonical_decode,
     canonical_encode,
 )

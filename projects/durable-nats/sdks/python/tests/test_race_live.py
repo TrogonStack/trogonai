@@ -20,7 +20,7 @@ from durable_nats_sdk.durable import CoroutineEngine, _make_envelope
 from durable_nats_sdk.errors import RaceRejectedError, StoreUnavailableError
 from durable_nats_sdk.network import NatsNetwork, ServerError
 from durable_nats_sdk.replay import replay
-from durable_nats_sdk.report import CallKind, Completed
+from durable_nats_sdk.report import Completed
 from durable_nats_sdk.wire import (
     VERSION,
     DurablePromise,
@@ -28,12 +28,7 @@ from durable_nats_sdk.wire import (
     Head,
     PromiseSettleData,
 )
-from tests.live_harness import (
-    _E2E_ENABLED,
-    _SKIP_MSG,
-    live_engine,
-    live_engine_factory,
-)
+from tests.live_harness import _E2E_ENABLED, _SKIP_MSG
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(not _E2E_ENABLED, reason=_SKIP_MSG)]
 

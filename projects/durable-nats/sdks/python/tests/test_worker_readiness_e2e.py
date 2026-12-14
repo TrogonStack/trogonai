@@ -14,12 +14,7 @@ import time
 import pytest
 
 from durable_nats_sdk import WorkerReadinessState, WorkerTransport
-from tests.live_harness import (
-    _E2E_ENABLED,
-    _SKIP_MSG,
-    _wait_for_tcp,
-    live_engine,
-)
+from tests.live_harness import _E2E_ENABLED, _SKIP_MSG, _wait_for_tcp
 
 pytestmark = [
     pytest.mark.asyncio,
