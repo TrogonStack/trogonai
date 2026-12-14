@@ -56,17 +56,27 @@ inference and management paths return `404`.
 
 ## Run an enrolled model connection
 
-Use a workload identity with access to read the tenant's protected Provider
-Connection events and call the secrets exchange under its configured runtime
-service. The secrets service must hold the current credential version and
-permit that runtime service to release it to the provider host in the
-`authorization` header.
+Use a workload identity that can call the secrets exchange under its configured
+runtime service and replay the tenant's protected Provider Connection history.
+The secrets service must hold the current credential version and permit the
+runtime service to release it to the provider host in the `authorization` header.
+
+For the stream named below, allow JetStream requests to these API subjects
+and subscriptions to their reply inboxes.
+
+| Publish subject | Purpose |
+| --- | --- |
+| `$JS.API.STREAM.INFO.PROVIDER_CONNECTIONS` | Inspect the stream and its protection settings. |
+| `$JS.API.STREAM.MSG.GET.PROVIDER_CONNECTIONS` | Read the latest event for the connection's subject. |
+| `$JS.API.CONSUMER.CREATE.PROVIDER_CONNECTIONS` | Create an ephemeral ordered pull consumer filtered to the connection. |
+| `$JS.API.CONSUMER.MSG.NEXT.PROVIDER_CONNECTIONS.*` | Pull events for replay. |
+| `$JS.API.CONSUMER.DELETE.PROVIDER_CONNECTIONS.*` | Let the client remove the old consumer when recovering a replay. |
 
 Use the platform's existing NATS settings, such as `NATS_URL`, `NATS_CREDS`,
 and `NATS_CA`. The command requires TLS and NATS authentication. The
 operator-provisioned settings file holds the approved route and references.
-Restrict the file and the workload's NATS permissions to the operator and
-connection that own the route.
+Restrict access to the settings file to the route's operator. Grant the
+JetStream permissions only to a workload trusted to read the whole stream.
 
 ```toml
 tenant = "<tenant NATS account public key>"
@@ -84,9 +94,32 @@ credential_id = "<existing custody credential UUID>"
 model = "<registered provider model identifier>"
 ```
 
-The protected JetStream stream must use the exact subject scope
-`model-access.events.provider-connections.*.*` for the example above. Persist the
-connection events at `<prefix>.<tenant account>.<connection ID>` with the native
+Create a dedicated JetStream stream with the exact subject scope shown below.
+This configuration uses synchronous file persistence and keeps acknowledged
+atomic batches without expiry or eviction. If you add limits on total messages
+or bytes, `discard: new` rejects new writes at capacity and preserves history.
+
+```json
+{
+  "name": "PROVIDER_CONNECTIONS",
+  "subjects": ["model-access.events.provider-connections.*.*"],
+  "storage": "file",
+  "retention": "limits",
+  "discard": "new",
+  "max_age": 0,
+  "max_msgs": -1,
+  "max_bytes": -1,
+  "max_msgs_per_subject": -1,
+  "allow_atomic": true,
+  "deny_delete": true,
+  "deny_purge": true
+}
+```
+
+Keep the defaults for acknowledgements and persistence mode. Leave message TTL,
+rollups, counters, sealing, subject transforms, republish, mirrors, and sources
+disabled. Persist the connection events at
+`<prefix>.<tenant account>.<connection ID>` with the native
 Decider event headers and the concrete protobuf event payload. The command loads
 this history on every invocation. The active connection must admit OpenAI
 Responses, the configured model, and the stored bearer binding. The request uses
@@ -104,8 +137,9 @@ mise exec -- cargo run -p trogon-provider-gateway -- \
 The command pins DNS results that satisfy public egress before requesting a
 credential. It sends one HTTPS request without redirect following or automatic
 retry. It rechecks connection state after release and before send, and aborts
-if the state changed. Full Session admission and a send/revocation fence belong
-to the managed gateway path.
+if the state changed. The credential hold bounds TLS setup and outbound writes.
+Once sent, the response stream uses the provider timeout. Full Session admission
+and a send/revocation fence belong to the managed gateway path.
 
 ## Telemetry
 

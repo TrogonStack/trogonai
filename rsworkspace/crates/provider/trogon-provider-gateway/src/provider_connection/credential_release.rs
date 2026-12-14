@@ -141,6 +141,15 @@ pub struct AuthorizedModelRequest<B> {
 }
 
 impl<B> AuthorizedModelRequest<B> {
+    pub(super) const fn hold_until(&self) -> SystemTime {
+        self.hold_until
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_request(request: Request<B>, hold_until: SystemTime) -> Self {
+        Self { request, hold_until }
+    }
+
     /// Consumes the request immediately before sending it with the host transport.
     pub fn into_request_at(self, now: SystemTime) -> Result<Request<B>, ModelCredentialReleaseError> {
         if now >= self.hold_until {

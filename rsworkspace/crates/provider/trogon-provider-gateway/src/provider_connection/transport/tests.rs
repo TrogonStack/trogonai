@@ -40,19 +40,14 @@ async fn rejects_untrusted_destinations_during_preflight() {
     }
 }
 
-#[tokio::test]
-async fn pins_vetted_addresses_and_denies_every_other_name() {
-    let host = "provider.example".to_owned();
-    let address = SocketAddr::from(([93, 184, 216, 34], 443));
+#[test]
+fn rejects_mixed_public_and_private_dns_answers() {
+    let public = SocketAddr::from(([93, 184, 216, 34], 443));
     assert!(matches!(
-        PinnedProviderAddresses::preflight(host.clone(), vec![address, (Ipv4Addr::LOCALHOST, 443).into()]),
+        require_public_addresses(&[public, (Ipv4Addr::LOCALHOST, 443).into()]),
         Err(ProviderTransportError::EgressDenied)
     ));
-    let resolver = PinnedProviderAddresses::preflight(host, vec![address]).unwrap();
-    let mut addresses = resolver.resolve("provider.example".parse().unwrap()).await.unwrap();
-    assert_eq!(addresses.next(), Some(address));
-    assert_eq!(addresses.next(), None);
-    assert!(resolver.resolve("other.example".parse().unwrap()).await.is_err());
+    assert!(require_public_addresses(&[public]).is_ok());
 }
 
 #[tokio::test]
@@ -75,7 +70,7 @@ async fn sends_original_request_bytes_once_and_does_not_follow_redirects() {
     });
     let request = Request::post(uri).body(body.to_vec()).unwrap();
     assert!(matches!(
-        transport.send_request(request).await,
+        transport.send(test_authorized(request, Duration::from_secs(5))).await,
         Err(ProviderTransportError::RedirectDenied)
     ));
     let listener = server.await.unwrap();
@@ -86,10 +81,73 @@ async fn sends_original_request_bytes_once_and_does_not_follow_redirects() {
     );
 }
 
+#[tokio::test]
+async fn does_not_dispatch_when_the_hold_expires_during_tls_setup() {
+    let (transport, listener, tls) = local_tls_transport().await;
+    let uri = transport.approved_uri.clone();
+    let hold = Duration::from_millis(400);
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        tokio::time::sleep(hold + Duration::from_millis(100)).await;
+        if let Ok(mut stream) = tls.accept(socket).await {
+            let mut byte = [0];
+            assert!(!matches!(stream.read(&mut byte).await, Ok(1)));
+        }
+    });
+    let request = Request::post(uri).body(Vec::new()).unwrap();
+    assert!(matches!(
+        transport.send(test_authorized(request, hold)).await,
+        Err(ProviderTransportError::AuthorizationExpired(_))
+    ));
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn on_time_dispatch_can_receive_headers_and_data_after_the_hold() {
+    let (transport, listener, tls) = local_tls_transport().await;
+    let uri = transport.approved_uri.clone();
+    let hold = Duration::from_millis(800);
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut stream = tls.accept(socket).await.unwrap();
+        let (_, body) = read_request(&mut stream, 2).await;
+        assert_eq!(body, b"{}");
+        tokio::time::sleep(hold + Duration::from_millis(100)).await;
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 5\r\nConnection: close\r\n\r\ndata\n").await.unwrap();
+        stream.shutdown().await.unwrap();
+    });
+
+    let request = Request::post(uri).body(b"{}".to_vec()).unwrap();
+    let mut response = transport.send(test_authorized(request, hold)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.chunk().await.unwrap().unwrap(), &b"data\n"[..]);
+    assert!(response.chunk().await.unwrap().is_none());
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn socket_refuses_application_writes_after_the_hold() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let tcp = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+    let (mut peer, _) = listener.accept().await.unwrap();
+    let mut socket = DispatchSocket::new(tcp, SystemTime::now(), Instant::now());
+    assert!(matches!(socket.write_all(b"fixture").await, Err(error) if is_hold_error(&error)));
+    drop(socket);
+    let mut received = Vec::new();
+    peer.read_to_end(&mut received).await.unwrap();
+    assert!(received.is_empty());
+}
+
+fn test_authorized(mut request: Request<Vec<u8>>, hold: Duration) -> AuthorizedModelRequest<Vec<u8>> {
+    let mut header = HeaderValue::from_str(&nkeys::KeyPair::new_user().public_key()).unwrap();
+    header.set_sensitive(true);
+    request.headers_mut().insert(axum::http::header::AUTHORIZATION, header);
+    AuthorizedModelRequest::test_request(request, SystemTime::now() + hold)
+}
+
 async fn local_tls_transport() -> (ProviderTransport, TcpListener, TlsAcceptor) {
     trogon_std::tls::install_default_crypto_provider();
     let certified = rcgen::generate_simple_self_signed(vec![PROVIDER_HOST.to_owned()]).unwrap();
-    let certificate = reqwest::Certificate::from_der(certified.cert.der()).unwrap();
     let key = PrivatePkcs8KeyDer::from(certified.signing_key.serialize_der());
     let config = ServerConfig::builder()
         .with_no_client_auth()
@@ -102,20 +160,18 @@ async fn local_tls_transport() -> (ProviderTransport, TcpListener, TlsAcceptor) 
     let approved_uri = format!("https://{PROVIDER_HOST}:{}/v1/responses", address.port())
         .parse()
         .unwrap();
-    let url = provider_url(&approved_uri).unwrap();
     // Private fixture construction keeps the production preflight's public-only policy intact.
-    let resolver = PinnedProviderAddresses {
-        host: PROVIDER_HOST.to_owned(),
-        addresses: vec![address],
-    };
-    let client = client_builder(resolver, Duration::from_secs(5))
-        .add_root_certificate(certificate)
-        .build()
-        .unwrap();
+    let mut roots = RootCertStore::empty();
+    roots.add(certified.cert.der().clone()).unwrap();
+    let tls_client = ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     let transport = ProviderTransport {
-        approved_uri: approved_uri.clone(),
-        url,
-        client,
+        approved_uri,
+        addresses: vec![address],
+        server_name: ServerName::try_from(PROVIDER_HOST).unwrap(),
+        tls: TlsConnector::from(Arc::new(tls_client)),
+        timeout: Duration::from_secs(5),
     };
 
     (transport, listener, tls)

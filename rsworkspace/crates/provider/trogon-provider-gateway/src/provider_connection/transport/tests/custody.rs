@@ -139,9 +139,13 @@ async fn sends_a_provider_turn_using_custody_and_refuses_the_next_turn_after_rev
         )
         .await
         .unwrap();
-    let response = transport.send(authorized).await.unwrap();
-    assert_eq!(response.status(), reqwest::StatusCode::OK);
-    assert!(response.bytes().await.unwrap().as_ref() == b"{}");
+    let mut response = transport.send(authorized).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.unwrap() {
+        body.extend_from_slice(&chunk);
+    }
+    assert_eq!(body, b"{}");
     upstream.await.unwrap();
 
     let releases = audit.releases();

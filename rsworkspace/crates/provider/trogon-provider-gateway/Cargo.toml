@@ -24,15 +24,19 @@ buffa = { workspace = true }
 clap = { workspace = true }
 hex = { workspace = true }
 http-body = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util = { workspace = true }
 opentelemetry = { workspace = true }
 opentelemetry_sdk = { workspace = true }
 pin-project-lite = "=0.2.19"
-reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync", "rt-multi-thread", "macros", "net", "signal", "io-std", "io-util", "time"] }
+tokio-rustls = { workspace = true }
+tokio-util = { workspace = true, features = ["rt"] }
 toml = { workspace = true }
 tracing = { workspace = true }
 tracing-opentelemetry = { workspace = true }
@@ -49,6 +53,7 @@ trogon-telemetry = { workspace = true }
 trogonai-proto = { workspace = true, features = ["model-access", "secrets-exchange"] }
 url = { workspace = true }
 uuid = { workspace = true }
+webpki-roots = { workspace = true }
 
 [dev-dependencies]
 futures-util = { workspace = true }
@@ -58,8 +63,6 @@ opentelemetry_sdk = { workspace = true, features = ["testing"] }
 rcgen = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "sync", "time", "process"] }
-tokio-rustls = { workspace = true }
-tokio-util = { workspace = true }
 tower = { workspace = true, features = ["util"] }
 tracing-subscriber = { workspace = true }
 trogon-credential-aggregate = { workspace = true }

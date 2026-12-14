@@ -18,7 +18,9 @@ use trogon_provider_gateway::provider_connection::credential_release::{
     ModelCredentialRelease,
 };
 use trogon_provider_gateway::provider_connection::history::ProviderConnectionHistory;
-use trogon_provider_gateway::provider_connection::transport::{ProviderTransport, ProviderTransportError};
+use trogon_provider_gateway::provider_connection::transport::{
+    ProviderResponse, ProviderTransport, ProviderTransportError,
+};
 use trogon_secrets_client::{ReleaseClient, ReleaseClientConfig, RuntimeService, ServiceXkey, TenantAccount};
 use trogon_std::env::SystemEnv;
 use trogon_std::time::SystemClock;
@@ -151,7 +153,7 @@ async fn invoke(
     settings: Settings,
     client: async_nats::Client,
     request: Vec<u8>,
-) -> Result<reqwest::Response, ModelRequestError> {
+) -> Result<ProviderResponse, ModelRequestError> {
     let (route, mappings, release_config) = settings.authority()?;
     let stream = async_nats::jetstream::new(client.clone())
         .get_stream(&settings.history_stream)
@@ -272,7 +274,7 @@ fn responses_uri(state: &ProviderConnectionState, model: &str) -> Result<Uri, Mo
     url.as_str().parse().map_err(|_| ModelRequestError::RouteDenied)
 }
 
-fn validate_response(response: reqwest::Response) -> Result<reqwest::Response, ModelRequestError> {
+fn validate_response(response: ProviderResponse) -> Result<ProviderResponse, ModelRequestError> {
     if !response.status().is_success() {
         return Err(ModelRequestError::ProviderStatus(response.status().as_u16()));
     }

@@ -13104,12 +13104,14 @@ dependencies = [
  "h2",
  "hex",
  "http-body",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "nkeys",
  "opentelemetry",
  "opentelemetry_sdk",
  "pin-project-lite",
  "rcgen",
- "reqwest 0.12.28",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -13139,6 +13141,7 @@ dependencies = [
  "trogonai-proto",
  "url",
  "uuid",
+ "webpki-roots",
 ]
 
 [[package]]

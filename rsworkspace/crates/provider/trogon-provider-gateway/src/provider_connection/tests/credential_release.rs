@@ -331,24 +331,17 @@ async fn rejects_foreign_tenant_refs_and_changed_artifacts_before_exchange() {
             .await,
         Err(ModelCredentialReleaseError::MissingMapping)
     ));
-    let wrong_ref = stored_registration(
-        "https://model-provider.example:8443/v1",
-        "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-        v1alpha1::AuthorizationScheme::BearerToken,
-    );
     let wrong_configuration = stored_registration(
         "https://model-provider.example:8443/other",
         CUSTODY_REF,
         v1alpha1::AuthorizationScheme::BearerToken,
     );
-    for changed in [wrong_ref, wrong_configuration] {
-        assert!(matches!(
-            service
-                .release(&pinned, &active(&changed), &endpoint, correlation_id())
-                .await,
-            Err(ModelCredentialReleaseError::MissingMapping)
-        ));
-    }
+    assert!(matches!(
+        service
+            .release(&pinned, &active(&wrong_configuration), &endpoint, correlation_id())
+            .await,
+        Err(ModelCredentialReleaseError::MissingMapping)
+    ));
     let unsupported = stored_registration(
         "https://model-provider.example:8443/v1",
         CUSTODY_REF,
@@ -417,4 +410,35 @@ fn rejects_malformed_references_and_ambiguous_provisioning() {
         ]),
         Err(ModelCredentialMappingError::ConflictingReference)
     ));
+}
+
+#[tokio::test]
+async fn rejects_a_different_secret_ref_even_when_both_configuration_digests_match() {
+    let pinned = pinned_binding(tenant(), "binding-1");
+    let registration = bearer_registration();
+    let binding = registration.initial_binding.as_option().unwrap();
+    let wrong_ref = ModelCredentialMapping::new(
+        pinned.clone(),
+        Sha256Digest::of(&registration.configuration_bytes),
+        Sha256Digest::of(&binding.configuration_bytes),
+        SecretRef {
+            id: "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned(),
+        },
+        credential("custody.owner"),
+    )
+    .unwrap();
+    let fake = FakeSecretsService::new();
+    let service = release_service(&fake, ModelCredentialMappings::new([wrong_ref]).unwrap());
+    assert!(matches!(
+        service
+            .release(
+                &pinned,
+                &active(&registration),
+                &destination(HOST, PORT),
+                correlation_id()
+            )
+            .await,
+        Err(ModelCredentialReleaseError::MissingMapping)
+    ));
+    assert!(fake.received().is_empty());
 }
