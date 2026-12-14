@@ -149,6 +149,7 @@ fn mutation() -> v1::IssueMutation {
         issue: issue().into(),
         actor: "user-1".to_owned(),
         receipt: Some(receipt()).into(),
+        triage: Default::default(),
     }
 }
 
@@ -426,6 +427,7 @@ fn full_state() -> state_v1::IssueBookState {
                 applied: applied().into(),
             }],
         }],
+        triage_entries: vec![],
     }
 }
 
@@ -549,6 +551,29 @@ fn every_issue_book_event_case_round_trips_with_its_public_kind() {
         }
         .into(),
         "issue.transfer_unlocked",
+    );
+    assert_case(
+        v1::TriageChanged {
+            entry: v1::TriageEntry {
+                id: "tre-1".to_owned(),
+                issue_id: issue().id,
+                revision: 1,
+                form_id: "intake".to_owned(),
+                form_revision: 1,
+                submission_id: Some("submission-1".to_owned()),
+                rule_id: Some("billing".to_owned()),
+                requested_reviewer: Some("reviewer".to_owned()),
+                reviewer: Some("reviewer".to_owned()),
+                state: "pending".to_owned(),
+                snoozed_until_ms: None,
+                created_at_ms: 1,
+                updated_at_ms: 1,
+                decision: Default::default(),
+            }
+            .into(),
+        }
+        .into(),
+        "issue.triage_changed",
     );
 }
 

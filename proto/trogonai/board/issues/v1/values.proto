@@ -91,6 +91,37 @@ message Applied {
   uint64 revision = 3 [features.field_presence = LEGACY_REQUIRED];
 }
 
+// TriageDecision is the single durable outcome of a triage entry.
+message TriageDecision {
+  string outcome = 1 [features.field_presence = LEGACY_REQUIRED];
+  string classification = 2;
+  string assignee = 3;
+  string reason = 4;
+  string duplicate_of = 5;
+  string decided_by = 6 [features.field_presence = LEGACY_REQUIRED];
+  uint64 decided_at_ms = 7 [features.field_presence = LEGACY_REQUIRED];
+  uint64 issue_revision = 8;
+  string idempotency_key = 9;
+}
+
+// TriageEntry belongs to a board's shared intake queue, not to one recipient.
+message TriageEntry {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string issue_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 3 [features.field_presence = LEGACY_REQUIRED];
+  string form_id = 4 [features.field_presence = LEGACY_REQUIRED];
+  uint64 form_revision = 5 [features.field_presence = LEGACY_REQUIRED];
+  string submission_id = 6;
+  string rule_id = 7;
+  string requested_reviewer = 8;
+  string reviewer = 9;
+  string state = 10 [features.field_presence = LEGACY_REQUIRED];
+  uint64 snoozed_until_ms = 11;
+  uint64 created_at_ms = 12 [features.field_presence = LEGACY_REQUIRED];
+  uint64 updated_at_ms = 13 [features.field_presence = LEGACY_REQUIRED];
+  TriageDecision decision = 14;
+}
+
 message StatusDescriptor {
   uint32 id = 1 [features.field_presence = LEGACY_REQUIRED];
   string name = 2 [features.field_presence = LEGACY_REQUIRED];

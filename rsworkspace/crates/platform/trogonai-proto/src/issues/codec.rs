@@ -80,6 +80,7 @@ pub const fn ledger_event_type(event: &IssueBookEventCase) -> &'static str {
         IssueBookEventCase::TransferLocked(_) => "issue.transfer_locked",
         IssueBookEventCase::TransferRejected(_) => "issue.transfer_rejected",
         IssueBookEventCase::TransferUnlocked(_) => "issue.transfer_unlocked",
+        IssueBookEventCase::TriageChanged(_) => "issue.triage_changed",
     }
 }
 
@@ -151,6 +152,7 @@ impl EventDecode for v1::IssueBookEvent {
             "issue.transfer_unlocked" => {
                 decode_case::<v1::IssueTransferUnlocked>(event.payload).map(IssueBookEventCase::from)
             }
+            "issue.triage_changed" => decode_case::<v1::TriageChanged>(event.payload).map(IssueBookEventCase::from),
             _ => return Ok(EventDecodeOutcome::Skipped),
         };
         match event {
@@ -247,6 +249,7 @@ fn encode_ledger_event_case(event: &IssueBookEventCase) -> Vec<u8> {
         IssueBookEventCase::TransferLocked(inner) => inner.encode_to_vec(),
         IssueBookEventCase::TransferRejected(inner) => inner.encode_to_vec(),
         IssueBookEventCase::TransferUnlocked(inner) => inner.encode_to_vec(),
+        IssueBookEventCase::TriageChanged(inner) => inner.encode_to_vec(),
     }
 }
 

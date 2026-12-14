@@ -90,6 +90,22 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
             };
             return ConnectError::new(code, e.to_string());
         }
+        if let Some(e) = cause.downcast_ref::<board_domain::triage::TriageError>() {
+            use board_domain::triage::TriageError;
+            let code = match e {
+                TriageError::Missing => ErrorCode::NotFound,
+                TriageError::RevisionConflict | TriageError::AlreadyDecided => ErrorCode::Aborted,
+                TriageError::Invalid(_) => ErrorCode::InvalidArgument,
+                TriageError::Denied => ErrorCode::PermissionDenied,
+                TriageError::Issue(IssueError::Invalid(_)) => ErrorCode::InvalidArgument,
+                TriageError::Issue(IssueError::Missing) => ErrorCode::NotFound,
+                TriageError::Issue(IssueError::RevisionConflict | IssueError::AdmissionCancelled) => ErrorCode::Aborted,
+                TriageError::Issue(IssueError::KeyConflict) => ErrorCode::AlreadyExists,
+                TriageError::Issue(IssueError::DuplicateCycle) => ErrorCode::FailedPrecondition,
+                TriageError::Issue(IssueError::TransferLocked { .. }) => ErrorCode::NotFound,
+            };
+            return ConnectError::new(code, e.to_string());
+        }
         if let Some(error) = cause.downcast_ref::<board_runtime::attachments::AttachmentError>() {
             if matches!(error, board_runtime::attachments::AttachmentError::Missing) {
                 return ConnectError::new(ErrorCode::NotFound, error.to_string());

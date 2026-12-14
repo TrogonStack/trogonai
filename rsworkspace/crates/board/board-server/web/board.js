@@ -3,6 +3,7 @@ import { mountTransfer, replaceIssueLocation } from "./transfer.js";
 import { mountClone } from "./clone.js";
 import { dashboard } from "./dashboard.js";
 import { mountIssueForms } from "./forms.js";
+import { mountTriage } from "./triage.js";
 import { mountSuggestions } from "./suggestions.js";
 import { mountArtifacts } from "./artifacts.js";
 import { mountMetadata } from "./issue-metadata.js";
@@ -256,7 +257,7 @@ async function connectBoard(board, token) {
   $("#channelInspector").href = "/board/inspect?" + new URLSearchParams({board});
   $("#channels").replaceChildren(...(repo.channels || []).map(c => new Option(c,c)));
   $("#edit").elements.channel.value = (repo.channels || [])[0] || "";
-  await views(); await load(); mountIssueForms(api, load);
+  await views(); await load(); mountIssueForms(api, load); mountTriage(api, load);
   form.elements.token.value = "";
   $("#connect").hidden = true; $("#workspace").hidden = false;
   $("#inbox").hidden = false; $("#disconnect").hidden = false;

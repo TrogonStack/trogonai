@@ -24,6 +24,7 @@ message IssueBookEvent {
     IssueRootAttemptStarted root_attempt_started = 15;
     IssueRootAttemptCancelled root_attempt_cancelled = 16;
     IssueRootAttemptFinished root_attempt_finished = 17;
+    TriageChanged triage_changed = 18;
   }
 }
 
@@ -36,6 +37,8 @@ message IssueMutation {
   Issue issue = 6 [features.field_presence = LEGACY_REQUIRED];
   string actor = 7 [features.field_presence = LEGACY_REQUIRED];
   Receipt receipt = 8;
+  // Present when the same decision also changes the shared triage queue.
+  TriageEntry triage = 9;
 }
 
 message IssueCreated {
@@ -106,4 +109,9 @@ message IssueRootAttemptCancelled {
 
 message IssueRootAttemptFinished {
   IssueRootAttempt attempt = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// TriageChanged records routing, snooze, or a disposition with no issue edit.
+message TriageChanged {
+  TriageEntry entry = 1 [features.field_presence = LEGACY_REQUIRED];
 }

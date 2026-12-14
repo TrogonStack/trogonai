@@ -39,6 +39,8 @@ pub mod __buffa {
         reg.register_json_any(super::__ISSUE_JSON_ANY);
         reg.register_json_any(super::__RECEIPT_JSON_ANY);
         reg.register_json_any(super::__APPLIED_JSON_ANY);
+        reg.register_json_any(super::__TRIAGE_DECISION_JSON_ANY);
+        reg.register_json_any(super::__TRIAGE_ENTRY_JSON_ANY);
         reg.register_json_any(super::__STATUS_DESCRIPTOR_JSON_ANY);
         reg.register_json_any(super::__PREVIOUS_REASON_JSON_ANY);
         reg.register_json_any(super::__STATUS_CHANGE_JSON_ANY);
@@ -103,6 +105,7 @@ pub mod __buffa {
         reg.register_json_any(super::__ISSUE_ROOT_ATTEMPT_STARTED_JSON_ANY);
         reg.register_json_any(super::__ISSUE_ROOT_ATTEMPT_CANCELLED_JSON_ANY);
         reg.register_json_any(super::__ISSUE_ROOT_ATTEMPT_FINISHED_JSON_ANY);
+        reg.register_json_any(super::__TRIAGE_CHANGED_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_CONTENT_STATE_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_CONTENT_FENCE_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_CONTENT_UPLOADS_JSON_ANY);

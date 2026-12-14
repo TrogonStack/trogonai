@@ -179,6 +179,14 @@ impl ::buffa::Message for IssueBookEvent {
                         += 2u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
+                __buffa::oneof::issue_book_event::Event::TriageChanged(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 2u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
             }
         }
         ::buffa::saturate_size(size)
@@ -323,6 +331,14 @@ impl ::buffa::Message for IssueBookEvent {
                 __buffa::oneof::issue_book_event::Event::RootAttemptFinished(x) => {
                     ::buffa::types::put_len_delimited_header(
                         17u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::issue_book_event::Event::TriageChanged(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        18u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -701,6 +717,28 @@ impl ::buffa::Message for IssueBookEvent {
                     ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
                     self.event = ::core::option::Option::Some(
                         __buffa::oneof::issue_book_event::Event::RootAttemptFinished(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            18u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::issue_book_event::Event::TriageChanged(
+                        ref mut existing,
+                    ),
+                ) = self.event
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.event = ::core::option::Option::Some(
+                        __buffa::oneof::issue_book_event::Event::TriageChanged(
                             ::buffa::alloc::boxed::Box::new(val),
                         ),
                     );
@@ -1147,6 +1185,30 @@ impl<'de> ::serde::Deserialize<'de> for IssueBookEvent {
                                 );
                             }
                         }
+                        "triageChanged" | "triage_changed" => {
+                            let v: ::core::option::Option<TriageChanged> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            TriageChanged,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_event.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'event'",
+                                        ),
+                                    );
+                                }
+                                __oneof_event = Some(
+                                    __buffa::oneof::issue_book_event::Event::TriageChanged(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
                         _ => {
                             map.next_value::<::serde::de::IgnoredAny>()?;
                         }
@@ -1244,6 +1306,14 @@ pub struct IssueMutation {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub receipt: ::buffa::MessageField<Receipt, ::buffa::Inline<Receipt>>,
+    /// Present when the same decision also changes the shared triage queue.
+    ///
+    /// Field 9: `triage`
+    #[serde(
+        rename = "triage",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub triage: ::buffa::MessageField<TriageEntry, ::buffa::Inline<TriageEntry>>,
 }
 impl ::core::fmt::Debug for IssueMutation {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -1256,6 +1326,7 @@ impl ::core::fmt::Debug for IssueMutation {
             .field("issue", &self.issue)
             .field("actor", &self.actor)
             .field("receipt", &self.receipt)
+            .field("triage", &self.triage)
             .finish()
     }
 }
@@ -1343,6 +1414,14 @@ impl ::buffa::Message for IssueMutation {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.triage.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.triage.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -1408,6 +1487,14 @@ impl ::buffa::Message for IssueMutation {
                 buf,
             );
             self.receipt.write_to(__cache, buf);
+        }
+        if self.triage.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                9u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.triage.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -1506,6 +1593,17 @@ impl ::buffa::Message for IssueMutation {
                     ctx,
                 )?;
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.triage.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -1521,6 +1619,7 @@ impl ::buffa::Message for IssueMutation {
         self.issue = ::buffa::MessageField::none();
         self.actor.clear();
         self.receipt = ::buffa::MessageField::none();
+        self.triage = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for IssueMutation {
@@ -3652,5 +3751,124 @@ pub const __ISSUE_ROOT_ATTEMPT_FINISHED_JSON_ANY: ::buffa::type_registry::JsonAn
     type_url: "type.googleapis.com/trogonai.board.issues.v1.IssueRootAttemptFinished",
     to_json: ::buffa::type_registry::any_to_json::<IssueRootAttemptFinished>,
     from_json: ::buffa::type_registry::any_from_json::<IssueRootAttemptFinished>,
+    is_wkt: false,
+};
+/// TriageChanged records routing, snooze, or a disposition with no issue edit.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct TriageChanged {
+    /// Field 1: `entry`
+    #[serde(rename = "entry")]
+    pub entry: ::buffa::MessageField<TriageEntry, ::buffa::Inline<TriageEntry>>,
+}
+impl ::core::fmt::Debug for TriageChanged {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("TriageChanged").field("entry", &self.entry).finish()
+    }
+}
+impl TriageChanged {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.v1.TriageChanged";
+}
+::buffa::impl_default_instance!(TriageChanged);
+impl ::buffa::MessageName for TriageChanged {
+    const PACKAGE: &'static str = "trogonai.board.issues.v1";
+    const NAME: &'static str = "TriageChanged";
+    const FULL_NAME: &'static str = "trogonai.board.issues.v1.TriageChanged";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.v1.TriageChanged";
+}
+impl ::buffa::Message for TriageChanged {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.entry.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.entry.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.entry.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.entry.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.entry.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.entry = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for TriageChanged {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __TRIAGE_CHANGED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.issues.v1.TriageChanged",
+    to_json: ::buffa::type_registry::any_to_json::<TriageChanged>,
+    from_json: ::buffa::type_registry::any_from_json::<TriageChanged>,
     is_wkt: false,
 };

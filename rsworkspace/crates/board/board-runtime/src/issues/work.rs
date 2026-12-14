@@ -39,6 +39,7 @@ fn write_event(issue: &Issue, status: Option<IssueStatus>, actor: &str, mut link
         receipt: None,
         approval: None,
         duplicate_change: None,
+        triage: None,
     })
 }
 

@@ -15,6 +15,7 @@ mod shared;
 mod status_history;
 pub mod suggestions;
 pub mod transfers;
+pub mod triage;
 pub mod work;
 mod work_artifacts;
 mod work_link_reactor;
@@ -545,6 +546,7 @@ pub(crate) struct IssueEvent {
     work: Option<Box<work::LinkedWork>>,
     approval: Option<Box<suggestions::SuggestionEvent>>,
     pub(crate) duplicate_change: Option<DuplicateChange>,
+    pub(crate) triage: Option<board_domain::triage::TriageEntry>,
     uploads: Vec<board_domain::issue_form::Upload>,
     pub issue: Issue,
     pub actor: String,
@@ -583,6 +585,7 @@ struct Book {
     root_attempts: BTreeMap<String, trogonai_proto::issues::state_v1::IssueRootAttemptEntry>,
     deleted: BTreeMap<String, deletion::DeletedIssue>,
     work: BTreeMap<String, BTreeMap<String, work::LinkedWork>>,
+    triage: BTreeMap<String, board_domain::triage::TriageEntry>,
     transfers: transfers::Transfers,
     suggestions: suggestions::Suggestions,
     catalog: board_domain::issue_catalog::Catalog,
@@ -688,6 +691,7 @@ enum Request {
         digest: [u8; 32],
         uploads: Vec<board_domain::issue_form::Upload>,
         origin: String,
+        triage: Option<triage::Intake>,
     },
     CreateAssigned {
         data: NewIssue,
@@ -926,6 +930,12 @@ impl Mutation {
         let previous = book.issues.get(&issue.id).and_then(canonical);
         let current = canonical(&issue);
         let duplicate_change = (previous != current).then_some(DuplicateChange { previous, current });
+        let triage = match &cmd.request {
+            Request::CreateForm {
+                triage: Some(intake), ..
+            } => Some(intake.entry(&issue.id, cmd.now)),
+            _ => None,
+        };
         let event = IssueEvent {
             status_change: board_domain::issue_status::StatusChange::capture(book.issues.get(&issue.id), &issue),
             work: None,
@@ -935,6 +945,7 @@ impl Mutation {
             },
             approval: None,
             duplicate_change,
+            triage,
             issue,
             kind,
             actor,

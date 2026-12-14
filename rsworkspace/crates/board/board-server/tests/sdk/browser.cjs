@@ -74,6 +74,7 @@ async function verify() {
     await page.getByRole("button",{name:"Cache triage"}).waitFor({state:"detached"});
     await require("./bulk.cjs")(page);
     await require("./forms.cjs").exerciseForms(page);
+    await require("./triage.cjs")(page);
     await require("./repository-views.cjs")(page);
     await require("./dashboard.cjs")(page);
     await require("./transfer.cjs")(page);

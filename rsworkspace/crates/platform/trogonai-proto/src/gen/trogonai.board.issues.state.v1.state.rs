@@ -74,6 +74,14 @@ pub struct IssueBookState {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub root_attempts: ::buffa::alloc::vec::Vec<IssueRootAttemptEntry>,
+    /// Field 10: `triage_entries`
+    #[serde(
+        rename = "triageEntries",
+        alias = "triage_entries",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub triage_entries: ::buffa::alloc::vec::Vec<super::super::v1::TriageEntry>,
 }
 impl ::core::fmt::Debug for IssueBookState {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -87,6 +95,7 @@ impl ::core::fmt::Debug for IssueBookState {
             .field("catalog", &self.catalog)
             .field("receipts", &self.receipts)
             .field("root_attempts", &self.root_attempts)
+            .field("triage_entries", &self.triage_entries)
             .finish()
     }
 }
@@ -189,6 +198,14 @@ impl ::buffa::Message for IssueBookState {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        for v in &self.triage_entries {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -265,6 +282,14 @@ impl ::buffa::Message for IssueBookState {
         for v in &self.root_attempts {
             ::buffa::types::put_len_delimited_header(
                 9u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        for v in &self.triage_entries {
+            ::buffa::types::put_len_delimited_header(
+                10u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
@@ -387,6 +412,18 @@ impl ::buffa::Message for IssueBookState {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.root_attempts.push(elem);
             }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.triage_entries.push(elem);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -403,6 +440,7 @@ impl ::buffa::Message for IssueBookState {
         self.catalog = ::buffa::MessageField::none();
         self.receipts.clear();
         self.root_attempts.clear();
+        self.triage_entries.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for IssueBookState {
