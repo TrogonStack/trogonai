@@ -482,27 +482,96 @@ async fn a_denied_change_leaves_the_file_as_it_was() {
     assert_eq!(session.service.retained(), 0);
 }
 
+// One case per way a commit finds the preview out of date: the edit no longer
+// applies, it still applies to other contents, the file a write would replace
+// was rewritten, and a file appeared where a write would create one.
 #[tokio::test]
 async fn a_change_between_stage_and_commit_is_refused_as_stale() {
     let Some(session) = Serving::new().await else {
         return;
     };
-    session.roots.write("raced.txt", "previewed");
-    let lease = session
-        .lease(
+    let edit = |path: &str| serde_json::json!({"path":path,"old_string":"previewed","new_string":"edited"});
+    let write = |path: &str| serde_json::json!({"path":path,"content":"written"});
+
+    for (path, before, tool, arguments, since) in [
+        (
+            "removed.txt",
+            Some("previewed"),
             "edit_file",
-            &serde_json::json!({"path":"raced.txt","old_string":"previewed","new_string":"edited"}),
-        )
-        .await;
-    session.roots.write("raced.txt", "changed since");
+            edit("removed.txt"),
+            "changed since",
+        ),
+        (
+            "appended.txt",
+            Some("previewed"),
+            "edit_file",
+            edit("appended.txt"),
+            "previewed, then more",
+        ),
+        (
+            "rewritten.txt",
+            Some("previewed"),
+            "write_file",
+            write("rewritten.txt"),
+            "changed since",
+        ),
+        (
+            "appeared.txt",
+            None,
+            "write_file",
+            write("appeared.txt"),
+            "changed since",
+        ),
+    ] {
+        if let Some(before) = before {
+            session.roots.write(path, before);
+        }
+        let lease = session.lease(tool, &arguments).await;
+        session.roots.write(path, since);
 
-    let stale = commit(&lease).await;
+        let stale = commit(&lease).await;
 
-    assert!(
-        matches!(&stale, Err(ToolError::Failed(message)) if message.contains("not applied")),
-        "{stale:?}"
-    );
-    assert_eq!(session.roots.read("raced.txt"), "changed since");
+        assert!(
+            matches!(&stale, Err(ToolError::Failed(message)) if message
+                == "file mutation not applied: the file changed since the preview; read it again before retrying"),
+            "{path}: {stale:?}"
+        );
+        assert_eq!(session.roots.read(path), since, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_previewed_file_that_can_no_longer_be_reached_is_refused_as_stale() {
+    let Some(session) = Serving::new().await else {
+        return;
+    };
+
+    for (path, parent_becomes_a_file) in [("deleted.txt", false), ("folder/inner.txt", true)] {
+        if parent_becomes_a_file {
+            std::fs::create_dir(session.roots.path("folder")).unwrap();
+        }
+        session.roots.write(path, "previewed");
+        let lease = session
+            .lease(
+                "edit_file",
+                &serde_json::json!({"path":path,"old_string":"previewed","new_string":"edited"}),
+            )
+            .await;
+        std::fs::remove_file(session.roots.path(path)).unwrap();
+        if parent_becomes_a_file {
+            std::fs::remove_dir(session.roots.path("folder")).unwrap();
+            session.roots.write("folder", "changed since");
+        }
+
+        let stale = commit(&lease).await;
+
+        assert!(
+            matches!(&stale, Err(ToolError::Failed(message)) if message
+                == "file mutation not applied: the file changed since the preview; read it again before retrying"),
+            "{path}: {stale:?}"
+        );
+        assert!(!session.roots.path(path).exists(), "{path}");
+    }
 }
 
 #[tokio::test]
