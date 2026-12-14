@@ -130,6 +130,7 @@ async fn open(server: &RestartableTestServer) -> (Store, jetstream::Context, Jet
 
 async fn seed(store: &EventStore, id: &ScheduleId) {
     let create = CreateSchedule {
+        catchup_window: None,
         id: id.clone(),
         status: ScheduleEventStatus::Scheduled,
         schedule: Schedule::rrule("2026-06-15T18:00:00Z", "FREQ=DAILY;COUNT=2", Some("UTC".into())).unwrap(),
