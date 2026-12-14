@@ -19,6 +19,7 @@
 //! even after later changes. Omitting the UUID makes each request distinct.
 
 mod authorization;
+mod constants;
 mod history;
 mod refusal;
 
@@ -47,7 +48,7 @@ use trogonai_proto::scheduler::schedules::{
 use crate::store::EventStore;
 use crate::{CreateSchedule, PauseSchedule, RemoveSchedule, ResumeSchedule, SchedulerError};
 use authorization::{OwnerPolicy, ScheduleCommand};
-use history::{CommandHistory, FINGERPRINT, HistoryError};
+use history::{CommandHistory, HistoryError};
 use refusal::Refusal;
 
 pub use authorization::SubjectAccess;
@@ -207,7 +208,7 @@ impl<A: Fn(&CommandPrincipal, SubjectAccess<'_>) -> bool + Send + Sync> Schedule
         );
         metadata
             .insert(
-                FINGERPRINT
+                constants::FINGERPRINT
                     .parse()
                     .map_err(|error| status::faulted(FaultClass::Internal, &error))?,
                 &history.digest,

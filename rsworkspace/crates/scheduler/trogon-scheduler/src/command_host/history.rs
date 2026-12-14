@@ -12,8 +12,6 @@ use crate::SchedulerError;
 use crate::commands::domain::ScheduleId;
 use crate::store::EventStore;
 
-pub(super) const FINGERPRINT: &str = "scheduler-command-digest";
-
 pub(super) struct CommandHistory<'a> {
     store: &'a EventStore,
     pub(super) command_id: CommandId,
@@ -55,7 +53,7 @@ impl StreamRead<ScheduleId> for CommandHistory<'_> {
         let history = self.store.read_stream(request).await?;
         let event_id = self.command_id.event_id(0);
         if let Some(previous) = history.events.iter().find(|record| record.event.id == event_id) {
-            if previous.event.headers.get_str(FINGERPRINT) != Some(self.digest.as_str()) {
+            if previous.event.headers.get_str(super::constants::FINGERPRINT) != Some(self.digest.as_str()) {
                 return Err(HistoryError::ReusedKey);
             }
             return Err(HistoryError::Accepted(Box::new(previous.clone())));

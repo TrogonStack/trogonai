@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use async_nats::jetstream::{self, stream};
+use async_nats::jetstream::{self, AckKind, consumer, stream};
 use chrono::{Duration as ChronoDuration, SecondsFormat, Timelike, Utc};
 use futures::StreamExt;
 use trogon_decider_runtime::{CommandExecution, ReadFrom, ReadStreamRequest, StreamRead};
@@ -12,12 +12,13 @@ use trogon_std::{NowV7, UuidV7Generator};
 
 use super::checkpoints::{ReconcileOutcome, ScheduleCheckpointRecord, ScheduleCheckpointStore, ScheduleStatus};
 use super::execution_schedules::ExecutionScheduleWriter;
-use super::reconciliation::{ScheduleRequest, ScheduleSubject};
+use super::reconciliation::{DispatchRequest, RRuleWakeupPayload, ScheduleRequest, ScheduleSubject};
 use super::wakeup::{RRuleWakeupOutcome, RRuleWakeupProcessor, rrule_wakeup_consumer_config};
 use super::worker::{ProcessedOutcome, ScheduleProcessor};
 use crate::CreateSchedule;
 use crate::commands::domain::{
-    Delivery, MessageContent, Schedule, ScheduleEventStatus, ScheduleHeaders, ScheduleId, ScheduleMessage,
+    Delivery, DeliveryRoute, MessageContent, SamplingSource, Schedule, ScheduleEventStatus, ScheduleHeaders,
+    ScheduleId, ScheduleMessage, ScheduleOccurrenceSequence,
 };
 
 const EXECUTION_STREAM: &str = "SCHEDULER_SCHEDULE_EXECUTION_IT";
@@ -489,8 +490,6 @@ fn execution_consumes_the_command_stores_events() {
 
 #[tokio::test]
 async fn dispatch_samples_the_latest_payload_without_forwarding_source_headers() {
-    use super::reconciliation::DispatchRequest;
-    use crate::commands::domain::{DeliveryRoute, SamplingSource, ScheduleOccurrenceSequence};
     let server = trogon_nats::test_support::JetStreamTestServer::start().await;
     let context = server.jetstream().await;
     let stream = context
@@ -550,8 +549,6 @@ async fn dispatch_samples_the_latest_payload_without_forwarding_source_headers()
 
 #[tokio::test]
 async fn every_kind_delivers_its_recorded_slot_on_first_delivery_and_redelivery() {
-    use super::reconciliation::RRuleWakeupPayload;
-    use async_nats::jetstream::{AckKind, consumer};
     let server = trogon_nats::test_support::JetStreamTestServer::start().await;
     let context = server.jetstream().await;
     let store = crate::connect_store(server.client().await).await.unwrap().event_store;
@@ -638,5 +635,5 @@ async fn every_kind_delivers_its_recorded_slot_on_first_delivery_and_redelivery(
     }
 }
 
-mod expiry;
-mod restart;
+mod expiry_tests;
+mod restart_tests;
