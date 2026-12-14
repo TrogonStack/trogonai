@@ -44,6 +44,11 @@ class CallerTests(unittest.TestCase):
         program, = functions(text)
         self.assertEqual(program.successors(0), (1,))
 
+    def test_non_function_display_text_cannot_hide_a_function(self):
+        text = 'allocation display "\n' + MIR.replace('const 7_u64', 'const "value"')
+        program, = functions(text)
+        self.assertEqual(program.name, "caller")
+
 
 if __name__ == "__main__":
     unittest.main()
