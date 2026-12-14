@@ -1,5 +1,6 @@
 """Check source-derived journal laws and reject stale or incomplete receipts."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,27 @@ from source import load
 OUTPUT = HERE / ".evidence"
 RECEIPT = OUTPUT / "result.json"
 ALLOWED_AXIOMS = {"propext", "Quot.sound"}
+REQUIRED_THEOREMS = {
+    "encodedEventPreservesFields", "encodedEventsPreserveOrder", "entryConstructorPreservesFields",
+    "entryConstructorRejectsZeroRevision", "entryConstructorRequiresNonzeroRevision",
+    "entryConstructorRejectsTerminalBeforeGuard", "entryConstructorRequiresTerminalAfterGuard",
+    "entryConstructorAcceptsValid", "sourceEventEqualityIsExact", "sourceEventEqualityIsReflexive",
+    "sourcePreparedEqualityIsExact", "sourcePreparedEqualityIsReflexive", "sourceSequenceEqualityIsExact",
+    "sourceEventSequencePreservesAllEnvelopes", "sourceInspectorSuccessRequiresRetainedEvidence",
+    "sourceEventCodecRoundTrip", "sourceEventListCodecRoundTrip", "sourceEventDecoderRejectsDuplicateHeaders",
+    "sourceStoredRecordPreservesFields", "sourcePreparedRequestPreservesFields", "sourcePreparedRequestAcceptsValid",
+    "sourceStoredCodecRoundTrip", "sourceEncodedBytesComeFromStored", "sourceByteCodecRoundTrip",
+    "sourceByteCodecReturnsOriginalAtSuppliedRevision", "sourceInspectorConfirmsExactBatchAtStoredPosition",
+    "sourceRecoverCallerSuccessPreservesOriginal", "sourceConfirmedCallerUsesReadOnlyRecovery",
+    "sourceReadOnlyWrapperNeverAppends", "sourceRecoverCallerAcceptsValid",
+}
+CHECKER_SOURCES = {
+    "falseTheorem": "import Std\nnamespace SchedulerJournal\ntheorem checkerFalse : False := by decide\nend SchedulerJournal\n",
+    "sorry": "import Std\nnamespace SchedulerJournal\ntheorem checkerSorry : False := by sorry\nend SchedulerJournal\n",
+    "domainAxiom": "import Std\nnamespace SchedulerJournal\naxiom injected : False\ntheorem checkerAxiom : False := injected\n#print axioms checkerAxiom\nend SchedulerJournal\n",
+}
+CHECKER_OUTCOMES = {"falseTheorem": "kernel rejected false proposition", "sorry": "warning-as-error rejected sorry",
+                    "domainAxiom": "axiom audit rejected domain assumption"}
 ASSUMPTIONS = [
     "Pinned rustc and Charon preserve the supported source semantics; the reviewed partial projectors are trusted translation code.",
     "Rust unsigned scalars and position wrappers use their mathematical nonnegative value interpretation; exposed operations preserve Eq and Ord.",
@@ -41,9 +63,23 @@ def inputs(tools, workspace=WORKSPACE):
     selected += list((REPO / ".config/mise/tasks/github/workflows/ci-journal-source-proof").glob("*"))
     hashes = {str(path.relative_to(REPO)): digest(path) for path in sorted(selected) if path.is_file()}
     hashes.update({str(Path("rsworkspace") / path.relative_to(workspace)): digest(path) for path in files(workspace)})
-    return {"files_sha256": hashes,
-            "tools_sha256": {tool: digest(tools / tool) for tool in ["charon", "charon-driver"]}
-                | {"lean": digest(Path(shutil.which("lean")))},
+    tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "rsworkspace"], cwd=REPO).decode().split("\0")
+    if any(path and path not in hashes for path in tracked):
+        raise ValueError("Tracked Rust source was omitted from extraction input hashes")
+    tool_hashes = {tool: digest(tools / tool) for tool in ["charon", "charon-driver"]}
+    for executable in ["rustc", "cargo"]:
+        executable_path = subprocess.check_output(["rustup", "which", "--toolchain", RUST, executable], text=True).strip()
+        tool_hashes[executable] = digest(Path(executable_path))
+    for executable in ["lean", "mbx", "rustup"]:
+        executable_path = shutil.which(executable)
+        if executable_path:
+            tool_hashes[executable] = digest(Path(executable_path))
+    compiler_variables = {key: hashlib.sha256(value.encode()).hexdigest() for key, value in os.environ.items()
+                          if key in {"RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC_BOOTSTRAP", "RUSTC_WRAPPER",
+                                     "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_TARGET"}
+                          or (key.startswith("CARGO_TARGET_") and key.endswith("_RUSTFLAGS"))}
+    return {"files_sha256": hashes, "compiler_environment_sha256": compiler_variables,
+            "tools_sha256": tool_hashes,
             "rustc": subprocess.check_output(["rustup", "run", RUST, "rustc", "-Vv"], text=True),
             "lean": subprocess.check_output(["lean", "--version"], text=True).strip()}
 
@@ -52,6 +88,8 @@ def theorem_names(properties):
     names = re.findall(r"^theorem ([A-Za-z_][A-Za-z0-9_]*)", properties, re.MULTILINE)
     if not names or len(set(names)) != len(names):
         raise ValueError("Missing or duplicate journal theorem inventory")
+    if not REQUIRED_THEOREMS <= set(names):
+        raise ValueError("Missing required journal theorem obligations: " + ", ".join(sorted(REQUIRED_THEOREMS - set(names))))
     return names
 
 
@@ -83,7 +121,7 @@ def generate(directory, record, inspect, mir):
     from caller import render_caller
     (directory / "Source.lean").write_text(render_partial(load(record)))
     (directory / "Inspect.lean").write_text("import Source\nnamespace JournalSource\n" + render_inspection(load(inspect)) + "\nend JournalSource\n")
-    (directory / "Caller.lean").write_text("import Source\nnamespace JournalSource\n" + render_caller(mir.read_text()) + "\nend JournalSource\n")
+    (directory / "Caller.lean").write_text("import Source\nnamespace JournalSource\n" + render_caller(mir.read_text(), load(record), load(inspect)) + "\nend JournalSource\n")
 
 
 def compile_sources(directory):
@@ -108,13 +146,49 @@ def prove(directory):
     return audit(witness.stdout, names)
 
 
+def validate_checker_evidence(directory):
+    for name, source in CHECKER_SOURCES.items():
+        if (directory / (name + ".lean")).read_text() != source:
+            raise ValueError("Changed Lean checker control source")
+        log = (directory / (name + ".jsonl")).read_text()
+        if name == "domainAxiom":
+            try:
+                audit(log, ["checkerAxiom"])
+            except ValueError as error:
+                if str(error) != "Unapproved journal theorem axiom":
+                    raise
+            else:
+                raise ValueError("Domain axiom was accepted by journal audit")
+        else:
+            errors = [json.loads(line) for line in log.splitlines() if json.loads(line).get("severity") == "error"]
+            token = "sorry" if name == "sorry" else "False"
+            if not any(token in error.get("data", "") for error in errors):
+                raise ValueError("Missing actual Lean checker rejection: " + name)
+    return CHECKER_OUTCOMES
+
+
+def checker_controls(directory):
+    for name, source in CHECKER_SOURCES.items():
+        (directory / (name + ".lean")).write_text(source)
+        checked = lean(directory, "--json", name + ".lean")
+        expected_exit = 0 if name == "domainAxiom" else 1
+        if checked.returncode != expected_exit:
+            raise ValueError("Unexpected Lean checker control exit: " + name)
+        (directory / (name + ".jsonl")).write_text(checked.stdout)
+    return validate_checker_evidence(directory)
+
+
 def rejection(directory, control):
     try:
         generate(directory, directory / "record.llbc", directory / "inspect.llbc", directory / "scheduler.mir")
     except ValueError as error:
         # Only a projection rejection counts. Compiler extraction failures are handled earlier.
         text = str(error)
-        if not any(token in text for token in ["Unsupported", "unsupported", "Review changed", "Review source", "Review journal", "Expected original"]):
+        allowed = {
+            "skippedPayload": {"Review unsupported compiler source attribute"},
+            "idOnlyEnvelope": {"Unsupported iterator equality"},
+        }.get(control, set())
+        if text not in allowed:
             raise
         return {"stage": "projection", "reason": "source change rejected by supported projection"}
     compile_sources(directory)
@@ -133,9 +207,12 @@ def rejection(directory, control):
         affected.add(owner)
     expected = {
         "droppedPayload": {"encodedEventPreservesFields", "sourceEventCodecRoundTrip", "sourceStoredRecordPreservesFields"},
+        "alwaysReject": {"entryConstructorAcceptsValid", "sourceStoredCodecRoundTrip"},
         "zeroRevision": {"entryConstructorRejectsZeroRevision", "entryConstructorRequiresNonzeroRevision", "entryConstructorAcceptsValid"},
         "terminalAtGuard": {"entryConstructorRejectsTerminalBeforeGuard", "entryConstructorRequiresTerminalAfterGuard"},
         "idOnlyEnvelope": {"sourceInspectorSuccessRequiresRetainedEvidence", "sourceEventEqualityIsExact"},
+        "writableConfirmedRoute": {"sourceConfirmedCallerUsesReadOnlyRecovery"},
+        "bypassedPreparedReceipt": {"sourceRecoverCallerSuccessPreservesOriginal"},
     }.get(control, set())
     if not errors or not affected.intersection(expected):
         raise ValueError("Source control did not fail its intended law: " + control)
@@ -152,32 +229,37 @@ def controls(tools, workspace, root):
         path = workspace / file
         original = mutate(path, control)
         try:
-            extract(tools, workspace, lane, directory / (lane + ".llbc"))
-            load(directory / (lane + ".llbc"))
+            mutant = directory / ("scheduler.mir" if lane == "mir" else lane + ".llbc")
+            if lane == "mir":
+                extract_mir(workspace, mutant)
+            else:
+                extract(tools, workspace, lane, mutant)
+                load(mutant)
             outcomes[control] = rejection(directory, control)
-            outcomes[control]["mutated_compiler_sha256"] = digest(directory / (lane + ".llbc"))
+            outcomes[control]["mutated_compiler_sha256"] = digest(mutant)
         finally:
             path.write_text(original)
-        shutil.copyfile(directory / (lane + ".llbc"), directory / "mutant.llbc")
+        shutil.copyfile(mutant, directory / "mutant.llbc")
         (directory / "control.json").write_text(json.dumps(outcomes[control], sort_keys=True) + "\n")
         print("Rejected actual Rust source mutation " + control, flush=True)
     return outcomes
 
 
-GENERATED = ["Source.lean", "Inspect.lean", "Caller.lean", "Properties.lean", "Witness.lean", "record.llbc", "inspect.llbc", "scheduler.mir", "properties.jsonl", "axioms.jsonl"] + [control + "/" + name for control in CONTROLS for name in ["mutant.llbc", "control.json"]]
+GENERATED = ["Source.lean", "Inspect.lean", "Caller.lean", "Properties.lean", "Witness.lean", "record.llbc", "inspect.llbc", "scheduler.mir", "properties.jsonl", "axioms.jsonl"] + [control + "/" + name for control in CONTROLS for name in ["mutant.llbc", "control.json"]] + [name + suffix for name in CHECKER_SOURCES for suffix in [".lean", ".jsonl"]]
 
 
 def result(identity, revision, axioms, rejected, contracts, directory):
     return {"schema": 1, "scope": "scheduler.journal.source", "verified_revision": revision,
             "inputs": identity, "assumptions": ASSUMPTIONS, "library_contracts": contracts,
             "theorems": axioms, "rejected_rust_source_mutations": rejected,
+            "rejected_lean_checker_controls": validate_checker_evidence(directory),
             "generated_sha256": {filename: digest(directory / filename) for filename in GENERATED}}
 
 
 def contract_inventory(directory):
     from caller import caller_contracts
     return {"inspect": inspection_contracts(load(directory / "inspect.llbc")),
-            "caller": caller_contracts((directory / "scheduler.mir").read_text())}
+            "caller": caller_contracts((directory / "scheduler.mir").read_text(), load(directory / "record.llbc"), load(directory / "inspect.llbc"))}
 
 
 def validate(identity, directory=OUTPUT):
@@ -227,6 +309,7 @@ def main():
         generate(root, root / "record.llbc", root / "inspect.llbc", root / "scheduler.mir")
         axioms = prove(root)
         print("Lean accepted " + str(len(axioms)) + " source-derived journal laws", flush=True)
+        checker_controls(root)
         rejected = controls(tools, root / "rsworkspace", root)
         contracts = contract_inventory(root)
         if inputs(tools, root / "rsworkspace") != identity or inputs(tools) != identity:

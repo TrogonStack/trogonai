@@ -86,8 +86,6 @@ def codec_projection(crate):
     absent = Value(option, "None")
     zero = interpreter.evaluate(entry_constructor, prepared, 0, absent)
     accepted = interpreter.evaluate(entry_constructor, prepared, 7, absent)
-    if zero.variant != "Err" or accepted.variant != "Ok":
-        raise ValueError("Review journal constructor control flow")
     header = Value(0, "Tuple", (Atom("h.1"), Atom("h.2")))
     generic_event = interpreter.structure("trogon_decider_runtime::event::Event", {
         "id": Atom("e.id"), "type": Atom("e.type"), "content": Atom("e.content"),
@@ -108,7 +106,7 @@ def codec_projection(crate):
     dto_fields = dict(zip([field["name"] for field in crate.decls[dto.adt]["kind"]["Struct"]], dto.fields, strict=True))
     return {
         "encodeEvent": {field["name"]: show(value) for field, value in zip(fields, result.fields, strict=True)},
-        "newEntry": {"zeroRevision": zero.variant, "keepsPrepared": accepted.fields[0].fields[0] == prepared},
+        "newEntry": {"zeroRevision": zero.variant, "keepsPrepared": accepted.variant == "Ok" and accepted.fields[0].fields[0] == prepared},
         "encoderFields": {"version": dto_fields["version"], "confirmed": show(dto_fields["confirmed"])},
     }
 

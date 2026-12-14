@@ -18,6 +18,7 @@ RUST, digest = setup.RUST, setup.digest
 RECORD = "trogon_scheduler::processor::execution::wakeup::journal::record"
 RUNTIME = "trogon_decider_runtime::"
 RECORD_FILE = Path("crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs")
+DURABLE_FILE = Path("crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/durable.rs")
 INSPECT_FILE = Path("crates/decider/trogon-decider-runtime/src/stream/recover_append.rs")
 EXCLUDED = {"target", ".git", "__pycache__", ".trogonai"}
 
@@ -78,8 +79,11 @@ def extract_mir(workspace, output):
 
 
 CONTROLS = {
+    "writableConfirmedRoute": (DURABLE_FILE, "mir", "if entry.confirmed().is_some()", "if entry.confirmed().is_none()"),
+    "bypassedPreparedReceipt": (DURABLE_FILE, "mir", "confirmed.prepared() != entry.prepared() || ", ""),
     "droppedPayload": (RECORD_FILE, "record", "content: event.content.clone(),", "content: Vec::new(),"),
     "skippedPayload": (RECORD_FILE, "record", "    content: Vec<u8>,", "    #[serde(skip)]\n    content: Vec<u8>,"),
+    "alwaysReject": (RECORD_FILE, "record", "if revision == 0", "if true"),
     "zeroRevision": (RECORD_FILE, "record", "if revision == 0", "if revision == 1"),
     "terminalAtGuard": (RECORD_FILE, "record", "if position <= guard", "if position < guard"),
     "idOnlyEnvelope": (INSPECT_FILE, "inspect", ".map(|event| &event.event)\n            .eq(&original.events)",

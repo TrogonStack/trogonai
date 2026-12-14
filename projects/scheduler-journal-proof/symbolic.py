@@ -173,6 +173,8 @@ class Interpreter:
         path = name(function)
         if path in self.contracts:
             return self.contracts[path](*arguments)
+        if path == "alloc::vec::new":
+            return Atom("[]")
         if path == "std::collections::hash::set::new":
             return Value(-1, "HashSet")
         if path == "std::collections::hash::set::insert":

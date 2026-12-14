@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from extract import CONTROLS, digest, files
-from verify import GENERATED, audit, result, validate
+from verify import CHECKER_SOURCES, GENERATED, audit, result, theorem_names, validate
 
 
 def diagnostic(text):
@@ -35,6 +35,9 @@ class FreshnessTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
+        self.requirements = patch("verify.REQUIRED_THEOREMS", {"law"})
+        self.requirements.start()
+        self.addCleanup(self.requirements.stop)
         self.identity = {"files_sha256": {"source.rs": "source", "project.py": "projector"}}
         for filename in GENERATED:
             path = self.root / filename
@@ -48,6 +51,11 @@ class FreshnessTests(unittest.TestCase):
                        "mutated_compiler_sha256": digest(self.root / control / "mutant.llbc")}
             (self.root / control / "control.json").write_text(json.dumps(outcome))
             controls[control] = outcome
+        for checker, source in CHECKER_SOURCES.items():
+            (self.root / (checker + ".lean")).write_text(source)
+            message = (diagnostic("'SchedulerJournal.checkerAxiom' depends on axioms: [SchedulerJournal.injected]")
+                       if checker == "domainAxiom" else json.dumps({"severity": "error", "data": "sorry" if checker == "sorry" else "False"}) + "\n")
+            (self.root / (checker + ".jsonl")).write_text(message)
         self.contracts = {"inspect": ["finite sequences"], "caller": ["external effects"]}
         report = result(self.identity, "0123456789abcdef", {"law": []}, controls, self.contracts, self.root)
         self.save(report)
@@ -104,6 +112,10 @@ class FreshnessTests(unittest.TestCase):
         (self.root / "axioms.jsonl").write_text("")
         with self.assertRaisesRegex(ValueError, "inventory"):
             validate(self.identity, self.root)
+
+    def test_deleted_required_theorem_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "required.*obligations"):
+            theorem_names("theorem helper : True := by trivial\n")
 
     def test_source_directory_symlink_is_rejected(self):
         outside = self.root / "outside"
