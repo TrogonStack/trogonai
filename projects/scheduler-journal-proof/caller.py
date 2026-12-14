@@ -17,7 +17,7 @@ class Function:
         return _successors(self.blocks[block])
 
 
-def functions(text):
+def functions(text, include=None):
     masked = _masked(text)
     result = []
     for match in re.finditer(r"^fn (.+?)\(", masked, re.MULTILINE):
@@ -27,6 +27,9 @@ def functions(text):
             raise UnsupportedCaller("unsupported function header")
         start = masked.rfind("{", match.start(), line_end)
         end = _closing(masked, start)
+        function_name = text[match.start(1):match.end(1)]
+        if include is not None and not include(function_name):
+            continue
         body = text[start + 1:end]
         body_masked = masked[start + 1:end]
         blocks = {}
@@ -39,7 +42,7 @@ def functions(text):
             blocks[number] = body[opening + 1:closing].strip()
         if not blocks or 0 not in blocks:
             raise UnsupportedCaller("function has no entry block")
-        fn = Function(text[match.start(1):match.end(1)], blocks)
+        fn = Function(function_name, blocks)
         for block in blocks:
             for target in fn.successors(block):
                 if target not in blocks:
@@ -67,11 +70,32 @@ def _closing(text, opening):
     raise UnsupportedCaller("unclosed compiler block")
 
 
+def statements(text):
+    masked = _masked(text)
+    stack = []
+    expected = {"(": ")", "[": "]", "{": "}"}
+    result = []
+    start = 0
+    for index, char in enumerate(masked):
+        if char in expected:
+            stack.append(expected[char])
+        elif char in ")]}":
+            if not stack or stack.pop() != char:
+                raise UnsupportedCaller("unbalanced compiler statement")
+        elif char == ";" and not stack:
+            if masked[start:index].strip():
+                result.append(text[start:index].strip())
+            start = index + 1
+    if stack or masked[start:].strip():
+        raise UnsupportedCaller("unterminated compiler statement")
+    return result
+
+
 def _successors(body):
-    statements = [part.strip() for part in _masked(body).split(";") if part.strip()]
-    if not statements:
+    parts = statements(_masked(body))
+    if not parts:
         raise UnsupportedCaller("missing terminator")
-    term = statements[-1]
+    term = parts[-1]
     if term in {"return", "unreachable", "resume", "abort", "unwind resume", "unwind unreachable"}:
         return ()
     if term.startswith("goto -> bb"):
