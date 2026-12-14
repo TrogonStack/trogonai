@@ -1674,6 +1674,7 @@ dependencies = [
  "trogon-std",
  "trogonai-proto",
  "ulid",
+ "url",
  "uuid",
 ]
 

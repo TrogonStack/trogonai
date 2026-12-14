@@ -30,3 +30,8 @@
 .github-automation-list{list-style:none;padding:0;display:grid;gap:8px}
 .github-automation-list li{display:flex;align-items:center;justify-content:space-between;gap:12px;overflow-wrap:anywhere}
 .github-automation-list li.empty{justify-content:flex-start}
+
+.inbox-items { display: grid; gap: 0.75rem; padding: 0; list-style: none; }
+.inbox-item { display: grid; gap: 0.4rem; border-bottom: 1px solid var(--border); padding-bottom: 0.75rem; }
+.inbox-item p { margin: 0; overflow-wrap: anywhere; }
+.comment.highlight { outline: 2px solid var(--accent); outline-offset: 0.2rem; }
