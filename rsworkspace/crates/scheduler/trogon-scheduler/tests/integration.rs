@@ -4,16 +4,19 @@ use std::time::Duration;
 
 use async_nats::Request;
 use async_nats::jetstream;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use tracing::instrument::WithSubscriber;
 use trogon_decider_runtime::{
-    CommandExecution, ReadFrom, ReadSnapshotRequest, ReadSnapshotResponse, ReadStreamRequest, Snapshot, SnapshotRead,
-    SnapshotWrite, StreamRead, TokioSnapshotTaskScheduler, WriteSnapshotRequest,
+    CommandExecution, CommandPrincipal, PrincipalId, PrincipalKind, ReadFrom, ReadSnapshotRequest,
+    ReadSnapshotResponse, ReadStreamRequest, Snapshot, SnapshotRead, SnapshotWrite, StreamRead,
+    TokioSnapshotTaskScheduler, WriteSnapshotRequest,
 };
+use trogon_scheduler::commands::domain::Schedule;
 use trogon_scheduler::{
     CreateSchedule, GetScheduleCommand, ListSchedulesCommand, PauseSchedule, RecordScheduleOccurrence, RemoveSchedule,
     ResumeSchedule, ScheduleEventCase, ScheduleEventSchedule, ScheduleEventStatus, ScheduleId, ScheduleNextOccurrence,
-    commands::domain as command_domain, connect_store, get_schedule, list_schedules, state_v1, v1,
+    ScheduleOwner, commands::domain as command_domain, connect_store, get_schedule, get_schedule_for_owner,
+    list_schedules, list_schedules_for_owner, state_v1, v1,
 };
 use trogon_std::log_capture::{CapturedLogs, LogLevel};
 
@@ -889,9 +892,6 @@ async fn persisted_command_snapshot_round_trips_and_survives_reopening() {
 
 #[tokio::test]
 async fn queries_follow_occurrences_of_every_schedule_kind() {
-    use chrono::TimeDelta;
-    use command_domain::Schedule;
-
     let (_server, client) = nats_support::start().await;
     let store = connect_store(client.clone()).await.unwrap();
     let now = "2026-06-19T11:55:00Z".parse::<DateTime<Utc>>().unwrap();
@@ -983,9 +983,6 @@ async fn queries_follow_occurrences_of_every_schedule_kind() {
 
 #[tokio::test]
 async fn owner_queries_reject_other_namespaces_and_misfiled_rows() {
-    use trogon_decider_runtime::{CommandPrincipal, PrincipalId, PrincipalKind};
-    use trogon_scheduler::{ScheduleOwner, get_schedule_for_owner, list_schedules_for_owner};
-
     let (_server, client) = nats_support::start().await;
     let store = connect_store(client).await.unwrap();
     let bucket = &store.schedules_bucket;

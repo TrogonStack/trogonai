@@ -9,6 +9,7 @@ use trogon_decider_nats_server::constants::{
 use trogon_decider_nats_server::{SubjectPrefix, find_detail};
 use trogon_decider_runtime::{CommandPrincipal, PrincipalId, PrincipalKind, ReadFrom, ReadStreamRequest, StreamRead};
 use trogon_scheduler::command_host::{ScheduleCommandHost, SubjectAccess};
+use trogon_scheduler::v1::delivery::nats_message::{LatestFromSubject, Source};
 use trogon_scheduler::{ScheduleOwner, connect_store, v1};
 use trogonai_proto::content::v1alpha1::Content;
 use trogonai_proto::decider::v1::{DecideRequest, DecideResponse};
@@ -30,8 +31,6 @@ fn request<C: buffa::Message + buffa::MessageName>(command: C) -> DecideRequest 
 }
 
 fn create(id: &str, subject: &str, sample: Option<&str>) -> DecideRequest {
-    use v1::delivery::nats_message::{LatestFromSubject, Source};
-
     request(v1::CreateSchedule {
         schedule_id: id.to_owned(),
         status: MessageField::some(v1::ScheduleStatus {
