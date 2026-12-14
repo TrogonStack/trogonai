@@ -28,6 +28,24 @@ class Iterator:
     mapper: object = None
 
 
+@dataclass(frozen=True)
+class Predicate:
+    operation: str
+    arguments: tuple
+
+
+@dataclass(frozen=True)
+class Choice:
+    predicate: Predicate
+    no: object
+    yes: object
+
+
+class NeedControl(Exception):
+    def __init__(self, predicate):
+        self.predicate = predicate
+
+
 def show(value):
     if isinstance(value, (Atom, Sequence)):
         return value.code
@@ -40,12 +58,13 @@ class Interpreter:
     def __init__(self, crate):
         self.crate = crate
         self.types = {}
+        self.controls = {}
 
         def collect(value):
             if isinstance(value, dict):
                 if "Value" in value and isinstance(value["Value"], list) and len(value["Value"]) == 2 and isinstance(value["Value"][0], int):
                     number, payload = value["Value"]
-                    if isinstance(payload, dict) and set(payload) & {"Adt", "Ref", "Scalar", "FnPtr", "Never", "RawPtr", "TypeVar"}:
+                    if isinstance(payload, dict) and set(payload) & {"Adt", "Ref", "Scalar", "FnPtr", "FnDef", "Never", "RawPtr", "TypeVar"}:
                         self.types[number] = payload
                 for child in value.values():
                     collect(child)
@@ -54,6 +73,37 @@ class Interpreter:
                     collect(child)
 
         collect(crate.ir)
+
+    def choose(self, operation, *arguments):
+        predicate = Predicate(operation, tuple(arguments))
+        if predicate not in self.controls:
+            raise NeedControl(predicate)
+        return self.controls[predicate]
+
+    def explore(self, function, *arguments):
+        saved = self.controls
+
+        def visit(controls):
+            self.controls = controls
+            try:
+                return self.evaluate(function, *arguments)
+            except NeedControl as needed:
+                no = visit({**controls, needed.predicate: False})
+                yes = visit({**controls, needed.predicate: True})
+                return no if no == yes else Choice(needed.predicate, no, yes)
+        try:
+            return visit({})
+        finally:
+            self.controls = saved
+
+    def comparison(self, operation, left, right):
+        if left == right:
+            return operation in {"Eq", "Le", "Ge"}
+        if isinstance(left, (int, bool, str)) and isinstance(right, type(left)):
+            return {"Eq": lambda: left == right, "Ne": lambda: left != right,
+                    "Le": lambda: left <= right, "Lt": lambda: left < right,
+                    "Ge": lambda: left >= right, "Gt": lambda: left > right}[operation]()
+        return self.choose(operation, left, right)
 
     def ty(self, reference):
         return reference["Value"][1] if "Value" in reference else self.types[reference["Deduplicated"]]
@@ -71,13 +121,15 @@ class Interpreter:
     def closure(self, closure):
         candidates = []
         for function in self.crate.functions:
-            if not function or not name(function).endswith("::call_mut"):
+            if not function or not name(function).endswith(("::call_mut", "::call_once")):
                 continue
             argument = self.ty(function["signature"]["inputs"][0])
             if "Ref" in argument:
                 argument = self.ty(argument["Ref"][1])
             if argument.get("Adt", {}).get("id") == closure.adt:
                 candidates.append(function)
+        mutable = [function for function in candidates if name(function).endswith("::call_mut")]
+        candidates = mutable or candidates
         if len(candidates) != 1:
             raise ValueError(f"Expected one compiler closure body for {closure.adt}")
         return candidates[0]
@@ -90,6 +142,17 @@ class Interpreter:
             raise ValueError("Unsupported indirect source call")
         function = self.crate.functions[target["kind"]["Fun"]]
         path = name(function)
+        if path == "alloc::vec::is_empty":
+            return self.choose("empty", arguments[0])
+        if path in {"alloc::string::is_empty", "core::str::is_empty"}:
+            return self.choose("emptyString", arguments[0])
+        if path in {"core::cmp::PartialEq::eq", "core::cmp::PartialEq::ne"}:
+            return self.comparison("Eq" if path.endswith("::eq") else "Ne", *arguments)
+        if path in {"core::cmp::PartialOrd::le", "core::cmp::PartialOrd::lt"}:
+            return self.comparison("Le" if path.endswith("::le") else "Lt", *arguments)
+        if path == "core::option::is_some_and":
+            option, callback = arguments
+            return False if option.variant == "None" else self.call_closure(callback, option.fields[0])
         if path in {"alloc::string::clone", "alloc::vec::clone", "alloc::vec::deref",
                     "alloc::string::to_owned", "alloc::str::to_owned", "alloc::borrow::ToOwned::to_owned",
                     "trogon_decider_runtime::headers::header_name::as_str",
@@ -147,6 +210,16 @@ class Interpreter:
                 return operand(value["Use"][0])
             if "Ref" in value:
                 return place(value["Ref"]["place"])
+            if "BinaryOp" in value:
+                operation, left, right = value["BinaryOp"]
+                if operation not in {"Eq", "Ne", "Le", "Lt", "Ge", "Gt"}:
+                    raise ValueError(f"Unsupported source binary operation {operation}")
+                return self.comparison(operation, operand(left), operand(right))
+            if "UnaryOp" in value:
+                operation, argument = value["UnaryOp"]
+                if operation != "Not":
+                    raise ValueError("Unsupported source unary operation")
+                return not operand(argument)
             if "Aggregate" in value:
                 aggregate, fields = value["Aggregate"]
                 if "Adt" not in aggregate:
@@ -154,24 +227,51 @@ class Interpreter:
                 adt, variant, extra = aggregate["Adt"]
                 if extra is not None:
                     raise ValueError("Unsupported source aggregate metadata")
-                constructor = "Tuple" if adt.get("builtin") == "Tuple" else self.crate.variant(adt, variant)
+                declaration = self.crate.decls[adt["id"]]
+                if adt.get("builtin") == "Tuple":
+                    constructor = "Tuple"
+                elif declaration["kind"] == "Opaque":
+                    if name(declaration) != "trogon_scheduler::processor::execution::wakeup::journal::WakeupJournalError":
+                        raise ValueError("Unsupported opaque source aggregate")
+                    constructor = "Rejected"
+                else:
+                    constructor = self.crate.variant(adt, variant)
                 return Value(adt["id"], constructor, tuple(map(operand, fields)))
             raise ValueError(f"Unsupported source expression {value}")
 
-        for statement in body["body"]["statements"]:
-            kind = statement["kind"]
-            if isinstance(kind, dict) and "Assign" in kind:
-                destination, value = kind["Assign"]
-                if "Local" not in destination["kind"]:
-                    raise ValueError("Unsupported mutation of source data")
-                slots[destination["kind"]["Local"]] = expression(value)
-            elif isinstance(kind, dict) and "Call" in kind:
-                call = kind["Call"]["call"]
-                slots[call["dest"]["kind"]["Local"]] = self.call(call["func"]["Regular"], list(map(operand, call["args"])))
-            elif kind == "Return":
-                return slots[0]
-            elif isinstance(kind, dict) and set(kind) & {"StorageLive", "StorageDead", "Drop", "Borrowck", "PlaceMention"}:
-                continue
-            else:
-                raise ValueError(f"Unsupported source statement {kind}")
+        def execute(block):
+            for statement in block["statements"]:
+                kind = statement["kind"]
+                if isinstance(kind, dict) and "Assign" in kind:
+                    destination, value = kind["Assign"]
+                    if "Local" not in destination["kind"]:
+                        raise ValueError("Unsupported mutation of source data")
+                    slots[destination["kind"]["Local"]] = expression(value)
+                elif isinstance(kind, dict) and "Call" in kind:
+                    call = kind["Call"]["call"]
+                    slots[call["dest"]["kind"]["Local"]] = self.call(call["func"]["Regular"], list(map(operand, call["args"])))
+                elif isinstance(kind, dict) and "Switch" in kind:
+                    switch = kind["Switch"]
+                    scrutinee = switch["data"]["scrutinee"]
+                    if "Discriminant" in scrutinee:
+                        key = place(scrutinee["Discriminant"]).variant
+                    elif "Value" in scrutinee:
+                        key = operand(scrutinee["Value"])
+                        if not isinstance(key, bool):
+                            raise ValueError("Unsupported source value switch")
+                    else:
+                        raise ValueError("Unsupported source switch")
+                    cases = {self.crate.constant(value): branch for value, branch in switch["data"]["branches"]}
+                    branch = cases.get(key, switch["data"]["fallback"])
+                    if execute(switch["branches"][branch]):
+                        return True
+                elif kind == "Return":
+                    return True
+                elif isinstance(kind, dict) and set(kind) & {"StorageLive", "StorageDead", "Drop", "Borrowck", "PlaceMention"}:
+                    continue
+                else:
+                    raise ValueError(f"Unsupported source statement {kind}")
+            return False
+        if execute(body["body"]):
+            return slots[0]
         raise ValueError("Source function did not return")

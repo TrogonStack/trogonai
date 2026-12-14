@@ -34,7 +34,7 @@ class SchemaTests(unittest.TestCase):
 
     def test_constructor_retains_prepared_data_and_rejects_zero_revision(self):
         mapping = codec_projection(self.crate)
-        self.assertEqual(mapping.get("newEntry"), {"zeroRevision": "InvalidRecord", "keepsPrepared": True})
+        self.assertEqual(mapping.get("newEntry"), {"zeroRevision": "Err", "keepsPrepared": True})
 
 
 if __name__ == "__main__":

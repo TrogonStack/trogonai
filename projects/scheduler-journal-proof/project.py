@@ -58,4 +58,19 @@ def codec_projection(crate):
     closure_ty = interpreter.ty(interpreter.ty(function["signature"]["inputs"][0])["Ref"][1])["Adt"]["id"]
     result = interpreter.evaluate(function, Value(closure_ty, "encode"), Value(0, "Tuple", (event,)))
     fields = crate.decls[result.adt]["kind"]["Struct"]
-    return {"encodeEvent": {field["name"]: show(value) for field, value in zip(fields, result.fields, strict=True)}}
+    entry_constructor, = (f for f in crate.functions if f and name(f) == RECORD + "::new")
+    guard, _ = interpreter.declaration("trogon_decider_runtime::stream::append_stream::StreamWritePrecondition")
+    option, _ = interpreter.declaration("core::option::Option")
+    prepared = interpreter.structure(RECORD + "::PreparedWakeup", {
+        "command_id": Atom("p.commandId"), "schedule_id": Atom("p.scheduleId"),
+        "guard": Value(guard, "NoStream"), "events": Atom("p.events"),
+    })
+    absent = Value(option, "None")
+    zero = interpreter.evaluate(entry_constructor, prepared, 0, absent)
+    accepted = interpreter.evaluate(entry_constructor, prepared, 7, absent)
+    if zero.variant != "Err" or accepted.variant != "Ok":
+        raise ValueError("Review journal constructor control flow")
+    return {
+        "encodeEvent": {field["name"]: show(value) for field, value in zip(fields, result.fields, strict=True)},
+        "newEntry": {"zeroRevision": zero.variant, "keepsPrepared": accepted.fields[0].fields[0] == prepared},
+    }
