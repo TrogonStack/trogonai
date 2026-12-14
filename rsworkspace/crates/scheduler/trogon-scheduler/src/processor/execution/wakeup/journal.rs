@@ -21,8 +21,21 @@ impl PreparedWakeup {
         command_id: CommandId,
         request: &AppendStreamRequest<'_, ScheduleId>,
     ) -> Result<Self, WakeupJournalError> {
-        let _ = (command_id, request);
-        Err(WakeupJournalError::InvalidRecord)
+        if request.events.is_empty()
+            || !matches!(
+                request.stream_write_precondition,
+                StreamWritePrecondition::NoStream | StreamWritePrecondition::At(_)
+            )
+            || request.events.iter().enumerate().any(|(index, event)| event.id != command_id.event_id(index))
+        {
+            return Err(WakeupJournalError::InvalidRecord);
+        }
+        Ok(Self {
+            command_id,
+            schedule_id: request.stream_id.clone(),
+            guard: request.stream_write_precondition,
+            events: request.events.clone(),
+        })
     }
 
     pub fn request(&self) -> AppendStreamRequest<'_, ScheduleId> {
