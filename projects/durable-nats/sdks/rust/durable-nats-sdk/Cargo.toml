@@ -31,6 +31,10 @@ testcontainers = "0.20"
 tokio = { version = "1", features = ["full", "test-util"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
+# Removes test containers when a test run is interrupted or times out; Unix-only (signal-hook).
+[target.'cfg(unix)'.dev-dependencies]
+testcontainers = { version = "0.20", features = ["watchdog"] }
+
 [features]
 default = []
 payload-protection = ["dep:ring"]

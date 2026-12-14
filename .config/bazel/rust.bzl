@@ -144,10 +144,8 @@ def _files(entries):
 # 2 MiB default of a spawned thread once `bazel coverage` instruments them, which
 # enlarges every frame. They aborted with a stack overflow; the Cargo jobs already
 # give the release binary tests this stack through RUST_MIN_STACK (ci-cargo.yml).
-# Bazel also builds tests at opt-level 0 and does not read the opt-level 1 that
-# Cargo.toml gives the Board crates so their tests fit the default stack, so the
-# Board transfer, schedule and reactor tests overflow 2 MiB here even without
-# coverage.
+# Bazel does not read rsworkspace/.cargo/config.toml, which gives Cargo the same
+# stack.
 _TEST_ENV = {"RUST_MIN_STACK": "67108864"}
 
 def _env(env):
