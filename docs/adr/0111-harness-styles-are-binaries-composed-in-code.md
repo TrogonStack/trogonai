@@ -116,6 +116,10 @@ pieces more than one style can use:
   descriptions. It cannot alter argument types, identity or permissions.
   The style libraries expose `tools_with_wording` and `launch_with_tools`
   so another composition can reuse the same tools and session lifecycle.
+  A host can pass a factory that captures launch facts to
+  `compose_with_tools`. FreeHand uses the host's login label in its
+  Bash description. Tool execution MUST use the host's actual authority
+  regardless of any label shown to the model.
 - `WriteTool` writes a whole file. `WritePresentation` selects whether
   the declaration closes the object to additional keys.
   A write receipt function renders the requested path and byte count

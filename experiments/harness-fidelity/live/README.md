@@ -33,7 +33,7 @@ and local session identifiers.
 
 ```sh
 revision=$(git rev-parse HEAD)
-(cd rsworkspace && mise exec -- cargo build -p trogonai-harness-freehand -p trogonai-harness-pi --bins)
+(cd rsworkspace && mise exec -- cargo build --locked -p trogonai-harness-freehand -p trogonai-harness-pi --bins)
 bins=$PWD/rsworkspace/target/debug
 runs=$(mktemp -d)
 python3 -B "$live/collect.py" reference "$runs/ref1"
@@ -69,11 +69,19 @@ long-output probes use the standalone macOS Command Line Tools Python
 interpreter. The driver sets the disposable login profile for FreeHand
 so the system shim cannot add Xcode cache errors to the output.
 
+The collector gives both processes the same `LOGNAME` and `USER` label,
+`node`, because FreeHand includes the login name in its Bash declaration.
+It checks the reference container's effective account and records the label
+as `fixture_user` on both sides. The native process keeps its own OS
+identity. Compare captures with matching labels. Older pairs without a
+recorded label remain readable together.
+
 ## Compare descriptions from local source trees
 
-The stock binaries use their own descriptions. To isolate wording, build
-separate local examples from the same revision. Use source trees checked
-out at the pinned commits and the reference container's account name.
+The stock binaries include the pinned descriptions. The standard runs
+above measure them directly. To cross-check the source extraction or
+reproduce an earlier experiment, build separate local examples from the
+same revision. Use the pinned source trees and the fixture account name.
 The generator checks source digests before reading literal descriptions.
 It never imports the reference agents or reads recorded requests.
 
@@ -152,9 +160,12 @@ runs separately from stock, with the binary digests in each report.
   For the long-output probes, `recovery_path_kind` distinguishes an
   absolute location from a workspace-relative one. For a relative
   path, `recovery_file_matches` checks that exact snapshot entry against
-  the SHA-256 of the expected output, including its trailing newline.
-  For a native absolute path, the recorder separately snapshots regular,
-  single-link files under disposable home directories named `.bash-output`.
+  the SHA-256 of the expected file, including the last newline. FreeHand
+  saves a `$ <command>` line first. Pi saves only the command output.
+  For absolute paths the recorder independently hashes regular,
+  single-link files in known locations. It checks the native session's
+  `.bash-output` directory, FreeHand's `sessions/*/log/outputs` directory
+  or Pi's `pi-bash-*.log` files in the fixture's temporary directory.
   The comparator looks up the exact advertised path in that snapshot.
   It never opens a path supplied by a tool. An absent marker or missing
   snapshot leaves this fact unknown. The workspace comparison still

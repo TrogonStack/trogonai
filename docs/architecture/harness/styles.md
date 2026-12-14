@@ -215,9 +215,25 @@ window can differ from the reference and counts as a request mismatch.
 
 ### Tool descriptions and schemas
 
-A host can call `launch_with_tools` with a factory that uses
-`tools_with_wording`. For example, a custom FreeHand launch can change
-only the text describing the timeout.
+Each style keeps its pinned tool and parameter descriptions in its own
+`src/wording.rs`. FreeHand draws from
+[the Bash declaration](https://github.com/microsoft/FreeHand/blob/67a968330f376e5b3791e2778caf27cd908c5781/src/freehand/runtime/agent.py#L273-L318).
+Pi draws from [the default file and shell tools](https://github.com/badlogic/pi-mono/tree/7cf495dd7a90b837afe3ca5eaf35180f561e4b8f/packages/coding-agent/src/core/tools).
+The two wording modules carry the MIT terms in `LICENSES/MIT.txt`.
+The root license remains Apache-2.0. Run either binary with `--licenses`
+to print both texts without opening a profile. System prompts remain
+independently written.
+
+FreeHand sends a login label to the model in the Bash description. The
+launch reads the first nonempty host value in `LOGNAME`, `USER`, `LNAME`,
+`USERNAME` order. It accepts up to 64 ASCII letters, digits, dots,
+underscores or hyphens. A missing or rejected label becomes
+`the current user`. The label grants no permissions. FreeHand's upstream
+description mentions `config.json`. TrogonAI still takes its working
+directory from the launch and the default timeout from its Bash policy.
+
+A host can pass a closure to `launch_with_tools`. This example starts
+with the shared tool descriptions and customizes the timeout field.
 
 ```rust
 use trogonai_harness_freehand::{launch_with_tools, tools_with_wording};
@@ -323,8 +339,11 @@ host supplies the session directory for `FREEHAND_SESSION` or the
 session log for `PI_SESSION_FILE`, along with Pi's session and model
 information. When output is truncated, the host creates a new file
 inside that session's private `.bash-output` directory. FreeHand puts
-its absolute path between the two retained pieces. Pi puts it after
-the tail. Bash can reopen the file under the existing host permissions.
+its absolute path between the two retained pieces. The private file
+starts with `$ ` and the command, then a newline and the captured output.
+The inline result excludes that header. Pi saves only the captured output
+and puts the path after the tail. Bash can reopen the file under the
+existing host permissions.
 The workspace-only Pi reader cannot follow this path outside its grant.
 If the session store is unavailable, the stock tools leave the workspace
 untouched. Standalone tools without the session option keep their
@@ -383,7 +402,9 @@ The reader stops at 2,000 lines or 50 KiB of text, whichever comes first.
 If the first line alone exceeds the byte budget, it suggests a bounded
 shell read. The host still limits files to 16 MiB. For PNG, JPEG, GIF and
 WebP, the reader can return an image attachment within the encoded image
-budget. It reports omissions for BMP and oversized images. The configured
+budget. Pi converts BMP to PNG when the decoded pixels fit within 16 MiB
+and the result fits the encoded attachment budget. It reports an omission
+when conversion fails or an image is too large. The configured
 Responses route accepts `supports_vision` in the selected model's
 metadata. A model with that capability receives the text and image
 together. Models without the capability keep the text-only path.
@@ -565,27 +586,27 @@ continuations explicitly.
 
 ### What the paired runs showed
 
-At `e028783ff9`, the stock tools matched every structural field in the
-reference declarations. Their description strings differed. A private
-experiment supplied descriptions from the pinned sources through
-`tools_with_wording`. It matched the ordered declarations on all 4,516
-requests, including requests that omitted tools or sent an empty array.
-The stock binaries continue to use independently written descriptions.
+At `a6f7fc270d`, the stock binaries matched the ordered declarations on
+all 4,516 requests. The comparison includes descriptions, nested schemas,
+summary calls with no tools and the distinction between an omitted list
+and an empty one. Each case counts once and must match on every repeat.
 
-| Exact comparison in all four trials | FreeHand | Pi |
+| Exact comparison across four trials | FreeHand | Pi |
 | --- | ---: | ---: |
-| Stock declarations on every request | 0/28 | 0/23 |
-| Declarations with local source wording on every request | 28/28 | 23/23 |
-| Complete requests with either build | 0/28 | 0/23 |
-| Complete requests across reference repeats | 0/28 | 0/23 |
+| Both completed the script | 28/28 | 23/23 |
+| Both completed the critical script | 12/12 | 11/11 |
+| Same workspace files, final answer, exit and request count | 28/28 | 23/23 |
+| Same ordered tool declarations on every request | 28/28 | 23/23 |
+| Same follow-up tool output items | 5/18 | 13/15 |
+| Same entire request sequence | 0/28 | 0/23 |
 
-Both builds completed every script and matched workspace files, answers,
-exit codes and request counts. Cache partitions changed on every fresh
-run. Prompt text, workspace guidance, FreeHand status roles and retained
-history also differed. The FreeHand fallback probe used a smaller output
-budget. The repository's
-`experiments/harness-fidelity/live/results.md` reports both builds and
-the individual differences.
+Both styles saved the expected recovery bytes in all four trials. Absolute
+paths, session identifiers, environment order and FreeHand elapsed times
+can differ in tool results. A fresh cache key also changes the raw request, including when
+rerunning the same reference. System prompts, guidance, status roles,
+retained history and one fallback budget still differ between implementations.
+See `experiments/harness-fidelity/live/results.md` for the individual
+differences and the limits of scripted replay.
 
 ### Earlier comparison of tool results
 

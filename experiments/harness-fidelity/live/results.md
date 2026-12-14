@@ -1,5 +1,73 @@
 # Paired FreeHand and Pi runs on 2026-12-14
 
+## Stock declarations and recovery at `a6f7fc270d`
+
+All 4,280 FreeHand and 236 Pi requests matched the reference tool
+declarations. This includes parameter descriptions, array order, every
+other function field and the presence or absence of the list. The
+1,000-step case and the tool-free summary calls are included. A script
+can finish even when the model would have seen different messages.
+
+| Exact comparison across four trials | FreeHand | Pi |
+| --- | ---: | ---: |
+| Both completed the script | 28/28 | 23/23 |
+| Both completed the critical script | 12/12 | 11/11 |
+| Same workspace files, final answer, exit and request count | 28/28 | 23/23 |
+| Same ordered tool declarations on every request | 28/28 | 23/23 |
+| Same follow-up tool output items | 5/18 | 13/15 |
+| Same entire request sequence | 0/28 | 0/23 |
+
+The first stock sweep at `d31f053e97` also matched all declarations.
+Its exact outputs matched 14/18 and 13/15 cases. A separate four-trial
+check at `164025173b` captured the advertised recovery files on both
+sides and revealed that FreeHand includes the command line in the file.
+The previous output-only check missed the header. The current check
+requires it. Each of the eight reference files and eight native files
+matched its expected SHA-256, including the final newline. The absolute
+paths remain distinct in the raw output comparison.
+
+### Measurement conditions
+
+From 19:27 to 19:33 UTC we ran four collectors per side
+concurrently. Each worked through the inventory serially in fresh
+workspaces. The Linux arm64 references ran in the pinned image below.
+The macOS arm64 candidates came from a locked debug build. Both used
+the same synthetic login label, loopback Responses endpoint protocol
+and scripted replies. Other builds shared the machine. No external
+model ran. A case counts only if all four pairs match. The output
+denominator includes every case with a reference output item.
+
+| Stock binary | SHA-256 |
+| --- | --- |
+| FreeHand | `fae153119e3d29c115f3c5fa243611f2c09a5f5398fbcb62d4bcde3770532beb` |
+| Pi | `3544fed8200afe34f8ce3573ec68d9232b02e59c7f7148dcabdf30622f042f9c` |
+
+### Differences that remain
+
+Eleven FreeHand cases differed only in the elapsed seconds in a Bash
+footer. These were the parallel calls, timeout range, fallback summary,
+image rejection, notes, overflow retry, status line, transcript write,
+tool-pair repair, first-user continuation and transcript restore probes.
+We checked this by removing only the final duration for diagnosis and
+comparing all output items again. The table retains each mismatch.
+
+The two recovery paths and both shell session probes differed on every
+trial. The session paths lay under their respective disposable homes.
+Pi reported the same six fixed environment values on both sides. Its
+session ID, log path and the order printed by the shell differed. These
+are real differences in what the model receives. Host load, concurrent
+collectors and fresh reference captures varied between the two stock
+series, so changes in the exact count cannot be attributed to the fix.
+
+Every fresh session had a distinct cache key. The references also
+matched zero full sequences against their own repeats. All 50 cases
+retaining input showed different input. The budget probe retains its
+body digest instead. All 28 FreeHand cases differed on instructions.
+Prompt content, paths, trust context, message roles and compaction
+remain distinct. In `fh.history.fallback-compaction`, the host
+reduced normal output limits near the context window and capped the
+summary at 15,616 tokens. FreeHand requested 16,384 for the summary.
+
 ## Every Responses request at `e028783ff9`
 
 The stock binaries differed from the reference tool declarations only
