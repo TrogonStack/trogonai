@@ -149,6 +149,16 @@ async fn runtime_keeps_completion_behind_a_pending_delivery_without_blocking_oth
         .await
         .unwrap();
 
+    // Interleave another subject before the independent schedule arms its first timer.
+    let paused = CreateSchedule {
+        status: ScheduleEventStatus::Paused,
+        ..create_at(test_schedule_id())
+    };
+    CommandExecution::new(&store.event_store, &paused)
+        .execute()
+        .await
+        .unwrap();
+
     // Simulate a crash after pulling OccurrenceRecorded, leaving Completed ready for the new worker.
     let runtime = ExecutionRuntime::provision(client, &store).await.unwrap();
     let verify = async {
