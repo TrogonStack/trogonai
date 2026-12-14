@@ -1407,7 +1407,7 @@ fn empty_reply_retries_then_cutoff_keeps_the_partial_before_continuing() {
         let rig = rig(&[]);
         let provider = Scripted::new([Step::Answer(""), Step::Cutoff("Partial answer."), Step::Answer("done")]);
         let session = session_with_window(&rig, &provider, WIDE_WINDOW);
-        let reply = block_on(session.prompt("work")).unwrap();
+        let reply = block_on(session.prompt("work"));
         session.close();
         let seen = provider.seen();
         assert_eq!(seen.len(), 3);
@@ -1421,7 +1421,7 @@ fn empty_reply_retries_then_cutoff_keeps_the_partial_before_continuing() {
         );
         assert!(mentions(&seen[2].request, "cut off"));
         assert_eq!(status_count(&seen[2].request), 1);
-        assert_eq!(reply.answer, "done");
+        assert_eq!(reply.expect("continued turn").answer, "done");
     });
 }
 
