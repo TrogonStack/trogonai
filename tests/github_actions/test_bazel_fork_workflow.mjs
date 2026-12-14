@@ -151,6 +151,17 @@ test('journal proof bootstraps owned routing before conditional verification too
   }
 });
 
+test('journal proof uploads hidden evidence using only the explicit receipt and Lean whitelist', () => {
+  const steps = workflows.find((workflow) => workflow.name === 'CI journal source proof').jobs.proof.steps;
+  const upload = steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
+  assert.equal(upload.with['include-hidden-files'], true);
+  assert.equal(upload.with['if-no-files-found'], 'error');
+  assert.deepEqual(upload.with.path.trim().split(/\r?\n/), [
+    'projects/scheduler-journal-proof/.evidence/result.json',
+    'projects/scheduler-journal-proof/.evidence/*.lean',
+  ]);
+});
+
 test('a fork above 95% still reaches a baseline comparison and trusted publication', () => {
   const context = {
     github: { event_name: 'pull_request', repository: 'example/project', event: { pull_request: { head: { repo: { full_name: 'contributor/project' } } } } },
