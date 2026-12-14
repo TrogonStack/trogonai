@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use trogonai_harness_contracts::schema::capped_schema_descriptions;
 use trogonai_harness_types::ToolName;
+use trogonai_harness_types::command_tool::{CommandTool, is_command_tool};
 
 use super::*;
 
@@ -142,8 +143,6 @@ fn command_shaped_arguments() -> [serde_json::Value; 5] {
 /// command authority under a name that classifier does not know would skip all of them.
 #[test]
 fn every_tool_that_runs_commands_is_known_to_the_command_tool_classifier() {
-    use trogonai_harness_types::command_tool::{CommandTool, is_command_tool};
-
     let mut command_tools = Vec::new();
     for tool in every_buildable_tool() {
         let tool_name = tool.spec().name.as_str().to_owned();

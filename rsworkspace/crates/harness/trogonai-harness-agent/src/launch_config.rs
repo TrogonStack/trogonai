@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::context_contract::Registry as ContextRegistry;
+use crate::model_call_hook::ModelCallHook;
+use crate::runtime_config::{HistoryStrategy, StepPacing};
 use trogonai_harness_config::{LimitOverride, MaxAgentSteps, PromptPolicy};
 use trogonai_harness_contracts::provider::StreamProvider;
 use trogonai_harness_gateway::model_catalog::CatalogSource;
@@ -104,6 +106,15 @@ pub struct LaunchConfig<Transport> {
     pub allow_acp_mcp: bool,
     /// Whether a session may use the runtime's own built-in tools.
     pub allow_native_tools: bool,
+    /// Whether a session is offered only [`Self::tool_registry`], with none of
+    /// the tools or skills a host adds around it.
+    pub composed_tools_only: bool,
+    /// Whether a bounded turn tells the model how many steps it has left.
+    pub step_pacing: StepPacing,
+    /// How a turn keeps its conversation inside the model's context window.
+    pub history_strategy: HistoryStrategy,
+    /// Sees, and may replace, every request a turn sends to the model.
+    pub model_call_hook: Option<Arc<dyn ModelCallHook>>,
     /// The built-in tools this process was composed with.
     ///
     /// Here the set arrives as a value the composition fills: a native entry point hands it
@@ -190,6 +201,10 @@ impl<Transport> LaunchConfig<Transport> {
             saved_directories_suppressed: false,
             allow_acp_mcp: true,
             allow_native_tools: true,
+            composed_tools_only: false,
+            step_pacing: StepPacing::default(),
+            history_strategy: HistoryStrategy::default(),
+            model_call_hook: None,
             tool_registry: Registry::new(),
             empty_tool_registry: Registry::new(),
             skill_symlink_authorities: trogonai_harness_skills::SharedSymlinkAuthorities::default(),
@@ -318,6 +333,36 @@ impl<Transport> LaunchConfig<Transport> {
     #[must_use]
     pub const fn with_allow_native_tools(mut self, allow: bool) -> Self {
         self.allow_native_tools = allow;
+        self
+    }
+
+    /// Sets whether a session is offered only the tools this launch was
+    /// composed with: no shell, subagent, session-history, MCP or language
+    /// server tool, and no skills, is added around them.
+    #[must_use]
+    pub const fn with_composed_tools_only(mut self, only: bool) -> Self {
+        self.composed_tools_only = only;
+        self
+    }
+
+    /// Sets whether a bounded turn tells the model how many steps it has left.
+    #[must_use]
+    pub const fn with_step_pacing(mut self, pacing: StepPacing) -> Self {
+        self.step_pacing = pacing;
+        self
+    }
+
+    /// Sets how a turn keeps its conversation inside the model's context window.
+    #[must_use]
+    pub const fn with_history_strategy(mut self, strategy: HistoryStrategy) -> Self {
+        self.history_strategy = strategy;
+        self
+    }
+
+    /// Lets `hook` see, and replace, every request a turn sends to the model.
+    #[must_use]
+    pub fn with_model_call_hook(mut self, hook: Arc<dyn ModelCallHook>) -> Self {
+        self.model_call_hook = Some(hook);
         self
     }
 

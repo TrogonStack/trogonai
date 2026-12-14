@@ -32,10 +32,8 @@ use super::dispatcher::DeliveredMessage;
 /// would succeed but the scheduled messages would never fire.
 #[derive(Debug, thiserror::Error)]
 pub enum SchedulingSupportError {
-    /// The full schedule feature set this processor publishes (cron, `@every`,
-    /// schedule TTL, subject sampling) requires NATS server 2.14 or newer;
-    /// 2.12 only delivers single `@at` schedules.
-    #[error("NATS server {version} does not support cron/@every message schedules; 2.14.0 or newer is required")]
+    /// The scheduler supports JetStream servers starting at 2.14.
+    #[error("NATS server {version} is older than the supported scheduler minimum of 2.14.0")]
     ServerTooOld { version: String },
     /// The reported server version could not be parsed, so support cannot be
     /// verified.
@@ -46,12 +44,7 @@ pub enum SchedulingSupportError {
     SchedulesNotAllowed { stream: String },
 }
 
-/// Verifies at startup that scheduled publishes can actually fire: the server
-/// must be NATS >= 2.14 (2.12 introduced `@at` only; cron, `@every`, schedule
-/// TTL, and subject sampling — all published by this processor — landed in
-/// 2.14) and the execution stream must be provisioned with
-/// `allow_message_schedules: true`. On an older server or a stream without the
-/// flag, `Nats-Schedule*` publishes succeed silently and nothing ever fires.
+/// Checks the supported server baseline and one-shot scheduling on the execution stream.
 ///
 /// Call with `client.server_info().version` and the execution stream's config
 /// (e.g. `stream.cached_info().config`).

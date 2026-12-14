@@ -359,6 +359,9 @@ async fn tick_origin(
             crate::handler::dispatch_debug(&mut state, &req, None, kv, t, true);
         }
 
+        // Debug mode retains worker notifications until the next snapshot.
+        // Keep them ahead of new deliveries without blocking bounded catch-up.
+        let mut msgs_snapshot = std::mem::take(&mut state.messages);
         let schedule_ids: Vec<String> = state.schedules.keys().cloned().collect();
         for sid in schedule_ids {
             let token = match state.schedules.get(&sid) {
@@ -391,7 +394,7 @@ async fn tick_origin(
         }
 
         // Flush confirmed-publish messages synchronously.
-        let msgs_snapshot: Vec<_> = std::mem::take(&mut state.messages);
+        msgs_snapshot.append(&mut state.messages);
         let mut remaining = Vec::new();
         for msg in msgs_snapshot {
             if !msg.confirm {
@@ -407,8 +410,7 @@ async fn tick_origin(
                     }
                 };
             if raw.head.origin == state.origin {
-                let effective_now = raw.head.debug_time.unwrap_or(t);
-                crate::handler::dispatch_debug(&mut state, &raw, None, kv, effective_now, true);
+                crate::handler::dispatch_debug(&mut state, &raw, None, kv, t, true);
             } else if let Err(e) = apply_to_origin_kv(kv, raw, t).await {
                 return Err(anyhow::anyhow!("apply message: {}", e));
             }
@@ -454,7 +456,6 @@ async fn apply_to_origin_kv(
     if origin.is_empty() {
         return Err(anyhow::anyhow!("message has no origin"));
     }
-    let effective_now = req.head.debug_time.unwrap_or(now);
 
     for _ in 0..crate::constants::MAX_CAS_RETRIES {
         // Both branches already yield the default retry_ttl (load_state_direct
@@ -464,7 +465,7 @@ async fn apply_to_origin_kv(
             Some(pair) => pair,
             None => (OriginState::new(&origin), 0),
         };
-        crate::handler::dispatch_debug(&mut state, &req, None, kv, effective_now, true);
+        crate::handler::dispatch_debug(&mut state, &req, None, kv, now, true);
         let mut tmp_cache = HashMap::new();
         match save_state(kv, &mut tmp_cache, &origin, &state, revision).await {
             Ok(_) => return Ok(()),

@@ -223,7 +223,9 @@ pub async fn serve_with_debug_flag_max_deliver_and_limit(
                 if !*ctx_watch.borrow() {
                     return;
                 }
-                let mut watcher = match kv_watch.watch(DEBUG_KEY).await {
+                // Replay the latest put or tombstone. A stop that committed
+                // during disconnection must release the deferred outboxes.
+                let mut watcher = match kv_watch.watch_with_history(DEBUG_KEY).await {
                     Ok(w) => w,
                     Err(e) => {
                         tracing::error!(err = %e, "kv watch; retrying");
@@ -454,11 +456,6 @@ async fn process_message_with_limit(
         return;
     }
 
-    let now = req
-        .head
-        .debug_time
-        .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
-
     // Convert msg headers to HashMap for dispatch.
     let headers: Option<HashMap<String, String>> = msg.headers.as_ref().map(|h| {
         h.iter()
@@ -513,9 +510,9 @@ async fn process_message_with_limit(
         &origin,
         &req,
         crate::pipeline::ExecuteOptions {
-            now,
+            now: 0,
             headers,
-            debug,
+            debug: debug && debug_mode_active,
             publish_outbox: !debug_mode_active,
             server_url,
             retry_ttl,

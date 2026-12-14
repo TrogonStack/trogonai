@@ -24,6 +24,16 @@ pub(crate) const CHUNK_BYTES: usize = 1024 * 1024;
 
 pub(crate) const JSON_CONTAINER_BUDGET: usize = 127;
 
+/// The longest name an adopted transcript's stored content may be filed under,
+/// the same bound a stored tool result's name has.
+pub(crate) const ADOPTED_TRANSCRIPT_HANDLE_MAX_BYTES: usize = 160;
+
+/// What the stored content of an adopted transcript is named with ahead of its digest.
+pub(crate) const ADOPTED_TRANSCRIPT_HANDLE_PREFIX: &str = "transcript-";
+
+/// What the stored content of an adopted transcript is named with after its digest.
+pub(crate) const ADOPTED_TRANSCRIPT_HANDLE_SUFFIX: &str = ".json";
+
 /// What a session's project is called when it names none.
 pub const UNKNOWN_WORKSPACE: &str = "(unknown workspace)";
 

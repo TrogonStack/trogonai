@@ -48,6 +48,8 @@ Two optional record fields let a reader order terminal outcomes and count task a
 
 State-changing operations in this slice use an origin revision check. A success returned by the server establishes that the operation found or committed the stated durable record. Publishing a notification, timer, or dispatch message can fail after the commit. Downstream progress depends on subsequent delivery of that intent. Broker acknowledgement and client response delivery are separate events. Clients may observe a transport error after the state has committed.
 
+A retained promise settles once. Its listener can receive the same `unblock` more than once. If the server sends the notification but fails to clear the outbox, [recovery](../tests/terminal_outcome_race_test.rs) can resend it when the lease expires. Both copies carry the same promise and settlement sequence. The [publisher](../src/server.rs) uses unconfirmed Core NATS for these messages, so JetStream does not deduplicate them. Listeners must tolerate duplicates and can read the retained promise to reconcile a missed notification.
+
 | Lost reply | Safe interpretation |
 | --- | --- |
 | Create | Read the origin and ID or send the create again using that identity. A returned record establishes which intent is retained. Compare the values relevant to the caller's intent before treating a retry as equivalent. |
@@ -616,25 +618,61 @@ reconciliation work, and the declared objective. The existing three-node
 leader-cut rehearsal is evidence for its lab profile only and cannot select the
 intended production profile by itself.
 
-## Proposed authoritative time contract
+## Workflow deadline clock
 
-The server's stamped time is authoritative for broker delivery observations and
-outbox lease work. Workflow transition deadlines need one declared source of
-time across engine instances.
+NATS and Connect use the same [deadline clock](../src/clock.rs). The
+[pipeline](../src/pipeline.rs) reads it after loading the origin on every
+attempt, including retries after a conflicting write. A get or search can
+expire promises across the origin, so it needs the same clock as a write.
 
-| Condition | Required behavior |
+| Operation | Time used |
 | --- | --- |
-| Healthy probe | Record server time, local midpoint, offset estimate, uncertainty, and sample age. Use the estimate only within the configured skew bound. |
-| Skew beyond bound | Mark the clock unhealthy and stop claiming deadlines that require a strict wall-clock guarantee. Continue only explicitly safe reads or idempotent recovery work. |
-| Probe outage | Preserve the last valid estimate with its age and uncertainty. Do not silently substitute local wall time for a strict lease fence. Expose degraded readiness. |
-| Delayed delivery | Re-evaluate the stored version and exact deadline at handling time. A stale wake is harmless, an early matching wake re-arms the timer, and a due matching wake performs the fenced transition. |
-| Leader change | The successor recomputes readiness and clock health before scheduling new work. It must not infer authority from a prior process's local clock. |
+| Promise expiry | At or after `timeoutAt`, an ordinary pending promise becomes `rejected_timedout` and a timer resolves. Settlement records the deadline and assigns one sequence number. Before the deadline the promise stays pending. |
+| Task revocation | An early matching wake re-arms the lease. A matching wake at or after the deadline can revoke the acquisition. Only a committed revocation fences a worker that could otherwise renew or fulfill a live root. |
+| Cron catch-up | The scheduled instant determines the occurrence ID, creation time and absolute deadline. An already expired run receives no lease. Retained scheduler envelopes carry the instant in `workflow:debug_time` with schedule and lineage tags. This field never changes the expiry check. |
+| Debug tick | With `--debug`, an explicit `debug.tick` advances work at `data.time`. Ordinary requests cannot advance or rewind the clock. |
+| Outbox publication | The five-second publication lease uses `ServerClock::now()`, which estimates time from probe midpoints and recent first deliveries and can fall back to local wall time. It cannot authorize workflow expiry. |
 
-The acceptance matrix covers forward and backward skew, stale samples, probe
-outage, delayed wake, early wake, leader change, and a late heartbeat or
-fulfillment. Each case records offset, uncertainty, sample age, transition
-result, and readiness state. The current implementation covers bounded local
-cases but does not yet provide this cross-node contract.
+### Probe accuracy and readiness
+
+The [probe loop](../src/clock_sync.rs) writes a reserved key in
+`WORKFLOW_STATE` and reads the timestamp that JetStream assigned to that
+revision. It checks the stream creation time and, on a cluster, the reported
+leader before and after the probe. The deadline estimate adds
+`max(0, age_ms - 1)` to the broker timestamp. Age starts at receipt, so
+network latency cannot move an expiry forward. Both monotonic readings
+round down. A tick from 1.9 ms to 2.1 ms would otherwise count as a full
+millisecond. Freshness and uncertainty checks still use the measured age
+and round trip.
+
+The policy allows any constant host wall-clock offset. Host time only helps
+detect a possible suspension. The estimate assumes the broker and monotonic
+clocks advance at the same rate between probes. The round trip bounds network
+uncertainty. Broker clock steps, oscillator drift and leader changes between
+probes can fall outside that bound.
+
+The default probe period is 30 seconds with a five-second timeout. The
+uncertainty budget is one second, one fifth of the probe timeout. The age
+budget is 65 seconds, two probe periods plus one timeout, to tolerate a missed
+probe. Both limits are inclusive.
+
+| Clock readiness | Behavior |
+| --- | --- |
+| Healthy | A stable probe within both limits supplies the deadline estimate. |
+| Degraded | A failed, timed-out or overly uncertain probe leaves the last usable estimate in force until it ages out. |
+| Unready | Startup without a usable sample, stale data, suspension, or an observed change or loss of authority blocks ordinary dispatch. NATS requests are negatively acknowledged for redelivery. Connect returns `Unavailable`. Engine information and outbox recovery remain available. |
+
+After an unready probe the loop retries in one second. A fresh sample under
+stable authority restores readiness. Transport startup signals indicate that
+listeners accept requests. Use `ServerClock::deadline_diagnostics()` for the
+clock state, failure cause, stream identity, offset from monotonic time,
+sample age and round-trip uncertainty. Probe failures log these diagnostics.
+
+[Clock synchronization tests](../tests/clock_sync_test.rs) cover startup with
+a real broker. [Clock tests](../src/clock.rs) inject outages and authority
+changes. [Transport tests](../tests/interop/connect_write_nats_read.rs)
+exercise engine replacement on one broker. Replicated failover with clock
+skew remains part of [release verification](release-gate.md).
 
 ## Proposed timer reconciliation contract
 
@@ -660,4 +698,4 @@ outbox result, and whether a duplicate wake was observed. This is a proposed
 contract and is not release evidence until retention and multi-node scheduler
 behavior are proven.
 
-Before promoting this draft to a release contract, bind the transition rules to an independent model and exercise the same public cases on both transports. Measure delayed and lost wakes, clock skew, outbox recovery, and restore on the deployment profile that will carry retained work. [Release verification](release-gate.md)
+The [independent history checker](lifecycle-model.md) covers a bounded set of public cases. Review its unsupported operations before promoting this draft. The [TLA+ protocol checks](../../../tlaworkspace/durable-nats/README.md) and [Lean transition proofs](../lean/README.md) state separate assumptions and leave Rust equivalence open. Measure delayed and lost wakes, clock skew, outbox recovery, and restore on the deployment profile that will carry retained work. [Release verification](release-gate.md)

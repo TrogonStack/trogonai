@@ -14,7 +14,10 @@ pub struct Schedule {
     /// completed schedule is not indistinguishable from an active one.
     #[serde(default)]
     pub completed: bool,
-    /// The next planned occurrence, if one is armed and pending.
+    /// The configured delivery window. Omission uses the scheduler default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catchup_window: Option<std::time::Duration>,
+    /// The next planned occurrence. Paused and completed schedules have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_occurrence_at: Option<DateTime<Utc>>,
     /// The most recently recorded occurrence, if any has fired.
@@ -37,6 +40,7 @@ impl From<(String, ScheduleDetails)> for Schedule {
             id,
             status: details.status,
             completed: false,
+            catchup_window: details.catchup_window,
             next_occurrence_at: None,
             last_occurrence_at: None,
             schedule: details.schedule,

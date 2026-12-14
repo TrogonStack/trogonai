@@ -10,7 +10,7 @@ from typing import Any
 
 from durable_nats_sdk.codec import Codec
 from durable_nats_sdk.errors import UnsupportedEnvelope
-from durable_nats_sdk.network import Network, ServerError
+from durable_nats_sdk.network import Network
 from durable_nats_sdk.wire import (
     Envelope,
     Head,

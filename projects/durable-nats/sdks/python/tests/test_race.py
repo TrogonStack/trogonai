@@ -26,7 +26,6 @@ from durable_nats_sdk.errors import (
 )
 from durable_nats_sdk.journal import ARGS_TAG, FN_TAG, RACE_FN, DivergenceKind
 from durable_nats_sdk.local_network import LocalNetwork, ManualClock
-from durable_nats_sdk.race import RaceResult, TimedWaitResult
 from durable_nats_sdk.replay import replay
 from durable_nats_sdk.report import CallKind, Completed
 from durable_nats_sdk.waits import (

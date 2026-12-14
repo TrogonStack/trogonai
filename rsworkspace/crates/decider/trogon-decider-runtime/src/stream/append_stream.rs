@@ -61,7 +61,8 @@ pub enum AppendFailure {
     /// The stream did not satisfy the write precondition, because another
     /// writer appended between this execution's read and its append.
     WriteConflict,
-    /// Anything else. The same append attempted again fails the same way.
+    /// Stop the conflict retry loop. A lost acknowledgement can leave the
+    /// commit outcome unknown. Inspect the store error before deciding how to recover.
     Fatal,
 }
 

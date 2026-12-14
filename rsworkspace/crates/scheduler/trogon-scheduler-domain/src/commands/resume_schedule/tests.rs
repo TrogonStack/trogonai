@@ -10,6 +10,7 @@ use crate::commands::domain::{
 
 fn create_schedule(id: &str) -> CreateSchedule {
     CreateSchedule {
+        catchup_window: None,
         id: ScheduleId::parse(id).unwrap(),
         status: ScheduleEventStatus::Scheduled,
         schedule: DomainSchedule::every(std::time::Duration::from_secs(30)).unwrap(),
@@ -211,4 +212,28 @@ fn decide_rejects_invalid_state_values() {
         })
         .when(resume_job_command("0198fa2f6d0a7b1a8cf9f762e73a1c45"))
         .then_error(ResumeScheduleError::UnknownStateValue { value: 0 });
+}
+
+#[test]
+fn deleted_schedule_stays_deleted_across_replayed_creation_pause_and_resume() {
+    let id = "0198fa2f6d0a7b1a8cf9f762e73a1c45";
+    TestCase::<ResumeSchedule>::new()
+        .given([added(id), removed(id), added(id), paused(id), resumed(id)])
+        .when(resume_job_command(id))
+        .then_error(ResumeScheduleError::ScheduleDeleted {
+            id: ScheduleId::parse(id).unwrap(),
+        });
+}
+
+#[test]
+fn paused_schedule_with_explicit_false_completion_emits_matching_resume() {
+    let id = "0198fa2f6d0a7b1a8cf9f762e73a1c45";
+    TestCase::<ResumeSchedule>::new()
+        .given_state(state_v1::State {
+            state: Some(EnumValue::from(state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED)),
+            completed: Some(false),
+            ..Default::default()
+        })
+        .when(resume_job_command(id))
+        .then([resumed(id)]);
 }

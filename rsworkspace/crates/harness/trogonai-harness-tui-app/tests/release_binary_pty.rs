@@ -7516,19 +7516,12 @@ fn ask_shell_approval_prompt_until(
 }
 
 fn assert_saved_ask_cancelled(profile: &terminal_acceptance::Profile) {
-    let path = profile
-        .home()
-        .join(".trogonai-agent/sessions")
-        .join(profile.only_session_id())
-        .join("events.jsonl");
-    let frames = std::fs::read_to_string(path).expect("saved ask event log");
     assert!(
-        frames.split_inclusive('\n').any(|line| {
-            let frame = trogonai_harness_session::event_log::decode_frame(line).expect("actual saved ask event");
-            matches!(frame.event, trogonai_harness_session::event_log::Event::HistoryTurnCommitted(payload)
-            if matches!(&payload.turn, trogonai_harness_types::HistoryTurn::Interrupted(turn)
-                if turn.terminal_reason == trogonai_harness_types::InterruptedTerminalReason::Cancelled))
-        }),
+        profile.saved_turns().iter().any(|turn| matches!(
+            turn,
+            trogonai_harness_types::HistoryTurn::Interrupted(turn)
+                if turn.terminal_reason == trogonai_harness_types::InterruptedTerminalReason::Cancelled
+        )),
         "the real SIGINT must retain an interrupted, cancelled saved turn"
     );
 }

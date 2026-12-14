@@ -1,5 +1,5 @@
 defmodule DurableNats.RaceE2ETest do
-  use DurableNats.LiveCase, engine_args: ["--retry-ttl", "500"]
+  use DurableNats.LiveCase, engine_args: ["--retry-ttl", "500", "--debug"]
 
   alias DurableNats.{
     Client,
@@ -79,18 +79,26 @@ defmodule DurableNats.RaceE2ETest do
     end
   end
 
-  defp resolve_external_at(client, id, value, debug_time) do
+  # Requests carry no time of their own; only an explicit tick moves the
+  # engine's work to a chosen instant.
+  defp tick(client, time) do
+    {:ok, _} = NatsTransport.request(client, "debug.tick", %{"time" => time}, 5_000)
+  end
+
+  defp resolve_external_at(client, id, value, time) do
+    tick(client, time)
+
     NatsTransport.request(
       client,
       "promise.settle",
       %{"id" => id, "state" => "resolved", "value" => Codec.encode(value)},
-      5_000,
-      debug_time: debug_time
+      5_000
     )
   end
 
-  defp debug_get(client, id, debug_time) do
-    NatsTransport.request(client, "promise.get", %{"id" => id}, 5_000, debug_time: debug_time)
+  defp debug_get(client, id, time) do
+    tick(client, time)
+    NatsTransport.request(client, "promise.get", %{"id" => id}, 5_000)
   end
 
   defp future_timeout(milliseconds \\ 120_000) do

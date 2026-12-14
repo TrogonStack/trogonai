@@ -11,15 +11,16 @@
 //! before the last quarter it is sent only when the turn enters a new phase.
 
 use crate::run_clock::RunPhase;
-use crate::runtime_config::{StepBudget, StepLimitPolicy};
+use crate::runtime_config::{StepBudget, StepLimitPolicy, StepPacing};
 
 impl StepBudget {
     /// What the model is told on step `step` of the turn, counting from zero,
     /// given the phase it was last told about in `told`, which then records
-    /// this one. A turn without a limit is told nothing.
+    /// this one. A turn without a limit, or one paced silently, is told
+    /// nothing.
     pub fn step_guidance(&self, told: &mut Option<RunPhase>, step: usize) -> Option<String> {
         let limit = self.limit.count();
-        if limit == 0 {
+        if limit == 0 || self.pacing == StepPacing::Silent {
             return None;
         }
         let left = limit.saturating_sub(step);

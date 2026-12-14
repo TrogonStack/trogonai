@@ -325,6 +325,72 @@
       ]
     },
     {
+      "name": "workload HTTP proxy audit rejects an empty binding",
+      "template": "workload_http_audit",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/proxyBindingId/value",
+          "value": ""
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "string.pattern",
+          "fieldPath": [
+            {
+              "fieldName": "proxy_binding_id"
+            },
+            {
+              "fieldName": "value"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "workload audit rejects token issuance without a proxy binding",
+      "template": "workload_http_audit",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mode",
+          "value": 2
+        },
+        {
+          "op": "remove",
+          "path": "/proxyBindingId"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "connection_audit_fact.proxy_binding",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
+      "name": "workload audit rejects MCP session without a proxy binding",
+      "template": "workload_http_audit",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mode",
+          "value": 4
+        },
+        {
+          "op": "remove",
+          "path": "/proxyBindingId"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "connection_audit_fact.proxy_binding",
+          "fieldPath": []
+        }
+      ]
+    },
+    {
       "name": "workload MCP mode cannot carry HTTP proxy provenance",
       "template": "workload_http_audit",
       "patch": [

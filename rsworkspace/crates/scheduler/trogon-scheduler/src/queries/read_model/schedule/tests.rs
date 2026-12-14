@@ -6,6 +6,7 @@ use crate::queries::read_model::{
 fn details(status: ScheduleEventStatus) -> ScheduleDetails {
     ScheduleDetails {
         status,
+        catchup_window: None,
         schedule: ScheduleEventSchedule::Every {
             every: std::time::Duration::from_secs(30),
         },

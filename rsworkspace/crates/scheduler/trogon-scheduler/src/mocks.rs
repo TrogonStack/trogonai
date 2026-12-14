@@ -70,6 +70,10 @@ impl MockSchedulerStore {
 
     pub fn seed_schedule(&self, job: Schedule) {
         let id = job.id.clone();
+        let mut schedule = proto_schedule(&job.schedule);
+        if let Some(window) = job.catchup_window {
+            schedule.catchup_window = MessageField::some(trogonai_proto::convert::duration_from_std(window).unwrap());
+        }
         let event = v1::ScheduleEvent {
             event: Some(
                 v1::ScheduleCreated {
@@ -80,7 +84,7 @@ impl MockSchedulerStore {
                             ScheduleEventStatus::Paused => v1::schedule_status::Paused {}.into(),
                         }),
                     }),
-                    schedule: MessageField::some(proto_schedule(&job.schedule)),
+                    schedule: MessageField::some(schedule),
                     delivery: MessageField::some(proto_delivery(&job.delivery)),
                     message: MessageField::some(proto_message(&job.message)),
                 }
@@ -197,7 +201,10 @@ fn proto_schedule(schedule: &ScheduleEventSchedule) -> v1::Schedule {
             .into()
         }
     };
-    v1::Schedule { kind: Some(kind) }
+    v1::Schedule {
+        kind: Some(kind),
+        ..Default::default()
+    }
 }
 
 fn proto_delivery(delivery: &ScheduleEventDelivery) -> v1::Delivery {
@@ -261,6 +268,11 @@ fn schedule_read_model_from_proto(stream_id: &str, details: &v1::ScheduleCreated
     Schedule {
         id: stream_id.to_string(),
         completed: false,
+        catchup_window: details
+            .schedule
+            .as_option()
+            .and_then(|s| s.catchup_window.as_option())
+            .map(|window| trogonai_proto::convert::std_from_duration(window).unwrap()),
         next_occurrence_at: None,
         last_occurrence_at: None,
         status: {
@@ -491,6 +503,7 @@ impl StreamAppend<CommandScheduleId> for MockSchedulerStore {
                         )
                     })?;
                     job.status = crate::ScheduleEventStatus::Paused;
+                    job.next_occurrence_at = None;
                     projected_schedule = Some(job);
                 }
                 Some(ScheduleEventCase::ScheduleResumed(_)) => {
@@ -501,6 +514,7 @@ impl StreamAppend<CommandScheduleId> for MockSchedulerStore {
                         )
                     })?;
                     job.status = crate::ScheduleEventStatus::Scheduled;
+                    job.next_occurrence_at = None;
                     projected_schedule = Some(job);
                 }
                 Some(ScheduleEventCase::ScheduleRemoved(_)) => {
@@ -509,12 +523,26 @@ impl StreamAppend<CommandScheduleId> for MockSchedulerStore {
                 Some(ScheduleEventCase::ScheduleCompleted(_)) => {
                     if let Some(job) = projected_schedule.as_mut() {
                         job.completed = true;
+                        job.next_occurrence_at = None;
                     }
                 }
-                Some(
-                    ScheduleEventCase::ScheduleOccurrenceRecorded(_)
-                    | ScheduleEventCase::ScheduleOccurrenceScheduled(_),
-                ) => {}
+                Some(ScheduleEventCase::ScheduleOccurrenceRecorded(recorded)) => {
+                    if let Some(job) = projected_schedule.as_mut() {
+                        job.last_occurrence_at = recorded
+                            .occurrence_at
+                            .as_option()
+                            .map(|at| trogonai_proto::convert::datetime_from_timestamp(at).unwrap());
+                        job.next_occurrence_at = None;
+                    }
+                }
+                Some(ScheduleEventCase::ScheduleOccurrenceScheduled(planned)) => {
+                    if let Some(job) = projected_schedule.as_mut().filter(|job| job.is_enabled()) {
+                        job.next_occurrence_at = planned
+                            .occurrence_at
+                            .as_option()
+                            .map(|at| trogonai_proto::convert::datetime_from_timestamp(at).unwrap());
+                    }
+                }
                 None => {
                     return Err(SchedulerError::event_source(
                         "failed to project mocked schedule event without supported case",

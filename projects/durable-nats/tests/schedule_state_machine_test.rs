@@ -449,3 +449,50 @@ fn eval_promise_id_substitutes_only_id() {
 fn eval_promise_id_substitutes_only_timestamp() {
     assert_eq!(eval_promise_id("ts-{{.timestamp}}", "s", 9999), "ts-9999");
 }
+
+#[test]
+fn cron_creation_records_fire_time_without_rewinding_expiry() {
+    use durable_nats::handler::dispatch;
+    use durable_nats::protocol::{PromiseCreateData, RawRequest, TAG_TARGET};
+    let mut state = fresh_state();
+    let mut schedule = make_schedule_create("job", "* * * * *", "job-{{.timestamp}}");
+    schedule
+        .promise_tags
+        .0
+        .insert(TAG_TARGET.into(), "nats://worker".into());
+    handle_schedule_create(&mut state, &make_head("create"), &schedule, 0);
+    let wake = ScheduleTimeoutData {
+        id: "job".into(),
+        token: state.schedules["job"].token.clone(),
+    };
+    handle_schedule_timeout(&mut state, &make_head("wake"), &wake, 130_000);
+    let occurrences = std::mem::take(&mut state.messages);
+    assert_eq!(occurrences.len(), 2);
+    for (id, deadline) in [("due", 125_000), ("live", 131_000)] {
+        let data = PromiseCreateData {
+            id: id.into(),
+            timeout_at: Some(deadline),
+            param: Value::default(),
+            tags: Tags(Default::default()),
+        };
+        durable_nats::promises::apply_promise_create(&mut state, &data, 0, 0);
+    }
+    for msg in occurrences {
+        let req: RawRequest = serde_json::from_str(msg.message.get()).unwrap();
+        let bytes = dispatch(&mut state, &req, None, None, 130_000, false).unwrap();
+        assert_eq!(parse_response(&bytes)["head"]["status"], 200);
+    }
+    let expired = &state.promises["job-60000"];
+    assert_eq!(expired.created_at, 60_000);
+    assert_eq!(expired.timeout_at, 120_000);
+    assert_eq!(expired.settled_at, Some(120_000));
+    assert_eq!(expired.state, "rejected_timedout");
+    assert_eq!(state.tasks["job-60000"].state, "fulfilled");
+    assert!(state.messages.iter().all(|m| m.key != "execute:job-60000"));
+    let live = &state.promises["job-120000"];
+    assert_eq!(live.created_at, 120_000);
+    assert_eq!(live.timeout_at, 180_000);
+    assert!(live.is_pending());
+    assert_eq!(state.promises["due"].state, "rejected_timedout");
+    assert!(state.promises["live"].is_pending());
+}

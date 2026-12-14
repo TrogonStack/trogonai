@@ -946,7 +946,7 @@ async fn persistent_shell_approval_built_core_refuses_an_unavailable_shell_befor
                 "selected_dynamic": request.selected_dynamic.iter().map(|tool| tool.name.as_str()).collect::<Vec<_>>(),
                 "shell_refusal": request.messages.iter().find_map(|message| match message {
                     ProviderMessage::ToolResult { tool_call_id, tool_name, content, status, .. }
-                        if tool_call_id.as_str() == "unsupported-shell" && tool_name.as_str() == "shell" => {
+                        if tool_call_id.as_str() == "unsupported-shell" && tool_name.as_str() == "shell_session" => {
                             Some(serde_json::json!({"status":format!("{status:?}"),"content":content.chars().take(1024).collect::<String>()}))
                         }
                     _ => None,
@@ -959,11 +959,11 @@ async fn persistent_shell_approval_built_core_refuses_an_unavailable_shell_befor
             request
                 .tools
                 .iter()
-                .all(|tool| !matches!(tool.name.as_str(), "shell" | "terminal"))
+                .all(|tool| !matches!(tool.name.as_str(), "shell" | "shell_session" | "terminal"))
                 && request
                     .selected_dynamic
                     .iter()
-                    .all(|tool| !matches!(tool.name.as_str(), "shell" | "terminal"))
+                    .all(|tool| !matches!(tool.name.as_str(), "shell" | "shell_session" | "terminal"))
         }),
         "the actual component provider catalog must not offer persistent shell tools: {inventory:?}"
     );
@@ -990,7 +990,7 @@ async fn persistent_shell_approval_built_core_refuses_an_unavailable_shell_befor
                 content,
                 status,
                 ..
-            } if tool_call_id.as_str() == "unsupported-shell" && tool_name.as_str() == "shell" => {
+            } if tool_call_id.as_str() == "unsupported-shell" && tool_name.as_str() == "shell_session" => {
                 Some((content, status))
             }
             _ => None,
@@ -2200,7 +2200,7 @@ impl HostProviderBackend for ScenarioBackend {
                 let call = if controlled {
                     ToolCall::local(
                         ToolCallId::new("unsupported-shell").expect("call id"),
-                        ToolName::new("shell").expect("tool"),
+                        ToolName::new("shell_session").expect("tool"),
                         r#"{"action":"run","tty":true,"profile":"clean","yield_time_ms":0,"command":"printf must-not-execute"}"#.to_owned(),
                     )
                 } else {

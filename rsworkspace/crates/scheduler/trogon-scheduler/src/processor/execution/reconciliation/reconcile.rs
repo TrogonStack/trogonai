@@ -4,9 +4,10 @@ use trogon_decider_runtime::StreamPosition;
 use crate::commands::domain::{
     Delivery, Schedule, ScheduleEventStatus, ScheduleId, ScheduleMessage, ScheduleOccurrenceSequence,
 };
-use crate::constants::{CORRUPT_CHECKPOINT_PLACEHOLDER_ROUTE, PAST_AT_GRACE};
+use crate::constants::CORRUPT_CHECKPOINT_PLACEHOLDER_ROUTE;
 use crate::processor::execution::checkpoints::{ReconcileOutcome, ScheduleCheckpointRecord, ScheduleStatus};
 
+use super::request::ensure_delivery_outside_scheduler;
 use super::{DispatchRequest, ScheduleRequest, ScheduleRequestError, ScheduleSubject};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -33,6 +34,7 @@ pub enum ScheduleChange {
         schedule_id: ScheduleId,
     },
     OccurrenceRecorded {
+        expired: bool,
         schedule_id: ScheduleId,
         occurrence_sequence: ScheduleOccurrenceSequence,
         occurrence_at: DateTime<Utc>,
@@ -130,7 +132,7 @@ pub fn reconcile(
                     ReconcileOutcome::StoredPaused,
                 )
             } else {
-                decide_enabled(schedule, schedule_id, delivery, message, now)?
+                decide_enabled(schedule_id, delivery, now)?
             };
 
             Ok(Reconciliation {
@@ -157,6 +159,7 @@ pub fn reconcile(
             reconcile_resumed(current, schedule_id, stream_position, event_id, now)
         }
         ScheduleChange::OccurrenceRecorded {
+            expired,
             schedule_id,
             occurrence_sequence,
             occurrence_at,
@@ -165,6 +168,7 @@ pub fn reconcile(
             schedule_id,
             *occurrence_sequence,
             *occurrence_at,
+            *expired,
             stream_position,
             event_id,
         ),
@@ -189,13 +193,12 @@ fn reconcile_occurrence_recorded(
     schedule_id: &ScheduleId,
     occurrence_sequence: ScheduleOccurrenceSequence,
     occurrence_at: DateTime<Utc>,
+    expired: bool,
     stream_position: StreamPosition,
     event_id: Option<&str>,
 ) -> Result<Reconciliation, ReconcileError> {
     let current = checkpoint_for(current, schedule_id)?;
-    if !matches!(current.status, ScheduleStatus::Scheduled | ScheduleStatus::Paused)
-        || !matches!(current.schedule, Schedule::RRule { .. })
-    {
+    if !matches!(current.status, ScheduleStatus::Scheduled | ScheduleStatus::Paused) {
         return Ok(Reconciliation {
             action: ReconcileAction::CheckpointOnly,
             next_checkpoint: advanced(
@@ -215,6 +218,7 @@ fn reconcile_occurrence_recorded(
         &current.delivery,
         &current.message,
     )
+    .and_then(|request| request.with_expiry(expired))
     .map_err(|source| ReconcileError::ScheduleRequest { source })?;
 
     Ok(Reconciliation {
@@ -240,7 +244,7 @@ fn reconcile_occurrence_scheduled(
     event_id: Option<&str>,
 ) -> Result<Reconciliation, ReconcileError> {
     let current = checkpoint_for(current, schedule_id)?;
-    if current.status != ScheduleStatus::Scheduled || !matches!(current.schedule, Schedule::RRule { .. }) {
+    if current.status != ScheduleStatus::Scheduled {
         return Ok(Reconciliation {
             action: ReconcileAction::CheckpointOnly,
             next_checkpoint: advanced(
@@ -253,7 +257,7 @@ fn reconcile_occurrence_scheduled(
         });
     }
 
-    let request = ScheduleRequest::build_rrule_wakeup(schedule_id, occurrence_at, &current.delivery)
+    let request = ScheduleRequest::build_rrule_wakeup(schedule_id, occurrence_at)
         .map_err(|source| ReconcileError::ScheduleRequest { source })?;
 
     Ok(Reconciliation {
@@ -268,8 +272,8 @@ fn reconcile_occurrence_scheduled(
     })
 }
 
-/// Purges the execution subject once the aggregate reports the recurrence is
-/// exhausted.
+/// Purges the execution subject once the aggregate reports the schedule has no
+/// further occurrences.
 fn reconcile_completed(
     current: Option<&ScheduleCheckpointRecord>,
     schedule_id: &ScheduleId,
@@ -277,12 +281,10 @@ fn reconcile_completed(
     event_id: Option<&str>,
 ) -> Result<Reconciliation, ReconcileError> {
     let current = checkpoint_for(current, schedule_id)?;
-    if !matches!(current.schedule, Schedule::RRule { .. })
-        || matches!(
-            current.status,
-            ScheduleStatus::Removed | ScheduleStatus::Unsupported | ScheduleStatus::Unknown
-        )
-    {
+    if matches!(
+        current.status,
+        ScheduleStatus::Removed | ScheduleStatus::Unsupported | ScheduleStatus::Unknown
+    ) {
         return Ok(Reconciliation {
             action: ReconcileAction::CheckpointOnly,
             next_checkpoint: advanced(
@@ -350,13 +352,7 @@ fn reconcile_resumed(
         });
     }
 
-    let (action, status, outcome) = decide_enabled(
-        &current.schedule,
-        &current.schedule_id,
-        &current.delivery,
-        &current.message,
-        now,
-    )?;
+    let (action, status, outcome) = decide_enabled(&current.schedule_id, &current.delivery, now)?;
 
     Ok(Reconciliation {
         action,
@@ -388,43 +384,23 @@ fn purge(
     })
 }
 
+/// Occurrence planning is owned by the schedule aggregate for every kind, so
+/// each delivery carries an occurrence the event log recorded. Hand off to the
+/// arming command; the planned occurrence returns as a
+/// `ScheduleOccurrenceScheduled` event that publishes the wakeup. The target is
+/// checked here so a schedule aimed at a scheduler-owned subject fails before it
+/// is armed instead of at its first occurrence.
 fn decide_enabled(
-    schedule: &Schedule,
     schedule_id: &ScheduleId,
     delivery: &Delivery,
-    message: &ScheduleMessage,
     now: DateTime<Utc>,
 ) -> Result<(ReconcileAction, ScheduleStatus, ReconcileOutcome), ReconcileError> {
-    // RRULE recurrence is owned by the schedule aggregate. Hand off to the
-    // arming command instead of expanding the rule here, so the execution layer
-    // never performs recurrence calculation — the next concrete occurrence
-    // arrives back as a `ScheduleOccurrenceScheduled` event.
-    if matches!(schedule, Schedule::RRule { .. }) {
-        return Ok((
-            ReconcileAction::ArmNext {
-                schedule_id: schedule_id.clone(),
-                now,
-            },
-            ScheduleStatus::Scheduled,
-            ReconcileOutcome::Published,
-        ));
-    }
-
-    if let Schedule::At { at } = schedule
-        && *at <= now - PAST_AT_GRACE
-    {
-        return Ok((
-            ReconcileAction::CheckpointOnly,
-            ScheduleStatus::Expired,
-            ReconcileOutcome::Expired,
-        ));
-    }
-
-    let request = ScheduleRequest::build(schedule_id, schedule, delivery, message)
-        .map_err(|source| ReconcileError::ScheduleRequest { source })?;
-
+    ensure_delivery_outside_scheduler(delivery).map_err(|source| ReconcileError::ScheduleRequest { source })?;
     Ok((
-        ReconcileAction::Publish(request),
+        ReconcileAction::ArmNext {
+            schedule_id: schedule_id.clone(),
+            now,
+        },
         ScheduleStatus::Scheduled,
         ReconcileOutcome::Published,
     ))

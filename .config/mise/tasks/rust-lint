@@ -111,6 +111,8 @@ fi
 # Mirrors CI 'Test repo Rust policy lints'.
 step "policy-lint-tests" bash -c 'cd dylints/trogonai_dylint && rustup run "$1" cargo test' _ "$DYLINT_TOOLCHAIN"
 
+ensure_wrapped_target
+
 # Mirrors CI 'Run repo Rust policy lints': note `--all-targets` so test-target
 # violations (inline test modules, function-local `use`, ...) are caught too.
 step "policy-lints" env -u RUSTUP_TOOLCHAIN PATH="$(rustup_proxy_path)" RUSTC_WRAPPER="" CARGO_BUILD_RUSTC_WRAPPER="" rustup run "$DYLINT_TOOLCHAIN" \

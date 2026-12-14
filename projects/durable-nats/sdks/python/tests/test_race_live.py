@@ -20,20 +20,14 @@ from durable_nats_sdk.durable import CoroutineEngine, _make_envelope
 from durable_nats_sdk.errors import RaceRejectedError, StoreUnavailableError
 from durable_nats_sdk.network import NatsNetwork, ServerError
 from durable_nats_sdk.replay import replay
-from durable_nats_sdk.report import CallKind, Completed
+from durable_nats_sdk.report import Completed
 from durable_nats_sdk.wire import (
     VERSION,
     DurablePromise,
     Envelope,
     Head,
-    PromiseSettleData,
 )
-from tests.live_harness import (
-    _E2E_ENABLED,
-    _SKIP_MSG,
-    live_engine,
-    live_engine_factory,
-)
+from tests.live_harness import _E2E_ENABLED, _SKIP_MSG
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(not _E2E_ENABLED, reason=_SKIP_MSG)]
 
@@ -135,21 +129,6 @@ async def _debug_snap(nats: NatsNetwork) -> dict:
     return resp.data
 
 
-async def _resolve_at(
-    nats: NatsNetwork, wait_id: str, value, at_ms: int
-) -> DurablePromise:
-    settle = PromiseSettleData(
-        id=wait_id, state="resolved", value=CODEC.encode(value)
-    )
-    env = Envelope(
-        kind="promise.settle",
-        head=Head(corrId="", version=VERSION, debug_time=at_ms),
-        data=settle.to_dict(),
-    )
-    resp = await nats.send(env)
-    return DurablePromise.model_validate(resp.data["promise"])
-
-
 def _timed_wait(ctx: Context, wait_id: str, timeout: float):
     result = yield ctx.wait_for(ctx.external(wait_id), timeout)
     return {"timed_out": result.timed_out, "value": result.value, "index": result.index}
@@ -218,9 +197,14 @@ async def test_live_timed_wait_deadline_rule(
                 timer = await r.promises.get(f"{group}/wf/0")
                 deadline = timer.timeout_at
 
-                await _resolve_at(
-                    nats, wait_id, {"approved": True}, deadline + offset
+                await _debug_tick(nats, deadline + offset)
+                before_approval = await r.promises.get(timer.id)
+                assert before_approval.state == (
+                    "resolved" if expected_timed_out else "pending"
                 )
+                if expected_timed_out:
+                    assert before_approval.settled_at == deadline
+                await r.waits.resolve(wait_id, {"approved": True})
                 result = await asyncio.wait_for(handle.result(), 20.0)
                 assert result["timed_out"] is expected_timed_out
                 assert result["index"] == (1 if expected_timed_out else 0)

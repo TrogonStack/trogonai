@@ -3,12 +3,17 @@
 """Show that a fix's tests fail without the fix.
 
 Usage:
-    mise run rust:fix-proof [--base <rev>] <crate> <test-filter> <file>:<line>[-<end>] [...]
+    mise run rust:fix-proof [--base <rev>] [--manifest-path <path>] [--lib | --test <name>] [--ignored] <crate> <test-filter> <file>:<line>[-<end>] [...]
 
 Example:
     mise run rust:fix-proof trogonai-harness-agent \\
         a_script_that_repeats_the_same_invalid_call \\
         rsworkspace/crates/harness/trogonai-harness-agent/src/step_dispatch.rs:1007-1009
+
+For a standalone crate, pass its Cargo.toml with --manifest-path.
+By default Cargo builds all test targets. Use --lib or --test <name> to
+select the same test target for the original and reverted builds.
+Use --ignored for tests that require infrastructure such as Docker.
 
 The check runs the tests that match <test-filter> with the fix, then
 comments out the given lines and runs them again. It always restores the
@@ -39,6 +44,7 @@ run may take once it is built.
 
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import signal
@@ -126,7 +132,7 @@ def parse_target(raw: str, commenting: bool = True) -> Target:
 
 def usage(message: str) -> int:
     print(f"fix-proof: {message}", file=sys.stderr)
-    print("usage: mise run rust:fix-proof [--base <rev>] <crate> <test-filter> <file>:<line>[-<end>] [...]", file=sys.stderr)
+    print("usage: mise run rust:fix-proof [--base <rev>] [--manifest-path <path>] [--lib | --test <name>] [--ignored] <crate> <test-filter> <file>:<line>[-<end>] [...]", file=sys.stderr)
     return USAGE
 
 
@@ -179,14 +185,18 @@ def kill_group(process: subprocess.Popen) -> None:
         pass
 
 
-def build(crate: str) -> Run:
-    return cargo(["test", "-p", crate, "--all-features", "--tests", "--no-run"])
+def build(crate: str, selection: list[str]) -> Run:
+    return cargo(["test", "-p", crate, "--all-features", *selection, "--no-run"])
 
 
-def test(crate: str, test_filter: str, timeout: float) -> Run:
+def test(crate: str, selection: list[str], test_filter: str, timeout: float, ignored: bool) -> Run:
     # --no-fail-fast keeps running later test binaries after one fails, so a
     # test that did not run is told apart from one that was never reached.
-    return cargo(["test", "-p", crate, "--all-features", "--tests", "--no-fail-fast", "--", test_filter], timeout)
+    harness = ["--ignored"] if ignored else []
+    return cargo(
+        ["test", "-p", crate, "--all-features", *selection, "--no-fail-fast", "--", *harness, test_filter],
+        timeout,
+    )
 
 
 def tests_with(output: str, outcome: str) -> list[str]:
@@ -299,23 +309,25 @@ def report(verdict: str, detail: str) -> None:
 
 def prove(
     crate: str,
+    selection: list[str],
     test_filter: str,
     targets: list[Target],
     timeout: float,
     base: str | None = None,
     undos: list[Undo] | None = None,
+    ignored: bool = False,
 ) -> int:
     undos = undos or []
     for stop in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(stop, on_stop)
     print(f"fix-proof: building {crate} with the fix")
-    built = build(crate)
+    built = build(crate, selection)
     stop_if_asked()
     if built.code != 0:
         report("ERROR: the crate does not build with the fix", compile_errors(built.output))
         return USAGE
     print(f"fix-proof: running tests matching '{test_filter}' with the fix")
-    with_fix = test(crate, test_filter, timeout)
+    with_fix = test(crate, selection, test_filter, timeout, ignored)
     stop_if_asked()
     passed = tests_with(with_fix.output, "ok")
     if with_fix.timed_out or with_fix.code != 0:
@@ -336,11 +348,11 @@ def prove(
             print(f"fix-proof: commented out {target.path}:{target.start}-{target.end}")
         stop_if_asked()
         print(f"fix-proof: building {crate} without the fix")
-        built = build(crate)
+        built = build(crate, selection)
         stop_if_asked()
         if built.code == 0:
             print(f"fix-proof: running tests matching '{test_filter}' without the fix")
-            without_fix = test(crate, test_filter, timeout)
+            without_fix = test(crate, selection, test_filter, timeout, ignored)
             stop_if_asked()
     finally:
         for path, original in originals.items():
@@ -405,17 +417,33 @@ def main(argv: list[str]) -> int:
     if len(argv) < 3 or argv[0] in ("-h", "--help"):
         print(__doc__)
         return USAGE if len(argv) < 3 else PROVEN
-    base = None
-    if argv[0] == "--base":
-        base, argv = argv[1], argv[2:]
-        if len(argv) < 3:
-            return usage("--base needs <rev>, then <crate> <test-filter> <file>:<line>")
-    crate, test_filter, *raw_targets = argv
-    targets = [parse_target(raw, commenting=base is None) for raw in raw_targets]
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--base")
+    parser.add_argument("--manifest-path")
+    parser.add_argument("--ignored", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--lib", action="store_true")
+    group.add_argument("--test")
+    parser.add_argument("crate")
+    parser.add_argument("test_filter")
+    parser.add_argument("targets", nargs="+")
+    args = parser.parse_args(argv)
+    base = args.base
+    selection = ["--tests"]
+    if args.lib:
+        selection = ["--lib"]
+    elif args.test:
+        selection = ["--test", args.test]
+    if args.manifest_path:
+        manifest = resolve(args.manifest_path)
+        if manifest is None or manifest.name != "Cargo.toml":
+            return usage(f"expected a Cargo.toml file at {args.manifest_path}")
+        selection.extend(["--manifest-path", str(manifest)])
+    targets = [parse_target(raw, commenting=base is None) for raw in args.targets]
     # Plan the undo before any build, so a bad --base or line fails fast.
     undos = plan_undo(base, targets) if base else []
     timeout = float(os.environ.get("FIX_PROOF_TIMEOUT", "600"))
-    return prove(crate, test_filter, targets, timeout, base, undos)
+    return prove(args.crate, selection, args.test_filter, targets, timeout, base, undos, args.ignored)
 
 
 if __name__ == "__main__":

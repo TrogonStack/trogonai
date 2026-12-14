@@ -15,7 +15,7 @@ use trogonai_proto::connections::types::v1alpha1::{
     ConnectionGrantRef, HttpRequestRestrictions, HttpTransportProfile, InvocationId, ProxyBinding, ProxyBindingId,
 };
 
-use super::{AcquisitionPort, AdmissionError, AdmittedInvocation, BrokerOnlyAcquisition};
+use super::{AcquisitionPort, AdmissionError, AdmittedInvocation, BrokerOnlyAcquisition, WorkloadUse};
 use crate::acquisition::VerifiedCredential;
 use crate::journal::{
     ClaimInvocation, RecordAcceptance, RecordSendIntent, RecordTerminal, RelayInvocationKey, RelayInvocationKeyError,
@@ -449,6 +449,7 @@ pub struct RevalidationRequest {
     binding_id: ProxyBindingId,
     authorization_generation: u64,
     request_facts: Option<HttpRequestFacts>,
+    pub(super) workload_use: Option<WorkloadUse>,
 }
 
 impl RevalidationRequest {
@@ -466,7 +467,13 @@ impl RevalidationRequest {
             binding_id,
             authorization_generation,
             request_facts: None,
+            workload_use: None,
         }
+    }
+
+    pub(super) fn with_workload_use(mut self, workload_use: Option<&WorkloadUse>) -> Self {
+        self.workload_use = workload_use.cloned();
+        self
     }
 
     #[must_use]
@@ -815,6 +822,7 @@ where
             binding.binding_id.clone(),
             binding.authorization_generation,
         )
+        .with_workload_use(invocation.workload_use())
         .with_request_facts(request_facts);
         let authority = match self.revalidator.revalidate(revalidation).await {
             Ok(authority) => authority,

@@ -16,7 +16,6 @@ import time
 import pytest
 
 from tests.test_child_suspend_e2e import _client, _E2E_ENABLED, _SKIP_MSG, _start
-from tests.live_harness import live_engine
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(not _E2E_ENABLED, reason=_SKIP_MSG)]
 

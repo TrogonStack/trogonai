@@ -16,6 +16,7 @@ fn state(value: state_v1::StateValue) -> state_v1::State {
 
 fn schedule() -> v1::Schedule {
     v1::Schedule {
+        catchup_window: Default::default(),
         kind: Some(
             v1::schedule::Every {
                 every: MessageField::some(buffa_types::google::protobuf::Duration {
@@ -70,6 +71,7 @@ fn occurrence_recorded() -> v1::ScheduleEvent {
     v1::ScheduleEvent {
         event: Some(
             v1::ScheduleOccurrenceRecorded {
+                expired: None,
                 schedule_id: "0198fa2f6d0a7b1a8cf9f762e73a1c45".to_string(),
                 occurrence_sequence: Some(1),
                 occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at())),
@@ -196,42 +198,27 @@ fn evolve_removed_and_deleted_state_are_terminal() {
             .into(),
         ),
     };
-    let created = created(v1::ScheduleStatus {
-        kind: Some(v1::schedule_status::Scheduled {}.into()),
-    });
+    let deleted = state_v1::StateValue::STATE_VALUE_DELETED;
+    let after_removal = evolve(state(state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED), &removed).unwrap();
+    assert_eq!(after_removal.state.unwrap().as_known(), Some(deleted));
 
-    assert_eq!(
-        evolve(state(state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED), &removed)
-            .unwrap()
-            .state
-            .unwrap()
-            .as_known(),
-        Some(state_v1::StateValue::STATE_VALUE_DELETED)
-    );
-    assert_eq!(
-        evolve(state(state_v1::StateValue::STATE_VALUE_DELETED), &created)
-            .unwrap()
-            .state
-            .unwrap()
-            .as_known(),
-        Some(state_v1::StateValue::STATE_VALUE_DELETED)
-    );
-    assert_eq!(
-        evolve(state(state_v1::StateValue::STATE_VALUE_DELETED), &paused())
-            .unwrap()
-            .state
-            .unwrap()
-            .as_known(),
-        Some(state_v1::StateValue::STATE_VALUE_DELETED)
-    );
-    assert_eq!(
-        evolve(state(state_v1::StateValue::STATE_VALUE_DELETED), &resumed())
-            .unwrap()
-            .state
-            .unwrap()
-            .as_known(),
-        Some(state_v1::StateValue::STATE_VALUE_DELETED)
-    );
+    for event in [
+        created(v1::ScheduleStatus {
+            kind: Some(v1::schedule_status::Scheduled {}.into()),
+        }),
+        created(v1::ScheduleStatus {
+            kind: Some(v1::schedule_status::Paused {}.into()),
+        }),
+        removed,
+        paused(),
+        resumed(),
+        occurrence_recorded(),
+        occurrence_scheduled(),
+        completed(),
+    ] {
+        let next = evolve(state(deleted), &event).unwrap();
+        assert_eq!(next.state.unwrap().as_known(), Some(deleted), "{event:?}");
+    }
 }
 
 #[test]
@@ -346,6 +333,7 @@ fn evolve_created_resets_progress_and_stashes_schedule() {
         pending_occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at())),
     };
     let schedule = v1::Schedule {
+        catchup_window: Default::default(),
         kind: Some(
             v1::schedule::Every {
                 every: MessageField::some(buffa_types::google::protobuf::Duration {
@@ -489,6 +477,7 @@ fn evolve_occurrence_recorded_requires_occurrence_at() {
     let event = v1::ScheduleEvent {
         event: Some(
             v1::ScheduleOccurrenceRecorded {
+                expired: None,
                 schedule_id: "0198fa2f6d0a7b1a8cf9f762e73a1c45".to_string(),
                 occurrence_sequence: Some(1),
                 occurrence_at: MessageField::default(),
@@ -509,6 +498,7 @@ fn evolve_occurrence_recorded_requires_occurrence_sequence() {
     let event = v1::ScheduleEvent {
         event: Some(
             v1::ScheduleOccurrenceRecorded {
+                expired: None,
                 schedule_id: "0198fa2f6d0a7b1a8cf9f762e73a1c45".to_string(),
                 occurrence_sequence: None,
                 occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at())),

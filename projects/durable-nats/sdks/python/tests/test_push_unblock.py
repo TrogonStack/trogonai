@@ -11,7 +11,7 @@ import asyncio
 
 import pytest
 
-from durable_nats_sdk.client import Client, _LISTENER_REREGISTER_INTERVAL
+from durable_nats_sdk.client import Client
 from durable_nats_sdk.local_network import _LocalSub
 
 pytestmark = pytest.mark.asyncio

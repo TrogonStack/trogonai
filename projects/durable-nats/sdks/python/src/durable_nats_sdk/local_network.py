@@ -1280,7 +1280,8 @@ class LocalNetwork(Network):
         self, corr_id: str, data: dict[str, Any]
     ) -> ResponseEnvelope:
         tid = data.get("id", "")
-        version = data.get("version", 0)
+        # The engine treats a missing version as -1, which no task matches.
+        version = data.get("version", -1)
         pid = data.get("pid", "")
         ttl = data.get("ttl", 30_000)
 
@@ -1297,20 +1298,19 @@ class LocalNetwork(Network):
                 "ttl": ttl,
                 "pid": None,
             }
-            self._tasks[tid] = t
 
         if not self._backing_promise_ok(tid):
-            return _error(
-                "task.acquire", corr_id, 409, f"backing promise unavailable: {tid}"
-            )
+            return _error("task.acquire", corr_id, 409, "conflict")
 
-        if t["state"] != "pending":
-            return _error("task.acquire", corr_id, 409, "task acquisition conflict")
+        # A delivery for an older version must not claim a task the engine
+        # would refuse.
+        if t["state"] != "pending" or t["version"] != version:
+            return _error("task.acquire", corr_id, 409, "conflict")
 
         now = self._clock.now_ms()
         next_retry_at = t.get("next_retry_at")
         if next_retry_at is not None and next_retry_at > now:
-            return _error("task.acquire", corr_id, 409, "retry is not due")
+            return _error("task.acquire", corr_id, 409, "conflict")
         p = self._promise_raw(tid)
         required_version = (
             self._function_version_tag(p.get("tags", {})) if p is not None else None
@@ -1346,6 +1346,8 @@ class LocalNetwork(Network):
                         "reason": "version_mismatch",
                     },
                 )
+        # A refused acquire leaves no task behind, as the engine has none.
+        self._tasks[tid] = t
         t["state"] = "acquired"
         t["pid"] = pid
         t["ttl"] = ttl
@@ -1370,9 +1372,7 @@ class LocalNetwork(Network):
             return _error("task.release", corr_id, 404, f"task not found: {tid}")
 
         if not self._backing_promise_ok(tid):
-            return _error(
-                "task.release", corr_id, 409, f"backing promise unavailable: {tid}"
-            )
+            return _error("task.release", corr_id, 409, "conflict")
         if t.get("state") != "acquired" or t.get("version") != data.get("version"):
             return _error("task.release", corr_id, 409, "conflict")
 
@@ -1429,6 +1429,12 @@ class LocalNetwork(Network):
         if t is None:
             return _error("task.fulfill", corr_id, 404, f"task not found: {tid}")
 
+        # The engine checks the task's own promise before the version, so a
+        # fulfill on a task whose promise settled or expired is refused no
+        # matter which promise the action targets.
+        if not self._backing_promise_ok(tid):
+            return _error("task.fulfill", corr_id, 409, "conflict")
+
         if t.get("state") != "acquired" or t.get("version") != data.get("version"):
             return _error("task.fulfill", corr_id, 409, "conflict")
 
@@ -1478,9 +1484,7 @@ class LocalNetwork(Network):
             return _error("task.suspend", corr_id, 404, f"task not found: {tid}")
 
         if not self._backing_promise_ok(tid):
-            return _error(
-                "task.suspend", corr_id, 409, f"backing promise unavailable: {tid}"
-            )
+            return _error("task.suspend", corr_id, 409, "conflict")
 
         if t.get("state") != "acquired" or t.get("version") != data.get("version"):
             return _error("task.suspend", corr_id, 409, "conflict")
@@ -2010,6 +2014,38 @@ class LocalNetwork(Network):
     def _default_allowed_resolutions() -> list[str]:
         return ["mark_completed", "mark_failed", "retry"]
 
+    def _worker_may_settle_unknown(
+        self, record: dict[str, Any], action: dict[str, Any]
+    ) -> bool:
+        if action.get("state") != "unknown" or action.get("outcome") != "unknown":
+            return False
+        action_id = action.get("actionId")
+        history = [
+            *(record.get("interventions") or []),
+            *(
+                [record["intervention"]]
+                if isinstance(record.get("intervention"), dict)
+                else []
+            ),
+        ]
+        latest = next(
+            (
+                entry
+                for entry in reversed(history)
+                if entry.get("actionId") == action_id
+            ),
+            None,
+        )
+        if latest is None or latest.get("status") != "resolved":
+            return False
+        resolution = latest.get("resolution")
+        retained = latest.get("resolutionDigest")
+        if not isinstance(resolution, str) or retained is None:
+            return False
+        return retained == self._compensation_resolution_digest(
+            action_id, resolution, latest.get("resolutionEvidence"), None
+        )
+
     def _open_intervention(
         self,
         record: dict[str, Any],
@@ -2104,11 +2140,6 @@ class LocalNetwork(Network):
             (action for action in actions if action.get("state") == "failed"),
             None,
         )
-        authorized_unknown = {
-            entry.get("actionId")
-            for entry in (record.get("interventions") or [])
-            if entry.get("status") == "resolved"
-        }
         any_report = any(action.get("state") != "not_started" for action in actions)
         all_completed = bool(actions) and all(
             action.get("state") == "completed" for action in actions
@@ -2156,7 +2187,7 @@ class LocalNetwork(Network):
                         action
                         for action in actions
                         if action.get("state") == "unknown"
-                        and action.get("actionId") not in authorized_unknown
+                        and not self._worker_may_settle_unknown(record, action)
                     ),
                     None,
                 )
@@ -2509,12 +2540,10 @@ class LocalNetwork(Network):
                 stored,
             )
         existing_outcome = stored["actions"][index].get("outcome")
-        intervention = stored.get("intervention")
         authorized_unknown = (
-            isinstance(intervention, dict)
-            and intervention.get("status") == "resolved"
-            and intervention.get("actionId") == action_id
-            and stored.get("outcome") is None
+            stored.get("outcome") is None
+            and stored.get("phase") != "interrupted"
+            and self._worker_may_settle_unknown(stored, stored["actions"][index])
         )
         reopen_unknown = False
         if existing_outcome is not None:
@@ -2620,6 +2649,13 @@ class LocalNetwork(Network):
         if evidence is not None:
             report["evidence"] = evidence
         action["reports"] = [*(action.get("reports") or []), report]
+        wait_id = data.get("externalWaitId")
+        wait_id = wait_id if incoming == "unknown" and isinstance(wait_id, str) else None
+        wait_reason = data.get("waitReason")
+        action["externalWaitId"] = wait_id or None
+        action["waitReason"] = (
+            wait_reason if wait_id and isinstance(wait_reason, str) else None
+        ) or None
         if record.get("blockingActionId") == action_id:
             record.pop("externalWaitId", None)
             record.pop("waitReason", None)
@@ -2635,7 +2671,13 @@ class LocalNetwork(Network):
         self._recompute_compensation(record, allowed, now)
         if reopen_unknown:
             self._open_intervention(
-                record, action_id, failure, evidence, allowed, None, now
+                record,
+                action_id,
+                failure,
+                evidence,
+                action.get("allowedResolutions") or allowed,
+                None,
+                now,
             )
             record["phase"] = "needs_intervention"
             record["outcome"] = None
@@ -2757,8 +2799,16 @@ class LocalNetwork(Network):
             target["started"] = True
         record["phase"] = "needs_intervention"
         record["blockingActionId"] = action_id
+        effective = allowed or self._default_allowed_resolutions()
+        target["allowedResolutions"] = list(effective)
         if wait_id is not None:
-            record["externalWaitId"] = wait_id
+            target["externalWaitId"] = wait_id
+        if target.get("externalWaitId") is not None:
+            record["externalWaitId"] = target["externalWaitId"]
+            record["waitReason"] = target.get("waitReason")
+        else:
+            record.pop("externalWaitId", None)
+            record.pop("waitReason", None)
         self._open_intervention(
             record, action_id, failure, evidence, allowed, wait_id, now
         )

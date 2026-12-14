@@ -5,9 +5,9 @@ use trogonai_proto::convert::{TimestampConversionError, datetime_from_timestamp,
 use trogonai_proto::scheduler::schedules::v1;
 
 use super::domain::{
-    Delivery, DeliveryRoute, EveryDuration, MessageContent, MessageHeaders, RRuleDateTime, RRuleExpression,
-    RRuleTimezone, SamplingSource, SamplingSubject, Schedule, ScheduleEventStatus, ScheduleHeaders, ScheduleId,
-    ScheduleMessage, TtlDuration,
+    CatchupWindow, Delivery, DeliveryRoute, EveryDuration, MessageContent, MessageHeaders, RRuleDateTime,
+    RRuleExpression, RRuleTimezone, SamplingSource, SamplingSubject, Schedule, ScheduleEventStatus, ScheduleHeaders,
+    ScheduleId, ScheduleMessage, TtlDuration,
 };
 use super::{CreateSchedule, PauseSchedule, RemoveSchedule, ResumeSchedule};
 
@@ -25,6 +25,8 @@ pub enum CommandWireError {
     InvalidDeliveryRoute(#[from] super::domain::DeliveryRouteError),
     #[error("invalid ttl duration: {0}")]
     InvalidTtl(#[from] super::domain::TtlDurationError),
+    #[error("invalid catch-up window: {0}")]
+    InvalidCatchupWindow(#[from] trogonai_proto::convert::DurationConversionError),
     #[error("invalid every duration: {0}")]
     InvalidEvery(#[from] super::domain::EveryDurationError),
     #[error("invalid message headers: {0}")]
@@ -55,6 +57,10 @@ impl TryFrom<v1::CreateSchedule> for CreateSchedule {
             return Err(CommandWireError::MissingField("schedule_id"));
         }
 
+        let schedule = value
+            .schedule
+            .as_option()
+            .ok_or(CommandWireError::MissingField("schedule"))?;
         Ok(Self {
             id: ScheduleId::parse(&value.schedule_id)?,
             status: status_from_proto(
@@ -63,12 +69,14 @@ impl TryFrom<v1::CreateSchedule> for CreateSchedule {
                     .as_option()
                     .ok_or(CommandWireError::MissingField("status"))?,
             )?,
-            schedule: schedule_from_proto(
-                value
-                    .schedule
-                    .as_option()
-                    .ok_or(CommandWireError::MissingField("schedule"))?,
-            )?,
+            catchup_window: schedule
+                .catchup_window
+                .as_option()
+                .map(std_from_duration)
+                .transpose()?
+                .map(CatchupWindow::new)
+                .transpose()?,
+            schedule: schedule_from_proto(schedule)?,
             delivery: delivery_from_proto(
                 value
                     .delivery

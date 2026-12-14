@@ -7,15 +7,18 @@ use std::time::Duration;
 use async_nats::jetstream::kv::Store;
 use tokio::sync::watch;
 
-use crate::clock::{ClockProbe, ServerClock, PROBE_INTERVAL};
+use crate::clock::{
+    Authority, ClockFailure, ClockProbe, ServerClock, PROBE_INTERVAL, PROBE_TIMEOUT,
+};
 use crate::constants::CLOCK_KEY_PREFIX;
 
 const SWEEP_TIMEOUT: Duration = Duration::from_secs(5);
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
-const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProbeError {
+    #[error("state stream leader unavailable or changed during probe")]
+    LeadershipChanged,
     #[error("kv put: {0}")]
     Put(String),
     #[error("kv read back: {0}")]
@@ -32,9 +35,34 @@ pub fn clock_key() -> &'static str {
     KEY.get_or_init(|| format!("{CLOCK_KEY_PREFIX}{:016x}", rand::random::<u64>()))
 }
 
+async fn authority(kv: &Store, clock: &ServerClock) -> Result<Authority, ProbeError> {
+    let info = kv
+        .stream
+        .get_info()
+        .await
+        .map_err(|e| ProbeError::Read(e.to_string()))?;
+    let leader = match info.cluster {
+        None => None,
+        Some(cluster) => match cluster.leader.filter(|leader| !leader.is_empty()) {
+            Some(leader) => Some(leader),
+            None => {
+                clock.observe_authority(None);
+                return Err(ProbeError::LeadershipChanged);
+            }
+        },
+    };
+    let authority = Authority {
+        stream_created_nanos: info.created.unix_timestamp_nanos(),
+        leader,
+    };
+    clock.observe_authority(Some(authority.clone()));
+    Ok(authority)
+}
+
 /// Writes this process's clock key and reads back the time the server stamped on
 /// that revision.
 pub async fn probe(kv: &Store, clock: &ServerClock) -> Result<ClockProbe, ProbeError> {
+    let before = authority(kv, clock).await?;
     let key = clock_key();
     let wakes = clock.wake_count();
     let sent = clock.monotonic_now();
@@ -51,6 +79,9 @@ pub async fn probe(kv: &Store, clock: &ServerClock) -> Result<ClockProbe, ProbeE
     let subject = format!("{}{key}", kv.prefix);
     if let Err(e) = kv.stream.purge().filter(subject).await {
         tracing::debug!(err = %e, "clock probe purge");
+    }
+    if authority(kv, clock).await? != before {
+        return Err(ProbeError::LeadershipChanged);
     }
     if clock.wake_count() != wakes {
         return Err(ProbeError::Slept);
@@ -75,27 +106,31 @@ pub async fn sweep(kv: &Store) {
     }
 }
 
-async fn probe_into(kv: &Store, clock: &ServerClock, timeout: Duration) -> bool {
+async fn probe_into(kv: &Store, clock: &ServerClock, timeout: Duration) {
+    let started = clock.wake_count();
     match tokio::time::timeout(timeout, probe(kv, clock)).await {
-        Ok(Ok(sample)) => {
-            clock.observe_probe(sample);
-            true
+        Ok(Ok(sample)) => clock.install_probe(sample, started),
+        Ok(Err(error)) => {
+            let failure = match error {
+                ProbeError::LeadershipChanged => ClockFailure::LeadershipChanged,
+                ProbeError::Slept => ClockFailure::Suspended,
+                _ => ClockFailure::ProbeFailed,
+            };
+            clock.probe_failed(failure);
+            tracing::warn!(%error, "clock probe failed");
         }
-        Ok(Err(e)) => {
-            tracing::warn!(err = %e, "clock probe failed; using the last estimate");
-            false
-        }
-        Err(_) => {
-            tracing::warn!("clock probe timed out; using the last estimate");
-            false
-        }
+        Err(_) => clock.probe_failed(ClockFailure::ProbeTimedOut),
+    }
+    let health = clock.deadline_diagnostics();
+    if health.failure_cause.is_some() {
+        tracing::warn!(?health, "workflow clock degraded or unavailable");
+    } else {
+        tracing::debug!(?health, "workflow clock synchronized");
     }
 }
 
-/// Sweeps stale clock keys, takes one probe, bounded by a timeout, then keeps probing in the background,
-/// early whenever the clock asks for a resync, until `ctx` signals shutdown. A failed probe leaves the clock on its
-/// previous estimate, which is the local clock until the first success. Does
-/// nothing when another transport of this process already probes the clock.
+/// Both transports share one probe loop. Repeat failed startup or leader
+/// probes promptly, without a busy loop while the stream has no leader.
 pub async fn start(kv: Store, clock: ServerClock, mut ctx: watch::Receiver<bool>) {
     let Some(guard) = clock.begin_sync() else {
         return;
@@ -104,23 +139,23 @@ pub async fn start(kv: Store, clock: ServerClock, mut ctx: watch::Receiver<bool>
     probe_into(&kv, &clock, STARTUP_TIMEOUT).await;
     tokio::spawn(async move {
         let _guard = guard;
-        let mut ticker =
-            tokio::time::interval_at(tokio::time::Instant::now() + PROBE_INTERVAL, PROBE_INTERVAL);
         loop {
+            let delay = if clock.deadline_now().is_some() {
+                PROBE_INTERVAL
+            } else {
+                Duration::from_secs(1)
+            };
             tokio::select! {
-                _ = ticker.tick() => {
-                    probe_into(&kv, &clock, PROBE_TIMEOUT).await;
-                }
-                _ = clock.resync_requested() => {
-                    probe_into(&kv, &clock, PROBE_TIMEOUT).await;
-                    ticker.reset();
-                }
+                _ = tokio::time::sleep(delay) => {}
+                _ = clock.resync_requested() => {}
                 changed = ctx.changed() => {
                     if changed.is_err() || !*ctx.borrow() {
                         return;
                     }
+                    continue;
                 }
             }
+            probe_into(&kv, &clock, PROBE_TIMEOUT).await;
         }
     });
 }

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use common::guests::{
-    await_missing_guest, detach_then_await_guest, detached_guest, external_guest, rpc_guest,
+    await_missing_guest, detach_then_await_guest, detached_guest, external_guest, module, rpc_guest,
 };
 use durable_nats_sdk::codec;
 use durable_nats_sdk::context::{Context, DependencyMap};
@@ -82,6 +82,19 @@ impl Harness {
         )
     }
 
+    async fn unpinned_root(&self, run_id: &str) {
+        self.promises
+            .create(
+                CreateOptions::new(run_id, i64::MAX)
+                    .param(codec::encode(&vec![0i64]).unwrap())
+                    .tag("workflow:fn", "wf")
+                    .tag("workflow:target", "nats://workers.wasm")
+                    .tag("workflow:wasm-journal", "1"),
+            )
+            .await
+            .unwrap();
+    }
+
     async fn start(&self, worker: &WasmWorker, run_id: &str) -> Arc<Registry> {
         worker.start(run_id, "wf", 0).await.unwrap();
         let mut registry = worker.registry("wf");
@@ -121,6 +134,19 @@ impl Harness {
     async fn exists(&self, id: &str) -> bool {
         self.promises.get(id).await.is_ok()
     }
+}
+
+fn assert_wait(marker: &DurablePromise, kind: &str, target: &str, sequence: u32) {
+    assert!(marker.is_resolved());
+    assert_eq!(
+        ChildIdentity::of(marker),
+        ChildIdentity::Function(FLUSH_FUNCTION.into())
+    );
+    let raw = &marker.param.headers.as_ref().unwrap()["workflow:wasm-wait"];
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(raw).unwrap(),
+        json!({"kind": kind, "target": target, "sequence": sequence})
+    );
 }
 
 fn int(value: &Value) -> i64 {
@@ -173,13 +199,13 @@ async fn rpc_journals_a_child_with_identity_and_args_digest_and_replay_does_not_
 async fn rpc_with_a_changed_function_or_args_diverges_on_replay() {
     let h = Harness::new();
     let worker = h.worker(&rpc_guest("double", "[21]", false));
-    worker.start("rpc-2", "wf", 0).await.unwrap();
+    h.unpinned_root("rpc-2").await;
     worker
         .execute(h.context("rpc-2").await, vec![])
         .await
         .unwrap();
 
-    let other_fn = h.worker(&rpc_guest("fail", "[21]", false)).patched();
+    let other_fn = h.worker(&rpc_guest("fail", "[21]", false));
     match other_fn
         .execute(h.context("rpc-2").await, vec![])
         .await
@@ -197,7 +223,7 @@ async fn rpc_with_a_changed_function_or_args_diverges_on_replay() {
         other => panic!("expected nondeterminism, got {other:?}"),
     }
 
-    let other_args = h.worker(&rpc_guest("double", "[30]", false)).patched();
+    let other_args = h.worker(&rpc_guest("double", "[30]", false));
     match other_args
         .execute(h.context("rpc-2").await, vec![])
         .await
@@ -344,7 +370,7 @@ async fn detached_starts_a_child_without_waiting_and_hands_back_its_id() {
 async fn detached_replays_the_handle_without_a_second_child_and_diverges_on_change() {
     let h = Harness::new();
     let worker = h.worker(&detached_guest("double", "[4]"));
-    worker.start("det-2", "wf", 0).await.unwrap();
+    h.unpinned_root("det-2").await;
 
     let first = worker
         .execute(h.context("det-2").await, vec![])
@@ -365,13 +391,13 @@ async fn detached_replays_the_handle_without_a_second_child_and_diverges_on_chan
     assert_eq!(first, second);
     assert!(!h.exists("det-2/1").await);
 
-    let other_fn = h.worker(&detached_guest("fail", "[4]")).patched();
+    let other_fn = h.worker(&detached_guest("fail", "[4]"));
     assert!(matches!(
         other_fn.execute(h.context("det-2").await, vec![]).await.unwrap_err(),
         ClientError::Nondeterminism { expected: ChildIdentity::Function(ref e), found: ChildIdentity::Function(ref f), .. }
             if e == "double" && f == "fail"
     ));
-    let other_args = h.worker(&detached_guest("double", "[5]")).patched();
+    let other_args = h.worker(&detached_guest("double", "[5]"));
     assert!(matches!(
         other_args
             .execute(h.context("det-2").await, vec![])
@@ -393,6 +419,9 @@ async fn awaiting_a_detached_handle_suspends_until_the_child_settles() {
 
     h.run_task(&registry, "det-3").await;
     assert!(h.root("det-3").await.is_pending());
+    let marker = h.root("det-3/1").await;
+    assert_wait(&marker, "await_child", "det-3/0", 1);
+    assert!(Batch::of_promise(&marker).unwrap().is_empty());
 
     h.promises
         .resolve("det-3/0", codec::encode(&8i64).unwrap())
@@ -403,7 +432,8 @@ async fn awaiting_a_detached_handle_suspends_until_the_child_settles() {
     let root = h.root("det-3").await;
     assert!(root.is_resolved());
     assert_eq!(int(&root.value), 1);
-    assert!(!h.exists("det-3/1").await);
+    assert_eq!(h.root("det-3/1").await.param.headers, marker.param.headers);
+    assert!(!h.exists("det-3/2").await);
 }
 
 #[tokio::test]
@@ -466,7 +496,9 @@ async fn an_external_promise_suspends_the_run_and_resolving_it_resumes() {
         promise.tags.get("workflow:external").map(String::as_str),
         Some("true")
     );
-    assert!(!h.exists("ext-1/0").await);
+    let marker = h.root("ext-1/0").await;
+    assert_wait(&marker, "external", "approval-1", 0);
+    assert!(Batch::of_promise(&marker).unwrap().is_empty());
 
     h.promises
         .resolve("approval-1", codec::encode(&json!({"ok": true})).unwrap())
@@ -474,6 +506,8 @@ async fn an_external_promise_suspends_the_run_and_resolving_it_resumes() {
         .unwrap();
     h.resume(&registry, "ext-1").await;
 
+    assert_eq!(h.root("ext-1/0").await.param.headers, marker.param.headers);
+    assert!(!h.exists("ext-1/1").await);
     let root = h.root("ext-1").await;
     assert!(root.is_resolved());
     assert_eq!(int(&root.value), r#"{"ok":true}"#.len() as i64);
@@ -511,6 +545,131 @@ async fn an_external_promise_settled_before_the_run_reaches_it_does_not_suspend(
         .unwrap();
 
     assert_eq!(execution.output, 1);
+}
+
+#[tokio::test]
+async fn changing_wait_target_or_kind_diverges_even_when_the_answers_are_identical() {
+    let h = Harness::new();
+    h.unpinned_root("wait").await;
+    let worker = h.worker(&external_guest("first", false));
+    let registry = Arc::new(worker.registry("wf"));
+    h.run_task(&registry, "wait").await;
+    assert!(h.root("wait").await.is_pending());
+
+    h.promises
+        .create(CreateOptions::new("other", i64::MAX).tag("workflow:external", "true"))
+        .await
+        .unwrap();
+    for id in ["first", "other"] {
+        h.promises
+            .resolve(id, codec::encode(&7i64).unwrap())
+            .await
+            .unwrap();
+    }
+    for guest in [external_guest("other", false), await_missing_guest("first")] {
+        let error = h
+            .worker(&guest)
+            .execute(h.context("wait").await, vec![])
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, ClientError::Nondeterminism {ref child_id, ..} if child_id == "wait/0"),
+            "{error:?}"
+        );
+    }
+    h.resume(&registry, "wait").await;
+    assert_eq!(int(&h.root("wait").await.value), 1);
+    assert_wait(&h.root("wait/0").await, "external", "first", 0);
+    assert!(!h.exists("wait/1").await);
+}
+
+#[tokio::test]
+async fn external_wait_order_survives_concurrent_settlement_duplicates_and_worker_replacement() {
+    let h = Harness::new();
+    let guest = module(
+        "one",
+        "two",
+        "(drop (call $external (i32.const 0) (i32.const 3)))
+         (call $finish (call $external (i32.const 128) (i32.const 3)))",
+    );
+    let worker = h.worker(&guest);
+    let registry = h.start(&worker, "ordered").await;
+    h.run_task(&registry, "ordered").await;
+    assert!(h.root("ordered").await.is_pending());
+    assert_wait(&h.root("ordered/0").await, "external", "one", 0);
+    assert!(!h.exists("ordered/1").await);
+    drop(registry);
+    drop(worker);
+
+    h.promises
+        .create(CreateOptions::new("two", i64::MAX).tag("workflow:external", "true"))
+        .await
+        .unwrap();
+    let (two, one) = tokio::join!(
+        biased;
+        h.promises.resolve("two", codec::encode(&22i64).unwrap()),
+        h.promises.resolve("one", codec::encode(&1i64).unwrap())
+    );
+    let second_seq = two.unwrap().settlement_seq.unwrap();
+    assert!(second_seq < one.unwrap().settlement_seq.unwrap());
+    let duplicate = h
+        .promises
+        .resolve("two", codec::encode(&333i64).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(duplicate.settlement_seq, Some(second_seq));
+    assert_eq!(int(&duplicate.value), 22);
+
+    let replacement = h.worker(&guest);
+    h.resume(&Arc::new(replacement.registry("wf")), "ordered")
+        .await;
+    assert_eq!(int(&h.root("ordered").await.value), 2);
+    assert_wait(&h.root("ordered/0").await, "external", "one", 0);
+    assert_wait(&h.root("ordered/1").await, "external", "two", 1);
+    let execution = replacement
+        .execute(h.context("ordered").await, vec![])
+        .await
+        .unwrap();
+    assert_eq!(
+        execution.trace,
+        vec![
+            HostValue::External {
+                id: PromiseId::new("one"),
+                outcome: Ok("1".into())
+            },
+            HostValue::External {
+                id: PromiseId::new("two"),
+                outcome: Ok("22".into())
+            }
+        ]
+    );
+    assert!(!h.exists("ordered/2").await);
+}
+
+#[tokio::test]
+async fn an_untagged_legacy_run_resumes_without_inserting_an_empty_wait_marker() {
+    let h = Harness::new();
+    let worker = h.worker(&external_guest("legacy-approval", false));
+    h.promises
+        .create(
+            CreateOptions::new("legacy", i64::MAX)
+                .param(codec::encode(&vec![0i64]).unwrap())
+                .tag("workflow:fn", "wf")
+                .tag("workflow:target", "nats://workers.wasm")
+                .tag("workflow:module", worker.module_hash().as_str()),
+        )
+        .await
+        .unwrap();
+    let registry = Arc::new(worker.registry("wf"));
+    h.run_task(&registry, "legacy").await;
+    assert!(h.root("legacy").await.is_pending());
+    h.promises
+        .resolve("legacy-approval", codec::encode(&7i64).unwrap())
+        .await
+        .unwrap();
+    h.resume(&registry, "legacy").await;
+    assert_eq!(int(&h.root("legacy").await.value), 1);
+    assert!(!h.exists("legacy/0").await);
 }
 
 #[tokio::test]
@@ -569,10 +728,7 @@ async fn values_read_before_an_external_wait_are_flushed_first_and_replay_exactl
     h.run_task(&registry, "ext-5").await;
     assert!(h.root("ext-5").await.is_pending());
     let flush = h.promises.get("ext-5/0").await.unwrap();
-    assert_eq!(
-        ChildIdentity::of(&flush),
-        ChildIdentity::Function(FLUSH_FUNCTION.into())
-    );
+    assert_wait(&flush, "external", "approval-5", 0);
     let batch = Batch::of_promise(&flush).unwrap();
     assert_eq!(batch.len(), 1);
     assert!(matches!(batch.entries()[0], BatchEntry::Now(_)));
@@ -605,10 +761,11 @@ async fn values_read_before_an_external_wait_are_flushed_first_and_replay_exactl
 async fn a_guest_that_replaces_the_external_wait_after_a_flush_diverges_on_it() {
     let h = Harness::new();
     let worker = h.worker(&external_guest("approval-6", true));
-    let registry = h.start(&worker, "ext-6").await;
+    h.unpinned_root("ext-6").await;
+    let registry = Arc::new(worker.registry("wf"));
     h.run_task(&registry, "ext-6").await;
 
-    let patched = h.worker(&rpc_guest("double", "[1]", true)).patched();
+    let patched = h.worker(&rpc_guest("double", "[1]", true));
     match patched
         .execute(h.context("ext-6").await, vec![])
         .await

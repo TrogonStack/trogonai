@@ -25,7 +25,7 @@ from durable_nats_sdk.errors import CompensationNotFoundError
 from durable_nats_sdk.network import NatsNetwork
 from durable_nats_sdk.protection import KeyEntry, PayloadProtection
 from durable_nats_sdk.retry import NeverRetry
-from tests.live_harness import _E2E_ENABLED, _SKIP_MSG, live_engine  # noqa: F401
+from tests.live_harness import _E2E_ENABLED, _SKIP_MSG
 
 pytestmark = [
     pytest.mark.asyncio,

@@ -772,7 +772,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
                 },
             );
             match start_writable_session(&store, state, &self.log_options, wait, &host).await {
-                Ok(writable) => NativeWritableSession::from_event_log(writable),
+                Ok(writable) => NativeWritableSession::from_conversation(writable),
                 Err(error) => {
                     let line = format!(
                         "trogonai-agent ask: warning: session persistence unavailable; error={error}; \

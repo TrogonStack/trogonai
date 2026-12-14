@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/scheduler/schedules/v1/schedule.proto.
  */
 export const file_trogonai_scheduler_schedules_v1_schedule: GenFile = /*@__PURE__*/
-  fileDesc("Ci50cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3YxL3NjaGVkdWxlLnByb3RvEh90cm9nb25haS5zY2hlZHVsZXIuc2NoZWR1bGVzLnYxIqkFCghTY2hlZHVsZRI6CgJhdBgBIAEoCzIsLnRyb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEuU2NoZWR1bGUuQXRIABJACgVldmVyeRgCIAEoCzIvLnRyb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEuU2NoZWR1bGUuRXZlcnlIABI+CgRjcm9uGAMgASgLMi4udHJvZ29uYWkuc2NoZWR1bGVyLnNjaGVkdWxlcy52MS5TY2hlZHVsZS5Dcm9uSAASQAoFcnJ1bGUYBCABKAsyLy50cm9nb25haS5zY2hlZHVsZXIuc2NoZWR1bGVzLnYxLlNjaGVkdWxlLlJSdWxlSAAaMwoCQXQSLQoCYXQYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wQgWqAQIIAxo4CgVFdmVyeRIvCgVldmVyeRgBIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbkIFqgECCAMaSwoEQ3JvbhITCgRleHByGAEgASgJQgWqAQIIAxIuCgh0aW1lem9uZRgCIAEoCzIVLmdvb2dsZS50eXBlLlRpbWVab25lQgWqAQIIAxrYAQoFUlJ1bGUSMgoHZHRzdGFydBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCBaoBAggDEhQKBXJydWxlGAIgASgJQgWqAQIIAxIuCgh0aW1lem9uZRgDIAEoCzIVLmdvb2dsZS50eXBlLlRpbWVab25lQgWqAQIIAxIpCgVyZGF0ZRgEIAMoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASKgoGZXhkYXRlGAUgAygLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIGCgRraW5kYghlZGl0aW9uc3DpBw", [file_google_protobuf_duration, file_google_protobuf_timestamp, file_google_type_datetime]);
+  fileDesc("Ci50cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3YxL3NjaGVkdWxlLnByb3RvEh90cm9nb25haS5zY2hlZHVsZXIuc2NoZWR1bGVzLnYxItwFCghTY2hlZHVsZRI6CgJhdBgBIAEoCzIsLnRyb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEuU2NoZWR1bGUuQXRIABJACgVldmVyeRgCIAEoCzIvLnRyb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEuU2NoZWR1bGUuRXZlcnlIABI+CgRjcm9uGAMgASgLMi4udHJvZ29uYWkuc2NoZWR1bGVyLnNjaGVkdWxlcy52MS5TY2hlZHVsZS5Dcm9uSAASQAoFcnJ1bGUYBCABKAsyLy50cm9nb25haS5zY2hlZHVsZXIuc2NoZWR1bGVzLnYxLlNjaGVkdWxlLlJSdWxlSAASMQoOY2F0Y2h1cF93aW5kb3cYBSABKAsyGS5nb29nbGUucHJvdG9idWYuRHVyYXRpb24aMwoCQXQSLQoCYXQYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wQgWqAQIIAxo4CgVFdmVyeRIvCgVldmVyeRgBIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbkIFqgECCAMaSwoEQ3JvbhITCgRleHByGAEgASgJQgWqAQIIAxIuCgh0aW1lem9uZRgCIAEoCzIVLmdvb2dsZS50eXBlLlRpbWVab25lQgWqAQIIAxrYAQoFUlJ1bGUSMgoHZHRzdGFydBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCBaoBAggDEhQKBXJydWxlGAIgASgJQgWqAQIIAxIuCgh0aW1lem9uZRgDIAEoCzIVLmdvb2dsZS50eXBlLlRpbWVab25lQgWqAQIIAxIpCgVyZGF0ZRgEIAMoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASKgoGZXhkYXRlGAUgAygLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIGCgRraW5kYghlZGl0aW9uc3DpBw", [file_google_protobuf_duration, file_google_protobuf_timestamp, file_google_type_datetime]);
 
 /**
  * Schedule chooses exactly one scheduling strategy for a schedule definition.
@@ -27,37 +27,37 @@ export type Schedule = Message<"trogonai.scheduler.schedules.v1.Schedule"> & {
    */
   kind: {
     /**
-     * Delegated to native NATS as an @at schedule.
-     *
      * @generated from field: trogonai.scheduler.schedules.v1.Schedule.At at = 1;
      */
     value: Schedule_At;
     case: "at";
   } | {
     /**
-     * Delegated to native NATS as an @every schedule.
-     *
      * @generated from field: trogonai.scheduler.schedules.v1.Schedule.Every every = 2;
      */
     value: Schedule_Every;
     case: "every";
   } | {
     /**
-     * Delegated to native NATS as a cron schedule expression.
-     *
      * @generated from field: trogonai.scheduler.schedules.v1.Schedule.Cron cron = 3;
      */
     value: Schedule_Cron;
     case: "cron";
   } | {
     /**
-     * Expanded by the cron controller because NATS does not understand RRULE.
-     *
      * @generated from field: trogonai.scheduler.schedules.v1.Schedule.RRule rrule = 4;
      */
     value: Schedule_RRule;
     case: "rrule";
   } | { case: undefined; value?: undefined };
+
+  /**
+   * Maximum lateness before a recorded occurrence is marked expired. A zero
+   * duration allows no delay. Omission keeps the five-minute planning grace.
+   *
+   * @generated from field: google.protobuf.Duration catchup_window = 5;
+   */
+  catchupWindow?: Duration | undefined;
 };
 
 /**
@@ -91,7 +91,7 @@ export const Schedule_AtSchema: GenMessage<Schedule_At> = /*@__PURE__*/
  */
 export type Schedule_Every = Message<"trogonai.scheduler.schedules.v1.Schedule.Every"> & {
   /**
-   * Must be greater than zero; zero cannot be represented as a NATS interval.
+   * Fixed interval between intended occurrences. Must be positive.
    *
    * @generated from field: google.protobuf.Duration every = 1 [features.field_presence = LEGACY_REQUIRED];
    */
@@ -110,14 +110,14 @@ export const Schedule_EverySchema: GenMessage<Schedule_Every> = /*@__PURE__*/
  */
 export type Schedule_Cron = Message<"trogonai.scheduler.schedules.v1.Schedule.Cron"> & {
   /**
-   * NATS-compatible cron expression.
+   * Cron expression expanded by the scheduler.
    *
    * @generated from field: string expr = 1 [features.field_presence = LEGACY_REQUIRED];
    */
   expr: string;
 
   /**
-   * Optional NATS schedule timezone header value; empty omits the header.
+   * IANA timezone for wall-clock expansion. Empty means UTC.
    *
    * @generated from field: google.type.TimeZone timezone = 2 [features.field_presence = LEGACY_REQUIRED];
    */
@@ -134,7 +134,7 @@ export const Schedule_CronSchema: GenMessage<Schedule_Cron> = /*@__PURE__*/
 /**
  * RRule stores a Trogon-owned recurrence rule.
  *
- * The controller expands the rule into the next one-shot NATS @at schedule.
+ * The aggregate expands the rule into the next one-shot NATS @at schedule.
  * Consumers must not pass this value through as a native NATS schedule.
  *
  * @generated from message trogonai.scheduler.schedules.v1.Schedule.RRule

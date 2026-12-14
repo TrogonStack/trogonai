@@ -230,7 +230,12 @@ async fn execute_on_transport(
     request: &RawRequest,
     transport: Transport,
 ) -> anyhow::Result<Option<Vec<u8>>> {
-    let clock = ServerClock::process();
+    let clock = ServerClock::with_local_source(|| 1_000);
+    clock.observe_probe(durable_nats::clock::ClockProbe {
+        sent: clock.monotonic_now(),
+        received: clock.monotonic_now(),
+        server_millis: 1_000,
+    });
     let recovery = OutboxRecovery::new();
     execute_request_with_limit_on_transport(
         nc,

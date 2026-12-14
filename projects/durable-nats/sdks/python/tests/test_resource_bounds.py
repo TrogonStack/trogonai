@@ -620,6 +620,8 @@ async def test_default_network_listener_hooks_are_noops() -> None:
             return None
 
     network = _BareNetwork()
-    callback = lambda state: None
+    def callback(state: object) -> None:
+        return None
+
     assert network.add_connection_listener(callback) is None
     assert network._remove_connection_listener(callback) is None

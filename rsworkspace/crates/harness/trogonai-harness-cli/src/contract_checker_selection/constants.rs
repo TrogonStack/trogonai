@@ -1,6 +1,7 @@
 //! Constants for the `contract_checker_selection` module.
 
 use std::sync::OnceLock;
+use trogonai_harness_host_native::EmbeddedComponent;
 use trogonai_harness_host_native::contract_checker::ContractCheckerComponent;
 
 /// The variable that selects the component.
@@ -21,11 +22,19 @@ pub(super) const CREDENTIAL_FRAGMENTS: &[&str] = &["KEY", "SECRET", "TOKEN", "PA
 
 /// The checker this binary carries, when it was built with one.
 #[cfg(trogonai_embedded_contract_checker)]
-pub(super) const EMBEDDED: Option<&[u8]> = Some(include_bytes!(env!("TROGONAI_EMBEDDED_CONTRACT_CHECKER")));
+#[allow(
+    unsafe_code,
+    reason = "a release vouches for the precompiled code it embeds; see `embedded_component!`"
+)]
+pub(super) const EMBEDDED: Option<EmbeddedComponent<'static>> = Some(embedded_component!(
+    "trogonai-contract-checker",
+    include_bytes!(env!("TROGONAI_EMBEDDED_CONTRACT_CHECKER")),
+    "trogonai-contract-checker"
+));
 
 /// The checker this binary carries, when it was built with one.
 #[cfg(not(trogonai_embedded_contract_checker))]
-pub(super) const EMBEDDED: Option<&[u8]> = None;
+pub(super) const EMBEDDED: Option<EmbeddedComponent<'static>> = None;
 
 pub(super) static SELECTED: OnceLock<Option<ContractCheckerComponent>> = OnceLock::new();
 

@@ -419,6 +419,50 @@ fn prepare_rejects_get_and_head_bodies() {
 }
 
 #[test]
+fn workload_request_must_match_the_pinned_destinations_file_import_rules() {
+    let transport = reviewed_transport();
+    let session = binding(UPSTREAM_HOST, 443, RELAY_ORIGIN);
+    let rules = |path: &str| HttpRequestRestrictions {
+        rules: vec![HttpRequestRule {
+            host: session.binding().upstream.clone(),
+            methods: vec![HttpMethod::Get.into()],
+            path_prefix: path.to_owned(),
+        }],
+    };
+    let workload = session
+        .clone()
+        .with_workload(true)
+        .with_restrictions(vec![rules("/api")]);
+    let mut release = profile(UPSTREAM_HOST, 443);
+    let headers = signed_headers(b"", &[]);
+    let prepare = |binding: &AdmittedHttpBinding, profile: &ProxyProfile, path: &str| {
+        let target = format!("{RELAY_ORIGIN}/v1/connection-proxy{path}");
+        transport.prepare(
+            binding,
+            profile,
+            binding.restrictions(),
+            &request("GET", &target, &headers, b""),
+        )
+    };
+    assert!(prepare(&session, &release, "/api/files.info").is_ok());
+    assert_eq!(
+        prepare(&workload, &release, "/api/files.info").unwrap_err(),
+        TransportError::RestrictionDenied
+    );
+    release.api_destinations[0].file_import_rules = rules("/api/files.info").into();
+    assert!(prepare(&workload, &release, "/api/files.info").is_ok());
+    assert_eq!(
+        prepare(&workload, &release, "/api/other").unwrap_err(),
+        TransportError::RestrictionDenied
+    );
+    release.api_destinations[0].file_import_rules = rules("/other").into();
+    assert_eq!(
+        prepare(&workload, &release, "/other").unwrap_err(),
+        TransportError::RestrictionDenied
+    );
+}
+
+#[test]
 fn restrictions_intersect_and_match_segment_boundaries() {
     let transport = reviewed_transport();
     let binding = binding(UPSTREAM_HOST, 443, RELAY_ORIGIN);

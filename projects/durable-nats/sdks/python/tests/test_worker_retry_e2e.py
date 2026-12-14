@@ -16,7 +16,7 @@ import time
 
 import pytest
 
-from tests.live_harness import _E2E_ENABLED, _SKIP_MSG, live_engine
+from tests.live_harness import _E2E_ENABLED, _SKIP_MSG
 
 pytestmark = pytest.mark.asyncio
 
