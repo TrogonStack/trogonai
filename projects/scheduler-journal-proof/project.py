@@ -38,3 +38,7 @@ def check_schema(crate):
         for field in variant["fields"]:
             attributes(field["attr_info"], [])
     return result
+
+
+def codec_projection(crate):
+    return {}

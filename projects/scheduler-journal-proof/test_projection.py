@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 import unittest
 
-from project import check_schema
+from project import check_schema, codec_projection
 from source import RECORD, load, name
 
 
@@ -25,6 +25,12 @@ class SchemaTests(unittest.TestCase):
         field["attr_info"]["attributes"].append({"Unknown": {"path": "serde", "args": "skip"}})
         with self.assertRaisesRegex(ValueError, "attribute"):
             check_schema(self.crate)
+
+    def test_encoded_event_fields_follow_the_actual_mapper(self):
+        mapping = codec_projection(self.crate)
+        self.assertEqual(mapping.get("encodeEvent"), {
+            "id": "e.id", "type": "e.type", "content": "e.content", "headers": "e.headers",
+        })
 
 
 if __name__ == "__main__":
