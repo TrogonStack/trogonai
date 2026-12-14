@@ -51,3 +51,9 @@ class FixProofCargoTests(unittest.TestCase):
         for command in self.commands():
             self.assertIn("--tests", command)
             self.assertNotIn("--manifest-path", command)
+
+    def test_ignored_is_only_passed_to_the_test_harness(self):
+        build, run = self.commands("--test", "debug_tick_delivery_test", "--ignored")
+        self.assertNotIn("--ignored", build)
+        self.assertIn("--ignored", run[run.index("--") + 1:])
+        self.assertNotIn("--ignored", self.commands()[1])
