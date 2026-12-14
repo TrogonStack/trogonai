@@ -619,7 +619,12 @@ fn workload_fact_requires_http_proxy_mode() {
 fn workload_fact_requires_a_nonempty_proxy_binding() {
     let key = workload_key("tenant-a", "workload-invocation-1");
     let mut fact = accepted_fact(&key);
-    for binding in [MessageField::none(), MessageField::some(ProxyBindingId::default())] {
+    for binding in [
+        MessageField::none(),
+        MessageField::some(ProxyBindingId::default()),
+        MessageField::some(ProxyBindingId { value: " ".to_owned() }),
+        MessageField::some(ProxyBindingId { value: "a".repeat(129) }),
+    ] {
         fact.proxy_binding_id = binding;
         assert_eq!(
             key_from_fact(&fact, key.correlation().clone()),

@@ -1,6 +1,7 @@
 use trogonai_proto::connections::audit::v1alpha1::{ConnectionAuditFact, WorkloadUse, connection_audit_fact};
 use trogonai_proto::connections::types::v1alpha1::{
-    AuditCorrelationId, AuthorizationAttemptRef, ConnectionGrantRef, ConnectionRef, InvocationId, provider_account_ref,
+    AuditCorrelationId, AuthorizationAttemptRef, ConnectionGrantRef, ConnectionRef, ConnectionUseMode, InvocationId,
+    provider_account_ref,
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
@@ -299,7 +300,6 @@ impl AuditFactKey {
                 if actual.as_ref() != expected {
                     return Err(AuditFactKeyError::FactAuthorizationMismatch);
                 }
-                let _ = expected;
                 validate_workload_use(actual, &self.tenant)?;
                 let principal = fact
                     .principal
@@ -321,7 +321,16 @@ impl AuditFactKey {
                 {
                     return Err(AuditFactKeyError::FactAuthorizationMismatch);
                 }
-                if fact.mode.as_ref().and_then(|mode| mode.as_known()).is_none()
+                if fact.mode != Some(ConnectionUseMode::HttpProxy.into())
+                    || fact.proxy_binding_id.as_option().is_none_or(|id| {
+                        !(1..=128).contains(&id.value.len())
+                            || !id
+                                .value
+                                .bytes()
+                                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+                    })
+                    || fact.mcp_binding_id.is_set()
+                    || fact.mcp_tool.is_set()
                     || fact.authorization_generation.unwrap_or(0) == 0
                 {
                     return Err(AuditFactKeyError::FactAuthorizationMismatch);
