@@ -282,3 +282,117 @@ impl Engine {
         Ok(())
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires Docker"]
+async fn unavailable_clock_defers_nats_and_rejects_connect_until_a_probe_arrives(
+) -> anyhow::Result<()> {
+    use durable_nats::{clock::ServerClock, debug::DebugMode, protocol::TASK_RETRY_TTL, stream};
+    use tokio::sync::{oneshot, watch};
+
+    let container = GenericImage::new("nats", "2.14.6")
+        .with_exposed_port(4222.tcp())
+        .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
+        .with_cmd(["-js"])
+        .start()
+        .await?;
+    let port = container.get_host_port_ipv4(4222).await?;
+    let url = format!("nats://127.0.0.1:{port}");
+    let nc = async_nats::connect(&url).await?;
+    let js = async_nats::jetstream::new(nc.clone());
+    stream::ensure_stream(&js, 1).await?;
+    let kv = stream::ensure_kv(&js).await?;
+    let clock = ServerClock::process();
+    // Hold the single sync slot so both real servers wait for our probe.
+    let _sync = clock.begin_sync().unwrap();
+    assert_eq!(clock.deadline_now(), None);
+    let addr = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+    let (stop, rx) = watch::channel(true);
+    let (nats_ready, started) = oneshot::channel();
+    let (http_ready, listening) = oneshot::channel();
+    let server = tokio::spawn(durable_nats::server::serve_with_debug_flag(
+        rx.clone(),
+        nc.clone(),
+        js.clone(),
+        url,
+        TASK_RETRY_TTL,
+        1,
+        vec![],
+        false,
+        DebugMode::default(),
+        Some(nats_ready),
+    ));
+    let http = tokio::spawn(durable_nats::connectrpc::serve_connectrpc_with_debug_flag(
+        addr,
+        nc.clone(),
+        js.clone(),
+        kv.clone(),
+        rx,
+        DebugMode::default(),
+        TASK_RETRY_TTL,
+        Some(http_ready),
+    ));
+    let limit = Duration::from_secs(10);
+    tokio::time::timeout(limit, started).await??;
+    tokio::time::timeout(limit, listening).await??;
+
+    let origin = "clock-admission";
+    let endpoint = format!("http://{addr}/durable_nats.v1.PromiseService/Create");
+    let client = reqwest::Client::builder().timeout(limit).build()?;
+    let deadline = chrono::Utc::now().timestamp_millis() + 150_000;
+    let body = json!({"origin":origin,"id":"connect","timeoutAt":deadline});
+    let rejected = client.post(&endpoint).json(&body).send().await?;
+    assert_eq!(rejected.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(rejected.json::<Value>().await?["code"], "unavailable");
+
+    let mut consumer: async_nats::jetstream::consumer::PullConsumer = js
+        .get_stream(stream::STREAM_NAME)
+        .await?
+        .get_consumer("workflow-consumer-0")
+        .await
+        .map_err(anyhow::Error::from_boxed)?;
+    let sent = tokio::time::Instant::now();
+    let request = nats(
+        &nc,
+        origin,
+        "promise.create",
+        json!({"id":"nats","timeoutAt":deadline}),
+    );
+    tokio::pin!(request);
+    let redelivery = async {
+        loop {
+            let info = consumer.info().await.map_err(|e| anyhow::anyhow!("{e}"))?;
+            if info.num_redelivered > 0 {
+                assert_eq!(info.num_ack_pending, 1);
+                assert!(sent.elapsed() >= durable_nats::constants::REQUEST_REDELIVERY_DELAY);
+                break anyhow::Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        reply = &mut request => panic!("reply before clock recovery: {reply:?}"),
+        result = tokio::time::timeout(limit, redelivery) => result??,
+    }
+    let key = durable_nats::store::kv_key(origin);
+    assert!(kv.entry(&key).await?.is_none());
+    clock.observe_probe(durable_nats::clock_sync::probe(&kv, &clock).await?);
+    let accepted = request.await?;
+    assert_eq!(accepted["promise"]["state"], "pending");
+    let retry = client
+        .post(&endpoint)
+        .json(&body)
+        .send()
+        .await?
+        .error_for_status()?;
+    assert_eq!(retry.json::<Value>().await?["promise"]["state"], "pending");
+    let (state, _) = durable_nats::store::load_state_direct(&kv, origin)
+        .await?
+        .unwrap();
+    assert!(state.promises["connect"].is_pending());
+    assert!(state.promises["nats"].is_pending());
+    stop.send(false)?;
+    tokio::time::timeout(limit, server).await???;
+    tokio::time::timeout(limit, http).await???;
+    Ok(())
+}
