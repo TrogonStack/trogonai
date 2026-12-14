@@ -26,6 +26,13 @@ class SchemaTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "attribute"):
             check_schema(self.crate)
 
+    def test_payload_type_change_is_rejected(self):
+        fields = self.stored_event()["kind"]["Struct"]
+        content = next(field for field in fields if field["name"] == "content")
+        content["ty"] = next(field["ty"] for field in fields if field["name"] == "type")
+        with self.assertRaisesRegex(ValueError, "type"):
+            check_schema(self.crate)
+
     def test_encoded_event_fields_follow_the_actual_mapper(self):
         mapping = codec_projection(self.crate)
         self.assertEqual(mapping.get("encodeEvent"), {
