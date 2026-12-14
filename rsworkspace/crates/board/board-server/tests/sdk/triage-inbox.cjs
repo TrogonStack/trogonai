@@ -79,6 +79,7 @@ module.exports = async function verifyTriageInbox(page) {
       ifRevision: reassigned.revision,
       reviewer: "observer",
     });
+    assert.equal(returned.reviewer, "observer");
     await panel.getByRole("button", {name: "Refresh", exact: true}).click();
     await row.waitFor();
     assert.match(await panel.locator("#inboxSummary").textContent(), /1 unread item/);
