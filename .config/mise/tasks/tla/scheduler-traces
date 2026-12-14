@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+#MISE description="Check live scheduler append races against the guarded TLA+ model"
+set -euo pipefail
+
+root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+model="$root/tlaworkspace/scheduler-append"
+traces="$(mktemp -d)"
+trap 'rm -rf "$traces"' EXIT
+
+(
+  cd "$root/rsworkspace"
+  TROGONAI_SCHEDULER_APPEND_TRACES="$traces" \
+    cargo test --locked -p trogon-scheduler --test integration append_race_tests::
+)
+
+python3 - "$traces" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+directory = Path(sys.argv[1])
+for winner in ("resume", "remove"):
+    path = directory / f"{winner}.jsonl"
+    records = [json.loads(line) for line in path.read_text().splitlines()]
+    if len(records) != 5 or any(not record["state"] for record in records):
+        sys.exit(f"Incomplete observations in {path.name}")
+    if winner == "remove":
+        phase = records[-1]["state"]["phase"]
+        if phase["resume"] != "rejected":
+            sys.exit("Expected a rejected resume after removal")
+        phase["resume"] = "committed"
+        (directory / "tampered.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+PY
+
+for name in resume remove tampered; do
+  expected=0
+  if [[ "$name" == tampered ]]; then expected=20; fi
+  status=0
+  everystate conform -hidden 2 -trace "$traces/$name.jsonl" \
+    -config "$model/Guarded.cfg" "$model/SchedulerAppend.tla" || status=$?
+  if [[ "$status" != "$expected" ]]; then
+    echo "$name expected exit $expected, got $status" >&2
+    exit 1
+  fi
+  echo "ok    $name (exit $status)"
+done

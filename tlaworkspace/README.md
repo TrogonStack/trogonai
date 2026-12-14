@@ -54,6 +54,57 @@ workflow runs it on pull requests that touch the harness crates or the model.
 
 ## Models
 
+### Scheduler removal racing a resume
+
+Both callers can read the same paused schedule and make valid decisions.
+If removal commits first, replay can still show a deleted schedule even
+when the broker wrongly accepted a later resume. Check the events the
+broker accepted as well as the state they produce.
+
+Run from the repository root with Docker available.
+
+```sh
+mise run --skip-tools tla:check tlaworkspace/scheduler-append/*.cfg
+mise run tla:scheduler-traces
+```
+
+[SchedulerAppend.tla](scheduler-append/SchedulerAppend.tla) starts at a
+valid paused, incomplete snapshot on one retained schedule stream.
+Positions count events after the snapshot. They stand for ordered subject
+positions, which can have gaps in the broker's global sequence. The model
+assumes an atomic comparison and append for that subject. Each command
+reads, decides and attempts its own append. On conflict the caller makes
+a fresh attempt from the snapshot and the events after it.
+
+| Given both commands read the paused revision | When the stale append conflicts | Then the fresh attempt must |
+| --- | --- | --- |
+| Removal committed first | Retry resume | Reject it and leave only removal after the snapshot |
+| Resume committed first | Retry removal | Append removal after resume |
+
+`Guarded.cfg` checks that each accepted write used the current position,
+no resume follows removal and every settled history has the right order.
+Both commands eventually settle under weak fairness if callers retry
+conflicts and operations finish. The model excludes additional writers
+on this subject, lost acknowledgements, timeouts, purges and failover.
+
+`NoGuard` exposes a stale write. `NoGuardAfterRemoval` exposes a resume
+after removal. `SnapshotOnly` reproduces that violation even with the
+guard by pairing the latest position with the old snapshot and skipping
+the winning event. `WitnessRemovalWins` and `WitnessResumeWins` negate
+the corresponding completed conflict paths so TLC must find both.
+
+The [integration tests](../rsworkspace/crates/scheduler/trogon-scheduler/tests/support/append_race_tests.rs)
+pause one client before append, let the other commit, check the typed
+conflict, reopen the store and retry from a real JetStream KV snapshot.
+A write on another subject separates the global sequence numbers.
+`tla:scheduler-traces` compares the observed phases, conflict and decoded
+history with the guarded model. It allows up to two unlogged steps between
+observations for reading and deciding. It also requires rejection of a
+trace that changes the rejected resume to a commit. Conformance covers
+these runs only. It leaves general Rust refinement and crash durability
+open. The [Lean proof](../projects/scheduler-proof/README.md) covers
+replay and the resume decision through encoding separately.
+
 ### `acp-commands`: agent hosts consuming COMMANDS
 
 Agent hosts pull commands from one shared JetStream durable
