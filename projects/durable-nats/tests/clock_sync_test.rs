@@ -65,6 +65,14 @@ async fn startup_probe_syncs_a_server_that_has_received_no_deliveries() -> anyho
     let (_tx, rx) = watch::channel(true);
     durable_nats::clock_sync::start(kv.clone(), clock.clone(), rx).await;
 
+    let health = clock.deadline_diagnostics();
+    assert_eq!(health.state, durable_nats::clock::Readiness::Healthy);
+    assert_eq!(health.authority.unwrap().stream_created_nanos,
+        kv.stream.get_info().await?.created.unix_timestamp_nanos());
+    assert!(health.age_ms.is_some() && health.uncertainty_ms.is_some());
+    assert!(health.offset_ms.is_some());
+    assert!(clock.deadline_now().is_some());
+
     let drift = chrono::Utc::now().timestamp_millis() - clock.now();
     assert!(
         drift.abs() < SKEW_MILLIS / 2,
