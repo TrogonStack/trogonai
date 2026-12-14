@@ -15,6 +15,8 @@ use super::commands::{
     RevokeProviderConnection, RevokeProviderConnectionError, evolve,
 };
 
+mod credential_release;
+
 fn digest_for(bytes: &[u8]) -> Digest {
     Digest {
         algorithm: "sha256".to_owned(),

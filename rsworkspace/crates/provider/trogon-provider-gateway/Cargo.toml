@@ -32,17 +32,21 @@ tokio = { workspace = true, features = ["sync", "rt-multi-thread", "macros", "ne
 toml = { workspace = true }
 tracing = { workspace = true }
 tracing-opentelemetry = { workspace = true }
+trogon-credential-domain = { workspace = true }
 trogon-decider = { workspace = true }
+trogon-nats = { workspace = true }
 trogon-proto-preflight = { path = "../../platform/trogon-proto-preflight" }
+trogon-secrets-client = { workspace = true }
 trogon-semconv = { workspace = true }
 trogon-std = { workspace = true, features = ["signal", "tls"] }
 trogon-telemetry = { workspace = true }
-trogonai-proto = { workspace = true, features = ["model-access"] }
+trogonai-proto = { workspace = true, features = ["model-access", "secrets-exchange"] }
 url = { workspace = true }
 
 [dev-dependencies]
 futures-util = { workspace = true }
 h2 = "=0.4.16"
+nkeys = { workspace = true }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
@@ -50,4 +54,5 @@ tokio = { workspace = true, features = ["io-util", "sync", "time", "process"] }
 tower = { workspace = true, features = ["util"] }
 tracing-subscriber = { workspace = true }
 trogon-decider = { workspace = true, features = ["test-support"] }
+trogon-secrets-client = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }
