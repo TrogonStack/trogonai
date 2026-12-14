@@ -1280,7 +1280,8 @@ class LocalNetwork(Network):
         self, corr_id: str, data: dict[str, Any]
     ) -> ResponseEnvelope:
         tid = data.get("id", "")
-        version = data.get("version", 0)
+        # The engine treats a missing version as -1, which no task matches.
+        version = data.get("version", -1)
         pid = data.get("pid", "")
         ttl = data.get("ttl", 30_000)
 
@@ -1300,17 +1301,17 @@ class LocalNetwork(Network):
             self._tasks[tid] = t
 
         if not self._backing_promise_ok(tid):
-            return _error(
-                "task.acquire", corr_id, 409, f"backing promise unavailable: {tid}"
-            )
+            return _error("task.acquire", corr_id, 409, "conflict")
 
-        if t["state"] != "pending":
-            return _error("task.acquire", corr_id, 409, "task acquisition conflict")
+        # A delivery for an older version must not claim a task the engine
+        # would refuse.
+        if t["state"] != "pending" or t["version"] != version:
+            return _error("task.acquire", corr_id, 409, "conflict")
 
         now = self._clock.now_ms()
         next_retry_at = t.get("next_retry_at")
         if next_retry_at is not None and next_retry_at > now:
-            return _error("task.acquire", corr_id, 409, "retry is not due")
+            return _error("task.acquire", corr_id, 409, "conflict")
         p = self._promise_raw(tid)
         required_version = (
             self._function_version_tag(p.get("tags", {})) if p is not None else None

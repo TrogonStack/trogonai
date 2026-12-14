@@ -1247,7 +1247,7 @@ async def test_worker_replays_completed_action_after_crash() -> None:
     replacement.register("workflow", workflow)
     replacement.register("reserve", _reserve)
     replacement.register("charge", _charge)
-    await replacement._execute_task(run_id, 0)
+    await replacement._execute_task(run_id, await _task_version(network, run_id))
 
     record = await comp.Compensations(network).get(run_id)
     assert record.record.outcome == "completed"
@@ -1600,6 +1600,12 @@ def _open_compensation_worker(
     return worker
 
 
+async def _task_version(network: LocalNetwork, run_id: str) -> int:
+    """Read the version a redelivery would carry, without recording the read."""
+    task = await LocalNetwork.send(network, _envelope("task.get", {"id": run_id}))
+    return task.data["task"]["version"]
+
+
 async def _attempt(
     network: LocalNetwork,
     worker_id: str,
@@ -1613,7 +1619,7 @@ async def _attempt(
         network, worker_id, workflow, retry, events.append
     )
     worker._start_event_dispatcher()
-    await worker._execute_task(run_id, 0)
+    await worker._execute_task(run_id, await _task_version(network, run_id))
     await worker.stop()
     finished = [event for event in events if isinstance(event, HandlerFinished)]
     assert len(finished) == 1
