@@ -109,13 +109,17 @@ async fn runtime_keeps_completion_behind_a_pending_delivery_without_blocking_oth
         .execute()
         .await
         .unwrap();
-    CommandExecution::new(
+    let completion = CommandExecution::new(
         &store.event_store,
         &crate::RecordScheduleOccurrence::new(id.clone(), at, at),
     )
     .execute()
     .await
     .unwrap();
+    assert!(matches!(
+        completion.events.as_slice().last().unwrap().event,
+        Some(crate::ScheduleEventCase::ScheduleCompleted(_))
+    ));
     let mut batch = consumer.fetch().max_messages(3).messages().await.unwrap();
     let first = batch.next().await.unwrap().unwrap();
     let second = batch.next().await.unwrap().unwrap();
@@ -173,9 +177,19 @@ async fn runtime_keeps_completion_behind_a_pending_delivery_without_blocking_oth
             recovered.headers.unwrap().get("Trogon-Schedule-Id").unwrap().as_str(),
             id.to_string()
         );
+        loop {
+            let checkpoint = checkpoints.load(&id).await.unwrap().unwrap().record;
+            if checkpoint.last_applied_stream_position == completion.stream_position {
+                assert_eq!(checkpoint.status, ScheduleStatus::Expired);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
     };
     tokio::select! {
         outcome = runtime.run() => panic!("execution stopped before replay: {outcome:?}"),
-        result = tokio::time::timeout(Duration::from_secs(12), verify) => result.expect("both schedules deliver"),
+        result = tokio::time::timeout(Duration::from_secs(12), verify) => {
+            result.expect("both schedules deliver and the recovered schedule completes");
+        }
     }
 }
