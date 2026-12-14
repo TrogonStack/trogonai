@@ -7,6 +7,8 @@
 
 mod simulation;
 
+use simulation::drift;
+
 use std::future::Future;
 use std::path::Path;
 
@@ -509,33 +511,13 @@ async fn drift_against_broker(config: RunConfig) -> anyhow::Result<()> {
     durable_nats::stream::ensure_stream(&js, 1).await?;
     let kv = durable_nats::stream::ensure_kv(&js).await?;
 
-    let expected =
-        schedule::run_schedule_with_engine(config.clone(), SimEngine::with_start(DRIFT_START_MS))
-            .await
-            .map_err(|failure| {
-                anyhow::anyhow!(
-                    "in-memory schedule failed {}: {}",
-                    failure.violation.invariant,
-                    failure.violation.detail
-                )
-            })?;
+    let expected = drift::capture(config.clone(), SimEngine::with_start(DRIFT_START_MS)).await?;
     let engine = simulation::engine::NatsEngine::with_start(&nc, &js, &kv, DRIFT_START_MS);
-    let actual = schedule::run_schedule_with_engine(config, engine)
-        .await
-        .map_err(|failure| {
-            anyhow::anyhow!(
-                "broker schedule failed {}: {}",
-                failure.violation.invariant,
-                failure.violation.detail
-            )
-        })?;
-
-    assert_eq!(actual.final_promises, expected.final_promises);
-    assert_eq!(actual.effect_counts, expected.effect_counts);
+    let actual = drift::capture(config, engine).await?;
+    drift::compare(&expected, &actual)?;
     println!(
-        "drift check matched {} promises and {} effects",
-        actual.final_promises.len(),
-        actual.effect_counts.values().sum::<u64>()
+        "broker drift check matched seed and trace {}",
+        actual.report.trace_digest
     );
     container.rm().await?;
     Ok(())
