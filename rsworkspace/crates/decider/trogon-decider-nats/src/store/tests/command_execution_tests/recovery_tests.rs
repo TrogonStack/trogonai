@@ -31,7 +31,7 @@ const ID: &str = "payment";
 #[derive(Clone)]
 enum Fault {
     BeforeSend,
-    LoseCommitAck(Context),
+    LoseCommitAck(Box<Context>),
 }
 
 impl JetStreamPublishMessage for Fault {
@@ -160,7 +160,7 @@ async fn store_contract_recovers_lost_ack_after_expiry_and_restart() {
         .unwrap();
     let original = request(StreamWritePrecondition::At(seed.stream_position), 2, &[1, 2]);
     let error = append_stream(
-        &Fault::LoseCommitAck(store.as_jetstream().clone()),
+        &Fault::LoseCommitAck(Box::new(store.as_jetstream().clone())),
         StreamSubject::new(format!("decider.commands.{ID}")).unwrap(),
         Some(seed.stream_position.as_u64()),
         &original.events,
