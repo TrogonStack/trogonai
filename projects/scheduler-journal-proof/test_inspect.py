@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import unittest
 
-from history import inspect_projection, render_inspection
+from history import Inspector, inspect_projection, inspection_contracts, render_inspection
 from source import load, name
 
 
@@ -34,6 +34,15 @@ class InspectProjectionTests(unittest.TestCase):
         for operation in ("def inspectWith", "findPosition", "sourceSequenceEqBy", "batch", "events"):
             self.assertIn(operation, rendered)
         self.assertTrue(inspect_projection(self.crate))
+
+    def test_trusted_operations_are_reported(self):
+        contracts = inspection_contracts(self.crate)
+        for expected in ("core::slice::binary_search_by_key", "core::cmp::PartialOrd::lt",
+                         "core::iter::traits::iterator::Iterator::eq",
+                         "std::collections::hash::set::contains",
+                         "trogon_decider_runtime::event::event_id::eq",
+                         "trogon_decider_runtime::headers::header_map::eq"):
+            self.assertIn(expected, contracts)
 
     def test_count_guard_mutation_changes_the_generated_program(self):
         baseline = render_inspection(self.crate)
@@ -97,6 +106,36 @@ class InspectProjectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unsupported"):
             render_inspection(changed)
 
+    def test_reordered_record_fields_follow_compiler_projections(self):
+        baseline = render_inspection(self.crate)
+        changed = copy.deepcopy(self.crate)
+        projection = Inspector(changed)
+        permutations = {}
+        for identity, declaration in enumerate(changed.decls):
+            if declaration and name(declaration).split("::")[-1] in {"AppendStreamRequest", "ReadStreamResponse"}:
+                fields = declaration["kind"]["Struct"]
+                permutations[identity] = {old: len(fields) - 1 - old for old in range(len(fields))}
+                fields.reverse()
+
+        def remap(value):
+            if isinstance(value, dict):
+                field = value.get("Projection")
+                if field and isinstance(field[1], dict) and "Field" in field[1]:
+                    base = projection._resolve_type(field[0]["ty"])
+                    adt = base.get("Adt", {})
+                    if adt.get("id") in permutations:
+                        field[1]["Field"][1] = permutations[adt["id"]][field[1]["Field"][1]]
+                for nested in value.values():
+                    remap(nested)
+            elif isinstance(value, list):
+                for nested in value:
+                    remap(nested)
+
+        for function in changed.functions:
+            if function and isinstance(function.get("body"), dict):
+                remap(function["body"])
+        self.assertEqual(render_inspection(changed), baseline)
+
     def test_event_equality_body_is_source_bound(self):
         baseline = render_inspection(self.crate)
         for field in ("id", "typeName", "content", "headers"):
@@ -114,11 +153,20 @@ class InspectProjectionTests(unittest.TestCase):
     def test_binary_search_key_is_source_bound(self):
         baseline = render_inspection(self.crate)
         changed = copy.deepcopy(self.crate)
+        body = list(statements(inspector(changed)["body"]["Structured"]["body"]))
+        search = next(s["kind"]["Call"]["call"] for s in body
+                      if isinstance(s["kind"], dict) and "Call" in s["kind"]
+                      and name(changed.functions[s["kind"]["Call"]["call"]["func"]["Regular"]["kind"]["Fun"]])
+                      == "core::slice::binary_search_by_key")
+        key_local = search["args"][2]["Move"]["kind"]["Local"]
+        closure = next(s["kind"]["Assign"][1]["Aggregate"][0]["Adt"][0]["id"] for s in body
+                       if isinstance(s["kind"], dict) and "Assign" in s["kind"]
+                       and s["kind"]["Assign"][0]["kind"] == {"Local": key_local}
+                       and "Aggregate" in s["kind"]["Assign"][1])
+        projection = Inspector(changed)
         replacements = 0
-        for function in changed.functions:
-            if not function or not name(function).startswith(INSPECT + "::"):
-                continue
-            if not isinstance(function.get("body"), dict) or "Structured" not in function["body"]:
+        for (identity, _), function in projection.closures.items():
+            if identity != closure:
                 continue
             for statement in statements(function["body"]["Structured"]["body"]):
                 kind = statement["kind"]
@@ -135,7 +183,7 @@ class InspectProjectionTests(unittest.TestCase):
                         projection[1] = {"Field": [None, 0]}
                         replacements += 1
         self.assertGreater(replacements, 0)
-        with self.assertRaisesRegex(ValueError, "Unsupported"):
+        with self.assertRaisesRegex(ValueError, "Unsupported binary search key"):
             render_inspection(changed)
 
     def test_source_text_and_debug_local_names_do_not_define_semantics(self):
