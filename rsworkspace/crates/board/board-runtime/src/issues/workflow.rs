@@ -65,12 +65,11 @@ impl Decider for WorkflowMutation {
         {
             return Err(AccessError::Denied.into());
         }
-        let usage = WorkflowUsage {
-            issues: command
-                .intent
-                .step_id()
-                .map(|id| book.workflow_issue_count(id))
-                .unwrap_or_default(),
+        let usage = match &command.intent {
+            WorkflowIntent::RetireStep { step_id, .. } => WorkflowUsage {
+                issues: book.retirement_issue_count(step_id, &command.board_state, &command.caller)?,
+            },
+            _ => WorkflowUsage::default(),
         };
         let transition = book.workflow.decide(command.expected, command.intent.clone(), usage)?;
         let (operation, subject_id) = command.operation();
@@ -92,11 +91,26 @@ impl Book {
         self.workflow.step_descriptor(&id)
     }
 
-    pub(crate) fn workflow_issue_count(&self, step_id: &WorkflowStepId) -> u64 {
-        self.issues
-            .values()
-            .filter(|issue| self.workflow.effective_step_id(issue).as_ref() == Some(step_id))
-            .count() as u64
+    fn retirement_issue_count(
+        &self,
+        step_id: &WorkflowStepId,
+        board: &Board,
+        caller: &Caller,
+    ) -> Result<u64, WorkflowMutationError> {
+        let mut count = 0;
+        for issue in self.issues.values() {
+            if self.workflow.effective_step_id(issue).as_ref() != Some(step_id) {
+                continue;
+            }
+            // A count mismatch reports the actual number of issues. Check visibility
+            // before comparing counts, and honor the same transfer lock as an edit.
+            if !can_read(board, &caller.access, &issue.data.channel) {
+                return Err(AccessError::Denied.into());
+            }
+            self.get(&issue.id)?;
+            count += 1;
+        }
+        Ok(count)
     }
 
     pub(crate) fn apply_workflow_changed(&mut self, event: &v1::WorkflowChanged) -> Result<(), IssueError> {
