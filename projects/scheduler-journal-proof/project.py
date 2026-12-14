@@ -56,6 +56,21 @@ def check_schema(crate):
         attributes(variant["attr_info"], [])
         for field in variant["fields"]:
             attributes(field["attr_info"], [])
+    _, runtime_guard = interpreter.declaration(RUNTIME + "stream::append_stream::StreamWritePrecondition")
+    runtime_variants = runtime_guard["kind"]["Enum"]
+    if [(variant["name"], len(variant["fields"])) for variant in runtime_variants] != [
+            ("Any", 0), ("StreamExists", 0), ("NoStream", 0), ("At", 1)]:
+        raise ValueError("Review changed runtime guard variants")
+    if [[interpreter.type_description(field["ty"]) for field in variant["fields"]] for variant in runtime_variants] != [
+            [], [], [], [RUNTIME + "stream::stream_position::StreamPosition"]]:
+        raise ValueError("Review changed runtime guard field type")
+    def documented_attributes(info):
+        attributes({**info, "attributes": [attribute for attribute in info["attributes"] if set(attribute) != {"DocComment"}]}, [])
+    documented_attributes(runtime_guard["item_meta"]["attr_info"])
+    for variant in runtime_variants:
+        documented_attributes(variant["attr_info"])
+        for field in variant["fields"]:
+            documented_attributes(field["attr_info"])
     return result
 
 
