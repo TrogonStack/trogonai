@@ -1325,6 +1325,11 @@ impl Visibility {
             "issue" if matches!(event_type, "issue.suggestion_changed" | "issue.suggestion_transferred") => {
                 return Ok(None);
             }
+            // Triage queue transitions are private review state, not issue
+            // activity. Skip them without blocking the feed cursor.
+            "issue" if event_type == "issue.triage_changed" => {
+                return Ok(None);
+            }
             "issue"
                 if matches!(
                     event_type,

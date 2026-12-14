@@ -130,6 +130,58 @@ fn dismissal_waits_for_new_activity() {
 }
 
 #[test]
+fn retracted_review_revision_cannot_be_resurrected_by_a_stale_observation() {
+    let owner = owner();
+    let observation = |source_key: &str, revision: u64| ObserveInbox {
+        owner: owner.clone(),
+        issue_id: "thr-1".into(),
+        source_key: source_key.into(),
+        assignees: None,
+        mention_origin: None,
+        mentioned: false,
+        subscribed: false,
+        review: Some(ReviewObservation {
+            source_id: "triage:tre-1".into(),
+            revision,
+            active: true,
+            recipient_actor: owner.actor.clone(),
+            context: ReasonContext {
+                source_id: "triage:tre-1".into(),
+                actor: "owner".into(),
+                comment_id: None,
+                cursor: String::new(),
+                preview: "Review requested".into(),
+                occurred_at_ms: 10,
+            },
+        }),
+        context: context("triage:tre-1", "cursor"),
+    };
+    let mut state = apply(InboxState::default(), &observation("review-4", 4));
+    assert!(state.items["thr-1"].reasons.contains_key("review:triage:tre-1"));
+
+    state = apply(
+        state,
+        &RetractInboxReview {
+            issue_id: "thr-1".into(),
+            source_id: "triage:tre-1".into(),
+            revision: 4,
+        },
+    );
+    assert!(!state.items["thr-1"].reasons.contains_key("review:triage:tre-1"));
+    assert_eq!(state.items["thr-1"].review_revisions.get("triage:tre-1"), Some(&4));
+
+    let stale = observation("review-4-replay", 4);
+    assert_eq!(
+        ObserveInbox::decide(&state, &stale).unwrap_err(),
+        InboxError::NoAttention
+    );
+
+    state = apply(state, &observation("review-5", 5));
+    assert!(state.items["thr-1"].reasons.contains_key("review:triage:tre-1"));
+    assert_eq!(state.items["thr-1"].review_revisions.get("triage:tre-1"), Some(&5));
+}
+
+#[test]
 fn reminder_surfaces_once_after_its_due_time() {
     let mut state = InboxState::default();
     state = apply(

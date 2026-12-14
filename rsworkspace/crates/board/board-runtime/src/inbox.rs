@@ -31,6 +31,8 @@ use trogonai_proto::board::inbox::v1;
 
 const SCAN_PAGE: usize = 256;
 
+mod triage;
+
 struct ScopedInboxCommand<'a, C> {
     key: &'a str,
     command: &'a C,
@@ -201,6 +203,7 @@ impl Store {
     /// the scan cursor are separate typed intents, both guarded by OCC.
     pub async fn sync_inbox(&self, board: &str, caller: &Caller) -> Result<InboxState> {
         let recipient = owner(caller);
+        self.sync_triage_review_requests(board, caller).await?;
         let state = self.inbox_state(board, &recipient).await?;
         let mut after = state.cursor.map(Cursor);
         let now = current_time();
@@ -450,6 +453,7 @@ impl Store {
         options: InboxReadOptions,
         now_ms: u64,
     ) -> Result<InboxView> {
+        self.sync_triage_review_requests(board, caller).await?;
         let recipient = owner(caller);
         let state = self.inbox_state(board, &recipient).await?;
         let mut items = Vec::new();
@@ -572,6 +576,7 @@ impl Store {
         through_revision: Option<u64>,
         if_revision: Option<u64>,
     ) -> Result<InboxState> {
+        self.sync_triage_review_requests(board, caller).await?;
         self.get_issue(board, caller, issue_id).await?;
         let recipient = owner(caller);
         match self
@@ -600,6 +605,7 @@ impl Store {
         through_revision: Option<u64>,
         if_revision: Option<u64>,
     ) -> Result<InboxState> {
+        self.sync_triage_review_requests(board, caller).await?;
         self.get_issue(board, caller, issue_id).await?;
         let recipient = owner(caller);
         match self
@@ -628,6 +634,7 @@ impl Store {
         until_ms: u64,
         if_revision: Option<u64>,
     ) -> Result<InboxState> {
+        self.sync_triage_review_requests(board, caller).await?;
         self.get_issue(board, caller, issue_id).await?;
         ensure!(until_ms == 0 || until_ms > current_time(), crate::InvalidRequest("snooze time is past"));
         let recipient = owner(caller);
@@ -657,6 +664,7 @@ impl Store {
         reminder_id: &str,
         remind_at_ms: u64,
     ) -> Result<InboxState> {
+        self.sync_triage_review_requests(board, caller).await?;
         self.get_issue(board, caller, issue_id).await?;
         let recipient = owner(caller);
         match self
