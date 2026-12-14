@@ -16,6 +16,7 @@ mod collaboration;
 mod connector_sources;
 mod enqueue;
 mod gateway_ingress;
+mod github_automation;
 mod issue_artifacts;
 mod issue_catalog;
 mod issue_comments;
@@ -134,6 +135,21 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
         }
         if let Some(e) = cause.downcast_ref::<board_runtime::gateway_ingress::GatewayIntegrationNotConsumedError>() {
             return ConnectError::new(ErrorCode::FailedPrecondition, e.to_string());
+        }
+        if let Some(e) = cause.downcast_ref::<board_runtime::github_automation::GitHubAutomationError>() {
+            let code = match e {
+                board_runtime::github_automation::GitHubAutomationError::RuleConflict
+                | board_runtime::github_automation::GitHubAutomationError::LinkConflict => ErrorCode::Aborted,
+                board_runtime::github_automation::GitHubAutomationError::RuleMissing
+                | board_runtime::github_automation::GitHubAutomationError::LinkMissing
+                | board_runtime::github_automation::GitHubAutomationError::OperationMissing
+                | board_runtime::github_automation::GitHubAutomationError::NotificationMissing => ErrorCode::NotFound,
+                board_runtime::github_automation::GitHubAutomationError::AlreadyApplied => {
+                    ErrorCode::FailedPrecondition
+                }
+                board_runtime::github_automation::GitHubAutomationError::Invalid(_) => ErrorCode::InvalidArgument,
+            };
+            return ConnectError::new(code, e.to_string());
         }
         if let Some(e) = cause.downcast_ref::<board_domain::schedule::ScheduleError>() {
             let code = match e {

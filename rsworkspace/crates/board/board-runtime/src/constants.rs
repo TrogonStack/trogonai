@@ -12,6 +12,8 @@ pub(crate) const REQUESTS_SCOPE: &str = "trogonai.board.v1.events.tenant.request
 pub(crate) const VIEWS_SCOPE: &str = "trogonai.board.v1.events.tenant.views";
 /// Each direct attachment upload is one subject under this scope, keyed by its board and attachment id.
 pub(crate) const UPLOADS_SCOPE: &str = "trogonai.board.v1.events.tenant.uploads";
+/// Each Board's GitHub automation aggregate is one subject under this scope.
+pub(crate) const GITHUB_AUTOMATION_SCOPE: &str = "trogonai.board.v1.events.github_automation";
 /// Longest keyed stream aggregate key, in bytes.
 pub(crate) const KEYED_STREAM_KEY_LIMIT: usize = 256;
 

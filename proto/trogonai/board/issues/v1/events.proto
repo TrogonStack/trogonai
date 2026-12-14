@@ -24,7 +24,7 @@ message IssueBookEvent {
     IssueRootAttemptStarted root_attempt_started = 15;
     IssueRootAttemptCancelled root_attempt_cancelled = 16;
     IssueRootAttemptFinished root_attempt_finished = 17;
-    WorkflowChanged workflow_changed = 18;
+    WorkflowChanged workflow_changed = 19;
   }
 }
 

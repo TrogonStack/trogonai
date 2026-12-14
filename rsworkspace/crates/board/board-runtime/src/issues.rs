@@ -1301,6 +1301,35 @@ impl Store {
         Box::pin(self.update_scoped_issue(board, &OneBoard { board, caller }, id, expected, changes, key)).await
     }
 
+    /// Applies one automation intent through the same guarded status path as
+    /// a caller edit. The operation carries the expected issue revision, so a
+    /// concurrent human change wins and the intent is settled as stale.
+    pub(crate) async fn apply_github_automation_status(
+        &self,
+        board: &str,
+        caller: &Caller,
+        operation: &crate::github_automation::TransitionOperation,
+    ) -> Result<Issue> {
+        ensure!(
+            !matches!(operation.target.base_status, IssueStatus::Duplicate { .. }),
+            IssueError::Invalid("automation cannot mark a duplicate")
+        );
+        let mut actor = caller.clone();
+        actor.profile = Some(crate::github_automation::AUTOMATION_PROFILE.into());
+        let key = format!("board.github-automation.{}", operation.id);
+        Box::pin(self.mutate_issue(
+            board,
+            &actor,
+            Request::Update {
+                id: operation.issue_id.clone(),
+                expected: Some(operation.expected_issue_revision),
+                changes: vec![IssueChange::Status(operation.target.base_status.clone())],
+            },
+            Some(&key),
+        ))
+        .await
+    }
+
     pub async fn update_scoped_issue(
         &self,
         board: &str,

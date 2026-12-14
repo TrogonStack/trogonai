@@ -117,6 +117,33 @@ service BoardService {
   rpc ListIssueWork(ListIssueWorkRequest) returns (IssueWorkList) {
     option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/work"};
   }
+  rpc GetGitHubAutomation(GetGitHubAutomationRequest) returns (GitHubAutomationSnapshot) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/github-automation"};
+  }
+  rpc SaveGitHubAutomationRule(SaveGitHubAutomationRuleRequest) returns (GitHubAutomationRule) {
+    option (google.api.http) = {
+      put: "/v1/boards/{board_id}/github-automation/rule"
+      body: "*"
+    };
+  }
+  rpc SaveGitHubIssueLink(SaveGitHubIssueLinkRequest) returns (GitHubIssueLink) {
+    option (google.api.http) = {
+      put: "/v1/boards/{board_id}/issues/{issue_id}/github-links/{repository_id}/{pull_number}"
+      body: "*"
+    };
+  }
+  rpc RevokeGitHubIssueLink(RevokeGitHubIssueLinkRequest) returns (GitHubAutomationRevoked) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues/{issue_id}/github-links/{repository_id}/{pull_number}:revoke"
+      body: "*"
+    };
+  }
+  rpc ReevaluateGitHubAutomation(ReevaluateGitHubAutomationRequest) returns (GitHubAutomationSnapshot) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/github-automation:reevaluate"
+      body: "*"
+    };
+  }
   rpc ProposeIssueSuggestion(ProposeIssueSuggestionRequest) returns (IssueSuggestion) {
     option (google.api.http) = {
       post: "/v1/boards/{board_id}/issues/{issue_id}/suggestions"
@@ -1154,7 +1181,7 @@ message Issue {
   map<string, TenantSelectOptions> tenant_selected_options = 27;
   // Stable workflow step identity. The base status remains in status for
   // compatibility with status-only clients.
-  optional string workflow_step_id = 28;
+  optional string workflow_step_id = 30;
   // First entry into a started base status for the current work period.
   optional uint64 started_at_ms = 29;
 }
@@ -1905,6 +1932,126 @@ message ListIssueWorkRequest {
 }
 message IssueWorkList {
   repeated LinkedIssueWork items = 1;
+}
+
+message GitHubWorkflowTarget {
+  IssueStatus base_status = 1;
+  optional string step_id = 2;
+}
+message GitHubAutomationRule {
+  string id = 1;
+  bool enabled = 2;
+  string integration_id = 3;
+  uint64 repository_id = 4;
+  string allowed_base_branch = 5;
+  uint32 required_approvals = 6;
+  GitHubWorkflowTarget draft_target = 7;
+  GitHubWorkflowTarget review_target = 8;
+  GitHubWorkflowTarget merge_target = 9;
+  uint64 revision = 10;
+}
+message GitHubAutomationRuleTargetReference {
+  string rule_id = 1;
+  string transition = 2;
+  IssueStatus base_status = 3;
+  optional string step_id = 4;
+}
+message GitHubIssueLink {
+  string issue_id = 1;
+  uint64 repository_id = 2;
+  uint64 pull_number = 3;
+  // closing or informational. Informational links never close an issue.
+  string role = 4;
+  bool confirmed = 5;
+  string confirmed_by = 6;
+  uint64 confirmed_at_ms = 7;
+  uint64 rule_version = 8;
+  uint64 revision = 9;
+}
+message GitHubPullRequestObservation {
+  uint64 repository_id = 1;
+  uint64 pull_number = 2;
+  string state = 3;
+  bool draft = 4;
+  bool merged = 5;
+  string base_branch = 6;
+  string head_sha = 7;
+  optional string merge_commit_sha = 8;
+  string trigger = 9;
+  uint64 updated_at_ms = 10;
+  string delivery_id = 11;
+}
+message GitHubAutomationAudit {
+  uint64 sequence = 1;
+  string issue_id = 2;
+  uint64 repository_id = 3;
+  uint64 pull_number = 4;
+  uint64 rule_version = 5;
+  string trigger = 6;
+  string outcome = 7;
+  string reason = 8;
+  optional IssueStatus previous_status = 9;
+  optional IssueStatus resulting_status = 10;
+  optional string step_id = 11;
+  string actor = 12;
+  string delivery_id = 13;
+  uint64 observed_at_ms = 14;
+  uint64 recorded_at_ms = 15;
+}
+message GitHubAutomationNotification {
+  string id = 1;
+  string issue_id = 2;
+  string assignee = 3;
+  uint64 repository_id = 4;
+  uint64 pull_number = 5;
+  string reason = 6;
+  bool sent = 7;
+  uint64 created_at_ms = 8;
+}
+message GitHubPendingVerification {
+  uint64 repository_id = 1;
+  uint64 pull_number = 2;
+  string reason = 3;
+  string delivery_id = 4;
+  uint64 observed_at_ms = 5;
+}
+message GitHubAutomationSnapshot {
+  GitHubAutomationRule rule = 1;
+  repeated GitHubIssueLink links = 2;
+  repeated GitHubPullRequestObservation pull_requests = 3;
+  repeated GitHubPendingVerification pending_verifications = 4;
+  repeated GitHubAutomationAudit audits = 5;
+  repeated GitHubAutomationNotification notifications = 6;
+  repeated GitHubAutomationRuleTargetReference target_references = 7;
+}
+message GetGitHubAutomationRequest {
+  string board_id = 1;
+}
+message SaveGitHubAutomationRuleRequest {
+  string board_id = 1;
+  uint64 if_revision = 2;
+  GitHubAutomationRule rule = 3;
+}
+message SaveGitHubIssueLinkRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  uint64 repository_id = 3;
+  uint64 pull_number = 4;
+  uint64 if_revision = 5;
+  string role = 6;
+  bool confirmed = 7;
+}
+message RevokeGitHubIssueLinkRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  uint64 repository_id = 3;
+  uint64 pull_number = 4;
+  uint64 if_revision = 5;
+}
+message GitHubAutomationRevoked {}
+message ReevaluateGitHubAutomationRequest {
+  string board_id = 1;
+  optional string issue_id = 2;
 }
 
 message SuggestedField {

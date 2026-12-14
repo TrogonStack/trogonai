@@ -6,6 +6,7 @@ mod payload;
 mod translator;
 mod types;
 
+pub use crate::github_automation::GitHubAutomationInbound;
 pub use executor::GitHubCommandExecutor;
 pub use translator::GitHubTranslator;
 pub use types::{

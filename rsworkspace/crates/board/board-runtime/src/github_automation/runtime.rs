@@ -1,0 +1,586 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use anyhow::{Context, Result, ensure};
+use board_domain::board::{Board, Principal};
+use board_domain::gateway_ingress::{GatewayIntegration, ProviderLocation};
+use board_domain::issue::IssueError;
+use board_domain::thread::{Content, ThreadAction, ThreadCommand};
+
+use super::{
+    AutomationAccess, AutomationReason, AutomationRule, EvaluationContext, GitHubAutomationInbound,
+    GitHubAutomationSnapshot, IssueAutomationFacts, IssueLink, IssueLinkRole, MaintainerAuthority, PendingVerification,
+    PullRequestObservation, RepositoryId, RevokeGitHubAutomationLink, SaveGitHubAutomationLink, Settlement,
+};
+use crate::Store;
+use crate::access::{AccessError, Caller};
+use crate::clock::clock_ms;
+use crate::gateway_ingress::GatewayCommandContext;
+
+fn require_board_maintainer(board: &Board, caller: &Caller) -> Result<()> {
+    ensure!(
+        matches!(caller.access.principal, Principal::Person(_))
+            && caller.profile.is_none()
+            && caller.access.delegated_cap.is_none(),
+        AccessError::Denied
+    );
+    ensure!(
+        board
+            .resolve_board(&caller.access)
+            .permissions
+            .contains(&board_domain::board::Permission::Manage),
+        AccessError::Denied
+    );
+    Ok(())
+}
+
+fn require_channel_maintainer(
+    board: &Board,
+    caller: &Caller,
+    channel: &board_domain::board::ChannelPath,
+) -> Result<()> {
+    require_board_maintainer(board, caller)?;
+    ensure!(
+        board
+            .resolve(&caller.access, channel)
+            .permissions
+            .contains(&board_domain::board::Permission::Manage),
+        AccessError::Denied
+    );
+    Ok(())
+}
+
+fn parse_repository(value: u64) -> Result<RepositoryId> {
+    RepositoryId::new(value).context("repository id must be positive")
+}
+
+fn parse_pull_number(value: u64) -> Result<super::PullRequestNumber> {
+    super::PullRequestNumber::new(value).context("pull request number must be positive")
+}
+
+impl Store {
+    pub async fn github_automation_snapshot(&self, board: &str, caller: &Caller) -> Result<GitHubAutomationSnapshot> {
+        let board_state = self.board_state(board).await?;
+        require_board_maintainer(&board_state, caller)?;
+        let state = self.github_automation_state(board).await?;
+        let mut links = Vec::new();
+        let mut visible_issues = BTreeSet::new();
+        let mut visible_pulls = BTreeSet::new();
+        for link in state.links.values() {
+            let Ok(issue) = self.get_issue(board, caller, &link.issue_id).await else {
+                continue;
+            };
+            if !board_state
+                .resolve(&caller.access, &issue.data.channel)
+                .permissions
+                .contains(&board_domain::board::Permission::Manage)
+            {
+                continue;
+            }
+            visible_issues.insert(link.issue_id.clone());
+            visible_pulls.insert(link.pull_key());
+            links.push(link.clone());
+        }
+        Ok(GitHubAutomationSnapshot {
+            rule: state.rule.clone(),
+            links,
+            pull_requests: state
+                .pull_requests
+                .values()
+                .filter(|facts| visible_pulls.contains(&facts.key()))
+                .cloned()
+                .collect(),
+            pending_verifications: state
+                .pending_verifications
+                .values()
+                .filter(|pending| visible_pulls.contains(&pending.key()))
+                .cloned()
+                .collect(),
+            audits: state
+                .audits
+                .iter()
+                .filter(|audit| visible_issues.contains(&audit.issue_id))
+                .cloned()
+                .rev()
+                .collect(),
+            notifications: state
+                .notifications
+                .values()
+                .filter(|notification| visible_issues.contains(&notification.issue_id))
+                .cloned()
+                .collect(),
+            target_references: state
+                .rule
+                .as_ref()
+                .map_or_else(Vec::new, |rule| rule.target_references()),
+        })
+    }
+
+    pub async fn save_github_automation_rule(
+        &self,
+        board: &str,
+        caller: &Caller,
+        expected_revision: u64,
+        rule: AutomationRule,
+    ) -> Result<AutomationRule> {
+        let board_state = self.board_state(board).await?;
+        require_board_maintainer(&board_state, caller)?;
+        rule.validate()?;
+        if rule.enabled {
+            let integration = GatewayIntegration::new("github", &rule.integration_id)?;
+            let location = ProviderLocation::github_repository(rule.repository_id.get())?;
+            let bound = self
+                .gateway_binding(&integration, &location)
+                .await?
+                .is_some_and(|binding| binding.board_id() == board);
+            ensure!(bound, "GitHub repository is not bound to this Board");
+        }
+        let state = self
+            .run_github_automation_intent(board, super::intent::save_rule(expected_revision, rule))
+            .await?;
+        state.rule.context("automation rule was not saved")
+    }
+
+    pub async fn save_github_automation_link(
+        &self,
+        board: &str,
+        caller: &Caller,
+        request: SaveGitHubAutomationLink,
+    ) -> Result<IssueLink> {
+        let issue = self.get_issue(board, caller, &request.issue_id).await?;
+        let board_state = self.board_state(board).await?;
+        require_channel_maintainer(&board_state, caller, &issue.data.channel)?;
+        let repository_id = parse_repository(request.repository_id)?;
+        let pull_number = parse_pull_number(request.pull_number)?;
+        let role = IssueLinkRole::parse(&request.role).context("unknown GitHub link role")?;
+        let state = self.github_automation_state(board).await?;
+        if let Some(rule) = &state.rule {
+            ensure!(
+                !request.confirmed || rule.repository_id == repository_id,
+                "confirmed link must use the rule repository"
+            );
+        } else {
+            ensure!(!request.confirmed, "automation rule is not configured");
+        }
+        let authority = MaintainerAuthority::capture(&caller.access, caller.actor());
+        let state = self
+            .run_github_automation_intent(
+                board,
+                super::intent::save_link(
+                    request.expected_revision,
+                    request.issue_id.clone(),
+                    repository_id,
+                    pull_number,
+                    role,
+                    request.confirmed,
+                    authority,
+                    clock_ms()?,
+                ),
+            )
+            .await?;
+        let key = board_domain::github_automation::link_key(repository_id, pull_number, &request.issue_id);
+        state.links.get(&key).cloned().context("automation link was not saved")
+    }
+
+    pub async fn revoke_github_automation_link(
+        &self,
+        board: &str,
+        caller: &Caller,
+        request: RevokeGitHubAutomationLink,
+    ) -> Result<()> {
+        let issue = self.get_issue(board, caller, &request.issue_id).await?;
+        let board_state = self.board_state(board).await?;
+        require_channel_maintainer(&board_state, caller, &issue.data.channel)?;
+        self.run_github_automation_intent(
+            board,
+            super::intent::revoke_link(
+                request.issue_id,
+                parse_repository(request.repository_id)?,
+                parse_pull_number(request.pull_number)?,
+                request.expected_revision,
+            ),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn reevaluate_github_automation(
+        &self,
+        board: &str,
+        caller: &Caller,
+        issue_id: Option<&str>,
+    ) -> Result<GitHubAutomationSnapshot> {
+        let board_state = self.board_state(board).await?;
+        require_board_maintainer(&board_state, caller)?;
+        if let Some(issue_id) = issue_id {
+            let issue = self.get_issue(board, caller, issue_id).await?;
+            require_channel_maintainer(&board_state, caller, &issue.data.channel)?;
+        }
+        let state = self.github_automation_state(board).await?;
+        let links: Vec<_> = state
+            .links
+            .values()
+            .filter(|link| issue_id.is_none_or(|id| link.issue_id == id))
+            .cloned()
+            .collect();
+        let rule = state.rule.clone();
+        let integration_id = rule.as_ref().map_or("", |rule| rule.integration_id.as_str());
+        let repository_bound = match &rule {
+            Some(rule) => self.github_rule_bound(board, rule).await?,
+            None => false,
+        };
+        let context = self
+            .evaluation_context(
+                board,
+                caller,
+                &links,
+                caller.actor(),
+                integration_id.to_owned(),
+                repository_bound,
+            )
+            .await?;
+        self.run_github_automation_intent(board, super::intent::reevaluate(issue_id.map(str::to_owned), context))
+            .await?;
+        self.settle_github_automation(board, caller).await?;
+        self.deliver_github_automation_notifications(board, caller).await?;
+        self.github_automation_snapshot(board, caller).await
+    }
+
+    pub(crate) async fn ingest_github_automation(
+        &self,
+        context: &GatewayCommandContext<'_>,
+        inbound: GitHubAutomationInbound,
+    ) -> Result<()> {
+        match inbound {
+            GitHubAutomationInbound::PullRequest(observation) => {
+                self.observe_github_pull_request(context, observation).await?;
+            }
+            GitHubAutomationInbound::Review(review) => {
+                self.observe_github_review(context, review).await?;
+            }
+            GitHubAutomationInbound::VerificationPending(pending) => {
+                self.mark_github_verification_pending(context, pending).await?;
+            }
+        }
+        self.settle_github_automation(context.board, context.caller).await?;
+        self.deliver_github_automation_notifications(context.board, context.caller)
+            .await?;
+        Ok(())
+    }
+
+    async fn observe_github_pull_request(
+        &self,
+        context: &GatewayCommandContext<'_>,
+        observation: PullRequestObservation,
+    ) -> Result<()> {
+        let state = self.github_automation_state(context.board).await?;
+        let links: Vec<_> = state.links_for_pull(&observation.key()).cloned().collect();
+        let repository_bound = context.integration.source() == "github"
+            && context.location == &ProviderLocation::github_repository(observation.repository_id.get())?;
+        let evaluation = self
+            .evaluation_context(
+                context.board,
+                context.caller,
+                &links,
+                context.caller.actor(),
+                context.integration.integration_id().to_owned(),
+                repository_bound,
+            )
+            .await?;
+        self.run_github_automation_intent(
+            context.board,
+            super::intent::observe_pull_request(observation, evaluation),
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn observe_github_review(
+        &self,
+        context: &GatewayCommandContext<'_>,
+        review: super::ReviewObservation,
+    ) -> Result<()> {
+        let state = self.github_automation_state(context.board).await?;
+        let links: Vec<_> = state.links_for_pull(&review.key()).cloned().collect();
+        let repository_bound = context.integration.source() == "github"
+            && context.location == &ProviderLocation::github_repository(review.repository_id.get())?;
+        let evaluation = self
+            .evaluation_context(
+                context.board,
+                context.caller,
+                &links,
+                context.caller.actor(),
+                context.integration.integration_id().to_owned(),
+                repository_bound,
+            )
+            .await?;
+        self.run_github_automation_intent(context.board, super::intent::observe_review(review, evaluation))
+            .await?;
+        Ok(())
+    }
+
+    async fn mark_github_verification_pending(
+        &self,
+        context: &GatewayCommandContext<'_>,
+        pending: PendingVerification,
+    ) -> Result<()> {
+        let state = self.github_automation_state(context.board).await?;
+        let links: Vec<_> = state.links_for_pull(&pending.key()).cloned().collect();
+        let repository_bound = context.integration.source() == "github"
+            && context.location == &ProviderLocation::github_repository(pending.repository_id.get())?;
+        let evaluation = self
+            .evaluation_context(
+                context.board,
+                context.caller,
+                &links,
+                context.caller.actor(),
+                context.integration.integration_id().to_owned(),
+                repository_bound,
+            )
+            .await?;
+        self.run_github_automation_intent(
+            context.board,
+            super::intent::mark_verification_pending(pending, evaluation),
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn github_rule_bound(&self, board: &str, rule: &AutomationRule) -> Result<bool> {
+        let Ok(integration) = GatewayIntegration::new("github", &rule.integration_id) else {
+            return Ok(false);
+        };
+        let Ok(location) = ProviderLocation::github_repository(rule.repository_id.get()) else {
+            return Ok(false);
+        };
+        Ok(self
+            .gateway_binding(&integration, &location)
+            .await?
+            .is_some_and(|binding| binding.board_id() == board))
+    }
+
+    async fn evaluation_context(
+        &self,
+        board: &str,
+        caller: &Caller,
+        links: &[IssueLink],
+        actor: String,
+        integration_id: String,
+        repository_bound: bool,
+    ) -> Result<EvaluationContext> {
+        let board_state = self.board_state(board).await?;
+        let mut issues = BTreeMap::new();
+        let mut access = BTreeMap::new();
+        let mut maintainer_access = BTreeMap::new();
+        for link in links {
+            let Ok(issue) = self.get_issue(board, caller, &link.issue_id).await else {
+                maintainer_access.insert(link.key(), false);
+                continue;
+            };
+            let rights = board_state.resolve(&caller.access, &issue.data.channel).permissions;
+            access.insert(
+                issue.id.clone(),
+                AutomationAccess {
+                    can_read: rights.contains(&board_domain::board::Permission::Read),
+                    can_post: rights.contains(&board_domain::board::Permission::Post),
+                    can_manage: rights.contains(&board_domain::board::Permission::Manage),
+                },
+            );
+            let authority = link.confirmed_by.access_context();
+            let maintainer = link
+                .confirmed_by
+                .role_cap
+                .contains(&board_domain::board::Permission::Manage)
+                && board_state
+                    .resolve(&authority, &issue.data.channel)
+                    .permissions
+                    .contains(&board_domain::board::Permission::Manage);
+            maintainer_access.insert(link.key(), maintainer);
+            issues.insert(
+                issue.id.clone(),
+                IssueAutomationFacts {
+                    issue_id: issue.id,
+                    revision: issue.revision,
+                    status: issue.data.status,
+                    assignees: issue.data.assignees,
+                    channel: issue.data.channel.as_str().to_owned(),
+                },
+            );
+        }
+        Ok(EvaluationContext {
+            issues,
+            access,
+            maintainer_access,
+            actor,
+            integration_id,
+            repository_bound,
+            now_ms: clock_ms()?,
+        })
+    }
+
+    async fn settle_github_automation(&self, board: &str, caller: &Caller) -> Result<()> {
+        loop {
+            let state = self.github_automation_state(board).await?;
+            let Some(operation) = state
+                .operations
+                .values()
+                .find(|operation| {
+                    operation.state == super::OperationState::Pending && operation.blocked_reason.is_none()
+                })
+                .cloned()
+            else {
+                return Ok(());
+            };
+            if self.get_issue(board, caller, &operation.issue_id).await.is_err() {
+                return Ok(());
+            }
+            match self.apply_github_automation_status(board, caller, &operation).await {
+                Ok(issue) => {
+                    self.run_github_automation_intent(
+                        board,
+                        super::intent::settle(
+                            operation.id.clone(),
+                            Settlement::Applied {
+                                issue_revision: issue.revision,
+                            },
+                            clock_ms()?,
+                        ),
+                    )
+                    .await?;
+                }
+                Err(error)
+                    if error.chain().any(|cause| {
+                        matches!(cause.downcast_ref::<IssueError>(), Some(IssueError::RevisionConflict))
+                    }) =>
+                {
+                    self.run_github_automation_intent(
+                        board,
+                        super::intent::settle(
+                            operation.id.clone(),
+                            Settlement::Skipped {
+                                reason: AutomationReason::ManualOverride,
+                            },
+                            clock_ms()?,
+                        ),
+                    )
+                    .await?;
+                }
+                Err(error)
+                    if error
+                        .chain()
+                        .any(|cause| matches!(cause.downcast_ref::<AccessError>(), Some(AccessError::Denied))) =>
+                {
+                    self.run_github_automation_intent(
+                        board,
+                        super::intent::block(operation.id.clone(), AutomationReason::PermissionChanged, clock_ms()?),
+                    )
+                    .await?;
+                    return Ok(());
+                }
+                Err(error)
+                    if error
+                        .chain()
+                        .any(|cause| matches!(cause.downcast_ref::<IssueError>(), Some(IssueError::Missing))) =>
+                {
+                    self.run_github_automation_intent(
+                        board,
+                        super::intent::settle(
+                            operation.id.clone(),
+                            Settlement::Skipped {
+                                reason: AutomationReason::IssueUnavailable,
+                            },
+                            clock_ms()?,
+                        ),
+                    )
+                    .await?;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    async fn deliver_github_automation_notifications(&self, board: &str, caller: &Caller) -> Result<()> {
+        let state = self.github_automation_state(board).await?;
+        for notification in state.notifications.values().filter(|item| !item.sent) {
+            let Ok(issue) = self.get_issue(board, caller, &notification.issue_id).await else {
+                continue;
+            };
+            if !issue.data.assignees.contains(&notification.assignee) {
+                self.run_github_automation_intent(
+                    board,
+                    super::intent::mark_notification_sent(notification.id.clone()),
+                )
+                .await?;
+                continue;
+            }
+            let board_state = self.board_state(board).await?;
+            if !board_state
+                .resolve(&caller.access, &issue.data.channel)
+                .permissions
+                .contains(&board_domain::board::Permission::Post)
+            {
+                continue;
+            }
+            let content = Content {
+                markdown: format!(
+                    "GitHub pull request #{} in repository {} was closed without merging. @{}",
+                    notification.pull_number.get(),
+                    notification.repository_id.get(),
+                    notification.assignee
+                ),
+                ..Default::default()
+            };
+            let command = ThreadCommand {
+                can_write_locked: false,
+                actor_is_workload: matches!(caller.access.principal, Principal::Workload(_)),
+                actor_profile: None,
+                thread_id: issue.id.clone(),
+                actor: caller.actor(),
+                idempotency_key: Some(format!("board.github-automation.notify.{}", notification.id)),
+                action: ThreadAction::Reply {
+                    id: notification_reply_id(&notification.id),
+                    no_sync: None,
+                    reply_to: None,
+                    after: None,
+                    content,
+                    labels: Default::default(),
+                },
+            };
+            match self.thread(board, &command).await {
+                Ok(_) => {
+                    self.run_github_automation_intent(
+                        board,
+                        super::intent::mark_notification_sent(notification.id.clone()),
+                    )
+                    .await?;
+                }
+                Err(error)
+                    if crate::gateway_ingress::is_duplicate_event_id(&error)
+                        || error.chain().any(|cause| {
+                            matches!(
+                                cause.downcast_ref::<board_domain::thread::ThreadError>(),
+                                Some(board_domain::thread::ThreadError::AlreadyApplied { .. })
+                            )
+                        }) =>
+                {
+                    self.run_github_automation_intent(
+                        board,
+                        super::intent::mark_notification_sent(notification.id.clone()),
+                    )
+                    .await?;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, notification = notification.id, "GitHub automation notification deferred");
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn notification_reply_id(notification_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(notification_id.as_bytes());
+    let mut bytes = [0_u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    format!("msg-{}", ulid::Ulid::from_bytes(bytes).to_string().to_ascii_lowercase())
+}

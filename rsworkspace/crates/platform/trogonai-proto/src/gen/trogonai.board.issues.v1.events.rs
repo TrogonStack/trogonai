@@ -338,7 +338,7 @@ impl ::buffa::Message for IssueBookEvent {
                 }
                 __buffa::oneof::issue_book_event::Event::WorkflowChanged(x) => {
                     ::buffa::types::put_len_delimited_header(
-                        18u32,
+                        19u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -722,7 +722,7 @@ impl ::buffa::Message for IssueBookEvent {
                     );
                 }
             }
-            18u32 => {
+            19u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,

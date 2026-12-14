@@ -74,7 +74,7 @@ pub struct IssueBookState {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub root_attempts: ::buffa::alloc::vec::Vec<IssueRootAttemptEntry>,
-    /// Field 10: `workflow`
+    /// Field 11: `workflow`
     #[serde(
         rename = "workflow",
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
@@ -290,7 +290,7 @@ impl ::buffa::Message for IssueBookState {
         }
         if self.workflow.is_set() {
             ::buffa::types::put_len_delimited_header(
-                10u32,
+                11u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
@@ -413,7 +413,7 @@ impl ::buffa::Message for IssueBookState {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.root_attempts.push(elem);
             }
-            10u32 => {
+            11u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,

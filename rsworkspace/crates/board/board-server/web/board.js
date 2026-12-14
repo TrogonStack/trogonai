@@ -8,6 +8,7 @@ import { mountArtifacts } from "./artifacts.js";
 import { mountMetadata } from "./issue-metadata.js";
 import { renderTenantFields, tenantFieldControls } from "./tenant-fields.js";
 import { configureSwimlanes, selectedSwimlane, groupSwimlanes } from "./swimlanes.js";
+import { mountGitHubAutomation } from "./github-automation.js";
 import {
   activeSteps, colorFor, currentStepValue, fillStepSelect, hasCustomSteps, loadWorkflow,
   mountWorkflow, selectedStepId, stepById, stepForIssue, stepValue, visibleSteps,
@@ -19,6 +20,13 @@ const statuses = [
   ["DONE", "Done", "#248363"], ["NOT_PLANNED", "Not planned", "#727780"],
   ["DUPLICATE", "Duplicate", "#9a7262"],
 ].map(([key, label, color]) => ({ key: "ISSUE_STATUS_" + key, label, color }));
+const githubAutomation = mountGitHubAutomation({
+  api: (...args) => api(...args),
+  element,
+  report,
+  statuses,
+  selectedIssue: () => selectedIssue,
+});
 const destination = new URLSearchParams(location.search);
 $("#credentials").elements.board.value = destination.get("board") || "";
 let session, activeView, nextPage, dragged, duplicate, generation = 0;
@@ -298,6 +306,7 @@ on("#credentials","submit",async () => {
 });
 on("#disconnect","click",() => location.reload());
 on("#search","submit",() => load()); on("#more","click",() => load(true)); on("#layout","change",() => load());
+on("#githubAutomation","click",() => githubAutomation.open());
 const composer = $("#edit");
 const headerStatus = $("#issueForm").elements.issueStatus;
 function refreshWorkflowControls() {

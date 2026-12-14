@@ -29,6 +29,8 @@ mod forms_public_tests;
 mod gateway_ingress_tests;
 #[path = "sdk/generic_sync_records.rs"]
 mod generic_sync_records_tests;
+#[path = "sdk/github_automation.rs"]
+mod github_automation_tests;
 #[path = "sdk/inspector_task_access.rs"]
 mod inspector_task_access_tests;
 #[path = "sdk/inspector.rs"]
