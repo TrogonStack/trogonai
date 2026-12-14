@@ -1012,6 +1012,7 @@ async fn run_step_loop(
 ) -> Result<(), TurnExecutionError> {
     let config = turn.config;
     let mut completed_reply_count = 0_u64;
+    let mut empty_replies = 0_u8;
     let mut last_input_tokens = None;
     // Only a turn with a hook replays what the session adopted; without one, every call carries
     // the turn's own layout as it always has.
@@ -1692,6 +1693,85 @@ async fn run_step_loop(
 
             trace_step_completion(seams.tracer, context, step, &answer);
             let disposition = answer.disposition();
+            // A completed empty call is charged and counted, but adds no history.
+            let empty = disposition == Disposition::Completed
+                && answer.tool_calls.is_empty()
+                && answer_so_far(&streamed, &answer).trim().is_empty();
+            if !empty {
+                empty_replies = 0;
+            }
+            if empty && config.replies.empty_retries > 0 && opened.opening.last_word.is_none() {
+                if empty_replies < config.replies.empty_retries {
+                    empty_replies += 1;
+                    if may_start_step(
+                        config,
+                        step + 1,
+                        state.reply_tokens_spent,
+                        session_budget(seams, config),
+                    ) {
+                        // The next step opens through the normal cancellation boundary.
+                        let _ = crate::retry_delay::wait_for_recovery_delay(
+                            seams.clock,
+                            seams.timer,
+                            &config.cancel,
+                            config.replies.retry_delay,
+                        )
+                        .await;
+                    }
+                    break 'step StepFlow::Again;
+                }
+                finish_failed_turn_with_notice(
+                    &mut open.finalization,
+                    seams.clock,
+                    seams.text,
+                    &mut open.stop_state,
+                    &open.summary,
+                    &mut open.finish_trace,
+                    FailedTurnNotice {
+                        user: open.user.clone(),
+                        current_turn_messages: suffix.messages(),
+                        notice: "The provider returned no answer after repeated attempts.",
+                        trace_outcome: PromptOutcome::EmptyResponse,
+                    },
+                )
+                .await?;
+                break 'step StepFlow::Over;
+            }
+            if config.replies.continue_cutoff
+                && disposition == Disposition::LengthLimited
+                && answer.tool_calls.is_empty()
+                && opened.opening.last_word.is_none()
+            {
+                let partial = answer_so_far(&streamed, &answer);
+                if !partial.is_empty() {
+                    suffix.messages_mut().push(Message::Assistant {
+                        content: Some(partial.to_owned()),
+                        tool_calls: Vec::new(),
+                        provider_replay: crate::execution_memory::unchanged_provider_replay(
+                            provider_replay.as_ref(),
+                            answer.content.as_deref(),
+                            Some(partial),
+                            &[],
+                            &[],
+                        ),
+                        standalone_response: true,
+                    });
+                }
+                suffix.messages_mut().push(Message::ContextNote { note: ContextNote {
+                    kind: ContextNoteKind::RuntimeGuidance,
+                    sources: Vec::new(),
+                    text: "The model response was cut off at the output token limit. Continue from the partial answer.".into(),
+                }});
+                append_completed_step_status(
+                    seams.model_call,
+                    seams.clock,
+                    ContextNoteKind::StepStatus,
+                    &mut model_calls,
+                    suffix,
+                )
+                .await;
+                break 'step StepFlow::Again;
+            }
             let terminal_provider_completion =
                 answer.is_terminal_provider_executed() && !answer_so_far(&streamed, &answer).trim().is_empty();
             let may_resend = disposition == Disposition::LengthLimited
@@ -2438,6 +2518,39 @@ async fn run_step_loop(
         );
         exhausted_turn(suffix.messages(), &config.steps, step)
     };
+    if matches!(
+        config.steps.on_limit,
+        crate::runtime_config::StepLimitPolicy::ReturnNotice(_)
+    ) && exhausted.trace_outcome == PromptOutcome::StepLimit
+        && !config.cancel.is_cancelled()
+        && config.contract.current().is_none()
+    {
+        let mut execution = build_execution_memory(seams.clock, suffix.messages()).map_err(FinalizationError::from)?;
+        suffix.apply_review_feedback(&mut execution);
+        seams
+            .text
+            .push_text(crate::runtime_deps::TextEmission::AssistantSource(
+                exhausted.notice.to_owned(),
+            ))
+            .await;
+        finish_assistant_terminal(
+            &mut open.finalization,
+            AssistantTerminal {
+                user: open.user.clone(),
+                assistant_text: exhausted.notice.to_owned(),
+                provider_replay: None,
+                execution,
+                summary: Some(open.summary.finish(seams.clock)),
+                outcome: TurnPresentationOutcome::Completed,
+                disposition: None,
+                trace_outcome: PromptOutcome::StepLimit,
+            },
+            &mut open.finish_trace,
+        )
+        .await
+        .map_err(FinalizationError::from)?;
+        return Ok(());
+    }
     finish_failed_turn_with_notice(
         &mut open.finalization,
         seams.clock,

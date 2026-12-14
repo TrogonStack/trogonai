@@ -76,6 +76,7 @@ pub fn build_agent_config<Transport>(
         definition: Some(prompt_policy.digest()),
     };
     config.steps = StepBudget::of(settings.agent_step_limit).paced(handles.cfg.step_pacing);
+    handles.cfg.turn_policy.apply(&mut config);
     config.history = handles.cfg.history_strategy;
     config.turn_tokens = settings.turn_tokens;
     config.session_tokens = handles.connection.borrow().session_tokens;

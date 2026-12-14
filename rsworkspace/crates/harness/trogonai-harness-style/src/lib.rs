@@ -47,7 +47,7 @@ pub use opening::{
 };
 pub use output_shape::{FREEHAND_MAX_CHARS, OutputShape, PI_MAX_BYTES, PI_MAX_LINES};
 pub use prompt_command::PromptCommand;
-pub use read_tool::{READ_TOOL_NAME, ReadTool};
+pub use read_tool::{READ_TOOL_NAME, ReadPresentation, ReadTool};
 pub use session_files::SessionFiles;
 pub use style::{
     CallHookFactory, ComposeError, ComposeInputs, InstructionPlacement, RAISED_TOOL_RESULT_BYTES, Style, compose,

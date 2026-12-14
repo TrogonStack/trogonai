@@ -18,7 +18,7 @@ use std::num::{NonZeroU32, NonZeroU64};
 use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
-use trogonai_harness_contracts::ProviderError;
+use trogonai_harness_contracts::{ProviderError, VerifiedAttachments};
 use trogonai_harness_types::completion::ProviderCompletion;
 use trogonai_harness_types::context_projection::project_context_notes;
 use trogonai_harness_types::{Message, ModelId, ProviderUsage, StepId};
@@ -117,6 +117,30 @@ pub trait ModelCallHook {
     /// handled as it would have been without the hook.
     async fn rejected(&self, call: ModelCallIndex, error: &ProviderError) -> Option<String> {
         let _ = (call, error);
+        None
+    }
+
+    /// Identifies detached Responses calls from an explicitly imported transcript.
+    /// Ordinary histories keep the strict requirement for paired results.
+    fn imported_calls(&self, _messages: &[Message]) -> Vec<trogonai_harness_types::ToolCallId> {
+        Vec::new()
+    }
+
+    /// Supplies verified bytes for attachments introduced by the hook. These still
+    /// pass through the route's image limits and never override a host attachment.
+    fn verified_images(&self, _messages: &[Message]) -> VerifiedAttachments {
+        VerifiedAttachments::none()
+    }
+
+    /// Supplies the exact restored request when the file's accepted prefix differs
+    /// from the journal. By default the ledger restores the prefix and adds the note.
+    fn restored_messages(&self, _sent: &[Message], _note: &str) -> Option<Vec<Message>> {
+        None
+    }
+
+    /// Corrects a specific provider validation error in carried history. This never
+    /// executes a tool. An accepted correction replaces the old adopted transcript.
+    fn repair(&self, _error: &ProviderError, _sent: &[Message]) -> Option<Vec<Message>> {
         None
     }
 
@@ -390,7 +414,48 @@ impl HookedCall {
     }
 }
 
+/// One correction per step, held unchanged across transport retries.
+pub(crate) enum RefusalRecovery {
+    Restore(String),
+    Replace(Vec<Message>),
+}
+
 impl ModelCallSeam<'_> {
+    pub(crate) async fn recover(
+        &self,
+        hooked: &HookedCall,
+        error: &ProviderError,
+        sent: &[Message],
+    ) -> Option<RefusalRecovery> {
+        if hooked.may_restore
+            && hooked.fresh
+            && let Some(note) = self.hook.rejected(hooked.call, error).await
+        {
+            return Some(match self.hook.restored_messages(sent, &note) {
+                Some(messages) if !messages.is_empty() => RefusalRecovery::Replace(messages),
+                _ => RefusalRecovery::Restore(note),
+            });
+        }
+        hooked.carried.as_ref()?;
+        self.hook
+            .repair(error, sent)
+            .filter(|messages| !messages.is_empty() && !same_bytes(messages, sent))
+            .map(RefusalRecovery::Replace)
+    }
+
+    pub(crate) fn with_hook_images(
+        &self,
+        host: &VerifiedAttachments,
+        messages: &[Message],
+    ) -> Option<VerifiedAttachments> {
+        let mut held = self.hook.verified_images(messages);
+        if held.is_empty() {
+            return None;
+        }
+        held.absorb(host.clone());
+        Some(held)
+    }
+
     /// Settles what one request goes out with.
     ///
     /// A request starts from the turn's layout, or, when the session adopted a transcript the
@@ -402,7 +467,7 @@ impl ModelCallSeam<'_> {
         &self,
         call: ModelCallIndex,
         assembled: GatewayRequestMessages,
-        restoring: bool,
+        recovery: Option<&RefusalRecovery>,
         suffix: &[Message],
     ) -> (GatewayRequestMessages, HookedCall) {
         let replies = assembled
@@ -415,7 +480,7 @@ impl ModelCallSeam<'_> {
             .adoptions
             .and(self.ledger.adopted.as_ref())
             .and_then(|adopted| adopted.replay(&assembled));
-        if restoring {
+        if matches!(recovery, Some(RefusalRecovery::Restore(_))) {
             let restored = self.ledger.restored(suffix).or(replayed);
             let messages = restored.clone().unwrap_or(assembled);
             return (
@@ -430,7 +495,11 @@ impl ModelCallSeam<'_> {
             );
         }
         let base = replayed.clone().unwrap_or(assembled);
-        match self.hook.before_call(call, base.messages()).await {
+        let choice = match recovery {
+            Some(RefusalRecovery::Replace(messages)) => CallMessages::Replace(messages.clone()),
+            _ => self.hook.before_call(call, base.messages()).await,
+        };
+        match choice {
             CallMessages::Replace(messages) if !messages.is_empty() => {
                 let current = base
                     .messages()
@@ -444,7 +513,7 @@ impl ModelCallSeam<'_> {
                     HookedCall {
                         call,
                         carried: Some(replaced),
-                        may_restore: true,
+                        may_restore: recovery.is_none(),
                         fresh,
                         replies,
                     },

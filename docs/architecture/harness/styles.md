@@ -77,7 +77,7 @@ changes made since that audit.
 | Model settings | Prefers high reasoning effort. The headless loop defaults to 1,000 iterations. | Requests high reasoning and sets a 1,000-step limit. |
 | Bash declaration | Only `bash`. Its schema requires `command` and `description`. | Only `bash`. Both fields are required in the schema. The runtime accepts a missing description. |
 | Command timeout | `timeout_s` defaults to 120 seconds and accepts up to 86,400. | Same default and upper bound. |
-| Command output | Keeps the beginning and end at a 40,000-character limit and names a saved output file. A timeout preserves partial output. | Keeps the beginning and end. The native host retains output captured before timeout and saves a bounded copy of long output in the workspace. |
+| Command output | Keeps the beginning and end at a 40,000-character limit and names a saved output file. A timeout preserves partial output. | Keeps the beginning and end. The native host retains output captured before timeout and saves a bounded copy of long output in the session directory. |
 | After a step | Sends a developer message with context usage and cumulative totals. | Sends a separate status note on the user role. The host still receives its own per-call notice. |
 | Long conversations | The model can edit its transcript. Fallback compaction can still run near a known window limit or after overflow. | The transcript hook imports edits. `HistoryStrategy::Fallback` can summarize older context before another call or retry an eligible overflow once. |
 
@@ -126,11 +126,18 @@ edit gets only one restoration attempt. A malformed file produces a
 separate explanation before the request goes out. A retryable provider
 error follows the normal retry policy.
 
-Compare the file bytes, request count and next message in each case.
-The paired HTTP 400 probe showed both agents returning to the original
-user task after a fresh rejected edit. FreeHand put the explanation in
-a developer message. TrogonAI included it in the tool result. The probe
-did not exercise HTTP 422.
+For an edit made by a tool, the retry can restore the request that
+preceded the editing call. The journal keeps the execution. The retry
+omits its result and explains the refusal separately on the user role.
+This prevents a result from appearing without its original call.
+
+For an already accepted transcript, the hook can repair a missing
+tool result or remove an image the provider rejects. It sends one
+corrected request and never executes a historical call to fill a gap.
+An edited Responses message can supply bounded inline image data.
+The hook verifies the bytes in memory and cannot open an image path
+from the edit. A later process cannot recover those in-memory bytes
+from an attachment identifier alone.
 
 ## Pi
 
@@ -173,6 +180,24 @@ requests and omission for a FreeHand model without known reasoning
 support. The paired runs also confirmed these efforts in the first
 OpenAI Responses request and after CLI continuation on the same model.
 Other providers and explicit overrides still need verification.
+
+### Ending a turn
+
+The composition root sets `Style.turn_policy`. The runtime applies it
+after resolving the effective step limit. FreeHand lets repeated tool
+results consume the finite budget and returns `max_turns=N reached`
+when that budget runs out. The trace records the step limit. The caller
+can distinguish this stop from an answer produced by the model.
+Token exhaustion, cancellation and exhausted permission recovery
+remain separate stops. The ordinary harness and unbounded Pi runs
+keep their usual repeated-work guard.
+
+FreeHand retries a completed empty response up to twice, waiting
+200 milliseconds between attempts. The wait can be cancelled.
+The requests consume budget without inserting empty assistant messages.
+For a text response cut short by the output limit, the next request
+keeps the partial answer and asks the model to continue. An incomplete
+tool call cannot take that path.
 
 ### Keeping context during a long turn
 
@@ -225,19 +250,30 @@ deadline. The tool includes that text before its timeout notice. A host
 that only reports a timeout cannot supply those bytes. The ordinary
 shared Bash tool retains its original timeout behavior.
 
-When the stock output limit cuts a result, the tool tries to save the
-combined text under `.bash-output/<session>/` in the workspace. FreeHand
-puts the relative path in its middle cut. Pi puts it after the tail, so
-the model can ask `read` for an earlier range. The path appears only
-when the write succeeds. This creates a workspace file that can show up
-in a Git status report.
+Both styles select `ToolErrorPresentation::Verbatim`. A failed tool
+keeps its error status in the journal. The Responses encoder sends the
+tool's own diagnostic without adding another label. The ordinary
+harness keeps the `Tool error: ` prefix. Permission denials retain
+their existing handling.
+
+The stock binaries opt into `BashTool::with_shell_session()`. The
+host supplies the session directory for `FREEHAND_SESSION` or the
+session log for `PI_SESSION_FILE`, along with Pi's session and model
+information. When output is truncated, the host creates a new file
+inside that session's private `.bash-output` directory. FreeHand puts
+its absolute path between the two retained pieces. Pi puts it after
+the tail. Bash can reopen the file under the existing host permissions.
+The workspace-only Pi reader cannot follow this path outside its grant.
+If the session store is unavailable, the stock tools leave the workspace
+untouched. Standalone tools without the session option keep their
+workspace-relative recovery behavior.
 
 Each file holds at most the first 4,000,000 bytes of UTF-8 text, ending
 on a character boundary. A marker that says `full output` can therefore
 point to a partial copy. After a write, cleanup tries to keep the eight
 newest recovery files in that session directory. It leaves older flat
 files and other sessions alone. These limits apply per session, so a
-workspace containing many sessions can accumulate more files.
+profile containing many sessions can accumulate more files.
 
 ### Guidance and trust
 
@@ -285,11 +321,14 @@ The reader stops at 2,000 lines or 50 KiB of text, whichever comes first.
 If the first line alone exceeds the byte budget, it suggests a bounded
 shell read. The host still limits files to 16 MiB. For PNG, JPEG, GIF and
 WebP, the reader can return an image attachment within the encoded image
-budget. It reports omissions for BMP and oversized images. These are
-tool-level behaviors. The local Responses profile in the comparison
-did not deliver the image to the model. The profile format rejects
-`supports_vision` on this protocol, and the synthetic model was treated
-as text-only.
+budget. It reports omissions for BMP and oversized images. The configured
+Responses route accepts `supports_vision` in the selected model's
+metadata. A model with that capability receives the text and image
+together. Models without the capability keep the text-only path.
+
+`ReadTool::presented(ReadPresentation::Pi)` reports an empty file as
+`(no tool output)` and includes the total line count in an invalid
+offset error. `ReadTool::new` keeps the shared result format.
 
 ### What a model can ask the edit tool to do
 
@@ -310,7 +349,8 @@ The Pi composition root selects
 `EditTool::presented(EditPresentation::Pi)`. The matcher checks each
 replacement against the original file. If the second match is missing,
 ambiguous or overlaps the first, neither change is written. A valid
-batch produces one filesystem write. This guarantee covers validation.
+batch produces one filesystem write. The example returns
+`Successfully replaced 2 block(s) in app.conf.` This guarantee covers validation.
 It does not provide a transaction across files or concurrent writers.
 
 The Pi decoder also accepts a single object, a JSON-encoded array or
@@ -356,12 +396,12 @@ Bash entry in the tool factory instead.
 use std::sync::Arc;
 use trogonai_harness_contracts::Tool;
 use trogonai_harness_pi::pi;
-use trogonai_harness_style::{BashPresentation, BashTool, EditPresentation, EditTool, OutputShape, ReadTool, WriteTool};
+use trogonai_harness_style::{BashPresentation, BashTool, EditPresentation, EditTool, OutputShape, ReadPresentation, ReadTool, WriteTool};
 
 fn mixed_tools(shape: OutputShape) -> Vec<Arc<dyn Tool>> {
     vec![
-        Arc::new(ReadTool::new(shape)),
-        Arc::new(BashTool::presented(BashPresentation::FreeHand, shape)),
+        Arc::new(ReadTool::presented(ReadPresentation::Pi)),
+        Arc::new(BashTool::presented(BashPresentation::FreeHand, shape).with_shell_session()),
         Arc::new(EditTool::presented(EditPresentation::Pi)),
         Arc::new(WriteTool::new().with_receipt(|path, _| format!("Successfully wrote to {path}"))),
     ]

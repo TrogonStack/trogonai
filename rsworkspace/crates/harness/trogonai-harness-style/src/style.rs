@@ -63,6 +63,8 @@ pub struct Style {
     pub history: HistoryStrategy,
     /// Whether the model is told how far into its step budget it is.
     pub pacing: StepPacing,
+    /// How tool errors, incomplete answers and budget stops reach the model and caller.
+    pub turn_policy: trogonai_harness_agent::runtime_config::TurnPolicy,
     /// The most steps one prompt may take.
     pub steps: MaxAgentSteps,
     /// How hard the style asks the model to think, when the model offers the
@@ -188,6 +190,7 @@ pub fn compose<T>(style: &Style, inputs: ComposeInputs<T>) -> Result<LaunchConfi
     .with_saved_directories_suppressed(true)
     .with_step_pacing(style.pacing)
     .with_history_strategy(style.history);
+    cfg.turn_policy = style.turn_policy;
     cfg.permission_override = Some(style.permission);
     if !style.effort.is_default() {
         cfg.effort_override = Some(style.effort.clone());

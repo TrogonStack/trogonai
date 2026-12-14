@@ -10,8 +10,9 @@ use trogonai_harness_types::{
 };
 
 pub use crate::tool_spec::{
-    AdmittedToolInvocation, ApprovalPolicy, ObservedEntry, PermissionTarget, TargetEntries, TargetEntryKind,
-    ToolContext, ToolDeadline, ToolResultError, ToolResultFailure, ToolResultStore, ToolRisk, ToolSpec,
+    AdmittedToolInvocation, ApprovalPolicy, ObservedEntry, PermissionTarget, ShellSession, TargetEntries,
+    TargetEntryKind, ToolContext, ToolDeadline, ToolResultError, ToolResultFailure, ToolResultStore, ToolRisk,
+    ToolSpec,
 };
 
 use crate::command::CapturedCommandHost;
@@ -711,6 +712,12 @@ pub trait Tool {
     /// tool's own name, because the authority it spends is the shell's.
     fn uses_command_authority(&self, arguments: &serde_json::Value) -> bool {
         let _ = arguments;
+        false
+    }
+
+    /// Whether the shell requests its active session facts and a private
+    /// directory for recoverable command output. The host decides whether to grant them.
+    fn uses_shell_session(&self) -> bool {
         false
     }
 

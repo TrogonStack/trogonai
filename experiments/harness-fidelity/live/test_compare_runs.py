@@ -376,6 +376,11 @@ class Observations(unittest.TestCase):
                 self.assertEqual(absolute["recovery_path_kind"], "absolute")
                 self.assertIsNone(absolute["recovery_file_matches"])
                 self.assertNotIn("private", json.dumps(absolute))
+                row["session_recovery"] = {"/tmp/" + path: digest}
+                self.assertTrue(observe("/tmp/" + path)["recovery_file_matches"])
+                self.assertFalse(observe("/other/" + path)["recovery_file_matches"])
+                row["session_recovery"] = {"/tmp/" + path: "wrong digest"}
+                self.assertFalse(observe("/tmp/" + path)["recovery_file_matches"])
 
     def test_bash_save_error_does_not_advertise_recovery(self):
         from observations import facts

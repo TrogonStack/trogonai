@@ -19,7 +19,7 @@ use trogonai_harness_types::provider::{ProviderId, ProviderSelection};
 use trogonai_harness_types::{ProviderReplay, project_provider_replay};
 
 use crate::chat_completions_protocol::{
-    ChatCompletionsProtocolError, FunctionSchema, select_functions, validate_history, validate_request,
+    ChatCompletionsProtocolError, FunctionSchema, select_functions, validate_history_with_imports, validate_request,
 };
 use crate::chat_stream_types::{
     ChatStreamError, ChatStreamFailure, ConfiguredProviderSpec, ConfiguredStreamTiming, OpenChatStream,
@@ -27,7 +27,7 @@ use crate::chat_stream_types::{
 };
 use crate::openai_responses_error::OpenaiResponsesProtocolError;
 use crate::refusal::read_refusal;
-use crate::responses_protocol::{ReplayLimits, write_input, write_tool_choice};
+use crate::responses_protocol::{ReplayLimits, write_input_with_options, write_tool_choice};
 use crate::responses_request::merge_instructions;
 use crate::responses_turn::{ResponsesTurn, framing_limits};
 use crate::stream_decode::{ProtocolReducer, bounded, decode_with};
@@ -80,14 +80,28 @@ pub(crate) fn is_replay(parts_json: &str) -> bool {
 ///
 /// Returns [`OpenaiResponsesProtocolError`] when the request asks for
 /// something this route cannot send.
-pub(crate) fn encode(provider_id: ProviderId, input: &RequestData) -> Result<String, OpenaiResponsesProtocolError> {
+pub(crate) fn encode(
+    spec: &ConfiguredProviderSpec,
+    provider_id: ProviderId,
+    input: &RequestData,
+) -> Result<String, OpenaiResponsesProtocolError> {
     // The API caches prompt prefixes on its own and has no breakpoint field.
     if input.options.provider.prompt_caching {
         return Err(ChatCompletionsProtocolError::UnsupportedProviderOption.into());
     }
-    // Images a person attached are not written as input items yet, so a
-    // request that carries any is refused rather than sent without them.
-    validate_request(input, false)?;
+    let supports_vision = spec
+        .model(input.model.as_str())
+        .and_then(|model| model.supports_vision)
+        .unwrap_or(false);
+    validate_request(input, supports_vision)?;
+    if !supports_vision
+        && input.messages.iter().any(|message| {
+            matches!(message, Message::ToolResult { status, content, memory: Some(memory), .. }
+            if !memory.images().is_empty() && !crate::tool_result::is_denied(*status, content))
+        })
+    {
+        return Err(ChatCompletionsProtocolError::UnsupportedVision.into());
+    }
     let messages = project_messages(
         &input.messages,
         &ProviderSelection {
@@ -95,7 +109,7 @@ pub(crate) fn encode(provider_id: ProviderId, input: &RequestData) -> Result<Str
             model: input.model.clone(),
         },
     );
-    validate_history(&messages)?;
+    validate_history_with_imports(&messages, &input.options.provider.imported_calls)?;
     // `none` still advertises the tools, as the Messages route does: history
     // may hold calls to them, and a changed tool list breaks the cached
     // prefix.
@@ -111,7 +125,12 @@ pub(crate) fn encode(provider_id: ProviderId, input: &RequestData) -> Result<Str
         "input".to_owned(),
         with_instructions_first(
             merge_instructions(&input.instructions),
-            write_input(&messages, ReplayLimits::default())?,
+            write_input_with_options(
+                &messages,
+                ReplayLimits::default(),
+                input.options.provider.tool_errors,
+                &input.images,
+            )?,
         ),
     );
     if !functions.is_empty() {
@@ -218,7 +237,7 @@ pub(crate) async fn open<T: HttpTransport>(
 ) -> Result<OpenChatStream, ChatStreamError> {
     let body = match payload {
         Some(payload) => payload.to_owned(),
-        None => encode(provider_id, input)?,
+        None => encode(spec, provider_id, input)?,
     };
     if cancel.is_cancelled() {
         return Err(ChatStreamError::Cancelled);

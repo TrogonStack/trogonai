@@ -145,14 +145,6 @@ fn replace_once(text: &str, input: &EditInput) -> Result<String, String> {
     Ok(format!("{before}{}{after}", input.new_text))
 }
 
-fn result_text(path: &str, count: usize) -> String {
-    if count == 1 {
-        format!("Replaced one place in {path}.")
-    } else {
-        format!("Replaced {count} places in {path}.")
-    }
-}
-
 async fn read_text(
     files: &dyn trogonai_harness_host::FileSystem,
     resolved: &std::path::Path,
@@ -202,7 +194,7 @@ impl EditTool {
             .write(&resolved, edited.as_bytes())
             .await
             .map_err(|error| fs_failure(&input.path, &error))?;
-        Ok(ToolOutcome::text(result_text(&input.path, 1)).touching(resolved))
+        Ok(ToolOutcome::text(format!("Replaced one place in {}.", input.path)).touching(resolved))
     }
 
     async fn call_pi(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
@@ -215,7 +207,7 @@ impl EditTool {
             .write(&resolved, edited.as_bytes())
             .await
             .map_err(|error| fs_failure(&path, &error))?;
-        Ok(ToolOutcome::text(result_text(&path, edits.len())).touching(resolved))
+        Ok(ToolOutcome::text(format!("Successfully replaced {} block(s) in {path}.", edits.len())).touching(resolved))
     }
 }
 

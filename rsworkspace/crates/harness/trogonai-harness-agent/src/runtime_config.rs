@@ -123,6 +123,51 @@ pub enum StepLimitPolicy {
     /// turn completes on that summary, marked as cut short. The step is one of
     /// the budget's, not one beyond it.
     WrapUp,
+    /// End normally with a named limit notice. Token and permission stops still fail.
+    ReturnNotice(&'static str),
+}
+
+/// Actions allowed when a provider ends a step without a usable final answer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReplyPolicy {
+    /// Maximum consecutive completed empty responses to retry.
+    pub empty_retries: u8,
+    /// Cancellable delay between empty attempts.
+    pub retry_delay: std::time::Duration,
+    /// Continue a text cutoff within a finite step budget.
+    pub continue_cutoff: bool,
+}
+
+/// Independent choices for a turn, resolved against its effective limits.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TurnPolicy {
+    /// How the provider sees errors from executed tools.
+    pub tool_errors: trogonai_harness_contracts::provider::ToolErrorPresentation,
+    /// What to do with an empty or truncated reply.
+    pub replies: ReplyPolicy,
+    /// Whether a finite step bound also sets the allowance for repeated tool evidence.
+    pub stall_until_limit: bool,
+    /// What to do once all steps are spent.
+    pub on_limit: StepLimitPolicy,
+}
+
+impl TurnPolicy {
+    /// Apply the resolved budget. An unlimited turn keeps the ordinary stall guard.
+    pub fn apply(self, config: &mut RuntimeConfig) {
+        config.tool_errors = self.tool_errors;
+        config.replies = self.replies;
+        if let MaxAgentSteps::UpTo(limit) = config.steps.limit {
+            if self.stall_until_limit {
+                config.tool_progress = config.tool_progress.with_stall_limit(StalledRoundLimit::new(limit));
+            }
+            config.steps.on_limit = self.on_limit;
+            if let StepLimitPolicy::ReturnNotice(label) = self.on_limit {
+                config.steps.notice = format!("{label}={limit} reached");
+            }
+        } else {
+            config.replies.continue_cutoff = false;
+        }
+    }
 }
 
 /// Whether the model is told how many of its steps are left.
@@ -315,6 +360,10 @@ pub struct RuntimeConfig {
     pub history: HistoryStrategy,
     /// Bounded observation of tool work, independent of the total step budget.
     pub tool_progress: ToolProgressPolicy,
+    /// Recovery for completed empty and truncated answers.
+    pub replies: ReplyPolicy,
+    /// Presentation only, independent of the recorded tool status.
+    pub tool_errors: trogonai_harness_contracts::provider::ToolErrorPresentation,
     /// How the turn answers: how hard, how fast, how much it may be shown.
     pub settings: AgentTurnSettings,
     /// How the person asks the turn to stop.
@@ -368,6 +417,8 @@ impl RuntimeConfig {
             session_tokens: trogonai_harness_config::MaxSessionTokens::Unbounded,
             history: HistoryStrategy::default(),
             tool_progress: ToolProgressPolicy::default(),
+            replies: ReplyPolicy::default(),
+            tool_errors: Default::default(),
             settings: AgentTurnSettings::default(),
             cancel,
             recovery_pause: None,

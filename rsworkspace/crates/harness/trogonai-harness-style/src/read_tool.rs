@@ -20,7 +20,16 @@ use crate::output_shape::OutputShape;
 pub use constants::READ_TOOL_NAME;
 use constants::{DESCRIPTION, LIMIT_DESCRIPTION, LIMIT_FIELD, MAX_FILE_BYTES, OFFSET_DESCRIPTION, OFFSET_FIELD};
 use image::{detect, image_outcome};
-use render::render_text_read;
+use render::{OffsetPastEnd, render_text_read};
+
+/// How an empty read or an offset beyond the last line reaches the model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadPresentation {
+    /// Preserve empty text and report invalid offsets as argument errors.
+    Shared,
+    /// Show Pi's empty tool output marker and line count on offset failure.
+    Pi,
+}
 
 /// Reads a file in the workspace, from a line for some lines.
 ///
@@ -30,6 +39,7 @@ use render::render_text_read;
 #[derive(Debug, Clone)]
 pub struct ReadTool {
     spec: ToolSpec,
+    presentation: ReadPresentation,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,7 +54,14 @@ impl ReadTool {
     /// the style's output shape; reads do not apply Bash tail shaping.
     #[must_use]
     pub fn new(_shape: OutputShape) -> Self {
+        Self::presented(ReadPresentation::Shared)
+    }
+
+    /// Selects the result wording independently of the Bash output shape.
+    #[must_use]
+    pub fn presented(presentation: ReadPresentation) -> Self {
         Self {
+            presentation,
             spec: ToolSpec {
                 name: ToolName::from_static(READ_TOOL_NAME),
                 description: DESCRIPTION.to_owned(),
@@ -137,9 +154,22 @@ impl Tool for ReadTool {
         }
         let text = String::from_utf8(bytes)
             .map_err(|_| ToolError::Failed(format!("{} is not UTF-8 text; look into it with bash", input.path)))?;
-        render_text_read(&text, &input.path, input.offset, input.limit)
-            .map(|rendered| ToolOutcome::text(rendered.content))
-            .map_err(ToolError::InvalidArguments)
+        match render_text_read(&text, &input.path, input.offset, input.limit) {
+            Ok(rendered) if self.presentation == ReadPresentation::Pi && rendered.content.is_empty() => {
+                Ok(ToolOutcome::text("(no tool output)"))
+            }
+            Ok(rendered) => Ok(ToolOutcome::text(rendered.content)),
+            Err(OffsetPastEnd { offset, total }) => match self.presentation {
+                ReadPresentation::Pi => Err(ToolError::Failed(format!(
+                    "Offset {offset} is beyond end of file ({total} lines total)"
+                ))),
+                ReadPresentation::Shared => Err(ToolError::InvalidArguments(format!(
+                    "`{OFFSET_FIELD}` {offset} is past the end of {}, which has {total} {}",
+                    input.path,
+                    if total == 1 { "line" } else { "lines" }
+                ))),
+            },
+        }
     }
 }
 

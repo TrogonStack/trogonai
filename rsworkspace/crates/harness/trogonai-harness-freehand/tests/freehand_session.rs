@@ -57,7 +57,10 @@ const SUMMARY: &str = "The user asked for MEMORY-OF-TASKS one and two; a notes f
 /// What the scripted model does when asked.
 enum Step {
     /// Calls `bash` once with this command.
-    Bash { id: &'static str, command: String },
+    Bash {
+        id: &'static str,
+        command: String,
+    },
     /// Calls `bash` once and reports this much input.
     BashPast {
         id: &'static str,
@@ -65,11 +68,18 @@ enum Step {
         input: u64,
     },
     /// Writes a long assistant message before calling the tool.
-    LongBash { id: &'static str, input: u64 },
+    LongBash {
+        id: &'static str,
+        input: u64,
+    },
     /// Answers in text and makes no call.
     Answer(&'static str),
+    Cutoff(&'static str),
     /// Answers in text, reporting this much input.
-    AnswerPast { text: &'static str, input: u64 },
+    AnswerPast {
+        text: &'static str,
+        input: u64,
+    },
     /// Refuses the request as too long for the window.
     Overflow,
     /// Refuses the request the way a provider answers 400.
@@ -229,6 +239,15 @@ impl StreamProvider for Scripted {
                 Some(format!("Part-{id} {}", "word ".repeat(9_120))),
             ),
             Step::Answer(text) => answer(text),
+            Step::Cutoff(text) => vec![
+                Ok(StreamEvent::Content(text.into())),
+                Ok(StreamEvent::Finished(Box::new(ProviderCompletion {
+                    content: Some(text.into()),
+                    usage: usage(1200),
+                    finish_reason: Some(FinishReason::Length),
+                    ..ProviderCompletion::default()
+                }))),
+            ],
             Step::AnswerPast { text, input } => answer_with(text, input),
             Step::Overflow => {
                 return Err(ProviderError::BadRequest(
@@ -441,6 +460,43 @@ fn session_with_limits(
         .with_stream_provider(provider.clone())
         .with_model_catalog(Arc::new(CatalogWindow { model, window, output }));
     open(&rig.deps, composed).unwrap()
+}
+
+#[test]
+fn freehand_bash_saves_recoverable_output_in_its_session() {
+    on_big_stack(|| {
+        let rig = rig(&[]);
+        let provider = Scripted::new([
+            Step::Bash {
+                id: "save-output",
+                command: "printf '%040100d' 1".to_owned(),
+            },
+            Step::Bash {
+                id: "recover-output",
+                command: r#"printf '%s\n' "$FREEHAND_SESSION"; wc -c < "$FREEHAND_SESSION"/.bash-output/*.txt"#
+                    .to_owned(),
+            },
+            Step::Answer("ok"),
+        ]);
+        let session = session_with_window(&rig, &provider, WIDE_WINDOW);
+        let directory = session.paths().transcript().parent().unwrap().to_path_buf();
+        block_on(session.prompt("Save and recover the output")).unwrap();
+        session.close();
+        assert!(!rig.work.join(".bash-output").exists());
+        let seen = provider.seen();
+        let saved = bash_result(&seen[1].request)
+            .unwrap()
+            .split_once("; full output: ")
+            .unwrap()
+            .1;
+        let path = std::path::Path::new(saved.split_once(']').unwrap().0);
+        assert!(path.starts_with(directory.join(".bash-output")));
+        assert_eq!(std::fs::read_to_string(path).unwrap(), format!("{:040100}", 1));
+        let recovered = results(&seen[2].request)[1].1;
+        let mut lines = recovered.lines();
+        assert_eq!(lines.next().unwrap(), directory.to_string_lossy());
+        assert_eq!(lines.next().unwrap().trim(), "40100");
+    });
 }
 
 #[test]
@@ -1342,5 +1398,75 @@ fn a_freehand_small_window_summarizes_the_task_and_keeps_both_recent_steps() {
         assert!(mentions(next, "Part-a") && mentions(next, "Part-b"));
         assert_eq!(results(next).len(), 2);
         assert!(matches!(next.options.max_output_tokens, Some(1..=15_615)));
+    });
+}
+
+#[test]
+fn empty_reply_retries_then_cutoff_keeps_the_partial_before_continuing() {
+    on_big_stack(|| {
+        let rig = rig(&[]);
+        let provider = Scripted::new([Step::Answer(""), Step::Cutoff("Partial answer."), Step::Answer("done")]);
+        let session = session_with_window(&rig, &provider, WIDE_WINDOW);
+        let reply = block_on(session.prompt("work")).unwrap();
+        session.close();
+        let seen = provider.seen();
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen[0].request.messages, seen[1].request.messages);
+        assert!(
+            seen[2]
+                .request
+                .messages
+                .iter()
+                .any(|m| matches!(m, Message::Assistant {content: Some(text), ..} if text == "Partial answer."))
+        );
+        assert!(mentions(&seen[2].request, "cut off"));
+        assert_eq!(status_count(&seen[2].request), 1);
+        assert_eq!(reply.answer, "done");
+    });
+}
+
+#[test]
+fn empty_replies_stop_at_three_even_after_a_tool_call() {
+    on_big_stack(|| {
+        let rig = rig(&[]);
+        let provider = Scripted::new([
+            Step::Bash {
+                id: "once",
+                command: "printf x >> calls".into(),
+            },
+            Step::Answer(""),
+            Step::Answer(""),
+            Step::Answer(""),
+            Step::Answer("unexpected"),
+        ]);
+        let session = session_with_window(&rig, &provider, WIDE_WINDOW);
+        assert!(block_on(session.prompt("work")).is_err());
+        session.close();
+        let seen = provider.seen();
+        assert_eq!(seen.len(), 4);
+        assert_eq!(seen[1].request.messages, seen[3].request.messages);
+        assert_eq!(std::fs::read(rig.work.join("calls")).unwrap(), b"x");
+    });
+}
+
+#[test]
+fn identical_completed_tools_can_reach_the_configured_step_limit() {
+    on_big_stack(|| {
+        let rig = rig(&[]);
+        let provider =
+            Scripted::new(
+                ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"].map(|id| Step::Bash {
+                    id,
+                    command: "printf ok".into(),
+                }),
+            );
+        let mut composed = launch(&rig.deps).unwrap();
+        composed.cfg.run_settings.push_assignment("max_agent_steps=12").unwrap();
+        composed.cfg = composed.cfg.with_stream_provider(provider.clone());
+        let session = open(&rig.deps, composed).unwrap();
+        let reply = block_on(session.prompt("work"));
+        session.close();
+        assert_eq!(provider.seen().len(), 12);
+        assert_eq!(reply.unwrap().answer.trim(), "max_turns=12 reached");
     });
 }

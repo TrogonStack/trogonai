@@ -11,6 +11,8 @@
 
 #[cfg(test)]
 mod refusal_tests;
+mod repair;
+mod responses;
 #[cfg(test)]
 mod tests;
 
@@ -20,7 +22,7 @@ use async_trait::async_trait;
 use trogonai_harness_agent::model_call_hook::{
     CallMessages, ModelCallHook, ModelCallIndex, ModelCallReport, ModelStepReport,
 };
-use trogonai_harness_contracts::ProviderError;
+use trogonai_harness_contracts::{ProviderError, VerifiedAttachments};
 use trogonai_harness_host::FileSystem;
 use trogonai_harness_types::Message;
 use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind};
@@ -40,8 +42,9 @@ struct State {
     exported: Option<Exported>,
     meter: Meter,
     steps: StepMeter,
-    /// Whether this call loaded an edit that has not yet been accepted or restored.
-    pending_edit: bool,
+    /// Imported data has the same lifetime as the edit that introduced it.
+    pending_edit: Option<responses::Imported>,
+    accepted: responses::Imported,
 }
 
 /// The conversation as it was last written out.
@@ -58,6 +61,7 @@ struct Exported {
 enum Unusable {
     Malformed(serde_json::Error),
     Empty,
+    Unsupported,
 }
 
 impl TranscriptFile {
@@ -71,7 +75,8 @@ impl TranscriptFile {
                 exported: None,
                 meter: Meter::new(),
                 steps: StepMeter::new(),
-                pending_edit: false,
+                pending_edit: None,
+                accepted: responses::Imported::default(),
             }),
         }
     }
@@ -90,15 +95,9 @@ impl TranscriptFile {
             .clone()
     }
 
-    fn set_pending_edit(&self, pending: bool) {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner).pending_edit = pending;
-    }
-
-    fn take_pending_edit(&self) -> bool {
+    fn set_pending_edit(&self, imported: Option<responses::Imported>) -> bool {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let pending = state.pending_edit;
-        state.pending_edit = false;
-        pending
+        std::mem::replace(&mut state.pending_edit, imported).is_some()
     }
 
     async fn export(&self, conversation: &[Message]) -> Result<Vec<u8>, String> {
@@ -120,6 +119,7 @@ impl TranscriptFile {
         let path = self.paths.transcript().display();
         let reason = match unusable {
             Unusable::Malformed(error) => error.to_string(),
+            Unusable::Unsupported => "unsupported Responses item or invalid inline image".to_owned(),
             Unusable::Empty => "it holds no messages".to_owned(),
         };
         format!(
@@ -158,20 +158,20 @@ impl ModelCallHook for TranscriptFile {
             _ => None,
         };
         let Some(edited) = edited else {
-            self.set_pending_edit(false);
+            self.set_pending_edit(None);
             return if exported.replaced {
                 CallMessages::Replace(carried_forward(exported.conversation, added, assembled))
             } else {
                 CallMessages::Keep
             };
         };
-        match parse(&edited) {
-            Ok(conversation) => {
-                self.set_pending_edit(true);
-                CallMessages::Replace(carried_forward(conversation, added, assembled))
+        match parse(&edited, assembled, &exported.conversation) {
+            Ok(edit) => {
+                self.set_pending_edit(Some(edit.imported));
+                CallMessages::Replace(carried_forward(edit.messages, added, assembled))
             }
             Err(unusable) => {
-                self.set_pending_edit(false);
+                self.set_pending_edit(None);
                 let base = if exported.replaced {
                     carried_forward(exported.conversation, added, assembled)
                 } else {
@@ -184,7 +184,7 @@ impl ModelCallHook for TranscriptFile {
 
     async fn rejected(&self, call: ModelCallIndex, error: &ProviderError) -> Option<String> {
         let _ = call;
-        if !self.take_pending_edit() {
+        if !self.set_pending_edit(None) {
             return None;
         }
         let exported = self.exported()?;
@@ -193,6 +193,51 @@ impl ModelCallHook for TranscriptFile {
             None => false,
         };
         Some(self.refusal_note(error, restored))
+    }
+
+    fn restored_messages(&self, sent: &[Message], note: &str) -> Option<Vec<Message>> {
+        let mut restored = self.exported()?.conversation;
+        // FreeHand checkpoints the request before the reply whose tools edited
+        // the transcript. Leave that reply and its results in the execution
+        // journal, but do not replay them on a retry of the prior request.
+        let Message::Assistant { tool_calls, .. } = restored.pop()? else {
+            return None;
+        };
+        if tool_calls.is_empty() {
+            return None;
+        }
+        let result = sent.iter().rposition(|message| {
+            matches!(message, Message::ToolResult {tool_call_id, ..}
+            if tool_calls.iter().any(|call| call.id == *tool_call_id))
+        })?;
+        restored.extend_from_slice(sent.get(result + 1..)?);
+        restored.push(Message::user(note));
+        Some(restored)
+    }
+
+    fn imported_calls(&self, messages: &[Message]) -> Vec<trogonai_harness_types::ToolCallId> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let imported = state.pending_edit.as_ref().unwrap_or(&state.accepted);
+        imported
+            .calls
+            .iter()
+            .filter(|call| messages.iter().any(|m| m.tool_calls().contains(call)))
+            .map(|call| call.id.clone())
+            .collect()
+    }
+
+    fn verified_images(&self, messages: &[Message]) -> VerifiedAttachments {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut held = state.accepted.images.clone();
+        if let Some(imported) = &state.pending_edit {
+            held.absorb(imported.images.clone());
+        }
+        held.retain(|attachment| responses::referenced(messages, attachment));
+        held
+    }
+
+    fn repair(&self, error: &ProviderError, sent: &[Message]) -> Option<Vec<Message>> {
+        repair::correct(error, sent)
     }
 
     async fn after_call(&self, report: &ModelCallReport<'_>) -> Option<String> {
@@ -208,12 +253,23 @@ impl ModelCallHook for TranscriptFile {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             state.steps.note_start(report.started_at);
             let line = state.meter.record(&report.usage, report.elapsed);
+            if let Some(imported) = state.pending_edit.take() {
+                state.accepted.calls = imported.calls;
+                state.accepted.images.absorb(imported.images);
+            }
+            state
+                .accepted
+                .calls
+                .retain(|call| report.sent.iter().any(|m| m.tool_calls().contains(call)));
+            state
+                .accepted
+                .images
+                .retain(|attachment| responses::referenced(report.sent, attachment));
             state.exported = Some(Exported {
                 conversation,
                 bytes: written.as_ref().ok().cloned(),
                 replaced: report.replaced,
             });
-            state.pending_edit = false;
             line
         };
         let shown = match written {
@@ -248,12 +304,58 @@ fn since_last_reply(assembled: &[Message]) -> Option<&[Message]> {
     assembled.get(last_reply + 1..)
 }
 
-fn parse(bytes: &[u8]) -> Result<Vec<Message>, Unusable> {
-    let conversation: Vec<Message> = serde_json::from_slice(bytes).map_err(Unusable::Malformed)?;
-    if conversation.is_empty() {
+fn parse(bytes: &[u8], assembled: &[Message], exported: &[Message]) -> Result<responses::Edit, Unusable> {
+    let items: Vec<serde_json::Value> = serde_json::from_slice(bytes).map_err(Unusable::Malformed)?;
+    if items.is_empty() {
         return Err(Unusable::Empty);
     }
-    Ok(conversation)
+    if !std::str::from_utf8(bytes).is_ok_and(trogonai_harness_types::json::is_strict_document) {
+        return Err(Unusable::Unsupported);
+    }
+    if items.iter().any(|item| item.get("type").is_some()) {
+        return responses::Edit::read(&items, assembled).ok_or(Unusable::Unsupported);
+    }
+    let messages = items
+        .into_iter()
+        .map(serde_json::from_value)
+        .collect::<Result<Vec<Message>, _>>()
+        .map_err(Unusable::Malformed)?;
+    // Preserve the host's instruction lane. Native edits may keep its
+    // original prefix or omit it, but never add or change instructions.
+    let prefix = assembled
+        .iter()
+        .take_while(|m| matches!(m, Message::System { .. }))
+        .count();
+    let trusted = &assembled[..prefix];
+    let body = messages.strip_prefix(trusted).unwrap_or(&messages);
+    if !body.iter().all(|m| editable(m, exported)) {
+        return Err(Unusable::Unsupported);
+    }
+    let mut conversation = trusted.to_vec();
+    conversation.extend_from_slice(body);
+    Ok(responses::Edit::native(conversation))
+}
+
+/// The native format also contains host-only data. Only allow those records
+/// when they appeared in the last export. Locally requested tools in history
+/// are descriptive and never dispatched from this file.
+fn editable(message: &Message, exported: &[Message]) -> bool {
+    match message {
+        Message::System { .. } => false,
+        Message::User { images, .. } if images.is_empty() => true,
+        Message::Assistant {
+            provider_replay: None,
+            tool_calls,
+            ..
+        } if tool_calls
+            .iter()
+            .all(|call| matches!(call.provenance, trogonai_harness_types::Provenance::Local)) =>
+        {
+            true
+        }
+        Message::ToolResult { memory: None, .. } => true,
+        _ => exported.contains(message),
+    }
 }
 
 /// `base` followed by `added`, with the turn's own copy of the last reply put back.
@@ -272,10 +374,19 @@ fn carried_forward(mut base: Vec<Message>, added: &[Message], assembled: &[Messa
         .iter_mut()
         .rev()
         .find(|message| matches!(message, Message::Assistant { .. }));
-    if let (Some(turn_reply), Some(base_reply)) = (turn_reply, base_reply)
-        && says_the_same(base_reply, turn_reply)
-    {
-        base_reply.clone_from(turn_reply);
+    if let Some(turn_reply) = turn_reply {
+        if let Some(base_reply) = base_reply.filter(|reply| says_the_same(reply, turn_reply)) {
+            base_reply.clone_from(turn_reply);
+        } else if let Message::Assistant { tool_calls, .. } = turn_reply
+            && added.iter().any(|item| {
+                matches!(item, Message::ToolResult {tool_call_id, ..}
+                if tool_calls.iter().any(|call| call.id == *tool_call_id))
+            })
+        {
+            // A bare Responses edit replaces the prefix. The live reply must
+            // still precede the results that arrived after the file was saved.
+            base.push(turn_reply.clone());
+        }
     }
     base.extend_from_slice(added);
     base

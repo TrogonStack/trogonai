@@ -116,9 +116,24 @@ pub struct StructuredResponseFormat {
     pub schema: serde_json::Value,
 }
 
+/// How protocols without a separate error field present a failed operation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ToolErrorPresentation {
+    /// Mark failures for tools whose text alone does not distinguish success.
+    #[default]
+    Prefixed,
+    /// The tool supplies its own complete diagnostic.
+    Verbatim,
+}
+
 /// The controls one request carries.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProviderOptions {
+    /// Detached historical function calls imported by a transcript hook.
+    /// Only Responses may send these without a result for provider validation.
+    pub imported_calls: Vec<trogonai_harness_types::ToolCallId>,
+    /// Text projection only. The journal retains the actual tool status.
+    pub tool_errors: ToolErrorPresentation,
     /// The effort level to ask for, when there is one worth asking for.
     ///
     /// A name or nothing says the same thing once.

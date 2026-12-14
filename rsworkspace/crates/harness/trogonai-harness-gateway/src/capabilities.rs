@@ -293,6 +293,8 @@ impl Capabilities {
     #[must_use]
     pub fn provider_options(&self, effort: &ReasoningEffort, fast_mode: bool) -> ProviderOptions {
         ProviderOptions {
+            tool_errors: Default::default(),
+            imported_calls: Vec::new(),
             service_tier: trogonai_harness_types::service_tier::ServiceTierPreference::Off,
             reasoning: match effort {
                 ReasoningEffort::Named(name) if self.reasoning.allows(effort) => Some(name.clone()),

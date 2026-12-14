@@ -161,6 +161,22 @@ def file_state(work):
     return state
 
 
+def recovery_files(home):
+    """Snapshot only regular recovery files beneath the disposable home."""
+    files = {}
+    for parent, dirs, names in os.walk(home, followlinks=False):
+        if Path(parent).name != ".bash-output":
+            continue
+        dirs.clear()
+        for name in names:
+            path = Path(parent) / name
+            if path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1:
+                continue
+            with path.open("rb") as stream:
+                files[str(path)] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return files
+
+
 class BudgetRecorder(RecordingProvider):
     """Keep exact request identity without storing a thousand copies of growing history."""
 
@@ -220,7 +236,6 @@ def reference(style, home, work, api, model, record, env):
             "-p",
             TASK,
         ]
-    env["PI_OFFLINE"] = "1"
     config(
         home / ".pi/agent/models.json",
         {
@@ -314,6 +329,8 @@ def run(case, binary=None):
             ["/usr/bin/git", "init", "-q", "--template="], cwd=work, env=env, check=True
         )
         env["LOOPBACK_KEY"] = SYNTHETIC_API_KEY
+        if style == "pi":
+            env["PI_OFFLINE"] = "1"
         model = record["model"]["id"]
         server = make_recorder(case, model, replies, root)
         api = server.start() + "/v1"
@@ -390,6 +407,8 @@ def run(case, binary=None):
             "answer": out.decode(errors="replace").strip(),
             "error": err.decode(errors="replace")[-1500:] if code else "",
         }
+        if binary and case in {"fh.bash.output-recovery", "pi.bash.tail-recovery"}:
+            result["session_recovery"] = recovery_files(home)
         return json.loads(json.dumps(result).replace(SYNTHETIC_API_KEY, "[redacted]"))
 
 

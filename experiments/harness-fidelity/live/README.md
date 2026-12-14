@@ -51,6 +51,9 @@ mixed revisions, changed binary hashes, mismatched inputs and reused
 directories. Inspect missing cases, failed processes and first differences
 before interpreting any aggregate.
 
+Both Pi processes use the provider alias `loopback` and receive
+`PI_OFFLINE=1`. The native Responses model
+uses the fixture’s `supports_images` value for `supports_vision`.
 Both conditions use a disposable Git workspace, a fresh environment,
 a synthetic key, a local model entry and a loopback recorder. The
 FreeHand reference sets `FREEHAND_HOME` to the restored home so its
@@ -106,9 +109,12 @@ so the system shim cannot add Xcode cache errors to the output.
   absolute location from a workspace-relative one. For a relative
   path, `recovery_file_matches` checks that exact snapshot entry against
   the SHA-256 of the expected output, including its trailing newline.
-  An absent marker or absolute path gives a null result. The comparator
-  never opens a path supplied by a tool. The workspace comparison still
-  counts every recovery file.
+  For a native absolute path, the recorder separately snapshots regular,
+  single-link files under disposable home directories named `.bash-output`.
+  The comparator looks up the exact advertised path in that snapshot.
+  It never opens a path supplied by a tool. An absent marker or missing
+  snapshot leaves this fact unknown. The workspace comparison still
+  counts every file in the workspace.
 - For `fh.opening.user-and-project` and `pi.prompt.guidance`, the
   `*_in_expected_message` facts check the restored guidance text in
   the first user and first developer message respectively. For

@@ -236,14 +236,16 @@ def facts(row, requests):
         if marker:
             path = marker.group(1)
             kind = "absolute" if path.startswith("/") else "relative"
-            # The snapshot only contains workspace-relative names.
+            data = (
+                b"A" * 50000 if case == "fh.bash.output-recovery" else b"line\n" * 2500
+            ) + b"\n"
             if kind == "relative":
-                data = (
-                    b"A" * 50000
-                    if case == "fh.bash.output-recovery"
-                    else b"line\n" * 2500
+                matches = wrote(path, data)
+            elif "session_recovery" in row:
+                matches = (
+                    row["session_recovery"].get(path)
+                    == hashlib.sha256(data).hexdigest()
                 )
-                matches = wrote(path, data + b"\n")
         return {
             "recovery_path_advertised": marker is not None,
             "recovery_path_kind": kind,

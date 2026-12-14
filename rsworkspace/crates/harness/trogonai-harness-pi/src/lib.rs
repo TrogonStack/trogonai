@@ -30,8 +30,8 @@ use trogonai_harness_contracts::{PermissionMode, Tool};
 use trogonai_harness_style::{
     BashPresentation, BashTool, ComposeError, ComposeInputs, EditPresentation, EditTool, InstructionDiscovery,
     InstructionOrigin, InstructionPlacement, InstructionWalk, Opening, OpeningFacts, OpeningKind, OutputShape,
-    ReadTool, Reply, SessionFiles, SessionId, SkillCollision, SkillRoot, Style, StyleSession, StyleSessionError,
-    WriteTool, compose, named_reasoning,
+    ReadPresentation, ReadTool, Reply, SessionFiles, SessionId, SkillCollision, SkillRoot, Style, StyleSession,
+    StyleSessionError, WriteTool, compose, named_reasoning,
 };
 
 pub use constants::{
@@ -120,6 +120,10 @@ pub fn pi() -> Style {
             keep_recent: crate::constants::PI_KEEP_RECENT,
         },
         pacing: StepPacing::Silent,
+        turn_policy: trogonai_harness_agent::runtime_config::TurnPolicy {
+            tool_errors: trogonai_harness_contracts::provider::ToolErrorPresentation::Verbatim,
+            ..Default::default()
+        },
         steps: MaxAgentSteps::Unbounded,
         effort: named_reasoning(PI_REASONING),
         permission: PermissionMode::Yolo,
@@ -140,8 +144,8 @@ fn definition(_paths: &SessionFiles) -> AgentDefinition {
 /// `read`, `bash`, `edit` and `write`, in the order the model is offered them.
 fn four_tools(shape: OutputShape) -> Vec<Arc<dyn Tool>> {
     vec![
-        Arc::new(ReadTool::new(shape)),
-        Arc::new(BashTool::presented(BashPresentation::Pi, shape)),
+        Arc::new(ReadTool::presented(ReadPresentation::Pi)),
+        Arc::new(BashTool::presented(BashPresentation::Pi, shape).with_shell_session()),
         Arc::new(EditTool::presented(EditPresentation::Pi)),
         Arc::new(WriteTool::new().with_receipt(|path, _| format!("Successfully wrote to {path}"))),
     ]

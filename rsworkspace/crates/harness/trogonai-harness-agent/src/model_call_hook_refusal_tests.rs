@@ -244,3 +244,71 @@ fn the_call_after_a_restored_edit_keeps_the_accepted_history_and_the_note_once()
     assert_eq!(hook.refused().len(), 1);
     assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
 }
+
+struct Repairing;
+#[async_trait(?Send)]
+impl ModelCallHook for Repairing {
+    async fn before_call(&self, call: ModelCallIndex, assembled: &[Message]) -> CallMessages {
+        if call.call.get() == 1 {
+            CallMessages::Replace(marked(call, assembled))
+        } else {
+            CallMessages::Keep
+        }
+    }
+
+    fn repair(&self, _error: &ProviderError, sent: &[Message]) -> Option<Vec<Message>> {
+        let mut messages = sent.to_vec();
+        messages.push(Message::user("repaired the accepted transcript"));
+        Some(messages)
+    }
+}
+
+#[test]
+fn model_call_repair_survives_transport_retry_and_is_adopted_only_on_success() {
+    let mut rig = Rig::new();
+    let kept = Arc::new(Keeping::default());
+    rig.adoptions = Some(kept.clone());
+    rig.model_call = Some(Arc::new(Repairing));
+    let provider = Answering::scripted(vec![
+        Ok(looking()),
+        Err(refused()),
+        Err(unavailable()),
+        Ok(answering(Some("done"), FinishReason::Stop)),
+    ]);
+    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
+        .unwrap();
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 4);
+    assert!(!sent(&requests[1]).contains("repaired"));
+    for request in &requests[2..] {
+        assert_eq!(sent(request).matches("repaired the accepted transcript").count(), 1);
+        assert_eq!(
+            request
+                .messages
+                .iter()
+                .filter(|m| matches!(m, Message::ToolResult { .. }))
+                .count(),
+            1
+        );
+    }
+    let kept = kept.latest.lock().unwrap();
+    let adopted = kept.as_ref().expect("the repair was accepted");
+    assert!(
+        adopted
+            .messages
+            .contains(&Message::user("repaired the accepted transcript"))
+    );
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+}
+
+#[test]
+fn model_call_repair_cannot_loop_on_a_second_bad_request() {
+    let mut rig = Rig::new();
+    rig.adoptions = Some(Arc::new(Keeping::default()));
+    rig.model_call = Some(Arc::new(Repairing));
+    let provider = Answering::scripted(vec![Ok(looking()), Err(refused()), Err(refused())]);
+    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
+        .unwrap();
+    assert_eq!(provider.requests().len(), 3);
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+}

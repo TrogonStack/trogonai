@@ -11,7 +11,7 @@ use trogonai_harness_contracts::provider::{
     BoundHostProvider, ProviderRequest, StreamEvent, StreamProvider, VerifiedAttachments,
 };
 use trogonai_harness_contracts::tool::ToolSpec;
-use trogonai_harness_gateway::capabilities::Capabilities;
+use trogonai_harness_gateway::capabilities::{Capabilities, ImageInputSupport};
 use trogonai_harness_host::trace::{TraceContext, Tracer};
 use trogonai_harness_host::{CancelToken, Clock, Timer, trace_log};
 use trogonai_harness_types::UnixMillis;
@@ -47,7 +47,9 @@ use crate::loop_state::{
     AbandonedToolStart, CommonStopState, CredentialRefreshPolicy, ParentTurnDeliveryState, SettledAttempt, StepOpening,
     StepRequestInput, TurnLoopState,
 };
-use crate::model_call_hook::{AnsweredStep, ModelCallReport, ModelCallSeam, TranscriptAdoptionError, refusal_note};
+use crate::model_call_hook::{
+    AnsweredStep, ModelCallReport, ModelCallSeam, RefusalRecovery, TranscriptAdoptionError, refusal_note,
+};
 use crate::network_record::{network_outcome_from_failure, network_outcome_from_settled, push_network_record};
 use crate::prompt_context::{
     CompactionDecision, CompactionPlanInput, CompactionTrigger, ProviderRequestMeasurementInput, RequestCost,
@@ -573,9 +575,8 @@ pub async fn run_attempt_loop(
     // Which request of this step's one model call goes out next, so a retry
     // reads as the same call asked again rather than as a new one.
     let mut next_attempt = std::num::NonZeroU32::MIN;
-    // Whether the next request goes back to the last messages the provider
-    // accepted, because the hook answered a refusal of the one before it.
-    let mut restoring = false;
+    // One hook correction per step, also used by transport retries of that correction.
+    let mut recovery = None;
 
     loop {
         if std::mem::take(&mut reopen_stream) {
@@ -642,12 +643,11 @@ pub async fn run_attempt_loop(
             },
             seams.tracer,
         );
-        let restoring_now = std::mem::take(&mut restoring);
         let (messages, mut hooked) = match seams.model_call.as_ref() {
             Some(seam) => {
                 let call = seam.ledger.next_call(turn.turn_id, seams.step_id, next_attempt);
                 let (messages, hooked) = seam
-                    .lay_out(call, messages, restoring_now, seams.suffix.messages())
+                    .lay_out(call, messages, recovery.as_ref(), seams.suffix.messages())
                     .await;
                 (messages, Some(hooked))
             }
@@ -669,9 +669,18 @@ pub async fn run_attempt_loop(
             offered_tools: turn.offered_tools.clone(),
             registry: seams.row_context.registry,
         })?;
+        if let Some(seam) = seams.model_call.as_ref() {
+            request.set_imported_calls(seam.hook.imported_calls(request.messages()));
+        }
+        let hook_images = seams
+            .model_call
+            .as_ref()
+            .filter(|_| turn.capabilities.image_input_support() == ImageInputSupport::Native)
+            .and_then(|seam| seam.with_hook_images(turn.images, request.messages()));
+        let images = hook_images.as_ref().unwrap_or(turn.images);
         let fitted = request.fit_images(
             &route.model,
-            turn.images,
+            images,
             RequestImageLimits::for_route(
                 &turn.job.provider,
                 &route.model,
@@ -680,7 +689,7 @@ pub async fn run_attempt_loop(
             turn.config.settings.result_limit.max_bytes,
         );
 
-        let mut sent = request.sent_as(route.model.clone(), turn.images);
+        let mut sent = request.sent_as(route.model.clone(), images);
         let measured_request_cost = measure_request_budget(
             fitted.body(),
             &sent,
@@ -899,16 +908,19 @@ pub async fn run_attempt_loop(
         }
 
         if let Err(failure @ AttemptFailureError::Provider { error, .. }) = &outcome
-            && let Some(hooked) = hooked.as_ref().filter(|hooked| hooked.may_restore && hooked.fresh)
+            && recovery.is_none()
+            && let Some(hooked) = hooked.as_ref()
             && let Some(seam) = seams.model_call.as_ref()
             && HttpRefusal::of(failure)
                 .is_some_and(|refusal| !refusal.rejected_the_credential() && !refusal.worth_asking_again())
             && seams.stream.progress().is_attempt_replay_safe()
             && !seams.cancel.is_cancelled()
-            && let Some(note) = seam.hook.rejected(hooked.call, error).await
+            && let Some(correction) = seam.recover(hooked, error, request.messages()).await
         {
-            seams.suffix.messages_mut().push(refusal_note(note));
-            restoring = true;
+            if let RefusalRecovery::Restore(note) = &correction {
+                seams.suffix.messages_mut().push(refusal_note(note.clone()));
+            }
+            recovery = Some(correction);
             size_retry.restart();
             let update = seams.summary.finish_token_request_without_usage(false);
             seams

@@ -207,6 +207,7 @@ impl AttemptRequest {
             recovery_source_messages,
             exposure,
             provider_options: ProviderOptions {
+                tool_errors: config.tool_errors,
                 service_tier: config.settings.service_tier,
                 // The gateway always takes the request. A configured route
                 // takes it only when its protocol places cache breakpoints.
@@ -247,6 +248,11 @@ impl AttemptRequest {
     #[must_use]
     pub const fn exposure(&self) -> &StepToolExposure {
         &self.exposure
+    }
+
+    /// Names historical Responses calls a hook imported without results.
+    pub(crate) fn set_imported_calls(&mut self, calls: Vec<trogonai_harness_types::ToolCallId>) {
+        self.provider_options.imported_calls = calls;
     }
 
     /// The controls the request carries.

@@ -328,6 +328,7 @@ struct Observed {
 
 #[derive(Default)]
 struct Turn {
+    generating: Option<trogonai_harness_types::StepId>,
     answer: String,
     notices: Vec<String>,
     failure: Option<String>,
@@ -358,6 +359,20 @@ impl SessionObserver for Observed {
             // Text before a tool call is the model thinking aloud; only the
             // reply that ends the prompt is its answer.
             SessionEvent::ToolStarted { .. } => turn.answer.clear(),
+            // A cutoff can start another answer without running a tool. Keep
+            // streamed chunks within that step together, including after thinking.
+            SessionEvent::TurnPhase {
+                step_id,
+                phase: trogonai_harness_types::TurnPhase::Generating,
+            } => {
+                if turn
+                    .generating
+                    .replace(step_id)
+                    .is_some_and(|previous| previous != step_id)
+                {
+                    turn.answer.clear();
+                }
+            }
             SessionEvent::Error { message } => {
                 if turn.failure.is_none() {
                     turn.failure = Some(message);

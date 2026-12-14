@@ -2,10 +2,10 @@
 
 use serde::Serialize;
 use serde_json::{Map, Value};
-use trogonai_harness_contracts::provider::{DynamicFunctionTool, ToolChoice};
+use trogonai_harness_contracts::provider::{DynamicFunctionTool, ToolChoice, ToolErrorPresentation, VerifiedImages};
 use trogonai_harness_contracts::schema::{capped_description, capped_schema_descriptions};
 use trogonai_harness_contracts::tool::ToolSpec;
-use trogonai_harness_types::chat::{ArgumentIntegrity, Message, Provenance, ProviderReplay, ToolStatus};
+use trogonai_harness_types::chat::{ArgumentIntegrity, Message, Provenance, ProviderReplay};
 use trogonai_harness_types::provider::ProviderId;
 use trogonai_harness_types::{Billing, GatewayTimestamp, ModelId, ProviderUsage};
 
@@ -223,13 +223,23 @@ pub fn validate_replay_message(message: &Message, limits: ReplayLimits) -> Resul
 /// Writes the Responses `input` array for one turn.
 ///
 /// System messages are omitted here because Responses carries instructions
-/// separately. Image attachments remain deferred to a later slice.
+/// separately. Configured routes also supply verified prompt images.
 ///
 /// # Errors
 ///
 /// Returns [`ResponsesInputError`] when tool ids cannot be projected or a
 /// message uses a shape this encoder cannot write.
-pub fn write_input(messages: &[Message], limits: ReplayLimits) -> Result<Value, ResponsesInputError> {
+pub(crate) fn write_input_with_options(
+    messages: &[Message],
+    limits: ReplayLimits,
+    tool_errors: ToolErrorPresentation,
+    images: &VerifiedImages,
+) -> Result<Value, ResponsesInputError> {
+    for index in images.message_indexes() {
+        if !matches!(messages.get(index), Some(Message::User { .. })) {
+            return Err(ResponsesInputError::UnsupportedMessage { index });
+        }
+    }
     let projection = ToolCallProjection::new(messages)?;
     let mut items = Vec::new();
     for (index, message) in messages.iter().enumerate() {
@@ -253,7 +263,14 @@ pub fn write_input(messages: &[Message], limits: ReplayLimits) -> Result<Value, 
                 return Err(ResponsesInputError::UnsupportedMessage { index });
             }
             Message::System { .. } => {}
-            Message::User { content, .. } => {
+            Message::User {
+                content,
+                images: attachments,
+            } => {
+                let snapshots = images.for_message(index);
+                if !attachments.is_empty() && snapshots.is_empty() {
+                    return Err(ResponsesInputError::UnsupportedMessage { index });
+                }
                 let mut parts = Vec::new();
                 if !content.is_empty() {
                     parts.push(to_value(&TextPart {
@@ -261,6 +278,12 @@ pub fn write_input(messages: &[Message], limits: ReplayLimits) -> Result<Value, 
                         text: content,
                     }));
                 }
+                parts.extend(snapshots.iter().map(|image| {
+                    image_part(
+                        image.media_type(),
+                        &trogonai_harness_text::base64::encode(image.bytes()),
+                    )
+                }));
                 items.push(to_value(&RoleContent {
                     role: "user",
                     content: parts,
@@ -290,12 +313,7 @@ pub fn write_input(messages: &[Message], limits: ReplayLimits) -> Result<Value, 
                 memory,
                 ..
             } => {
-                let failed = *status == ToolStatus::Error;
-                let text = if failed {
-                    format!("Tool error: {content}")
-                } else {
-                    content.clone()
-                };
+                let text = crate::tool_result::projected_text(*status, content, tool_errors);
                 let images = memory
                     .as_ref()
                     .filter(|_| !crate::tool_result::is_denied(*status, content))
@@ -310,12 +328,7 @@ pub fn write_input(messages: &[Message], limits: ReplayLimits) -> Result<Value, 
                             text: &text,
                         }));
                     }
-                    parts.extend(images.iter().map(|image| {
-                        to_value(&InputImage {
-                            kind: "input_image",
-                            image_url: format!("data:{};base64,{}", image.mime_type, image.data),
-                        })
-                    }));
+                    parts.extend(images.iter().map(|image| image_part(&image.mime_type, &image.data)));
                     Value::Array(parts)
                 };
                 items.push(to_value(&FunctionCallOutput {
@@ -478,6 +491,15 @@ struct InputImage {
     #[serde(rename = "type")]
     kind: &'static str,
     image_url: String,
+    detail: &'static str,
+}
+
+fn image_part(media_type: &str, data: &str) -> Value {
+    to_value(&InputImage {
+        kind: "input_image",
+        image_url: format!("data:{media_type};base64,{data}"),
+        detail: "auto",
+    })
 }
 
 #[derive(Serialize)]

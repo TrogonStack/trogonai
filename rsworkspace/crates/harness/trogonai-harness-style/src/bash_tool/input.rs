@@ -95,18 +95,19 @@ fn decode_freehand(object: &Map<String, Value>) -> Result<BashInput, String> {
 
 fn freehand_timeout(value: &Value) -> Result<u64, String> {
     let seconds = match value {
-        Value::Number(number) => number
-            .as_u64()
-            .or_else(|| number.as_f64().map(|seconds| seconds as u64)),
+        Value::Number(number) => number.as_f64(),
         Value::String(text) if text.trim().bytes().all(|b| b.is_ascii_digit()) => text.trim().parse().ok(),
         _ => None,
-    };
-    match seconds {
-        Some(seconds) if (1..=FREEHAND_MAX_TIMEOUT_S).contains(&seconds) => Ok(seconds),
-        _ => Err(format!(
-            "`{TIMEOUT_S_FIELD}` must be a number of seconds from 1 to {FREEHAND_MAX_TIMEOUT_S}"
-        )),
     }
+    .filter(|seconds| seconds.is_finite())
+    .ok_or_else(|| format!("bash: {TIMEOUT_S_FIELD} must be a number of seconds; nothing was run"))?;
+    let seconds = seconds.trunc() as i128;
+    if !(1..=i128::from(FREEHAND_MAX_TIMEOUT_S)).contains(&seconds) {
+        return Err(format!(
+            "bash: {TIMEOUT_S_FIELD} must be between 1 and {FREEHAND_MAX_TIMEOUT_S} seconds, got {seconds}; the command was not run"
+        ));
+    }
+    Ok(seconds as u64)
 }
 
 fn decode_pi(object: &Map<String, Value>) -> Result<BashInput, String> {

@@ -256,6 +256,8 @@ fn request_options_from_wit(value: wit::RequestOptions) -> Result<RequestOptions
             wit::AttemptOwner::Agent => AttemptOwner::Agent,
         },
         provider: ProviderOptions {
+            tool_errors: Default::default(),
+            imported_calls: Vec::new(),
             reasoning: value
                 .provider
                 .reasoning

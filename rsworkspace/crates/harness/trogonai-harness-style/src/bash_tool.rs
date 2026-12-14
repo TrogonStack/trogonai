@@ -38,6 +38,7 @@ pub struct BashTool {
     spec: ToolSpec,
     presentation: BashPresentation,
     shape: OutputShape,
+    session_output: bool,
     authority: Option<CommandExecutionAuthority>,
 }
 
@@ -66,8 +67,17 @@ impl BashTool {
             },
             presentation,
             shape,
+            session_output: false,
             authority: None,
         }
+    }
+
+    /// Asks the host to bind the shell to its session. A missing or refused
+    /// private store never redirects output into the workspace.
+    #[must_use]
+    pub const fn with_shell_session(mut self) -> Self {
+        self.session_output = !matches!(self.presentation, BashPresentation::Shared);
+        self
     }
 
     /// How this tool advertises, decodes, invokes and renders a call.
@@ -150,6 +160,10 @@ impl Tool for BashTool {
         true
     }
 
+    fn uses_shell_session(&self) -> bool {
+        self.session_output
+    }
+
     fn captured_command_host(&self) -> CapturedCommandHost {
         CapturedCommandHost::Native
     }
@@ -168,12 +182,13 @@ impl Tool for BashTool {
         let root = context
             .primary_root()
             .ok_or_else(|| ToolError::Failed("bash needs a workspace root to run in".to_owned()))?;
-        let mut command = Command::new(BASH_PROGRAM)
+        let mut command = Command::new(BASH_PROGRAM).current_dir(root);
+        let script = self.bind_session(&mut command, context);
+        command = command
             .arg("-c")
-            .arg(self.presentation.output_script())
+            .arg(script)
             .arg(BASH_PROGRAM)
-            .arg(input.command.as_str())
-            .current_dir(root);
+            .arg(input.command.as_str());
         if let Some(timeout) = input.timeout {
             command = command.timeout(timeout);
         }
@@ -194,6 +209,52 @@ impl Tool for BashTool {
 }
 
 impl BashTool {
+    fn bind_session(&self, command: &mut Command, context: &ToolContext) -> String {
+        let script = self.presentation.output_script();
+        if !self.session_output {
+            return script.to_owned();
+        }
+        let session = context
+            .tool_result_store
+            .as_ref()
+            .and_then(|store| store.shell_session());
+        match self.presentation {
+            BashPresentation::Shared => script.to_owned(),
+            BashPresentation::FreeHand => {
+                if let Some(directory) = session.and_then(|session| session.log.parent()) {
+                    command
+                        .env
+                        .insert("FREEHAND_SESSION".to_owned(), directory.display().to_string());
+                    script.to_owned()
+                } else {
+                    format!("unset FREEHAND_SESSION; {script}")
+                }
+            }
+            BashPresentation::Pi => {
+                command.env.insert("PI_CODING_AGENT".to_owned(), "true".to_owned());
+                command
+                    .env
+                    .insert("PI_SESSION_ID".to_owned(), context.session_id.as_str().to_owned());
+                let clear = if let Some(session) = session {
+                    command
+                        .env
+                        .insert("PI_SESSION_FILE".to_owned(), session.log.display().to_string());
+                    command.env.insert("PI_PROVIDER".to_owned(), session.provider.clone());
+                    command.env.insert("PI_MODEL".to_owned(), session.model.clone());
+                    if let Some(reasoning) = &session.reasoning {
+                        command.env.insert("PI_REASONING_LEVEL".to_owned(), reasoning.clone());
+                        ""
+                    } else {
+                        "unset PI_REASONING_LEVEL; "
+                    }
+                } else {
+                    "unset PI_SESSION_FILE PI_PROVIDER PI_MODEL PI_REASONING_LEVEL; "
+                };
+                format!("{clear}{}{script}", constants::PI_OFFLINE_SCRIPT)
+            }
+        }
+    }
+
     async fn native_report(
         &self,
         input: &input::BashInput,
@@ -214,7 +275,14 @@ impl BashTool {
         let combined = presentation::combined(&output);
         let preview = shown::cut(self.presentation, self.shape, &combined, None);
         let recovery = if preview.truncated && !context.cancel.is_cancelled() {
-            Some(
+            Some(if self.session_output {
+                recovery::save_private(
+                    context.tool_result_store.as_deref(),
+                    context.call_id.as_str(),
+                    &combined,
+                )
+                .await
+            } else {
                 recovery::save(
                     context.host.files(),
                     root,
@@ -222,8 +290,8 @@ impl BashTool {
                     context.call_id.as_str(),
                     &combined,
                 )
-                .await,
-            )
+                .await
+            })
         } else {
             None
         };

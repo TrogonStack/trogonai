@@ -8,6 +8,27 @@ from observe import check_script, file_state, make_recorder
 
 
 class LiveTests(unittest.TestCase):
+    def test_private_recovery_snapshot_skips_links_and_unrelated_files(self):
+        import hashlib
+
+        from observe import recovery_files
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            saved = home / "session/.bash-output"
+            saved.mkdir(parents=True)
+            source = Path(tmp) / "outside"
+            source.write_bytes(b"unrelated")
+            (home / "link").symlink_to(source.parent, target_is_directory=True)
+            (saved / "linked.txt").symlink_to(source)
+            (saved / "hard.txt").hardlink_to(source)
+            output = saved / "command.txt"
+            output.write_bytes(b"captured")
+            self.assertEqual(
+                recovery_files(home),
+                {str(output): hashlib.sha256(b"captured").hexdigest()},
+            )
+
     def test_freehand_uses_the_fixture_home_for_config_and_user_guidance(self):
         from observe import reference
 
@@ -301,6 +322,13 @@ class NativeShell(unittest.TestCase):
                     env,
                     "task",
                 )
+                settings = json.loads(
+                    (home / ".trogonai-agent/settings.json").read_text()
+                )
+                metadata = settings["providers"]["loopback"]["model_metadata"][
+                    "fixture"
+                ]
+                self.assertIs(metadata["supports_vision"], True)
                 command = confined("/bin/bash", home, private, work, api)
                 code, out, err, expired = execute(
                     [*command, mode, """python3 -c "print('A'*50000)" """], work, env, 5
@@ -337,7 +365,7 @@ class NativeProfile(unittest.TestCase):
                 "test",
                 {
                     "case_id": "fh.history.fallback-compaction",
-                    "model": {"context_window": 32000},
+                    "model": {"context_window": 32000, "supports_images": False},
                 },
                 env,
                 str(sibling),
@@ -346,6 +374,6 @@ class NativeProfile(unittest.TestCase):
             self.assertNotEqual(code, 0)
             self.assertFalse(out)
             settings = json.loads((home / ".trogonai-agent/settings.json").read_text())
-            metadata = settings["providers"]["openai"]["model_metadata"]["test"]
-            self.assertNotIn("supports_vision", metadata)
+            metadata = settings["providers"]["loopback"]["model_metadata"]["test"]
+            self.assertIs(metadata["supports_vision"], False)
             self.assertLess(metadata["max_output_tokens"], metadata["context_window"])

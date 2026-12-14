@@ -89,7 +89,7 @@ fn two_disjoint_replacements_are_matched_against_the_original() {
     .expect("edited");
 
     assert!(!outcome.is_error);
-    assert_eq!(outcome.content, "Replaced 2 places in a.txt.");
+    assert_eq!(outcome.content, "Successfully replaced 2 block(s) in a.txt.");
     assert_eq!(contents(&files, "/w/a.txt"), "foo bar\nBAR\nbaz\n");
 }
 
@@ -149,7 +149,10 @@ fn overlapping_replacements_leave_the_file_alone() {
     )
     .expect_err("overlap");
 
-    assert!(error.to_string().contains("overlap"), "{}", error);
+    assert_eq!(
+        error.to_string(),
+        "edits[0] and edits[1] overlap in a.txt. Merge them into one edit or target disjoint regions."
+    );
     assert_eq!(contents(&files, "/w/a.txt"), "one\ntwo\nthree\n");
 }
 
@@ -582,6 +585,6 @@ fn one_successful_replacement_reports_the_same_count() {
     )
     .expect("edited");
 
-    assert_eq!(outcome.content, "Replaced one place in a.txt.");
+    assert_eq!(outcome.content, "Successfully replaced 1 block(s) in a.txt.");
     assert_eq!(contents(&files, "/w/a.txt"), "Hello, testing!");
 }

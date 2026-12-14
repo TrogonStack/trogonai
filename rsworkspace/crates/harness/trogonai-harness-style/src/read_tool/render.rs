@@ -5,7 +5,13 @@
 //! Later component bindings can call the same functions on bytes they already
 //! hold.
 
-use super::constants::{MAX_BYTES, MAX_LINES, OFFSET_FIELD};
+use super::constants::{MAX_BYTES, MAX_LINES};
+
+#[derive(Debug)]
+pub(super) struct OffsetPastEnd {
+    pub offset: usize,
+    pub total: usize,
+}
 
 /// A text read ready for the model, or why the requested offset is invalid.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,16 +26,13 @@ pub(super) fn render_text_read(
     path: &str,
     offset: Option<usize>,
     limit: Option<usize>,
-) -> Result<RenderedRead, String> {
+) -> Result<RenderedRead, OffsetPastEnd> {
     // The file counts a final empty position. The display budget counts
     // only lines with content or a terminator.
     let total = text.as_bytes().iter().filter(|&&byte| byte == b'\n').count() + 1;
     let first = offset.unwrap_or(1);
     if first > total {
-        return Err(format!(
-            "`{OFFSET_FIELD}` {first} is past the end of {path}, which has {total} {}",
-            if total == 1 { "line" } else { "lines" }
-        ));
+        return Err(OffsetPastEnd { offset: first, total });
     }
     let start = first.saturating_sub(1);
     let end = limit.map_or(total, |count| start.saturating_add(count).min(total));

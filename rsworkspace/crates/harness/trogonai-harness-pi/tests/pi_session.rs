@@ -450,6 +450,7 @@ fn pi_session() {
         },
     ]);
     let session = session(&rig, &provider);
+    let directory = session.paths().transcript().parent().unwrap().to_path_buf();
 
     let first = block_on(session.prompt("first task MARKER-ONE")).expect("the first turn finishes");
     let second = block_on(session.prompt("second task MARKER-TWO")).expect("the second turn finishes");
@@ -583,9 +584,10 @@ fn pi_session() {
         .expect("the exit code follows the recovery notice");
     let lines: Vec<_> = (1..=2500).map(|line| line.to_string()).collect();
     assert_eq!(tail, lines[500..].join("\n"));
-    assert!(path.starts_with(".bash-output/"));
+    assert!(std::path::Path::new(path).starts_with(directory.join(".bash-output")));
+    assert!(!rig.work.join(".bash-output").exists());
     assert_eq!(
-        std::fs::read_to_string(rig.work.join(path)).expect("the advertised output is readable"),
+        std::fs::read_to_string(path).expect("the advertised output is readable"),
         format!("{}\n", lines.join("\n"))
     );
     assert!(
@@ -594,7 +596,9 @@ fn pi_session() {
         returned[1].1
     );
     assert!(
-        returned[2].1.contains("Replaced one place in notes/a.txt."),
+        returned[2]
+            .1
+            .contains("Successfully replaced 1 block(s) in notes/a.txt."),
         "{}",
         returned[2].1
     );
@@ -1207,6 +1211,38 @@ fn a_long_pi_read_keeps_the_continuation_in_the_next_request() {
 }
 
 #[test]
+fn a_pi_session_shows_empty_reads_and_out_of_range_offsets() {
+    on_big_stack(|| {
+        let rig = rig(&[]);
+        std::fs::write(rig.work.join("empty.txt"), "").unwrap();
+        let provider = Scripted::new([
+            Step::Call {
+                id: "call-read-empty",
+                tool: "read",
+                arguments: json!({"path":"empty.txt"}),
+            },
+            Step::Call {
+                id: "call-read-offset",
+                tool: "read",
+                arguments: json!({"path":"empty.txt", "offset":4}),
+            },
+            Step::Answer {
+                text: "ok",
+                input: BELOW,
+            },
+        ]);
+        let session = session(&rig, &provider);
+        block_on(session.prompt("check the file")).expect("the turn finishes");
+        session.close();
+
+        let seen = provider.seen();
+        let returned = results(&seen[2].request);
+        assert_eq!(returned[0].1, "(no tool output)");
+        assert_eq!(returned[1].1, "Offset 4 is beyond end of file (1 lines total)");
+    });
+}
+
+#[test]
 fn a_pi_session_applies_a_batch_of_edits_in_one_call() {
     on_big_stack(|| {
         let rig = rig(&[]);
@@ -1238,7 +1274,7 @@ fn a_pi_session_applies_a_batch_of_edits_in_one_call() {
         let returned = results(&seen[1].request);
         assert_eq!(returned[0].0, "edit");
         assert!(
-            returned[0].1.contains("Replaced 2 places in app.conf."),
+            returned[0].1.contains("Successfully replaced 2 block(s) in app.conf."),
             "{}",
             returned[0].1
         );
@@ -1320,5 +1356,30 @@ fn a_reopened_pi_session_continues_the_named_conversation() {
         assert_eq!(users(request), ["remembered question", "next question"]);
         assert!(mentions(request, "remembered answer"));
         assert_eq!(systems(request).join("\n").matches(AGENTS_GUIDANCE.trim()).count(), 1);
+    });
+}
+
+#[test]
+fn pi_bash_points_at_its_own_session_file() {
+    on_big_stack(|| {
+        let rig = rig(&[]);
+        let provider = Scripted::new([
+            Step::Call {
+                id: "pi-env",
+                tool: "bash",
+                arguments: json!({"command": r#"test -f "$PI_SESSION_FILE" && printf '%s\n' "$PI_SESSION_ID" "$PI_SESSION_FILE" "$PI_CODING_AGENT""#}),
+            },
+            Step::Answer {
+                text: "ok",
+                input: BELOW,
+            },
+        ]);
+        let session = session(&rig, &provider);
+        let directory = session.paths().transcript().parent().unwrap();
+        let log = directory.join(trogonai_harness_session::log_markers::EVENTS_FILE);
+        let expected = format!("{}\n{}\ntrue\n", session.id().as_str(), log.display());
+        block_on(session.prompt("Check the session")).unwrap();
+        session.close();
+        assert_eq!(results(&provider.seen()[1].request)[0].1, expected);
     });
 }

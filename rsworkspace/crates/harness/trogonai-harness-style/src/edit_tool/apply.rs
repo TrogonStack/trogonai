@@ -211,7 +211,7 @@ fn match_edits(normalized: &str, path: &str, edits: &[EditReplacement]) -> Resul
         let current = &pair[1];
         if previous.match_index + previous.match_length > current.match_index {
             return Err(format!(
-                "`edits[{}]` and `edits[{}]` overlap in {path}",
+                "edits[{}] and edits[{}] overlap in {path}. Merge them into one edit or target disjoint regions.",
                 previous.edit_index, current.edit_index
             ));
         }

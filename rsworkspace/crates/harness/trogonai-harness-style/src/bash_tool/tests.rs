@@ -1119,3 +1119,69 @@ fn a_restarted_recovery_write_does_not_replace_an_existing_file() {
         .expect("new recovery file");
     assert!(saved.contains("after-restart"), "{saved}");
 }
+
+#[test]
+fn pi_bash_invokes_the_resolved_shell_path() {
+    let root = workspace();
+    let output = run_with(
+        &pi_bash(),
+        json!({"command": r#"test "$0" = "$BASH" && printf '%s' "$0""#}),
+        root.path(),
+    )
+    .unwrap();
+    assert!(Path::new(&output.content).is_absolute());
+    assert!(output.content.ends_with("/bash"));
+}
+
+#[test]
+fn freehand_rejects_invalid_timeouts_before_running_the_command() {
+    let tool = freehand_bash();
+    for (value, expected) in [(json!(0), 0), (json!(-1.7), -1), (json!("86401"), 86_401)] {
+        let args = json!({"command":"true","timeout_s":value});
+        assert_eq!(
+            tool.validate(&args).unwrap_err(),
+            format!("bash: timeout_s must be between 1 and 86400 seconds, got {expected}; the command was not run")
+        );
+        assert!(!tool.uses_command_authority(&args));
+    }
+    for value in ["", "1e2", "wrong"] {
+        let args = json!({"command":"true","timeout_s":value});
+        assert_eq!(
+            tool.validate(&args).unwrap_err(),
+            "bash: timeout_s must be a number of seconds; nothing was run"
+        );
+        assert!(!tool.uses_command_authority(&args));
+    }
+}
+
+#[test]
+fn a_missing_shell_grant_never_redirects_recovery_into_the_workspace() {
+    let root = workspace();
+    let tool = truncated_pi().with_shell_session();
+    let result = call_truncated(&tool, disk_host(), root.path(), "s1", "c1", "long enough");
+    assert!(result.content.contains("Could not save the full output"));
+    assert!(!root.path().join(".bash-output").exists());
+    assert!(
+        !BashTool::new(OutputShape::pi())
+            .with_shell_session()
+            .uses_shell_session()
+    );
+}
+
+#[test]
+fn pi_shell_replaces_stale_metadata_and_propagates_offline_mode() {
+    let root = workspace();
+    let ctx = context(disk_host(), root.path());
+    let mut command = Command::new("bash");
+    for name in ["PI_PROVIDER", "PI_MODEL", "PI_REASONING_LEVEL", "PI_SESSION_FILE"] {
+        command.env.insert(name.to_owned(), "stale".to_owned());
+    }
+    command.env.insert("PI_OFFLINE".to_owned(), "YeS".to_owned());
+    let tool = pi_bash().with_shell_session();
+    let script = tool.bind_session(&mut command, &ctx);
+    let command = command.arg("-c").arg(script).arg("bash").arg(
+        r#"printf "%s" "$PI_PROVIDER$PI_MODEL$PI_REASONING_LEVEL$PI_SESSION_FILE:$PI_OFFLINE:$PI_SKIP_VERSION_CHECK""#,
+    );
+    let output = block_on(ctx.host.process().unwrap().run(command)).unwrap();
+    assert_eq!(output.stdout, b":1:1");
+}

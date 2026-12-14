@@ -123,7 +123,7 @@ fn a_root_turns_own_prompt_is_the_request() {
 }
 
 #[test]
-fn a_childs_own_prompt_is_not_the_request() {
+fn a_child_prompt_is_not_the_root_request() {
     let authority = RootAuthority {
         origin: ReviewOrigin::Subagent,
         messages: vec!["tidy the repo".to_owned()],
@@ -144,4 +144,37 @@ fn a_run_with_a_project_hands_it_over_normalized() {
     config.workspace_root = Some(WorkspaceRoot::new("/work/./repo").expect("an absolute root"));
 
     assert_eq!(config.workspace_root(), Path::new("/work/repo"));
+}
+
+#[test]
+fn bounded_reply_recovery_preserves_ordinary_and_unlimited_guards() {
+    let mut ordinary = a_config();
+    ordinary.steps = StepBudget::of(MaxAgentSteps::from_count(42));
+    TurnPolicy::default().apply(&mut ordinary);
+    assert_eq!(ordinary.steps.on_limit, StepLimitPolicy::Fail);
+    assert_eq!(ordinary.tool_progress, ToolProgressPolicy::DEFAULT);
+    assert_eq!(ordinary.replies, ReplyPolicy::default());
+
+    let policy = TurnPolicy {
+        on_limit: StepLimitPolicy::ReturnNotice("steps"),
+        stall_until_limit: true,
+        replies: ReplyPolicy {
+            continue_cutoff: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut unlimited = a_config();
+    policy.apply(&mut unlimited);
+    assert_eq!(unlimited.tool_progress, ToolProgressPolicy::DEFAULT);
+    assert_eq!(unlimited.steps.on_limit, StepLimitPolicy::Fail);
+    assert!(!unlimited.replies.continue_cutoff);
+    policy.apply(&mut ordinary);
+    assert_eq!(ordinary.tool_progress.stall_limit().get(), 42);
+    assert_eq!(
+        ordinary.tool_progress.live_wait_limit(),
+        ToolProgressPolicy::DEFAULT.live_wait_limit()
+    );
+    assert_eq!(ordinary.steps.notice, "steps=42 reached");
+    assert!(ordinary.replies.continue_cutoff);
 }

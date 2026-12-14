@@ -129,7 +129,7 @@ pieces more than one style can use:
   context and total tokens, cost and elapsed time.
 - `Style`: a plain value naming a style's agent definition, tools, output
   shape, guidance files and where they go, history strategy, step pacing,
-  step limit, reasoning preference, permission mode, whether the finish-time
+  step limit, turn policy, reasoning preference, permission mode, whether the finish-time
   notes check runs, an optional model-call hook, and whether the session
   makes the side call that names it.
 - `compose`: turns a `Style` and the production inputs into a
@@ -210,6 +210,7 @@ Four small seams make this possible, each off by default:
 | Seam | Set through | Values | Default |
 | --- | --- | --- | --- |
 | `StepPacing` on `StepBudget` | `LaunchConfig::with_step_pacing` | `Announced`, `Silent` | `Announced` |
+| `TurnPolicy` | `LaunchConfig::turn_policy` | Tool error text, empty reply retries, cutoff continuation, stall allowance and step-limit outcome | Prefixed errors, ordinary reply and progress handling, failure at the limit |
 | `HistoryStrategy` on `RuntimeConfig` | `LaunchConfig::with_history_strategy` | `Shed`, `Whole`, `ReserveTokens(n)`, `Summarize { reserve, keep_recent }`, `Fallback { reserve, keep_recent }` | `Shed` |
 | `ModelCallHook` | `LaunchConfig::with_model_call_hook`, or `SessionRuntime::use_model_call_hook` on an open session | a hook, or none | none |
 

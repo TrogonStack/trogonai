@@ -113,6 +113,8 @@ pub struct LaunchConfig<Transport> {
     pub inline_tool_results: bool,
     /// Whether a bounded turn tells the model how many steps it has left.
     pub step_pacing: StepPacing,
+    /// Per-turn presentation and recovery choices, resolved after settings.
+    pub turn_policy: crate::runtime_config::TurnPolicy,
     /// How a turn keeps its conversation inside the model's context window.
     pub history_strategy: HistoryStrategy,
     /// Sees, and may replace, every request a turn sends to the model.
@@ -206,6 +208,7 @@ impl<Transport> LaunchConfig<Transport> {
             composed_tools_only: false,
             inline_tool_results: false,
             step_pacing: StepPacing::default(),
+            turn_policy: Default::default(),
             history_strategy: HistoryStrategy::default(),
             model_call_hook: None,
             tool_registry: Registry::new(),

@@ -23,7 +23,7 @@ use trogonai_harness_acp::resolved_credential::ResolvedCredential;
 use trogonai_harness_agent::builtin_prompt::{AgentDefinition, DefinitionPart};
 use trogonai_harness_agent::launch_config::LaunchConfig;
 use trogonai_harness_agent::model_call_hook::ModelCallHook;
-use trogonai_harness_agent::runtime_config::{HistoryStrategy, StepPacing};
+use trogonai_harness_agent::runtime_config::{HistoryStrategy, ReplyPolicy, StepLimitPolicy, StepPacing, TurnPolicy};
 use trogonai_harness_cli::entry::EntryDeps;
 use trogonai_harness_cli::entry::embedded::{EmbeddedSessionError, Transport};
 use trogonai_harness_config::MaxAgentSteps;
@@ -113,6 +113,16 @@ pub fn freehand() -> Style {
             keep_recent: FREEHAND_KEEP_RECENT,
         },
         pacing: StepPacing::Silent,
+        turn_policy: TurnPolicy {
+            tool_errors: trogonai_harness_contracts::provider::ToolErrorPresentation::Verbatim,
+            replies: ReplyPolicy {
+                empty_retries: 2,
+                retry_delay: std::time::Duration::from_millis(200),
+                continue_cutoff: true,
+            },
+            stall_until_limit: true,
+            on_limit: StepLimitPolicy::ReturnNotice("max_turns"),
+        },
         steps: MaxAgentSteps::from_count(FREEHAND_STEP_LIMIT),
         effort: named_reasoning(FREEHAND_REASONING),
         permission: PermissionMode::Yolo,
@@ -140,7 +150,9 @@ fn definition(paths: &SessionFiles) -> AgentDefinition {
 }
 
 fn bash_only(shape: OutputShape) -> Vec<Arc<dyn Tool>> {
-    vec![Arc::new(BashTool::presented(BashPresentation::FreeHand, shape))]
+    vec![Arc::new(
+        BashTool::presented(BashPresentation::FreeHand, shape).with_shell_session(),
+    )]
 }
 
 fn transcript_hook(files: Arc<dyn FileSystem>, paths: SessionFiles) -> Arc<dyn ModelCallHook> {

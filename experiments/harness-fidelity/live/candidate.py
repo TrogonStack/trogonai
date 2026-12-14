@@ -70,12 +70,12 @@ def native(binary, home, private, work, api, model, record, env, task):
     config(
         home / ".trogonai-agent/settings.json",
         {
-            "provider": "openai",
-            "models": {"openai": model},
+            "provider": "loopback",
+            "models": {"loopback": model},
             "session_titles": False,
             "context": False,
             "providers": {
-                "openai": {
+                "loopback": {
                     "protocol": "openai-responses",
                     "base_url": api,
                     "auth": {"type": "bearer", "env": "LOOPBACK_KEY"},
@@ -86,6 +86,7 @@ def native(binary, home, private, work, api, model, record, env, task):
                                 64000, record["model"]["context_window"] - 16384
                             ),
                             "supports_tool_use": True,
+                            "supports_vision": record["model"]["supports_images"],
                             "reasoning_efforts": ["low", "medium", "high"],
                         }
                     },

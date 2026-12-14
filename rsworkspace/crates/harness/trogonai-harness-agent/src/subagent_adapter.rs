@@ -782,6 +782,8 @@ pub async fn run_with_permission_dispatch(
         session_tokens: context.config().session_tokens,
         history: crate::runtime_config::HistoryStrategy::default(),
         tool_progress: crate::runtime_config::ToolProgressPolicy::default(),
+        replies: Default::default(),
+        tool_errors: Default::default(),
         settings: settled_settings,
         cancel: context.cancel().clone(),
         recovery_pause: None,
